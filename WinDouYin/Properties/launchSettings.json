@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "WinDouYin (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "WinDouYin (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}
