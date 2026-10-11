@@ -1,10 +1,8 @@
 {
   "profiles": {
-    "WinDouYin (Package)": {
-      "commandName": "MsixPackage"
-    },
     "WinDouYin (Unpackaged)": {
-      "commandName": "Project"
+      "commandName": "Project",
+      "nativeDebugging": true
     }
   }
 }

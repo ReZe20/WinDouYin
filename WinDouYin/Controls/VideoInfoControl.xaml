@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="WinDouYin.Controls.VideoInfoControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <!-- 官方网页 d36606e4 实测（125% DPI 换算成 DIP）：
+         文字左缘距画面左缘 16；堆底距底控条顶 12（控条高 36 → 距舞台底 48）；正文折行宽约 300。
+         作者行：名 18 纯白 SemiBold，"·"与时间 12 九成白；正文 14、行高 22.4；话题黄 #FACE15 SemiBold（行内）。
+         名字放不下时在代码里截成"前缀…"，右侧"· 时间"整段永远完整。
+         纯展示浮层，不吃指针（滚轮穿透给换台）。 -->
+    <Grid Margin="16,0,16,48"
+          HorizontalAlignment="Left"
+          VerticalAlignment="Bottom"
+          IsHitTestVisible="False">
+        <StackPanel MaxWidth="300">
+            <TextBlock x:Name="AuthorLine"
+                       FontFamily="Microsoft YaHei"
+                       TextWrapping="NoWrap" />
+            <TextBlock x:Name="DescBlock"
+                       FontFamily="Microsoft YaHei"
+                       FontSize="14"
+                       LineHeight="22.4"
+                       Margin="0,4,0,0"
+                       TextWrapping="Wrap" />
+        </StackPanel>
+    </Grid>
+</UserControl>

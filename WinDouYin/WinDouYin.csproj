@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>WinDouYin</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -11,7 +11,16 @@
     <UseWinUI>true</UseWinUI>
     <WinUISDKReferences>false</WinUISDKReferences>
     <EnableMsixTooling>true</EnableMsixTooling>
+    <!-- unpackaged 运行：本机没装 Windows App Runtime 可再发行包（无 DDLM），
+         必须自包含，否则启动时 DeploymentManager 自举会报 0x8007007E / REGDB_E_CLASSNOTREG -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- [ObservableProperty] public partial T X { get; set; } 的 partial property 语法依赖 -->
+    <LangVersion>preview</LangVersion>
+    <!-- 非打包应用没有包清单可声明默认语言：资源按系统显示语言解析，缺匹配时回退到该语言 -->
+    <DefaultLanguage>zh-CN</DefaultLanguage>
   </PropertyGroup>
 
   <ItemGroup>
@@ -22,6 +31,16 @@
     <Content Include="Assets\Square44x44Logo.targetsize-24_altform-unplated.png" />
     <Content Include="Assets\StoreLogo.png" />
     <Content Include="Assets\Wide310x150Logo.scale-200.png" />
+  </ItemGroup>
+
+  <!-- 抓取规则放磁盘：抖音换接口路径时只改 patterns.json，不必改 C# 代码、不必重编译 -->
+  <ItemGroup>
+    <Content Include="Assets\bridge\**\*.*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- a_bogus 的会话画像同样放磁盘：换会话或 SDK 升版时重抽一份 JSON，不必重编译 -->
+  <ItemGroup>
+    <Content Include="Assets\sign\abogus-profile.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
@@ -37,6 +56,8 @@
     <ProjectCapability Include="Msix" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="CommunityToolkit.WinUI.Controls.SettingsControls" Version="8.2.251219" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2705" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.5.1" />
   </ItemGroup>

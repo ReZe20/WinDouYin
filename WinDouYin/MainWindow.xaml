@@ -9,11 +9,86 @@
     mc:Ignorable="d"
     Title="WinDouYin">
 
-    <Window.SystemBackdrop>
-        <MicaBackdrop />
-    </Window.SystemBackdrop>
-
     <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
 
+        <Grid x:Name="AppTitleBar" Height="48">
+            <AutoSuggestBox x:Name="TitleBarSearchBox"
+                            x:Uid="SearchBox"
+                            Width="360"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            QueryIcon="Find" />
+        </Grid>
+
+        <!-- 模板里 MenuItemsScrollViewer/FooterItemsScrollViewer 只写死垂直滚动条，水平属性未设值故走继承（NavigationView.xaml:363/380）；
+             内容器被负 margin 撑出胶囊（溢出的是空白盒不是可见内容），关掉水平滚动即可消掉左下角那条滚动条 -->
+        <NavigationView x:Name="Nav"
+                        Grid.Row="1"
+                        PaneDisplayMode="Left"
+                        OpenPaneLength="72"
+                        IsPaneToggleButtonVisible="False"
+                        IsBackButtonVisible="Collapsed"
+                        ScrollViewer.HorizontalScrollMode="Disabled"
+                        ScrollViewer.HorizontalScrollBarVisibility="Hidden">
+
+            <NavigationView.Resources>
+                <Thickness x:Key="NavigationViewItemButtonMargin">7,2</Thickness>
+                <!-- 抵消模板定死的内缩：无图标时图标列仍占 8（generic.xaml:32621），ContentGrid 为折叠箭头预留右侧 14（32734），
+                     默认 4/8 下 58 DIP 胶囊只剩 ~24 DIP 放不下竖排图标+文字；负 margin 是该模板自己的手法（32464 箭头 "0,0,-14,0"） -->
+                <Thickness x:Key="NavigationViewItemContentPresenterMargin">-8,-1,-14,-1</Thickness>
+                <DataTemplate x:Key="NavItemTemplate" x:DataType="local:NavItem">
+                    <StackPanel HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Spacing="6"
+                                Margin="0,8">
+                        <FontIcon Glyph="{x:Bind Glyph}"
+                                  FontSize="24"
+                                  HorizontalAlignment="Center" />
+                        <TextBlock Text="{x:Bind Text}"
+                                   FontSize="12"
+                                   HorizontalAlignment="Center" />
+                    </StackPanel>
+                </DataTemplate>
+                <!-- 内置设置项的 Content 是本地化字符串（非 NavItem），且不会被 MenuItemTemplate 套用，
+                     单独给它一个同款竖排模板；Nav.Loaded 里挂到 SettingsItem -->
+                <DataTemplate x:Key="SettingsItemTemplate">
+                    <StackPanel HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Spacing="6"
+                                Margin="0,8">
+                        <FontIcon Glyph="&#xE713;"
+                                  FontSize="24"
+                                  HorizontalAlignment="Center" />
+                        <TextBlock Text="{Binding}"
+                                   FontSize="12"
+                                   HorizontalAlignment="Center" />
+                    </StackPanel>
+                </DataTemplate>
+            </NavigationView.Resources>
+
+            <NavigationView.MenuItemTemplate>
+                <StaticResource ResourceKey="NavItemTemplate" />
+            </NavigationView.MenuItemTemplate>
+
+            <NavigationView.MenuItems>
+                <local:NavItem TextKey="Nav_Featured" Glyph="&#xE8E1;" Tag="Featured" />
+                <local:NavItem TextKey="Nav_ForYou" Glyph="&#xE735;" Tag="ForYou" />
+                <local:NavItem TextKey="Nav_Ai" Glyph="&#xE99A;" Tag="Ai" />
+                <local:NavItem TextKey="Nav_Following" Glyph="&#xE8FA;" Tag="Following" />
+                <local:NavItem TextKey="Nav_Friends" Glyph="&#xE716;" Tag="Friends" />
+                <local:NavItem TextKey="Nav_Me" Glyph="&#xE77B;" Tag="Me" />
+                <local:NavItem TextKey="Nav_Live" Glyph="&#xE7F4;" Tag="Live" />
+            </NavigationView.MenuItems>
+
+            <NavigationView.FooterMenuItems>
+                <local:NavItem TextKey="Nav_Help" Glyph="&#xE897;" Tag="Help" />
+            </NavigationView.FooterMenuItems>
+
+            <Frame x:Name="ContentFrame" />
+        </NavigationView>
     </Grid>
 </Window>

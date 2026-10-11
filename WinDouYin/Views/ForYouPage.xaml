@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="WinDouYin.Views.ForYouPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:WinDouYin.Controls"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    NavigationCacheMode="Required">
+
+    <!-- 视频组件独占内容区。右侧 60px 的官方间隔缩在控件内部的视频上（官方实测：视频右缘距窗口右缘 60 CSS px），
+         模糊背景板通铺整个内容区直到窗口右缘；那一列留给后续的上下切换按钮（先不做），调用方不再加 Margin。
+         Next* 是预载目标：组件让下一条在后台通道静音候场，滚动到它时即刻滑动，不再等加载。 -->
+    <Grid>
+        <controls:VideoStageControl x:Name="Stage"
+                                    Source="{x:Bind ViewModel.Current.PlayUrl, Mode=OneWay}"
+                                    Cover="{x:Bind ViewModel.Current.CoverUrl, Mode=OneWay}"
+                                    NextSource="{x:Bind ViewModel.Next.PlayUrl, Mode=OneWay}"
+                                    NextCover="{x:Bind ViewModel.Next.CoverUrl, Mode=OneWay}"
+                                    Author="{x:Bind ViewModel.Current.Author, Mode=OneWay}"
+                                    TimeText="{x:Bind ViewModel.TimeText, Mode=OneWay}"
+                                    Desc="{x:Bind ViewModel.Current.Desc, Mode=OneWay}" />
+        <TextBlock Text="{x:Bind ViewModel.Status, Mode=OneWay}"
+                   Foreground="#FFFFFFFF"
+                   Margin="8"
+                   HorizontalAlignment="Left"
+                   VerticalAlignment="Top" />
+    </Grid>
+</Page>
