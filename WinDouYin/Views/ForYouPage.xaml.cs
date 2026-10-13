@@ -49,14 +49,19 @@ public sealed partial class ForYouPage : Page
         _front = PageA;
         _back = PageB;
 
-        // 幕外那条一开始就摆到台下（不能用 Collapsed：那会让 VideoView 卸载，
-        // 交换链跟着没了，预热也就无从谈起）
+        // 幕外那条一开始就摆到台下（不用 Collapsed：让播放表面保持活着，预热才有地方落）
         ParkBack(1);
+
+        // 裁剪只在滑页动效里开：静止时两页都在界内，关掉裁剪能让每帧（尤其缩放时）少一层合成成本
+        SetStageClip(false);
 
         ViewModel.PropertyChanged += OnViewModelChanged;
         Host.SizeChanged += (_, _) =>
         {
-            HostClip.Rect = new Rect(0, 0, Host.ActualWidth, Host.ActualHeight);
+            if (_board is not null)
+            {
+                HostClip.Rect = new Rect(0, 0, Host.ActualWidth, Host.ActualHeight);
+            }
 
             // 窗口尺寸变了，幕外那页的停机位要跟着重算，否则窗口一变大它可能露进画面
             if (_board is null)
@@ -64,7 +69,6 @@ public sealed partial class ForYouPage : Page
                 ParkBack(1);
             }
         };
-        Loaded += (_, _) => HostClip.Rect = new Rect(0, 0, Host.ActualWidth, Host.ActualHeight);
         PageA.Ended += OnFrontEnded;
         PageB.Ended += OnFrontEnded;
     }
@@ -148,6 +152,9 @@ public sealed partial class ForYouPage : Page
         incoming.Standby = false;
         outgoing.Standby = true;
 
+        // 动效期间两页会滑出边界，先开裁剪
+        SetStageClip(true);
+
         var board = new Storyboard();
         // 旧页：基准值先改成终点——FillBehavior=Stop 停回基准时正好停在终点，不会闪回原位
         outTransform.Y = -sign * offset;
@@ -207,6 +214,9 @@ public sealed partial class ForYouPage : Page
 
         (_front, _back) = (incoming, outgoing);
         PrepareBack();
+
+        // 收尾完成：幕外页已停到场下，关掉裁剪
+        SetStageClip(false);
     }
 
     /// <summary>幕外那条去装列表里的下一条，静音起播预热；没有下一条就空着停在台下。</summary>
@@ -220,6 +230,23 @@ public sealed partial class ForYouPage : Page
         }
 
         ParkBack(1);
+    }
+
+    /// <summary>
+    /// 滑页动效的裁剪开关：动效期间两页会滑出舞台边界（往上那股会探进标题栏），必须裁；
+    /// 静止时不裁——两页一个在场内、一个停在场下，天然不露，每帧少一层合成成本。
+    /// </summary>
+    private void SetStageClip(bool on)
+    {
+        if (on)
+        {
+            HostClip.Rect = new Rect(0, 0, Host.ActualWidth, Host.ActualHeight);
+            Host.Clip = HostClip;
+        }
+        else
+        {
+            Host.Clip = null;
+        }
     }
 
     private void ParkBack(int direction)

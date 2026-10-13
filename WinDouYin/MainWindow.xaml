@@ -17,27 +17,42 @@
         </Grid.RowDefinitions>
 
         <Grid x:Name="AppTitleBar" Height="48">
+            <!-- 搜索框放中间那列，三列等分星号：窗口变宽它跟着拉（封顶 520），变窄它先瘦（保底 160），
+                 轮不到和头像抢位置——原来是固定 360 居中，窄窗时会被头像压上来 -->
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*"
+                                  MinWidth="160"
+                                  MaxWidth="520" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
             <AutoSuggestBox x:Name="TitleBarSearchBox"
                             x:Uid="SearchBox"
-                            Width="360"
-                            HorizontalAlignment="Center"
+                            Grid.Column="1"
+                            Margin="8,0,8,0"
                             VerticalAlignment="Center"
                             QueryIcon="Find" />
 
-            <!-- 右上角账号格：未登录是 E710+圆框，登录后换真头像，点开就是扫码面板。
+            <!-- 右上角账号格：未登录是 E710+圆框，登录后换真头像，点开就是账号菜单。
                  做成独立控件而不是就地写 x:Bind——Window 里的绑定生成类要把根当 FrameworkElement 找转换器，
                  Window 不是 FrameworkElement，带 Converter 的 x:Bind 在 Window 里直接编译不过。
                  它在非客户区里，必须和搜索框一起挖进 Passthrough 才点得动（见 SetRegionsForCustomTitleBar）。 -->
             <controls:AccountBadge x:Name="AccountBadgeHost"
+                                   Grid.Column="3"
                                    Margin="0,0,12,0"
-                                   HorizontalAlignment="Right"
                                    VerticalAlignment="Center" />
         </Grid>
 
+        <!-- 外层 Grid 是缩放骤发的"冻结框"：拖拽期间把内容钉在旧尺寸、只更新这一层的缩放变换，
+             NavigationView 里整棵树（两页乒乓、视频面、信息区）就不再逐帧重排重渲——浏览器式的拖拽观感。
+             静止时 Width/Height 清空、变换归位，随时回到常规布局。见 UpdateNavFreeze/UnfreezeNav。 -->
+        <Grid x:Name="NavFreeze"
+              Grid.Row="1">
         <!-- 模板里 MenuItemsScrollViewer/FooterItemsScrollViewer 只写死垂直滚动条，水平属性未设值故走继承（NavigationView.xaml:363/380）；
              内容器被负 margin 撑出胶囊（溢出的是空白盒不是可见内容），关掉水平滚动即可消掉左下角那条滚动条 -->
         <NavigationView x:Name="Nav"
-                        Grid.Row="1"
                         PaneDisplayMode="Left"
                         OpenPaneLength="72"
                         IsPaneToggleButtonVisible="False"
@@ -100,6 +115,7 @@
 
             <Frame x:Name="ContentFrame" />
         </NavigationView>
+        </Grid>
 
         <!-- 登录面板 = WinUI3 默认样式的 ContentDialog：遮罩、居中浮动卡片都吃系统那一套，不自己刷底色/圆角/投影。
              内容就是 LoginPanel；登录成功面板会自己请宿主 Hide；Esc 兜底收起。
