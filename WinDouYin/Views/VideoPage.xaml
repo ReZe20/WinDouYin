@@ -8,12 +8,12 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <!-- 一条视频一整页：视频舞台 + 信息区 + 右侧竖排 + 控制条都在 VlcStageControl 里，
+    <!-- 一条视频一整页：视频舞台 + 信息区 + 右侧竖排 + 控制条都在 MfStageControl 里，
          页面只负责把这一条的数据接上去。
-         页面刻意**不**缓存（其余页面都是 Required）：换台就是换页，旧页连同它的原生播放句柄
-         一起卸载（见 VlcStageControl.Teardown），不复用、不残留。 -->
+         页面刻意**不**缓存（其余页面都是 Required）：换台就是换页，旧页连同它的播放源
+         一起松掉（见 MfStageControl.Teardown），不复用、不残留。 -->
     <Grid>
-        <controls:VlcStageControl x:Name="Stage"
+        <controls:MfStageControl x:Name="Stage"
                                   Source="{x:Bind Args.Item.PlayUrl, Mode=OneWay}"
                                   Cover="{x:Bind Args.Item.CoverUrl, Mode=OneWay}"
                                   VideoWidth="{x:Bind Args.Item.Width, Mode=OneWay}"

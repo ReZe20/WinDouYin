@@ -10,6 +10,9 @@ namespace WinDouYin;
 /// 所以自己拿 HttpClient 拼。带浏览器 UA/Referer；/play/ 那条地址会先 302 再出 206，交给 HttpClient 自动跟随。
 /// 长度不单独探测（多一发请求），从首个分段响应的 Content-Range 里顺带拿。
 /// 取数全程按 1MB 对齐块走，并经过 <see cref="MediaCache"/>：同一地址在本会话内重开（回看、切回）直接命中内存，不再碰网络。
+///
+/// 异步段一律 ConfigureAwait(false)：这条流的调用方可能是 UI 线程（装载），但网络续体绝不该弹回 UI——
+/// 首块的 1MB 落在哪个线程上读，就是哪个线程在等磁盘/网络。
 /// </summary>
 internal sealed class HttpRangeStream : Stream
 {
@@ -192,13 +195,13 @@ internal sealed class HttpRangeStream : Stream
         string path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".mp4");
 
         using var request = NewRequest(url, null, null);
-        using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 
-        await using (Stream body = await response.Content.ReadAsStreamAsync())
+        await using (Stream body = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
         await using (FileStream file = File.Create(path))
         {
-            await body.CopyToAsync(file);
+            await body.CopyToAsync(file).ConfigureAwait(false);
         }
 
         return path;
@@ -254,7 +257,7 @@ internal sealed class HttpRangeStream : Stream
         {
             try
             {
-                await WarmRangeAsync(from, Math.Min(total, from + 3L * MediaCache.BlockSize), CancellationToken.None);
+                await WarmRangeAsync(from, Math.Min(total, from + 3L * MediaCache.BlockSize), CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -281,7 +284,7 @@ internal sealed class HttpRangeStream : Stream
         }
 
         long start = fromByte / MediaCache.BlockSize * MediaCache.BlockSize;
-        await WarmRangeAsync(start, Math.Min(total, start + 3L * MediaCache.BlockSize), ct);
+        await WarmRangeAsync(start, Math.Min(total, start + 3L * MediaCache.BlockSize), ct).ConfigureAwait(false);
     }
 
     private async Task WarmRangeAsync(long from, long to, CancellationToken ct)
@@ -291,7 +294,7 @@ internal sealed class HttpRangeStream : Stream
             ct.ThrowIfCancellationRequested();
             if (!MediaCache.Has(_url, start / MediaCache.BlockSize))
             {
-                await CacheBlockAsync(start, ct);
+                await CacheBlockAsync(start, ct).ConfigureAwait(false);
             }
         }
     }
@@ -301,7 +304,7 @@ internal sealed class HttpRangeStream : Stream
         using HttpResponseMessage response = await Http.SendAsync(
             NewRequest(_url, blockStart, blockStart + MediaCache.BlockSize - 1),
             HttpCompletionOption.ResponseHeadersRead,
-            ct);
+            ct).ConfigureAwait(false);
 
         if (response.StatusCode != HttpStatusCode.PartialContent)
         {
@@ -312,9 +315,9 @@ internal sealed class HttpRangeStream : Stream
         try
         {
             int got = 0;
-            using Stream body = await response.Content.ReadAsStreamAsync(ct);
+            using Stream body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             int n;
-            while (got < MediaCache.BlockSize && (n = await body.ReadAsync(buffer.AsMemory(got, MediaCache.BlockSize - got), ct)) > 0)
+            while (got < MediaCache.BlockSize && (n = await body.ReadAsync(buffer.AsMemory(got, MediaCache.BlockSize - got), ct).ConfigureAwait(false)) > 0)
             {
                 got += n;
             }
@@ -337,6 +340,7 @@ internal sealed class HttpRangeStream : Stream
     /// 先把首块拉下来。CreateFromStream 不会立即访问网络，403 要到 Media Foundation 在自己的线程上
     /// 读数据时才爆出来，那样就没法回退了，所以这里必须提前 await 一次。
     /// 缓存里已有首块（本会话取过同一地址）就等于验证过了，不再惊动网络。
+    /// 这里同样 ConfigureAwait(false)：首块的落盘读法绝不该在 UI 线程上排队。
     /// </summary>
     public async Task PrimeAsync()
     {
@@ -356,7 +360,7 @@ internal sealed class HttpRangeStream : Stream
             }
         }
 
-        using HttpResponseMessage response = await Http.SendAsync(NewRequest(_url, 0, MediaCache.BlockSize - 1), HttpCompletionOption.ResponseHeadersRead);
+        using HttpResponseMessage response = await Http.SendAsync(NewRequest(_url, 0, MediaCache.BlockSize - 1), HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
         lock (_gate)
         {
             if (_length >= 0)
