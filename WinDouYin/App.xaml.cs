@@ -14,6 +14,31 @@ namespace WinDouYin
     {
         private Window? _window;
 
+        private static readonly string StartupLogPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin", "startup.log");
+
+        private static StreamWriter? _startupLog;
+
+        /// <summary>启动取证：把每一步落到盘上，不带调试器也能看出停在哪儿。每次启动截断，不留历史。</summary>
+        internal static void Log(string message)
+        {
+            try
+            {
+                _startupLog ??= CreateWriter();
+                _startupLog.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff") + "  " + message);
+            }
+            catch
+            {
+                // 日志写不下去不算事
+            }
+        }
+
+        private static StreamWriter CreateWriter()
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(StartupLogPath)!);
+            return new StreamWriter(StartupLogPath, append: false) { AutoFlush = true };
+        }
+
         /// <summary>全应用共享的设置视图模型单例，页面一律从这里取，不得自建。</summary>
         public SettingsViewModel ViewModel { get; private set; } = null!;
 
@@ -53,11 +78,78 @@ namespace WinDouYin
         /// <param name="args">Details about the launch request and process.</param>
         protected override async void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
         {
-            // 先装载设置， MainWindow 要用它决定起始页面
-            await ViewModel.InitializeAsync();
+            Log("OnLaunched 进");
+            try
+            {
+                // 先装载设置， MainWindow 要用它决定起始页面
+                await ViewModel.InitializeAsync();
+                Log("设置已装载");
 
-            _window = new MainWindow();
-            _window.Activate();
+                // 会话要在第一次取数之前灌回罐子，否则首屏拿到的还是匿名那份
+                await FeedService.RestoreSessionAsync();
+                ViewModel.LoginVM.RefreshLoginState();
+                Log("会话已还原，已登录=" + ViewModel.LoginVM.IsLoggedIn);
+
+                _window = new MainWindow();
+                Log("MainWindow 已构造");
+
+                _window.Activate();
+                Log("Activate 已调");
+
+                // 首帧到底画没画出来，只能事后问一句布局有没有发生
+                if (_window.Content is Microsoft.UI.Xaml.FrameworkElement root)
+                {
+                    root.LayoutUpdated += (_, _) => LogOnce("首帧布局已更新");
+                    root.Loaded += (_, _) => LogOnce("根元素 Loaded");
+                }
+
+                Heartbeat();
+            }
+            catch (Exception ex)
+            {
+                Log("启动抛异常：" + ex);
+            }
+        }
+
+        private static int _layoutLogged;
+
+        /// <summary>
+        /// 分家用的：心跳还在走 = UI 线程活着，那就是合成器没出帧；心跳停 = 卡在某个回调里。
+        /// 这两条的查法完全不同，所以先把它们分开。
+        /// </summary>
+        private static void Heartbeat()
+        {
+            var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+            if (queue is null)
+            {
+                Log("心跳：拿不到 DispatcherQueue");
+                return;
+            }
+
+            int beat = 0;
+            Microsoft.UI.Dispatching.DispatcherQueueTimer timer = queue.CreateTimer();
+            timer.Interval = TimeSpan.FromSeconds(1);
+            timer.IsRepeating = true;
+            timer.Tick += (_, _) =>
+            {
+                if (++beat <= 6)
+                {
+                    Log("心跳 " + beat);
+                }
+                else
+                {
+                    timer.Stop();
+                }
+            };
+            timer.Start();
+        }
+
+        private static void LogOnce(string message)
+        {
+            if (Interlocked.Exchange(ref _layoutLogged, 1) == 0)
+            {
+                Log(message);
+            }
         }
     }
 }

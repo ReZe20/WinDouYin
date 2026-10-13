@@ -139,4 +139,31 @@
   <data name="Settings_ResetConfirm.CloseButtonText" xml:space="preserve">
     <value>取消</value>
   </data>
+  <data name="TitleBar_Account" xml:space="preserve">
+    <value>账号</value>
+  </data>
+  <data name="LoginPanel_Title.Text" xml:space="preserve">
+    <value>登录</value>
+  </data>
+  <data name="LoginPanel_LoggedIn.Text" xml:space="preserve">
+    <value>已登录</value>
+  </data>
+  <data name="LoginPanel_Reload.Content" xml:space="preserve">
+    <value>重新打开登录框</value>
+  </data>
+  <data name="LoginPanel_SignOut.Content" xml:space="preserve">
+    <value>退出登录</value>
+  </data>
+  <data name="LoginWebView_Hint.Text" xml:space="preserve">
+    <value>正在打开官方登录框</value>
+  </data>
+  <data name="AccountFlyout_Login.Content" xml:space="preserve">
+    <value>登录</value>
+  </data>
+  <data name="AccountFlyout_Reopen.Content" xml:space="preserve">
+    <value>重新打开登录框</value>
+  </data>
+  <data name="AccountFlyout_SignOut.Content" xml:space="preserve">
+    <value>退出登录</value>
+  </data>
 </root>

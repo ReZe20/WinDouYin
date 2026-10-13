@@ -4,12 +4,13 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:WinDouYin"
+    xmlns:controls="using:WinDouYin.Controls"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
     Title="WinDouYin">
 
-    <Grid>
+    <Grid x:Name="RootLayout">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -22,6 +23,15 @@
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"
                             QueryIcon="Find" />
+
+            <!-- 右上角账号格：未登录是 E710+圆框，登录后换真头像，点开就是扫码面板。
+                 做成独立控件而不是就地写 x:Bind——Window 里的绑定生成类要把根当 FrameworkElement 找转换器，
+                 Window 不是 FrameworkElement，带 Converter 的 x:Bind 在 Window 里直接编译不过。
+                 它在非客户区里，必须和搜索框一起挖进 Passthrough 才点得动（见 SetRegionsForCustomTitleBar）。 -->
+            <controls:AccountBadge x:Name="AccountBadgeHost"
+                                   Margin="0,0,12,0"
+                                   HorizontalAlignment="Right"
+                                   VerticalAlignment="Center" />
         </Grid>
 
         <!-- 模板里 MenuItemsScrollViewer/FooterItemsScrollViewer 只写死垂直滚动条，水平属性未设值故走继承（NavigationView.xaml:363/380）；
@@ -90,5 +100,19 @@
 
             <Frame x:Name="ContentFrame" />
         </NavigationView>
+
+        <!-- 登录面板 = WinUI3 默认样式的 ContentDialog：遮罩、居中浮动卡片都吃系统那一套，不自己刷底色/圆角/投影。
+             内容就是 LoginPanel；登录成功面板会自己请宿主 Hide；Esc 兜底收起。
+             加速器跟着面板走（不再挂整窗——挂整窗时 WinUI 会把"Esc"当 tooltip 满窗弹），PlacementMode=Hidden 再兜一道。
+             宽窄由代码按登录卡片比例（726:483）吃窗口预算，见 FitLoginOverlay；开合见 OpenLoginDialogAsync。 -->
+        <ContentDialog x:Name="LoginDialog"
+                       Grid.RowSpan="2"
+                       KeyboardAcceleratorPlacementMode="Hidden">
+            <ContentDialog.KeyboardAccelerators>
+                <KeyboardAccelerator Key="Escape"
+                                     Invoked="OnLoginEscInvoked" />
+            </ContentDialog.KeyboardAccelerators>
+            <controls:LoginPanel x:Name="LoginOverlayPanel" />
+        </ContentDialog>
     </Grid>
 </Window>

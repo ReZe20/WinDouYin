@@ -1,4 +1,5 @@
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -11,6 +12,7 @@ using System.IO;
 using Windows.Foundation;
 using Windows.Media.Core;
 using Windows.Media.Playback;
+using WinRT.Interop;
 
 namespace WinDouYin.Controls;
 
@@ -28,6 +30,9 @@ public sealed partial class VideoStageControl : UserControl
     // 官方网页实测：一次换台位移=条目高+12px 间隙，transform transition 250ms、缓动 CSS ease。
     private const double SwitchMilliseconds = 250;
     private const double CardGap = 12;
+
+    /// <summary>标题区收起时的底部留白，必须与 VideoInfoControl.xaml 里 Margin 的底边值一致。</summary>
+    private const double InfoRestInset = 16;
 
     public static readonly DependencyProperty SourceProperty = DependencyProperty.Register(
         nameof(Source),
@@ -53,6 +58,44 @@ public sealed partial class VideoStageControl : UserControl
         typeof(string),
         typeof(VideoStageControl),
         new PropertyMetadata(null, OnBindingChanged));
+
+    // 右侧竖排：头像地址 + 四个已格式化的计数，和作者/时间/描述一样只搬家，不参与装载裁决
+    public static readonly DependencyProperty AvatarProperty = DependencyProperty.Register(
+        nameof(Avatar),
+        typeof(string),
+        typeof(VideoStageControl),
+        new PropertyMetadata(null, OnRailChanged));
+
+    public static readonly DependencyProperty DiggTextProperty = DependencyProperty.Register(
+        nameof(DiggText),
+        typeof(string),
+        typeof(VideoStageControl),
+        new PropertyMetadata("0", OnRailChanged));
+
+    public static readonly DependencyProperty CommentTextProperty = DependencyProperty.Register(
+        nameof(CommentText),
+        typeof(string),
+        typeof(VideoStageControl),
+        new PropertyMetadata("0", OnRailChanged));
+
+    public static readonly DependencyProperty CollectTextProperty = DependencyProperty.Register(
+        nameof(CollectText),
+        typeof(string),
+        typeof(VideoStageControl),
+        new PropertyMetadata("0", OnRailChanged));
+
+    public static readonly DependencyProperty ShareTextProperty = DependencyProperty.Register(
+        nameof(ShareText),
+        typeof(string),
+        typeof(VideoStageControl),
+        new PropertyMetadata("0", OnRailChanged));
+
+    // 音量：页面把它双向绑到共享设置 VM 上（改即防抖落盘），控件这边负责同步两个播放声道
+    public static readonly DependencyProperty VolumeProperty = DependencyProperty.Register(
+        nameof(Volume),
+        typeof(int),
+        typeof(VideoStageControl),
+        new PropertyMetadata(100, OnVolumeSettingChanged));
 
     // 信息区数据：只往子控件上搬，不参与装载裁决，所以回调里不做 Evaluate
     public static readonly DependencyProperty AuthorProperty = DependencyProperty.Register(
@@ -84,10 +127,35 @@ public sealed partial class VideoStageControl : UserControl
     private string _frontUrl = string.Empty;
     private bool _evalQueued;
     private bool _scrubbing;
+    private bool _seekPending;
     private bool _resumeOnLoad;
 
-    // 会话内续播：按播放地址记前台最新进度，切回来时 seek 回去（关进程即清空，不落盘）
+    // 面板本地能力：连播开关、倍速当前档、切全屏前留住的那个 presenter
+    private bool _autoPlay;
+    private bool _cleared;
+    private int _rateIndex = 1;
+    private OverlappedPresenter? _normalPresenter;
+    private static readonly double[] Rates = [0.75, 1, 1.25, 1.5, 2];
+
+    // 会话内续播：按播放地址记前台最新进度，切回来时 seek 回去（关进程即清空，不落盘）。
+    // 总时长另记一份：装载阶段要用"进度/总时长"换成字节偏移，提前把 seek 落点那两块取进内存。
     private readonly Dictionary<string, double> _progress = [];
+    private readonly Dictionary<string, double> _duration = [];
+
+    // 换台节流：发起换台的那一刻记一枪，页面拿 IsSwitching 决定滚轮要不要吞
+    private const long SwitchGuardMilliseconds = 2500;
+    private long _switchStartedMs;
+    private int _seekVersion;
+
+    /// <summary>换台松手的播放源隔这么久才真收走，见 <see cref="RetireSource"/></summary>
+    private const long SourceReapDelayMs = 3000;
+
+    // 换台松手的 MediaSource 不能当场 Dispose：Media Foundation 还在读最后几块，一关源就是从 XAML 里返回
+    // RO_E_CLOSED，裹成 0xC000027B 存根异常把进程带走。可只松引用也不行——要等 GC 终结 RCW 才释放管线，
+    // 来回切三十条就是三十套解码器挂在进程里，峰值就是这么冲到几百 MB 的。
+    // 所以先收下，等换台落地几秒之后再在 UI 线程关掉。
+    private readonly Queue<(MediaSource Source, long RetiredMs)> _corpses = new();
+    private DispatcherQueueTimer? _corpsesTimer;
 
     // 底部浮动面板：鼠标进入热区滑上来，移出滑下去
     private bool _panelVisible;
@@ -115,6 +183,7 @@ public sealed partial class VideoStageControl : UserControl
             player.MediaFailed += (_, e) => OnMediaFailed(player, e);
             player.PlaybackSession.PlaybackStateChanged += (_, _) => _ui.TryEnqueue(() => OnPlaybackState(player));
             player.PlaybackSession.PositionChanged += (_, _) => _ui.TryEnqueue(() => OnPosition(player));
+            player.MediaEnded += (_, _) => _ui.TryEnqueue(() => OnMediaEnded(player));
         }
 
         // 旧通道要整条滑出舞台边界、预载通道要在幕外候场，不裁都会露出来
@@ -156,6 +225,17 @@ public sealed partial class VideoStageControl : UserControl
     /// 由页面在换条目前设置；控件的裁决器真正发起换台动作时读走并清零。
     /// </summary>
     public int SwitchDirection { get; set; }
+
+    /// <summary>
+    /// 换台是否还挂着：动效在跑，或后台通道压着一个还没上屏的换台目标。
+    /// 页面用它挡滚轮——上一次滚动没落地之前不接受下一次，否则装载被一路打断，每条都要从头探文件头，看着反而更慢。
+    /// 卡住的装载不该拉滚轮陪葬：超过 <see cref="SwitchGuardMilliseconds"/> 就放手，等它自己落地。
+    /// </summary>
+    public bool IsSwitching => _board is not null
+        || (_back.Wanted && Environment.TickCount64 - _switchStartedMs <= SwitchGuardMilliseconds);
+
+    /// <summary>前台这条播到底了（只在开了连播且页面在台上时抛）：由页面决定去取下一条。</summary>
+    public event EventHandler? Ended;
 
     /// <summary>播放地址（play_addr 里 www.douyin.com/aweme/v1/play/ 那条）。</summary>
     public string? Source
@@ -206,6 +286,48 @@ public sealed partial class VideoStageControl : UserControl
         set => SetValue(DescProperty, value);
     }
 
+    /// <summary>竖排：作者头像地址（author.avatar_thumb）。</summary>
+    public string? Avatar
+    {
+        get => (string?)GetValue(AvatarProperty);
+        set => SetValue(AvatarProperty, value);
+    }
+
+    /// <summary>竖排：点赞数，已按抖音口径格式化（"12.4w"）。</summary>
+    public string? DiggText
+    {
+        get => (string?)GetValue(DiggTextProperty);
+        set => SetValue(DiggTextProperty, value);
+    }
+
+    /// <summary>竖排：评论数。</summary>
+    public string? CommentText
+    {
+        get => (string?)GetValue(CommentTextProperty);
+        set => SetValue(CommentTextProperty, value);
+    }
+
+    /// <summary>竖排：收藏数。</summary>
+    public string? CollectText
+    {
+        get => (string?)GetValue(CollectTextProperty);
+        set => SetValue(CollectTextProperty, value);
+    }
+
+    /// <summary>竖排：转发数。</summary>
+    public string? ShareText
+    {
+        get => (string?)GetValue(ShareTextProperty);
+        set => SetValue(ShareTextProperty, value);
+    }
+
+    /// <summary>播放音量，0~100 整数百分比。</summary>
+    public int Volume
+    {
+        get => (int)GetValue(VolumeProperty);
+        set => SetValue(VolumeProperty, value);
+    }
+
     private static void OnBindingChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) => ((VideoStageControl)d).QueueEvaluate();
 
     /// <summary>三条信息区数据谁先更新没有保证，任意一条动了就整组搬一遍，搬家是幂等的。</summary>
@@ -215,6 +337,29 @@ public sealed partial class VideoStageControl : UserControl
         stage.Info.Author = stage.Author;
         stage.Info.TimeText = stage.TimeText;
         stage.Info.Desc = stage.Desc;
+    }
+
+    /// <summary>竖排五个值同样不保证到达顺序，任意一个动了就整排重搬一遍。</summary>
+    private static void OnRailChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) => ((VideoStageControl)d).RefreshRail();
+
+    private void RefreshRail()
+    {
+        LikeCount.Text = DiggText ?? "0";
+        CommentCount.Text = CommentText ?? "0";
+        FavoriteCount.Text = CollectText ?? "0";
+        RepostCount.Text = ShareText ?? "0";
+        _ = LoadAvatarAsync();
+    }
+
+    /// <summary>头像是网络图：取回来可能已经换到下一条了，所以对不上地址就不往画布上盖。</summary>
+    private async Task LoadAvatarAsync()
+    {
+        string url = Avatar ?? string.Empty;
+        SoftwareBitmapSource? source = url.Length > 0 ? await BlurCover.LoadAvatarAsync(url) : null;
+        if (Avatar == url)
+        {
+            AuthorAvatarBrush.ImageSource = source;
+        }
     }
 
     /// <summary>
@@ -267,6 +412,7 @@ public sealed partial class VideoStageControl : UserControl
         if (_back.Url == url)
         {
             _back.Wanted = true;
+            _switchStartedMs = Environment.TickCount64;
             _back.Direction = direction;
             if (_back.Opened)
             {
@@ -300,6 +446,9 @@ public sealed partial class VideoStageControl : UserControl
     private void StartLoad(Channel target, string url, string cover, bool wanted, int direction)
     {
         int version = ++_loadVersion;
+        // 换台即作废：还压着的 seek 预热不许把上一条的时间点跳到新视频身上
+        _seekVersion++;
+        _seekPending = false;
         target.Version = version;
         target.Url = url;
         target.Wanted = wanted;
@@ -308,7 +457,9 @@ public sealed partial class VideoStageControl : UserControl
 
         target.Cover.Source = null;
         target.Player.Source = null;
-        target.Source = null; // 只松手，不 Dispose：理由见 FinishSwitch
+        RetireSource(target.Source); // 播放器已经松开了它，排队等会儿再真关：理由见 RetireSource
+        target.Source = null;
+        target.Stream = null;
         DeleteTemp(target);
 
         target.Layer.Visibility = Visibility.Visible;
@@ -316,6 +467,7 @@ public sealed partial class VideoStageControl : UserControl
 
         if (wanted)
         {
+            _switchStartedMs = Environment.TickCount64;
             StageError.Visibility = Visibility.Collapsed;
             SetLoading(true);
         }
@@ -328,12 +480,21 @@ public sealed partial class VideoStageControl : UserControl
     {
         MediaSource media;
         string? tempPath = null;
+        HttpRangeStream? stream = null;
         try
         {
             // 先走 Range：PrimeAsync 会同步确认 CDN 接受分段请求（/play/ 那条会先 302 到 weba 节点），
             // 失败在这里就能抓到。CreateFromStream 本身不碰网络，Media Foundation 要到自己的线程上读数据才报错，那时已经来不及回退。
-            var stream = new HttpRangeStream(url);
+            stream = new HttpRangeStream(url);
             await stream.PrimeAsync();
+
+            // 回看带着续播点起播：先把 seek 落点附近取进内存再交给播放器。
+            // 否则 Media Foundation 落到那个偏移的第一读就是同步 HTTP（100~300ms 断供），那一下就是往回切的掉帧。
+            if (_progress.TryGetValue(url, out double resume) && _duration.TryGetValue(url, out double total) && total > 0.5)
+            {
+                await stream.WarmAsync((long)(resume / total * stream.Length), CancellationToken.None);
+            }
+
             media = MediaSource.CreateFromStream(stream.AsRandomAccessStream(), "video/mp4");
         }
         catch (Exception rangeFailure)
@@ -361,6 +522,7 @@ public sealed partial class VideoStageControl : UserControl
         }
 
         target.Source = media;
+        target.Stream = stream; // 走到这里版本已经核过：后来者的流不会被我们顶掉
         target.TempPath = tempPath;
         target.Player.IsMuted = !ReferenceEquals(target, _front);
         target.Player.Source = media;
@@ -530,16 +692,18 @@ public sealed partial class VideoStageControl : UserControl
     }
 
     /// <summary>
-    /// 换台收尾：旧通道让位。这里的 MediaSource 只松引用、绝不 Dispose——
-    /// Dispose 当场关源，而 Media Foundation 还在自己的线程上读完最后几块，读到已关闭的托管流就抛异常，
-    /// 异常穿出 WinRT 边界只会落成一个 0xC000027B 存根异常把进程带走（换台偶发崩溃的来历）。松手后由引用计数把关回收。
+    /// 换台收尾：旧通道让位。旧播放源交给 <see cref="RetireSource"/> 延后关——
+    /// 当场 Dispose 会掐掉 Media Foundation 还在读的最后几块，那是一次穿不出 WinRT 边界的 RO_E_CLOSED，
+    /// 进程当场没（换台偶发崩溃的来历）；可只松引用又要等 GC 才放管线，来回切几十条就把内存顶到几百 MB。
     /// </summary>
     private void FinishSwitch(Channel outgoing, Channel incoming)
     {
         outgoing.Layer.Visibility = Visibility.Collapsed;
         outgoing.Transform.Y = 0;
         outgoing.Player.Source = null;
+        RetireSource(outgoing.Source);
         outgoing.Source = null;
+        outgoing.Stream = null;
         outgoing.Cover.Source = null;
         outgoing.Url = string.Empty;
         outgoing.Wanted = false;
@@ -587,7 +751,9 @@ public sealed partial class VideoStageControl : UserControl
         channel.Transform.Y = 0;
         channel.Cover.Source = null;
         channel.Player.Source = null;
-        channel.Source = null; // 只松手，不 Dispose：理由见 FinishSwitch
+        RetireSource(channel.Source); // 播放器已经松开了它，排队等会儿再真关：理由见 FinishSwitch
+        channel.Source = null;
+        channel.Stream = null;
         DeleteTemp(channel);
         channel.Url = string.Empty;
         channel.Wanted = false;
@@ -664,7 +830,7 @@ public sealed partial class VideoStageControl : UserControl
 
     private void OnPosition(MediaPlayer player)
     {
-        if (!ReferenceEquals(player, _front.Player) || _scrubbing || !SessionLive(player))
+        if (!ReferenceEquals(player, _front.Player) || _scrubbing || _seekPending || !SessionLive(player))
         {
             return;
         }
@@ -676,10 +842,16 @@ public sealed partial class VideoStageControl : UserControl
             ProgressSlider.Maximum = total;
         }
 
-        // 实时记前台进度，供切回来时续播
+        // 实时记前台进度，供切回来时续播；总时长另记一份，装载时用它换算 seek 落点
         if (_front.Url.Length > 0)
         {
             _progress[_front.Url] = seconds;
+            if (total > 0)
+            {
+                _duration[_front.Url] = total;
+                // 播放点每往前挪一个块，就把它身后的块退回预算——动态缓存，缓存大小不变但一直留着刚才看过的那段
+                MediaCache.FreeBehind(_front.Url, seconds, total);
+            }
         }
 
         ProgressSlider.Value = seconds;
@@ -696,6 +868,9 @@ public sealed partial class VideoStageControl : UserControl
         }
 
         PlayPauseIcon.Glyph = player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing ? PauseGlyph : PlayGlyph;
+
+        // 每条新视频都是新 session，倍速会掉回 1x；按钮上写的档位得重新按上去
+        player.PlaybackSession.PlaybackRate = Rates[_rateIndex];
         double total = player.PlaybackSession.NaturalDuration.TotalSeconds;
         ProgressSlider.Maximum = total > 0 ? total : 1;
         ProgressSlider.Value = player.PlaybackSession.Position.TotalSeconds;
@@ -762,7 +937,11 @@ public sealed partial class VideoStageControl : UserControl
         }
     }
 
-    private void OnProgressPressed(object sender, PointerRoutedEventArgs e) => _scrubbing = true;
+    private void OnProgressPressed(object sender, PointerRoutedEventArgs e)
+    {
+        _scrubbing = true;
+        _seekVersion++; // 又上手了：上一次还没落地的跳转作废
+    }
 
     private void OnProgressReleased(object sender, PointerRoutedEventArgs e)
     {
@@ -788,8 +967,47 @@ public sealed partial class VideoStageControl : UserControl
             return;
         }
 
-        _front.Player.PlaybackSession.Position = TimeSpan.FromSeconds(ProgressSlider.Value);
-        UpdateTimeLabel();
+        // 预热这几百毫秒里播放位置还在往前走，不放个 pending 挡住进度回调，滑块会先弹回旧位置再跳过去
+        _seekPending = true;
+        _ = SeekWithWarmupAsync(ProgressSlider.Value);
+    }
+
+    /// <summary>
+    /// 拖完进度条先暖 seek 落点那几块再跳：直接设 Position，Media Foundation 到那个偏移的第一读就是同步 HTTP，
+    /// 那 100~300ms 就是拖条上的那一下卡顿。暖数最多等 400ms，等不到也照样跳——宁可多等一下，不能让进度条不按。
+    /// </summary>
+    private async Task SeekWithWarmupAsync(double seconds)
+    {
+        int version = ++_seekVersion;
+        HttpRangeStream? stream = _front.Stream;
+        double total = _front.Player.PlaybackSession.NaturalDuration.TotalSeconds;
+        if (stream is not null && total > 0.5)
+        {
+            try
+            {
+                Task warming = stream.WarmAsync((long)(seconds / total * stream.Length), CancellationToken.None);
+                await Task.WhenAny(warming, Task.Delay(400));
+                if (warming.IsCompleted)
+                {
+                    await warming; // 让它自己的异常走这里的 catch，别留一团没人认领的尾巴
+                }
+            }
+            catch (Exception ex)
+            {
+                // 暖不到不拦跳转：正常读取路径到了那里自己会再取一次
+                System.Diagnostics.Debug.WriteLine("[Stage] seek 落点预热失败：" + ex.Message + " | " + _front.Url);
+            }
+        }
+
+        // 回到 UI 线程再跳：PlaybackSession 不是自由线程能碰的（0x8001010E）
+        _ui.TryEnqueue(() =>
+        {
+            _seekPending = false;
+            if (version == _seekVersion && SessionLive(_front.Player))
+            {
+                _front.Player.PlaybackSession.Position = TimeSpan.FromSeconds(seconds);
+            }
+        });
     }
 
     // ===== 底部面板显隐 =====
@@ -833,6 +1051,12 @@ public sealed partial class VideoStageControl : UserControl
         Storyboard.SetTargetProperty(fade, "Opacity");
         board.Children.Add(fade);
 
+        // 标题区跟着面板一起上浮，否则两行描述正好被面板压住
+        var lift = new DoubleAnimation { From = 0, To = -InfoLift(h), Duration = TimeSpan.FromMilliseconds(200) };
+        Storyboard.SetTarget(lift, InfoTransform);
+        Storyboard.SetTargetProperty(lift, "Y");
+        board.Children.Add(lift);
+
         board.Completed += (_, _) =>
         {
             if (ReferenceEquals(_panelBoard, board))
@@ -870,6 +1094,11 @@ public sealed partial class VideoStageControl : UserControl
         Storyboard.SetTarget(fade, ControlPanel);
         Storyboard.SetTargetProperty(fade, "Opacity");
         board.Children.Add(fade);
+
+        var lift = new DoubleAnimation { From = -InfoLift(h), To = 0, Duration = TimeSpan.FromMilliseconds(300) };
+        Storyboard.SetTarget(lift, InfoTransform);
+        Storyboard.SetTargetProperty(lift, "Y");
+        board.Children.Add(lift);
 
         board.Completed += (_, _) =>
         {
@@ -971,21 +1200,67 @@ public sealed partial class VideoStageControl : UserControl
         // TODO: 打开弹幕列表
     }
 
-    private void OnAutoPlayToggled(object sender, RoutedEventArgs e) { }
+    // ===== 面板本地能力 =====
+    private void OnAutoPlayToggled(object sender, RoutedEventArgs e) => _autoPlay = ((ToggleSwitch)sender).IsOn;
 
-    private void OnClearScreenToggled(object sender, RoutedEventArgs e) { }
+    /// <summary>预载通道在幕后也会跑到结尾，所以只认前台这条，且页面得在台上。</summary>
+    private void OnMediaEnded(MediaPlayer player)
+    {
+        if (_autoPlay && IsLoaded && ReferenceEquals(player, _front.Player))
+        {
+            Ended?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void OnSpeedClick(object sender, RoutedEventArgs e)
+    {
+        if (!SessionLive(_front.Player))
+        {
+            return;
+        }
+
+        _rateIndex = (_rateIndex + 1) % Rates.Length;
+        double rate = Rates[_rateIndex];
+        _front.Player.PlaybackSession.PlaybackRate = rate;
+        SpeedLabel.Text = rate.ToString("0.##") + "x";
+    }
+
+    private void OnClearScreenToggled(object sender, RoutedEventArgs e)
+    {
+        _cleared = ((ToggleSwitch)sender).IsOn;
+        Info.Visibility = _cleared ? Visibility.Collapsed : Visibility.Visible;
+        RightRail.Visibility = _cleared ? Visibility.Collapsed : Visibility.Visible;
+        if (_cleared)
+        {
+            TryHidePanel();
+        }
+    }
+
+    private void OnFullscreenClick(object sender, RoutedEventArgs e)
+    {
+        AppWindow window = AppWindow.GetFromWindowId(Microsoft.UI.Win32Interop.GetWindowIdFromWindow(WindowNative.GetWindowHandle(this)));
+        if (window.Presenter.Kind == AppWindowPresenterKind.FullScreen)
+        {
+            // 切回时复用切走前那个 presenter 实例：新建一个会把标题栏延伸、Tall 高度这些既有设置丢掉
+            window.SetPresenter(_normalPresenter ??= OverlappedPresenter.Create());
+        }
+        else
+        {
+            _normalPresenter = window.Presenter as OverlappedPresenter;
+            window.SetPresenter(FullScreenPresenter.Create());
+        }
+    }
 
     private void OnSmartClick(object sender, RoutedEventArgs e) { }
 
-    private void OnSpeedClick(object sender, RoutedEventArgs e) { }
-
     private void OnSettingsClick(object sender, RoutedEventArgs e) { }
 
+    // 这轮接不了：Windows App SDK 没有画中画（Microsoft.UI.Xaml.xml 里既无 IsPictureInPictureEnabled 也无 TryNewPictureInPictureAsync）
     private void OnPipClick(object sender, RoutedEventArgs e) { }
 
-    private void OnFullscreenClick(object sender, RoutedEventArgs e) { }
-
-    // ===== 右侧竖排交互列 =====
+    // ===== 右侧竖排的写操作 =====
+    // 点赞/收藏/发评论都是写接口：当前会话是自举来的匿名 ttwid，没有 sessionid，必吃登录墙；
+    // 而它们的参数集与风控头仓库里从没抓到过样本，不能凭记忆拼。等登录态有了再按真实报文接。
     private void OnAuthorClick(object sender, RoutedEventArgs e) { }
 
     private void OnLikeClick(object sender, RoutedEventArgs e) { }
@@ -996,6 +1271,7 @@ public sealed partial class VideoStageControl : UserControl
 
     private void OnRepostClick(object sender, RoutedEventArgs e) { }
 
+    /// <summary>滑块只写依赖属性：值经页面的双向绑定回到共享设置 VM，由它防抖落盘。</summary>
     private void OnVolumeChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
         if (_front is null)
@@ -1003,14 +1279,39 @@ public sealed partial class VideoStageControl : UserControl
             return;
         }
 
-        MediaPlayer player = _front.Player;
-        player.Volume = e.NewValue / 100.0;
-        player.IsMuted = e.NewValue <= 0;
-        VolumeIcon.Glyph = e.NewValue <= 0 ? "\uE784" : "\uE767";
-        VolumeText.Text = ((int)e.NewValue) + "%";
+        Volume = (int)e.NewValue;
+    }
+
+    private static void OnVolumeSettingChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) => ((VideoStageControl)d).ApplyVolume();
+
+    /// <summary>
+    /// 音量挂在 MediaPlayer 上而不是 session 上，所以两个声道要一起设：
+    /// 换台是把声音交给另一条声道，只设前台的话下一条立刻掉回 100%。
+    /// 静音不用 IsMuted 表达——那是声道角色（后台预载不能出声）在用的，0% 本身就是静音。
+    /// </summary>
+    private void ApplyVolume()
+    {
+        int percent = Math.Clamp(Volume, 0, 100);
+        double level = percent / 100.0;
+        _channelA.Player.Volume = level;
+        _channelB.Player.Volume = level;
+
+        if (VolumeSlider.Value != percent)
+        {
+            VolumeSlider.Value = percent;
+        }
+
+        VolumeText.Text = percent + "%";
+        VolumeIcon.Glyph = percent <= 0 ? "\uE784" : "\uE767";
     }
 
     private double ParkOffset() => (Root.ActualHeight > 0 ? Root.ActualHeight : 640) + CardGap;
+
+    /// <summary>
+    /// 标题区该抬多高：传进来的 panelTop 是面板顶缘距舞台底的距离（16 底边距 + 面板实测高），
+    /// 抬到它上面再留 12 间隙；信息区收起时本来就占着 InfoRestInset 那段底距，所以要扣掉。
+    /// </summary>
+    private static double InfoLift(double panelTop) => Math.Max(0, panelTop + 12 - InfoRestInset);
 
     /// <summary>
     /// 把视频元素缩到画面在可用区（舞台减 60px 右边距）里 Uniform 适配的实际尺寸并居中，
@@ -1066,6 +1367,57 @@ public sealed partial class VideoStageControl : UserControl
         }
     }
 
+    /// <summary>
+    /// 把刚从通道上摘下来的播放源收进待葬队列，<see cref="SourceReapDelayMs"/> 之后 Dispose。
+    /// 只在 UI 线程操作，且入队即停表、清空即停表，不留一根常转的定时器。
+    /// </summary>
+    private void RetireSource(MediaSource? source)
+    {
+        if (source is null)
+        {
+            return;
+        }
+
+        _corpses.Enqueue((source, Environment.TickCount64));
+
+        _corpsesTimer ??= CreateReapTimer();
+        if (!_corpsesTimer.IsRunning)
+        {
+            _corpsesTimer.Start();
+        }
+    }
+
+    private DispatcherQueueTimer CreateReapTimer()
+    {
+        DispatcherQueueTimer timer = _ui.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(1000);
+        timer.Tick += (_, _) => ReapSources();
+        return timer;
+    }
+
+    private void ReapSources()
+    {
+        long now = Environment.TickCount64;
+        while (_corpses.Count > 0 && now - _corpses.Peek().RetiredMs >= SourceReapDelayMs)
+        {
+            MediaSource source = _corpses.Dequeue().Source;
+            try
+            {
+                source.Dispose();
+            }
+            catch (Exception ex)
+            {
+                // 收尸收出问题不往上抛：宁可留一套管线等 GC，也不能把换台打断
+                System.Diagnostics.Debug.WriteLine("[Stage] 旧播放源回收失败：" + ex.Message);
+            }
+        }
+
+        if (_corpses.Count == 0)
+        {
+            _corpsesTimer?.Stop();
+        }
+    }
+
     private static void DeleteTempFile(string? path)
     {
         if (path is null)
@@ -1106,6 +1458,9 @@ public sealed partial class VideoStageControl : UserControl
         public TranslateTransform Transform => (TranslateTransform)Layer.RenderTransform;
 
         public MediaSource? Source { get; set; }
+
+        /// <summary>这根通道当前用的取数流：拖进度条时要拿它预热 seek 落点，别让 Media Foundation 去发同步 HTTP。</summary>
+        public HttpRangeStream? Stream { get; set; }
 
         public string? TempPath { get; set; }
 

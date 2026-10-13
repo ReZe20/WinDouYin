@@ -8,11 +8,13 @@
     mc:Ignorable="d">
 
     <!-- 官方网页 d36606e4 实测（125% DPI 换算成 DIP）：
-         文字左缘距画面左缘 16；堆底距底控条顶 12（控条高 36 → 距舞台底 48）；正文折行宽约 300。
+         文字左缘距画面左缘 16；正文折行宽约 300。
          作者行：名 18 纯白 SemiBold，"·"与时间 12 九成白；正文 14、行高 22.4；话题黄 #FACE15 SemiBold（行内）。
          名字放不下时在代码里截成"前缀…"，右侧"· 时间"整段永远完整。
+         底边距取 16（与底部面板的 16 底边距同一档）：面板收起时标题沉到底，
+         面板上浮时由 VideoStageControl.InfoLift 把整块抬到面板顶缘之上，所以这里不再预留控条高度。
          纯展示浮层，不吃指针（滚轮穿透给换台）。 -->
-    <Grid Margin="16,0,16,48"
+    <Grid Margin="16,0,16,16"
           HorizontalAlignment="Left"
           VerticalAlignment="Bottom"
           IsHitTestVisible="False">

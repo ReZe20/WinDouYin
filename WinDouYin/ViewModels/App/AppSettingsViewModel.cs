@@ -13,8 +13,19 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial string StartupPage { get; set; } = "Featured";
 
-    public void LoadFrom(AppSettings settings) =>
-        StartupPage = string.IsNullOrEmpty(settings.StartupPage) ? "Featured" : settings.StartupPage;
+    /// <summary>播放音量（0~100）。播放组件按这个值同时设两个声道，换台才不会掉回 100%。</summary>
+    [ObservableProperty]
+    public partial int Volume { get; set; } = 100;
 
-    public void SaveTo(AppSettings settings) => settings.StartupPage = StartupPage;
+    public void LoadFrom(AppSettings settings)
+    {
+        StartupPage = string.IsNullOrEmpty(settings.StartupPage) ? "Featured" : settings.StartupPage;
+        Volume = Math.Clamp(settings.Volume, 0, 100);
+    }
+
+    public void SaveTo(AppSettings settings)
+    {
+        settings.StartupPage = StartupPage;
+        settings.Volume = Volume;
+    }
 }

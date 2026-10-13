@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="WinDouYin.Controls.AccountBadge"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:WinDouYin.Controls"
+    xmlns:conv="using:WinDouYin.Converters"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <UserControl.Resources>
+        <conv:BoolToVisibilityConverter x:Key="BoolToVisibility" />
+    </UserControl.Resources>
+
+    <!-- Button 默认 MinWidth=40/MinHeight=32 会把方格子撑成椭圆，所以显式归零；
+         空隙靠缩小字形得到，圆框本身不放大。
+         点格子弹账号菜单（Flyout）：头部亮"登的是谁"，按钮按登录态现算（开时 SyncMenuState） -->
+    <Button x:Name="AvatarButton"
+            Width="34"
+            Height="34"
+            MinWidth="0"
+            MinHeight="0"
+            Padding="0"
+            Background="Transparent"
+            BorderThickness="0"
+            ToolTipService.ToolTip="{x:Bind AccountTip}">
+        <Button.Flyout>
+            <Flyout x:Name="AccountFlyout"
+                    Placement="BottomEdgeAlignedRight"
+                    ShouldConstrainToRootBounds="True">
+                <StackPanel MinWidth="216"
+                            Spacing="4">
+                    <Grid x:Name="FlyoutHeader"
+                          ColumnSpacing="10"
+                          Margin="4,4,4,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Ellipse Width="28"
+                                 Height="28">
+                            <Ellipse.Fill>
+                                <ImageBrush ImageSource="{x:Bind ViewModel.LoginVM.Avatar, Mode=OneWay}"
+                                            Stretch="UniformToFill" />
+                            </Ellipse.Fill>
+                        </Ellipse>
+                        <TextBlock Grid.Column="1"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"
+                                   Text="{x:Bind ViewModel.LoginVM.Nickname, Mode=OneWay}" />
+                    </Grid>
+                    <Button x:Name="FlyoutLogin"
+                            x:Uid="AccountFlyout_Login"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            Click="OnFlyoutLogin" />
+                    <Button x:Name="FlyoutReopen"
+                            x:Uid="AccountFlyout_Reopen"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            Click="OnFlyoutLogin" />
+                    <Button x:Name="FlyoutSignOut"
+                            x:Uid="AccountFlyout_SignOut"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            Click="OnFlyoutSignOut" />
+                </StackPanel>
+            </Flyout>
+        </Button.Flyout>
+        <Grid Width="34"
+              Height="34">
+            <Ellipse Stroke="{ThemeResource TextFillColorSecondaryBrush}"
+                     StrokeThickness="1"
+                     Visibility="{x:Bind ViewModel.LoginVM.IsGlyphVisible, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+            <FontIcon FontSize="11"
+                      HorizontalAlignment="Center"
+                      VerticalAlignment="Center"
+                      Glyph="&#xE710;"
+                      Visibility="{x:Bind ViewModel.LoginVM.IsGlyphVisible, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+            <Ellipse Visibility="{x:Bind ViewModel.LoginVM.IsAvatarVisible, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                <Ellipse.Fill>
+                    <ImageBrush ImageSource="{x:Bind ViewModel.LoginVM.Avatar, Mode=OneWay}"
+                                Stretch="UniformToFill" />
+                </Ellipse.Fill>
+            </Ellipse>
+        </Grid>
+    </Button>
+</UserControl>
