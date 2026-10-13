@@ -20,7 +20,8 @@ internal sealed class HttpRangeStream : Stream
 
     // Media Foundation 会从自己的线程上同时喂视频与音频解码器，读取与 seek 必须串行，
     // 否则偶发的"读数错位"会在播放中途表现为 DecodingError。
-    private byte[] _chunk = [];
+    // 工作缓冲整条流只租一根、Dispose 时归还：原来每次补取都 new 一根 1MB，一条视频就是几百次大对象分配
+    private readonly byte[] _chunk = MediaCache.RentBuffer();
     private long _length = -1;
     private long _chunkStart = -1;
     private int _chunkLength;
@@ -28,6 +29,10 @@ internal sealed class HttpRangeStream : Stream
 
     // 出过一次事就彻底收手：解码器还在轮询读数，再抛第二次就是第二次存根异常
     private bool _dead;
+    private bool _released;
+
+    // 读前向同一时刻只允许一根链在跑：视频与音频两条读线程都在填块，不然会各发一份重复请求
+    private int _warmBusy;
 
     public HttpRangeStream(string url) => _url = url;
 
@@ -144,7 +149,21 @@ internal sealed class HttpRangeStream : Stream
     protected override void Dispose(bool disposing)
     {
         // 流适配器回收我们时（换台收尾、GC 兜底），MF 那边很可能还有一读在路上：标记死透，之后一律按 EOF 回
-        _dead = true;
+        // 归还工作缓冲要在同一把锁里排队：判死之后没人再碰 _chunk，才敢把它交回池子。
+        // 一根数组只能交回去一次——Close 和 Dispose 走的是同一条路，重复入池会让池子把同一根数组租给两家
+        bool release;
+        lock (_gate)
+        {
+            _dead = true;
+            release = !_released;
+            _released = true;
+        }
+
+        if (release)
+        {
+            MediaCache.ReturnBuffer(_chunk);
+        }
+
         base.Dispose(disposing);
     }
 
@@ -197,14 +216,14 @@ internal sealed class HttpRangeStream : Stream
 
     private void FillChunk(long from)
     {
-        // 按 1MB 对齐块取：块号=起点/1MB。命中缓存直接从内存喂——回看/切回来的地址一个网络请求都不用发
+        // 按 1MB 对齐块取：块号=起点/1MB。命中缓存直接把槽内容拷进本流的工作缓冲——回看/切回来的地址一个网络请求都不用发
         long blockStart = from / MediaCache.BlockSize * MediaCache.BlockSize;
-        if (MediaCache.TryGet(_url, blockStart / MediaCache.BlockSize, out byte[] data, out int length, out long totalLength))
+        if (MediaCache.TryGet(_url, blockStart / MediaCache.BlockSize, _chunk, out int length, out long totalLength))
         {
-            _chunk = data;
             _chunkStart = blockStart;
             _chunkLength = length;
             _length = totalLength;
+            WarmAhead(blockStart, totalLength);
             return;
         }
 
@@ -214,6 +233,104 @@ internal sealed class HttpRangeStream : Stream
             .GetAwaiter()
             .GetResult();
         FillFromResponse(response, blockStart);
+        WarmAhead(blockStart, _length);
+    }
+
+    /// <summary>
+    /// 读前向：刚服务完一块，就顺手把后面三块用异步路径取进缓存（约 3MB，按常见码率够垫 10~30 秒）。
+    /// 因为 FillChunk 是跑在 Media Foundation 自己的读线程上的同步取数——缓存一 miss 就是 100~300ms 断供，
+    /// 解码器等不到字节就掉帧。回看要 seek 到中途，那一块多半早被回收（槽池只有 48 块，长视频一段就能占满），
+    /// 所以症状偏偏是往回切才明显。命中缓存时这里也会被再排一次，于是读前向一路跟着播放点走。
+    /// </summary>
+    private void WarmAhead(long blockStart, long total)
+    {
+        long from = blockStart + MediaCache.BlockSize;
+        if (total <= from || Interlocked.Exchange(ref _warmBusy, 1) == 1)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await WarmRangeAsync(from, Math.Min(total, from + 3L * MediaCache.BlockSize), CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                // 预取失败不算这条流的死：正常读取路径自己会再试一次，那里才有判据
+                System.Diagnostics.Debug.WriteLine("[HttpRangeStream] 预取失败：" + ex.Message + " | " + _url);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _warmBusy, 0);
+            }
+        });
+    }
+
+    /// <summary>
+    /// 装载阶段主动预热一段字节：调用方知道这条地址上次停在哪（秒），按比例换成字节偏移，
+    /// 在把流交给 Media Foundation 之前先把落点那几块取进内存——否则 seek 落点的第一读就是同步 HTTP，那一下就是掉帧。
+    /// </summary>
+    public async Task WarmAsync(long fromByte, CancellationToken ct)
+    {
+        long total = Length;
+        if (total <= fromByte)
+        {
+            return;
+        }
+
+        long start = fromByte / MediaCache.BlockSize * MediaCache.BlockSize;
+        await WarmRangeAsync(start, Math.Min(total, start + 3L * MediaCache.BlockSize), ct);
+    }
+
+    private async Task WarmRangeAsync(long from, long to, CancellationToken ct)
+    {
+        for (long start = from; start < to; start += MediaCache.BlockSize)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!MediaCache.Has(_url, start / MediaCache.BlockSize))
+            {
+                await CacheBlockAsync(start, ct);
+            }
+        }
+    }
+
+    private async Task CacheBlockAsync(long blockStart, CancellationToken ct)
+    {
+        using HttpResponseMessage response = await Http.SendAsync(
+            NewRequest(_url, blockStart, blockStart + MediaCache.BlockSize - 1),
+            HttpCompletionOption.ResponseHeadersRead,
+            ct);
+
+        if (response.StatusCode != HttpStatusCode.PartialContent)
+        {
+            return;
+        }
+
+        byte[] buffer = MediaCache.RentBuffer();
+        try
+        {
+            int got = 0;
+            using Stream body = await response.Content.ReadAsStreamAsync(ct);
+            int n;
+            while (got < MediaCache.BlockSize && (n = await body.ReadAsync(buffer.AsMemory(got, MediaCache.BlockSize - got), ct)) > 0)
+            {
+                got += n;
+            }
+
+            long total = response.Content.Headers.ContentRange?.Length ?? -1;
+
+            // 和同步路径同一条规矩：只有拿满这一块才进缓存，短读的块留着会让后续读取吃到空洞
+            if (total > 0 && got == Math.Min((long)MediaCache.BlockSize, total - blockStart))
+            {
+                MediaCache.Put(_url, blockStart / MediaCache.BlockSize, buffer, got, total);
+            }
+        }
+        finally
+        {
+            MediaCache.ReturnBuffer(buffer);
+        }
     }
 
     /// <summary>
@@ -230,9 +347,8 @@ internal sealed class HttpRangeStream : Stream
                 return;
             }
 
-            if (MediaCache.TryGet(_url, 0, out byte[] data, out int length, out long totalLength))
+            if (MediaCache.TryGet(_url, 0, _chunk, out int length, out long totalLength))
             {
-                _chunk = data;
                 _chunkStart = 0;
                 _chunkLength = length;
                 _length = totalLength;
@@ -270,23 +386,21 @@ internal sealed class HttpRangeStream : Stream
                 ?? throw new InvalidOperationException("响应里没有视频长度");
         }
 
-        var data = new byte[MediaCache.BlockSize];
         int got = 0;
         using Stream body = response.Content.ReadAsStream();
         int n;
-        while (got < data.Length && (n = body.Read(data, got, data.Length - got)) > 0)
+        while (got < MediaCache.BlockSize && (n = body.Read(_chunk, got, MediaCache.BlockSize - got)) > 0)
         {
             got += n;
         }
 
-        _chunk = data;
         _chunkStart = blockStart;
         _chunkLength = got;
 
-        // 只有拿满这一块才进缓存：短读的块留着会让后续读取吃到空洞
+        // 只有拿满这一块才进缓存：短读的块留着会让后续读取吃到空洞。Put 是拷进槽，_chunk 之后照旧归本流用
         if (got == Math.Min(MediaCache.BlockSize, _length - blockStart))
         {
-            MediaCache.Put(_url, blockStart / MediaCache.BlockSize, data, got, _length);
+            MediaCache.Put(_url, blockStart / MediaCache.BlockSize, _chunk, got, _length);
         }
     }
 

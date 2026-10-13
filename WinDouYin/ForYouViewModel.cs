@@ -4,7 +4,22 @@ using WinDouYin.Native;
 
 namespace WinDouYin;
 
-public sealed record VideoItem(string Id, string Desc, string Author, string PlayUrl, string CoverUrl, long CreateTime);
+/// <summary>
+/// 推荐流里的一条。计数在报文里是裸整数，右侧竖排要的是"12.4w"这种，
+/// 所以在这里预格式化成属性给 x:Bind 直接吃，不引转换器。
+/// </summary>
+public sealed record VideoItem(
+    string Id, string Desc, string Author, string PlayUrl, string CoverUrl, long CreateTime,
+    string SecUid, string Avatar, int Digg, int Comment, int Collect, int Share, int Width, int Height)
+{
+    public string DiggText => CountText.Format(Digg);
+
+    public string CommentText => CountText.Format(Comment);
+
+    public string CollectText => CountText.Format(Collect);
+
+    public string ShareText => CountText.Format(Share);
+}
 
 public sealed partial class ForYouViewModel : ObservableObject
 {
@@ -12,9 +27,14 @@ public sealed partial class ForYouViewModel : ObservableObject
     // 阈值要大于单页条数（8），让预取在还剩一页多时就启动，把 900ms 间隔+网络藏在正在看的视频背后。
     private const int PrefetchThreshold = 12;
 
-    // 每次翻页带出去给服务端的已推 id 窗口，和落盘保留的历史上限
-    private const int PresentedWindow = 50;
+    // 每次翻页带出去给服务端的已推 id 窗口，和落盘保留的历史上限。
+    // 窗口实测过 50/200：匿名会话的返回池几乎全落在历史里，服务端只按 presented_ids 去重，
+    // 带 50 时一批 20 条里净新增 0~3 条，带 200 才稳定起来；再大就是 4KB 以上的 URL，没测过别乱加。
+    private const int PresentedWindow = 200;
     private const int HistoryCap = 400;
+
+    // 一批并发几发翻页：单发只回 2~6 条，并发 4 发实测净新增速率约是串行的两倍
+    private const int BurstFanout = 4;
 
     // 跨进程记住看过哪些条：重启后拿最近这批当 presented_ids 发出去，服务端就不会重播上次的推荐
     private static readonly string HistoryPath =
@@ -106,6 +126,10 @@ public sealed partial class ForYouViewModel : ObservableObject
         return _fetching;
     }
 
+    private static VideoItem ItemOf(NativeCard card) => new(
+        card.Id, card.Desc, card.Author, card.Play, card.Cover, card.CreateTime,
+        card.SecUid, card.Avatar, card.Digg, card.Comment, card.Collect, card.Share, card.Width, card.Height);
+
     private async Task FetchPageAsync()
     {
         // 把最近看过的 id 交给服务端（presented_ids），让它别再回吐旧条目；_history 跨进程保留，重启也接得上
@@ -115,15 +139,38 @@ public sealed partial class ForYouViewModel : ObservableObject
             presented.Add(_history[i]);
         }
 
-        IReadOnlyList<NativeCard> page = await FeedService.Feed.NextPageAsync(presented, CancellationToken.None);
+        IReadOnlyList<NativeCard> page = await FeedService.Feed.NextBurstAsync(presented, BurstFanout, CancellationToken.None);
         bool grew = false;
         foreach (NativeCard card in page)
         {
             // _seenIds.Add 返回 false 表示这条历史里已经推过——跳过，杜绝跨会话的重复条目
             if (card.Play.Length > 0 && _seenIds.Add(card.Id))
             {
-                _items.Add(new VideoItem(card.Id, card.Desc, card.Author, card.Play, card.Cover, card.CreateTime));
+                _items.Add(ItemOf(card));
                 _history.Add(card.Id);
+                grew = true;
+            }
+        }
+
+        // 一批全是老条目时不能空手而归：匿名会话的推荐池就那么大，历史只会越攒越长，
+        // 严格去重会把整批都判成"看过"，库存见底就是黑屏没得播。宁可重播最久没看的那条。
+        if (!grew)
+        {
+            NativeCard? replay = null;
+            int oldest = int.MaxValue;
+            foreach (NativeCard c in page)
+            {
+                int at = c.Play.Length > 0 && c.Id != Current?.Id ? _history.IndexOf(c.Id) : -1;
+                if (at >= 0 && at < oldest)
+                {
+                    oldest = at;
+                    replay = c;
+                }
+            }
+
+            if (replay is not null)
+            {
+                _items.Add(ItemOf(replay));
                 grew = true;
             }
         }

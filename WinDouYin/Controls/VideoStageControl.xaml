@@ -58,8 +58,12 @@
             </Grid>
         </Grid>
 
-        <!-- 信息区：不参与浮动面板显隐，常驻 -->
-        <controls:VideoInfoControl x:Name="Info" />
+        <!-- 信息区：不参与浮动面板显隐，常驻；但有自己的位移变换，面板上浮时跟着一起上浮（见 ShowPanel/TryHidePanel） -->
+        <controls:VideoInfoControl x:Name="Info">
+            <controls:VideoInfoControl.RenderTransform>
+                <TranslateTransform x:Name="InfoTransform" />
+            </controls:VideoInfoControl.RenderTransform>
+        </controls:VideoInfoControl>
 
         <!-- 加载/缓冲提示：换台装载中或播放器 Buffering/Opening 时亮，播起来或出错即收 -->
         <ProgressRing x:Name="StageLoading"
@@ -313,9 +317,9 @@
                             <TextBlock Text="智能" FontSize="12" Foreground="#CCFFFFFF" />
                         </Button>
 
-                        <!-- 倍速 -->
+                        <!-- 倍速：点击循环 0.75/1/1.25/1.5/2，按钮文字跟着显示当前档 -->
                         <Button x:Name="SpeedButton" Style="{StaticResource PanelBtnStyle}" Click="OnSpeedClick">
-                            <TextBlock Text="倍速" FontSize="12" Foreground="#CCFFFFFF" />
+                            <TextBlock x:Name="SpeedLabel" Text="倍速" FontSize="12" Foreground="#CCFFFFFF" />
                         </Button>
 
                         <!-- 设置 -->

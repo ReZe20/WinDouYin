@@ -10,21 +10,28 @@ namespace WinDouYin.Controls;
 
 /// <summary>
 /// 模糊封面铺底：拉封面图 → 缩到 128 宽 → 三趟盒式模糊（近似高斯）→ SoftwareBitmapSource。
+/// 同一条取图+解码管线也服务作者头像（<see cref="LoadAvatarAsync"/>，缩到 96 宽、不模糊）。
 /// WinUI 3 没有内置模糊特效（Microsoft.WinUI.xml 里既没有 BlurEffect 也没有 CompositionEffectBrush），
 /// Win2D 又不在依赖里，所以走这套 CPU 方案：128 宽的图铺满上千像素的舞台，本身就是重糊，盒式模糊只是再抹掉残余细节。
 /// </summary>
 internal static class BlurCover
 {
     private const int TargetWidth = 128;
+    private const int AvatarWidth = 96;
     private const int BlurRadius = 6;
-    private const int MaxEntries = 12;
+    private const int MaxEntries = 24;
 
     private static readonly HttpClient Http = new();
     private static readonly Dictionary<string, SoftwareBitmapSource> Cache = new(StringComparer.Ordinal);
     private static readonly Queue<string> CacheOrder = new();
 
-    /// <summary>必须在 UI 线程调用（SoftwareBitmapSource 是 XAML 对象）；拿不到封面返回 null，铺底退化成黑。</summary>
-    public static async Task<SoftwareBitmapSource?> LoadAsync(string url)
+    /// <summary>模糊铺底封面。必须在 UI 线程调用（SoftwareBitmapSource 是 XAML 对象）；拿不到返回 null，铺底退化成黑。</summary>
+    public static Task<SoftwareBitmapSource?> LoadAsync(string url) => LoadCoreAsync(url, TargetWidth, blur: true);
+
+    /// <summary>作者头像：只缩小、不模糊。同样必须从 UI 线程调用。</summary>
+    public static Task<SoftwareBitmapSource?> LoadAvatarAsync(string url) => LoadCoreAsync(url, AvatarWidth, blur: false);
+
+    private static async Task<SoftwareBitmapSource?> LoadCoreAsync(string url, int width, bool blur)
     {
         if (url.Length == 0)
         {
@@ -38,7 +45,7 @@ internal static class BlurCover
                 return cached;
             }
 
-            SoftwareBitmap? bitmap = await Task.Run(() => FetchAsync(url));
+            SoftwareBitmap? bitmap = await Task.Run(() => FetchAsync(url, width, blur));
             if (bitmap is null)
             {
                 System.Diagnostics.Debug.WriteLine("[BlurCover] 解码返回 null：" + url);
@@ -64,22 +71,22 @@ internal static class BlurCover
         }
     }
 
-    private static async Task<SoftwareBitmap?> FetchAsync(string url)
+    private static async Task<SoftwareBitmap?> FetchAsync(string url, int width, bool blur)
     {
         try
         {
-            return await DecodeAsync(url);
+            return await DecodeAsync(url, width, blur);
         }
         catch (Exception) when (url.Contains("webp", StringComparison.Ordinal))
         {
             // 抖音封面模板后缀多为 webp，而 Windows 的 WebP 解码支持是要另装的可选组件；
             // 换 jpeg 后缀让图床转码再解一次，WIC 对 JPEG 是必装能力。
             int at = url.LastIndexOf("webp", StringComparison.Ordinal);
-            return await DecodeAsync(url[..at] + "jpeg" + url[(at + 4)..]);
+            return await DecodeAsync(url[..at] + "jpeg" + url[(at + 4)..], width, blur);
         }
     }
 
-    private static async Task<SoftwareBitmap?> DecodeAsync(string url)
+    private static async Task<SoftwareBitmap?> DecodeAsync(string url, int width, bool blur)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.TryAddWithoutValidation("User-Agent", DouyinClient.DefaultUserAgent);
@@ -105,8 +112,7 @@ internal static class BlurCover
         random.Seek(0);
         BitmapDecoder decoder = await BitmapDecoder.CreateAsync(random);
 
-        int width = TargetWidth;
-        int height = Math.Max(1, (int)Math.Round(decoder.PixelHeight * (double)TargetWidth / decoder.PixelWidth));
+        int height = Math.Max(1, (int)Math.Round(decoder.PixelHeight * (double)width / decoder.PixelWidth));
         var transform = new BitmapTransform
         {
             ScaledWidth = (uint)width,
@@ -121,7 +127,10 @@ internal static class BlurCover
             ColorManagementMode.DoNotColorManage);
 
         byte[] pixels = data.DetachPixelData();
-        Blur(pixels, width, height);
+        if (blur)
+        {
+            Blur(pixels, width, height);
+        }
         return SoftwareBitmap.CreateCopyFromBuffer(
             CryptographicBuffer.CreateFromByteArray(pixels),
             BitmapPixelFormat.Bgra8,

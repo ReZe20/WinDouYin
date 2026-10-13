@@ -26,6 +26,9 @@ public partial class SettingsViewModel : ObservableObject
     // ==== 子 VM ====
     public AppSettingsViewModel AppSettingsVM { get; } = new();
 
+    /// <summary>登录态不参与 settings.json 的防抖保存：它落在 session.cookies.json，由扫码流程自己写。</summary>
+    public LoginViewModel LoginVM { get; } = new();
+
     public SettingsViewModel(IConfigService configService)
     {
         _configService = configService;

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="WinDouYin.Views.VideoPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:WinDouYin.Controls"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <!-- 一条视频一整页：视频舞台 + 信息区 + 右侧竖排 + 控制条都在 VlcStageControl 里，
+         页面只负责把这一条的数据接上去。
+         页面刻意**不**缓存（其余页面都是 Required）：换台就是换页，旧页连同它的原生播放句柄
+         一起卸载（见 VlcStageControl.Teardown），不复用、不残留。 -->
+    <Grid>
+        <controls:VlcStageControl x:Name="Stage"
+                                  Source="{x:Bind Args.Item.PlayUrl, Mode=OneWay}"
+                                  Cover="{x:Bind Args.Item.CoverUrl, Mode=OneWay}"
+                                  VideoWidth="{x:Bind Args.Item.Width, Mode=OneWay}"
+                                  VideoHeight="{x:Bind Args.Item.Height, Mode=OneWay}"
+                                  Author="{x:Bind Args.Item.Author, Mode=OneWay}"
+                                  TimeText="{x:Bind Args.ViewModel.TimeText, Mode=OneWay}"
+                                  Desc="{x:Bind Args.Item.Desc, Mode=OneWay}"
+                                  Avatar="{x:Bind Args.Item.Avatar, Mode=OneWay}"
+                                  DiggText="{x:Bind Args.Item.DiggText, Mode=OneWay}"
+                                  CommentText="{x:Bind Args.Item.CommentText, Mode=OneWay}"
+                                  CollectText="{x:Bind Args.Item.CollectText, Mode=OneWay}"
+                                  ShareText="{x:Bind Args.Item.ShareText, Mode=OneWay}"
+                                  Volume="{x:Bind Settings.AppSettingsVM.Volume, Mode=TwoWay}" />
+        <TextBlock Text="{x:Bind Args.ViewModel.Status, Mode=OneWay}"
+                   Foreground="#FFFFFFFF"
+                   Margin="8"
+                   HorizontalAlignment="Left"
+                   VerticalAlignment="Top" />
+    </Grid>
+</Page>
