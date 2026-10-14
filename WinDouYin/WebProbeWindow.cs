@@ -1,0 +1,253 @@
+using System.Text;
+using System.Text.Json;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.Web.WebView2.Core;
+using Windows.Graphics;
+
+namespace WinDouYin;
+
+/// <summary>
+/// 开发用探针窗口：<c>WinDouYin.exe --webprobe</c> 只开它，不开主窗。
+/// 一个**看得见、能点**的 WebView2，开在固定的 profile 上（<c>%LOCALAPPDATA%\WinDouYin\webprobe-profile</c>，
+/// 登录态能留住、重启不丢），并且整个网络层挂着 CDP 抓包——
+/// 凡是打在抖音上的请求与响应（**全套请求头、query、body、状态、响应头名、响应体**）都落进
+/// <c>%LOCALAPPDATA%\WinDouYin\webprobe.log</c>。
+///
+/// 为什么要有它（2026-10-14）：发弹幕/点赞这些**写**接口在纯 C# 那条路上会回 200 空包（被服务端丢），
+/// 而浏览器里同样的操作没事——要把"浏览器到底多带了什么"逐字看清，就得有个能真发、又能抓的地方。
+/// 它顺带就是"写操作走 WebView2"那条备选路线的原型。
+/// 日志里 **Cookie 与 Set-Cookie 的值一律不落**（只留名字），凭据不外流。
+/// </summary>
+internal sealed class WebProbeWindow : Window
+{
+    private const string StartUrl = "https://www.douyin.com/video/7684255763782520107";
+
+    private static readonly string FolderPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin");
+
+    private static readonly string ProfileDir = Path.Combine(FolderPath, "webprobe-profile");
+    private static readonly string LogPath = Path.Combine(FolderPath, "webprobe.log");
+    private static readonly object Gate = new();
+
+    /// <summary>哪些请求要"全过程"记（其余只记一行）。</summary>
+    private static readonly string[] Watch =
+    [
+        "/danmaku/", "mssdk", "asgw", "web/report", "web_sign", "ticket", "passport", "collect", "commit",
+    ];
+
+    private readonly WebView2 _view = new();
+    private readonly TextBlock _status = new()
+    {
+        FontSize = 12,
+        TextWrapping = TextWrapping.Wrap,
+        Margin = new Thickness(10, 6, 10, 6),
+        Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+    };
+
+    /// <summary>requestId → url，loadingFinished 时拿它认领响应体。</summary>
+    private readonly Dictionary<string, string> _pending = [];
+
+    public WebProbeWindow()
+    {
+        Title = "WinDouYin 探针：在这个窗口里登录并发弹幕";
+
+        var panel = new Grid { Background = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 18, 18, 20)) };
+        panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        panel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(_status, 0);
+        Grid.SetRow(_view, 1);
+        panel.Children.Add(_status);
+        panel.Children.Add(_view);
+
+        _status.Text = "起 WebView2…（这个窗口里的每一步请求都会被记进 webprobe.log）";
+        Content = panel;
+        AppWindow.Resize(new SizeInt32(1180, 860));
+
+        _view.CoreWebView2Initialized += (_, _) => OnCoreReady();
+        _ = InitAsync();
+    }
+
+    private async Task InitAsync()
+    {
+        try
+        {
+            // 固定 profile：登录态留住（别用默认的临时目录，重启就没了）
+            var options = new CoreWebView2EnvironmentOptions();
+            CoreWebView2Environment env = await CoreWebView2Environment.CreateWithOptionsAsync(null, ProfileDir, options);
+            await _view.EnsureCoreWebView2Async(env);
+        }
+        catch (Exception ex)
+        {
+            Note("起不了内核：" + ex.Message);
+        }
+    }
+
+    private void OnCoreReady()
+    {
+        CoreWebView2 core = _view.CoreWebView2;
+        core.Settings.AreDevToolsEnabled = true;
+        core.Settings.IsStatusBarEnabled = false;
+
+        core.GetDevToolsProtocolEventReceiver("Network.requestWillBeSent").DevToolsProtocolEventReceived +=
+            (_, e) => OnRequestSent(e.ParameterObjectAsJson);
+        core.GetDevToolsProtocolEventReceiver("Network.responseReceived").DevToolsProtocolEventReceived +=
+            (_, e) => OnResponse(e.ParameterObjectAsJson);
+        core.GetDevToolsProtocolEventReceiver("Network.loadingFinished").DevToolsProtocolEventReceived +=
+            (_, e) => OnLoadingFinished(e.ParameterObjectAsJson);
+        _ = core.CallDevToolsProtocolMethodAsync("Network.enable", "{}");
+
+        _view.Source = new Uri(StartUrl);
+        Note("抓包已挂。步骤：① 右上角登录（扫码）② 视频下方找弹幕输入框发一条「测试一下」③ 发完告诉我。日志：webprobe.log");
+    }
+
+    private void OnRequestSent(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            JsonElement p = doc.RootElement;
+            if (!p.TryGetProperty("request", out JsonElement req))
+            {
+                return;
+            }
+
+            string url = req.TryGetProperty("url", out JsonElement u) ? u.GetString() ?? string.Empty : string.Empty;
+            string method = req.TryGetProperty("method", out JsonElement m) ? m.GetString() ?? string.Empty : string.Empty;
+            string id = p.TryGetProperty("requestId", out JsonElement r) ? r.GetString() ?? string.Empty : string.Empty;
+            _pending[id] = url;
+
+            bool watched = Watch.Any(w => url.Contains(w, StringComparison.OrdinalIgnoreCase));
+            if (!watched)
+            {
+                return;   // 没在观察名单里的只当作背景噪音
+            }
+
+            var sb = new StringBuilder();
+            sb.Append("\n>>> ").Append(DateTime.Now.ToString("HH:mm:ss.fff")).Append(' ').Append(method).Append(' ').Append(url);
+
+            if (req.TryGetProperty("headers", out JsonElement hs) && hs.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty h in hs.EnumerateObject())
+                {
+                    // Cookie 绝不落值——只报它有几枚
+                    if (h.Name.Equals("cookie", StringComparison.OrdinalIgnoreCase))
+                    {
+                        int n = (h.Value.GetString() ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries).Length;
+                        sb.Append("\n    cookie: (").Append(n).Append(" 枚，值不落日志)");
+                        continue;
+                    }
+
+                    sb.Append("\n    ").Append(h.Name).Append(": ").Append(h.Value.GetString());
+                }
+            }
+
+            string? post = req.TryGetProperty("postData", out JsonElement pd) ? (pd.ValueKind == JsonValueKind.String ? pd.GetString() : pd.ToString()) : null;
+            if (!string.IsNullOrEmpty(post))
+            {
+                sb.Append("\n    body: ").Append(post.Length > 1200 ? post[..1200] + "…" : post);
+            }
+
+            Write(sb.ToString());
+        }
+        catch (Exception ex)
+        {
+            Write("!! requestWillBeSent 解析失败：" + ex.Message);
+        }
+    }
+
+    private void OnResponse(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            JsonElement p = doc.RootElement;
+            if (!p.TryGetProperty("response", out JsonElement resp))
+            {
+                return;
+            }
+
+            string url = resp.TryGetProperty("url", out JsonElement u) ? u.GetString() ?? string.Empty : string.Empty;
+            if (!Watch.Any(w => url.Contains(w, StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+
+            int status = resp.TryGetProperty("status", out JsonElement s) && s.TryGetInt32(out int sv) ? sv : 0;
+            var sb = new StringBuilder();
+            sb.Append("\n<<< ").Append(DateTime.Now.ToString("HH:mm:ss.fff")).Append(' ').Append(status).Append(' ').Append(url);
+            if (resp.TryGetProperty("headers", out JsonElement hs) && hs.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty h in hs.EnumerateObject())
+                {
+                    if (h.Name.Equals("set-cookie", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string raw = h.Value.GetString() ?? string.Empty;
+                        int eq = raw.IndexOf('=');
+                        sb.Append("\n    set-cookie: ").Append(eq > 0 ? raw[..eq].Trim() : raw.Trim());
+                        continue;
+                    }
+
+                    if (h.Name.StartsWith("x-", StringComparison.OrdinalIgnoreCase) || h.Name is "content-type" or "content-length")
+                    {
+                        sb.Append("\n    ").Append(h.Name).Append(": ").Append(h.Value.GetString());
+                    }
+                }
+            }
+
+            Write(sb.ToString());
+        }
+        catch (Exception ex)
+        {
+            Write("!! responseReceived 解析失败：" + ex.Message);
+        }
+    }
+
+    private async void OnLoadingFinished(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            string id = doc.RootElement.TryGetProperty("requestId", out JsonElement r) ? r.GetString() ?? string.Empty : string.Empty;
+            if (id.Length == 0 || !_pending.TryGetValue(id, out string? url))
+            {
+                return;
+            }
+
+            _pending.Remove(id);
+            if (!url.Contains("/danmaku/", StringComparison.OrdinalIgnoreCase)
+                && !url.Contains("mssdk", StringComparison.OrdinalIgnoreCase)
+                && !url.Contains("asgw", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            string args = "{\"requestId\":" + JsonSerializer.Serialize(id) + "}";
+            string body = await _view.CoreWebView2.CallDevToolsProtocolMethodAsync("Network.getResponseBody", args);
+            Write("\n    resp-body: " + (body.Length > 1200 ? body[..1200] + "…" : body));
+        }
+        catch (Exception ex)
+        {
+            Write("!! getResponseBody 失败：" + ex.Message);
+        }
+    }
+
+    private void Note(string text) => _status.Text = text;
+
+    private static void Write(string text)
+    {
+        try
+        {
+            lock (Gate)
+            {
+                Directory.CreateDirectory(FolderPath);
+                File.AppendAllText(LogPath, text + "\n", Encoding.UTF8);
+            }
+        }
+        catch (IOException)
+        {
+            // 日志写不进去不该把探针弄挂
+        }
+    }
+}

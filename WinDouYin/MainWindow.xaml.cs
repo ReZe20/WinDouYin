@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Windows.Graphics;
 using WinDouYin.Controls;
 using WinDouYin.Views;
@@ -101,6 +102,12 @@ public sealed partial class MainWindow : Window
             _titlebarSettle.Stop();
             _titlebarSettle.Start();
         };
+
+        // 沉浸态跨控件共享：舞台那颗按钮翻状态，这里收顶栏、藏侧边栏、亮左上角关闭按钮
+        Chrome.ImmersiveChanged += ApplyImmersive;
+
+        // 主窗口关掉时把小窗一起收掉：它挂着那条播放器，留着就成一个没有回处的窗口
+        Closed += (_, _) => MiniPlayerWindow.Current?.CloseWithoutReturn();
 
         // 内置设置项不会被 MenuItemTemplate 套用，且自带 AnimatedIcon 会与竖排模板重复；换成竖排模板并清掉图标
         Nav.Loaded += (_, _) =>
@@ -299,15 +306,174 @@ public sealed partial class MainWindow : Window
         NavFreeze.RenderTransform = null;
     }
 
+    /// <summary>进出沉浸的时长：一眼看得出是"滑过去"，又不拖沓。</summary>
+    private const double ImmersiveMilliseconds = 220;
+
+    /// <summary>顶栏高度，与 XAML 里 AppTitleBar.Height 一致：折叠动画要从它算起。</summary>
+    private const double TitleBarHeight = 48;
+
+    /// <summary>侧边栏宽度，与 XAML 里 Nav.OpenPaneLength 一致。</summary>
+    private const double PaneWidth = 72;
+
+    /// <summary>
+    /// 沉浸（程序内全屏）：顶栏收掉、侧边栏滑出屏，左上角亮一颗关闭按钮。两边都不硬切。
+    /// 退沉浸时顺手把"真全屏"也退了：全屏是"窗口满屏 + 收栏"合起来才算视频全屏，
+    /// 光把栏放回来、窗口还满着，看着就是没退出（Esc 与左上角关闭按钮都走这条）。
+    /// </summary>
+    private void ApplyImmersive(bool on)
+    {
+        if (on)
+        {
+            EnterImmersive();
+        }
+        else
+        {
+            Chrome.LeaveFullscreen(AppWindow);
+            ExitImmersive();
+        }
+    }
+
+    /// <summary>
+    /// 进沉浸：顶栏高度 48→0（内容跟着长高）、侧边栏滑出屏外。
+    /// 滑法是给 NavFreeze（内容那一层）加宽 72 再整体左移 72：门滑出屏、内容原地长大到满宽。
+    /// 动画跑完才真 IsPaneVisible=false，所以收尾这一下不跳。
+    /// </summary>
+    private void EnterImmersive()
+    {
+        ImmersiveCloseButton.Visibility = Visibility.Visible;
+
+        double width = NavFreeze.ActualWidth;
+        bool slide = width > 1;
+        if (slide)
+        {
+            NavFreeze.HorizontalAlignment = HorizontalAlignment.Left;
+            NavFreeze.Width = width;
+            NavFreeze.RenderTransform = new TranslateTransform();
+        }
+
+        var board = new Storyboard();
+        AnimateDependent(board, AppTitleBar, "Height", TitleBarHeight, 0, ImmersiveMilliseconds);
+        AnimateDependent(board, AppTitleBar, "Opacity", 1, 0, ImmersiveMilliseconds * 0.6);
+        if (slide)
+        {
+            AnimateDependent(board, NavFreeze, "Width", width, width + PaneWidth, ImmersiveMilliseconds);
+            AnimateDependent(board, (TranslateTransform)NavFreeze.RenderTransform, "X", 0, -PaneWidth, ImmersiveMilliseconds);
+        }
+
+        board.Completed += (_, _) =>
+        {
+            // 先 Stop 把动画时钟摘掉：HoldEnd 会一直压着 Height/Opacity，后面的显式赋值落不下去
+            board.Stop();
+            AppTitleBar.Visibility = Visibility.Collapsed;
+            AppTitleBar.Opacity = 1;
+            AppTitleBar.Height = TitleBarHeight;
+            Nav.IsPaneVisible = false;
+            ResetNavSlide();
+            SetRegionsForCustomTitleBar();
+        };
+        board.Begin();
+    }
+
+    /// <summary>
+    /// 退沉浸：同一条曲线倒着放。先把冻结框摆成"门在屏外"的样子（宽 +72、左移 72）再把门放回来——
+    /// 门回来这一下不会让画面宽度变，然后才动画滑回原位。
+    /// </summary>
+    private void ExitImmersive()
+    {
+        ImmersiveCloseButton.Visibility = Visibility.Collapsed;
+
+        AppTitleBar.Visibility = Visibility.Visible;
+        AppTitleBar.Height = 0;
+        AppTitleBar.Opacity = 0;
+
+        double width = NavFreeze.ActualWidth;
+        bool slide = width > 1;
+        if (slide)
+        {
+            NavFreeze.HorizontalAlignment = HorizontalAlignment.Left;
+            NavFreeze.Width = width + PaneWidth;
+            NavFreeze.RenderTransform = new TranslateTransform { X = -PaneWidth };
+            Nav.IsPaneVisible = true;
+        }
+
+        var board = new Storyboard();
+        AnimateDependent(board, AppTitleBar, "Height", 0, TitleBarHeight, ImmersiveMilliseconds);
+        AnimateDependent(board, AppTitleBar, "Opacity", 0, 1, ImmersiveMilliseconds * 0.6);
+        if (slide)
+        {
+            AnimateDependent(board, NavFreeze, "Width", width + PaneWidth, width, ImmersiveMilliseconds);
+            AnimateDependent(board, (TranslateTransform)NavFreeze.RenderTransform, "X", -PaneWidth, 0, ImmersiveMilliseconds);
+        }
+
+        board.Completed += (_, _) =>
+        {
+            board.Stop();
+            AppTitleBar.Height = TitleBarHeight;
+            AppTitleBar.Opacity = 1;
+            ResetNavSlide();
+            SetRegionsForCustomTitleBar();
+        };
+        board.Begin();
+    }
+
+    /// <summary>冻结框归位（与 UnfreezeNav 同一套）：宽高清空、变换摘掉，回到常规布局。</summary>
+    private void ResetNavSlide()
+    {
+        NavFreeze.Width = double.NaN;
+        NavFreeze.HorizontalAlignment = HorizontalAlignment.Stretch;
+        NavFreeze.RenderTransform = null;
+    }
+
+    /// <summary>挂一段补间：Width/Height 这类布局属性必须开 EnableDependentAnimation，否则动画不动。</summary>
+    private static void AnimateDependent(Storyboard board, DependencyObject target, string property, double from, double to, double milliseconds)
+    {
+        var animation = new DoubleAnimation
+        {
+            From = from,
+            To = to,
+            Duration = TimeSpan.FromMilliseconds(milliseconds),
+            EnableDependentAnimation = true,
+        };
+        Storyboard.SetTarget(animation, target);
+        Storyboard.SetTargetProperty(animation, property);
+        board.Children.Add(animation);
+    }
+
+    private void OnImmersiveCloseClick(object sender, RoutedEventArgs e) => Chrome.SetImmersive(false);
+
+    /// <summary>沉浸态下 Esc 等同那颗关闭按钮；不在沉浸态就不管（加速器挂在这颗按钮上，收起时它也够不着）。</summary>
+    private void OnImmersiveEscInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (!Chrome.Immersive)
+        {
+            return;
+        }
+
+        args.Handled = true;
+        Chrome.SetImmersive(false);
+    }
+
     private void SetRegionsForCustomTitleBar()
     {
-        double scale = AppTitleBar.XamlRoot.RasterizationScale;
+        double scale = RootLayout.XamlRoot.RasterizationScale;
+
+        // 顶栏在场：挖搜索框与账号格两颗；沉浸态顶栏收掉了，只剩左上角那颗关闭按钮要吃点击
+        var clickable = new List<RectInt32>();
+        if (AppTitleBar.Visibility == Visibility.Visible)
+        {
+            clickable.Add(RectOf(TitleBarSearchBox, scale));
+            clickable.Add(RectOf(AccountBadgeHost, scale));
+        }
+        else
+        {
+            clickable.Add(RectOf(ImmersiveCloseButton, scale));
+        }
 
         // 标题栏整条是非客户区（拖动区），凡是要点的控件都得逐个挖成 Passthrough，
         // 少挖一个就是"看得见但点不动"，按下变成拖窗口。
         InputNonClientPointerSource.GetForWindowId(AppWindow.Id).SetRegionRects(
             NonClientRegionKind.Passthrough,
-            [RectOf(TitleBarSearchBox, scale), RectOf(AccountBadgeHost, scale)]);
+            [.. clickable]);
     }
 
     private static RectInt32 RectOf(FrameworkElement element, double scale)

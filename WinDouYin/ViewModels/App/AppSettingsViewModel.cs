@@ -15,17 +15,72 @@ public partial class AppSettingsViewModel : ObservableObject
 
     /// <summary>播放音量（0~100）。播放组件按这个值同时设两个声道，换台才不会掉回 100%。</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(VolumeText))]
     public partial int Volume { get; set; } = 100;
+
+    /// <summary>
+    /// 音量条上那行百分比文字（"80%"）：由 Volume 派生，XAML 里 x:Bind 它。
+    /// 显示值就该跟着数据走——不要在代码里 <c>VolumeText.Text = …</c> 去戳控件。
+    /// </summary>
+    public string VolumeText => Volume + "%";
+
+    /// <summary>自动连播：改成这个值就自动落盘（SettingsViewModel 防抖 500ms），视频页的开关直接绑它。</summary>
+    [ObservableProperty]
+    public partial bool AutoPlay { get; set; }
+
+    /// <summary>小窗的客户区宽度（物理像素）；用户每拖一次小窗就更新，随设置落盘。</summary>
+    [ObservableProperty]
+    public partial int MiniWidth { get; set; } = 400;
+
+    /// <summary>小窗的客户区高度（物理像素）。</summary>
+    [ObservableProperty]
+    public partial int MiniHeight { get; set; } = 225;
+
+    /// <summary>弹幕开关（面板上那枚「弹」）：写它即防抖落盘，换台时新上场那页从这儿读。</summary>
+    [ObservableProperty]
+    public partial bool DanmakuOn { get; set; } = true;
+
+    /// <summary>弹幕不透明度（百分比）。</summary>
+    [ObservableProperty]
+    public partial int DanmakuOpacity { get; set; } = 80;
+
+    /// <summary>弹幕显示区域：0/1/2 → 单行/两行/三行。</summary>
+    [ObservableProperty]
+    public partial int DanmakuRows { get; set; } = 1;
+
+    /// <summary>弹幕字体档：0/1/2 → 较小/适中/较大。</summary>
+    [ObservableProperty]
+    public partial int DanmakuFont { get; set; } = 1;
+
+    /// <summary>弹幕速度档：0/1/2 → 较慢/适中/较快。</summary>
+    [ObservableProperty]
+    public partial int DanmakuSpeed { get; set; } = 1;
 
     public void LoadFrom(AppSettings settings)
     {
         StartupPage = string.IsNullOrEmpty(settings.StartupPage) ? "Featured" : settings.StartupPage;
         Volume = Math.Clamp(settings.Volume, 0, 100);
+        AutoPlay = settings.AutoPlay;
+        MiniWidth = Math.Clamp(settings.MiniWidth, 240, 3840);
+        MiniHeight = Math.Clamp(settings.MiniHeight, 135, 2160);
+        DanmakuOn = settings.DanmakuOn;
+        DanmakuOpacity = Math.Clamp(settings.DanmakuOpacity, 0, 100);
+        DanmakuRows = Math.Clamp(settings.DanmakuRows, 0, 2);
+        DanmakuFont = Math.Clamp(settings.DanmakuFont, 0, 2);
+        DanmakuSpeed = Math.Clamp(settings.DanmakuSpeed, 0, 2);
     }
 
     public void SaveTo(AppSettings settings)
     {
         settings.StartupPage = StartupPage;
         settings.Volume = Volume;
+        settings.AutoPlay = AutoPlay;
+        settings.MiniWidth = MiniWidth;
+        settings.MiniHeight = MiniHeight;
+        settings.DanmakuOn = DanmakuOn;
+        settings.DanmakuOpacity = DanmakuOpacity;
+        settings.DanmakuRows = DanmakuRows;
+        settings.DanmakuFont = DanmakuFont;
+        settings.DanmakuSpeed = DanmakuSpeed;
     }
 }

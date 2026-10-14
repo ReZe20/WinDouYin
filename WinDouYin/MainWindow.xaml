@@ -117,6 +117,28 @@
         </NavigationView>
         </Grid>
 
+        <!-- 沉浸（程序内全屏）时的关闭按钮：左上角一颗，只有沉浸态才亮；点它就是退出沉浸。
+             加速器挂在它自己身上并藏掉展示——挂整窗时 WinUI 会把 Esc 当 tooltip 满窗弹（踩过）。
+             它在非客户区里（顶区是拖动区），要点得动必须挖进 Passthrough（见 SetRegionsForCustomTitleBar）。 -->
+        <Button x:Name="ImmersiveCloseButton"
+                Grid.RowSpan="2"
+                Margin="12,12,0,0"
+                Width="36"
+                Height="36"
+                Padding="0"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top"
+                Background="#66000000"
+                BorderThickness="0"
+                Visibility="Collapsed"
+                KeyboardAcceleratorPlacementMode="Hidden"
+                Click="OnImmersiveCloseClick">
+            <FontIcon Glyph="&#xE711;" FontSize="14" Foreground="#FFFFFFFF" />
+            <Button.KeyboardAccelerators>
+                <KeyboardAccelerator Key="Escape" Invoked="OnImmersiveEscInvoked" />
+            </Button.KeyboardAccelerators>
+        </Button>
+
         <!-- 登录面板 = WinUI3 默认样式的 ContentDialog：遮罩、居中浮动卡片都吃系统那一套，不自己刷底色/圆角/投影。
              内容就是 LoginPanel；登录成功面板会自己请宿主 Hide；Esc 兜底收起。
              加速器跟着面板走（不再挂整窗——挂整窗时 WinUI 会把"Esc"当 tooltip 满窗弹），PlacementMode=Hidden 再兜一道。
