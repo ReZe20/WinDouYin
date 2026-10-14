@@ -13,4 +13,28 @@ public class AppSettings
 
     /// <summary>播放音量，0~100 的整数百分比，和音量滑块的档位一致。</summary>
     public int Volume { get; set; } = 100;
+
+    /// <summary>自动连播：一条播完自动放列表里的下一条。跨启动记住（用户 2026-10-13 点名要持久化）。</summary>
+    public bool AutoPlay { get; set; }
+
+    /// <summary>小窗的客户区宽度（物理像素）：用户拖过就记住，下次开小窗照这个尺寸来。</summary>
+    public int MiniWidth { get; set; } = 400;
+
+    /// <summary>小窗的客户区高度（物理像素）。</summary>
+    public int MiniHeight { get; set; } = 225;
+
+    /// <summary>弹幕开关：关掉就整层收起并清空。跨启动记住（用户 2026-10-13 点名要持久化）。</summary>
+    public bool DanmakuOn { get; set; } = true;
+
+    /// <summary>弹幕不透明度（百分比 0~100，面板给的是滑块值）。</summary>
+    public int DanmakuOpacity { get; set; } = 80;
+
+    /// <summary>弹幕显示区域：0/1/2 → 单行/两行/三行。</summary>
+    public int DanmakuRows { get; set; } = 1;
+
+    /// <summary>弹幕字体档：0/1/2 → 较小/适中/较大。</summary>
+    public int DanmakuFont { get; set; } = 1;
+
+    /// <summary>弹幕速度档：0/1/2 → 较慢/适中/较快。</summary>
+    public int DanmakuSpeed { get; set; } = 1;
 }

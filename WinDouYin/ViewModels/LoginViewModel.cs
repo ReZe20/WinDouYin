@@ -36,10 +36,21 @@ public sealed partial class LoginViewModel : ObservableObject
 
     public bool IsAvatarVisible => Avatar is not null;
 
-    /// <summary>会话是从盘上灌回来的，所以启动流程要在还原之后回填一次登录态。</summary>
-    public void RefreshLoginState()
+    /// <summary>
+    /// 会话是从盘上灌回来的，所以启动流程要在还原之后回填一次登录态——这回是**真问服务端**的
+    /// （罐里有 sessionid 不等于没过期，见 NativeFeed.LoginVerified）。
+    /// </summary>
+    public async Task RefreshLoginStateAsync()
     {
-        IsLoggedIn = FeedService.Feed.IsLoggedIn;
+        await FeedService.Feed.RefreshLoginStateAsync();
+
+        // 真登录态为准；问不出来（null）才退回"罐里有没有 sessionid"
+        IsLoggedIn = FeedService.Feed.LoginVerified ?? FeedService.Feed.IsLoggedIn;
+        if (!IsLoggedIn && FeedService.Feed.IsLoggedIn)
+        {
+            StatusText = "登录已过期，重新登一次";
+        }
+
         if (IsLoggedIn && Nickname.Length == 0)
         {
             _ = LoadSelfAsync();
@@ -49,6 +60,8 @@ public sealed partial class LoginViewModel : ObservableObject
     /// <summary>
     /// 登录框摸到 sessionid 之后的收尾：把官方罐子里那一整组 cookie 灌进我们自己的会话、落盘，
     /// 之后取数就完全是纯 C# 那条路了——WebView2 的活到这儿就结束了。
+    /// **判"登上了没"以罐里那枚 sessionid 到没到为准**：刚登完这一发去问服务端，它偶尔还赶不上、
+    /// 回一句"没登"——拿它当判据，登录面板就会赖着不关（2026-10-14 实测）。真登录态照旧在后台校正。
     /// </summary>
     public async Task AdoptSessionAsync(IReadOnlyList<CookieSeed> seeds)
     {
@@ -59,7 +72,15 @@ public sealed partial class LoginViewModel : ObservableObject
         if (IsLoggedIn)
         {
             await LoadSelfAsync();
+            _ = ReverifyLoginLaterAsync();
         }
+    }
+
+    /// <summary>刚登完服务端可能慢半拍：过两秒再问一次真登录态，问出来就记上（问不出来保持原样）。</summary>
+    private async Task ReverifyLoginLaterAsync()
+    {
+        await Task.Delay(2000);
+        await FeedService.Feed.RefreshLoginStateAsync();
     }
 
     /// <summary>

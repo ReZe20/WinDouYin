@@ -14,6 +14,7 @@
          一起松掉（见 MfStageControl.Teardown），不复用、不残留。 -->
     <Grid>
         <controls:MfStageControl x:Name="Stage"
+                                  ItemId="{x:Bind Args.Item.Id, Mode=OneWay}"
                                   Source="{x:Bind Args.Item.PlayUrl, Mode=OneWay}"
                                   Cover="{x:Bind Args.Item.CoverUrl, Mode=OneWay}"
                                   VideoWidth="{x:Bind Args.Item.Width, Mode=OneWay}"
@@ -26,6 +27,8 @@
                                   CommentText="{x:Bind Args.Item.CommentText, Mode=OneWay}"
                                   CollectText="{x:Bind Args.Item.CollectText, Mode=OneWay}"
                                   ShareText="{x:Bind Args.Item.ShareText, Mode=OneWay}"
+                                  AutoPlay="{x:Bind Settings.AppSettingsVM.AutoPlay, Mode=TwoWay}"
+                                  DanmakuOn="{x:Bind Settings.AppSettingsVM.DanmakuOn, Mode=TwoWay}"
                                   Volume="{x:Bind Settings.AppSettingsVM.Volume, Mode=TwoWay}" />
         <TextBlock Text="{x:Bind Args.ViewModel.Status, Mode=OneWay}"
                    Foreground="#FFFFFFFF"

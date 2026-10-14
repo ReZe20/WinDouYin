@@ -87,8 +87,17 @@ namespace WinDouYin
 
                 // 会话要在第一次取数之前灌回罐子，否则首屏拿到的还是匿名那份
                 await FeedService.RestoreSessionAsync();
-                ViewModel.LoginVM.RefreshLoginState();
+                await ViewModel.LoginVM.RefreshLoginStateAsync();
                 Log("会话已还原，已登录=" + ViewModel.LoginVM.IsLoggedIn);
+
+                // --webprobe：只开探针窗（看得见、能点、自带抓包），不建主窗。做写接口测绘用，见 WebProbeWindow。
+                if (Environment.GetCommandLineArgs().Contains("--webprobe", StringComparer.Ordinal))
+                {
+                    _window = new WebProbeWindow();
+                    _window.Activate();
+                    Log("webprobe 窗口已开");
+                    return;
+                }
 
                 _window = new MainWindow();
                 Log("MainWindow 已构造");
