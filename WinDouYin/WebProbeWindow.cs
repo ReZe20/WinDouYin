@@ -31,11 +31,30 @@ internal sealed class WebProbeWindow : Window
     private static readonly string LogPath = Path.Combine(FolderPath, "webprobe.log");
     private static readonly object Gate = new();
 
-    /// <summary>哪些请求要"全过程"记（其余只记一行）。</summary>
+    /// <summary>
+    /// <c>--webprobe-cookies=&lt;路径&gt;</c>：每次导航完成后把这个 profile 里 douyin 域的整罐 cookie
+    /// 导成 jar（与 <c>session.cookies.json</c> 同形、PascalCase）——给命令行探针当"活会话"用，值不落日志。
+    /// </summary>
+    private static readonly string CookieOut = GetArg("--webprobe-cookies=");
+
+    /// <summary>有哪些请求要"全过程"记（其余只记一行）。</summary>
     private static readonly string[] Watch =
     [
         "/danmaku/", "mssdk", "asgw", "web/report", "web_sign", "ticket", "passport", "collect", "commit",
     ];
+
+    private static string GetArg(string prefix)
+    {
+        foreach (string a in Environment.GetCommandLineArgs())
+        {
+            if (a.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return a[prefix.Length..];
+            }
+        }
+
+        return string.Empty;
+    }
 
     private readonly WebView2 _view = new();
     private readonly TextBlock _status = new()
@@ -99,7 +118,45 @@ internal sealed class WebProbeWindow : Window
         _ = core.CallDevToolsProtocolMethodAsync("Network.enable", "{}");
 
         _view.Source = new Uri(StartUrl);
+        if (CookieOut.Length > 0)
+        {
+            // 每次导航完等 3 秒再导（让 Set-Cookie 落地），覆盖式写：拿到的永远是最新那罐。
+            _view.NavigationCompleted += async (_, _) =>
+            {
+                try
+                {
+                    await Task.Delay(3000);
+                    await DumpCookiesAsync();
+                }
+                catch (Exception ex)
+                {
+                    Note("cookie 导出异常：" + ex.Message);
+                }
+            };
+        }
+
         Note("抓包已挂。步骤：① 右上角登录（扫码）② 视频下方找弹幕输入框发一条「测试一下」③ 发完告诉我。日志：webprobe.log");
+    }
+
+    /// <summary>把 douyin 域的整罐 cookie 导成 jar（与 session.cookies.json 同形）。只落本地文件，值不进日志。</summary>
+    private async Task DumpCookiesAsync()
+    {
+        IReadOnlyList<CoreWebView2Cookie> list = await _view.CoreWebView2.CookieManager.GetCookiesAsync("https://www.douyin.com");
+        Native.CookieSeed[] seeds = list.Select(c => new Native.CookieSeed(
+            c.Name,
+            c.Value,
+            c.Domain,
+            c.Path.Length == 0 ? "/" : c.Path,
+            c.Expires > 0 && c.Expires < 4_102_444_800 ? (long)c.Expires : 0)).ToArray();
+        string text = JsonSerializer.Serialize(seeds, Service.SessionJsonContext.Default.CookieSeedArray);
+        string? dir = Path.GetDirectoryName(CookieOut);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        await File.WriteAllTextAsync(CookieOut, text);
+        Note($"cookie 已导出（{seeds.Length} 枚）→ {CookieOut}");
     }
 
     private void OnRequestSent(string json)

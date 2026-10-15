@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
 using WinDouYin.Native;
+using WinDouYin.Signing;
 
 namespace WinDouYin.Controls;
 
@@ -545,6 +546,11 @@ public sealed partial class LoginWebView : UserControl
 
     private async Task WatchOnceAsync()
     {
+        if (!_watching)
+        {
+            return;   // Stop()（登录落地/面板收起）之后仍在途的一拍不再往下走——抓材料那几秒尤其要紧
+        }
+
         CoreWebView2? core = Web.CoreWebView2;
         if (core is null)
         {
@@ -634,6 +640,11 @@ public sealed partial class LoginWebView : UserControl
             WebLog.Write("拿到 sessionid，交出去（共 " + seeds.Count + " 枚 cookie）");
             Stop();
             Cover.Visibility = Visibility.Collapsed;
+
+            // 交会话**之前**先把 guard 材料捞回来：写接口（发弹幕）要用页面那把真钥匙，
+            // 而这个页面马上就不再是"活页面"了（面板一收，谁也读不到 localStorage 里那份）。见 CaptureGuardAsync。
+            await CaptureGuardAsync(core);
+
             SessionLanded?.Invoke(seeds);
         }
 
@@ -643,6 +654,65 @@ public sealed partial class LoginWebView : UserControl
             string tail = _lastNote.Length > 36 ? _lastNote[..36] : _lastNote;
             WebLog.Write("轮询存活 #" + _ticks + " 拍（" + tail + "）");
         }
+    }
+
+    /// <summary>
+    /// 登录落地这一拍，从活页面把 bd-ticket-guard 的材料捞回来：私钥/公钥
+    /// （localStorage 的 security-sdk/s_sdk_crypt_sdk）、票据四件套（s_sdk_sign_data_key/web_protect）、
+    /// cert_key。提取脚本同步先读 localStorage、IndexedDB/OPFS 异步兜底，结果暂存在页面的
+    /// window.__wyGuard，这里轮询取回（最多 8 秒；异步那半边通常秒级跑完）。
+    ///
+    /// 为什么要捞：写接口（发弹幕/删弹幕）服务端只认**它绑给这个浏览器的那把钥匙**，
+    /// 自产钥匙签名会被丢成 200 空包（2026-10-15 判定实验钉死）。这几样必须在登录这一刻
+    /// 从页面里带走——页面一关，就只剩 profile 目录里的 leveldb 副本，掏不出干净的了。
+    /// </summary>
+    private static async Task CaptureGuardAsync(CoreWebView2 core)
+    {
+        string json = string.Empty;
+        try
+        {
+            string kick = GuardMaterials.DecodeScriptResult(await core.ExecuteScriptAsync(GuardMaterials.ExtractScript));
+            WebLog.Write("guard 材料：提取脚本已注入（" + Shorten(kick) + "）");
+
+            for (int i = 0; i < 10; i++)
+            {
+                await Task.Delay(800);
+                string drain = GuardMaterials.DecodeScriptResult(await core.ExecuteScriptAsync(GuardMaterials.DrainScript));
+                if (drain.Length > 2)
+                {
+                    json = drain;
+                    break;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            WebLog.Write("guard 材料：提取出错（" + ex.Message + "）");
+        }
+
+        if (json.Length == 0)
+        {
+            WebLog.Write("guard 材料：没抓到（页面存储里没有 / 脚本没跑完）——写接口继续用自产钥匙");
+            return;
+        }
+
+        GuardMaterials? m = GuardMaterials.ParsePageJson(json);
+        if (m is null || !m.HasKey)
+        {
+            WebLog.Write("guard 材料：解析不到私钥（" + (m?.Summary ?? "空包") + "）");
+            return;
+        }
+
+        if (m.Source.Length == 0)
+        {
+            m.Source = "login-webview";
+        }
+
+        m.SavedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+        m.Save();
+        bool adopted = TicketGuard.Adopt(m);
+        WebLog.Write("guard 材料已取回：" + m.Summary + " · 采用" + (adopted ? "成功" : "失败")
+            + " · 钥匙指纹 " + TicketGuard.HmacKeyFingerprint);
     }
 
     /// <summary>
