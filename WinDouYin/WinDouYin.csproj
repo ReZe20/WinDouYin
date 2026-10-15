@@ -41,6 +41,8 @@
   <!-- a_bogus 的会话画像同样放磁盘：换会话或 SDK 升版时重抽一份 JSON，不必重编译 -->
   <ItemGroup>
     <Content Include="Assets\sign\abogus-profile.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- bd-ticket-guard 用的服务端证书（secsdk 里硬编码那张，P-256） -->
+    <Content Include="Assets\sign\ticket-guard-server-cert.pem" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
