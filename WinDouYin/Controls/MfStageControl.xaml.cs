@@ -441,8 +441,15 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>收藏那枚星的"已收藏"色：抖音的金黄（点赞那枚用 DanmakuAccent 的红）。</summary>
     private static readonly Windows.UI.Color CollectGold = Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xC3, 0x00);
 
-    /// <summary>评论面板那几行（点开评论时现铺；面板是 Button.Flyout，条数一变空态提示自己重算）。</summary>
+    /// <summary>评论面板那几行（点评论按钮时现铺；滚到底续页）。</summary>
     public System.Collections.ObjectModel.ObservableCollection<ViewModels.CommentRowViewModel> CommentRows { get; } = [];
+
+    /// <summary>评论面板此刻装的是哪条视频的评论、续页游标、还有没有下一页、有没有正在取的一发（代次挡老应答）。</summary>
+    private string _commentFor = string.Empty;
+    private long _commentCursor;
+    private bool _commentHasMore;
+    private bool _commentLoading;
+    private int _commentGen;
 
     /// <summary>指针下正指着的那条（指着就按住不动），以及它被冻住时的左沿。</summary>
     private DanmakuRun? _hoverRun;
@@ -934,9 +941,6 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>评论面板的标题：有货就带上条数（x:Bind 的函数绑定要实例方法，别加 static）。</summary>
     private string CommentTitle(int count) => count > 0 ? $"评论（{count}）" : "评论";
-
-    /// <summary>评论面板的空态那行字：条数一变函数绑定自己重来（与弹幕列表同一路）。</summary>
-    private string CommentHint(int count) => count > 0 ? string.Empty : "这条还没评论（或者还在取的路上）";
 
     /// <summary>头像是网络图：取回来可能已经换到下一条了，所以对不上地址就不往画布上盖。</summary>
     private async Task LoadAvatarAsync()
@@ -3056,6 +3060,15 @@ public sealed partial class MfStageControl : UserControl
     private void SwitchItem(string id)
     {
         CommentRows.Clear();
+        _commentFor = string.Empty;
+        _commentCursor = 0;
+        _commentHasMore = false;
+        CommentStatus.Text = string.Empty;
+        if (CommentPanel.Visibility == Visibility.Visible)
+        {
+            _ = LoadCommentsAsync(reset: true);     // 面板开着就换这条的评论
+        }
+
         RefreshRail();
         ResetDanmaku(id);
     }
@@ -3882,34 +3895,111 @@ public sealed partial class MfStageControl : UserControl
         Toast(note);
     }
 
-    private void OnCommentClick(object sender, RoutedEventArgs e) => _ = LoadCommentsAsync();
+    /// <summary>评论按钮：面板开着的就收起，没开的就展开并取第一页。</summary>
+    private void OnCommentClick(object sender, RoutedEventArgs e)
+    {
+        if (CommentPanel.Visibility == Visibility.Visible)
+        {
+            SetCommentPanel(false);
+            return;
+        }
+
+        SetCommentPanel(true);
+    }
+
+    /// <summary>面板右上角那颗 ×：收起。</summary>
+    private void OnCommentCloseClick(object sender, RoutedEventArgs e) => SetCommentPanel(false);
 
     /// <summary>
-    /// 评论面板（Button.Flyout，点开时现铺第一页 20 条）。读的是 comment/list——这条没有 Argus 墙，
-    /// 参数照网页实录那条最全的；取不到就留空态那行字，别摆一张看着像坏了的面板。
+    /// 面板开合。开＝每次都从顶上开始看；里面要是别的视频的评论（或一条没有），就先取第一页。
+    /// 关＝留着已经取到的行，下次开还是这条就直接看（换条时 SwitchItem 会把账面清掉）。
     /// </summary>
-    private async Task LoadCommentsAsync()
+    private void SetCommentPanel(bool open)
     {
-        CommentRows.Clear();
+        if (_tornDown || open == (CommentPanel.Visibility == Visibility.Visible))
+        {
+            return;
+        }
+
+        CommentPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        if (open)
+        {
+            CommentScroll.ChangeView(null, 0, null, true);
+            if (!string.Equals(_commentFor, ItemId ?? string.Empty, StringComparison.Ordinal))
+            {
+                _commentCursor = 0;
+                _commentHasMore = true;
+                _ = LoadCommentsAsync(reset: true);
+            }
+        }
+    }
+
+    /// <summary>滚到底（留 40px 提前量）且还有下一页就续页；ViewChanged 一页里连发，靠 _commentLoading 挡重入。</summary>
+    private void OnCommentScrollChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (_commentLoading || !_commentHasMore || CommentRows.Count == 0)
+        {
+            return;
+        }
+
+        double room = CommentScroll.ScrollableHeight - CommentScroll.VerticalOffset - CommentScroll.ViewportHeight;
+        if (room < 40)
+        {
+            _ = LoadCommentsAsync(reset: false);
+        }
+    }
+
+    /// <summary>
+    /// 取评论：reset=true 取第一页（行先清掉），false 顺着 <c>_commentCursor</c> 续页。
+    /// 游标没往前走的应答当作"到底了"（防同一页取起来没完）；尾部那行字如实写这一页的结果。
+    /// </summary>
+    private async Task LoadCommentsAsync(bool reset)
+    {
         string id = ItemId ?? string.Empty;
-        if (_tornDown || id.Length == 0)
+        if (_tornDown || id.Length == 0 || (!reset && _commentLoading))
         {
             return;
         }
 
-        NativeCommentPage page = await FeedService.Feed.CommentsAsync(id, 0, 20, CancellationToken.None);
-        if (_tornDown || !string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
+        int gen = ++_commentGen;        // 换条/重开会翻一发，老的那发回来对不上就当没发生
+        _commentLoading = true;
+        if (reset)
         {
-            return;
+            CommentRows.Clear();
         }
 
-        foreach (NativeComment c in page.Items)
+        CommentStatus.Text = reset ? "正在取评论…" : CommentStatus.Text;
+        try
         {
-            string when = RelativeTime.Format(c.CreateTime);
-            CommentRows.Add(new ViewModels.CommentRowViewModel(
-                c.Author.Length > 0 ? c.Author : "抖音用户",
-                c.Text,
-                c.Digg > 0 ? $"赞 {CountText.Format(c.Digg)} · {when}" : when));
+            long asked = _commentCursor;
+            NativeCommentPage page = await FeedService.Feed.CommentsAsync(id, asked, 20, CancellationToken.None);
+            if (_tornDown || gen != _commentGen || !string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            foreach (NativeComment c in page.Items)
+            {
+                string when = RelativeTime.Format(c.CreateTime);
+                CommentRows.Add(new ViewModels.CommentRowViewModel(
+                    c.Author.Length > 0 ? c.Author : "抖音用户",
+                    c.Text,
+                    c.Digg > 0 ? $"赞 {CountText.Format(c.Digg)} · {when}" : when));
+            }
+
+            _commentFor = id;
+            _commentCursor = page.Cursor > asked ? page.Cursor : asked;
+            _commentHasMore = page.HasMore && page.Items.Count > 0 && page.Cursor > asked;
+            CommentStatus.Text = CommentRows.Count == 0
+                ? "这条还没评论（或者还在取的路上）"
+                : $"{CommentRows.Count} 条 · 共 {CountText.Format(page.Total)} 条" + (_commentHasMore ? " · 往下滚还有" : " · 到底了");
+        }
+        finally
+        {
+            if (gen == _commentGen)
+            {
+                _commentLoading = false;
+            }
         }
     }
 

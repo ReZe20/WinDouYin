@@ -511,6 +511,72 @@
             </StackPanel>
         </Border>
 
+        <!-- 评论面板：从右侧展开的一条（点评论按钮开合，右上角 × 收起）。不是 flyout。
+             列表=第一页 20 条，滚到底自动续页；空态/续页状态那行字由代码写（与舞台其它状态行同一路）。 -->
+        <Border x:Name="CommentPanel"
+                Width="360"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Stretch"
+                Margin="0,12,72,96"
+                Padding="12,10,8,10"
+                CornerRadius="8"
+                Background="#E61A1A1A"
+                Visibility="Collapsed">
+            <Grid RowSpacing="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- 头：标题（带条数）+ 收起 -->
+                <Grid Grid.Row="0" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{x:Bind CommentTitle(CommentRows.Count), Mode=OneWay}"
+                               Foreground="#FFFFFFFF"
+                               FontSize="14"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center" />
+                    <Button Grid.Column="1"
+                            Style="{StaticResource PanelBtnStyle}"
+                            ToolTipService.ToolTip="收起评论"
+                            Click="OnCommentCloseClick">
+                        <FontIcon FontSize="14" Glyph="&#xE711;" Foreground="#FFFFFFFF" />
+                    </Button>
+                </Grid>
+
+                <!-- 列表：滚到底自动要下一页 -->
+                <ScrollViewer x:Name="CommentScroll"
+                              Grid.Row="1"
+                              VerticalScrollBarVisibility="Auto"
+                              VerticalScrollMode="Auto"
+                              ViewChanged="OnCommentScrollChanged">
+                    <ItemsControl ItemsSource="{x:Bind CommentRows}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:CommentRowViewModel">
+                                <StackPanel Margin="0,0,6,10" Spacing="2">
+                                    <TextBlock Text="{x:Bind Author}" FontSize="12" Foreground="#B3FFFFFF" />
+                                    <TextBlock Text="{x:Bind Text}" FontSize="13" Foreground="#FFFFFFFF" TextWrapping="Wrap" />
+                                    <TextBlock Text="{x:Bind Meta}" FontSize="11" Foreground="#8CFFFFFF" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <!-- 尾：这一页取到什么、还有没有下一页 -->
+                <TextBlock x:Name="CommentStatus"
+                           Grid.Row="2"
+                           FontSize="11"
+                           Foreground="#8CFFFFFF"
+                           HorizontalAlignment="Center"
+                           TextWrapping="Wrap" />
+            </Grid>
+        </Border>
+
         <!-- 右侧竖排交互列：作者头像 + 点赞 + 评论 + 收藏 + 转发，直接浮在视频右缘之上 -->
         <StackPanel x:Name="RightRail"
                     Width="60"
@@ -543,7 +609,7 @@
                 </StackPanel>
             </Button>
 
-            <!-- 评论：点开是这条的评论面板（现取第一页；取不到就留空态那行字） -->
+            <!-- 评论：点开/收起右侧那条评论面板（见上面的 CommentPanel） -->
             <Button x:Name="CommentButton"
                     Style="{StaticResource PanelBtnStyle}"
                     HorizontalAlignment="Center"
@@ -553,29 +619,6 @@
                     <FontIcon FontSize="28" Glyph="&#xE8BD;" Foreground="#FFFFFFFF" HorizontalAlignment="Center" />
                     <TextBlock x:Name="CommentCount" Text="0" FontSize="11" Foreground="#FFFFFFFF" HorizontalAlignment="Center" />
                 </StackPanel>
-                <Button.Flyout>
-                    <Flyout Placement="Top">
-                        <StackPanel Width="340" Spacing="8">
-                            <TextBlock Text="{x:Bind CommentTitle(CommentRows.Count), Mode=OneWay}" FontWeight="SemiBold" />
-                            <ScrollViewer MaxHeight="360"
-                                          VerticalScrollBarVisibility="Auto"
-                                          VerticalScrollMode="Auto">
-                                <ItemsControl ItemsSource="{x:Bind CommentRows}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:CommentRowViewModel">
-                                            <StackPanel Margin="0,0,0,10" Spacing="2">
-                                                <TextBlock Text="{x:Bind Author}" FontSize="12" Opacity="0.7" />
-                                                <TextBlock Text="{x:Bind Text}" FontSize="13" TextWrapping="Wrap" />
-                                                <TextBlock Text="{x:Bind Meta}" FontSize="11" Opacity="0.55" />
-                                            </StackPanel>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </ScrollViewer>
-                            <TextBlock Text="{x:Bind CommentHint(CommentRows.Count), Mode=OneWay}" FontSize="12" Opacity="0.6" />
-                        </StackPanel>
-                    </Flyout>
-                </Button.Flyout>
             </Button>
 
             <!-- 收藏 -->
