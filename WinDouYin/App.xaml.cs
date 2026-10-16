@@ -91,7 +91,9 @@ namespace WinDouYin
                 Log("会话已还原，已登录=" + ViewModel.LoginVM.IsLoggedIn);
 
                 // --webprobe：只开探针窗（看得见、能点、自带抓包），不建主窗。做写接口测绘用，见 WebProbeWindow。
-                if (Environment.GetCommandLineArgs().Contains("--webprobe", StringComparer.Ordinal))
+                // --webprobe-all（全量记录）也算这个名字——它只加记录范围，别因为名字长了一截就落进主窗。
+                string[] argv = Environment.GetCommandLineArgs();
+                if (argv.Contains("--webprobe", StringComparer.Ordinal) || argv.Contains("--webprobe-all", StringComparer.Ordinal))
                 {
                     _window = new WebProbeWindow();
                     _window.Activate();
