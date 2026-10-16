@@ -40,7 +40,16 @@ internal sealed class WebProbeWindow : Window
     /// <summary>有哪些请求要"全过程"记（其余只记一行）。</summary>
     private static readonly string[] Watch =
     [
-        "/danmaku/", "mssdk", "asgw", "web/report", "web_sign", "ticket", "passport", "collect", "commit",
+        "/danmaku/", "mssdk", "asgw", "report", "web_sign", "ticket", "passport", "collect", "commit", "dislike",
+    ];
+
+    /// <summary>--webprobe-all：全量记录版——观察名单之外的请求也刻（举报/回复这种还没摸清名单的就这么逮）。</summary>
+    private static readonly bool LogAll = Environment.GetCommandLineArgs().Contains("--webprobe-all", StringComparer.Ordinal);
+
+    /// <summary>全量模式下这些静态资源不抓正文（没信息量，还撑爆日志）。</summary>
+    private static readonly string[] AssetExt =
+    [
+        ".js", ".css", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".ico", ".woff", ".woff2", ".mp4", ".avif",
     ];
 
     private static string GetArg(string prefix)
@@ -93,7 +102,11 @@ internal sealed class WebProbeWindow : Window
         try
         {
             // 固定 profile：登录态留住（别用默认的临时目录，重启就没了）
-            var options = new CoreWebView2EnvironmentOptions();
+            var options = new CoreWebView2EnvironmentOptions
+            {
+                // 全量抓包（--webprobe-all）时要拿"举报那一发"这种还没进观察名单的请求，出事了能自己上手看
+                AdditionalBrowserArguments = "--remote-debugging-port=9222",
+            };
             CoreWebView2Environment env = await CoreWebView2Environment.CreateWithOptionsAsync(null, ProfileDir, options);
             await _view.EnsureCoreWebView2Async(env);
         }
@@ -135,7 +148,7 @@ internal sealed class WebProbeWindow : Window
             };
         }
 
-        Note("抓包已挂。步骤：① 右上角登录（扫码）② 视频下方找弹幕输入框发一条「测试一下」③ 发完告诉我。日志：webprobe.log");
+        Note("抓包已挂（全量记录版）。用法：在页面里做你要的动作（评论/点赞/任何点按），完事聊天里说一声对账。日志：webprobe.log");
     }
 
     /// <summary>把 douyin 域的整罐 cookie 导成 jar（与 session.cookies.json 同形）。只落本地文件，值不进日志。</summary>
@@ -175,7 +188,7 @@ internal sealed class WebProbeWindow : Window
             string id = p.TryGetProperty("requestId", out JsonElement r) ? r.GetString() ?? string.Empty : string.Empty;
             _pending[id] = url;
 
-            bool watched = Watch.Any(w => url.Contains(w, StringComparison.OrdinalIgnoreCase));
+            bool watched = LogAll || Watch.Any(w => url.Contains(w, StringComparison.OrdinalIgnoreCase));
             if (!watched)
             {
                 return;   // 没在观察名单里的只当作背景噪音
@@ -226,7 +239,7 @@ internal sealed class WebProbeWindow : Window
             }
 
             string url = resp.TryGetProperty("url", out JsonElement u) ? u.GetString() ?? string.Empty : string.Empty;
-            if (!Watch.Any(w => url.Contains(w, StringComparison.OrdinalIgnoreCase)))
+            if (!LogAll && !Watch.Any(w => url.Contains(w, StringComparison.OrdinalIgnoreCase)))
             {
                 return;
             }
@@ -277,7 +290,11 @@ internal sealed class WebProbeWindow : Window
                 && !url.Contains("mssdk", StringComparison.OrdinalIgnoreCase)
                 && !url.Contains("asgw", StringComparison.OrdinalIgnoreCase))
             {
-                return;
+                // 全量模式：接口应答（非静态资源）也要正文——举报那一发看的就是它的 status_code
+                if (!LogAll || AssetExt.Any(e => url.Contains(e, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return;
+                }
             }
 
             string args = "{\"requestId\":" + JsonSerializer.Serialize(id) + "}";

@@ -37,4 +37,10 @@ public class AppSettings
 
     /// <summary>弹幕速度档：0/1/2 → 较慢/适中/较快。</summary>
     public int DanmakuSpeed { get; set; } = 1;
+
+    /// <summary>
+    /// 清晰度档：空串 = 默认（feed 下发的那条流），否则是分辨率数字（"1080" / "720" / "540"…）。
+    /// 跟着一条条视频沿用；这条视频没有该档时自动降档（见 MfStageControl.PickQuality）。
+    /// </summary>
+    public string QualityKey { get; set; } = string.Empty;
 }

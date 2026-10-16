@@ -7,10 +7,12 @@ namespace WinDouYin;
 /// <summary>
 /// 推荐流里的一条。计数在报文里是裸整数，右侧竖排要的是"12.4w"这种，
 /// 所以在这里预格式化成属性给 x:Bind 直接吃，不引转换器。
+/// Qualities 是这条视频的清晰度档位（从高到低，外带"默认流是哪一档"），"清晰度"菜单照它铺。
 /// </summary>
 public sealed record VideoItem(
     string Id, string Desc, string Author, string PlayUrl, string CoverUrl, long CreateTime,
-    string SecUid, string Avatar, int Digg, int Comment, int Collect, int Share, int Width, int Height)
+    string SecUid, string Avatar, int Digg, int Comment, int Collect, int Share, int Width, int Height,
+    NativeQualities Qualities)
 {
     public string DiggText => CountText.Format(Digg);
 
@@ -35,6 +37,9 @@ public sealed partial class ForYouViewModel : ObservableObject
 
     // 一批并发几发翻页：单发只回 2~6 条，并发 4 发实测净新增速率约是串行的两倍
     private const int BurstFanout = 4;
+
+    // 取数抛了之后缓多久再试一把：这条链没人接异常，卡一拍比连着打服务端强
+    private const int FetchRetryDelayMs = 1200;
 
     // 跨进程记住看过哪些条：重启后拿最近这批当 presented_ids 发出去，服务端就不会重播上次的推荐
     private static readonly string HistoryPath =
@@ -66,12 +71,30 @@ public sealed partial class ForYouViewModel : ObservableObject
         _ = MoveNextAsync();
     }
 
-    /// <summary>下一条：先走已取到的列表；列表见底才等翻页结果（多半是预取已经在取的那一根）。</summary>
+    /// <summary>下一条：先走已取到的列表；列表见底才等翻页结果（多半是预取已经在取的那一根）。
+    /// 取数抛了不能就这么走掉——这条链是 `_ = MoveNextAsync()` 起的火，异常没人接，
+    /// 表现出来就是"点了没反应、一片黑"。落一条日志，缓一拍再试一把，还不行就等下一次动作。</summary>
     public async Task MoveNextAsync()
     {
         if (_index + 1 >= _items.Count)
         {
-            await FillAsync();
+            try
+            {
+                await FillAsync();
+            }
+            catch (Exception ex)
+            {
+                MfLog.Write("app: 推荐取数抛了 " + ex.GetType().Name + " · " + ex.Message);
+                await Task.Delay(FetchRetryDelayMs);
+                try
+                {
+                    await EnsureFetchAsync();
+                }
+                catch (Exception again)
+                {
+                    MfLog.Write("app: 再试又抛了 " + again.GetType().Name + " · " + again.Message);
+                }
+            }
         }
 
         if (_index + 1 < _items.Count)
@@ -128,7 +151,8 @@ public sealed partial class ForYouViewModel : ObservableObject
 
     private static VideoItem ItemOf(NativeCard card) => new(
         card.Id, card.Desc, card.Author, card.Play, card.Cover, card.CreateTime,
-        card.SecUid, card.Avatar, card.Digg, card.Comment, card.Collect, card.Share, card.Width, card.Height);
+        card.SecUid, card.Avatar, card.Digg, card.Comment, card.Collect, card.Share, card.Width, card.Height,
+        card.Qualities);
 
     private async Task FetchPageAsync()
     {

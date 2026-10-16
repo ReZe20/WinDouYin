@@ -1,3 +1,4 @@
+﻿using System.Collections.ObjectModel;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
 using Microsoft.UI.Dispatching;
@@ -47,6 +48,13 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>看过这么久以内不值得记续播点，也别往回跳。</summary>
     private const double ResumeMinSeconds = 5;
+
+    /// <summary>换档那一跳的期限：到这个点还没跳到位就作罢（并放开续播表记账）。状态事件是连着来的，
+    /// 跳点要是被管线咽掉了，不能一直挂着等。</summary>
+    private const long ResumeDeadlineMs = 5000;
+
+    /// <summary>播放点进到续播点这个宽限以内就算"跳到位"（播放器不会分毫不差地停在目标上）。</summary>
+    private const double ResumeLandedSlackSeconds = 1.0;
 
     /// <summary>播放源从播放器上摘下来之后，隔这么久再显式 Dispose：给 MF 最后几块读干净的时间。</summary>
     private const long SourceReapDelayMs = 3000;
@@ -127,6 +135,32 @@ public sealed partial class MfStageControl : UserControl
         typeof(MfStageControl),
         new PropertyMetadata("0", OnRailChanged));
 
+    // 四个**原始**计数（没格式化的整数）：只为本会话自己点的那一下 +1 用——
+    // 显示仍以格式化好的那几个为准（值有出处），只有点过的那一条才用原始数重算那一格
+    public static readonly DependencyProperty DiggRawProperty = DependencyProperty.Register(
+        nameof(DiggRaw),
+        typeof(int),
+        typeof(MfStageControl),
+        new PropertyMetadata(0, OnRailChanged));
+
+    public static readonly DependencyProperty CommentRawProperty = DependencyProperty.Register(
+        nameof(CommentRaw),
+        typeof(int),
+        typeof(MfStageControl),
+        new PropertyMetadata(0, OnRailChanged));
+
+    public static readonly DependencyProperty CollectRawProperty = DependencyProperty.Register(
+        nameof(CollectRaw),
+        typeof(int),
+        typeof(MfStageControl),
+        new PropertyMetadata(0, OnRailChanged));
+
+    public static readonly DependencyProperty ShareRawProperty = DependencyProperty.Register(
+        nameof(ShareRaw),
+        typeof(int),
+        typeof(MfStageControl),
+        new PropertyMetadata(0, OnRailChanged));
+
     // 连播：持久化设置（settings.json 的 AutoPlay），两条视频页共享同一个值——
     // 页面把它双向绑到共享设置 VM 上（改即防抖落盘），控件这边只管把开关和播放行为对上
     public static readonly DependencyProperty AutoPlayProperty = DependencyProperty.Register(
@@ -155,6 +189,20 @@ public sealed partial class MfStageControl : UserControl
         typeof(int),
         typeof(MfStageControl),
         new PropertyMetadata(100, OnVolumeSettingChanged));
+
+    // 清晰度档（空串=默认）：页面双向绑到共享设置 VM，控件这边照它挑流、点菜单也写回它
+    public static readonly DependencyProperty QualityKeyProperty = DependencyProperty.Register(
+        nameof(QualityKey),
+        typeof(string),
+        typeof(MfStageControl),
+        new PropertyMetadata(string.Empty, OnQualitySettingChanged));
+
+    // 这条视频的清晰度档位（从高到低 + 默认流属于哪一档）：干净的数据管道——页面把条目上那份绑进来，控件只读不取
+    public static readonly DependencyProperty QualitiesProperty = DependencyProperty.Register(
+        nameof(Qualities),
+        typeof(NativeQualities),
+        typeof(MfStageControl),
+        new PropertyMetadata(null, OnQualitiesChanged));
 
     // 信息区数据：只往子控件上搬
     public static readonly DependencyProperty AuthorProperty = DependencyProperty.Register(
@@ -239,6 +287,15 @@ public sealed partial class MfStageControl : UserControl
     private bool _cleared;
     private int _rateIndex = 1;
 
+    /// <summary>
+    /// 换档装载带过来的"还该停着"：播放器报 Playing、续播点跳完位之后把画面停回去。
+    /// 不带这个，暂停着换清晰度就会自己播起来——用户按了暂停就得还是暂停。
+    /// </summary>
+    private bool _stayPaused;
+
+    /// <summary>下一发装载是不是"暂停着换的档"（SwitchTo 置位，LoadAsync 认领时清掉）。</summary>
+    private bool _pauseNextLoad;
+
     /// <summary>进真全屏前是不是已经沉浸着（退出全屏要还原成那样，别把程序内全屏一起关了）。</summary>
     private bool _immersiveBeforeFullscreen;
 
@@ -249,6 +306,22 @@ public sealed partial class MfStageControl : UserControl
     /// 两张表的键自己设上限（<see cref="SeenCap"/>），看过几百条后由 <see cref="_seenOrder"/> 顺次回收。</summary>
     private readonly Dictionary<string, double> _progress = [];
     private readonly Dictionary<string, double> _duration = [];
+
+    /// <summary>
+    /// 这一发装载要把画面从第几秒接上（0 = 从零起播）。切档时由 <see cref="SwitchTo"/> 按**新地址**记下续播点，
+    /// LoadAsync 开局读进这里；装载路上每个节点都试着跳一次，直到 250ms 那一拍认掉（见 <see cref="SettleResume"/>）。
+    /// 之所以要单独留一份：老写法只在 Playing 那一档里跳一次，而"换档重装"这条路的状态事件不一定再走到那儿。
+    /// </summary>
+    private double _resumeTarget;
+
+    /// <summary>这一跳的期限（TickCount64）：过期没跳到就作废，免得续播表一直被拦着不记账。</summary>
+    private long _resumeDeadlineMs;
+
+    /// <summary>
+    /// 这一发装载的媒体是不是已经开出来了（MediaOpened 到了）。换档时状态事件是连着来的：
+    /// 老流那边排队的一跳可能落到位——没这个标记，那一跳会被当成"跳成了"，而真正的新流还在零秒上。
+    /// </summary>
+    private bool _resumeMediaOpened;
     private readonly Queue<string> _seenOrder = [];
 
     // 底部浮动面板：鼠标进入热区滑上来，移出滑下去
@@ -305,6 +378,15 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>这条视频的弹幕，按时间排好。接口一页只给 32 秒窗口，跟着播放往后续（见 PumpDanmaku）。</summary>
     private readonly List<NativeDanmaku> _danmakuItems = [];
 
+    /// <summary>弹幕列表（XAML 那条 DanmakuListFlyout 的数据源）：打开时铺一版快照——行里的心点没点过，看各自的 Liked。</summary>
+    public ObservableCollection<ViewModels.DanmakuRowViewModel> DanmakuListRows { get; } = [];
+
+    /// <summary>
+    /// 面板上那枚「清晰度」的界面状态：按钮脸上的当前档 + 菜单那几行。
+    /// 显示值一律经它绑出去（x:Bind），代码不往控件上的 TextBlock 写字——用户的规矩。
+    /// </summary>
+    public ViewModels.QualityPickerViewModel Quality { get; } = new();
+
     /// <summary>游标：下一条该吐的是哪一条。只往前走；往回拖就重新摆（见 SyncDanmakuCursor）。</summary>
     private int _danmakuCursorIndex;
 
@@ -331,6 +413,36 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>三条道的占用情况（显示区域设成几行就只用前几条）。</summary>
     private readonly DanmakuLane[] _danmakuLanes = [new(), new(), new()];
+
+    /// <summary>
+    /// 上一条弹幕落在哪条道上：挑道从它的下一条开始轮（见 <see cref="PickDanmakuLane"/>）。
+    /// 不轮的话三条道里永远只有 0 号在干活——"显示区域"改成三行也看不出跟单行有什么区别。
+    /// </summary>
+    private int _lastDanmakuLane = -1;
+
+    /// <summary>
+    /// 自己的弹幕没道可落时先挂这儿（发送那条不能像别人的那样静默丢掉）：PumpDanmaku 每拍来捞，
+    /// 等过 6 秒还挤就直接挑最闲的道硬上（见 FlushMineDanmaku）。
+    /// </summary>
+    private readonly List<NativeDanmaku> _danmakuMineWaiting = [];
+
+    /// <summary>已手动上过屏的弹幕 id：时间轴游标万一把它扫到，跳过那一遍别吐重。</summary>
+    private readonly HashSet<string> _danmakuPostedIds = [];
+
+    /// <summary>本次运行里自己发出去的弹幕 id：uid 还没记下（服务端应答形状变化/登录态没查成）时也能认出"这条是我发的"。</summary>
+    private readonly HashSet<string> _danmakuMineIds = [];
+
+    /// <summary>本会话点过赞的视频 id（界面状态；服务端那份状态只认回执里的 is_digg，不靠这本账）。</summary>
+    private readonly HashSet<string> _likedVideos = [];
+
+    /// <summary>本会话收藏过的视频 id（同上）。</summary>
+    private readonly HashSet<string> _collectedVideos = [];
+
+    /// <summary>收藏那枚星的"已收藏"色：抖音的金黄（点赞那枚用 DanmakuAccent 的红）。</summary>
+    private static readonly Windows.UI.Color CollectGold = Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xC3, 0x00);
+
+    /// <summary>评论面板那几行（点开评论时现铺；面板是 Button.Flyout，条数一变空态提示自己重算）。</summary>
+    public System.Collections.ObjectModel.ObservableCollection<ViewModels.CommentRowViewModel> CommentRows { get; } = [];
 
     /// <summary>指针下正指着的那条（指着就按住不动），以及它被冻住时的左沿。</summary>
     private DanmakuRun? _hoverRun;
@@ -447,11 +559,20 @@ public sealed partial class MfStageControl : UserControl
         // 一条视频一个页面：页面被换掉就该把播放源松掉，不留给 GC 拖
         Unloaded += (_, _) => Teardown();
 
+        // 页面又挂回来（推荐页是缓存页，切走再回来不重建控件）：把拆掉的架子重新架上并重装当前这条
+        Loaded += (_, _) => Rearm();
+
         // Slider 模板里的 Thumb 会把指针事件标记为已处理，XAML 上挂的 Pointer* 收不到——拖完松手不 seek 就栽在这
         ProgressSlider.AddHandler(PointerPressedEvent, new PointerEventHandler(OnProgressPressed), true);
         ProgressSlider.AddHandler(PointerReleasedEvent, new PointerEventHandler(OnProgressReleased), true);
         ProgressSlider.AddHandler(PointerCaptureLostEvent, new PointerEventHandler(OnProgressCaptureLost), true);
         ProgressSlider.ThumbToolTipValueConverter = new SecondsToolTipConverter();
+
+        // 弹幕设置那四条滑块的气泡：显示的就是标题右边那个值（"适中"/"两行"/"78%"），不是滑块原始值 0/1/2
+        DanmakuOpacitySlider.ThumbToolTipValueConverter = new DanmakuStepToolTipConverter(static v => v + "%");
+        DanmakuAreaSlider.ThumbToolTipValueConverter = new DanmakuStepToolTipConverter(RowsStepText);
+        DanmakuFontSlider.ThumbToolTipValueConverter = new DanmakuStepToolTipConverter(FontStepText);
+        DanmakuSpeedSlider.ThumbToolTipValueConverter = new DanmakuStepToolTipConverter(SpeedStepText);
 
         // 用 Root.PointerMoved 判断鼠标 Y 坐标：在底部区域内→面板滑上来，离开→滑下去
         Root.AddHandler(PointerMovedEvent, new PointerEventHandler(OnRootPointerMoved), true);
@@ -484,6 +605,13 @@ public sealed partial class MfStageControl : UserControl
 
         AutoPlayToggle.Toggled += OnAutoPlayToggled;
         ApplyVolume();
+
+        // 清晰度：菜单与按钮脸先铺一次（依赖属性可能比树先到位，真值到齐时 OnSourceChanged/OnQualitySettingChanged 还会再来一遍）
+        SyncQualityMenu();
+
+        // 那枚点每次翻开菜单前再对一遍：RadioMenuFlyoutItem 的圆点是打开这一下才渲染的，
+        // 摆早了（或在菜单关着时改的）它不一定认账——与倍速同一路，这里多给一道保险。
+        QualityButton.Flyout.Opening += (_, _) => SyncQualityMenu();
     }
 
     /// <summary>幕外候场中（见 <see cref="Standby"/>）。</summary>
@@ -568,6 +696,33 @@ public sealed partial class MfStageControl : UserControl
         _tempPath = null;
     }
 
+    /// <summary>
+    /// 重新上场：把 <see cref="Teardown"/> 收掉的订阅与节拍重新架上，再按当前条目重装一遍。
+    /// 推荐页是缓存页（NavigationCacheMode=Required），切走再回来控件不重建——不补这一下，
+    /// 舞台就永远停在"拆过"的样子：条目照来、地址照给，却一声不响，只剩一片黑。
+    /// </summary>
+    private void Rearm()
+    {
+        if (!_tornDown)
+        {
+            return;
+        }
+
+        _tornDown = false;
+        Chrome.ImmersiveChanged += OnImmersiveChanged;
+        _transport.Start();
+        _housekeep.Start();
+
+        // 拆台时只松了源，没清"正在放哪条"的账：清掉这几笔，Load 才会真的重装一遍
+        _playing = string.Empty;
+        _opening = false;
+        _loadVersion++;   // 拆台前可能还有一发在路上的装载，这一下让它彻底作废
+
+        MfLog.Write("app: 重新上场 → " + UrlStub(PickUrl()));
+        LoadEffectiveSource();
+        ResetDanmaku(ItemId ?? string.Empty);
+    }
+
     /// <summary>播放地址（play_addr 里 www.douyin.com/aweme/v1/play/ 那条）。</summary>
     public string? Source
     {
@@ -649,11 +804,53 @@ public sealed partial class MfStageControl : UserControl
         set => SetValue(ShareTextProperty, value);
     }
 
+    /// <summary>点赞数的原始值（未格式化）：只为本会话点过的那一下 +1 重算用。</summary>
+    public int DiggRaw
+    {
+        get => (int)GetValue(DiggRawProperty);
+        set => SetValue(DiggRawProperty, value);
+    }
+
+    /// <summary>评论数的原始值（未格式化）。</summary>
+    public int CommentRaw
+    {
+        get => (int)GetValue(CommentRawProperty);
+        set => SetValue(CommentRawProperty, value);
+    }
+
+    /// <summary>收藏数的原始值（未格式化）：只为本会话收藏过的那一下 +1 重算用。</summary>
+    public int CollectRaw
+    {
+        get => (int)GetValue(CollectRawProperty);
+        set => SetValue(CollectRawProperty, value);
+    }
+
+    /// <summary>分享数的原始值（未格式化）。</summary>
+    public int ShareRaw
+    {
+        get => (int)GetValue(ShareRawProperty);
+        set => SetValue(ShareRawProperty, value);
+    }
+
     /// <summary>播放音量，0~100 整数百分比。</summary>
     public int Volume
     {
         get => (int)GetValue(VolumeProperty);
         set => SetValue(VolumeProperty, value);
+    }
+
+    /// <summary>记住的清晰度档（空串=默认）。它是真值：两条视频页面、设置都看这一个。</summary>
+    public string QualityKey
+    {
+        get => (string)GetValue(QualityKeyProperty);
+        set => SetValue(QualityKeyProperty, value);
+    }
+
+    /// <summary>这条视频的清晰度档位（从高到低 + 默认流属于哪一档）；没绑就是空表，菜单那几行全置灰。</summary>
+    public NativeQualities? Qualities
+    {
+        get => (NativeQualities?)GetValue(QualitiesProperty);
+        set => SetValue(QualitiesProperty, value);
     }
 
     /// <summary>这条视频的 id（aweme_id）：加入稍后再看按它走。</summary>
@@ -687,8 +884,17 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     public bool IsSwitching => _opening && Environment.TickCount64 - _switchStartedMs <= SwitchGuardMilliseconds;
 
+    // 换条：先铺菜单，再按"记住的档"挑一条流装载（这条视频没有该档就自动降档，见 LoadEffectiveSource）
     private static void OnSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
-        ((MfStageControl)d).Load((string?)e.NewValue ?? string.Empty);
+        ((MfStageControl)d).LoadEffectiveSource();
+
+    // 档位表到了（或换了一条）：按记住的档重挑一次；已经在放这一档就是个空转
+    private static void OnQualitiesChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
+        ((MfStageControl)d).ApplyQuality();
+
+    // 记住的档变了（点了菜单、另一条页面改的、启动装载）：换流 + 把菜单对齐
+    private static void OnQualitySettingChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
+        ((MfStageControl)d).ApplyQuality();
 
     private static void OnCoverChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
         _ = ((MfStageControl)d).SetCoverAsync((string?)e.NewValue ?? string.Empty);
@@ -710,12 +916,27 @@ public sealed partial class MfStageControl : UserControl
 
     private void RefreshRail()
     {
-        LikeCount.Text = DiggText ?? "0";
+        // "这一下是我点的"记在本会话那两本小账里：点过的这一格用**原始数 +1** 重算（格式化的那几个
+        // 是 feed 下发的、不含我刚点的那一下），没点过的照旧用页面给的那份格式化文字（值有出处）。
+        string id = ItemId ?? string.Empty;
+        bool liked = id.Length > 0 && _likedVideos.Contains(id);
+        bool collected = id.Length > 0 && _collectedVideos.Contains(id);
+        LikeCount.Text = liked ? CountText.Format(DiggRaw + 1) : DiggText ?? "0";
         CommentCount.Text = CommentText ?? "0";
-        FavoriteCount.Text = CollectText ?? "0";
+        FavoriteCount.Text = collected ? CountText.Format(CollectRaw + 1) : CollectText ?? "0";
         RepostCount.Text = ShareText ?? "0";
+        LikeGlyph.Glyph = liked ? "\uEB52" : "\uEB51";                    // 爱心：实心/空心
+        LikeGlyph.Foreground = new SolidColorBrush(liked ? DanmakuAccent : Microsoft.UI.Colors.White);
+        FavoriteGlyph.Glyph = collected ? "\uE735" : "\uE734";            // 星：实心/空心
+        FavoriteGlyph.Foreground = new SolidColorBrush(collected ? CollectGold : Microsoft.UI.Colors.White);
         _ = LoadAvatarAsync();
     }
+
+    /// <summary>评论面板的标题：有货就带上条数（x:Bind 的函数绑定要实例方法，别加 static）。</summary>
+    private string CommentTitle(int count) => count > 0 ? $"评论（{count}）" : "评论";
+
+    /// <summary>评论面板的空态那行字：条数一变函数绑定自己重来（与弹幕列表同一路）。</summary>
+    private string CommentHint(int count) => count > 0 ? string.Empty : "这条还没评论（或者还在取的路上）";
 
     /// <summary>头像是网络图：取回来可能已经换到下一条了，所以对不上地址就不往画布上盖。</summary>
     private async Task LoadAvatarAsync()
@@ -790,6 +1011,8 @@ public sealed partial class MfStageControl : UserControl
     private async Task LoadAsync(string url)
     {
         int version = ++_loadVersion;
+        bool stayPaused = _pauseNextLoad;   // 这一发是不是"暂停着换的档"（认领后清掉，别漏给下一发）
+        _pauseNextLoad = false;
         _playing = url;
         _opening = true;
         _switchStartedMs = Environment.TickCount64;
@@ -797,6 +1020,20 @@ public sealed partial class MfStageControl : UserControl
         StageError.Visibility = Visibility.Collapsed;
         SetLoading(true);
         ProgressSlider.Value = 0;
+
+        // 续播点先算出来（切档那条是按**新地址**记的、回看那条是上次看到哪儿）：
+        // 一路上它既要喂给 WarmAsync 预取，也要在装载落地后真跳过去。
+        double resume = 0;
+        double resumeTotal = 0;
+        if (_progress.TryGetValue(url, out double saved) && _duration.TryGetValue(url, out double savedTotal)
+            && savedTotal > 0.5 && saved > ResumeMinSeconds)
+        {
+            resume = saved;
+            resumeTotal = savedTotal;
+        }
+
+        _resumeTarget = resume;
+        _resumeMediaOpened = false;
 
         MediaSource media;
         string? tempPath = null;
@@ -808,11 +1045,11 @@ public sealed partial class MfStageControl : UserControl
             stream = new HttpRangeStream(url);
             await stream.PrimeAsync();
 
-            // 回看带着续播点起播：先把 seek 落点附近取进内存再交给播放器，
+            // 带续播点起播：先把 seek 落点附近取进内存再交给播放器，
             // 否则 MF 落到那个偏移的第一读就是同步 HTTP（100~300ms 断供），那一下就是往回切的掉帧。
-            if (_progress.TryGetValue(url, out double resume) && _duration.TryGetValue(url, out double total) && total > 0.5)
+            if (resumeTotal > 0)
             {
-                await stream.WarmAsync((long)(resume / total * stream.Length), CancellationToken.None);
+                await stream.WarmAsync((long)(resume / resumeTotal * stream.Length), CancellationToken.None);
             }
 
             media = MediaSource.CreateFromStream(stream.AsRandomAccessStream(), "video/mp4");
@@ -848,8 +1085,13 @@ public sealed partial class MfStageControl : UserControl
         _media = media;
         _stream = stream;
         _tempPath = tempPath;
+        _stayPaused = stayPaused;   // 暂停着换的档：交给 Playing 那一档收尾（位置跳完再停画面）
         MfLog.Write("app: Play " + UrlStub(url));
         _player.Source = media;
+
+        // 期限从"源落下"起算：装载自己花掉的网络时间不该吃掉这一跳的窗口
+        _resumeDeadlineMs = Environment.TickCount64 + ResumeDeadlineMs;
+        ApplyResumeSeek("Source 落下");   // 跳点最早的一次机会；管线不认还有 MediaOpened 与 Playing 两次
         _player.Play();
 
         // 上一条现在才真正松手：按延后收尸的规矩处理（线程池上关管线、删落地文件）
@@ -967,6 +1209,69 @@ public sealed partial class MfStageControl : UserControl
 
         var session = _player.PlaybackSession;
         MfLog.Write($"app: MediaOpened 总长 {session.NaturalDuration.TotalSeconds:F1}s · 画面 {session.NaturalVideoWidth}x{session.NaturalVideoHeight}");
+
+        // 媒体开出来 = 可以跳了：换档那条路的第二次机会（管线咽掉的那一跳在这里补上）
+        _resumeMediaOpened = true;
+        ApplyResumeSeek("MediaOpened");
+
+        // 装载的账在 MediaOpened 就基本定了（_playing 早在 LoadAsync 开局就落了）：档位那几行在这里先对一次，
+        // Playing 那一档不一定会再走到（换档就是这种情况），脸上不能一直空着
+        SyncQualityMenu();
+    }
+
+    /// <summary>
+    /// 把画面接到 <see cref="_resumeTarget"/> 上（0 = 这一发从零起播）。装载的每个节点各来一次：
+    /// Source 落下、MediaOpened、第一次 Playing——状态事件是连着来的，"换档重装"不一定再走到 Playing 那一档，
+    /// 只在那一处跳的话，用户看到的就是"换了档又从零开始"。跳没跳成由 250ms 那一拍认账（见 <see cref="SettleResume"/>）。
+    /// </summary>
+    private void ApplyResumeSeek(string why)
+    {
+        if (_tornDown || _resumeTarget <= 0 || Environment.TickCount64 > _resumeDeadlineMs)
+        {
+            return;
+        }
+
+        var session = _player.PlaybackSession;
+        if (!session.CanSeek)
+        {
+            MfLog.Write($"app: 回跳 {_resumeTarget:F1}s（{why}）先放着 · 还跳不了");
+            return;
+        }
+
+        try
+        {
+            session.Position = TimeSpan.FromSeconds(_resumeTarget);
+            MfLog.Write($"app: 回跳 {_resumeTarget:F1}s（{why}）");
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write($"app: 回跳 {_resumeTarget:F1}s（{why}）失败：{ex.GetType().Name} · {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 那一跳到底落没落地，250ms 那一拍认一次：这一发的媒体开出来之后、播放点进到跳点跟前就销账
+    /// （这一刻起续播表按新位置记账）；过期还没落地也销账——不销的话续播表会被一直拦着不记，
+    /// 后面的换档就接不上真位置了。落地那一下必须认这一发的 MediaOpened：换档时老流那边排队的
+    /// 一跳也可能落到位，别把那一跳当成跳成了。
+    /// </summary>
+    private void SettleResume(double seconds)
+    {
+        if (_resumeTarget <= 0)
+        {
+            return;
+        }
+
+        if (_resumeMediaOpened && seconds >= _resumeTarget - ResumeLandedSlackSeconds)
+        {
+            MfLog.Write($"app: 回跳到位 {seconds:F1}s");
+            _resumeTarget = 0;
+        }
+        else if (Environment.TickCount64 > _resumeDeadlineMs)
+        {
+            MfLog.Write($"app: 回跳没落地（过期，现在 {seconds:F1}s）");
+            _resumeTarget = 0;
+        }
     }
 
     /// <summary>播放状态变了：Playing 那一档里做起播收尾（续播跳点、倍速、候场即停）。</summary>
@@ -979,6 +1284,9 @@ public sealed partial class MfStageControl : UserControl
 
         MediaPlaybackState state = _player.PlaybackSession.PlaybackState;
         SyncDanmakuMotion();   // 暂停把在飞的弹幕按住、恢复再放开——弹幕跟视频时间走
+
+        // 状态是修"换档/换台跟不上"时唯一的现场记录：掉帧的、卡 loading 的、跳点落不地的，都从这几行看出来
+        MfLog.Write($"app: 状态 {state} · {_player.PlaybackSession.Position.TotalSeconds:F1}s · {(_opening ? "装载中" : "在放")}");
 
         if (state == MediaPlaybackState.Playing)
         {
@@ -1000,10 +1308,18 @@ public sealed partial class MfStageControl : UserControl
             UpdatePlayPauseGlyph();
             ApplyRate();
 
-            // 续播：这个地址本会话内看过就回到上次进度，太短的记录不值得跳
-            if (_progress.TryGetValue(_playing, out double seconds) && seconds > ResumeMinSeconds)
+            // "正在放"到这一刻才算数：下拉框的选中行（与档位表）都以它为准——
+            // 首条视频那一下同步发生在 _playing 落下来之前，这里不补一次，脸上就是空的
+            SyncQualityMenu();
+
+            // 续播/换档那一跳的最后一次机会：Source 落下与 MediaOpened 已经各试过一回
+            ApplyResumeSeek("Playing");
+
+            // 暂停着换的清晰度：位置已经跳到位，把画面停住——用户按过暂停，换档之后还得是暂停
+            if (_stayPaused)
             {
-                _player.PlaybackSession.Position = TimeSpan.FromSeconds(seconds);
+                _stayPaused = false;
+                _player.Pause();
             }
 
             // 候场：媒体已经开出来、首帧解好了，停在这一帧上等上场
@@ -1041,11 +1357,34 @@ public sealed partial class MfStageControl : UserControl
         _opening = false;
         _transport.Stop();
         SetLoading(false);
-        // 候场那条也可能播到底（短视频），它不是场上的，别拿它去推列表
-        if (_autoPlay && IsLoaded && !_standby)
+
+        // 候场那条也可能播到底（短视频），它不是场上的：不推列表，也不循环（停在那儿等上场）
+        if (!IsLoaded || _standby)
         {
-            Ended?.Invoke(this, EventArgs.Empty);
+            return;
         }
+
+        if (_autoPlay)
+        {
+            Ended?.Invoke(this, EventArgs.Empty);   // 连播：交给宿主推列表，换下一条
+            return;
+        }
+
+        LoopBack();
+    }
+
+    /// <summary>
+    /// 没开连播时播到底：回到 0 秒接着放（单条循环）——用户点名的行为，别停在最后一帧。
+    /// 弹幕跟着回卷：<see cref="SeekDanmaku"/> 把在飞的对回视频钟、游标重新摆到开头，
+    /// 之后按 0 重新吐。续播表从这一拍起按新位置记——和用户自己把进度条拖回开头是同一条路。
+    /// </summary>
+    private void LoopBack()
+    {
+        MfLog.Write("app: 播完循环 " + UrlStub(_playing));
+        _player.PlaybackSession.Position = TimeSpan.Zero;
+        SeekDanmaku(0);
+        _transport.Start();
+        _player.Play();
     }
 
     private void OnMediaFailed(MediaPlayerFailedEventArgs e)
@@ -1096,26 +1435,16 @@ public sealed partial class MfStageControl : UserControl
         }
 
         PumpDanmaku(seconds);
+        SettleResume(seconds);
 
-        if (_playing.Length > 0 && seconds > 0)
+        // 跳点还没落地的那几拍先不记账：这会儿 seconds 是"从零起步"的那点秒数，记下去就把换档前的真进度盖掉了
+        if (_playing.Length > 0 && seconds > 0 && _resumeTarget <= 0)
         {
-            if (!_progress.ContainsKey(_playing))
-            {
-                // 新地址入表：超上限就从最早那条开始自己回收，不让这两张表无限攒
-                _seenOrder.Enqueue(_playing);
-                while (_seenOrder.Count > SeenCap)
-                {
-                    string oldest = _seenOrder.Dequeue();
-                    _progress.Remove(oldest);
-                    _duration.Remove(oldest);
-                }
-            }
+            // 新地址入表在这里：超上限就从最早那条开始回收，不让这两张表无限攒
+            RememberProgress(_playing, seconds, total);
 
-            _progress[_playing] = seconds;
             if (total > 0)
             {
-                _duration[_playing] = total;
-
                 // 播放点往前走了：身后的块该让位了。这笔记账自带锁、不碰 UI，直接丢线程池
                 string url = _playing;
                 _ = Task.Run(() => MediaCache.FreeBehind(url, seconds, total));
@@ -1128,6 +1457,30 @@ public sealed partial class MfStageControl : UserControl
         }
 
         UpdateTimeLabel();
+    }
+
+    /// <summary>
+    /// 把"这条地址看到第几秒"记进续播表（两张表自己设了上限，超了从最早那条回收）。
+    /// 250ms 那一拍与换清晰度转场共用：换档前先按**新地址**记一笔，LoadAsync 才能把 seek 落点预取好。
+    /// </summary>
+    private void RememberProgress(string url, double seconds, double total)
+    {
+        if (!_progress.ContainsKey(url))
+        {
+            _seenOrder.Enqueue(url);
+            while (_seenOrder.Count > SeenCap)
+            {
+                string oldest = _seenOrder.Dequeue();
+                _progress.Remove(oldest);
+                _duration.Remove(oldest);
+            }
+        }
+
+        _progress[url] = seconds;
+        if (total > 0)
+        {
+            _duration[url] = total;
+        }
     }
 
     // ===== 传输控制 =====
@@ -1632,8 +1985,8 @@ public sealed partial class MfStageControl : UserControl
             }
 
             DanmakuInput.Document.SetText(TextSetOptions.None, string.Empty);
-            PushDanmaku(new NativeDanmaku(position, text, string.Empty, id, 0, false));
-            MfLog.Write($"app: 弹幕发出去了 id={id}");
+            PushMineDanmaku(new NativeDanmaku(position, text, FeedService.Feed.MyUid, id, 0, false));
+            MfLog.Write($"app: 弹幕发出去了 id={id} · uid已记={FeedService.Feed.MyUid.Length > 0}");
             Toast("弹幕发出去了");
         }
         catch (Exception ex)
@@ -1648,6 +2001,27 @@ public sealed partial class MfStageControl : UserControl
     }
 
     // 恢复默认：不透明 80%、显示区域两行、字体适中、速度适中
+    private static string RowsStepText(int value) => value switch
+    {
+        0 => "单行",
+        1 => "两行",
+        _ => "三行",
+    };
+
+    private static string FontStepText(int value) => value switch
+    {
+        0 => "较小",
+        1 => "适中",
+        _ => "较大",
+    };
+
+    private static string SpeedStepText(int value) => value switch
+    {
+        0 => "较慢",
+        1 => "适中",
+        _ => "较快",
+    };
+
     private void OnDanmakuReset(object sender, RoutedEventArgs e)
     {
         DanmakuOpacitySlider.Value = 80;
@@ -1676,13 +2050,7 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        DanmakuAreaText.Text = ((int)e.NewValue) switch
-        {
-            0 => "单行",
-            1 => "两行",
-            _ => "三行",
-        };
-
+        DanmakuAreaText.Text = RowsStepText((int)e.NewValue);
         _danmakuRows = (int)e.NewValue;
         ApplyDanmakuSettings();
         PersistDanmakuSettings();
@@ -1695,13 +2063,7 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        DanmakuFontText.Text = ((int)e.NewValue) switch
-        {
-            0 => "较小",
-            1 => "适中",
-            _ => "较大",
-        };
-
+        DanmakuFontText.Text = FontStepText((int)e.NewValue);
         _danmakuFont = (int)e.NewValue;
         ApplyDanmakuSettings();
         PersistDanmakuSettings();
@@ -1714,14 +2076,13 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        DanmakuSpeedText.Text = ((int)e.NewValue) switch
-        {
-            0 => "较慢",
-            1 => "适中",
-            _ => "较快",
-        };
-
+        DanmakuSpeedText.Text = SpeedStepText((int)e.NewValue);
         _danmakuSpeed = (int)e.NewValue;
+        ApplyDanmakuSettings();
+
+        // 速度是唯一"新字才生效就不算数"的一项：场上这批当场换过去（见 ApplyDanmakuSpeed），
+        // 否则改完得等它们在旧速度上飞完，看上去就是这个滑块不管用
+        ApplyDanmakuSpeed();
         PersistDanmakuSettings();
     }
 
@@ -1765,45 +2126,92 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
-    /// 弹幕列表：把取到的摊开看（时间 + 文字）。设置那个浮出层先收起来再开这个（两个 flyout 会互踩），
+    /// 弹幕列表：把取到的摊开看（行样全在 XAML 那条 DanmakuListFlyout 里，数据铺进 DanmakuListRows）。
+    /// 位置钉在"弹幕设置"那颗按钮正上方（同一个锚点）；设置那个浮出层先收起来再开这个（两个 flyout 会互踩），
     /// 并且挪到下一拍再 Show——Hide 与 Show 挤在同一拍里，新的那个会被 light-dismiss 连带收掉。
     /// </summary>
     private void OnDanmakuList(object sender, RoutedEventArgs e)
     {
-        var panel = new StackPanel { Spacing = 6, Width = 340 };
-        if (_danmakuItems.Count == 0)
+        DanmakuListRows.Clear();
+        foreach (NativeDanmaku item in _danmakuItems)
         {
-            panel.Children.Add(new TextBlock
-            {
-                Text = _danmakuFor.Length == 0 ? "这条还没取弹幕" : "这条还没弹幕（或者还在取的路上）",
-                TextWrapping = TextWrapping.Wrap,
-            });
+            DanmakuListRows.Add(new ViewModels.DanmakuRowViewModel(
+                item,
+                FormatTime(item.Seconds),
+                item.Liked || _likedDanmakuIds.Contains(DanmakuKey(item))));
         }
-        else
-        {
-            foreach (NativeDanmaku item in _danmakuItems)
-            {
-                panel.Children.Add(new TextBlock
-                {
-                    Text = FormatTime(item.Seconds) + "   " + item.Text,
-                    TextWrapping = TextWrapping.Wrap,
-                });
-            }
-        }
-
-        var flyout = new Flyout
-        {
-            Placement = FlyoutPlacementMode.Top,
-            Content = new ScrollViewer
-            {
-                Content = panel,
-                MaxHeight = 320,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            },
-        };
 
         DanmakuSettingsFlyout.Hide();
-        _ui.TryEnqueue(() => flyout.ShowAt(DanmakuToggle));
+        _ui.TryEnqueue(() => FlyoutBase.ShowAttachedFlyout(DanmakuSettingsButton));
+    }
+
+    /// <summary>空列表那行字：条数一变函数绑定自己重来（见 DanmakuListFlyout 里那两处 x:Bind）。</summary>
+    private string DanmakuListHint(int count) =>
+        _danmakuFor.Length == 0 ? "这条还没取弹幕" : "这条还没弹幕（或者还在取的路上）";
+
+    /// <summary>同上：空不空的换算（参数是条数——它的作用就是给绑定一条能跟着变的路径）。</summary>
+    private Visibility DanmakuListHintVisible(int count) =>
+        count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>
+    /// 列表里那颗心的点赞：跟场上按钮同一个核（写接口 danmaku/digg + <see cref="_likedDanmakuIds"/> 一本账）。
+    /// 界面全交给绑定：行 VM 的 Liked 一变，字形（EB51↔EB52）与颜色自己跟着转（转换器在 Converters/ 下）。
+    /// 服务端说成了才改，不假装赞上了。
+    /// </summary>
+    private async void OnDanmakuRowLike(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.DataContext is not ViewModels.DanmakuRowViewModel row)
+        {
+            return;
+        }
+
+        if (NoAccount)
+        {
+            Toast("登录之后才能操作弹幕");
+            return;
+        }
+
+        string danmakuId = row.Item.DanmakuId;
+        string awemeId = ItemId ?? string.Empty;
+        if (danmakuId.Length == 0 || awemeId.Length == 0)
+        {
+            Toast("拿不到这条的身份（弹幕 id / 视频 id），赞不了");
+            return;
+        }
+
+        string key = DanmakuKey(row.Item);
+        bool wasLiked = row.Liked;
+        button.IsEnabled = false;
+        try
+        {
+            (bool ok, string note) = await FeedService.Feed.DanmakuDiggAsync(awemeId, danmakuId, !wasLiked, CancellationToken.None);
+            if (_tornDown)
+            {
+                return;
+            }
+
+            if (!ok)
+            {
+                Toast(note);
+                return;
+            }
+
+            if (wasLiked)
+            {
+                _likedDanmakuIds.Remove(key);
+            }
+            else
+            {
+                _likedDanmakuIds.Add(key);
+            }
+
+            row.Liked = !wasLiked;
+            Toast(note);
+        }
+        finally
+        {
+            button.IsEnabled = true;
+        }
     }
 
     // ===== 弹幕层 =====
@@ -1813,12 +2221,53 @@ public sealed partial class MfStageControl : UserControl
         PushDanmaku(new NativeDanmaku(_player.PlaybackSession.Position.TotalSeconds, text, string.Empty, string.Empty, 0, false));
 
     /// <summary>
+    /// 自己刚发出去的那条进层：先塞进**时间轴**（拖回到这个点再播会照常出现），再立刻上屏一次——
+    /// 上屏碰不上空道就挂在等待队列里由每拍来捞（自己发的必须看得见，不按"没道就丢"办）。
+    /// </summary>
+    private void PushMineDanmaku(NativeDanmaku item)
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        if (item.DanmakuId.Length > 0)
+        {
+            _danmakuMineIds.Add(item.DanmakuId);   // 在册：uid 判据失手（没查成登录态/应答形状变了）时靠它认"我发的"
+        }
+
+        int at = _danmakuItems.FindIndex(x => x.Seconds > item.Seconds);
+        if (at < 0)
+        {
+            at = _danmakuItems.Count;
+        }
+
+        _danmakuItems.Insert(at, item);
+        if (at <= _danmakuCursorIndex)
+        {
+            _danmakuCursorIndex++;   // 插在游标前：已经手动上过屏，别让游标再吐一遍
+        }
+        else
+        {
+            _danmakuPostedIds.Add(item.DanmakuId);   // 落在游标后面（罕见）：吐到它那一拍跳过
+        }
+
+        PushDanmaku(item);
+    }
+
+    /// <summary>
     /// 一条弹幕上屏：文字放进层里，运动交给**合成器动画**——一个 Storyboard 改它自己的
     /// TranslateTransform.X，跑在合成线程上，UI 线程再忙也不掉帧（原来 33ms 手搓位移那套又抖又跟不住视频）。
     /// 起点在右边界外、终点完全滑出左边界，时长 = 距离 ÷ 速度；SpeedRatio 跟着倍速。
     /// 位置由视频时间决定 ⇒ 暂停、拖拽、倍速三种情况都能精确对回去（见 SeekDanmaku / SyncDanmakuMotion）。
     /// </summary>
-    private void PushDanmaku(NativeDanmaku item)
+    private void PushDanmaku(NativeDanmaku item) => PushDanmakuCore(item, allowQueue: true);
+
+    /// <summary>
+    /// 上屏的实体。别人发的：没空道就丢（比叠成一团强）。自己发的：<paramref name="allowQueue"/> 为真时先挂进
+    /// _danmakuMineWaiting 等下一拍；等够 6 秒还挤就挑最闲的道硬上——自己刚发的必须看得见。
+    /// </summary>
+    private void PushDanmakuCore(NativeDanmaku item, bool allowQueue)
     {
         string text = item.Text;
         if (_tornDown || !_danmakuOn || _standby || text.Length == 0 || DanmakuLayer.ActualWidth <= 1)
@@ -1839,7 +2288,8 @@ public sealed partial class MfStageControl : UserControl
             from = DanmakuLayer.ActualWidth;   // 还没到点（余量很小）：从右边界外进
         }
 
-        var view = new TextBlock
+        bool mine = IsMine(item);
+        var label = new TextBlock
         {
             Text = text,
             Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
@@ -1848,19 +2298,60 @@ public sealed partial class MfStageControl : UserControl
             Opacity = _danmakuOpacity,
         };
 
+        // 自己的弹幕：文字外再套一圈高亮框（抖音红描边 + 红轻底），活视频里一眼认出是自己刚发的；
+        // 别人的就是裸字。壳里的文字单独留一份引用：悬停变色、改字号都落在它身上（Border 没有 Foreground）。
+        FrameworkElement view = label;
+        if (mine)
+        {
+            view = new Border
+            {
+                Child = label,
+                BorderBrush = new SolidColorBrush(DanmakuAccent),
+                BorderThickness = new Thickness(2),
+                CornerRadius = new CornerRadius(10),
+                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x40, 0xFE, 0x2C, 0x55)),
+                Padding = new Thickness(8, 0, 8, 2),
+            };
+        }
+
         // 宽度先自己量：动画终点（完全滑出左边）与"挑哪条道"都要用它，等布局回填太晚
         view.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
         double width = view.DesiredSize.Width;
+
+        // 暂停里发出的字（只有自己发的那条会这么来）：视频时钟没在走，它"现在就该在"的地方就是右缘外——
+        // 那样暂停时既看不见、也点不到。把锚点前挪"一条字宽 + 空当"，让它停在屏内（下面那拍会把它停住：
+        // 视频停字就停），恢复播放从那儿接着飞。时间轴里那份仍按真实时间：拖回去再播照常从右缘进场。
+        if (mine && _player.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)
+        {
+            item = item with { Seconds = position - ((width + DanmakuGap) / speed) };
+            from = DanmakuLayer.ActualWidth - ((position - item.Seconds) * speed);
+        }
+
         if (from + width <= 0)
         {
             return;   // 已经整条滑出去了（推送积压时会有）：不补放，跳过去
         }
 
-        // 挑一条不会跟前一条叠上的道；三条道都挤着就先不显示这条（比叠成一团强）
+        // 挑一条不会跟前一条叠上的道
         int lane = PickDanmakuLane(item.Seconds, width, speed);
+        if (lane < 0 && mine)
+        {
+            if (allowQueue)
+            {
+                if (!_danmakuMineWaiting.Contains(item))
+                {
+                    _danmakuMineWaiting.Add(item);   // 自己发的：没道先不丢，下一拍再来（见 FlushMineDanmaku）
+                }
+
+                return;
+            }
+
+            lane = ForcedMineDanmakuLane();   // 等够久了还挤：挑最闲的道硬上（宁可短暂擦肩也不静默消失）
+        }
+
         if (lane < 0)
         {
-            return;
+            return;   // 别人的：三条道都挤着就先不显示这条（比叠成一团强）
         }
 
         var slide = new TranslateTransform { X = from };
@@ -1882,13 +2373,26 @@ public sealed partial class MfStageControl : UserControl
 
         // 交互不挂在字上：层的留白不吃鼠标，命中统一在 Root 那层按"指针位置 + 视频时间"算
         // （见 DanmakuAt）——这样重叠时也只认真正被指着的那条。
-        var run = new DanmakuRun(view, slide, story, move, item, lane, width, speed);
+        var run = new DanmakuRun(view, label, slide, story, move, item, lane, width, speed);
         story.Completed += (_, _) => RetireDanmaku(run);
 
         DanmakuLayer.Children.Add(view);
         _danmakuRuns.Add(run);
+        _danmakuMineWaiting.Remove(item);
         _danmakuLanes[lane].Last = run;
+        _lastDanmakuLane = lane;   // 下一条从下一条道开始轮（显示区域那几行才都会被用到）
         story.Begin();
+
+        // 视频没在播（暂停里刚发的字、缓冲中推到的一拍）：起表就叫停——弹幕跟视频时钟走，视频停字就停。
+        // 位置就停在 from 上（它等于"视频时间该在的位置"，命中/钉住也是这个数）；恢复播放由
+        // SyncDanmakuMotion 接着放，和拖拽那条路（RetargetDanmaku）同一套路数。
+        if (_player.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)
+        {
+            story.Stop();
+            slide.X = from;
+            run.Frozen = true;
+            run.FrozenAtSeconds = position;
+        }
 
         if (!_danmakuPushed)
         {
@@ -1922,6 +2426,7 @@ public sealed partial class MfStageControl : UserControl
 
         _danmakuRuns.Clear();
         DanmakuLayer.Children.Clear();
+        _danmakuMineWaiting.Clear();   // 自己发的那几条还没上台的一并作废（关开关/换台都算"这一屏收摊"）
 
         foreach (DanmakuLane lane in _danmakuLanes)
         {
@@ -1998,8 +2503,12 @@ public sealed partial class MfStageControl : UserControl
         double layerWidth = DanmakuLayer.ActualWidth;
         int rows = DanmakuRows();
         int hoverLane = _hoverRun?.Lane ?? -1;
-        for (int lane = 0; lane < rows; lane++)
+
+        // 从"上一条用过的道"的下一条开始轮：总从 0 号道找的话，三条道里永远只有第一条在干活，
+        // "显示区域"改成两行/三行也看不出区别（用户报的"不管用"就是这个）
+        for (int step = 0; step < rows; step++)
         {
+            int lane = (_lastDanmakuLane + 1 + step) % rows;
             if (lane == hoverLane)
             {
                 continue;   // 那条道上有一条被鼠标按着不动：别往它身上送新的
@@ -2033,6 +2542,47 @@ public sealed partial class MfStageControl : UserControl
         }
 
         return -1;
+    }
+
+    /// <summary>
+    /// 是不是自己发的：① 发送者 uid 跟登录账号对上（服务端翻页把同一条带回来也算，一起高亮）；
+    /// ② 本次运行里自己发出去、id 在册的（uid 没记下时的兜底）。
+    /// </summary>
+    private bool IsMine(NativeDanmaku item) =>
+        (item.UserId.Length > 0 && string.Equals(item.UserId, FeedService.Feed.MyUid, StringComparison.Ordinal))
+        || (item.DanmakuId.Length > 0 && _danmakuMineIds.Contains(item.DanmakuId));
+
+    /// <summary>
+    /// 只给自己的弹幕用的兜底落道：正常的"没空道就丢"不适用——挑那条最闲的道（最后一条最早入场的），
+    /// 宁可短暂擦肩也不让"自己刚发的"静默消失。
+    /// </summary>
+    private int ForcedMineDanmakuLane()
+    {
+        int rows = DanmakuRows();
+        int hoverLane = _hoverRun?.Lane ?? -1;
+        int best = -1;
+        double earliest = double.PositiveInfinity;
+        for (int lane = 0; lane < rows; lane++)
+        {
+            if (lane == hoverLane)
+            {
+                continue;
+            }
+
+            DanmakuRun? last = _danmakuLanes[lane].Last;
+            if (last is null)
+            {
+                return lane;
+            }
+
+            if (last.Item.Seconds < earliest)
+            {
+                earliest = last.Item.Seconds;
+                best = lane;
+            }
+        }
+
+        return best >= 0 ? best : 0;
     }
 
     /// <summary>
@@ -2142,8 +2692,8 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>点亮/放开一条：颜色与字重在这儿，"动/停"交给 FreezeDanmaku。</summary>
     private void SetDanmakuHover(DanmakuRun run, bool hot)
     {
-        run.View.Foreground = new SolidColorBrush(hot ? DanmakuAccent : Microsoft.UI.Colors.White);
-        run.View.FontWeight = hot ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.SemiBold;
+        run.Label.Foreground = new SolidColorBrush(hot ? DanmakuAccent : Microsoft.UI.Colors.White);
+        run.Label.FontWeight = hot ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.SemiBold;
 
         if (hot)
         {
@@ -2283,21 +2833,21 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>
     /// "这边到底有没有账号"：罐里没 sessionid，或者**真问过服务端**说没登（<see cref="NativeFeed.LoginVerified"/> 为 false）——
-    /// 两者都算没账号。凡是要号的动作（发弹幕 / 点赞 / 举报 / 稍后再看）先过这一道：
+    /// 两者都算没账号。凡是要号的动作（发弹幕 / 点赞 / 删弹幕 / 稍后再看）先过这一道：
     /// 罐里有枚过期的 sessionid 时，光看 <c>IsLoggedIn</c> 会一直以为有账号，于是"没账号还照有账号的规矩弹面板"。
     /// </summary>
     private static bool NoAccount =>
         !FeedService.Feed.IsLoggedIn || FeedService.Feed.LoginVerified == false;
 
     /// <summary>
-    /// 点开一条弹幕：上面一行是内容，下面两颗小按钮（点赞 / 举报）。没账号就别弹这个面板——
+    /// 点开一条弹幕：上面一行内容，下面一行小按钮、**靠右**（点赞；自己的再加删除）。没账号就别弹这个面板——
     /// 弹了也只能拿服务端那句"用户未登录"，不如当场说清楚。
     /// </summary>
     private void ShowDanmakuActions(DanmakuRun run)
     {
         if (NoAccount)
         {
-            Toast("登录之后才能点赞 / 举报");
+            Toast("登录之后才能操作弹幕");
             return;
         }
 
@@ -2310,27 +2860,8 @@ public sealed partial class MfStageControl : UserControl
             FontSize = 13,
         };
 
-        // 赞过没有：接口的 digg_type 说一半，本次运行里刚点的说另一半
-        bool liked = run.Item.Liked || _likedDanmakuIds.Contains(DanmakuKey(run.Item));
-        var like = Small(LikeLabel(run.Item.Digg, liked));
-        like.Click += (_, _) => ToggleDanmakuLike(run, like);
-
-        var report = Small("举报");
-        report.Click += (_, _) => Toast("举报要写接口，报文还没抓到（跟收藏同门）");
-
-        var row = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Center,
-        };
-        row.Children.Add(like);
-        row.Children.Add(report);
-
-        var panel = new StackPanel { Spacing = 8, Width = 200 };
+        var panel = new StackPanel { Spacing = 8, Width = 224 };
         panel.Children.Add(text);
-        panel.Children.Add(row);
-
         var flyout = new Flyout { Content = panel, Placement = FlyoutPlacementMode.Top };
         _danmakuFlyoutOpen = true;
         flyout.Closed += (_, _) =>
@@ -2339,13 +2870,43 @@ public sealed partial class MfStageControl : UserControl
             ClearDanmakuHover();   // 面板收了才放开：开着的时候这条一直停着
         };
 
+        // 赞过没有：接口的 digg_type 说一半，本次运行里刚点的说另一半
+        bool liked = run.Item.Liked || _likedDanmakuIds.Contains(DanmakuKey(run.Item));
+        var like = Small(LikeLabel(run.Item.Digg, liked));
+        like.Click += (_, _) => ToggleDanmakuLike(run, like);
+
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        row.Children.Add(like);
+
+        // 自己的弹幕：点赞 + 删除；别人的只有点赞——网页版那颗"举报"实测是安慰弹窗（点击只弹提示、连请求都不发，
+        // 2026-10-16 十次全链路取证），不做假动作，已撤掉；细节见 API-MAP.md「举报」节。
+        if (IsMine(run.Item) && run.Item.DanmakuId.Length > 0)
+        {
+            var del = Small("删除");
+            del.Click += async (_, _) =>
+            {
+                if (await DeleteMineDanmaku(run, del))
+                {
+                    flyout.Hide();   // 删成了才收面板（没删成就留着，那行服务端原话还在）
+                }
+            };
+
+            row.Children.Add(del);
+        }
+
+        panel.Children.Add(row);
         flyout.ShowAt(run.View);
 
         static Button Small(string label) => new()
         {
             Content = label,
             FontSize = 12,
-            Padding = new Thickness(10, 3, 10, 3),
+            Padding = new Thickness(8, 3, 8, 3),
             MinWidth = 0,
             CornerRadius = new CornerRadius(6),
         };
@@ -2398,6 +2959,81 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
+    /// 删掉自己发的那条（写接口 delete_v2，user_type=1——我发的都是 1）：删成了才把本地痕迹一并清掉
+    /// （在飞的即刻退场、时间轴不留给回放、身份册销号，见 ForgetMineDanmaku）；没删成就照实弹服务端原话。
+    /// </summary>
+    private async Task<bool> DeleteMineDanmaku(DanmakuRun run, Button button)
+    {
+        string danmakuId = run.Item.DanmakuId;
+        if (danmakuId.Length == 0)
+        {
+            Toast("拿不到这条的身份（弹幕 id），删不了");
+            return false;
+        }
+
+        button.IsEnabled = false;
+        try
+        {
+            (bool ok, string note) = await FeedService.Feed.DanmakuDeleteAsync(danmakuId, 1, CancellationToken.None);
+            if (_tornDown)
+            {
+                return false;
+            }
+
+            if (!ok)
+            {
+                Toast(note);
+                button.IsEnabled = true;
+                return false;
+            }
+
+            MfLog.Write($"app: 弹幕删掉了 id={danmakuId}");
+            Toast("已删除");
+            ForgetMineDanmaku(danmakuId);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 删弹幕报错 " + ex.GetType().Name + " · " + ex.Message);
+            Toast("删弹幕报错：" + ex.Message);
+            button.IsEnabled = true;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 一条自己发的弹幕在服务端删掉之后，把本地痕迹清干净：在飞的即刻退场（先停表再摘）、
+    /// 时间轴里别留着（拖回去不再出现；游标跟着挪）、身份册（_danmakuMineIds / _danmakuPostedIds）销号。
+    /// </summary>
+    private void ForgetMineDanmaku(string danmakuId)
+    {
+        foreach (DanmakuRun run in _danmakuRuns.ToArray())
+        {
+            if (string.Equals(run.Item.DanmakuId, danmakuId, StringComparison.Ordinal))
+            {
+                run.Story.Stop();
+                RetireDanmaku(run);
+            }
+        }
+
+        int at = _danmakuItems.FindIndex(x => string.Equals(x.DanmakuId, danmakuId, StringComparison.Ordinal));
+        while (at >= 0)
+        {
+            _danmakuItems.RemoveAt(at);
+            if (at < _danmakuCursorIndex)
+            {
+                _danmakuCursorIndex--;   // 摘掉的是游标前头那条：游标跟着往前挪一格
+            }
+
+            at = _danmakuItems.FindIndex(at, x => string.Equals(x.DanmakuId, danmakuId, StringComparison.Ordinal));
+        }
+
+        _danmakuMineIds.Remove(danmakuId);
+        _danmakuPostedIds.Remove(danmakuId);
+        _danmakuMineWaiting.RemoveAll(x => string.Equals(x.DanmakuId, danmakuId, StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// 点赞键上的字：操作名 + 点赞数，数来自接口的 digg_count。
     /// 赞成了才在这里 +1（服务端那份数要等下次拉弹幕才带上）；没成就照实弹服务端原话，数不动。
     /// </summary>
@@ -2411,12 +3047,24 @@ public sealed partial class MfStageControl : UserControl
     // ===== 弹幕取数：换条重取第一页，之后跟着播放往后续 =====
 
     private static void OnItemIdChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
-        ((MfStageControl)d).ResetDanmaku((string?)e.NewValue ?? string.Empty);
+        ((MfStageControl)d).SwitchItem((string?)e.NewValue ?? string.Empty);
+
+    /// <summary>
+    /// 换了一条：弹幕清空重取（先要第一页，剩下的随播放进度要），右侧那排的"我点过没有"跟着重对
+    /// （计数文字可能两条一模一样，光靠 OnRailChanged 触发不了，所以在这里主动对一次）。
+    /// </summary>
+    private void SwitchItem(string id)
+    {
+        CommentRows.Clear();
+        RefreshRail();
+        ResetDanmaku(id);
+    }
 
     /// <summary>换了一条：弹幕清空重取（先要第一页，剩下的随播放进度要）。</summary>
     private void ResetDanmaku(string id)
     {
         _danmakuItems.Clear();
+        _danmakuPostedIds.Clear();
         _danmakuCursorIndex = 0;
         _danmakuNextStart = 0;
         _danmakuFor = string.Empty;
@@ -2472,13 +3120,36 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
+    /// 捞等待队列里"自己的弹幕"：还有空道就正常落道；落后播放钟超过 6 秒还挤着，就走兜底硬上。
+    /// 每 250ms 一拍由 PumpDanmaku 调；落道成功的那条在 PushDanmakuCore 里出队，失败的自留队里。
+    /// </summary>
+    private void FlushMineDanmaku(double positionSeconds)
+    {
+        foreach (NativeDanmaku item in _danmakuMineWaiting.ToArray())
+        {
+            PushDanmakuCore(item, allowQueue: positionSeconds - item.Seconds <= 6);
+        }
+    }
+
+    /// <summary>
     /// 250ms 一拍的吐字：把"时间到了"的推进层里（一跳最多 6 条，拖到远处也不会一次糊满屏）；
     /// 往回拖（seek）就把游标重摆；手里的快放完了（离末尾不足 30 秒）顺手去要下一页。
     /// 候场那条页面不上屏，但游标照样跟着走，免得它上台时把攒下的全吐出来。
     /// </summary>
     private void PumpDanmaku(double positionSeconds)
     {
-        if (_tornDown || !_danmakuOn || _danmakuItems.Count == 0)
+        if (_tornDown || !_danmakuOn)
+        {
+            return;
+        }
+
+        // 等道的那几条"自己的弹幕"：每拍来捞一次（没取到弹幕的视频也要捞——所以放在条数判断前面）
+        if (_danmakuMineWaiting.Count > 0)
+        {
+            FlushMineDanmaku(positionSeconds);
+        }
+
+        if (_danmakuItems.Count == 0)
         {
             return;
         }
@@ -2495,9 +3166,13 @@ public sealed partial class MfStageControl : UserControl
             && _danmakuItems[_danmakuCursorIndex].Seconds <= positionSeconds
             && pushed < 6)
         {
-            if (!_standby)
+            NativeDanmaku due = _danmakuItems[_danmakuCursorIndex];
+            if (due.DanmakuId.Length == 0 || !_danmakuPostedIds.Remove(due.DanmakuId))
             {
-                PushDanmaku(_danmakuItems[_danmakuCursorIndex]);
+                if (!_standby)
+                {
+                    PushDanmaku(due);
+                }
             }
 
             _danmakuCursorIndex++;
@@ -2538,7 +3213,10 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>第 n 行的上沿：贴画面上缘 12px 起，行高跟着字体走。</summary>
     private double DanmakuLaneTop(int lane) => 12 + lane * (DanmakuFontSize() + 10);
 
-    /// <summary>四项设置改了就落到在飞的那些字上（新字按新设置入场；速度只影响之后的路，不追改已经飞出去的）。</summary>
+    /// <summary>
+    /// 四项设置改了就落到在飞的那些字上：字号与不透明度当场改；行数与速度另走两条路
+    /// （挑道轮着来——见 <see cref="PickDanmakuLane"/>；场上这批当场换速——见 <see cref="ApplyDanmakuSpeed"/>）。
+    /// </summary>
     private void ApplyDanmakuSettings()
     {
         if (_tornDown)
@@ -2549,16 +3227,51 @@ public sealed partial class MfStageControl : UserControl
         double size = DanmakuFontSize();
         foreach (DanmakuRun run in _danmakuRuns)
         {
-            run.View.FontSize = size;
-            run.View.Opacity = _danmakuOpacity;
+            run.Label.FontSize = size;
+            run.Label.Opacity = _danmakuOpacity;
         }
 
         DanmakuLayer.Visibility = _danmakuOn ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// <summary>
+    /// 速度档改了：**场上这批**也当场换到新速度。每条的入场速度跟着换，然后从它现在的位置接着飞。
+    /// 不按视频钟重摆（那就是 <see cref="RetargetDanmaku"/>）——那样改速度的一瞬间整屏的字会横向跳一下。
+    /// 两边差出来的那截记进滞后：<c>位置 = 视频时间该在的位置 + 滞后</c>（见 <see cref="DanmakuX"/>），
+    /// 于是命中、钉住、接着飞用的还是同一个数，脚底下也不动。
+    /// 被钉住的那条只换速度：它停着是正常状态（按住/面板开着/视频停着），放开时自会按新速度走。
+    /// </summary>
+    private void ApplyDanmakuSpeed()
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        double speed = DanmakuSpeed();
+        double position = _player.PlaybackSession.Position.TotalSeconds;
+        double layerWidth = DanmakuLayer.ActualWidth;
+        foreach (DanmakuRun run in _danmakuRuns.ToArray())   // 接着飞可能顺手摘掉该出屏的：照快照走
+        {
+            // 动画正写在 X 上（停着的也有基准值）：读回来就是它此刻在屏上的位置
+            double x = run.Slide.X;
+            run.Speed = speed;
+
+            // 账要按新速度重算一笔，位置才仍然等于像素（"位置 = 视频钟 + 滞后"，命中/钉住都读这一个数）。
+            // 停着的那条也一样要算：它的像素不动，但命中框算出来不能跟它停的地方差一截。
+            run.LagPx = x - layerWidth + ((position - run.Item.Seconds) * speed);
+
+            if (!run.Frozen)
+            {
+                ResumeFromCurrent(run);   // 从原地接着飞（不重摆）：整屏不跳，速度当场就变
+            }
+        }
+    }
+
     /// <summary>在飞的一条：一条合成器动画 + 它属于视频里的第几秒（同步与交互都靠它）。</summary>
     private sealed class DanmakuRun(
-        TextBlock view,
+        FrameworkElement view,
+        TextBlock label,
         TranslateTransform slide,
         Storyboard story,
         DoubleAnimation move,
@@ -2567,7 +3280,11 @@ public sealed partial class MfStageControl : UserControl
         double width,
         double speed)
     {
-        public TextBlock View { get; } = view;
+        /// <summary>层里那个壳（普通弹幕就是文字本身；自己的弹幕是套了高亮框的 Border）。</summary>
+        public FrameworkElement View { get; } = view;
+
+        /// <summary>壳里的文字：悬停变色、改字号都落在它身上（Border 没有 Foreground）。</summary>
+        public TextBlock Label { get; } = label;
 
         public TranslateTransform Slide { get; } = slide;
 
@@ -2584,8 +3301,12 @@ public sealed partial class MfStageControl : UserControl
         /// <summary>入场时量下来的字宽。</summary>
         public double Width { get; } = width;
 
-        /// <summary>这条入场时的速度（px/s）。速度档中途改了也不动它——不然算出来的位置跟动画不是一个数。</summary>
-        public double Speed { get; } = speed;
+        /// <summary>
+        /// 这条的入场速度（px/s）。默认入场时量下来就定了；**改速度档时要连它带位置一起换**
+        /// （<see cref="ApplyDanmakuSpeed"/> 里先改它、再 RetargetDanmaku 重摆）——
+        /// 只改一边的话，算出来的位置跟动画就不是一个数了。
+        /// </summary>
+        public double Speed { get; set; } = speed;
 
         /// <summary>现在是不是被钉住不动（鼠标压着、面板开着、或者视频暂停中）。</summary>
         public bool Frozen { get; set; }
@@ -2742,6 +3463,189 @@ public sealed partial class MfStageControl : UserControl
             }
         }
     }
+
+    // ===== 清晰度 =====
+
+    /// <summary>换条了：先把菜单铺成这条的样子，再按"记住的档"挑一条流去装载（该档没有就自动降档）。</summary>
+    private void LoadEffectiveSource()
+    {
+        SyncQualityMenu();
+        Load(PickUrl());
+    }
+
+    /// <summary>
+    /// 这条视频该用哪一档：记住的档命中就是它；没有那一档就**自动降档**——挑不高于它、最接近的那一档，
+    /// 整条视频都比它糊就挑最低那档；记的是"默认"（或这条视频没有档位数据）时给空串，表示就用 feed 下发的那条。
+    /// </summary>
+    private string PickKey()
+    {
+        IReadOnlyList<NativeQuality> items = Qualities?.Items ?? [];
+        string key = QualityKey ?? string.Empty;
+        if (key.Length == 0 || items.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        if (items.Any(q => q.Key == key))
+        {
+            return key;
+        }
+
+        if (!int.TryParse(key, out int want))
+        {
+            return string.Empty;
+        }
+
+        // 表是从高到低排好的：从尾往前找第一档不高于它的（降档）
+        for (int i = items.Count - 1; i >= 0; i--)
+        {
+            if (int.TryParse(items[i].Key, out int height) && height <= want)
+            {
+                return items[i].Key;
+            }
+        }
+
+        return items[^1].Key;   // 存的那档比这条视频所有档都低：给最低的那档，别再退回默认
+    }
+
+    /// <summary>这条视频该播哪条流：<see cref="PickKey"/> 挑出来的那一档；挑不出来就 feed 下发的那条。</summary>
+    private string PickUrl()
+    {
+        IReadOnlyList<NativeQuality> items = Qualities?.Items ?? [];
+        string key = PickKey();
+        return key.Length > 0
+            ? items.FirstOrDefault(q => q.Key == key)?.Url ?? Source ?? string.Empty
+            : Source ?? string.Empty;
+    }
+
+    /// <summary>
+    /// 现在放的是哪一档（菜单那枚勾、按钮脸上的档位都以它为准，不认"记住的"那一档）。
+    /// 先按地址在档位表里认；认不出再看播的是不是"默认流"——解析时拿 data_size 把默认流对到了某一档上
+    /// （见 NativeFeed.QualitiesOf），对得上就报那一档；都对不上给空串，菜单谁都不勾。
+    /// </summary>
+    private string CurrentQualityKey()
+    {
+        if (_playing.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        NativeQuality? byUrl = (Qualities?.Items ?? []).FirstOrDefault(q => q.Url == _playing);
+        if (byUrl is not null)
+        {
+            return byUrl.Key;
+        }
+
+        return _playing == (Source ?? string.Empty) ? Qualities?.DefaultKey ?? string.Empty : string.Empty;
+    }
+
+    /// <summary>
+    /// 记住的档变了（点了菜单、另一条页面改的、启动装载）：按新档重挑一条流，跟**正在放的**不是同一档就换过去。
+    /// 同一档不重装（换台时档位表可能先到，或默认流本来就是那一档的文件）——白卡一下没有意义；
+    /// 但设置照记：下一次、下一条视频按新档走。
+    /// </summary>
+    private void ApplyQuality()
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        IReadOnlyList<NativeQuality> items = Qualities?.Items ?? [];
+        string target = PickKey();
+        if (target.Length > 0 && target != CurrentQualityKey())
+        {
+            if (items.FirstOrDefault(q => q.Key == target) is { } tier)
+            {
+                SwitchTo(tier.Url);
+            }
+        }
+
+        SyncQualityMenu();
+    }
+
+    /// <summary>
+    /// 菜单里点了一档：写设置（防抖落盘）→ 依赖属性 → 由 <see cref="ApplyQuality"/> 去换流。
+    /// 跟音量那颗 <see cref="CommitVolume"/> 一个规矩：依赖属性与共享设置 VM 一起写，
+    /// 光靠 x:Bind 的回写方向不算持久化路径。
+    /// </summary>
+    private void OnQualityPick(object sender, RoutedEventArgs e)
+    {
+        if (_tornDown
+            || sender is not RadioMenuFlyoutItem item
+            || item.Tag?.ToString() is not { Length: > 0 } key)
+        {
+            return;
+        }
+
+        CommitQuality(key);
+    }
+
+    /// <summary>把清晰度档落实：依赖属性（页面那条绑定）与共享设置 VM（落盘）一起写。</summary>
+    private void CommitQuality(string key)
+    {
+        key ??= string.Empty;
+        QualityKey = key;
+        AppSettings().QualityKey = key;
+    }
+
+    /// <summary>
+    /// 换档装载：位置与"播/停"都带过去。先把当前位置按**新地址**记进续播表——LoadAsync 正是拿它
+    /// 把 seek 落点附近预取进内存；没有这一下，切档就是从头起播再跳回去，那一下就是肉眼可见的卡顿。
+    ///
+    /// 只对**同一条视频**的档位切换做这件事：换台时档位表可能比 Source 早到一步（x:Bind 逐项刷），
+    /// 那一路要是也搬位置，下一条视频就会带着上一条的进度起播——所以按 video_id 认亲，
+    /// 不是同一条就干干净净从头放。
+    /// </summary>
+    private void SwitchTo(string url)
+    {
+        MediaPlaybackSession session = _player.PlaybackSession;
+        string wasStub = _playing.Length > 0 ? UrlStub(_playing) : string.Empty;
+        bool sameVideo = wasStub.Contains("video_id=", StringComparison.Ordinal) && wasStub == UrlStub(url);
+        double position = session.Position.TotalSeconds;
+        double total = session.NaturalDuration.TotalSeconds;
+        if (sameVideo && !double.IsNaN(position) && !double.IsNaN(total) && position > 0 && total > 0.5)
+        {
+            RememberProgress(url, position, total);
+        }
+
+        // 暂停着换的档：新流到货别自己播起来（Playing 那一档里把画面停回去，见 OnPlaybackState）
+        _pauseNextLoad = sameVideo && session.PlaybackState != MediaPlaybackState.Playing;
+        MfLog.Write("app: 切清晰度 " + LabelOf(url));
+        Load(url);
+    }
+
+    /// <summary>
+    /// 按钮脸与菜单按"正在放哪一档"对齐：这条视频真有的档位键交给它（哪几行亮）、当前档交给脸
+    /// （写进 Quality.CurrentLabel，脸上那条 x:Bind 自己会刷），那枚点从代码里摆——与倍速的
+    /// <see cref="SyncSpeedFlyout"/> 同一路：RadioMenuFlyoutItem 的点由绑定驱动时根本不渲染。
+    /// 两份键表一律整份换掉，那五行是死档位表（XAML）。
+    /// </summary>
+    private void SyncQualityMenu()
+    {
+        IReadOnlyList<NativeQuality> items = Qualities?.Items ?? [];
+        string current = CurrentQualityKey();
+        Quality.Available = [.. items.Select(static q => q.Key)];
+        Quality.CurrentKey = current;
+        Quality.CurrentLabel = items.FirstOrDefault(q => q.Key == current)?.Label ?? "清晰度";
+
+        if (QualityButton.Flyout is not MenuFlyout menu)
+        {
+            return;
+        }
+
+        foreach (object entry in menu.Items)
+        {
+            if (entry is RadioMenuFlyoutItem radio)
+            {
+                radio.IsChecked = radio.Tag?.ToString() == current;
+            }
+        }
+    }
+
+    /// <summary>这条地址是哪一档（切档那行日志用）：档位表里查一下，查不到就是"默认"那条。</summary>
+    private string LabelOf(string url) =>
+        (Qualities?.Items ?? []).FirstOrDefault(q => q.Url == url)?.Label ?? "默认";
 
     private void OnClearScreenToggled(object sender, RoutedEventArgs e)
     {
@@ -2924,13 +3828,172 @@ public sealed partial class MfStageControl : UserControl
     // 点赞/收藏/发评论都是写接口：匿名 ttwid 没有 sessionid，必吃登录墙，等登录态再按真实报文接
     private void OnAuthorClick(object sender, RoutedEventArgs e) { }
 
-    private void OnLikeClick(object sender, RoutedEventArgs e) { }
+    private void OnLikeClick(object sender, RoutedEventArgs e) => _ = ToggleLikeAsync();
 
-    private void OnCommentClick(object sender, RoutedEventArgs e) { }
+    /// <summary>
+    /// 点赞：走真接口（commit/item/digg，形状照页面自己的 JS），服务端说成就换实心红心、失败把服务端原话弹出来。
+    /// 界面状态只认回执里的 is_digg；本会话点过的记在 _likedVideos 里，换台回来还认得。
+    /// </summary>
+    private async Task ToggleLikeAsync()
+    {
+        if (_tornDown)
+        {
+            return;
+        }
 
-    private void OnFavoriteClick(object sender, RoutedEventArgs e) { }
+        string id = ItemId ?? string.Empty;
+        if (id.Length == 0)
+        {
+            Toast("这条还没拿到 id，赞不了");
+            return;
+        }
 
-    private void OnRepostClick(object sender, RoutedEventArgs e) { }
+        if (NoAccount)
+        {
+            Toast("登录之后才能点赞");
+            return;
+        }
+
+        bool like = !_likedVideos.Contains(id);
+        Toast(like ? "正在点赞…" : "正在取消赞…");
+        (bool ok, bool liked, string note) = await FeedService.Feed.LikeAsync(id, like, CancellationToken.None);
+        if (_tornDown)
+        {
+            return;
+        }
+
+        if (ok)
+        {
+            if (liked)
+            {
+                _likedVideos.Add(id);
+            }
+            else
+            {
+                _likedVideos.Remove(id);
+            }
+        }
+
+        if (string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
+        {
+            RefreshRail();
+        }
+
+        Toast(note);
+    }
+
+    private void OnCommentClick(object sender, RoutedEventArgs e) => _ = LoadCommentsAsync();
+
+    /// <summary>
+    /// 评论面板（Button.Flyout，点开时现铺第一页 20 条）。读的是 comment/list——这条没有 Argus 墙，
+    /// 参数照网页实录那条最全的；取不到就留空态那行字，别摆一张看着像坏了的面板。
+    /// </summary>
+    private async Task LoadCommentsAsync()
+    {
+        CommentRows.Clear();
+        string id = ItemId ?? string.Empty;
+        if (_tornDown || id.Length == 0)
+        {
+            return;
+        }
+
+        NativeCommentPage page = await FeedService.Feed.CommentsAsync(id, 0, 20, CancellationToken.None);
+        if (_tornDown || !string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        foreach (NativeComment c in page.Items)
+        {
+            string when = RelativeTime.Format(c.CreateTime);
+            CommentRows.Add(new ViewModels.CommentRowViewModel(
+                c.Author.Length > 0 ? c.Author : "抖音用户",
+                c.Text,
+                c.Digg > 0 ? $"赞 {CountText.Format(c.Digg)} · {when}" : when));
+        }
+    }
+
+    private void OnFavoriteClick(object sender, RoutedEventArgs e) => _ = ToggleCollectAsync();
+
+    /// <summary>
+    /// 收藏：走真接口（aweme/collect，形状照页面 JS）。判据只有 status_code——回执不带状态字段，
+    /// 所以"收上了没有"以服务端的 status_code 为准，界面上的星星跟着本地那本账走。
+    /// </summary>
+    private async Task ToggleCollectAsync()
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        string id = ItemId ?? string.Empty;
+        if (id.Length == 0)
+        {
+            Toast("这条还没拿到 id，收藏不了");
+            return;
+        }
+
+        if (NoAccount)
+        {
+            Toast("登录之后才能收藏");
+            return;
+        }
+
+        bool collect = !_collectedVideos.Contains(id);
+        Toast(collect ? "正在收藏…" : "正在取消收藏…");
+
+        // aweme_type 照页面 JS 的默认给普通视频（0）；卡片上是图文时服务端会自己挑毛病，
+        // 到时候把类型从报文里带出来再传（见 NativeCard）
+        (bool ok, string note) = await FeedService.Feed.CollectAsync(id, collect, 0, CancellationToken.None);
+        if (_tornDown)
+        {
+            return;
+        }
+
+        if (ok)
+        {
+            if (collect)
+            {
+                _collectedVideos.Add(id);
+            }
+            else
+            {
+                _collectedVideos.Remove(id);
+            }
+        }
+
+        if (string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
+        {
+            RefreshRail();
+        }
+
+        Toast(note);
+    }
+
+    /// <summary>
+    /// 分享：把这条视频的链接送进剪贴板。站点没有给普通视频"取分享链接"的接口——
+    /// 网页端那个"复制链接"也是前端拼的 <c>https://www.douyin.com/video/&lt;aweme_id&gt;</c>。
+    /// </summary>
+    private void OnRepostClick(object sender, RoutedEventArgs e)
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        string id = ItemId ?? string.Empty;
+        if (id.Length == 0)
+        {
+            Toast("这条还没拿到 id，分享不了");
+            return;
+        }
+
+        string link = "https://www.douyin.com/video/" + id;
+        Windows.ApplicationModel.DataTransfer.DataPackage pkg = new();
+        pkg.SetText(link);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
+        Toast("分享链接已复制：" + link);
+    }
 
     /// <summary>
     /// 音量滑块变了：拖动途中就把值写进设置（MVVM），好让播放器实时跟着变。
@@ -3025,6 +4088,19 @@ public sealed partial class MfStageControl : UserControl
             throw new NotSupportedException();
     }
 
+    /// <summary>
+    /// 弹幕设置那四条滑块的拖动气泡（ThumbToolTip）：不带转换器时它显示的是滑块原始值（0/1/2），
+    /// 用户报的就是这个"只有 0、1、2"。文字与标题右边那个值同一个出处，两处不会说两样话。
+    /// </summary>
+    private sealed class DanmakuStepToolTipConverter(Func<int, string> text) : IValueConverter
+    {
+        public object Convert(object value, Type targetType, object parameter, string language) =>
+            text((int)Math.Round(System.Convert.ToDouble(value)));
+
+        public object ConvertBack(object value, Type targetType, object parameter, string language) =>
+            throw new NotSupportedException();
+    }
+
     /// <summary>诊断用一行的"私有内存 / 工作集 / 托管堆"读数：任务管理器那条"内存"≈工作集那一档。</summary>
     private static string MemNote()
     {
@@ -3094,66 +4170,6 @@ public sealed partial class MfStageControl : UserControl
         catch (IOException)
         {
             /* 播放器还占着就留给进程退出后清理 */
-        }
-    }
-
-    /// <summary>
-    /// 舞台的关键节点，落到 %LocalAppData%\WinDouYin\mf.log。
-    /// 每次运行从头覆盖：这条分支要看的正是"本次启动 Media Foundation 走到哪一步"，留着历史只会看错。
-    /// 写文件失败（目录被占、盘满）不该把播放一起带走，所以整体吞掉。
-    /// </summary>
-    private static class MfLog
-    {
-        private static readonly object Gate = new();
-        private static readonly string FilePath = System.IO.Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin", "mf.log");
-
-        /// <summary>一直开着的写入器。</summary>
-        private static System.IO.StreamWriter? _writer;
-
-        public static void Open()
-        {
-            lock (Gate)
-            {
-                // 一条视频一个页面：每个页面都会来开一次日志。进程内只截一次，
-                // 否则换台就把上一段日志截掉了——排查时正被这个坑过。
-                if (_writer is not null)
-                {
-                    _writer.WriteLine($"=== {DateTime.Now:O} 新播放页 ===");
-                    return;
-                }
-            }
-
-            try
-            {
-                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(FilePath)!);
-                lock (Gate)
-                {
-                    _writer = new System.IO.StreamWriter(FilePath, append: false) { AutoFlush = true };
-                    _writer.WriteLine($"=== {DateTime.Now:O} ===");
-                }
-            }
-            catch (Exception e)
-            {
-                System.Diagnostics.Debug.WriteLine("mf.log 打不开：" + e.Message);
-            }
-        }
-
-        public static void Write(string line)
-        {
-            try
-            {
-                // 行首带毫秒时间戳：跨线程的先后在文件里本来就乱，判断"卡顿时谁在等谁"只能靠自己的时间戳
-                string stamped = DateTime.Now.ToString("HH:mm:ss.fff") + " " + line;
-                lock (Gate)
-                {
-                    _writer?.WriteLine(stamped);
-                }
-            }
-            catch (Exception e)
-            {
-                System.Diagnostics.Debug.WriteLine("mf.log 写不进：" + e.Message);
-            }
         }
     }
 }

@@ -56,6 +56,13 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial int DanmakuSpeed { get; set; } = 1;
 
+    /// <summary>
+    /// 清晰度档（空串=默认）：面板上那枚「清晰度」写它即防抖落盘，换台时新上场那页从这儿读。
+    /// 存的是分辨率数字（"1080"/"720"…），这条视频没有那一档就自动降档（逻辑在舞台控件里）。
+    /// </summary>
+    [ObservableProperty]
+    public partial string QualityKey { get; set; } = string.Empty;
+
     public void LoadFrom(AppSettings settings)
     {
         StartupPage = string.IsNullOrEmpty(settings.StartupPage) ? "Featured" : settings.StartupPage;
@@ -68,6 +75,7 @@ public partial class AppSettingsViewModel : ObservableObject
         DanmakuRows = Math.Clamp(settings.DanmakuRows, 0, 2);
         DanmakuFont = Math.Clamp(settings.DanmakuFont, 0, 2);
         DanmakuSpeed = Math.Clamp(settings.DanmakuSpeed, 0, 2);
+        QualityKey = settings.QualityKey ?? string.Empty;
     }
 
     public void SaveTo(AppSettings settings)
@@ -82,5 +90,6 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.DanmakuRows = DanmakuRows;
         settings.DanmakuFont = DanmakuFont;
         settings.DanmakuSpeed = DanmakuSpeed;
+        settings.QualityKey = QualityKey;
     }
 }
