@@ -15,6 +15,7 @@
     <Grid>
         <controls:MfStageControl x:Name="Stage"
                                   ItemId="{x:Bind Args.Item.Id, Mode=OneWay}"
+                                  Qualities="{x:Bind Args.Item.Qualities, Mode=OneWay}"
                                   Source="{x:Bind Args.Item.PlayUrl, Mode=OneWay}"
                                   Cover="{x:Bind Args.Item.CoverUrl, Mode=OneWay}"
                                   VideoWidth="{x:Bind Args.Item.Width, Mode=OneWay}"
@@ -27,9 +28,14 @@
                                   CommentText="{x:Bind Args.Item.CommentText, Mode=OneWay}"
                                   CollectText="{x:Bind Args.Item.CollectText, Mode=OneWay}"
                                   ShareText="{x:Bind Args.Item.ShareText, Mode=OneWay}"
+                                  DiggRaw="{x:Bind Args.Item.Digg, Mode=OneWay}"
+                                  CommentRaw="{x:Bind Args.Item.Comment, Mode=OneWay}"
+                                  CollectRaw="{x:Bind Args.Item.Collect, Mode=OneWay}"
+                                  ShareRaw="{x:Bind Args.Item.Share, Mode=OneWay}"
                                   AutoPlay="{x:Bind Settings.AppSettingsVM.AutoPlay, Mode=TwoWay}"
                                   DanmakuOn="{x:Bind Settings.AppSettingsVM.DanmakuOn, Mode=TwoWay}"
-                                  Volume="{x:Bind Settings.AppSettingsVM.Volume, Mode=TwoWay}" />
+                                  Volume="{x:Bind Settings.AppSettingsVM.Volume, Mode=TwoWay}"
+                                  QualityKey="{x:Bind Settings.AppSettingsVM.QualityKey, Mode=TwoWay}" />
         <TextBlock Text="{x:Bind Args.ViewModel.Status, Mode=OneWay}"
                    Foreground="#FFFFFFFF"
                    Margin="8"
