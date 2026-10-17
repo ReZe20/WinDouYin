@@ -19,8 +19,11 @@ public sealed class CommentRowViewModel : INotifyPropertyChanged
     private bool _moreLoading;
     private bool _hasMoreReplies;
     private string _expandLabel;
+    private int _digg;
+    private bool _liked;
 
-    public CommentRowViewModel(string author, string text, string meta, string id = "", string avatarUrl = "", int replyTotal = 0)
+    public CommentRowViewModel(string author, string text, string meta, string id = "", string avatarUrl = "", int replyTotal = 0,
+        IReadOnlyList<NativeCommentImage>? images = null, NativeCommentSticker? sticker = null, int digg = 0, bool liked = false)
     {
         Id = id;
         Author = author;
@@ -30,6 +33,10 @@ public sealed class CommentRowViewModel : INotifyPropertyChanged
         Avatar = AvatarFrom(avatarUrl);
         Initials = author.Length > 0 ? author[..1] : "?";
         _expandLabel = replyTotal > 0 ? $"展开{replyTotal}条回复" : string.Empty;
+        Images = CommentImageViewModel.From(images);
+        Sticker = CommentStickerViewModel.From(sticker);
+        _digg = digg;
+        _liked = liked;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -51,8 +58,73 @@ public sealed class CommentRowViewModel : INotifyPropertyChanged
 
     public ImageSource? Avatar { get; }
 
+    /// <summary>图片评论的图（一张以上走方网格，见 <see cref="ImageGridVisibility"/>）。</summary>
+    public IReadOnlyList<CommentImageViewModel> Images { get; }
+
+    /// <summary>表情包评论的那张图（没有就是 null）。</summary>
+    public CommentStickerViewModel? Sticker { get; }
+
+    /// <summary>单图评论：按原比例画，点开看原图。</summary>
+    public Visibility SingleImageVisibility => Images.Count == 1 ? Visibility.Visible : Visibility.Collapsed;
+
+    public ImageSource? SingleImageSource => Images.Count == 1 ? Images[0].Source : null;
+
+    public double SingleImageWidth => Images.Count == 1 ? Images[0].DisplayWidth : 0;
+
+    public double SingleImageHeight => Images.Count == 1 ? Images[0].DisplayHeight : 0;
+
+    public string SingleImageUrl => Images.Count == 1 ? Images[0].Url : string.Empty;
+
+    /// <summary>多图评论：3 列方网格（缩略），点开看原图。</summary>
+    public Visibility ImageGridVisibility => Images.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility StickerVisibility => Sticker is not null ? Visibility.Visible : Visibility.Collapsed;
+
+    public ImageSource? StickerSource => Sticker?.Source;
+
+    public double StickerWidth => Sticker?.DisplayWidth ?? 0;
+
+    public double StickerHeight => Sticker?.DisplayHeight ?? 0;
+
+    public string StickerUrl => Sticker?.Url ?? string.Empty;
+
+    /// <summary>这条评论的赞数（点赞按钮上那个数字）。</summary>
+    public string LikeLabel => WinDouYin.CountText.Format(_digg);
+
+    /// <summary>当前会话赞过没有（列表接口的 <c>user_digged</c>）：心形空心/实心由它定。</summary>
+    public bool Liked => _liked;
+
+    /// <summary>
+    /// 点赞状态与计数一起改：点亮 +1、取消 -1（不低于 0）。
+    /// 界面先乐观更新，写接口失败再原地翻回来。
+    /// </summary>
+    public void ApplyLike(bool liked)
+    {
+        if (_liked == liked)
+        {
+            return;
+        }
+
+        _liked = liked;
+        _digg = Math.Max(0, _digg + (liked ? 1 : -1));
+        Notify(nameof(Liked));
+        Notify(nameof(LikeLabel));
+    }
+
     /// <summary>这条一级评论下面一共有多少条回复（报文里的 <c>reply_comment_total</c>）。</summary>
-    public int ReplyTotal { get; }
+    public int ReplyTotal { get; private set; }
+
+    /// <summary>本地追加一条回复（发成功后直接插到列表头）时同步总数与展开标签。</summary>
+    public void IncrementReplyTotal()
+    {
+        ReplyTotal++;
+        Notify(nameof(ExpandVisibility));
+        if (!_expanded)
+        {
+            _expandLabel = $"展开{ReplyTotal}条回复";
+            Notify(nameof(ExpandLabel));
+        }
+    }
 
     /// <summary>展开后取回来的直接回复；更深的回复挂在各自的 <see cref="CommentReplyRowViewModel.Children"/> 里。</summary>
     public ObservableCollection<CommentReplyRowViewModel> Replies { get; } = [];
@@ -62,6 +134,13 @@ public sealed class CommentRowViewModel : INotifyPropertyChanged
 
     /// <summary>已点开"展开回复"的那几条回复 cid（逐层展开；整楼收起再开时保留）。</summary>
     internal HashSet<string> ExpandedReplyIds { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 回复那颗心的本地状态（cid → 赞没赞过 + 当时赞数）：回复树每次重铺都会按原始
+    /// <see cref="NativeReply"/> 重建 VM，这里把用户点过的状态压上去，免得"展开/收起"一下心又空了。
+    /// 服务端读回（换视频重开面板）时以接口为准。
+    /// </summary>
+    internal Dictionary<string, (bool Liked, int Digg)> ReplyLikeState { get; } = new(StringComparer.Ordinal);
 
     /// <summary>回复列表的续页游标（接口回的是 offset）。</summary>
     public long ReplyCursor { get; set; }
@@ -156,15 +235,22 @@ public sealed class CommentRowViewModel : INotifyPropertyChanged
 /// 回复节点：头像 + 昵称 + 正文 + 尾注 + 自己的"展开回复"；展开后的子回复放在 <see cref="Children"/>。
 /// 界面把它画成一张圆角卡，父级的卡会把子级的卡包在里面；<see cref="ReplyToLabel"/> 是"回复 @某人"。
 /// </summary>
-public sealed class CommentReplyRowViewModel
+public sealed class CommentReplyRowViewModel : INotifyPropertyChanged
 {
+    private int _digg;
+    private bool _liked;
+
     public CommentReplyRowViewModel(string author, string text, string meta, string id, CommentRowViewModel owner,
         string avatarUrl = "", string replyTo = "", bool hasChildren = false, bool isExpanded = false,
-        Action<CommentReplyRowViewModel>? toggle = null)
+        Action<CommentReplyRowViewModel>? toggle = null, IReadOnlyList<NativeCommentImage>? images = null,
+        NativeCommentSticker? sticker = null, Action<CommentReplyRowViewModel>? like = null, int digg = 0, bool liked = false,
+        Action<CommentReplyRowViewModel>? reply = null)
     {
         Id = id;
         Owner = owner;
         Toggle = toggle;
+        Like = like;
+        Reply = reply;
         Author = author;
         Text = text;
         Meta = meta;
@@ -174,7 +260,13 @@ public sealed class CommentReplyRowViewModel
         ReplyToVisibility = replyTo.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ExpandVisibility = hasChildren ? Visibility.Visible : Visibility.Collapsed;
         ExpandLabel = isExpanded ? "收起回复" : "展开回复";
+        Images = CommentImageViewModel.From(images);
+        Sticker = CommentStickerViewModel.From(sticker);
+        _digg = digg;
+        _liked = liked;
     }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
 
     /// <summary>这条回复的 cid（逐层展开时记状态用）。</summary>
     internal string Id { get; }
@@ -185,6 +277,12 @@ public sealed class CommentReplyRowViewModel
     /// <summary>点"展开回复"/"收起回复"——回到一级评论那边重铺整棵显示树。</summary>
     internal Action<CommentReplyRowViewModel>? Toggle { get; }
 
+    /// <summary>点这颗心：宿主拿这条回复的 cid 去发评论点赞写请求。</summary>
+    internal Action<CommentReplyRowViewModel>? Like { get; }
+
+    /// <summary>点"回复"：宿主切到"回复 @这条"的输入状态。</summary>
+    internal Action<CommentReplyRowViewModel>? Reply { get; }
+
     public string Author { get; set; }
 
     public string Text { get; set; }
@@ -194,6 +292,57 @@ public sealed class CommentReplyRowViewModel
     public string Initials { get; }
 
     public ImageSource? Avatar { get; }
+
+    /// <summary>回复里的图片（一张以上走方网格）。</summary>
+    public IReadOnlyList<CommentImageViewModel> Images { get; }
+
+    /// <summary>回复里的表情包（没有就是 null）。</summary>
+    public CommentStickerViewModel? Sticker { get; }
+
+    public Visibility SingleImageVisibility => Images.Count == 1 ? Visibility.Visible : Visibility.Collapsed;
+
+    public ImageSource? SingleImageSource => Images.Count == 1 ? Images[0].Source : null;
+
+    public double SingleImageWidth => Images.Count == 1 ? Images[0].DisplayWidth : 0;
+
+    public double SingleImageHeight => Images.Count == 1 ? Images[0].DisplayHeight : 0;
+
+    public string SingleImageUrl => Images.Count == 1 ? Images[0].Url : string.Empty;
+
+    public Visibility ImageGridVisibility => Images.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility StickerVisibility => Sticker is not null ? Visibility.Visible : Visibility.Collapsed;
+
+    public ImageSource? StickerSource => Sticker?.Source;
+
+    public double StickerWidth => Sticker?.DisplayWidth ?? 0;
+
+    public double StickerHeight => Sticker?.DisplayHeight ?? 0;
+
+    public string StickerUrl => Sticker?.Url ?? string.Empty;
+
+    /// <summary>这条回复的赞数（点赞按钮上那个数字）。</summary>
+    public string LikeLabel => WinDouYin.CountText.Format(_digg);
+
+    /// <summary>当前会话赞过没有（<c>user_digged</c>）。</summary>
+    public bool Liked => _liked;
+
+    /// <summary>当前显示用的赞数（重铺时写回本地状态）。</summary>
+    internal int DiggValue => _digg;
+
+    /// <summary>点赞状态与计数一起改（乐观更新/失败回滚都走这里）。</summary>
+    public void ApplyLike(bool liked)
+    {
+        if (_liked == liked)
+        {
+            return;
+        }
+
+        _liked = liked;
+        _digg = Math.Max(0, _digg + (liked ? 1 : -1));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Liked)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LikeLabel)));
+    }
 
     /// <summary>展开后铺在父卡内部的子回复（只有点开了才有内容）。</summary>
     public ObservableCollection<CommentReplyRowViewModel> Children { get; } = [];
@@ -207,5 +356,86 @@ public sealed class CommentReplyRowViewModel
     public Visibility ExpandVisibility { get; }
 
     public string ExpandLabel { get; }
+}
+
+/// <summary>
+/// 评论里的一张图片：面板画 <see cref="Source"/>（中等缩略，载入快），点开看 <see cref="Url"/>（原图）。
+/// <see cref="DisplayWidth"/>/<see cref="DisplayHeight"/> 是按原图比例塞进 200×200 框后的尺寸——
+/// 单图不裁剪，竖长截图也能整张看到（点击再放大）。
+/// </summary>
+public sealed class CommentImageViewModel
+{
+    private const double MaxSide = 200;
+
+    private CommentImageViewModel(string url, string thumbUrl, int width, int height)
+    {
+        Url = url;
+        Source = thumbUrl.Length > 0 ? new BitmapImage(new Uri(thumbUrl)) : null;
+        (DisplayWidth, DisplayHeight) = Fit(width, height, MaxSide, MaxSide);
+    }
+
+    /// <summary>原图地址（点开大图用）。</summary>
+    public string Url { get; }
+
+    public ImageSource? Source { get; }
+
+    public double DisplayWidth { get; }
+
+    public double DisplayHeight { get; }
+
+    internal static IReadOnlyList<CommentImageViewModel> From(IReadOnlyList<NativeCommentImage>? images)
+    {
+        if (images is null || images.Count == 0)
+        {
+            return [];
+        }
+
+        List<CommentImageViewModel> list = new(images.Count);
+        foreach (NativeCommentImage img in images)
+        {
+            list.Add(new CommentImageViewModel(img.Url, img.ThumbUrl, img.Width, img.Height));
+        }
+
+        return list;
+    }
+
+    /// <summary>按比例塞进 maxW×maxH（不放大）；宽高缺失就按上限画，宁可大一点也别 0。</summary>
+    internal static (double Width, double Height) Fit(int width, int height, double maxW, double maxH)
+    {
+        if (width <= 0 || height <= 0)
+        {
+            return (maxW, maxH);
+        }
+
+        double scale = Math.Min(maxW / width, maxH / height);
+        return (Math.Round(width * scale), Math.Round(height * scale));
+    }
+}
+
+/// <summary>
+/// 评论里的表情包（<c>sticker</c>）：面板里按原比例画，最大 140×140（抖音表情包多为 140×69 / 240×240）。
+/// 只取静图——WinUI 3 的 Image 不播 webp 动画，动图那档画出来也只有第一帧。
+/// </summary>
+public sealed class CommentStickerViewModel
+{
+    private const double MaxSide = 140;
+
+    private CommentStickerViewModel(string url, int width, int height)
+    {
+        Url = url;
+        Source = new BitmapImage(new Uri(url));
+        (DisplayWidth, DisplayHeight) = CommentImageViewModel.Fit(width, height, MaxSide, MaxSide);
+    }
+
+    public string Url { get; }
+
+    public ImageSource? Source { get; }
+
+    public double DisplayWidth { get; }
+
+    public double DisplayHeight { get; }
+
+    internal static CommentStickerViewModel? From(NativeCommentSticker? sticker) =>
+        sticker is null ? null : new CommentStickerViewModel(sticker.Url, sticker.Width, sticker.Height);
 }
 

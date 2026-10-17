@@ -17,6 +17,10 @@
         <!-- 弹幕列表行尾那颗心：字形与颜色都由"点没点过"转出来（VM 只吐状态） -->
         <conv:DanmakuLikeGlyphConverter x:Key="DanmakuLikeGlyphConverter" />
         <conv:DanmakuLikeBrushConverter x:Key="DanmakuLikeBrushConverter" />
+
+        <!-- 评论/回复那颗心：赞过是实心 + 系统强调色（评论面板不掺抖音红） -->
+        <conv:CommentLikeGlyphConverter x:Key="CommentLikeGlyphConverter" />
+        <conv:CommentLikeBrushConverter x:Key="CommentLikeBrushConverter" />
         <conv:BoolToVisibilityConverter x:Key="BoolToVisibility" />
 
         <!-- 清晰度下拉框那五行：亮/灰由"这条视频有没有这一档"转出来（选中的是哪一行走绑定，不经转换器） -->
@@ -131,9 +135,102 @@
                                                                        FontSize="14"
                                                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                                                        TextWrapping="Wrap" />
-                                                        <TextBlock Text="{x:Bind Meta}"
-                                                                   Style="{StaticResource CaptionTextBlockStyle}"
-                                                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                        <!-- 图片评论：单图按原比例画（点开看原图）；多图摆 3 列方网格 -->
+                                                        <Button Tag="{x:Bind SingleImageUrl}"
+                                                                Visibility="{x:Bind SingleImageVisibility}"
+                                                                Padding="0"
+                                                                BorderThickness="0"
+                                                                Background="Transparent"
+                                                                HorizontalAlignment="Left"
+                                                                Click="OnCommentImageClick">
+                                                            <Image Source="{x:Bind SingleImageSource}"
+                                                                   Width="{x:Bind SingleImageWidth}"
+                                                                   Height="{x:Bind SingleImageHeight}"
+                                                                   Stretch="Uniform" />
+                                                        </Button>
+                                                        <ItemsRepeater ItemsSource="{x:Bind Images}"
+                                                                       Visibility="{x:Bind ImageGridVisibility}">
+                                                            <ItemsRepeater.Layout>
+                                                                <UniformGridLayout MinItemWidth="80"
+                                                                                   MinItemHeight="80"
+                                                                                   MinRowSpacing="6"
+                                                                                   MinColumnSpacing="6"
+                                                                                   ItemsStretch="Fill"
+                                                                                   MaximumRowsOrColumns="3" />
+                                                            </ItemsRepeater.Layout>
+                                                            <ItemsRepeater.ItemTemplate>
+                                                                <DataTemplate x:DataType="vm:CommentImageViewModel">
+                                                                    <Button Tag="{x:Bind Url}"
+                                                                            Padding="0"
+                                                                            BorderThickness="0"
+                                                                            Background="Transparent"
+                                                                            Click="OnCommentImageClick">
+                                                                        <Image Source="{x:Bind Source}"
+                                                                               Width="80"
+                                                                               Height="80"
+                                                                               Stretch="UniformToFill" />
+                                                                    </Button>
+                                                                </DataTemplate>
+                                                            </ItemsRepeater.ItemTemplate>
+                                                        </ItemsRepeater>
+                                                        <!-- 表情包：按原比例画，点开也能放大 -->
+                                                        <Button Tag="{x:Bind StickerUrl}"
+                                                                Visibility="{x:Bind StickerVisibility}"
+                                                                Padding="0"
+                                                                BorderThickness="0"
+                                                                Background="Transparent"
+                                                                HorizontalAlignment="Left"
+                                                                Click="OnCommentImageClick">
+                                                            <Image Source="{x:Bind StickerSource}"
+                                                                   Width="{x:Bind StickerWidth}"
+                                                                   Height="{x:Bind StickerHeight}"
+                                                                   Stretch="Uniform" />
+                                                        </Button>
+                                                        <!-- 尾注：时间在左，回复/点赞按钮在右（心 + 赞数；赞过是实心 + 系统强调色） -->
+                                                        <Grid ColumnSpacing="8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Text="{x:Bind Meta}"
+                                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                       VerticalAlignment="Center" />
+                                                            <Button Grid.Column="1"
+                                                                    Padding="4,1"
+                                                                    MinHeight="0"
+                                                                    MinWidth="0"
+                                                                    BorderThickness="0"
+                                                                    Background="Transparent"
+                                                                    HorizontalAlignment="Right"
+                                                                    ToolTipService.ToolTip="回复这条评论"
+                                                                    Click="OnCommentReplyClick">
+                                                                <TextBlock Text="回复"
+                                                                           FontSize="12"
+                                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                           VerticalAlignment="Center" />
+                                                            </Button>
+                                                            <Button Grid.Column="2"
+                                                                    Padding="4,1"
+                                                                    MinHeight="0"
+                                                                    MinWidth="0"
+                                                                    BorderThickness="0"
+                                                                    Background="Transparent"
+                                                                    HorizontalAlignment="Right"
+                                                                    ToolTipService.ToolTip="赞这条评论"
+                                                                    Click="OnCommentLikeClick">
+                                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                    <FontIcon FontSize="12"
+                                                                              Glyph="{x:Bind Liked, Mode=OneWay, Converter={StaticResource CommentLikeGlyphConverter}}"
+                                                                              Foreground="{x:Bind Liked, Mode=OneWay, Converter={StaticResource CommentLikeBrushConverter}}" />
+                                                                    <TextBlock Text="{x:Bind LikeLabel, Mode=OneWay}"
+                                                                               FontSize="12"
+                                                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                               VerticalAlignment="Center" />
+                                                                </StackPanel>
+                                                            </Button>
+                                                        </Grid>
                                                     </StackPanel>
                                                 </Grid>
 
@@ -143,7 +240,7 @@
                                                               Visibility="{x:Bind RepliesVisibility, Mode=OneWay}">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate x:DataType="vm:CommentReplyRowViewModel">
-                                                            <controls:ReplyCardControl />
+                                                            <controls:ReplyCardControl ImageTapped="OnCommentImageTapped" />
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>
                                                 </ItemsControl>
@@ -183,12 +280,35 @@
 
                         <!-- 尾：发评论（Enter 或点"发送"）。输入框与弹幕那格一样用 RichEditBox——
                              只有它能把官方表情图当正文的一部分显示；发送时靠透明标签把码还回来。 -->
-                        <Grid Grid.Row="2" ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
+                        <Grid Grid.Row="2" RowSpacing="4">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <!-- 回复目标提示：点了某条评论/回复的"回复"后出现，点取消回到发一级评论。 -->
+                            <Grid x:Name="CommentReplyToPanel" Grid.Row="0" ColumnSpacing="8" Visibility="Collapsed">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="CommentReplyToText"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           VerticalAlignment="Center" />
+                                <Button Grid.Column="1"
+                                        Style="{StaticResource PanelBtnStyle}"
+                                        Padding="4"
+                                        ToolTipService.ToolTip="取消回复"
+                                        Click="OnCancelReplyClick">
+                                    <FontIcon FontSize="12" Glyph="&#xE711;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </Button>
+                            </Grid>
+                            <Grid Grid.Row="1" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
                             <!-- 高度不写死：随输入折行自动长高，到 MaxHeight 后内部滚动；清空后自己缩回一行。 -->
                             <RichEditBox x:Name="CommentInput"
                                          MinHeight="34"
@@ -223,6 +343,7 @@
                                     ToolTipService.ToolTip="发送评论"
                                     Content="发送"
                                     Click="OnCommentSendClick" />
+                            </Grid>
                         </Grid>
                     </Grid>
                 </Border>
@@ -785,5 +906,24 @@
                 </Grid>
             </SplitView.Content>
         </SplitView>
+
+        <!-- 评论图片的大图：点评论里的图/表情包打开，点任意处或右上 × 关掉。
+             盖在整个舞台之上（含评论面板），不开新窗口。 -->
+        <Grid x:Name="CommentImageViewer"
+              Background="#E6000000"
+              Visibility="Collapsed"
+              Tapped="OnCommentImageViewerTapped">
+            <Image x:Name="CommentImageViewerImage"
+                   Stretch="Uniform"
+                   Margin="32,32,32,56" />
+            <Button Style="{StaticResource PanelBtnStyle}"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    Margin="16"
+                    ToolTipService.ToolTip="关闭"
+                    Click="OnCommentImageViewerCloseClick">
+                <FontIcon FontSize="16" Glyph="&#xE711;" Foreground="#FFFFFFFF" />
+            </Button>
+        </Grid>
     </Grid>
 </UserControl>

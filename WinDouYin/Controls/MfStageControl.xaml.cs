@@ -447,6 +447,9 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>评论面板那几行（点评论按钮时现铺；滚到底续页）。</summary>
     public System.Collections.ObjectModel.ObservableCollection<ViewModels.CommentRowViewModel> CommentRows { get; } = [];
 
+    /// <summary>正在发的评论点赞（按 cid 挡重入：连点两下别发两发相反的写）。</summary>
+    private readonly HashSet<string> _commentLikeBusy = new(StringComparer.Ordinal);
+
     /// <summary>评论面板此刻装的是哪条视频的评论、续页游标、还有没有下一页、有没有正在取的一发（代次挡老应答）。</summary>
     private string _commentFor = string.Empty;
     private long _commentCursor;
@@ -460,6 +463,11 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>正在续取"更多回复"的评论行（按一级 cid 挡重入）。</summary>
     private readonly HashSet<string> _replyMoreLoading = new(StringComparer.Ordinal);
+
+    /// <summary>当前输入框是回复哪条评论/回复：root 是一级评论，replyTo 是被点的那条（可为 null）。</summary>
+    private ViewModels.CommentRowViewModel? _replyRootRow;
+    private ViewModels.CommentReplyRowViewModel? _replyToReply;
+    private string _replyToName = string.Empty;
 
     /// <summary>指针下正指着的那条（指着就按住不动），以及它被冻住时的左沿。</summary>
     private DanmakuRun? _hoverRun;
@@ -3120,6 +3128,7 @@ public sealed partial class MfStageControl : UserControl
     private void SwitchItem(string id)
     {
         CommentRows.Clear();
+        ClearReplyTarget();
         _commentFor = string.Empty;
         _commentCursor = 0;
         _commentHasMore = false;
@@ -4064,6 +4073,7 @@ public sealed partial class MfStageControl : UserControl
         if (reset)
         {
             CommentRows.Clear();
+            ClearReplyTarget();
         }
 
         if (reset)
@@ -4089,10 +4099,14 @@ public sealed partial class MfStageControl : UserControl
                 CommentRows.Add(new ViewModels.CommentRowViewModel(
                     c.Author.Length > 0 ? c.Author : "抖音用户",
                     c.Text,
-                    CommentMeta(c.Digg, c.CreateTime),
+                    CommentMeta(c.CreateTime),
                     c.Id,
                     c.Avatar,
-                    c.ReplyTotal));
+                    c.ReplyTotal,
+                    c.Images,
+                    c.Sticker,
+                    c.Digg,
+                    c.Liked));
             }
 
             _commentFor = id;
@@ -4111,12 +4125,8 @@ public sealed partial class MfStageControl : UserControl
         }
     }
 
-    /// <summary>评论尾注：有赞就"赞 N · 时间"，没赞只剩时间。</summary>
-    private static string CommentMeta(int digg, int createTime)
-    {
-        string when = RelativeTime.Format(createTime);
-        return digg > 0 ? $"赞 {CountText.Format(digg)} · {when}" : when;
-    }
+    /// <summary>评论尾注：相对时间（赞数与"赞过没有"在尾注右边那颗心+数字里）。</summary>
+    private static string CommentMeta(int createTime) => RelativeTime.Format(createTime);
 
     /// <summary>
     /// 一级评论底下那颗"展开N条回复"：再点一次收起。
@@ -4252,17 +4262,32 @@ public sealed partial class MfStageControl : UserControl
                 replyTo = "回复 @" + parent.Author;
             }
 
+            // 重铺前先看本地点过的状态（用户赞过的回复不能因为展开/收起又变回空心）
+            bool likedState = r.Liked;
+            int diggState = r.Digg;
+            if (row.ReplyLikeState.TryGetValue(r.Id, out (bool Liked, int Digg) saved))
+            {
+                likedState = saved.Liked;
+                diggState = saved.Digg;
+            }
+
             var vm = new ViewModels.CommentReplyRowViewModel(
                 r.Author.Length > 0 ? r.Author : "抖音用户",
                 r.Text,
-                CommentMeta(r.Digg, r.CreateTime),
+                CommentMeta(r.CreateTime),
                 r.Id,
                 row,
                 r.Avatar,
                 replyTo,
                 hasChildren,
                 expanded,
-                ToggleReplyRow);
+                ToggleReplyRow,
+                r.Images,
+                r.Sticker,
+                LikeReplyRow,
+                diggState,
+                likedState,
+                ReplyToRow);
             target.Add(vm);
 
             if (hasChildren)
@@ -4362,6 +4387,187 @@ public sealed partial class MfStageControl : UserControl
 
     private void OnCommentSendClick(object sender, RoutedEventArgs e) => _ = SendCommentAsync();
 
+    /// <summary>
+    /// 一级评论那颗心：先本地翻转（乐观更新），写接口失败再翻回来。
+    /// 评论点赞**立刻生效**（不需要视频点赞那种"刷子"），见 <see cref="NativeFeed.CommentDiggAsync"/>。
+    /// </summary>
+    private async void OnCommentLikeClick(object sender, RoutedEventArgs e)
+    {
+        if (_tornDown || (sender as FrameworkElement)?.DataContext is not ViewModels.CommentRowViewModel row)
+        {
+            return;
+        }
+
+        string id = ItemId ?? string.Empty;
+        if (id.Length == 0 || row.Id.Length == 0 || !_commentLikeBusy.Add(row.Id))
+        {
+            return;
+        }
+
+        bool like = !row.Liked;
+        row.ApplyLike(like);
+        try
+        {
+            (bool ok, string note) = await FeedService.Feed.CommentDiggAsync(id, row.Id, like, CancellationToken.None);
+            if (_tornDown)
+            {
+                return;
+            }
+
+            if (!ok)
+            {
+                row.ApplyLike(!like);
+                Toast(note);
+            }
+        }
+        catch (Exception ex)
+        {
+            row.ApplyLike(!like);
+            MfLog.Write("app: 评论点赞抛了 " + ex.GetType().Name + " · " + ex.Message);
+            Toast("点赞没发出去（网络？）");
+        }
+        finally
+        {
+            _commentLikeBusy.Remove(row.Id);
+        }
+    }
+
+    /// <summary>回复那颗心：与一级同一条写链（comment/digg 对任意 cid 都认），失败同样原地翻回来。</summary>
+    private async void LikeReplyRow(ViewModels.CommentReplyRowViewModel reply)
+    {
+        string id = ItemId ?? string.Empty;
+        if (_tornDown || id.Length == 0 || reply.Id.Length == 0 || !_commentLikeBusy.Add(reply.Id))
+        {
+            return;
+        }
+
+        bool like = !reply.Liked;
+        reply.ApplyLike(like);
+        reply.Owner.ReplyLikeState[reply.Id] = (reply.Liked, reply.DiggValue);
+        try
+        {
+            (bool ok, string note) = await FeedService.Feed.CommentDiggAsync(id, reply.Id, like, CancellationToken.None);
+            if (_tornDown)
+            {
+                return;
+            }
+
+            if (!ok)
+            {
+                reply.ApplyLike(!like);
+                reply.Owner.ReplyLikeState[reply.Id] = (reply.Liked, reply.DiggValue);
+                Toast(note);
+            }
+        }
+        catch (Exception ex)
+        {
+            reply.ApplyLike(!like);
+            reply.Owner.ReplyLikeState[reply.Id] = (reply.Liked, reply.DiggValue);
+            MfLog.Write("app: 回复点赞抛了 " + ex.GetType().Name + " · " + ex.Message);
+            Toast("点赞没发出去（网络？）");
+        }
+        finally
+        {
+            _commentLikeBusy.Remove(reply.Id);
+        }
+    }
+
+    /// <summary>点了一级评论的"回复"：把输入框切到"回复 @作者"，发送时带 reply_id。</summary>
+    private void OnCommentReplyClick(object sender, RoutedEventArgs e)
+    {
+        if (_tornDown || (sender as FrameworkElement)?.DataContext is not ViewModels.CommentRowViewModel row)
+        {
+            return;
+        }
+
+        if (row.Id.Length == 0)
+        {
+            Toast("这条评论还没拿到 id，回复不了");
+            return;
+        }
+
+        _replyRootRow = row;
+        _replyToReply = null;
+        _replyToName = row.Author;
+        UpdateReplyHint();
+        CommentInput.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+    }
+
+    /// <summary>点了回复卡的"回复"：输入框切到"回复 @这条回复的作者"，发送时 reply_id=楼根 + reply_to_reply_id=这条。</summary>
+    private void ReplyToRow(ViewModels.CommentReplyRowViewModel reply)
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        if (reply.Id.Length == 0)
+        {
+            Toast("这条回复还没拿到 id，回复不了");
+            return;
+        }
+
+        _replyRootRow = reply.Owner;
+        _replyToReply = reply;
+        _replyToName = reply.Author;
+        UpdateReplyHint();
+        CommentInput.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+    }
+
+    /// <summary>取消回复，回到发一级评论。</summary>
+    private void OnCancelReplyClick(object sender, RoutedEventArgs e) => ClearReplyTarget();
+
+    private void ClearReplyTarget()
+    {
+        _replyRootRow = null;
+        _replyToReply = null;
+        _replyToName = string.Empty;
+        UpdateReplyHint();
+    }
+
+    private void UpdateReplyHint()
+    {
+        bool hasTarget = _replyRootRow is not null;
+        CommentReplyToPanel.Visibility = hasTarget ? Visibility.Visible : Visibility.Collapsed;
+        CommentReplyToText.Text = hasTarget ? $"回复 @{_replyToName}" : string.Empty;
+        CommentInput.PlaceholderText = hasTarget ? $"回复 {_replyToName}…" : "发一条评论…";
+    }
+
+    /// <summary>点了评论里的图片/表情包（一级卡上的按钮）：按原图地址弹大图。</summary>
+    private void OnCommentImageClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string url } && url.Length > 0)
+        {
+            ShowCommentImage(url);
+        }
+    }
+
+    /// <summary>回复卡（<see cref="ReplyCardControl"/>）里的图：卡片把原图地址抛上来。</summary>
+    private void OnCommentImageTapped(object? sender, string url) => ShowCommentImage(url);
+
+    /// <summary>弹大图：原图可能是几 MB 的长截图，这里才真正去取（缩略图早就画在卡里了）。</summary>
+    private void ShowCommentImage(string url)
+    {
+        if (_tornDown || url.Length == 0)
+        {
+            return;
+        }
+
+        CommentImageViewerImage.Source = new BitmapImage(new Uri(url));
+        CommentImageViewer.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>点任意处/右上 × 关掉大图；顺手把位图放开（几百 KB 到几 MB，不必端着）。</summary>
+    private void OnCommentImageViewerTapped(object sender, TappedRoutedEventArgs e) => HideCommentImage();
+
+    private void OnCommentImageViewerCloseClick(object sender, RoutedEventArgs e) => HideCommentImage();
+
+    private void HideCommentImage()
+    {
+        CommentImageViewer.Visibility = Visibility.Collapsed;
+        CommentImageViewerImage.Source = null;
+    }
+
     /// <summary>Enter 直接发：单行输入框里 Enter 没有别的含义。</summary>
     private void OnCommentInputKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -4409,11 +4615,14 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        string replyId = _replyRootRow?.Id ?? string.Empty;
+        string replyToId = _replyToReply?.Id ?? string.Empty;
+
         _commentSending = true;
         CommentSendButton.IsEnabled = false;
         try
         {
-            (bool ok, string cid, string note) = await FeedService.Feed.CommentPublishAsync(id, text, CancellationToken.None);
+            (bool ok, string cid, string note) = await FeedService.Feed.CommentPublishAsync(id, text, CancellationToken.None, replyId, replyToId);
             if (_tornDown)
             {
                 return;
@@ -4422,8 +4631,7 @@ public sealed partial class MfStageControl : UserControl
             if (ok)
             {
                 CommentInput.Document.SetText(TextSetOptions.None, string.Empty);
-                CommentRows.Insert(0, new ViewModels.CommentRowViewModel(
-                    "我", text, "刚发的" + (cid.Length > 0 ? " · " + cid : string.Empty)));
+                InsertCommentLocally(text, cid);
                 _commentFor = id;
                 if (_commentTotal >= 0)
                 {
@@ -4441,6 +4649,48 @@ public sealed partial class MfStageControl : UserControl
             CommentSendButton.IsEnabled = true;
             _commentSending = false;
         }
+    }
+
+    /// <summary>
+    /// 发成功后本地先插一条：一级评论插到列表头；回复插到对应一级评论的 Replies 头（未展开则展开）。
+    /// 这样用户点了"回复"后立刻能在目标楼层看到自己刚发的那条。
+    /// </summary>
+    private void InsertCommentLocally(string text, string cid)
+    {
+        string meta = "刚发的" + (cid.Length > 0 ? " · " + cid : string.Empty);
+        if (_replyRootRow is null)
+        {
+            CommentRows.Insert(0, new ViewModels.CommentRowViewModel("我", text, meta));
+            return;
+        }
+
+        ViewModels.CommentRowViewModel root = _replyRootRow;
+        string replyToLabel = _replyToReply is null
+            ? (root.Author.Length > 0 ? $"回复 @{root.Author}" : string.Empty)
+            : (_replyToName.Length > 0 ? $"回复 @{_replyToName}" : string.Empty);
+
+        var vm = new ViewModels.CommentReplyRowViewModel(
+            "我", text, meta, cid, root,
+            avatarUrl: "",
+            replyTo: replyToLabel,
+            hasChildren: false,
+            isExpanded: false,
+            toggle: ToggleReplyRow,
+            images: null,
+            sticker: null,
+            like: LikeReplyRow,
+            digg: 0,
+            liked: false,
+            reply: ReplyToRow);
+
+        root.IncrementReplyTotal();
+        if (!root.IsExpanded)
+        {
+            root.CompleteRepliesLoad();
+        }
+
+        root.Replies.Insert(0, vm);
+        ClearReplyTarget();
     }
 
     private void OnFavoriteClick(object sender, RoutedEventArgs e) => _ = ToggleCollectAsync();
