@@ -435,6 +435,9 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>本会话点过赞的视频 id（界面状态；服务端那份状态只认回执里的 is_digg，不靠这本账）。</summary>
     private readonly HashSet<string> _likedVideos = [];
 
+    /// <summary>点赞在途：一次动作发两发（意图+刷子），双击会把这四发交叉掉，用它在途挡重入。</summary>
+    private bool _likeBusy;
+
     /// <summary>本会话收藏过的视频 id（同上）。</summary>
     private readonly HashSet<string> _collectedVideos = [];
 
@@ -449,7 +452,14 @@ public sealed partial class MfStageControl : UserControl
     private long _commentCursor;
     private bool _commentHasMore;
     private bool _commentLoading;
+    private bool _commentSending;
     private int _commentGen;
+
+    /// <summary>服务端说这条视频一共有多少条评论（-1 = 还没取到）。</summary>
+    private int _commentTotal = -1;
+
+    /// <summary>正在续取"更多回复"的评论行（按一级 cid 挡重入）。</summary>
+    private readonly HashSet<string> _replyMoreLoading = new(StringComparer.Ordinal);
 
     /// <summary>指针下正指着的那条（指着就按住不动），以及它被冻住时的左沿。</summary>
     private DanmakuRun? _hoverRun;
@@ -568,6 +578,9 @@ public sealed partial class MfStageControl : UserControl
 
         // 页面又挂回来（推荐页是缓存页，切走再回来不重建控件）：把拆掉的架子重新架上并重装当前这条
         Loaded += (_, _) => Rearm();
+
+        // 上场时要对一次评论面板顶距：控件可能是在沉浸态里新造的，那发事件它没赶上
+        Loaded += (_, _) => ApplyCommentPanelTopInset();
 
         // Slider 模板里的 Thumb 会把指针事件标记为已处理，XAML 上挂的 Pointer* 收不到——拖完松手不 seek 就栽在这
         ProgressSlider.AddHandler(PointerPressedEvent, new PointerEventHandler(OnProgressPressed), true);
@@ -939,8 +952,16 @@ public sealed partial class MfStageControl : UserControl
         _ = LoadAvatarAsync();
     }
 
-    /// <summary>评论面板的标题：有货就带上条数（x:Bind 的函数绑定要实例方法，别加 static）。</summary>
-    private string CommentTitle(int count) => count > 0 ? $"评论（{count}）" : "评论";
+    /// <summary>评论面板的标题：括号里只写服务端总评论数；还没取到时先写"评论"。</summary>
+    private void ApplyCommentTotal() =>
+        CommentTitleText.Text = _commentTotal >= 0 ? $"评论（{CountText.Format(_commentTotal)}）" : "评论";
+
+    /// <summary>列表上的临时状态（正在取 / 还没评论）；空字符串就收起，不占布局。</summary>
+    private void SetCommentStatus(string text)
+    {
+        CommentStatus.Text = text;
+        CommentStatus.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     /// <summary>头像是网络图：取回来可能已经换到下一条了，所以对不上地址就不往画布上盖。</summary>
     private async Task LoadAvatarAsync()
@@ -1776,17 +1797,17 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private const char EmojiTagBase = '\uE000';
 
-    /// <summary>表情格子建过没（一次运行建一次：214 个 Image 不必每次开面板重来）。</summary>
+    /// <summary>弹幕表情格子建过没（一次运行建一次：214 个 Image 不必每次开面板重来）。</summary>
     private bool _emojiBuilt;
+
+    /// <summary>评论输入框的表情格子建过没（与弹幕那个各建一份）。</summary>
+    private bool _commentEmojiBuilt;
 
     /// <summary>发送弹幕在飞（手快点两下别发两条）。</summary>
     private bool _danmakuSending;
 
-    /// <summary>官方表情，一次运行一份：面板按这个顺序摆，标签字符里的序号也是它的下标。</summary>
-    private List<NativeEmoji> _emojiList = [];
-
     /// <summary>取表情表那一发（在飞的共用同一个任务，别各点各的）。</summary>
-    private Task<List<NativeEmoji>>? _emojiTask;
+    private Task<IReadOnlyList<NativeEmoji>>? _emojiTask;
 
     /// <summary>
     /// 表情面板打开：第一次去要官方表情表（371 条里 hide=0 的 214 条），摆成每行 8 个的格子。
@@ -1799,7 +1820,7 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        List<NativeEmoji> list = await EnsureEmojiAsync();
+        IReadOnlyList<NativeEmoji> list = await EnsureEmojiAsync();
         if (_tornDown || list.Count == 0)
         {
             MfLog.Write("app: 表情面板开不起来（表情表是空的）");
@@ -1807,35 +1828,62 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _emojiBuilt = true;
-        EmojiHost.Children.Add(BuildEmojiRows(list));
+        EmojiHost.Children.Add(BuildEmojiRows(list, DanmakuInput));
         MfLog.Write($"app: 表情面板 {list.Count} 个");
     }
 
-    /// <summary>表情表：一次运行取一次（在飞的共用同一个任务）。</summary>
-    private Task<List<NativeEmoji>> EnsureEmojiAsync() => _emojiTask ??= LoadEmojiAsync();
+    /// <summary>评论输入框的表情面板：与弹幕同一张表，点一个插到评论光标处。</summary>
+    private async void OnCommentEmojiFlyoutOpened(object? sender, object e)
+    {
+        if (_commentEmojiBuilt)
+        {
+            return;
+        }
 
-    private async Task<List<NativeEmoji>> LoadEmojiAsync()
+        IReadOnlyList<NativeEmoji> list = await EnsureEmojiAsync();
+        if (_tornDown || list.Count == 0)
+        {
+            MfLog.Write("app: 评论表情面板开不起来（表情表是空的）");
+            return;
+        }
+
+        _commentEmojiBuilt = true;
+        CommentEmojiHost.Children.Add(BuildEmojiRows(list, CommentInput));
+        MfLog.Write($"app: 评论表情面板 {list.Count} 个");
+    }
+
+    /// <summary>
+    /// 表情表：一次运行取一次（在飞的共用同一个任务）。表放在 <see cref="EmojiCatalog"/> 里，
+    /// 两个舞台实例与评论正文共用；别的实例已经取到就直接用，不再发第二发。
+    /// </summary>
+    private Task<IReadOnlyList<NativeEmoji>> EnsureEmojiAsync()
+    {
+        if (EmojiCatalog.Count > 0)
+        {
+            return Task.FromResult(EmojiCatalog.List);
+        }
+
+        return _emojiTask ??= LoadEmojiAsync();
+    }
+
+    private async Task<IReadOnlyList<NativeEmoji>> LoadEmojiAsync()
     {
         try
         {
             IReadOnlyList<NativeEmoji> list = await FeedService.Feed.EmojiListAsync(CancellationToken.None);
-            if (!_tornDown)
-            {
-                _emojiList = [.. list];
-            }
-
-            return _emojiList;
+            EmojiCatalog.Set(list);   // 评论正文按这张表把 [码] 换成图
+            return EmojiCatalog.List;
         }
         catch (Exception ex)
         {
             _emojiTask = null;   // 放开：下次再试
             MfLog.Write("app: 表情表取不到：" + ex.GetType().Name + " · " + ex.Message);
-            return _emojiList;
+            return EmojiCatalog.List;
         }
     }
 
-    /// <summary>把表情摆成每行 8 个的格子：每个是一枚无边框小按钮，点一下把表情插进输入框。</summary>
-    private Panel BuildEmojiRows(List<NativeEmoji> list)
+    /// <summary>把表情摆成每行 8 个的格子：每个是一枚无边框小按钮，点一下把表情插进目标输入框。</summary>
+    private Panel BuildEmojiRows(IReadOnlyList<NativeEmoji> list, RichEditBox target)
     {
         var rows = new StackPanel { Spacing = 2 };
         StackPanel? row = null;
@@ -1863,7 +1911,7 @@ public sealed partial class MfStageControl : UserControl
                 },
             };
             ToolTipService.SetToolTip(button, emoji.Code);
-            button.Click += (_, _) => _ = InsertEmojiAsync(emoji);
+            button.Click += (_, _) => _ = InsertEmojiAsync(emoji, target);
             row!.Children.Add(button);
         }
 
@@ -1875,9 +1923,9 @@ public sealed partial class MfStageControl : UserControl
     /// 紧跟一个 1px 透明的标签字符带走"这是第几个表情"。图得先转成 PNG——抖音图床只给 webp，
     /// 而 InsertImage 只认 PNG/JPEG（见 EmojiImage）。
     /// </summary>
-    private async Task InsertEmojiAsync(NativeEmoji emoji)
+    private async Task InsertEmojiAsync(NativeEmoji emoji, RichEditBox target)
     {
-        int index = _emojiList.IndexOf(emoji);
+        int index = EmojiCatalog.IndexOf(emoji);
         if (index < 0 || index > char.MaxValue - EmojiTagBase)
         {
             return;
@@ -1897,7 +1945,7 @@ public sealed partial class MfStageControl : UserControl
 
         try
         {
-            ITextSelection selection = DanmakuInput.Document.Selection;
+            ITextSelection selection = target.Document.Selection;
             using var stream = new InMemoryRandomAccessStream();
             await stream.WriteAsync(png.AsBuffer());
             stream.Seek(0);
@@ -1908,7 +1956,13 @@ public sealed partial class MfStageControl : UserControl
             selection.CharacterFormat.Size = 1;
             selection.CharacterFormat.ForegroundColor = Microsoft.UI.Colors.Transparent;
             selection.Collapse(false);
-            DanmakuInput.Focus(FocusState.Programmatic);
+
+            // 光标停在标签后面：把插入点的字号/颜色恢复成文档默认，别让后面打的字也变成 1px 透明
+            ITextCharacterFormat normal = target.Document.GetDefaultCharacterFormat();
+            selection.CharacterFormat.Size = normal.Size;
+            selection.CharacterFormat.ForegroundColor = normal.ForegroundColor;
+
+            target.Focus(FocusState.Programmatic);
         }
         catch (Exception ex)
         {
@@ -1918,19 +1972,20 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
-    /// 取输入框的正文（发送要用）：标签字符换回表情码，图片占位符与段落符丢掉。
-    /// 别的路径都别去读 <c>DanmakuInput</c> 的"文本"——它那些图一个字符都不占（只有一个对象符 + 一个标签）。
+    /// 取 RichEditBox 的正文（发送要用）：标签字符换回表情码，图片占位符与段落符丢掉。
+    /// 弹幕和评论两条输入都走这里——它们的图一个字符都不占（只有一个对象符 + 一个标签）。
     /// </summary>
-    private string DanmakuText()
+    private static string EmojiBoxText(RichEditBox box)
     {
-        DanmakuInput.Document.GetText(TextGetOptions.None, out string raw);
+        box.Document.GetText(TextGetOptions.None, out string raw);
         var text = new StringBuilder();
         foreach (char c in raw)
         {
             int index = c - EmojiTagBase;
-            if (index >= 0 && index < _emojiList.Count)
+            string code = EmojiCatalog.CodeAt(index);
+            if (code.Length > 0)
             {
-                text.Append(_emojiList[index].Code);
+                text.Append(code);
                 continue;
             }
 
@@ -1944,6 +1999,11 @@ public sealed partial class MfStageControl : UserControl
 
         return text.ToString();
     }
+
+    private string DanmakuText() => EmojiBoxText(DanmakuInput);
+
+    private string CommentBoxText() => EmojiBoxText(CommentInput);
+
 
     /// <summary>
     /// 发送弹幕：正文走 <see cref="DanmakuText"/>（表情图换回码），位置取当前播放时间（毫秒，接口按这个定位），
@@ -3063,8 +3123,10 @@ public sealed partial class MfStageControl : UserControl
         _commentFor = string.Empty;
         _commentCursor = 0;
         _commentHasMore = false;
-        CommentStatus.Text = string.Empty;
-        if (CommentPanel.Visibility == Visibility.Visible)
+        _commentTotal = -1;
+        ApplyCommentTotal();
+        SetCommentStatus(string.Empty);
+        if (CommentSplit.IsPaneOpen)
         {
             _ = LoadCommentsAsync(reset: true);     // 面板开着就换这条的评论
         }
@@ -3683,12 +3745,14 @@ public sealed partial class MfStageControl : UserControl
         {
             Chrome.LeaveFullscreen(window);
             Chrome.SetImmersive(_immersiveBeforeFullscreen);
+            ApplyCommentPanelTopInset();   // 沉浸本来就开着时上面那发不发事件，这里补算一次
             return;
         }
 
         _immersiveBeforeFullscreen = Chrome.Immersive;
         Chrome.EnterFullscreen(window);
         Chrome.SetImmersive(true);
+        ApplyCommentPanelTopInset();
     }
 
     /// <summary>
@@ -3742,10 +3806,34 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>程序内全屏：状态在窗口外壳那边（Chrome），这里只翻开关；按钮点亮由 OnImmersiveChanged 接。</summary>
     private void OnImmersiveClick(object sender, RoutedEventArgs e) => Chrome.SetImmersive(!Chrome.Immersive);
 
-    /// <summary>沉浸态变了：把按钮点亮/收回——图标和外框的实际状态不许说两套话。</summary>
-    private void OnImmersiveChanged(bool on) =>
+    /// <summary>
+    /// 沉浸（窗口内全屏）时面板顶到窗顶：标题行连同收起按钮会落在系统窗口按钮那一条上，
+    /// 既重叠又点不动（那一条是非客户区拖动区）。把面板内容整体下移这么高，让标题行落到拖动条外。
+    /// 数值与 MainWindow 的 Tall 标题栏（48）一致。
+    /// </summary>
+    private const double ImmersiveTopInset = 48;
+
+    /// <summary>
+    /// 评论面板内容要不要避开顶上那条系统拖动条：只在"沉浸 + 窗口没进真全屏"时要
+    /// （真全屏没有那三颗窗口按钮）；其余情况恢复 XAML 里那份 12 的顶距。
+    /// </summary>
+    private void ApplyCommentPanelTopInset()
+    {
+        bool underCaptionBar = XamlRoot is not null
+            && Chrome.Immersive
+            && HostWindow().Presenter.Kind != AppWindowPresenterKind.FullScreen;
+        CommentPanel.Padding = underCaptionBar
+            ? new Thickness(16, 12 + ImmersiveTopInset, 16, 12)
+            : new Thickness(16, 12, 16, 12);
+    }
+
+    /// <summary>沉浸态变了：把按钮点亮/收回——图标和外框的实际状态不许说两套话；评论区顶距跟着变。</summary>
+    private void OnImmersiveChanged(bool on)
+    {
         ImmersiveIcon.Foreground = new SolidColorBrush(
             on ? Microsoft.UI.ColorHelper.FromArgb(255, 254, 44, 85) : Microsoft.UI.ColorHelper.FromArgb(204, 255, 255, 255));
+        ApplyCommentPanelTopInset();
+    }
 
     // 「小窗」= 开一个**独立的置顶小窗口**把这条视频挪进去（见 MiniPlayerWindow），不是把主窗口缩小：
     // 主窗口留着不动，画面过去、声音与进度不断；再点一次就把它收回主窗口这一页。
@@ -3849,7 +3937,7 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private async Task ToggleLikeAsync()
     {
-        if (_tornDown)
+        if (_tornDown || _likeBusy)
         {
             return;
         }
@@ -3867,38 +3955,46 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        bool like = !_likedVideos.Contains(id);
-        Toast(like ? "正在点赞…" : "正在取消赞…");
-        (bool ok, bool liked, string note) = await FeedService.Feed.LikeAsync(id, like, CancellationToken.None);
-        if (_tornDown)
+        _likeBusy = true;
+        try
         {
-            return;
-        }
-
-        if (ok)
-        {
-            if (liked)
+            bool like = !_likedVideos.Contains(id);
+            Toast(like ? "正在点赞…" : "正在取消赞…");
+            (bool ok, bool liked, string note) = await FeedService.Feed.LikeAsync(id, like, CancellationToken.None);
+            if (_tornDown)
             {
-                _likedVideos.Add(id);
+                return;
             }
-            else
+
+            if (ok)
             {
-                _likedVideos.Remove(id);
+                if (liked)
+                {
+                    _likedVideos.Add(id);
+                }
+                else
+                {
+                    _likedVideos.Remove(id);
+                }
             }
-        }
 
-        if (string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
+            if (string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
+            {
+                RefreshRail();
+            }
+
+            Toast(note);
+        }
+        finally
         {
-            RefreshRail();
+            _likeBusy = false;
         }
-
-        Toast(note);
     }
 
     /// <summary>评论按钮：面板开着的就收起，没开的就展开并取第一页。</summary>
     private void OnCommentClick(object sender, RoutedEventArgs e)
     {
-        if (CommentPanel.Visibility == Visibility.Visible)
+        if (CommentSplit.IsPaneOpen)
         {
             SetCommentPanel(false);
             return;
@@ -3913,15 +4009,17 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>
     /// 面板开合。开＝每次都从顶上开始看；里面要是别的视频的评论（或一条没有），就先取第一页。
     /// 关＝留着已经取到的行，下次开还是这条就直接看（换条时 SwitchItem 会把账面清掉）。
+    /// 开合与挤压动画交给 SplitView 内联模式（2026-10-17 按用户要求换成 SplitView.Pane）：
+    /// 面板从右滑入、内容整体让位（模板自带 0.2s 样条），不再手改 Margin。
     /// </summary>
     private void SetCommentPanel(bool open)
     {
-        if (_tornDown || open == (CommentPanel.Visibility == Visibility.Visible))
+        if (_tornDown || open == CommentSplit.IsPaneOpen)
         {
             return;
         }
 
-        CommentPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        CommentSplit.IsPaneOpen = open;
         if (open)
         {
             CommentScroll.ChangeView(null, 0, null, true);
@@ -3968,31 +4066,41 @@ public sealed partial class MfStageControl : UserControl
             CommentRows.Clear();
         }
 
-        CommentStatus.Text = reset ? "正在取评论…" : CommentStatus.Text;
+        if (reset)
+        {
+            SetCommentStatus("正在取评论…");
+        }
+
         try
         {
             long asked = _commentCursor;
+            Task<IReadOnlyList<NativeEmoji>> emojiTask = EnsureEmojiAsync();
             NativeCommentPage page = await FeedService.Feed.CommentsAsync(id, asked, 20, CancellationToken.None);
             if (_tornDown || gen != _commentGen || !string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
             {
                 return;
             }
 
+            // 评论/回复正文要把 [码] 铺成官方表情图；表没到就晚一点再铺这一页
+            await emojiTask;
+
             foreach (NativeComment c in page.Items)
             {
-                string when = RelativeTime.Format(c.CreateTime);
                 CommentRows.Add(new ViewModels.CommentRowViewModel(
                     c.Author.Length > 0 ? c.Author : "抖音用户",
                     c.Text,
-                    c.Digg > 0 ? $"赞 {CountText.Format(c.Digg)} · {when}" : when));
+                    CommentMeta(c.Digg, c.CreateTime),
+                    c.Id,
+                    c.Avatar,
+                    c.ReplyTotal));
             }
 
             _commentFor = id;
             _commentCursor = page.Cursor > asked ? page.Cursor : asked;
             _commentHasMore = page.HasMore && page.Items.Count > 0 && page.Cursor > asked;
-            CommentStatus.Text = CommentRows.Count == 0
-                ? "这条还没评论（或者还在取的路上）"
-                : $"{CommentRows.Count} 条 · 共 {CountText.Format(page.Total)} 条" + (_commentHasMore ? " · 往下滚还有" : " · 到底了");
+            _commentTotal = page.Total;
+            ApplyCommentTotal();
+            SetCommentStatus(CommentRows.Count == 0 ? "这条还没评论" : string.Empty);
         }
         finally
         {
@@ -4000,6 +4108,338 @@ public sealed partial class MfStageControl : UserControl
             {
                 _commentLoading = false;
             }
+        }
+    }
+
+    /// <summary>评论尾注：有赞就"赞 N · 时间"，没赞只剩时间。</summary>
+    private static string CommentMeta(int digg, int createTime)
+    {
+        string when = RelativeTime.Format(createTime);
+        return digg > 0 ? $"赞 {CountText.Format(digg)} · {when}" : when;
+    }
+
+    /// <summary>
+    /// 一级评论底下那颗"展开N条回复"：再点一次收起。
+    /// 第一次展开才去取（20 条一页）；回空/失败给重试提示——别把空当成"没有回复"。
+    /// （2026-10-17 以前一直回空的根因是 a_bogus 50 格模板旧了，已在画像里更新，见 NativeFeed.CommentRepliesAsync。）
+    /// </summary>
+    private async void OnReplyExpandClick(object sender, RoutedEventArgs e)
+    {
+        if (_tornDown || (sender as FrameworkElement)?.DataContext is not ViewModels.CommentRowViewModel row)
+        {
+            return;
+        }
+
+        if (row.IsExpanded)
+        {
+            row.CollapseReplies();
+            return;
+        }
+
+        string id = ItemId ?? string.Empty;
+        if (id.Length == 0 || row.Id.Length == 0)
+        {
+            return;
+        }
+
+        if (row.Replies.Count > 0)
+        {
+            row.CompleteRepliesLoad();   // 上一轮已经取到了，收起后再开直接摆回来
+            return;
+        }
+
+        if (!row.BeginRepliesLoad())
+        {
+            return;
+        }
+
+        try
+        {
+            NativeReplyPage page = await FeedService.Feed.CommentRepliesAsync(id, row.Id, 0, 20, CancellationToken.None);
+            if (_tornDown || !CommentRows.Contains(row))
+            {
+                return;   // 期间换了条/清了列表：这一发回来没用了
+            }
+
+            row.ReplyItems.Clear();
+            row.ReplyItems.AddRange(page.Items);
+            FillReplyRows(row);
+            row.SetReplyPage(page.Cursor, page.HasMore && page.Items.Count > 0, page.Total, loading: false);
+
+            if (row.Replies.Count == 0)
+            {
+                row.FailRepliesLoad();
+                Toast("二级评论没取到（服务端回空），再点一次试试");
+                return;
+            }
+
+            row.CompleteRepliesLoad();
+        }
+        catch (Exception ex)
+        {
+            row.FailRepliesLoad();
+            MfLog.Write("app: 取二级评论出错 " + ex.GetType().Name + ": " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// 接口把回复按时间平铺成一串（三级/更深也在里面），这里按 <c>reply_to_reply_id</c> 还原成树：
+    /// 直接回复进一级评论的 <see cref="ViewModels.CommentRowViewModel.Replies"/>，
+    /// 已展开的回复把子回复放进自己的 <see cref="ViewModels.CommentReplyRowViewModel.Children"/>，
+    /// 界面据此把子卡嵌进父卡。父不在已取回的页里（被翻页截断）→ 当作这一层的根；成环的脏数据靠 visited 兜底。
+    /// </summary>
+    private void FillReplyRows(ViewModels.CommentRowViewModel row)
+    {
+        row.Replies.Clear();
+        var byId = new Dictionary<string, NativeReply>(StringComparer.Ordinal);
+        foreach (NativeReply r in row.ReplyItems)
+        {
+            if (r.Id.Length > 0)
+            {
+                byId[r.Id] = r;
+            }
+        }
+
+        var children = new Dictionary<string, List<NativeReply>>(StringComparer.Ordinal);
+        var roots = new List<NativeReply>();
+        foreach (NativeReply r in row.ReplyItems)
+        {
+            if (r.ReplyToId.Length > 0 && !string.Equals(r.ReplyToId, r.Id, StringComparison.Ordinal) && byId.ContainsKey(r.ReplyToId))
+            {
+                if (!children.TryGetValue(r.ReplyToId, out List<NativeReply>? kids))
+                {
+                    children[r.ReplyToId] = kids = [];
+                }
+
+                kids.Add(r);
+            }
+            else
+            {
+                roots.Add(r);
+            }
+        }
+
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        void Walk(NativeReply r, ObservableCollection<ViewModels.CommentReplyRowViewModel>? target)
+        {
+            if (!visited.Add(r.Id))
+            {
+                return;
+            }
+
+            if (target is null)
+            {
+                // 父级折叠着：整棵子树只标"已到达"，别让末尾补漏循环把它们当根铺出来
+                if (children.TryGetValue(r.Id, out List<NativeReply>? hidden))
+                {
+                    foreach (NativeReply k in hidden)
+                    {
+                        Walk(k, null);
+                    }
+                }
+
+                return;
+            }
+
+            bool hasChildren = children.TryGetValue(r.Id, out List<NativeReply>? kids) && kids.Count > 0;
+            bool expanded = hasChildren && row.ExpandedReplyIds.Contains(r.Id);
+
+            string replyTo = string.Empty;
+            if (r.ReplyToId.Length > 0 && !string.Equals(r.ReplyToId, r.Id, StringComparison.Ordinal)
+                && byId.TryGetValue(r.ReplyToId, out NativeReply? parent) && parent.Author.Length > 0
+                && !r.Text.Contains("@" + parent.Author, StringComparison.Ordinal))
+            {
+                replyTo = "回复 @" + parent.Author;
+            }
+
+            var vm = new ViewModels.CommentReplyRowViewModel(
+                r.Author.Length > 0 ? r.Author : "抖音用户",
+                r.Text,
+                CommentMeta(r.Digg, r.CreateTime),
+                r.Id,
+                row,
+                r.Avatar,
+                replyTo,
+                hasChildren,
+                expanded,
+                ToggleReplyRow);
+            target.Add(vm);
+
+            if (hasChildren)
+            {
+                foreach (NativeReply k in kids!)
+                {
+                    Walk(k, expanded ? vm.Children : null);
+                }
+            }
+        }
+
+        foreach (NativeReply r in roots)
+        {
+            Walk(r, row.Replies);
+        }
+
+        foreach (NativeReply r in row.ReplyItems)
+        {
+            Walk(r, row.Replies);   // 成环/父缺失的漏网项：至少铺成根（visited 防重）
+        }
+    }
+
+    /// <summary>回复卡上的"展开回复"/"收起回复"：只动这一支的展开状态，重铺后卡片按层嵌套。</summary>
+    private void ToggleReplyRow(ViewModels.CommentReplyRowViewModel reply)
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        ViewModels.CommentRowViewModel row = reply.Owner;
+        if (!row.ExpandedReplyIds.Remove(reply.Id))
+        {
+            row.ExpandedReplyIds.Add(reply.Id);
+        }
+
+        FillReplyRows(row);
+    }
+
+    /// <summary>
+    /// "加载更多回复"：顺着回复游标续一页（20 条），追加进 <see cref="ViewModels.CommentRowViewModel.ReplyItems"/> 后整棵树重铺。
+    /// 游标没往前走就当作到底，别让按钮无限点。
+    /// </summary>
+    private async void OnMoreRepliesClick(object sender, RoutedEventArgs e)
+    {
+        if (_tornDown || (sender as FrameworkElement)?.DataContext is not ViewModels.CommentRowViewModel row || !row.IsExpanded)
+        {
+            return;
+        }
+
+        string id = ItemId ?? string.Empty;
+        if (id.Length == 0 || row.Id.Length == 0 || !_replyMoreLoading.Add(row.Id))
+        {
+            return;
+        }
+
+        long asked = row.ReplyCursor;
+        row.SetReplyPage(asked, true, row.ReplyServerTotal, loading: true);
+        try
+        {
+            NativeReplyPage page = await FeedService.Feed.CommentRepliesAsync(id, row.Id, asked, 20, CancellationToken.None);
+            if (_tornDown || !CommentRows.Contains(row))
+            {
+                return;
+            }
+
+            HashSet<string> known = row.ReplyItems.Select(static r => r.Id).ToHashSet(StringComparer.Ordinal);
+            int added = 0;
+            foreach (NativeReply reply in page.Items)
+            {
+                if (reply.Id.Length > 0 && known.Add(reply.Id))
+                {
+                    row.ReplyItems.Add(reply);
+                    added++;
+                }
+            }
+
+            FillReplyRows(row);
+            bool advanced = page.Cursor > asked;
+            bool keepMore = !page.Ok || (page.HasMore && added > 0 && advanced);
+            row.SetReplyPage(advanced ? page.Cursor : asked, keepMore, page.Total, loading: false);
+            if (added == 0)
+            {
+                Toast(page.Ok ? "没有更多回复了" : "没取到更多回复，再点一次试试");
+            }
+        }
+        catch (Exception ex)
+        {
+            row.SetReplyPage(asked, true, row.ReplyServerTotal, loading: false);
+            MfLog.Write("app: 取更多回复出错 " + ex.GetType().Name + ": " + ex.Message);
+        }
+        finally
+        {
+            _replyMoreLoading.Remove(row.Id);
+        }
+    }
+
+    private void OnCommentSendClick(object sender, RoutedEventArgs e) => _ = SendCommentAsync();
+
+    /// <summary>Enter 直接发：单行输入框里 Enter 没有别的含义。</summary>
+    private void OnCommentInputKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Enter)
+        {
+            e.Handled = true;
+            _ = SendCommentAsync();
+        }
+    }
+
+    /// <summary>
+    /// 发评论：走 comment/publish 写链。发成功把这条插到列表头上（最新在前），不重取第一页。
+    /// 回执绿只说明"这一发被接受了"——真正的到位以这条出现在服务端列表里为准；
+    /// 所以状态行只如实写"发出去了"，等下次重开面板重取时对账。
+    /// </summary>
+    private async Task SendCommentAsync()
+    {
+        if (_tornDown || _commentSending)
+        {
+            return;
+        }
+
+        string id = ItemId ?? string.Empty;
+        string text = CommentBoxText().Trim();
+        if (id.Length == 0)
+        {
+            Toast("这条还没拿到 id，评论发不了");
+            return;
+        }
+
+        if (text.Length == 0)
+        {
+            return;
+        }
+
+        if (text.Length > 200)
+        {
+            Toast("评论最多 200 字");
+            return;
+        }
+
+        if (NoAccount)
+        {
+            Toast("登录之后才能发评论");
+            return;
+        }
+
+        _commentSending = true;
+        CommentSendButton.IsEnabled = false;
+        try
+        {
+            (bool ok, string cid, string note) = await FeedService.Feed.CommentPublishAsync(id, text, CancellationToken.None);
+            if (_tornDown)
+            {
+                return;
+            }
+
+            if (ok)
+            {
+                CommentInput.Document.SetText(TextSetOptions.None, string.Empty);
+                CommentRows.Insert(0, new ViewModels.CommentRowViewModel(
+                    "我", text, "刚发的" + (cid.Length > 0 ? " · " + cid : string.Empty)));
+                _commentFor = id;
+                if (_commentTotal >= 0)
+                {
+                    _commentTotal++;
+                    ApplyCommentTotal();
+                }
+
+                SetCommentStatus(string.Empty);
+            }
+
+            Toast(note);
+        }
+        finally
+        {
+            CommentSendButton.IsEnabled = true;
+            _commentSending = false;
         }
     }
 

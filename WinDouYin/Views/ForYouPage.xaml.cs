@@ -35,6 +35,9 @@ public sealed partial class ForYouPage : Page
     private bool _started;
     private Storyboard? _board;
 
+    /// <summary>上一条报过历史的 id：history/write 的 pre_item_id 串链用它（照页面实录的连播链）。</summary>
+    private string _historyPrevId = string.Empty;
+
     /// <summary>场上的那条。</summary>
     private VideoPage _front;
 
@@ -99,6 +102,8 @@ public sealed partial class ForYouPage : Page
             return;
         }
 
+        ReportHistory(item);
+
         if (!_started)
         {
             // 首条：没有旧页可滑，直接落位
@@ -123,6 +128,33 @@ public sealed partial class ForYouPage : Page
 
         _direction = 1;
         _ = ViewModel.MoveNextAsync();
+    }
+
+    /// <summary>
+    /// 浏览即发：轮到一条就往 history/write 记一发（pre_item_id 串上一条，照页面连播链）。
+    /// 只认"罐里有会话 + 服务端没说没登录"；写失败不打扰界面（历史是背景账），留一行日志。
+    /// </summary>
+    private void ReportHistory(VideoItem item)
+    {
+        string pre = _historyPrevId;
+        _historyPrevId = item.Id;
+        if (item.Id.Length == 0 || item.AuthorId.Length == 0
+            || !FeedService.Feed.IsLoggedIn || FeedService.Feed.LoginVerified == false)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await FeedService.Feed.HistoryWriteAsync(item.Id, item.AuthorId, pre, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                MfLog.Write("app: 历史写抛了 " + ex.GetType().Name + " · " + ex.Message);
+            }
+        });
     }
 
     /// <summary>
