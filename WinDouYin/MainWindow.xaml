@@ -152,5 +152,6 @@
             </ContentDialog.KeyboardAccelerators>
             <controls:LoginPanel x:Name="LoginOverlayPanel" />
         </ContentDialog>
+
     </Grid>
 </Window>

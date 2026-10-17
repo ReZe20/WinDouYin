@@ -71,6 +71,9 @@ public sealed partial class LoginViewModel : ObservableObject
         StatusText = IsLoggedIn ? "登录成功" : "登录框里没有 sessionid，可能还卡在身份验证";
         if (IsLoggedIn)
         {
+            // 换号后旧缓存要扔；新号的收藏夹趁用户还在看登录成功提示先取好
+            FeedService.Feed.InvalidateCollects();
+            FeedService.PrefetchCollects();
             await LoadSelfAsync();
             _ = ReverifyLoginLaterAsync();
         }

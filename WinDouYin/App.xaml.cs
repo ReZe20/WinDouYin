@@ -107,6 +107,12 @@ namespace WinDouYin
                 _window.Activate();
                 Log("Activate 已调");
 
+                // 收藏夹在登录态就绪后立刻预取，悬停面板直接用缓存（读失败不影响首屏）
+                if (ViewModel.LoginVM.IsLoggedIn)
+                {
+                    FeedService.PrefetchCollects();
+                }
+
                 // 首帧到底画没画出来，只能事后问一句布局有没有发生
                 if (_window.Content is Microsoft.UI.Xaml.FrameworkElement root)
                 {

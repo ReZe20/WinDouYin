@@ -18,6 +18,7 @@ using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.Storage.Streams;
 using WinDouYin.Native;
+using WinDouYin.Service;
 using WinRT.Interop;
 
 namespace WinDouYin.Controls;
@@ -485,6 +486,33 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>点静音之前是多少（只活这一次运行；临时状态不落盘）。</summary>
     private int _volumeBeforeMute = 100;
 
+    // ===== 收藏夹悬浮面板 =====
+    /// <summary>收藏按钮悬停出来的收藏夹面板（复选框只改状态，关面板后才写）。</summary>
+    private readonly CollectFlyoutContent _collectContent;
+    private readonly Flyout _collectFlyout;
+    private readonly DispatcherQueueTimer _collectHoverTimer;
+    private readonly DispatcherQueueTimer _collectFlushTimer;
+
+    /// <summary>收藏写入串行：默认收藏与"加入收藏夹"不要交叉发（视频收藏有滞后一拍，交叉会互相刷）。</summary>
+    private readonly SemaphoreSlim _collectWriteGate = new(1, 1);
+
+    private bool _collectPointerInButton;
+    private bool _collectPointerInFlyout;
+    private string _collectFlyoutVideoId = string.Empty;
+    private string _collectClosingVideoId = string.Empty;
+
+    /// <summary>程序化收面板（换条/切台）时先把勾选定住：Closed 万一来得晚，也不能读成下一轮已重置的空选择。</summary>
+    private IReadOnlyList<NativeCollectFolder>? _collectClosingSnapshot;
+    private IReadOnlyList<NativeCollectFolder> _collectFolderCache = [];
+
+    /// <summary>面板关掉后攒下的写入（按视频排队）；350ms 防抖到点后逐条落。</summary>
+    private readonly List<CollectWrite> _collectWrites = [];
+
+    private sealed record CollectWrite(string VideoId, IReadOnlyList<NativeCollectFolder> Folders);
+
+    /// <summary>读夹代次：切视频/重试时让上一发的慢应答作废。</summary>
+    private int _collectLoadGen;
+
     // ===== 小窗模式 =====
     /// <summary>这条舞台开着的小窗（我们自己开的那一个）。</summary>
     private MiniPlayerWindow? _miniWindow;
@@ -576,6 +604,34 @@ public sealed partial class MfStageControl : UserControl
         _volumeHoverTimer.Interval = TimeSpan.FromMilliseconds(350);
         _volumeHoverTimer.IsRepeating = false;
         _volumeHoverTimer.Tick += (_, _) => VolumeFlyout.Hide();
+
+        // 收藏夹面板：和音量条同一套悬停手感（Transient 不抢焦点，收面板交给悬停表）。
+        _collectContent = new CollectFlyoutContent();
+        _collectContent.RetryRequested += (_, _) => _ = LoadCollectFoldersAsync(force: true);
+        _collectContent.PointerEntered += OnCollectFlyoutPointerEntered;
+        _collectContent.PointerExited += OnCollectFlyoutPointerExited;
+        _collectFlyout = new Flyout
+        {
+            Content = _collectContent,
+            Placement = FlyoutPlacementMode.Left,
+        };
+        _collectFlyout.Closed += OnCollectFlyoutClosed;
+
+        _collectHoverTimer = _ui.CreateTimer();
+        _collectHoverTimer.Interval = TimeSpan.FromMilliseconds(300);
+        _collectHoverTimer.IsRepeating = false;
+        _collectHoverTimer.Tick += (_, _) =>
+        {
+            if (!_collectPointerInButton && !_collectPointerInFlyout)
+            {
+                _collectFlyout.Hide();
+            }
+        };
+
+        _collectFlushTimer = _ui.CreateTimer();
+        _collectFlushTimer.Interval = TimeSpan.FromMilliseconds(350);
+        _collectFlushTimer.IsRepeating = false;
+        _collectFlushTimer.Tick += (_, _) => _ = FlushPendingCollectWritesAsync();
 
         // 沉浸态是跨控件共享的：外壳去收顶栏/藏侧边栏，舞台这颗按钮换个意思（图标点亮）。
         // 静态事件必须成对退订，否则拆掉的页面会被事件表留住
@@ -692,6 +748,13 @@ public sealed partial class MfStageControl : UserControl
         _housekeep.Stop();
         _toastTimer.Stop();
         _volumeHoverTimer.Stop();
+        _collectHoverTimer.Stop();
+        _collectFlushTimer.Stop();
+        if (_collectFlyout.IsOpen)
+        {
+            _collectFlyout.Hide();
+        }
+
         ClearDanmaku();
 
         // 静态事件成对退订：不退订的话拆掉的页面会被事件表留住（每换一次台留一份）
@@ -3127,6 +3190,14 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private void SwitchItem(string id)
     {
+        if (_collectFlyout.IsOpen)
+        {
+            _collectClosingVideoId = _collectFlyoutVideoId;
+            _collectClosingSnapshot = _collectContent.SelectedFolders;
+            _collectFlyout.Hide();
+        }
+
+        _collectLoadGen++;
         CommentRows.Clear();
         ClearReplyTarget();
         _commentFor = string.Empty;
@@ -4693,7 +4764,265 @@ public sealed partial class MfStageControl : UserControl
         ClearReplyTarget();
     }
 
-    private void OnFavoriteClick(object sender, RoutedEventArgs e) => _ = ToggleCollectAsync();
+    /// <summary>
+    /// 收藏按钮的悬停面板：指针进按钮就开；直接点按钮仍走默认收藏（面板里没提交的勾选在这条路上作废）。
+    /// </summary>
+    private void OnFavoritePointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        _collectPointerInButton = true;
+        _collectHoverTimer.Stop();
+        ShowCollectFlyout();
+    }
+
+    private void OnFavoritePointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _collectPointerInButton = false;
+        if (_collectFlyout.IsOpen)
+        {
+            _collectHoverTimer.Start();
+        }
+    }
+
+    private void OnCollectFlyoutPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        _collectPointerInFlyout = true;
+        _collectHoverTimer.Stop();
+    }
+
+    private void OnCollectFlyoutPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _collectPointerInFlyout = false;
+        if (_collectFlyout.IsOpen)
+        {
+            _collectHoverTimer.Start();
+        }
+    }
+
+    private void ShowCollectFlyout()
+    {
+        if (_tornDown || NoAccount)
+        {
+            return;
+        }
+
+        string id = ItemId ?? string.Empty;
+        if (id.Length == 0)
+        {
+            return;
+        }
+
+        if (!_collectFlyout.IsOpen)
+        {
+            _collectClosingSnapshot = null;   // 上一回 Hide 没等到 Closed 就留下的陈快照，别带进这一轮
+        }
+
+        if (_collectFlyout.IsOpen)
+        {
+            if (string.Equals(_collectFlyoutVideoId, id, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            // 换了一条：先把上一轮面板收掉（Closed 里会把它的勾选安排写入）
+            _collectClosingVideoId = _collectFlyoutVideoId;
+            _collectClosingSnapshot = _collectContent.SelectedFolders;
+            _collectFlyout.Hide();
+        }
+
+        // 350ms 防抖窗口里又回到这条：撤掉待写快照，勾选留着让用户接着改。
+        // 别的视频的待写不动，它们自己的防抖照常走。
+        int resumed = _collectWrites.FindIndex(w => string.Equals(w.VideoId, id, StringComparison.Ordinal));
+        if (resumed >= 0)
+        {
+            _collectWrites.RemoveAt(resumed);
+            if (_collectWrites.Count == 0)
+            {
+                _collectFlushTimer.Stop();
+            }
+        }
+        else
+        {
+            _collectContent.ResetSelection();
+            if (_collectFolderCache.Count > 0)
+            {
+                _collectContent.SetFolders(_collectFolderCache);
+            }
+            else
+            {
+                _collectContent.SetLoading();
+            }
+        }
+
+        _collectFlyoutVideoId = id;
+        _collectFlyout.ShowAt(FavoriteButton, new FlyoutShowOptions { ShowMode = FlyoutShowMode.Transient });
+        _ = LoadCollectFoldersAsync(force: false);
+    }
+
+    /// <summary>面板关掉：把勾选快照排进待写队列，350ms 内没有再打开才真正写。</summary>
+    private void OnCollectFlyoutClosed(object? sender, object e)
+    {
+        string closingId = _collectClosingVideoId;
+        _collectClosingVideoId = string.Empty;
+        _collectPointerInFlyout = false;
+        _collectHoverTimer.Stop();
+        if (_tornDown)
+        {
+            return;
+        }
+
+        // 程序化收起时用收面板那一刻的快照；用户自己关（悬停离开/点别处）时快照为空，读当前勾选
+        IReadOnlyList<NativeCollectFolder> selected = _collectClosingSnapshot ?? _collectContent.SelectedFolders;
+        _collectClosingSnapshot = null;
+
+        string vid = closingId.Length > 0 ? closingId : _collectFlyoutVideoId;
+        if (vid.Length == 0)
+        {
+            return;
+        }
+
+        // 同一条重开又关：新的勾选覆盖旧的快照
+        _collectWrites.RemoveAll(w => string.Equals(w.VideoId, vid, StringComparison.Ordinal));
+        if (selected.Count > 0)
+        {
+            _collectWrites.Add(new CollectWrite(vid, selected.ToList()));
+        }
+
+        _collectFlushTimer.Stop();
+        if (_collectWrites.Count > 0)
+        {
+            _collectFlushTimer.Start();
+        }
+    }
+
+    private async Task LoadCollectFoldersAsync(bool force)
+    {
+        string id = _collectFlyoutVideoId;
+        int gen = ++_collectLoadGen;
+        try
+        {
+            IReadOnlyList<NativeCollectFolder> folders = await FeedService.Feed.CollectsFoldersAsync(force, CancellationToken.None);
+            if (_tornDown || gen != _collectLoadGen
+                || !string.Equals(id, _collectFlyoutVideoId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _collectFolderCache = folders;
+            if (_collectFlyout.IsOpen && _collectContent.SelectedCount == 0)
+            {
+                _collectContent.SetFolders(folders);
+            }
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 收藏夹读取失败 " + ex);
+            if (_tornDown || gen != _collectLoadGen || !_collectFlyout.IsOpen || _collectFolderCache.Count > 0)
+            {
+                return;
+            }
+
+            _collectContent.SetError("收藏夹没读回来：" + ex.Message);
+        }
+    }
+
+    /// <summary>防抖到点：把队列里的待写逐条落下去（写入仍是串行的）。</summary>
+    private async Task FlushPendingCollectWritesAsync()
+    {
+        if (_tornDown || _collectWrites.Count == 0)
+        {
+            return;
+        }
+
+        CollectWrite[] batch = _collectWrites.ToArray();
+        _collectWrites.Clear();
+        foreach (CollectWrite write in batch)
+        {
+            if (_tornDown)
+            {
+                return;
+            }
+
+            await FlushCollectWriteAsync(write.VideoId, write.Folders);
+        }
+    }
+
+    /// <summary>一条待写落地：先确认视频被收藏（没收藏的先发 aweme/collect），再逐个夹发 move。</summary>
+    private async Task FlushCollectWriteAsync(string id, IReadOnlyList<NativeCollectFolder> folders)
+    {
+        if (_tornDown || id.Length == 0 || folders.Count == 0)
+        {
+            return;
+        }
+
+        if (NoAccount)
+        {
+            Toast("登录之后才能收藏");
+            return;
+        }
+
+        await _collectWriteGate.WaitAsync();
+        try
+        {
+            if (!_collectedVideos.Contains(id))
+            {
+                (bool ok, string note) = await FeedService.Feed.CollectAsync(id, true, 0, CancellationToken.None);
+                if (_tornDown)
+                {
+                    return;
+                }
+
+                if (!ok)
+                {
+                    Toast(note);
+                    return;
+                }
+
+                _collectedVideos.Add(id);
+                if (string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
+                {
+                    RefreshRail();
+                }
+            }
+
+            (_, string moveNote) = await FeedService.Feed.CollectsMoveAsync(id, folders, CancellationToken.None);
+            if (_tornDown)
+            {
+                return;
+            }
+
+            Toast(moveNote);
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 加入收藏夹抛了 " + ex.GetType().Name + " · " + ex.Message);
+            Toast("加入收藏夹没发出去（网络？）");
+        }
+        finally
+        {
+            _collectWriteGate.Release();
+        }
+    }
+
+    private void OnFavoriteClick(object sender, RoutedEventArgs e)
+    {
+        // 直接点星 = 默认收藏夹（和以前一样）。这条路上把当前视频还没落地的"加入收藏夹"撤掉，
+        // 免得"点星取消收藏"和"写入收藏夹"两发相反动作交叉。
+        string current = ItemId ?? string.Empty;
+        _collectWrites.RemoveAll(w => string.Equals(w.VideoId, current, StringComparison.Ordinal));
+        if (_collectWrites.Count == 0)
+        {
+            _collectFlushTimer.Stop();
+        }
+
+        _collectClosingSnapshot = null;   // 这条路上勾选作废，Closed 不该再拿快照
+        _collectContent.ResetSelection();
+        if (_collectFlyout.IsOpen)
+        {
+            _collectFlyout.Hide();
+        }
+
+        _ = ToggleCollectAsync();
+    }
 
     /// <summary>
     /// 收藏：走真接口（aweme/collect，形状照页面 JS）。判据只有 status_code——回执不带状态字段，
@@ -4722,32 +5051,41 @@ public sealed partial class MfStageControl : UserControl
         bool collect = !_collectedVideos.Contains(id);
         Toast(collect ? "正在收藏…" : "正在取消收藏…");
 
-        // aweme_type 照页面 JS 的默认给普通视频（0）；卡片上是图文时服务端会自己挑毛病，
-        // 到时候把类型从报文里带出来再传（见 NativeCard）
-        (bool ok, string note) = await FeedService.Feed.CollectAsync(id, collect, 0, CancellationToken.None);
-        if (_tornDown)
+        // 与"加入收藏夹"的写链串行：收藏这族有滞后一拍，交叉发会互相刷
+        await _collectWriteGate.WaitAsync();
+        try
         {
-            return;
-        }
-
-        if (ok)
-        {
-            if (collect)
+            // aweme_type 照页面 JS 的默认给普通视频（0）；卡片上是图文时服务端会自己挑毛病，
+            // 到时候把类型从报文里带出来再传（见 NativeCard）
+            (bool ok, string note) = await FeedService.Feed.CollectAsync(id, collect, 0, CancellationToken.None);
+            if (_tornDown)
             {
-                _collectedVideos.Add(id);
+                return;
             }
-            else
+
+            if (ok)
             {
-                _collectedVideos.Remove(id);
+                if (collect)
+                {
+                    _collectedVideos.Add(id);
+                }
+                else
+                {
+                    _collectedVideos.Remove(id);
+                }
             }
-        }
 
-        if (string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
+            if (string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
+            {
+                RefreshRail();
+            }
+
+            Toast(note);
+        }
+        finally
         {
-            RefreshRail();
+            _collectWriteGate.Release();
         }
-
-        Toast(note);
     }
 
     /// <summary>
