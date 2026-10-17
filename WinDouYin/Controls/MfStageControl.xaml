@@ -767,6 +767,13 @@
                                       Foreground="#CCFFFFFF" />
                             <Button.Flyout>
                                 <Flyout x:Name="VolumeFlyout" Placement="Top">
+                                    <!-- 默认 FlyoutPresenter 有 MinWidth=96，音量条只有一根滑块，用不着那么宽 -->
+                                    <Flyout.FlyoutPresenterStyle>
+                                        <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+                                            <Setter Property="MinWidth" Value="0" />
+                                            <Setter Property="Padding" Value="8" />
+                                        </Style>
+                                    </Flyout.FlyoutPresenterStyle>
                                     <StackPanel Width="32" HorizontalAlignment="Center"
                                                 PointerEntered="OnVolumeFlyoutPointerEntered"
                                                 PointerExited="OnVolumeFlyoutPointerExited">
@@ -775,6 +782,7 @@
                                              初值一律由 ApplyVolume 从设置灌进来；事件也在代码里接（见构造函数）。 -->
                                         <Slider x:Name="VolumeSlider"
                                                 Orientation="Vertical"
+                                                Width="32"
                                                 Height="100"
                                                 Minimum="0"
                                                 Maximum="100"
@@ -854,11 +862,13 @@
                 </StackPanel>
             </Button>
 
-            <!-- 收藏 -->
+            <!-- 收藏：悬停出收藏夹小面板（勾选后关面板才写），直接点仍是默认收藏 -->
             <Button x:Name="FavoriteButton"
                     Style="{StaticResource PanelBtnStyle}"
                     HorizontalAlignment="Center"
-                    ToolTipService.ToolTip="收藏"
+                    ToolTipService.ToolTip="收藏（悬停选择收藏夹）"
+                    PointerEntered="OnFavoritePointerEntered"
+                    PointerExited="OnFavoritePointerExited"
                     Click="OnFavoriteClick">
                 <StackPanel>
                     <FontIcon x:Name="FavoriteGlyph" FontSize="28" Glyph="&#xE734;" Foreground="#FFFFFFFF" HorizontalAlignment="Center" />
