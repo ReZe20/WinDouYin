@@ -185,11 +185,10 @@ public sealed partial class MainWindow : Window
             if (takenDown)
             {
                 // 下架/不存在：multi/aweme/detail 只回一个空数组。进详情页照样能看来源评论，视频位置放占位。
-                SharedVideo video = new(
-                    e.VideoId, string.Empty, string.Empty, 0, 0, string.Empty, "这条视频已下架或不存在，无法播放",
-                    string.Empty, 0, 0, 0, 0, string.Empty, Native.NativeQualities.Empty);
                 MessagesLayer.Visibility = Visibility.Collapsed;
-                if (!ContentFrame.Navigate(typeof(SharedVideoPage), new SharedVideoArgs(video, e.ReviewArgs)))
+                if (!ContentFrame.Navigate(
+                        typeof(SharedVideoPage),
+                        new SharedVideoArgs(SharedVideo.TakenDown(e.VideoId), e.ReviewArgs, e.Context)))
                 {
                     await ShowShareErrorAsync("主窗口没能导航到视频页");
                 }
@@ -204,7 +203,9 @@ public sealed partial class MainWindow : Window
             }
 
             MessagesLayer.Visibility = Visibility.Collapsed;
-            if (!ContentFrame.Navigate(typeof(SharedVideoPage), new SharedVideoArgs(SharedVideo.From(card!), e.ReviewArgs)))
+            if (!ContentFrame.Navigate(
+                    typeof(SharedVideoPage),
+                    new SharedVideoArgs(SharedVideo.From(card!), e.ReviewArgs, e.Context)))
             {
                 await ShowShareErrorAsync("主窗口没能导航到视频页");
             }

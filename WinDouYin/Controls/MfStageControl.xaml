@@ -100,7 +100,8 @@
                         </Grid>
 
                         <!-- 列表：滚到底自动要下一页。临时状态（正在取 / 还没评论）盖在列表中央，
-                             取到东西或列表空态结束就收起，不再单独占一行。 -->
+                             取到东西或列表空态结束就收起，不再单独占一行。
+                             分享卡来源评论不另造卡：按 cid 找到那一行后移到最上面、卡头显示“置顶”。 -->
                         <Grid Grid.Row="1">
                         <ScrollViewer x:Name="CommentScroll"
                                       VerticalScrollBarVisibility="Auto"
@@ -114,6 +115,17 @@
                                                 Padding="12"
                                                 Margin="0,0,4,8">
                                             <StackPanel Spacing="8">
+                                                <!-- 来源评论置顶：整张卡就是普通评论，只多这一行 -->
+                                                <StackPanel Orientation="Horizontal"
+                                                            Spacing="4"
+                                                            Visibility="{x:Bind PinnedVisibility, Mode=OneWay}">
+                                                    <FontIcon Glyph="&#xE718;"
+                                                              FontSize="10"
+                                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                    <TextBlock Text="置顶"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                </StackPanel>
                                                 <!-- 评论头：头像 + 昵称/正文/尾注 -->
                                                 <Grid ColumnSpacing="12">
                                                     <Grid.ColumnDefinitions>
@@ -367,49 +379,47 @@
                  运动是每条一个合成器动画（见 PushDanmaku），暂停/拖拽/倍速都跟着视频时间走。 -->
             <Canvas x:Name="DanmakuLayer" />
 
-            <!-- 图文层：图文帖（imagepost://）不走 MF 播放器，图片列在这里上下翻。
-                 实况图（live_photo）：带实拍 mp4 的那页上把 LiveVideo 叠在图上，播完渐显到静态图、停一秒再循环。
+            <!-- 图文层：图文帖（imagepost://）不走 MF 播放器，图铺满整层显示。
+                 尺寸全交给 Stretch：整层多大，图就等比缩放到多大，窗口一变自动跟着变。
+                 翻页用两张叠着的 Image 做横向滑入滑出（切完把新图落到主图上）。
+                 实况图（live_photo）：带实拍 mp4 的那页上把 LiveVideo 叠在图上，播完渐显到静态图、停一秒，再往后切。
                  命中测试只在可见时吃事件，平时 Collapsed 不挡视频。 -->
             <Grid x:Name="ImageGallery"
                   Visibility="Collapsed"
                   Background="Black">
-                <ScrollViewer x:Name="ImageScroller"
-                              HorizontalScrollMode="Auto"
-                              HorizontalSnapPointsType="Mandatory"
-                              VerticalScrollMode="Disabled"
-                              HorizontalScrollBarVisibility="Hidden"
-                              ZoomMode="Disabled"
-                              ViewChanged="OnImageGalleryViewChanged">
-                    <ItemsControl x:Name="ImageList">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <StackPanel Orientation="Horizontal" />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <!-- 一页 = 一个视口：每张图页绑定 ImageGallery 的实时尺寸，
-                                     窗口一变布局就跟着重排，画面始终占满、居中等比。 -->
-                                <Grid Width="{Binding ElementName=ImageGallery, Path=ActualWidth, Mode=OneWay}"
-                                      Height="{Binding ElementName=ImageGallery, Path=ActualHeight, Mode=OneWay}">
-                                    <Image Source="{Binding}"
-                                           Stretch="Uniform"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center" />
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
+                <Image x:Name="ImageStill"
+                       IsHitTestVisible="False"
+                       Stretch="Uniform"
+                       HorizontalAlignment="Stretch"
+                       VerticalAlignment="Stretch">
+                    <Image.RenderTransform>
+                        <TranslateTransform x:Name="ImageStillTransform" />
+                    </Image.RenderTransform>
+                </Image>
+
+                <!-- 翻页时从侧面滑进来的下一张；落定后它的图搬到 ImageStill 上 -->
+                <Image x:Name="ImageIncoming"
+                       Visibility="Collapsed"
+                       IsHitTestVisible="False"
+                       Stretch="Uniform"
+                       HorizontalAlignment="Stretch"
+                       VerticalAlignment="Stretch">
+                    <Image.RenderTransform>
+                        <TranslateTransform x:Name="ImageIncomingTransform" />
+                    </Image.RenderTransform>
+                </Image>
 
                 <!-- 实况视频覆盖层：当前页带实拍时铺在图上，播到尾由上面这张 LiveStill
-                     渐显盖住尾帧、停一秒，再从头循环——静态图由图文帖决定，不是视频首帧。 -->
+                     渐显盖住尾帧、停一秒，再往后切（就一张或幕外候场时回零重播）——
+                     静态图由图文帖决定，不是视频首帧。尺寸同样交给 Stretch，随窗口变。 -->
                 <MediaPlayerElement x:Name="LiveVideo"
                                     Visibility="Collapsed"
+                                    IsHitTestVisible="False"
+                                    AutoPlay="True"
                                     AreTransportControlsEnabled="False"
                                     Stretch="Uniform"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Center" />
+                                    HorizontalAlignment="Stretch"
+                                    VerticalAlignment="Stretch" />
 
                 <!-- 尾帧 → 静态图的介质：播完把同一页的静态图从上层渐显盖住尾帧，
                      视频本身不改透明度（尾帧始终不透明）。 -->
@@ -418,15 +428,22 @@
                        IsHitTestVisible="False"
                        Opacity="0"
                        Stretch="Uniform"
-                       HorizontalAlignment="Center"
-                       VerticalAlignment="Center" />
+                       HorizontalAlignment="Stretch"
+                       VerticalAlignment="Stretch" />
 
                 <TextBlock x:Name="ImagePagerText"
                            Margin="0,0,12,12"
                            HorizontalAlignment="Right"
                            VerticalAlignment="Bottom"
+                           IsHitTestVisible="False"
                            FontSize="14"
                            Foreground="White" />
+
+                <!-- 输入层：盖在图上、只收滚轮。图文页不认滚轮翻图，这一发当"换台"交回宿主；
+                     图只有三条翻法：作者行按钮、底部分段进度条、自动切换。 -->
+                <Border x:Name="ImageInputLayer"
+                        Background="Transparent"
+                        PointerWheelChanged="OnImageWheel" />
             </Grid>
         </Grid>
 
@@ -462,13 +479,22 @@
             </Border.RenderTransform>
 
             <StackPanel>
-                <!-- 第一层：进度条独占 -->
-                <Slider x:Name="ProgressSlider"
-                        Minimum="0"
-                        Maximum="1"
-                        Value="0"
-                        Margin="4,0,4,0"
-                        ToolTipService.ToolTip="进度" />
+                <!-- 第一层：视频是整条进度，图文帖按图片数分段（当前段高亮）。 -->
+                <Grid Margin="4,0,4,0"
+                      MinHeight="24">
+                    <Slider x:Name="ProgressSlider"
+                            Minimum="0"
+                            Maximum="1"
+                            Value="0"
+                            ToolTipService.ToolTip="进度" />
+                    <!-- 图文进度：每张一段，点亮当前段。段本身就是点击热区（整格 24 高），
+                         里面那根 4 高的条才是画出来的样子——4 高的东西点不着。 -->
+                    <Grid x:Name="ImageProgressBar"
+                          Visibility="Collapsed"
+                          Height="24"
+                          VerticalAlignment="Center"
+                          ColumnSpacing="3" />
+                </Grid>
 
                 <!-- 第二层：左右两组 -->
                 <Grid>

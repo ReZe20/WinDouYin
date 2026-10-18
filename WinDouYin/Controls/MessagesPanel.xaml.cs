@@ -107,21 +107,33 @@ public sealed partial class MessagesPanel : UserControl
 
     private void OnShareTapped(object sender, TappedRoutedEventArgs e)
     {
-        if (sender is FrameworkElement { Tag: string id } && id.Length > 0)
+        if (sender is not FrameworkElement { Tag: string id } || id.Length == 0)
         {
-            e.Handled = true;
-            var args = new ShareOpenEventArgs(id);
-            if (DataContext is MessagesViewModel { ChatRows: { } chatRows })
+            return;
+        }
+
+        e.Handled = true;
+
+        // 视频列表取当前会话里已加载的分享卡（按聊天顺序、同一条视频只留一次），
+        // 带着它进详情页，上一/下一就在这组上下文里走。
+        var context = new List<SharedVideoRef>();
+        SharedReviewArgs? review = null;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (ChatMessageRow row in Messages.ChatRows)
+        {
+            if (row.ShareVideoId.Length == 0 || !seen.Add(row.ShareVideoId))
             {
-                var message = chatRows.FirstOrDefault(r => r.ShareVideoId == id);
-                if (message is not null)
-                {
-                    args = new ShareOpenEventArgs(id, message.ReviewArgs);
-                }
+                continue;
             }
 
-            ShareOpenRequested?.Invoke(this, args);
+            context.Add(new SharedVideoRef(row.ShareVideoId, row.ReviewArgs));
+            if (row.ShareVideoId == id)
+            {
+                review = row.ReviewArgs;
+            }
         }
+
+        ShareOpenRequested?.Invoke(this, new ShareOpenEventArgs(id, review, context));
     }
 
     private void OnPanelCloseClick(object sender, RoutedEventArgs e)

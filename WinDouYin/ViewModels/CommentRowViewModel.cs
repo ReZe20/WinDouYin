@@ -21,6 +21,7 @@ public sealed class CommentRowViewModel : INotifyPropertyChanged
     private string _expandLabel;
     private int _digg;
     private bool _liked;
+    private bool _pinned;
 
     public CommentRowViewModel(string author, string text, string meta, string id = "", string avatarUrl = "", int replyTotal = 0,
         IReadOnlyList<NativeCommentImage>? images = null, NativeCommentSticker? sticker = null, int digg = 0, bool liked = false)
@@ -88,8 +89,22 @@ public sealed class CommentRowViewModel : INotifyPropertyChanged
 
     public string StickerUrl => Sticker?.Url ?? string.Empty;
 
-    /// <summary>这条评论是否高亮（从消息里的评论分享跳过来时定位的那条）。</summary>
-    public bool IsHighlighted { get; set; }
+    /// <summary>这条评论被置顶（分享卡详情里的来源评论）：列表移到最上面，卡头多一行“置顶”。</summary>
+    public bool IsPinned => _pinned;
+
+    public Visibility PinnedVisibility => _pinned ? Visibility.Visible : Visibility.Collapsed;
+
+    internal void SetPinned(bool pinned)
+    {
+        if (_pinned == pinned)
+        {
+            return;
+        }
+
+        _pinned = pinned;
+        Notify(nameof(IsPinned));
+        Notify(nameof(PinnedVisibility));
+    }
 
     /// <summary>这条评论的赞数（点赞按钮上那个数字）。</summary>
     public string LikeLabel => WinDouYin.CountText.Format(_digg);

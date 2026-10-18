@@ -16,6 +16,7 @@
         <controls:MfStageControl x:Name="Stage"
                                   ItemId="{x:Bind Args.Item.Id, Mode=OneWay}"
                                   Qualities="{x:Bind Args.Item.Qualities, Mode=OneWay}"
+                                  Music="{x:Bind Args.Item.Music, Mode=OneWay}"
                                   Source="{x:Bind Args.Item.PlayUrl, Mode=OneWay}"
                                   Cover="{x:Bind Args.Item.CoverUrl, Mode=OneWay}"
                                   VideoWidth="{x:Bind Args.Item.Width, Mode=OneWay}"

@@ -30,6 +30,9 @@ public sealed partial class VideoInfoControl : UserControl
     private const double BadgeChromeWidth = 22;
     private const string BadgeText = "图文";
 
+    // 图文切换两颗 22px 按钮 + 2px 间距 + 6px 左距（见 XAML）
+    private const double ImageNavWidth = 52;
+
     private static readonly FontFamily YaHei = new("Microsoft YaHei");
     private static TextBlock? _probe;
 
@@ -56,6 +59,18 @@ public sealed partial class VideoInfoControl : UserControl
         typeof(bool),
         typeof(VideoInfoControl),
         new PropertyMetadata(false, OnDataChanged));
+
+    public static readonly DependencyProperty ImageCountProperty = DependencyProperty.Register(
+        nameof(ImageCount),
+        typeof(int),
+        typeof(VideoInfoControl),
+        new PropertyMetadata(0, OnDataChanged));
+
+    public static readonly DependencyProperty ImagePageProperty = DependencyProperty.Register(
+        nameof(ImagePage),
+        typeof(int),
+        typeof(VideoInfoControl),
+        new PropertyMetadata(0, OnDataChanged));
 
     public VideoInfoControl()
     {
@@ -92,6 +107,27 @@ public sealed partial class VideoInfoControl : UserControl
         set => SetValue(IsImagePostProperty, value);
     }
 
+    /// <summary>本图文帖的图片数（多图才在胶囊右边露切换按钮）。</summary>
+    public int ImageCount
+    {
+        get => (int)GetValue(ImageCountProperty);
+        set => SetValue(ImageCountProperty, value);
+    }
+
+    /// <summary>当前第几张（0 基）。</summary>
+    public int ImagePage
+    {
+        get => (int)GetValue(ImagePageProperty);
+        set => SetValue(ImagePageProperty, value);
+    }
+
+    /// <summary>点了上一张/下一张：方向 -1 / +1，交给舞台翻页。</summary>
+    public event EventHandler<int>? ImageStepRequested;
+
+    private void OnImagePrevClick(object sender, RoutedEventArgs e) => ImageStepRequested?.Invoke(this, -1);
+
+    private void OnImageNextClick(object sender, RoutedEventArgs e) => ImageStepRequested?.Invoke(this, 1);
+
     private static void OnDataChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) => ((VideoInfoControl)d).Refresh();
 
     private void Refresh()
@@ -99,16 +135,25 @@ public sealed partial class VideoInfoControl : UserControl
         string author = Author ?? string.Empty;
         string time = TimeText ?? string.Empty;
 
+        bool multipleImages = IsImagePost && ImageCount > 1;
         ImagePostBadge.Visibility = IsImagePost ? Visibility.Visible : Visibility.Collapsed;
+        ImageNav.Visibility = multipleImages ? Visibility.Visible : Visibility.Collapsed;
+        ImagePrevButton.IsEnabled = multipleImages && ImagePage > 0;
+        ImageNextButton.IsEnabled = multipleImages && ImagePage < ImageCount - 1;
 
         if (author.Length > 0)
         {
-            // 先量出"· 时间"和"图文"胶囊要多宽，从 300 里扣掉后剩下的才是名字的地盘——
-            // 放不下只截名字，右边两段永远完整（官方同名长时的行为）
+            // 先量出"· 时间"、"图文"胶囊和切换按钮要多宽，从 300 里扣掉后剩下的才是名字的地盘——
+            // 放不下只截名字，右边几段永远完整（官方同名长时的行为）
             double tailWidth = time.Length > 0 ? MeasureWidth(Separator + time, TimeFontSize, semibold: false) : 0;
             if (IsImagePost)
             {
                 tailWidth += BadgeChromeWidth + MeasureWidth(BadgeText, BadgeFontSize, semibold: false);
+            }
+
+            if (multipleImages)
+            {
+                tailWidth += ImageNavWidth;
             }
 
             AuthorLine.Text = FitName(author, tailWidth);

@@ -22,6 +22,7 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
     {
         InitializeComponent();
         Stage.Ended += (_, _) => Ended?.Invoke(this, EventArgs.Empty);
+        Stage.WheelRolled += (_, delta) => WheelRolled?.Invoke(this, delta);
     }
 
     /// <summary>这一页装的是哪条；x:Bind 靠这里的 PropertyChanged 重新取值。</summary>
@@ -40,6 +41,9 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
 
     /// <summary>前台这条播到底了（连播开着时才有）：宿主拿它去取下一条。</summary>
     public event EventHandler? Ended;
+
+    /// <summary>图文层吃下的那发滚轮（舞台不认翻图，只当换台）：参数是滚轮增量，宿主照自己那条滚轮路处理。</summary>
+    public event EventHandler<int>? WheelRolled;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

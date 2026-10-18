@@ -12,19 +12,22 @@ namespace WinDouYin.Controls;
 /// 图文帖解码：图都是 WebP（RIFF/WEBP），XAML 的 BitmapImage 对裸 WebP 加载不稳（常见空白），
 /// 走 SkiaSharp 解码成像素，经 SoftwareBitmap(Bgra8) 塞进 SoftwareBitmapSource（WinUI 原生可显示）。
 /// </summary>
+/// <summary>解出来的一张图 + 它在原 entries 里的下标（实况地址要与图下标对齐）。</summary>
+internal sealed record DecodedImage(int Index, SoftwareBitmapSource Source);
+
 internal static class ImagePostDecoder
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
 
-    /// <summary>逐张解码；一张失败就跳过，别拖整组。</summary>
-    public static async Task<IReadOnlyList<SoftwareBitmapSource>> DecodeAsync(IEnumerable<string> urls)
+    /// <summary>逐张解码；一张失败就跳过，别拖整组。下标带出去，别让后面的实况错位。</summary>
+    public static async Task<IReadOnlyList<DecodedImage>> DecodeAsync(IReadOnlyList<string> urls)
     {
-        var result = new List<SoftwareBitmapSource>();
-        foreach (string url in urls)
+        var result = new List<DecodedImage>(urls.Count);
+        for (int i = 0; i < urls.Count; i++)
         {
             try
             {
-                using HttpRequestMessage req = new(HttpMethod.Get, url);
+                using HttpRequestMessage req = new(HttpMethod.Get, urls[i]);
                 req.Headers.TryAddWithoutValidation("Referer", "https://www.douyin.com/");
                 using HttpResponseMessage resp = await Http.SendAsync(req);
                 if (!resp.IsSuccessStatusCode)
@@ -39,7 +42,7 @@ internal static class ImagePostDecoder
                     continue;
                 }
 
-                result.Add(await ToSourceAsync(bmp));
+                result.Add(new DecodedImage(i, await ToSourceAsync(bmp)));
             }
             catch
             {
