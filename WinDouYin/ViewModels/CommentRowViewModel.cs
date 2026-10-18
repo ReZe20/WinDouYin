@@ -88,6 +88,9 @@ public sealed class CommentRowViewModel : INotifyPropertyChanged
 
     public string StickerUrl => Sticker?.Url ?? string.Empty;
 
+    /// <summary>这条评论是否高亮（从消息里的评论分享跳过来时定位的那条）。</summary>
+    public bool IsHighlighted { get; set; }
+
     /// <summary>这条评论的赞数（点赞按钮上那个数字）。</summary>
     public string LikeLabel => WinDouYin.CountText.Format(_digg);
 

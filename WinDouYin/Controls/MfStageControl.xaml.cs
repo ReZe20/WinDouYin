@@ -57,6 +57,9 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>播放点进到续播点这个宽限以内就算"跳到位"（播放器不会分毫不差地停在目标上）。</summary>
     private const double ResumeLandedSlackSeconds = 1.0;
 
+    /// <summary>实况尾帧到静态图的渐显时长。</summary>
+    private const int LiveFadeMilliseconds = 180;
+
     /// <summary>播放源从播放器上摘下来之后，隔这么久再显式 Dispose：给 MF 最后几块读干净的时间。</summary>
     private const long SourceReapDelayMs = 3000;
 
@@ -756,6 +759,7 @@ public sealed partial class MfStageControl : UserControl
         }
 
         ClearDanmaku();
+        StopLiveVideo();
 
         // 静态事件成对退订：不退订的话拆掉的页面会被事件表留住（每换一次台留一份）
         Chrome.ImmersiveChanged -= OnImmersiveChanged;
@@ -814,7 +818,7 @@ public sealed partial class MfStageControl : UserControl
         ResetDanmaku(ItemId ?? string.Empty);
     }
 
-    /// <summary>播放地址（play_addr 里 www.douyin.com/aweme/v1/play/ 那条）。</summary>
+    /// <summary>播放地址（play_addr 里 www.douyin.com/aweme/v1/play/ 那条）；图文帖是 imagepost://url1|url2。</summary>
     public string? Source
     {
         get => (string?)GetValue(SourceProperty);
@@ -976,8 +980,15 @@ public sealed partial class MfStageControl : UserControl
     public bool IsSwitching => _opening && Environment.TickCount64 - _switchStartedMs <= SwitchGuardMilliseconds;
 
     // 换条：先铺菜单，再按"记住的档"挑一条流装载（这条视频没有该档就自动降档，见 LoadEffectiveSource）
-    private static void OnSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
-        ((MfStageControl)d).LoadEffectiveSource();
+    private static void OnSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var stage = (MfStageControl)d;
+        stage.Info.IsImagePost = IsImagePostSource(stage.Source);
+        stage.LoadEffectiveSource();
+    }
+
+    private static bool IsImagePostSource(string? source) =>
+        source is not null && source.StartsWith(ImageScheme, StringComparison.Ordinal);
 
     // 档位表到了（或换了一条）：按记住的档重挑一次；已经在放这一档就是个空转
     private static void OnQualitiesChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
@@ -999,6 +1010,7 @@ public sealed partial class MfStageControl : UserControl
         stage.Info.Author = stage.Author;
         stage.Info.TimeText = stage.TimeText;
         stage.Info.Desc = stage.Desc;
+        stage.Info.IsImagePost = IsImagePostSource(stage.Source);
     }
 
     private static void OnRailChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) => ((MfStageControl)d).RefreshRail();
@@ -1055,14 +1067,354 @@ public sealed partial class MfStageControl : UserControl
         }
     }
 
-    /// <summary>
-    /// 换台：地址变了就重新装载，上一条的源按"延后收尸"处理（见 LoadAsync 末尾）。
-    /// </summary>
+    /// <summary>图文层翻页指示：滚到哪一张就写"n / 总数"，并把实况视频同步到那一页。</summary>
+    private void OnImageGalleryViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (ImagePagerText is null || ImageScroller is null || ImageGallery.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        var items = ImageList.ItemsSource as System.Collections.Generic.IReadOnlyList<object>;
+        int count = items?.Count ?? 1;
+        if (ImageScroller.ScrollableWidth <= 1)
+        {
+            ImagePagerText.Text = count > 1 ? $"1 / {count}" : string.Empty;
+            _imagePage = 0;
+            return;
+        }
+
+        double ratio = ImageScroller.HorizontalOffset / ImageScroller.ScrollableWidth;
+        int page = Math.Clamp((int)Math.Round(ratio * (count - 1)), 0, count - 1);
+        _imagePage = page;
+        ImagePagerText.Text = count > 1 ? $"{page + 1} / {count}" : string.Empty;
+        UpdateLiveVideo();
+    }
+
+    /// <summary>换台：地址变了就重新装载，上一条的源按"延后收尸"处理（见 LoadAsync 末尾）。</summary>
+
+    /// <summary>图文帖源的 scheme 前缀（NativeFeed.ParseCards 编码，Load 解码）。</summary>
+    internal const string ImageScheme = "imagepost://";
+
+    /// <summary>当前页对应的实拍地址（无实况=空串）。翻页/离开图文时对它的播放负责。</summary>
+    private string _liveUrl = string.Empty;
+
+    /// <summary>LiveVideo 的播放器（MediaEnded 一进一出成对，翻页/离开要退订）。</summary>
+    private MediaPlayer? _livePlayer;
+
+    /// <summary>静态图盖住尾帧的那段渐显（翻页/离开要停掉，别让动画值粘到新一页上）。</summary>
+    private Storyboard? _liveFade;
+
+    /// <summary>实况图循环代次：翻页/离开时 +1，作废还在等的那一秒静态画面。</summary>
+    private int _liveVersion;
+
+    /// <summary>当前图文页索引（翻页切实况视频用）。</summary>
+    private int _imagePage;
+
+    /// <summary>图文页里解出来的图与实拍一一对应（没有实拍的那格是空串）。</summary>
+    private IReadOnlyList<string> _liveUrls = Array.Empty<string>();
+
+    /// <summary>当前图文页第几张（翻页指示与切实况用）。</summary>
+    private int CurrentImagePage => _imagePage;
+
+    /// <summary>图文帖：把解析出的图 URL 列表经 Skia 解码后铺到图文层（WebP 用 BitmapImage 常见空白）。
+    /// URL 形如 img~live~mp4 的是实况图（live_photo_type=1），解码后把实拍叠上，播一遍停一秒静态图再循环。</summary>
+    private async void ShowImagePost(string[] entries)
+    {
+        if (entries.Length == 0 || entries[0].Length == 0)
+        {
+            OnError("图文帖没有可用的图片地址");
+            return;
+        }
+
+        // 图 URL 与实拍 URL 分开收：~live~ 右边是实拍 mp4，左边是静态图
+        string[] images = new string[entries.Length];
+        var lives = new string[entries.Length];
+        for (int i = 0; i < entries.Length; i++)
+        {
+            int at = entries[i].IndexOf("~live~", StringComparison.Ordinal);
+            if (at >= 0)
+            {
+                images[i] = entries[i][..at];
+                lives[i] = entries[i][(at + "~live~".Length)..];
+            }
+            else
+            {
+                images[i] = entries[i];
+                lives[i] = string.Empty;
+            }
+        }
+
+        _liveUrls = lives;
+        _imagePage = 0;
+        _liveUrl = lives[0];
+
+        StageError.Visibility = Visibility.Collapsed;
+        SetLoading(false);
+        ImageGallery.Visibility = Visibility.Visible;
+        ImagePagerText.Text = entries.Length > 1 ? $"1 / {entries.Length}" : string.Empty;
+        UpdateLiveVideo();
+
+        IReadOnlyList<SoftwareBitmapSource> frames = await Controls.ImagePostDecoder.DecodeAsync(images);
+        if (_tornDown)
+        {
+            return;
+        }
+
+        if (frames.Count == 0)
+        {
+            OnError("图文帖的图全部取不下来");
+            return;
+        }
+
+        ImageGallery.Visibility = Visibility.Visible;
+        ImageList.ItemsSource = frames;
+        ImagePagerText.Text = frames.Count > 1 ? $"1 / {frames.Count}" : string.Empty;
+    }
+
+    /// <summary>当前页带实拍就铺上去（播一遍 → 静态图停一秒 → 再循环）；没有就收掉。</summary>
+    private void UpdateLiveVideo()
+    {
+        CancelLiveFade();
+        _liveVersion++;
+        string url = _imagePage < _liveUrls.Count ? _liveUrls[_imagePage] : string.Empty;
+        if (url.Length == 0)
+        {
+            StopLiveVideo();
+            return;
+        }
+
+        DetachLivePlayer();
+        _liveUrl = url;
+        LiveVideo.Source = null;
+        LiveVideo.Visibility = Visibility.Visible;
+        double w = VideoWidth > 0 ? VideoWidth : 0;
+        double h = VideoHeight > 0 ? VideoHeight : 0;
+        if (w > 0 && h > 0)
+        {
+            double scale = Math.Max(Layer.ActualWidth / w, Layer.ActualHeight / h);
+            double pw = Math.Round(w * scale);
+            double ph = Math.Round(h * scale);
+            LiveVideo.Width = pw;
+            LiveVideo.Height = ph;
+            // 实拍是同一构图 shot，与静态图同占位中央，画面上下不会乱跳
+        }
+
+        _ = LoadLiveAsync(url);
+    }
+
+    private async Task LoadLiveAsync(string url)
+    {
+        try
+        {
+            var media = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(url));
+            if (_tornDown || !string.Equals(_liveUrl, url, StringComparison.Ordinal))
+            {
+                media.Dispose();
+                return;
+            }
+
+            LiveVideo.Source = media;
+            if (LiveVideo.MediaPlayer is { } p)
+            {
+                // 不交给播放器循环：播到尾要先把视频收掉、露出下面那张静态图停一秒，再从头上路。
+                p.IsLoopingEnabled = false;
+                if (!ReferenceEquals(_livePlayer, p))
+                {
+                    if (_livePlayer is not null)
+                    {
+                        _livePlayer.MediaEnded -= OnLiveEnded;
+                    }
+
+                    _livePlayer = p;
+                    p.MediaEnded += OnLiveEnded;
+                }
+
+                p.Play();
+            }
+        }
+        catch (Exception ex)
+        {
+            // 实拍取失败：盖回静态图，别打断看图
+            MfLog.Write("app: 图文实况装载失败 " + ex.GetType().Name + " " + ex.Message);
+            LiveVideo.Source = null;
+            LiveVideo.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    /// <summary>实拍播到尾：尾帧保持不透明，静态图从上层渐显盖上去，停一秒，再从头循环。</summary>
+    private void OnLiveEnded(MediaPlayer sender, object args)
+    {
+        // 版次在事件这一下就取走：排到 UI 线程之前要是已经翻页，这一发尾帧就作废。
+        int version = _liveVersion;
+        string url = _liveUrl;
+        DispatcherQueue.TryEnqueue(async () =>
+        {
+            bool Stale() => _tornDown || version != _liveVersion
+                || !string.Equals(url, _liveUrl, StringComparison.Ordinal)
+                || !ReferenceEquals(sender, _livePlayer);
+
+            if (Stale())
+            {
+                return;
+            }
+
+            // 尾帧不动，把同一页的静态图从上层渐显盖上去；盖满后再让静态图完整停一秒
+            CancelLiveFade();
+            if (CurrentImageFrame() is { } still)
+            {
+                LiveStill.Source = still;
+                LiveStill.Opacity = 0;
+                LiveStill.Visibility = Visibility.Visible;
+                await FadeLiveStillInAsync();
+                if (Stale())
+                {
+                    return;
+                }
+            }
+
+            LiveVideo.Visibility = Visibility.Collapsed;
+            await Task.Delay(1000);
+            if (Stale())
+            {
+                return;
+            }
+
+            CancelLiveFade();
+            try
+            {
+                // 先回零再露面，别让上一轮尾帧闪一下
+                sender.PlaybackSession.Position = TimeSpan.Zero;
+                LiveVideo.Visibility = Visibility.Visible;
+                sender.Play();
+            }
+            catch (Exception ex)
+            {
+                MfLog.Write("app: 图文实况重播失败 " + ex.GetType().Name + " " + ex.Message);
+            }
+        });
+    }
+
+    /// <summary>当前图文页已解码好的静态图（渐显用）；还没解好就没有介质，直接回落硬切。</summary>
+    private SoftwareBitmapSource? CurrentImageFrame()
+    {
+        if (ImageList.ItemsSource is not IReadOnlyList<SoftwareBitmapSource> frames
+            || _imagePage < 0 || _imagePage >= frames.Count)
+        {
+            return null;
+        }
+
+        return frames[_imagePage];
+    }
+
+    /// <summary>尾帧 → 静态图的过渡：尾帧不动，静态图从 0 渐显到 1 盖上去。</summary>
+    private async Task FadeLiveStillInAsync()
+    {
+        try
+        {
+            var fade = new Storyboard();
+            var anim = new DoubleAnimation
+            {
+                From = 0,
+                To = 1,
+                Duration = new Duration(TimeSpan.FromMilliseconds(LiveFadeMilliseconds)),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            };
+            Storyboard.SetTarget(anim, LiveStill);
+            Storyboard.SetTargetProperty(anim, "Opacity");
+            fade.Children.Add(anim);
+
+            _liveFade = fade;
+            fade.Begin();
+        }
+        catch (Exception ex)
+        {
+            // 动画起不来就直接盖满，别停在半透明
+            MfLog.Write("app: 图文实况渐显失败 " + ex.GetType().Name + " " + ex.Message);
+            _liveFade = null;
+            LiveStill.Opacity = 1;
+            return;
+        }
+
+        await Task.Delay(LiveFadeMilliseconds);
+    }
+
+    /// <summary>停掉渐显并收起介质层（下一轮从 0 重新盖）。</summary>
+    private void CancelLiveFade()
+    {
+        if (_liveFade is { } fade)
+        {
+            _liveFade = null;
+            fade.Stop();
+        }
+
+        LiveStill.Opacity = 0;
+        LiveStill.Visibility = Visibility.Collapsed;
+        LiveStill.Source = null;
+    }
+
+    /// <summary>把实况播放器停下来并退订；还在等的那一秒重播由版本号作废。</summary>
+    private void DetachLivePlayer()
+    {
+        if (_livePlayer is not { } p)
+        {
+            return;
+        }
+
+        p.MediaEnded -= OnLiveEnded;
+        try
+        {
+            p.Pause();
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 图文实况停播失败 " + ex.GetType().Name + " " + ex.Message);
+        }
+
+        _livePlayer = null;
+    }
+
+    /// <summary>整块收起实况视频（回到图文帖静态图）。</summary>
+    private void StopLiveVideo()
+    {
+        _liveVersion++;
+        _liveUrl = string.Empty;
+        CancelLiveFade();
+        DetachLivePlayer();
+        LiveVideo.Source = null;
+        LiveVideo.Visibility = Visibility.Collapsed;
+    }
+
     private void Load(string url)
     {
         if (url.Length == 0 || url == _playing)
         {
             return;
+        }
+
+        // 图文帖：Source 编码成 imagepost://url1|url2|…（见 NativeFeed.ParseCards）。
+        // 不进 MF（它只吃 mp4），解出来铺到图文层，播放器停下来。
+        if (url.StartsWith(ImageScheme, StringComparison.Ordinal))
+        {
+            _playing = url;
+            _opening = false;
+            SetLoading(false);
+            StageError.Visibility = Visibility.Collapsed;
+            ShowImagePost(url[ImageScheme.Length..].Split('|'));
+            _player.Source = null;
+            _player.Pause();
+
+            // 图文页尺寸绑定的是 ImageGallery 的 ActualWidth/Height；
+            // 从视频切过来时它刚从 Collapsed 变 Visible，量化还在路上——补一拍强制重排。
+            ImageScroller?.UpdateLayout();
+            ImageList?.InvalidateMeasure();
+            return;
+        }
+
+        if (ImageGallery is not null && ImageGallery.Visibility == Visibility.Visible)
+        {
+            StopLiveVideo();
+            ImageGallery.Visibility = Visibility.Collapsed;
         }
 
         // 别的舞台开着小窗在放它那条：这边要开始播了，先把那个小窗收掉——
@@ -4085,6 +4437,134 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>面板右上角那颗 ×：收起。</summary>
     private void OnCommentCloseClick(object sender, RoutedEventArgs e) => SetCommentPanel(false);
+
+    /// <summary>外部宿主（分享卡详情页）进门就把评论面板展开：用户点分享卡多半是来看评论的。</summary>
+    public void OpenCommentsPanel() => SetCommentPanel(true);
+
+    /// <summary>
+    /// 从消息里的评论分享跳过来：展开评论面板后把对应那条评论高亮（系统强调色描边）。
+    /// 评论按分页取，目标 cid 大概率不在第一页——那就一直翻到找到为止（单次翻了 5 页就放弃）。
+    /// </summary>
+    public void OpenCommentsPanelHighlight(string commentId)
+    {
+        OpenCommentsPanel();
+        if (commentId.Length == 0)
+        {
+            return;
+        }
+
+        _ = HighlightCommentAsync(commentId);
+    }
+
+    private async Task HighlightCommentAsync(string commentId)
+    {
+        string id = ItemId ?? string.Empty;
+        if (_tornDown || id.Length == 0)
+        {
+            return;
+        }
+
+        for (int page = 0; page < 8 && _commentHasMore; page++)
+        {
+            // 等当前页装载完再判断；上一页 Add 完后行已经在 CommentRows 里
+            if (_commentLoading)
+            {
+                await Task.Delay(200);
+                continue;
+            }
+
+            ViewModels.CommentRowViewModel? hit = CommentRows.FirstOrDefault(r => r.Id == commentId);
+            if (hit is not null)
+            {
+                hit.IsHighlighted = true;
+                // 高光在模板里经样式选择器生效（见 OnCommentScrollChanged 之外的高光翻行）；
+                // 这里换 XAML 绑定没法触发控件级样式切换，直接换找节点描边最稳：
+                HighlightInVisualTree(hit);
+                return;
+            }
+
+            if (!_commentHasMore)
+            {
+                return;
+            }
+
+            _ = LoadCommentsAsync(reset: false);
+            await Task.Delay(450);
+        }
+    }
+
+    /// <summary>给行 VM 对应的那张评论卡描上高光样式：容器 ContentPresenter 往子树里找 Border。</summary>
+    private void HighlightInVisualTree(ViewModels.CommentRowViewModel row)
+    {
+        var items = FindChildByName<ItemsControl>(CommentScroll, null);
+        if (items is null)
+        {
+            return;
+        }
+
+        if (items.ContainerFromItem(row) is FrameworkElement { } container)
+        {
+            Border? card = FindDescendantBorder(container);
+            if (card is not null)
+            {
+                card.Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["CommentCardHighlightStyle"];
+            }
+        }
+    }
+
+    private void ApplyHighlight(object content)
+    {
+        if (content is FrameworkElement { } fe)
+        {
+            Border? card = fe is Border b ? b : FindDescendantBorder(fe);
+            if (card is not null)
+            {
+                card.Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["CommentCardHighlightStyle"];
+            }
+        }
+    }
+
+    private static Border? FindDescendantBorder(DependencyObject root)
+    {
+        int count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            DependencyObject child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is Border b)
+            {
+                return b;
+            }
+
+            Border? inner = FindDescendantBorder(child);
+            if (inner is not null)
+            {
+                return inner;
+            }
+        }
+
+        return null;
+    }
+
+    private static T? FindChildByName<T>(DependencyObject root, string? name) where T : class
+    {
+        int count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            DependencyObject child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+            {
+                return match;
+            }
+
+            T? inner = FindChildByName<T>(child, name);
+            if (inner is not null)
+            {
+                return inner;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// 面板开合。开＝每次都从顶上开始看；里面要是别的视频的评论（或一条没有），就先取第一页。

@@ -111,6 +111,7 @@ namespace WinDouYin
                 if (ViewModel.LoginVM.IsLoggedIn)
                 {
                     FeedService.PrefetchCollects();
+                    FeedService.PrefetchMessages();
                 }
 
                 // 首帧到底画没画出来，只能事后问一句布局有没有发生

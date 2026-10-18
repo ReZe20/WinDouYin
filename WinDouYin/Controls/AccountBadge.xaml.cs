@@ -18,6 +18,9 @@ public sealed partial class AccountBadge : UserControl
     /// <summary>菜单里"登录 / 重新打开登录框"被按了就喊宿主把居中登录面板弹出来。</summary>
     public event Action? LoginRequested;
 
+    /// <summary>菜单里"消息"被按了就喊宿主把右侧消息面板弹出来。</summary>
+    public event Action? MessagesRequested;
+
     public AccountBadge()
     {
         InitializeComponent();
@@ -30,9 +33,16 @@ public sealed partial class AccountBadge : UserControl
     {
         bool on = ViewModel.LoginVM.IsLoggedIn;
         FlyoutHeader.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        FlyoutMessages.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         FlyoutLogin.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         FlyoutReopen.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         FlyoutSignOut.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnFlyoutMessages(object sender, RoutedEventArgs e)
+    {
+        AccountFlyout.Hide();
+        MessagesRequested?.Invoke();
     }
 
     private void OnFlyoutLogin(object sender, RoutedEventArgs e)

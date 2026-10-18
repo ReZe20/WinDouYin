@@ -17,6 +17,13 @@
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="CornerRadius" Value="8" />
             </Style>
+
+            <!-- 评论卡高光版（从消息里的评论分享跳过来时定位的那条）：系统强调色描边 + 微强调底色 -->
+            <Style x:Key="CommentCardHighlightStyle" TargetType="Border" BasedOn="{StaticResource CommentCardStyle}">
+                <Setter Property="BorderBrush" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="2" />
+                <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

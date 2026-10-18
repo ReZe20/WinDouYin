@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Windows.Graphics;
 using WinDouYin.Controls;
+using WinDouYin.ViewModels;
 using WinDouYin.Views;
 
 namespace WinDouYin;
@@ -62,7 +63,20 @@ public sealed partial class MainWindow : Window
         // 头像格点开的是账号菜单（AccountBadge 自己的 Flyout），菜单里"登录"那枚才喊到这里：开居中登录面板；
         // 登录成功后面板自己请我们收起
         AccountBadgeHost.LoginRequested += OnLoginRequested;
+        AccountBadgeHost.MessagesRequested += OnMessagesRequested;
+        MessagesLayer.ShareOpenRequested += OnShareOpenRequested;
         LoginOverlayPanel.DismissRequested += CloseLoginDialog;
+
+        // 退出登录时消息面板不能还挂着上一个号的会话
+        ((App)Application.Current).ViewModel.LoginVM.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(LoginViewModel.IsLoggedIn)
+                && !((App)Application.Current).ViewModel.LoginVM.IsLoggedIn)
+            {
+                MessagesLayer.Visibility = Visibility.Collapsed;
+                MessagesLayer.Reset();
+            }
+        };
         RootLayout.SizeChanged += (_, _) =>
         {
             if (!ResizeWorkEnabled)
@@ -147,6 +161,78 @@ public sealed partial class MainWindow : Window
     private bool _loginDialogOpen;
 
     private void OnLoginRequested() => _ = OpenLoginDialogAsync();
+
+    private void OnMessagesRequested()
+    {
+        MessagesLayer.Visibility = Visibility.Visible;
+        _ = MessagesLayer.OpenAsync();
+    }
+
+    private void OnMessagesCloseClick(object? sender, EventArgs e) =>
+        MessagesLayer.Visibility = Visibility.Collapsed;
+
+    /// <summary>聊天里点分享卡：取这条视频的详情，在主窗口 ContentFrame 中导航到 SharedVideoPage。</summary>
+    private async void OnShareOpenRequested(object? sender, ShareOpenEventArgs e)
+    {
+        if (e.VideoId.Length == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            (WinDouYin.Native.NativeCard? card, bool takenDown) = await FeedService.Feed.VideoDetailProbeAsync(e.VideoId, CancellationToken.None);
+            if (takenDown)
+            {
+                // 下架/不存在：multi/aweme/detail 只回一个空数组。进详情页照样能看来源评论，视频位置放占位。
+                SharedVideo video = new(
+                    e.VideoId, string.Empty, string.Empty, 0, 0, string.Empty, "这条视频已下架或不存在，无法播放",
+                    string.Empty, 0, 0, 0, 0, string.Empty, Native.NativeQualities.Empty);
+                MessagesLayer.Visibility = Visibility.Collapsed;
+                if (!ContentFrame.Navigate(typeof(SharedVideoPage), new SharedVideoArgs(video, e.ReviewArgs)))
+                {
+                    await ShowShareErrorAsync("主窗口没能导航到视频页");
+                }
+
+                return;
+            }
+
+            if (card is null)
+            {
+                await ShowShareErrorAsync("详情接口没取到这条视频（id=" + e.VideoId + ")");
+                return;
+            }
+
+            MessagesLayer.Visibility = Visibility.Collapsed;
+            if (!ContentFrame.Navigate(typeof(SharedVideoPage), new SharedVideoArgs(SharedVideo.From(card!), e.ReviewArgs)))
+            {
+                await ShowShareErrorAsync("主窗口没能导航到视频页");
+            }
+        }
+        catch (Exception ex)
+        {
+            await ShowShareErrorAsync(ex.GetType().Name + " · " + ex.Message);
+        }
+    }
+
+    private async Task ShowShareErrorAsync(string message)
+    {
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                Title = "打不开这条视频",
+                Content = message,
+                CloseButtonText = "知道了",
+                XamlRoot = RootLayout.XamlRoot,
+            };
+            await dialog.ShowAsync();
+        }
+        catch
+        {
+            // 已经有别的 ContentDialog 开着时不抢
+        }
+    }
 
     /// <summary>
     /// 登录面板 = 默认样式的 ContentDialog。开门前只做两件事之外的两个小动作：

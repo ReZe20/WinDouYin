@@ -24,6 +24,12 @@ public sealed partial class VideoInfoControl : UserControl
     private const double NameFontSize = 18;
     private const double TimeFontSize = 12;
     private const string Separator = "  ·  ";
+
+    // “图文”胶囊：字号与 XAML 一致；宽度 = 左间距 8 + 左右内边距 12 + 左右边框 2
+    private const double BadgeFontSize = 11;
+    private const double BadgeChromeWidth = 22;
+    private const string BadgeText = "图文";
+
     private static readonly FontFamily YaHei = new("Microsoft YaHei");
     private static TextBlock? _probe;
 
@@ -45,7 +51,18 @@ public sealed partial class VideoInfoControl : UserControl
         typeof(VideoInfoControl),
         new PropertyMetadata(string.Empty, OnDataChanged));
 
-    public VideoInfoControl() => InitializeComponent();
+    public static readonly DependencyProperty IsImagePostProperty = DependencyProperty.Register(
+        nameof(IsImagePost),
+        typeof(bool),
+        typeof(VideoInfoControl),
+        new PropertyMetadata(false, OnDataChanged));
+
+    public VideoInfoControl()
+    {
+        InitializeComponent();
+        AuthorLine.Foreground = NameBrush;
+        TimeLine.Foreground = DimBrush;
+    }
 
     /// <summary>作者昵称，不含 @。</summary>
     public string? Author
@@ -68,6 +85,13 @@ public sealed partial class VideoInfoControl : UserControl
         set => SetValue(DescProperty, value);
     }
 
+    /// <summary>这条是图文/动图帖：作者名右侧显示“图文”胶囊。</summary>
+    public bool IsImagePost
+    {
+        get => (bool)GetValue(IsImagePostProperty);
+        set => SetValue(IsImagePostProperty, value);
+    }
+
     private static void OnDataChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) => ((VideoInfoControl)d).Refresh();
 
     private void Refresh()
@@ -75,29 +99,25 @@ public sealed partial class VideoInfoControl : UserControl
         string author = Author ?? string.Empty;
         string time = TimeText ?? string.Empty;
 
-        AuthorLine.Inlines.Clear();
+        ImagePostBadge.Visibility = IsImagePost ? Visibility.Visible : Visibility.Collapsed;
+
         if (author.Length > 0)
         {
-            // 先量出"· 时间"整段要多宽，从 300 里扣掉后剩下的才是名字的地盘——
-            // 放不下只截名字，时间整段永远完整（官方同名长时的行为）
+            // 先量出"· 时间"和"图文"胶囊要多宽，从 300 里扣掉后剩下的才是名字的地盘——
+            // 放不下只截名字，右边两段永远完整（官方同名长时的行为）
             double tailWidth = time.Length > 0 ? MeasureWidth(Separator + time, TimeFontSize, semibold: false) : 0;
-            AuthorLine.Inlines.Add(new Run
+            if (IsImagePost)
             {
-                Text = FitName(author, tailWidth),
-                FontSize = NameFontSize,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = NameBrush,
-            });
-
-            if (time.Length > 0)
-            {
-                // 官方里分隔点两侧各空约 8px：12 字号的两个空格正好凑出这个间隙
-                AuthorLine.Inlines.Add(new Run { Text = Separator, FontSize = TimeFontSize, Foreground = DimBrush });
-                AuthorLine.Inlines.Add(new Run { Text = time, FontSize = TimeFontSize, Foreground = DimBrush });
+                tailWidth += BadgeChromeWidth + MeasureWidth(BadgeText, BadgeFontSize, semibold: false);
             }
+
+            AuthorLine.Text = FitName(author, tailWidth);
         }
 
         AuthorLine.Visibility = author.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        TimeLine.Text = time.Length > 0 ? Separator + time : string.Empty;
+        TimeLine.Visibility = time.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         string desc = Desc ?? string.Empty;
         DescBlock.Inlines.Clear();
