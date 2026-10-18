@@ -377,13 +377,14 @@ public sealed class ChatMessageRow
     private void TryParseReview(JsonElement root)
     {
         string text = Str(root, "comment");
+        string commentUrl = string.Empty;
         ImageSource? commentImage = null;
         if (root.TryGetProperty("comment_url", out JsonElement urlEl) && urlEl.ValueKind == JsonValueKind.Object)
         {
-            string url = FirstInList(urlEl, "url_list");
-            if (url.Length > 0)
+            commentUrl = FirstInList(urlEl, "url_list");
+            if (commentUrl.Length > 0)
             {
-                commentImage = MessageRow.ImageOf(url);
+                commentImage = MessageRow.ImageOf(commentUrl);
             }
         }
 
@@ -396,7 +397,8 @@ public sealed class ChatMessageRow
         ReviewAuthor = Str(root, "comment_user_name");
         ReviewImages = commentImage is not null ? [commentImage] : Array.Empty<ImageSource>();
         ReviewStickers = Array.Empty<ImageSource>();
-        ReviewArgs = new SharedReviewArgs(ReviewText, ReviewAuthor, Str(root, "comment_id"), ReviewImages.ToList(), ReviewStickers.ToList());
+        ReviewArgs = new SharedReviewArgs(
+            ReviewText, ReviewAuthor, Str(root, "comment_id"), ReviewImages.ToList(), ReviewStickers.ToList(), commentUrl);
     }
 
     private static string Str(JsonElement e, string name) =>

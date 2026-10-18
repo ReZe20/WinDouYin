@@ -92,6 +92,13 @@ public sealed partial class MfStageControl : UserControl
         typeof(MfStageControl),
         new PropertyMetadata(null, OnCoverChanged));
 
+    /// <summary>这条作品的 BGM（music.play_url）：图文帖的画面没有声轨，出声就靠它；视频条目不用。</summary>
+    public static readonly DependencyProperty MusicProperty = DependencyProperty.Register(
+        nameof(Music),
+        typeof(string),
+        typeof(MfStageControl),
+        new PropertyMetadata(null, OnMusicChanged));
+
     /// <summary>
     /// 画面原始宽高（像素），来自 feed 的 video.width/height。
     /// 按比例缩元素由数据侧带进来——元素铺满整个舞台的话，播放器自己补的那块黑边会把模糊背景板整个盖掉。
@@ -253,6 +260,16 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private readonly MediaPlayer _player = new();
 
+    /// <summary>
+    /// 图文帖的 BGM 专用播放器：纯音频，不挂任何元素。**不能借上面那个 <see cref="_player"/> 放**——
+    /// 那条链上挂着装载/换档/续播/缓冲提示/弹幕游标一大串"视频才有的事"，灌一条 m4a 进去会全被惊动；
+    /// 而且 MediaFailed 会被判成"这条视频播不出来"。音量与候场静音跟主播放器同一份（见 ApplyVolume）。
+    /// </summary>
+    private readonly MediaPlayer _bgm = new();
+
+    /// <summary>当前在放的 BGM 地址（换个图文帖要换歌，同一地址不重开）。</summary>
+    private string _bgmUrl = string.Empty;
+
     /// <summary>页面被换掉时整套拆干净（一条视频一个页面，见 Views/VideoPage），
     /// 之后迟到的媒体线程回调一律不许再碰 XAML。</summary>
     private bool _tornDown;
@@ -328,12 +345,21 @@ public sealed partial class MfStageControl : UserControl
     private bool _resumeMediaOpened;
     private readonly Queue<string> _seenOrder = [];
 
-    // 底部浮动面板：鼠标进入热区滑上来，移出滑下去
+    // 底部浮动面板：鼠标贴到底缘滑上来，离开面板区域滑下去
     private bool _panelVisible;
     private Storyboard? _panelBoard;
 
     /// <summary>标题区收起时的底部留白，与 VideoInfoControl.xaml 里 Margin 的底边值一致。</summary>
     private const double InfoRestInset = 16;
+
+    /// <summary>
+    /// 唤起带：指针进到距底缘这么近才抬面板。宽度取的就是面板收起时那块底距（InfoRestInset），
+    /// 再往上就是标题区——判定带压在文字上，鼠标去点标题时面板会弹出来把它顶走。
+    /// </summary>
+    private const double PanelShowBand = InfoRestInset;
+
+    /// <summary>已经在面板上时上下多留一格余量：在按钮之间斜着挪不至于一闪一隐。</summary>
+    private const double PanelHoverSlack = 8;
 
     // ===== 弹幕层 =====
     // 开关与四项设置都是"真作用在这一层上"的：关掉整层收起并清空，四项改的是正在飞的那些字。
@@ -462,6 +488,15 @@ public sealed partial class MfStageControl : UserControl
     private bool _commentSending;
     private int _commentGen;
 
+    /// <summary>要置顶的来源评论 cid（分享卡详情）：列表里找到就移到最上面并打“置顶”标。</summary>
+    private string _pinnedCommentId = string.Empty;
+
+    /// <summary>来源评论在分享消息里自带的内容：评论接口没回这条时用它兜底，先摆一条普通评论行置顶。</summary>
+    private string _pinnedAuthor = string.Empty;
+    private string _pinnedText = string.Empty;
+    private string _pinnedImageUrl = string.Empty;
+    private ViewModels.CommentRowViewModel? _pinnedFallbackRow;
+
     /// <summary>服务端说这条视频一共有多少条评论（-1 = 还没取到）。</summary>
     private int _commentTotal = -1;
 
@@ -536,6 +571,23 @@ public sealed partial class MfStageControl : UserControl
         _player.MediaFailed += (_, e) => _ui.TryEnqueue(() => OnMediaFailed(e));
         _player.MediaEnded += (_, _) => _ui.TryEnqueue(OnEndReached);
         _player.PlaybackSession.PlaybackStateChanged += (_, _) => _ui.TryEnqueue(OnPlaybackState);
+
+        // BGM：整首循环（图文帖可能比一首歌长），失败只记一行——图上不该为此弹任何东西
+        _bgm.IsLoopingEnabled = true;
+        _bgm.MediaFailed += (_, e) => MfLog.Write("app: 图文 BGM 播放失败 " + e.Error + " · " + e.ErrorMessage);
+        _bgm.MediaOpened += (s, _) => _ui.TryEnqueue(() =>
+        {
+            MfLog.Write($"app: 图文 BGM 开出来了 · 时长 {s.PlaybackSession.NaturalDuration} · {s.PlaybackSession.PlaybackState}");
+
+            // 与实况同一道兜底：源落地之前下发的那发 Play 偶尔不算数，开出来还没在放就再点一次
+            if (!_standby && _bgm.Source is not null
+                && s.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)
+            {
+                _bgm.Play();
+            }
+        });
+        _bgm.PlaybackSession.PlaybackStateChanged += (s, _) => MfLog.Write($"app: 图文 BGM 状态 {s.PlaybackState}");
+        _bgm.Volume = Math.Clamp(Volume, 0, 100) / 100.0;
 
         // 面板尺寸变化记一笔就够——拖拽缩放时它每帧都来，逐条同步落盘会把 resize 循环拖慢
         Video.SizeChanged += (_, e) =>
@@ -636,6 +688,15 @@ public sealed partial class MfStageControl : UserControl
         _collectFlushTimer.IsRepeating = false;
         _collectFlushTimer.Tick += (_, _) => _ = FlushPendingCollectWritesAsync();
 
+        // 作者行“图文”胶囊右侧的上一张/下一张：舞台负责真正翻页。
+        Info.ImageStepRequested += (_, direction) => NavigateImage(direction);
+
+        // 图文自动切换的表：每落到一张静态图上起一发，翻页/换帖/拆台都会重摆或停掉
+        _imageDwell = _ui.CreateTimer();
+        _imageDwell.Interval = TimeSpan.FromMilliseconds(ImageDwellMilliseconds);
+        _imageDwell.IsRepeating = false;
+        _imageDwell.Tick += (_, _) => OnImageCycleDue();
+
         // 沉浸态是跨控件共享的：外壳去收顶栏/藏侧边栏，舞台这颗按钮换个意思（图标点亮）。
         // 静态事件必须成对退订，否则拆掉的页面会被事件表留住
         Chrome.ImmersiveChanged += OnImmersiveChanged;
@@ -722,6 +783,8 @@ public sealed partial class MfStageControl : UserControl
             ApplyVolume();
             if (_standby)
             {
+                _imageDwell.Stop();   // 幕外那页别再自动翻图
+                _bgm.Pause();         // 幕外那页的 BGM 也停（静音不够：整首还在空转）
                 if (_player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
                 {
                     _player.Pause();
@@ -736,6 +799,12 @@ public sealed partial class MfStageControl : UserControl
                 if (_player.Source is not null)
                 {
                     _player.Play();
+                }
+
+                ArmImageDwell();   // 图文这条：上台这一拍把当前这张的计时接上
+                if (_bgm.Source is not null)
+                {
+                    _bgm.Play();   // 图文 BGM 跟着上台
                 }
             }
         }
@@ -753,6 +822,8 @@ public sealed partial class MfStageControl : UserControl
         _volumeHoverTimer.Stop();
         _collectHoverTimer.Stop();
         _collectFlushTimer.Stop();
+        _imageDwell.Stop();
+        StopImageMusic();
         if (_collectFlyout.IsOpen)
         {
             _collectFlyout.Hide();
@@ -851,6 +922,13 @@ public sealed partial class MfStageControl : UserControl
     {
         get => (string?)GetValue(AuthorProperty);
         set => SetValue(AuthorProperty, value);
+    }
+
+    /// <summary>这条作品的 BGM 地址（图文帖出声用；视频条目的音轨在流里，给了也不用）。</summary>
+    public string? Music
+    {
+        get => (string?)GetValue(MusicProperty);
+        set => SetValue(MusicProperty, value);
     }
 
     /// <summary>信息区：预格式化的相对时间文本。</summary>
@@ -1067,31 +1145,236 @@ public sealed partial class MfStageControl : UserControl
         }
     }
 
-    /// <summary>图文层翻页指示：滚到哪一张就写"n / 总数"，并把实况视频同步到那一页。</summary>
-    private void OnImageGalleryViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    private int ImageCount() => _imageFrames.Count;
+
+    /// <summary>一张图横向滑过多少毫秒（缓动与换台同一套 ease）。</summary>
+    private const int ImageSlideMilliseconds = 260;
+
+    /// <summary>进行中的翻页动画（持有 Storyboard，防止被 GC 收走后动画中途停住）。</summary>
+    private Storyboard? _imageSlide;
+
+    /// <summary>
+    /// 翻页：新图从侧面滑进来、旧图滑出去，落定后把新图落到主图上。
+    /// 图怎么缩放由 XAML 的 Stretch 负责，这里只搬内容。
+    /// </summary>
+    private void StartImageSlide(SoftwareBitmapSource next, int direction)
     {
-        if (ImagePagerText is null || ImageScroller is null || ImageGallery.Visibility != Visibility.Visible)
-        {
-            return;
-        }
+        CancelImageSlide();
 
-        var items = ImageList.ItemsSource as System.Collections.Generic.IReadOnlyList<object>;
-        int count = items?.Count ?? 1;
-        if (ImageScroller.ScrollableWidth <= 1)
-        {
-            ImagePagerText.Text = count > 1 ? $"1 / {count}" : string.Empty;
-            _imagePage = 0;
-            return;
-        }
+        ImageIncoming.Source = next;
+        ImageIncoming.Visibility = Visibility.Visible;
 
-        double ratio = ImageScroller.HorizontalOffset / ImageScroller.ScrollableWidth;
-        int page = Math.Clamp((int)Math.Round(ratio * (count - 1)), 0, count - 1);
-        _imagePage = page;
-        ImagePagerText.Text = count > 1 ? $"{page + 1} / {count}" : string.Empty;
-        UpdateLiveVideo();
+        double offset = ImageGallery.ActualWidth;
+        var outgoing = ImageStillTransform;
+        var incoming = ImageIncomingTransform;
+
+        // 与换台同一套：基准先改成终点，FillBehavior=Stop 停回基准正好停在终点，不会闪回
+        outgoing.X = -direction * offset;
+        incoming.X = 0;
+
+        var board = new Storyboard();
+        AddImageSlide(board, outgoing, 0, -direction * offset);
+        AddImageSlide(board, incoming, direction * offset, 0);
+        board.Completed += (_, _) =>
+        {
+            if (!ReferenceEquals(_imageSlide, board))
+            {
+                return;
+            }
+
+            _imageSlide = null;
+            ImageStill.Source = ImageIncoming.Source;
+            ImageIncoming.Source = null;
+            ImageIncoming.Visibility = Visibility.Collapsed;
+            ImageStillTransform.X = 0;
+            ImageIncomingTransform.X = 0;
+
+            if (!_tornDown)
+            {
+                UpdateLiveVideo();   // 落页：装这一页的实况
+            }
+        };
+        _imageSlide = board;
+        board.Begin();
     }
 
-    /// <summary>换台：地址变了就重新装载，上一条的源按"延后收尸"处理（见 LoadAsync 末尾）。</summary>
+    private static void AddImageSlide(Storyboard board, TranslateTransform transform, double from, double to)
+    {
+        var slide = new DoubleAnimationUsingKeyFrames
+        {
+            Duration = new Duration(TimeSpan.FromMilliseconds(ImageSlideMilliseconds)),
+            FillBehavior = FillBehavior.Stop,
+        };
+        slide.KeyFrames.Add(new SplineDoubleKeyFrame
+        {
+            KeyTime = KeyTime.FromTimeSpan(TimeSpan.Zero),
+            Value = from,
+        });
+        slide.KeyFrames.Add(new SplineDoubleKeyFrame
+        {
+            KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(ImageSlideMilliseconds)),
+            Value = to,
+            KeySpline = new KeySpline { ControlPoint1 = new Point(0.25, 0.1), ControlPoint2 = new Point(0.25, 1) },
+        });
+        Storyboard.SetTarget(slide, transform);
+        Storyboard.SetTargetProperty(slide, "X");
+        board.Children.Add(slide);
+    }
+
+    /// <summary>停下翻页动画并把纸面落定：中途再翻、切视频、换帖都不能让半张图挂在屏幕上。</summary>
+    private void CancelImageSlide()
+    {
+        if (_imageSlide is { } slide)
+        {
+            _imageSlide = null;
+            slide.Stop();
+        }
+
+        ImageStillTransform.X = 0;
+        ImageIncomingTransform.X = 0;
+        if (ImageIncoming.Visibility == Visibility.Visible)
+        {
+            // 上一次切到一半：纸面落到已经滑进来的那张上，下一次从这里继续
+            ImageStill.Source = ImageIncoming.Source;
+            ImageIncoming.Source = null;
+            ImageIncoming.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    /// <summary>翻页指示、作者行的切换按钮状态，以及底部按图文数分段的进度条。</summary>
+    private void ApplyImagePager(int page, int count)
+    {
+        ImagePagerText.Text = count > 1 ? $"{page + 1} / {count}" : string.Empty;
+        Info.ImageCount = count;
+        Info.ImagePage = page;
+
+        ProgressSlider.Visibility = Visibility.Collapsed;
+        ImageProgressBar.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateImageProgress(count, page);
+    }
+
+    /// <summary>底部图文进度：每张一段，当前段亮白、其余压暗；段本身是点击热区，点哪段去第几张。</summary>
+    private void UpdateImageProgress(int count, int page)
+    {
+        if (count != _imageProgressCount)
+        {
+            _imageProgressCount = count;
+            ImageProgressBar.ColumnDefinitions.Clear();
+            ImageProgressBar.Children.Clear();
+            for (int i = 0; i < count; i++)
+            {
+                ImageProgressBar.ColumnDefinitions.Add(new ColumnDefinition
+                {
+                    Width = new GridLength(1, GridUnitType.Star),
+                });
+
+                // 热区占整格（24 高），看得见的那根 4 高的条缩在中间
+                var segment = new Border
+                {
+                    Background = TransparentBrush,
+                    Tag = i,
+                };
+                ToolTipService.SetToolTip(segment, "第 " + (i + 1) + " 张");
+                segment.Tapped += OnImageSegmentTapped;
+                segment.Child = new Border
+                {
+                    Height = 4,
+                    CornerRadius = new CornerRadius(2),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                Grid.SetColumn(segment, i);
+                ImageProgressBar.Children.Add(segment);
+            }
+        }
+
+        for (int i = 0; i < ImageProgressBar.Children.Count; i++)
+        {
+            if (ImageProgressBar.Children[i] is Border { Child: Border pill })
+            {
+                pill.Background = i == page ? ImageProgressOn : ImageProgressOff;
+            }
+        }
+    }
+
+    /// <summary>点分段进度条：翻到这一段对应的那张。</summary>
+    private void OnImageSegmentTapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (sender is Border { Tag: int index })
+        {
+            GoToImage(index);
+        }
+    }
+
+    /// <summary>图文模式收起播放/时间/整条进度，换成按图分段的进度条。</summary>
+    private void SetImageModeChrome(bool image)
+    {
+        ProgressSlider.Visibility = image ? Visibility.Collapsed : Visibility.Visible;
+        PlayPauseButton.Visibility = image ? Visibility.Collapsed : Visibility.Visible;
+        TimeLabel.Visibility = image ? Visibility.Collapsed : Visibility.Visible;
+        if (!image)
+        {
+            _imageDwell.Stop();
+            StopImageMusic();   // 换了视频：图文帖那首 BGM 收掉，别跟着视频一起响
+            ImageProgressBar.Visibility = Visibility.Collapsed;
+            Info.ImageCount = 0;
+            Info.ImagePage = 0;
+        }
+    }
+
+    private void NavigateImage(int direction) => GoToImage(_imagePage + direction);
+
+    /// <summary>
+    /// 翻到第 index 张：作者行的按钮、底部分段进度条、自动切换三处共用这一条。
+    /// 越界夹回范围内，目标就是脚下这张就什么都不做。图怎么缩放由 XAML Stretch 负责。
+    /// </summary>
+    private void GoToImage(int index, bool animate = true)
+    {
+        if (ImageGallery.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        int count = ImageCount();
+        if (count <= 0)
+        {
+            return;
+        }
+
+        int page = Math.Clamp(index, 0, count - 1);
+        if (page == _imagePage)
+        {
+            return;
+        }
+
+        int direction = page > _imagePage ? 1 : -1;
+
+        // 上一张的实况先收掉；落定后再装新页的，滑动期间不让它盖在图上
+        StopLiveVideo();
+        _imagePage = page;
+        ApplyImagePager(page, count);
+
+        if (animate)
+        {
+            StartImageSlide(_imageFrames[page], direction);
+        }
+        else
+        {
+            CancelImageSlide();
+            ImageStill.Source = _imageFrames[page];
+            UpdateLiveVideo();
+        }
+
+        ArmImageDwell();   // 静态三秒从切换这一拍起算；实况等播完
+    }
+
+    /// <summary>
+    /// 输入层截下的那发滚轮（见 XAML 里 ImageInputLayer 的说明）：图文页不认翻图，这一发当"换台"交回宿主。
+    /// </summary>
+    private void OnImageWheel(object sender, PointerRoutedEventArgs e)
+    {
+        e.Handled = true;
+        WheelRolled?.Invoke(this, e.GetCurrentPoint(ImageGallery).Properties.MouseWheelDelta);
+    }
 
     /// <summary>图文帖源的 scheme 前缀（NativeFeed.ParseCards 编码，Load 解码）。</summary>
     internal const string ImageScheme = "imagepost://";
@@ -1108,14 +1391,179 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>实况图循环代次：翻页/离开时 +1，作废还在等的那一秒静态画面。</summary>
     private int _liveVersion;
 
+    /// <summary>
+    /// 图文帖代次：换条（视频或另一帖图文）就 +1。ShowImagePost 要解码再铺图，
+    /// 解码回来时这一帖可能已经不在台上了——代次对不上就不许再动舞台。
+    /// </summary>
+    private int _imagePostVersion;
+
     /// <summary>当前图文页索引（翻页切实况视频用）。</summary>
     private int _imagePage;
+
+    /// <summary>这一帖解出来的静态图（主图 Source 从这里取，实况尾帧渐显也用同一份）。</summary>
+    private IReadOnlyList<SoftwareBitmapSource> _imageFrames = Array.Empty<SoftwareBitmapSource>();
+
+    private static readonly SolidColorBrush ImageProgressOn = new(Windows.UI.Color.FromArgb(255, 255, 255, 255));
+    private static readonly SolidColorBrush ImageProgressOff = new(Windows.UI.Color.FromArgb(70, 255, 255, 255));
+
+    /// <summary>分段进度条的热区底色：全透明但非 null——不铺黑底，命中测试照样落在它身上。</summary>
+    private static readonly SolidColorBrush TransparentBrush = new(Microsoft.UI.Colors.Transparent);
+    private int _imageProgressCount = -1;
 
     /// <summary>图文页里解出来的图与实拍一一对应（没有实拍的那格是空串）。</summary>
     private IReadOnlyList<string> _liveUrls = Array.Empty<string>();
 
+    /// <summary>静态那张停多久自动往后切（用户点名：静态三秒、实况播完就切）。</summary>
+    private const int ImageDwellMilliseconds = 3000;
+
+    /// <summary>图文自动切换的表：每落到一张静态图上起一发。</summary>
+    private readonly DispatcherQueueTimer _imageDwell;
+
+    /// <summary>
+    /// 图文层把滚轮截下来了（不截就成横向翻页）：换台这件事交回宿主，与页面自己那条滚轮路同一套节奏。
+    /// 参数是滚轮增量。
+    /// </summary>
+    public event EventHandler<int>? WheelRolled;
+
+    /// <summary>第 page 张带的实拍地址（没有实况=空串）。</summary>
+    private string LiveUrlOf(int page) => page >= 0 && page < _liveUrls.Count ? _liveUrls[page] : string.Empty;
+
+    /// <summary>图文自动切换能不能动：拆台、幕外候场、图列已收起的时候都不动。</summary>
+    private bool CanAutoAdvance() =>
+        !_tornDown && !_standby && ImageGallery is { Visibility: Visibility.Visible };
+
+    /// <summary>
+    /// 摆好这一张的自动切换：静态的停三秒（到点见 OnImageCycleDue），实况的交给 MediaEnded——
+    /// 播完即推进，所以这里不起表（单张实况那样没什么可切的也照此，回零重播由 OnLiveEnded 收尾）。
+    /// asStill：实拍没装载起来的那张当静态处理，别被上面那条"实况不起表"挡住。
+    /// </summary>
+    private void ArmImageDwell(bool asStill = false)
+    {
+        _imageDwell.Stop();
+        if (!CanAutoAdvance() || (!asStill && LiveUrlOf(_imagePage).Length > 0))
+        {
+            return;
+        }
+
+        _imageDwell.Start();
+    }
+
+    /// <summary>静态那张的三秒到点：往后推一拍。</summary>
+    private void OnImageCycleDue()
+    {
+        _imageDwell.Stop();
+        if (CanAutoAdvance())
+        {
+            AdvanceImageCycle();
+        }
+    }
+
+    /// <summary>
+    /// 图文自动推进一拍（静态到点、实况播完都走这里）：没到末张就翻过去；
+    /// 末张开着连播就交回宿主换条，没开就绕回第一张（与视频的单条循环同一条规矩）。
+    /// 返回 false = 还在原地（单张实况由调用方回零重播）。
+    /// </summary>
+    private bool AdvanceImageCycle()
+    {
+        int count = ImageCount();
+        if (count <= 1)
+        {
+            if (count == 1 && _autoPlay)
+            {
+                Ended?.Invoke(this, EventArgs.Empty);
+                return true;
+            }
+
+            return false;
+        }
+
+        int page = Math.Clamp(_imagePage, 0, count - 1);
+        if (page < count - 1)
+        {
+            GoToImage(page + 1);
+            return true;
+        }
+
+        if (_autoPlay)
+        {
+            Ended?.Invoke(this, EventArgs.Empty);
+            return true;
+        }
+
+        GoToImage(0, animate: false);
+        return true;
+    }
+
     /// <summary>当前图文页第几张（翻页指示与切实况用）。</summary>
     private int CurrentImagePage => _imagePage;
+
+    // ===== 图文帖的 BGM =====
+    // 抖音的图文帖是"图 + 一首 BGM"：画面本身没有声轨，出声全在 music.play_url 上
+    // （feed 与 detail 两路都带，静态 CDN 地址、不用签名——NativeCheck --music-scan 实测）。
+    // 翻图不重头放：整帖一首歌，切到下一张接着放。
+
+    /// <summary>Music 依赖属性到齐（或换了条作品）：图文帖在图上就换歌，视频条目不碰。</summary>
+    private static void OnMusicChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
+        ((MfStageControl)d).ApplyImageMusic();
+
+    /// <summary>
+    /// 把这条图文帖的 BGM 放起来。同一地址不重开（翻页/换帖都走这里）；不在图文模式、没有地址、
+    /// 或已拆台就收摊。候场那条只装不上声——上台那一拍由 <see cref="Standby"/> 接上。
+    /// </summary>
+    private void ApplyImageMusic()
+    {
+        string url = Music ?? string.Empty;
+        if (_tornDown || ImageGallery.Visibility != Visibility.Visible || url.Length == 0)
+        {
+            MfLog.Write($"app: 图文 BGM 不适用 torn={_tornDown} vis={ImageGallery.Visibility} len={url.Length}");
+            StopImageMusic();
+            return;
+        }
+
+        if (string.Equals(url, _bgmUrl, StringComparison.Ordinal) && _bgm.Source is not null)
+        {
+            return;
+        }
+
+        _bgmUrl = url;
+        try
+        {
+            _bgm.Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(url));
+            _bgm.Volume = _standby ? 0 : Math.Clamp(Volume, 0, 100) / 100.0;
+            MfLog.Write($"app: 图文 BGM 起播 vol={_bgm.Volume:F2} standby={_standby} · {UrlStub(url)}");
+            if (!_standby)
+            {
+                _bgm.Play();
+            }
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 图文 BGM 装载失败 " + ex.GetType().Name + " " + ex.Message);
+            _bgmUrl = string.Empty;
+        }
+    }
+
+    /// <summary>收掉 BGM（切到视频、拆台、或者这条本来就没有音乐）。</summary>
+    private void StopImageMusic()
+    {
+        if (_bgmUrl.Length == 0 && _bgm.Source is null)
+        {
+            return;
+        }
+
+        string old = _bgmUrl;
+        _bgmUrl = string.Empty;
+        try
+        {
+            MfLog.Write("app: 图文 BGM 收掉 · " + UrlStub(old));
+            _bgm.Pause();
+            _bgm.Source = null;
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 图文 BGM 停播失败 " + ex.GetType().Name + " " + ex.Message);
+        }
+    }
 
     /// <summary>图文帖：把解析出的图 URL 列表经 Skia 解码后铺到图文层（WebP 用 BitmapImage 常见空白）。
     /// URL 形如 img~live~mp4 的是实况图（live_photo_type=1），解码后把实拍叠上，播一遍停一秒静态图再循环。</summary>
@@ -1126,6 +1574,9 @@ public sealed partial class MfStageControl : UserControl
             OnError("图文帖没有可用的图片地址");
             return;
         }
+
+        // 这一帖自己的代次：解码是异步的，回来时舞台可能已经换成别的条了（见 _imagePostVersion）。
+        int version = ++_imagePostVersion;
 
         // 图 URL 与实拍 URL 分开收：~live~ 右边是实拍 mp4，左边是静态图
         string[] images = new string[entries.Length];
@@ -1152,12 +1603,21 @@ public sealed partial class MfStageControl : UserControl
         StageError.Visibility = Visibility.Collapsed;
         SetLoading(false);
         ImageGallery.Visibility = Visibility.Visible;
-        ImagePagerText.Text = entries.Length > 1 ? $"1 / {entries.Length}" : string.Empty;
+        SetImageModeChrome(true);
+        ApplyImageMusic();   // 图文帖的声轨：这条作品带的 BGM（Music 还没到齐也没关系，DP 到了会再叫一次）
+
+        // 换一条图文：先把上一条的图和翻页动画清掉，别让上一帖停在第三张的状态带过来。
+        _imageFrames = Array.Empty<SoftwareBitmapSource>();
+        CancelImageSlide();
+        ImageStill.Source = null;
+        ApplyImagePager(0, 0);
         UpdateLiveVideo();
 
-        IReadOnlyList<SoftwareBitmapSource> frames = await Controls.ImagePostDecoder.DecodeAsync(images);
-        if (_tornDown)
+        IReadOnlyList<DecodedImage> frames = await ImagePostDecoder.DecodeAsync(images);
+        if (_tornDown || version != _imagePostVersion)
         {
+            // 解到一半换了条：这一帖的图不只不用铺，也不能把图文层重新露出来（那会把新视频盖住）
+            MfLog.Write("app: 图文帖解码回来已过时，丢弃（" + entries.Length + " 张）");
             return;
         }
 
@@ -1167,16 +1627,27 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        // 坏图会被跳过：实况地址按"解出来的图"重新对齐，别让第 2 张的实况贴到第 1 张上。
+        string[] mappedLives = frames.Select(f => lives[f.Index]).ToArray();
+        if (!_liveUrls.SequenceEqual(mappedLives, StringComparer.Ordinal))
+        {
+            _liveUrls = mappedLives;
+            StopLiveVideo();
+        }
+
         ImageGallery.Visibility = Visibility.Visible;
-        ImageList.ItemsSource = frames;
-        ImagePagerText.Text = frames.Count > 1 ? $"1 / {frames.Count}" : string.Empty;
+        CancelImageSlide();
+        _imageFrames = frames.Select(f => f.Source).ToList();
+        _imagePage = 0;
+        ImageStill.Source = _imageFrames[0];
+        ApplyImagePager(0, frames.Count);
+        UpdateLiveVideo();
+        ArmImageDwell();   // 第一张：静态三秒、实况等播完
     }
 
     /// <summary>当前页带实拍就铺上去（播一遍 → 静态图停一秒 → 再循环）；没有就收掉。</summary>
     private void UpdateLiveVideo()
     {
-        CancelLiveFade();
-        _liveVersion++;
         string url = _imagePage < _liveUrls.Count ? _liveUrls[_imagePage] : string.Empty;
         if (url.Length == 0)
         {
@@ -1184,22 +1655,20 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        // 同一页已经装好就只确保露出来，别重复拉流（滑动落页时常见）
+        if (string.Equals(url, _liveUrl, StringComparison.Ordinal)
+            && LiveVideo.Source is not null && _livePlayer is not null)
+        {
+            LiveVideo.Visibility = Visibility.Visible;
+            return;
+        }
+
+        CancelLiveFade();
+        _liveVersion++;
         DetachLivePlayer();
         _liveUrl = url;
         LiveVideo.Source = null;
         LiveVideo.Visibility = Visibility.Visible;
-        double w = VideoWidth > 0 ? VideoWidth : 0;
-        double h = VideoHeight > 0 ? VideoHeight : 0;
-        if (w > 0 && h > 0)
-        {
-            double scale = Math.Max(Layer.ActualWidth / w, Layer.ActualHeight / h);
-            double pw = Math.Round(w * scale);
-            double ph = Math.Round(h * scale);
-            LiveVideo.Width = pw;
-            LiveVideo.Height = ph;
-            // 实拍是同一构图 shot，与静态图同占位中央，画面上下不会乱跳
-        }
-
         _ = LoadLiveAsync(url);
     }
 
@@ -1217,20 +1686,34 @@ public sealed partial class MfStageControl : UserControl
             LiveVideo.Source = media;
             if (LiveVideo.MediaPlayer is { } p)
             {
-                // 不交给播放器循环：播到尾要先把视频收掉、露出下面那张静态图停一秒，再从头上路。
+                // 不交给播放器循环：播到尾要先把视频收掉、露出下面那张静态图停一秒，再往后切
+                // （就一张、幕外候场那种没得切的才回零重播，见 OnLiveEnded）。
                 p.IsLoopingEnabled = false;
+
+                // 实拍那段是"拍摄记录的动态"，不出声：整帖的声音只有上面那首 BGM。
+                // 两路一起响就是"音乐不正常"，一场只有一条声源。
+                p.Volume = 0;
                 if (!ReferenceEquals(_livePlayer, p))
                 {
                     if (_livePlayer is not null)
                     {
                         _livePlayer.MediaEnded -= OnLiveEnded;
+                        _livePlayer.MediaFailed -= OnLiveFailed;
+                        _livePlayer.MediaOpened -= OnLiveOpened;
                     }
 
                     _livePlayer = p;
                     p.MediaEnded += OnLiveEnded;
+                    p.MediaFailed += OnLiveFailed;
+                    p.MediaOpened += OnLiveOpened;
                 }
 
                 p.Play();
+            }
+            else
+            {
+                // 元素还没给播放器（模板/源还没落地）：这一次没起播，MediaOpened 那一兜也等不到
+                MfLog.Write("app: 实况元素还没给出播放器，这一发没起播 · " + UrlStub(url));
             }
         }
         catch (Exception ex)
@@ -1239,10 +1722,18 @@ public sealed partial class MfStageControl : UserControl
             MfLog.Write("app: 图文实况装载失败 " + ex.GetType().Name + " " + ex.Message);
             LiveVideo.Source = null;
             LiveVideo.Visibility = Visibility.Collapsed;
+
+            // 这张就当静态的算（播完推进这条链断了，改由三秒表接上）。
+            // 还在这一页才起表：已经翻走的话地址早就换/清了，别去动新那一页的计时。
+            if (string.Equals(url, _liveUrl, StringComparison.Ordinal)
+                && string.Equals(_liveUrl, LiveUrlOf(_imagePage), StringComparison.Ordinal))
+            {
+                ArmImageDwell(asStill: true);
+            }
         }
     }
 
-    /// <summary>实拍播到尾：尾帧保持不透明，静态图从上层渐显盖上去，停一秒，再从头循环。</summary>
+    /// <summary>实拍播到尾：尾帧保持不透明，静态图从上层渐显盖上去，停一秒，再往后切。</summary>
     private void OnLiveEnded(MediaPlayer sender, object args)
     {
         // 版次在事件这一下就取走：排到 UI 线程之前要是已经翻页，这一发尾帧就作废。
@@ -1281,6 +1772,14 @@ public sealed partial class MfStageControl : UserControl
             }
 
             CancelLiveFade();
+
+            // 图文自动切换：播完这一张（含上面那一秒静态图）就该往后推。
+            // 推不动（就一张、或者幕外候场那页）就照旧回零再放一遍。
+            if (CanAutoAdvance() && AdvanceImageCycle())
+            {
+                return;
+            }
+
             try
             {
                 // 先回零再露面，别让上一轮尾帧闪一下
@@ -1295,16 +1794,59 @@ public sealed partial class MfStageControl : UserControl
         });
     }
 
+    /// <summary>
+    /// 实拍开出来了：确认它真的在放。MediaPlayerElement 的 Source 是经元素转给内部播放器的，
+    /// 设完源立刻 Play() 那一发偶尔会赶在源真正落地之前——结果停在第一帧不动。
+    /// 这里在 MediaOpened 再兜一次；已经过了当前页/换了条的一律不管。
+    /// </summary>
+    private void OnLiveOpened(MediaPlayer sender, object args) => _ui.TryEnqueue(() =>
+    {
+        if (_tornDown || !ReferenceEquals(sender, _livePlayer)
+            || !string.Equals(_liveUrl, LiveUrlOf(_imagePage), StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        try
+        {
+            MfLog.Write($"app: 实况开出来了 · {sender.PlaybackSession.PlaybackState}");
+            if (sender.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)
+            {
+                LiveVideo.Visibility = Visibility.Visible;
+                sender.Play();
+            }
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 实况起播失败 " + ex.GetType().Name + " " + ex.Message);
+        }
+    });
+
+    /// <summary>
+    /// 实拍播不出来（媒体开出来才失败的：403、断流）：收掉覆盖层露出静态图，
+    /// 这一张当静态的算——不然"播完推进"那条链断了，这张会一直卡着。
+    /// </summary>
+    private void OnLiveFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args) => _ui.TryEnqueue(() =>
+    {
+        if (_tornDown || !ReferenceEquals(sender, _livePlayer))
+        {
+            return;
+        }
+
+        MfLog.Write("app: 图文实况播放失败 " + args.Error + " · " + args.ErrorMessage);
+        LiveVideo.Visibility = Visibility.Collapsed;
+        ArmImageDwell(asStill: true);
+    });
+
     /// <summary>当前图文页已解码好的静态图（渐显用）；还没解好就没有介质，直接回落硬切。</summary>
     private SoftwareBitmapSource? CurrentImageFrame()
     {
-        if (ImageList.ItemsSource is not IReadOnlyList<SoftwareBitmapSource> frames
-            || _imagePage < 0 || _imagePage >= frames.Count)
+        if (_imagePage < 0 || _imagePage >= _imageFrames.Count)
         {
             return null;
         }
 
-        return frames[_imagePage];
+        return _imageFrames[_imagePage];
     }
 
     /// <summary>尾帧 → 静态图的过渡：尾帧不动，静态图从 0 渐显到 1 盖上去。</summary>
@@ -1362,6 +1904,8 @@ public sealed partial class MfStageControl : UserControl
         }
 
         p.MediaEnded -= OnLiveEnded;
+        p.MediaFailed -= OnLiveFailed;
+        p.MediaOpened -= OnLiveOpened;
         try
         {
             p.Pause();
@@ -1392,6 +1936,13 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        // 换条了：图文帖那条解码链和实况链一律作废（见 _imagePostVersion）。
+        // 不作废的话，上一帖解到一半的解码回来会把已经换成视频的舞台重新盖上图文层——
+        // 实况还在上面放，底下的视频看不见；反过来也一样。
+        _imagePostVersion++;
+        CancelImageSlide();
+        StopLiveVideo();
+
         // 图文帖：Source 编码成 imagepost://url1|url2|…（见 NativeFeed.ParseCards）。
         // 不进 MF（它只吃 mp4），解出来铺到图文层，播放器停下来。
         if (url.StartsWith(ImageScheme, StringComparison.Ordinal))
@@ -1403,19 +1954,15 @@ public sealed partial class MfStageControl : UserControl
             ShowImagePost(url[ImageScheme.Length..].Split('|'));
             _player.Source = null;
             _player.Pause();
-
-            // 图文页尺寸绑定的是 ImageGallery 的 ActualWidth/Height；
-            // 从视频切过来时它刚从 Collapsed 变 Visible，量化还在路上——补一拍强制重排。
-            ImageScroller?.UpdateLayout();
-            ImageList?.InvalidateMeasure();
             return;
         }
 
         if (ImageGallery is not null && ImageGallery.Visibility == Visibility.Visible)
         {
-            StopLiveVideo();
-            ImageGallery.Visibility = Visibility.Collapsed;
+            ImageGallery.Visibility = Visibility.Collapsed;   // 实况在上面那发 StopLiveVideo 里已经收了
         }
+
+        SetImageModeChrome(false);
 
         // 别的舞台开着小窗在放它那条：这边要开始播了，先把那个小窗收掉——
         // 两条声音一起响不是谁想要的。本页自己开的小窗（同一个播放器）不动，它会跟着换台一起变
@@ -2092,15 +2639,28 @@ public sealed partial class MfStageControl : UserControl
         }
 
         double y = e.GetCurrentPoint(Root).Position.Y;
-        double threshold = Root.ActualHeight - 100;
-        if (y >= threshold)
+
+        // 只认贴底那一条窄带：面板收起时它落在底距里，不会碰到上方的标题；
+        // 面板上来后手往面板里挪，由下面那条"停在面板上"的判定接住。
+        if (y >= Root.ActualHeight - PanelShowBand)
         {
             ShowPanel();
+            return;
         }
-        else
+
+        if (_panelVisible && IsPointerOverPanel(y))
         {
-            TryHidePanel();
+            return;
         }
+
+        TryHidePanel();
+    }
+
+    /// <summary>指针是不是压在面板上（含一格余量）：面板底边距 InfoRestInset，顶缘还要加它自己实测的那截高。</summary>
+    private bool IsPointerOverPanel(double y)
+    {
+        double h = ControlPanel.ActualHeight;
+        return h > 0 && y >= Root.ActualHeight - InfoRestInset - h - PanelHoverSlack;
     }
 
     private void ShowPanel()
@@ -3551,6 +4111,11 @@ public sealed partial class MfStageControl : UserControl
 
         _collectLoadGen++;
         CommentRows.Clear();
+        _pinnedCommentId = string.Empty;
+        _pinnedAuthor = string.Empty;
+        _pinnedText = string.Empty;
+        _pinnedImageUrl = string.Empty;
+        _pinnedFallbackRow = null;
         ClearReplyTarget();
         _commentFor = string.Empty;
         _commentCursor = 0;
@@ -4438,48 +5003,157 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>面板右上角那颗 ×：收起。</summary>
     private void OnCommentCloseClick(object sender, RoutedEventArgs e) => SetCommentPanel(false);
 
+    /// <summary>评论面板是否展开（宿主处理滚轮时判断落点用）。</summary>
+    public bool IsCommentsPaneOpen => CommentSplit.IsPaneOpen;
+
+    /// <summary>评论面板展开宽度：面板贴着舞台右缘，落在这一条上的滚轮归评论列表。</summary>
+    public double CommentsPaneWidth => CommentSplit.OpenPaneLength;
+
     /// <summary>外部宿主（分享卡详情页）进门就把评论面板展开：用户点分享卡多半是来看评论的。</summary>
     public void OpenCommentsPanel() => SetCommentPanel(true);
 
     /// <summary>
-    /// 从消息里的评论分享跳过来：展开评论面板后把对应那条评论高亮（系统强调色描边）。
-    /// 评论按分页取，目标 cid 大概率不在第一页——那就一直翻到找到为止（单次翻了 5 页就放弃）。
+    /// 分享卡详情：来源评论按 cid 置顶——评论列表里找到那一行后移到最上面、卡头显示“置顶”。
+    /// 这一行仍是普通评论卡（头像/正文/图/赞/回复都在），只是位置和标记不同。
+    /// 接口没回这条（或还没取到）时先用分享消息自带的内容兜底摆一条，不会把分享的评论弄丢。
+    /// 换条时宿主重新喂一次，没有来源评论的条目用 <see cref="ClearPinnedComment"/>。
     /// </summary>
-    public void OpenCommentsPanelHighlight(string commentId)
+    public void SetPinnedComment(string commentId, string author, string text, string imageUrl)
     {
-        OpenCommentsPanel();
-        if (commentId.Length == 0)
+        string id = commentId ?? string.Empty;
+        _pinnedAuthor = author ?? string.Empty;
+        _pinnedText = text ?? string.Empty;
+        _pinnedImageUrl = imageUrl ?? string.Empty;
+        if (!string.Equals(_pinnedCommentId, id, StringComparison.Ordinal))
         {
-            return;
+            RemovePinnedFallbackRow();
+            UnpinCommentRow();
+            _pinnedCommentId = id;
         }
 
-        _ = HighlightCommentAsync(commentId);
+        ApplyPinnedCommentRow();
+        if (CommentSplit.IsPaneOpen)
+        {
+            _ = EnsurePinnedCommentLoadedAsync();
+        }
     }
 
-    private async Task HighlightCommentAsync(string commentId)
+    public void ClearPinnedComment()
     {
-        string id = ItemId ?? string.Empty;
-        if (_tornDown || id.Length == 0)
+        _pinnedCommentId = string.Empty;
+        _pinnedAuthor = string.Empty;
+        _pinnedText = string.Empty;
+        _pinnedImageUrl = string.Empty;
+        RemovePinnedFallbackRow();
+        UnpinCommentRow();
+    }
+
+    /// <summary>
+    /// 列表里找到置顶那条就移到最上面并打上标记，同时把兜底行撤掉；
+    /// 还没取到就保证兜底行在最上面（见 LoadCommentsAsync 每页落地后调用）。
+    /// </summary>
+    private void ApplyPinnedCommentRow()
+    {
+        if (_pinnedCommentId.Length == 0)
         {
             return;
         }
 
-        for (int page = 0; page < 8 && _commentHasMore; page++)
+        ViewModels.CommentRowViewModel? hit = CommentRows.FirstOrDefault(
+            r => !ReferenceEquals(r, _pinnedFallbackRow) && r.Id == _pinnedCommentId);
+        if (hit is null)
         {
-            // 等当前页装载完再判断；上一页 Add 完后行已经在 CommentRows 里
+            ShowPinnedFallbackRow();
+            return;
+        }
+
+        RemovePinnedFallbackRow();
+        int at = CommentRows.IndexOf(hit);
+        if (at > 0)
+        {
+            CommentRows.Move(at, 0);
+            CommentScroll.ChangeView(null, 0, null, true);
+        }
+
+        hit.SetPinned(true);
+    }
+
+    /// <summary>接口里没有这条时的兜底：用分享消息自带的作者/正文/图拼一条普通评论行，置顶显示。</summary>
+    private void ShowPinnedFallbackRow()
+    {
+        if (_pinnedFallbackRow is not null || _pinnedCommentId.Length == 0
+            || CommentRows.Any(r => r.Id == _pinnedCommentId))
+        {
+            return;
+        }
+
+        NativeCommentImage[] images = _pinnedImageUrl.Length > 0
+            ? [new NativeCommentImage(_pinnedImageUrl, _pinnedImageUrl, 0, 0)]
+            : [];
+
+        var row = new ViewModels.CommentRowViewModel(
+            _pinnedAuthor.Length > 0 ? _pinnedAuthor : "抖音用户",
+            _pinnedText,
+            string.Empty,
+            _pinnedCommentId,
+            string.Empty,
+            0,
+            images,
+            null,
+            0,
+            false);
+        row.SetPinned(true);
+        _pinnedFallbackRow = row;
+        CommentRows.Insert(0, row);
+    }
+
+    private void RemovePinnedFallbackRow()
+    {
+        if (_pinnedFallbackRow is null)
+        {
+            return;
+        }
+
+        CommentRows.Remove(_pinnedFallbackRow);
+        _pinnedFallbackRow = null;
+    }
+
+    private void UnpinCommentRow()
+    {
+        foreach (ViewModels.CommentRowViewModel row in CommentRows)
+        {
+            row.SetPinned(false);
+        }
+    }
+
+    /// <summary>置顶的那条不在第一页：顺着续页往下找（最多 8 页），找到就移上去。</summary>
+    private async Task EnsurePinnedCommentLoadedAsync()
+    {
+        string target = _pinnedCommentId;
+        string item = ItemId ?? string.Empty;
+        if (target.Length == 0 || item.Length == 0)
+        {
+            return;
+        }
+
+        int loads = 0;
+        for (int attempt = 0; attempt < 40 && loads < 3; attempt++)
+        {
+            if (_tornDown || !string.Equals(_pinnedCommentId, target, StringComparison.Ordinal)
+                || !string.Equals(ItemId ?? string.Empty, item, StringComparison.Ordinal))
+            {
+                return;
+            }
+
             if (_commentLoading)
             {
                 await Task.Delay(200);
                 continue;
             }
 
-            ViewModels.CommentRowViewModel? hit = CommentRows.FirstOrDefault(r => r.Id == commentId);
-            if (hit is not null)
+            if (CommentRows.Any(r => !ReferenceEquals(r, _pinnedFallbackRow) && r.Id == target))
             {
-                hit.IsHighlighted = true;
-                // 高光在模板里经样式选择器生效（见 OnCommentScrollChanged 之外的高光翻行）；
-                // 这里换 XAML 绑定没法触发控件级样式切换，直接换找节点描边最稳：
-                HighlightInVisualTree(hit);
+                ApplyPinnedCommentRow();
                 return;
             }
 
@@ -4489,82 +5163,13 @@ public sealed partial class MfStageControl : UserControl
             }
 
             _ = LoadCommentsAsync(reset: false);
+            loads++;
             await Task.Delay(450);
         }
     }
 
-    /// <summary>给行 VM 对应的那张评论卡描上高光样式：容器 ContentPresenter 往子树里找 Border。</summary>
-    private void HighlightInVisualTree(ViewModels.CommentRowViewModel row)
-    {
-        var items = FindChildByName<ItemsControl>(CommentScroll, null);
-        if (items is null)
-        {
-            return;
-        }
-
-        if (items.ContainerFromItem(row) is FrameworkElement { } container)
-        {
-            Border? card = FindDescendantBorder(container);
-            if (card is not null)
-            {
-                card.Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["CommentCardHighlightStyle"];
-            }
-        }
-    }
-
-    private void ApplyHighlight(object content)
-    {
-        if (content is FrameworkElement { } fe)
-        {
-            Border? card = fe is Border b ? b : FindDescendantBorder(fe);
-            if (card is not null)
-            {
-                card.Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["CommentCardHighlightStyle"];
-            }
-        }
-    }
-
-    private static Border? FindDescendantBorder(DependencyObject root)
-    {
-        int count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root);
-        for (int i = 0; i < count; i++)
-        {
-            DependencyObject child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i);
-            if (child is Border b)
-            {
-                return b;
-            }
-
-            Border? inner = FindDescendantBorder(child);
-            if (inner is not null)
-            {
-                return inner;
-            }
-        }
-
-        return null;
-    }
-
-    private static T? FindChildByName<T>(DependencyObject root, string? name) where T : class
-    {
-        int count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root);
-        for (int i = 0; i < count; i++)
-        {
-            DependencyObject child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i);
-            if (child is T match)
-            {
-                return match;
-            }
-
-            T? inner = FindChildByName<T>(child, name);
-            if (inner is not null)
-            {
-                return inner;
-            }
-        }
-
-        return null;
-    }
+    /// <summary>宿主换页时把评论面板收起来（双舞台保持开合状态一致）。</summary>
+    public void CloseCommentsPanel() => SetCommentPanel(false);
 
     /// <summary>
     /// 面板开合。开＝每次都从顶上开始看；里面要是别的视频的评论（或一条没有），就先取第一页。
@@ -4589,6 +5194,8 @@ public sealed partial class MfStageControl : UserControl
                 _commentHasMore = true;
                 _ = LoadCommentsAsync(reset: true);
             }
+
+            _ = EnsurePinnedCommentLoadedAsync();
         }
     }
 
@@ -4624,6 +5231,8 @@ public sealed partial class MfStageControl : UserControl
         if (reset)
         {
             CommentRows.Clear();
+            _pinnedFallbackRow = null;
+            ShowPinnedFallbackRow();   // 置顶的来源评论先摆上，不等接口（接口没有这条也不丢）
             ClearReplyTarget();
         }
 
@@ -4664,6 +5273,7 @@ public sealed partial class MfStageControl : UserControl
             _commentCursor = page.Cursor > asked ? page.Cursor : asked;
             _commentHasMore = page.HasMore && page.Items.Count > 0 && page.Cursor > asked;
             _commentTotal = page.Total;
+            ApplyPinnedCommentRow();   // 置顶那条可能正好在这一页落地
             ApplyCommentTotal();
             SetCommentStatus(CommentRows.Count == 0 ? "这条还没评论" : string.Empty);
         }
@@ -5668,6 +6278,7 @@ public sealed partial class MfStageControl : UserControl
     {
         int percent = Math.Clamp(Volume, 0, 100);
         _player.Volume = _standby ? 0 : percent / 100.0;
+        _bgm.Volume = _standby ? 0 : percent / 100.0;   // 图文 BGM 跟主播放器同一份音量
 
         // 这条灌下去不会再被当成用户操作：ValueChanged 直接丢（见 OnVolumeSliderChanged），写设置走滑块或点图标
         if (VolumeSlider.Value != percent)

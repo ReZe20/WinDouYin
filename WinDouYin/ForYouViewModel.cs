@@ -12,7 +12,7 @@ namespace WinDouYin;
 public sealed record VideoItem(
     string Id, string Desc, string Author, string PlayUrl, string CoverUrl, long CreateTime,
     string SecUid, string AuthorId, string Avatar, int Digg, int Comment, int Collect, int Share, int Width, int Height,
-    NativeQualities Qualities)
+    NativeQualities Qualities, string Music = "")
 {
     public string DiggText => CountText.Format(Digg);
 
@@ -152,7 +152,7 @@ public sealed partial class ForYouViewModel : ObservableObject
     private static VideoItem ItemOf(NativeCard card) => new(
         card.Id, card.Desc, card.Author, card.Play, card.Cover, card.CreateTime,
         card.SecUid, card.AuthorId, card.Avatar, card.Digg, card.Comment, card.Collect, card.Share, card.Width, card.Height,
-        card.Qualities);
+        card.Qualities, card.Music);
 
     private async Task FetchPageAsync()
     {

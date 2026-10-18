@@ -74,6 +74,8 @@ public sealed partial class ForYouPage : Page
         };
         PageA.Ended += OnFrontEnded;
         PageB.Ended += OnFrontEnded;
+        PageA.WheelRolled += OnFrontWheelRolled;
+        PageB.WheelRolled += OnFrontWheelRolled;
     }
 
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
@@ -299,15 +301,24 @@ public sealed partial class ForYouPage : Page
     {
         base.OnPointerWheelChanged(e);
 
+        e.Handled = true;
+        RollWheel(e.GetCurrentPoint(this).Properties.MouseWheelDelta);
+    }
+
+    /// <summary>
+    /// 换台那一滚：图文层截住滚轮之后也是走这里（<see cref="VideoPage.WheelRolled"/>），
+    /// 与页面自己收的这条同一条路、同一套攒格与冷却。
+    /// </summary>
+    private void RollWheel(int delta)
+    {
         if (_board is not null || _front.IsSwitching
             || Environment.TickCount64 - _lastSwitchMs < WheelCooldownMs)
         {
             _wheelAccumulator = 0;
-            e.Handled = true;
             return;
         }
 
-        _wheelAccumulator += e.GetCurrentPoint(this).Properties.MouseWheelDelta;
+        _wheelAccumulator += delta;
         if (Math.Abs(_wheelAccumulator) < WheelNotch)
         {
             return;
@@ -326,6 +337,15 @@ public sealed partial class ForYouPage : Page
         }
 
         _wheelAccumulator = 0;
-        e.Handled = true;
+    }
+
+    private void OnFrontWheelRolled(object? sender, int delta)
+    {
+        if (!ReferenceEquals(sender, _front))
+        {
+            return;
+        }
+
+        RollWheel(delta);
     }
 }

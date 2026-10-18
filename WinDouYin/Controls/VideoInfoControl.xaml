@@ -13,11 +13,10 @@
          名字放不下时在代码里截成"前缀…"，右侧"· 时间"整段永远完整。
          底边距取 16（与底部面板的 16 底边距同一档）：面板收起时标题沉到底，
          面板上浮时由 VideoStageControl.InfoLift 把整块抬到面板顶缘之上，所以这里不再预留控条高度。
-         纯展示浮层，不吃指针（滚轮穿透给换台）。 -->
+         图文切换按钮是这块里唯一的可点元素；其余文本不吃指针，滚轮照常冒泡给换台。 -->
     <Grid Margin="16,0,16,16"
           HorizontalAlignment="Left"
-          VerticalAlignment="Bottom"
-          IsHitTestVisible="False">
+          VerticalAlignment="Bottom">
         <StackPanel MaxWidth="300">
             <StackPanel Orientation="Horizontal">
                 <TextBlock x:Name="AuthorLine"
@@ -25,10 +24,12 @@
                            FontSize="18"
                            FontWeight="SemiBold"
                            TextWrapping="NoWrap"
+                           IsHitTestVisible="False"
                            VerticalAlignment="Center" />
                 <!-- 图文/动图的身份提示：放在作者名右侧，走 WinUI 的圆角/内边距与字幕字号。 -->
                 <Border x:Name="ImagePostBadge"
                         Visibility="Collapsed"
+                        IsHitTestVisible="False"
                         Margin="8,0,0,0"
                         Padding="6,1,6,2"
                         CornerRadius="{ThemeResource ControlCornerRadius}"
@@ -42,10 +43,45 @@
                                LineHeight="14"
                                Foreground="#E6FFFFFF" />
                 </Border>
+                <!-- 图文切换：贴在"图文"标识右边。 -->
+                <StackPanel x:Name="ImageNav"
+                            Visibility="Collapsed"
+                            Orientation="Horizontal"
+                            Spacing="2"
+                            Margin="6,0,0,0"
+                            VerticalAlignment="Center">
+                    <Button x:Name="ImagePrevButton"
+                            Click="OnImagePrevClick"
+                            Width="22"
+                            Height="22"
+                            MinWidth="0"
+                            MinHeight="0"
+                            Padding="0"
+                            CornerRadius="4"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            ToolTipService.ToolTip="上一张">
+                        <FontIcon Glyph="&#xE76B;" FontSize="10" Foreground="#CCFFFFFF" />
+                    </Button>
+                    <Button x:Name="ImageNextButton"
+                            Click="OnImageNextClick"
+                            Width="22"
+                            Height="22"
+                            MinWidth="0"
+                            MinHeight="0"
+                            Padding="0"
+                            CornerRadius="4"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            ToolTipService.ToolTip="下一张">
+                        <FontIcon Glyph="&#xE76C;" FontSize="10" Foreground="#CCFFFFFF" />
+                    </Button>
+                </StackPanel>
                 <TextBlock x:Name="TimeLine"
                            FontFamily="Microsoft YaHei"
                            FontSize="12"
                            TextWrapping="NoWrap"
+                           IsHitTestVisible="False"
                            VerticalAlignment="Center" />
             </StackPanel>
             <TextBlock x:Name="DescBlock"
@@ -53,7 +89,8 @@
                        FontSize="14"
                        LineHeight="22.4"
                        Margin="0,4,0,0"
-                       TextWrapping="Wrap" />
+                       TextWrapping="Wrap"
+                       IsHitTestVisible="False" />
         </StackPanel>
     </Grid>
 </UserControl>

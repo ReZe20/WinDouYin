@@ -8,89 +8,39 @@
     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
 
     <!-- 从聊天分享卡打开的视频详情：直接在主窗口 ContentFrame 里导航，不另开窗口。
-         顶部固定显示来源评论（文字/图片/表情包），下方是视频舞台。 -->
-    <Grid RowSpacing="0">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
+         来源评论不再占顶部整行，改成打开评论面板并钉在面板顶部（见 MfStageControl.SetPinnedComment）。 -->
+    <Grid>
+        <!-- 舞台与推荐页同一套双页轮换：场上一页在放，幕外一页候场下一条；
+             换台按方向对滑 250ms，不用等新页重新起播。 -->
+        <Grid x:Name="Host"
+              Background="Black">
+            <Grid.Clip>
+                <RectangleGeometry x:Name="HostClip" />
+            </Grid.Clip>
 
-        <!-- 顶部来源评论：105 评论分享卡的那条评论 -->
-        <Border Grid.Row="0"
-                Visibility="{x:Bind HasReview, Mode=OneWay}"
-                Padding="12,8"
-                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="0,0,0,1">
-            <StackPanel Spacing="6">
-                <TextBlock Text="{x:Bind Args.Review.Author, Mode=OneWay}"
-                           Visibility="{x:Bind Args.Review.HasAuthor, Mode=OneWay}"
-                           Style="{StaticResource CaptionTextBlockStyle}"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock Text="{x:Bind Args.Review.Text, Mode=OneWay}"
-                           TextWrapping="Wrap"
-                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                <ItemsControl ItemsSource="{x:Bind Args.Review.Images, Mode=OneWay}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <StackPanel Orientation="Horizontal" Spacing="4" />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="ImageSource">
-                            <Image Source="{Binding}"
-                                   MaxWidth="120"
-                                   MaxHeight="120"
-                                   Stretch="Uniform" />
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-                <ItemsControl ItemsSource="{x:Bind Args.Review.Stickers, Mode=OneWay}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <StackPanel Orientation="Horizontal" Spacing="4" />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="ImageSource">
-                            <Image Source="{Binding}"
-                                   MaxWidth="80"
-                                   MaxHeight="80"
-                                   Stretch="Uniform" />
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </StackPanel>
-        </Border>
+            <controls:MfStageControl x:Name="StageA"
+                                      AutoPlay="{x:Bind Settings.AppSettingsVM.AutoPlay, Mode=TwoWay}"
+                                      DanmakuOn="{x:Bind Settings.AppSettingsVM.DanmakuOn, Mode=TwoWay}"
+                                      Volume="{x:Bind Settings.AppSettingsVM.Volume, Mode=TwoWay}"
+                                      QualityKey="{x:Bind Settings.AppSettingsVM.QualityKey, Mode=TwoWay}">
+                <controls:MfStageControl.RenderTransform>
+                    <TranslateTransform />
+                </controls:MfStageControl.RenderTransform>
+            </controls:MfStageControl>
 
-        <controls:MfStageControl Grid.Row="1"
-                                  x:Name="Stage"
-                                  ItemId="{x:Bind Args.Video.Id, Mode=OneWay}"
-                                  Qualities="{x:Bind Args.Video.Qualities, Mode=OneWay}"
-                                  Source="{x:Bind Args.Video.Source, Mode=OneWay}"
-                                  Cover="{x:Bind Args.Video.Cover, Mode=OneWay}"
-                                  VideoWidth="{x:Bind Args.Video.Width, Mode=OneWay}"
-                                  VideoHeight="{x:Bind Args.Video.Height, Mode=OneWay}"
-                                  Author="{x:Bind Args.Video.Author, Mode=OneWay}"
-                                  TimeText="{x:Bind Args.Video.TimeText, Mode=OneWay}"
-                                  Desc="{x:Bind Args.Video.Desc, Mode=OneWay}"
-                                  Avatar="{x:Bind Args.Video.Avatar, Mode=OneWay}"
-                                  DiggText="{x:Bind Args.Video.DiggText, Mode=OneWay}"
-                                  CommentText="{x:Bind Args.Video.CommentText, Mode=OneWay}"
-                                  CollectText="{x:Bind Args.Video.CollectText, Mode=OneWay}"
-                                  ShareText="{x:Bind Args.Video.ShareText, Mode=OneWay}"
-                                  DiggRaw="{x:Bind Args.Video.Digg, Mode=OneWay}"
-                                  CommentRaw="{x:Bind Args.Video.Comment, Mode=OneWay}"
-                                  CollectRaw="{x:Bind Args.Video.Collect, Mode=OneWay}"
-                                  ShareRaw="{x:Bind Args.Video.Share, Mode=OneWay}"
-                                  AutoPlay="{x:Bind Settings.AppSettingsVM.AutoPlay, Mode=TwoWay}"
-                                  DanmakuOn="{x:Bind Settings.AppSettingsVM.DanmakuOn, Mode=TwoWay}"
-                                  Volume="{x:Bind Settings.AppSettingsVM.Volume, Mode=TwoWay}"
-                                  QualityKey="{x:Bind Settings.AppSettingsVM.QualityKey, Mode=TwoWay}" />
+            <controls:MfStageControl x:Name="StageB"
+                                      AutoPlay="{x:Bind Settings.AppSettingsVM.AutoPlay, Mode=TwoWay}"
+                                      DanmakuOn="{x:Bind Settings.AppSettingsVM.DanmakuOn, Mode=TwoWay}"
+                                      Volume="{x:Bind Settings.AppSettingsVM.Volume, Mode=TwoWay}"
+                                      QualityKey="{x:Bind Settings.AppSettingsVM.QualityKey, Mode=TwoWay}">
+                <controls:MfStageControl.RenderTransform>
+                    <TranslateTransform />
+                </controls:MfStageControl.RenderTransform>
+            </controls:MfStageControl>
+        </Grid>
 
         <!-- 下架/不存在占位：盖在舞台上，黑底大字。评论区还能看（评论接口与视频是否下架无关）。 -->
-        <Border Grid.Row="1"
-                Background="Black"
+        <Border Background="Black"
                 Visibility="{x:Bind IsTakenDown, Mode=OneWay}">
             <StackPanel HorizontalAlignment="Center"
                         VerticalAlignment="Center"
@@ -110,9 +60,8 @@
             </StackPanel>
         </Border>
 
-        <!-- 返回键直接浮在视频上，不单独占一行（顶行只留给来源评论，没评论时整行收起）。 -->
-        <Button Grid.Row="1"
-                Click="OnBackClick"
+        <!-- 返回键直接浮在视频上，不单独占一行 -->
+        <Button Click="OnBackClick"
                 HorizontalAlignment="Left"
                 VerticalAlignment="Top"
                 Margin="12"
