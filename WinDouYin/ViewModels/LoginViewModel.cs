@@ -73,7 +73,9 @@ public sealed partial class LoginViewModel : ObservableObject
         {
             // 换号后旧缓存要扔；新号的收藏夹趁用户还在看登录成功提示先取好
             FeedService.Feed.InvalidateCollects();
+            FeedService.Feed.InvalidateIm();
             FeedService.PrefetchCollects();
+            FeedService.PrefetchMessages();
             await LoadSelfAsync();
             _ = ReverifyLoginLaterAsync();
         }

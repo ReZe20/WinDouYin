@@ -50,6 +50,11 @@
                                    TextTrimming="CharacterEllipsis"
                                    Text="{x:Bind ViewModel.LoginVM.Nickname, Mode=OneWay}" />
                     </Grid>
+                    <Button x:Name="FlyoutMessages"
+                            x:Uid="AccountFlyout_Messages"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            Click="OnFlyoutMessages" />
                     <Button x:Name="FlyoutLogin"
                             x:Uid="AccountFlyout_Login"
                             HorizontalAlignment="Stretch"

@@ -9,7 +9,7 @@
 
     <!-- 官方网页 d36606e4 实测（125% DPI 换算成 DIP）：
          文字左缘距画面左缘 16；正文折行宽约 300。
-         作者行：名 18 纯白 SemiBold，"·"与时间 12 九成白；正文 14、行高 22.4；话题黄 #FACE15 SemiBold（行内）。
+         作者行：名 18 纯白 SemiBold，图文帖在名右侧带“图文”胶囊，"·"与时间 12 九成白；正文 14、行高 22.4；话题黄 #FACE15 SemiBold（行内）。
          名字放不下时在代码里截成"前缀…"，右侧"· 时间"整段永远完整。
          底边距取 16（与底部面板的 16 底边距同一档）：面板收起时标题沉到底，
          面板上浮时由 VideoStageControl.InfoLift 把整块抬到面板顶缘之上，所以这里不再预留控条高度。
@@ -19,9 +19,35 @@
           VerticalAlignment="Bottom"
           IsHitTestVisible="False">
         <StackPanel MaxWidth="300">
-            <TextBlock x:Name="AuthorLine"
-                       FontFamily="Microsoft YaHei"
-                       TextWrapping="NoWrap" />
+            <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="AuthorLine"
+                           FontFamily="Microsoft YaHei"
+                           FontSize="18"
+                           FontWeight="SemiBold"
+                           TextWrapping="NoWrap"
+                           VerticalAlignment="Center" />
+                <!-- 图文/动图的身份提示：放在作者名右侧，走 WinUI 的圆角/内边距与字幕字号。 -->
+                <Border x:Name="ImagePostBadge"
+                        Visibility="Collapsed"
+                        Margin="8,0,0,0"
+                        Padding="6,1,6,2"
+                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                        Background="#26FFFFFF"
+                        BorderBrush="#33FFFFFF"
+                        BorderThickness="1"
+                        VerticalAlignment="Center">
+                    <TextBlock Text="图文"
+                               FontFamily="Microsoft YaHei"
+                               FontSize="11"
+                               LineHeight="14"
+                               Foreground="#E6FFFFFF" />
+                </Border>
+                <TextBlock x:Name="TimeLine"
+                           FontFamily="Microsoft YaHei"
+                           FontSize="12"
+                           TextWrapping="NoWrap"
+                           VerticalAlignment="Center" />
+            </StackPanel>
             <TextBlock x:Name="DescBlock"
                        FontFamily="Microsoft YaHei"
                        FontSize="14"

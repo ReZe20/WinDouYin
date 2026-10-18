@@ -66,10 +66,12 @@
                      默认 4/8 下 58 DIP 胶囊只剩 ~24 DIP 放不下竖排图标+文字；负 margin 是该模板自己的手法（32464 箭头 "0,0,-14,0"） -->
                 <Thickness x:Key="NavigationViewItemContentPresenterMargin">-8,-1,-14,-1</Thickness>
                 <DataTemplate x:Key="NavItemTemplate" x:DataType="local:NavItem">
+                    <!-- 竖排项比默认高一倍：9 项在 150% DPI、980px 窗高下会顶出页脚，
+                         设置项被裁、页脚滚动条压上来。上下各收 3px，页脚就能整块放下。 -->
                     <StackPanel HorizontalAlignment="Center"
                                 VerticalAlignment="Center"
-                                Spacing="6"
-                                Margin="0,8">
+                                Spacing="5"
+                                Margin="0,5">
                         <FontIcon Glyph="{x:Bind Glyph}"
                                   FontSize="24"
                                   HorizontalAlignment="Center" />
@@ -83,8 +85,8 @@
                 <DataTemplate x:Key="SettingsItemTemplate">
                     <StackPanel HorizontalAlignment="Center"
                                 VerticalAlignment="Center"
-                                Spacing="6"
-                                Margin="0,8">
+                                Spacing="5"
+                                Margin="0,5">
                         <FontIcon Glyph="&#xE713;"
                                   FontSize="24"
                                   HorizontalAlignment="Center" />
@@ -116,6 +118,14 @@
             <Frame x:Name="ContentFrame" />
         </NavigationView>
         </Grid>
+
+        <!-- 账号菜单 →「消息」：右侧浮出会话列表；点一行进聊天窗（历史/翻页/发送/表情）。
+             面板贴在内容区右缘（顶栏之下），不挤压导航与页面；关掉就走 ×。 -->
+        <controls:MessagesPanel x:Name="MessagesLayer"
+                                Grid.Row="1"
+                                HorizontalAlignment="Right"
+                                Visibility="Collapsed"
+                                CloseRequested="OnMessagesCloseClick" />
 
         <!-- 沉浸（程序内全屏）时的关闭按钮：左上角一颗，只有沉浸态才亮；点它就是退出沉浸。
              加速器挂在它自己身上并藏掉展示——挂整窗时 WinUI 会把 Esc 当 tooltip 满窗弹（踩过）。

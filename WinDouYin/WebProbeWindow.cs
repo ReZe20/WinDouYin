@@ -37,10 +37,11 @@ internal sealed class WebProbeWindow : Window
     /// </summary>
     private static readonly string CookieOut = GetArg("--webprobe-cookies=");
 
-    /// <summary>有哪些请求要"全过程"记（其余只记一行）。</summary>
+    /// <summary>有哪些请求要"全过程"记（其余只记一行）。图文帖调查：aweme_images 的图也要在名单里。</summary>
     private static readonly string[] Watch =
     [
         "/danmaku/", "mssdk", "asgw", "report", "web_sign", "ticket", "passport", "collect", "commit", "dislike",
+        "aweme/detail", "aweme_images", "image_post", "/share/video", "slidelist", "slide/v1",
     ];
 
     /// <summary>--webprobe-all：全量记录版——观察名单之外的请求也刻（举报/回复这种还没摸清名单的就这么逮）。</summary>
@@ -64,6 +65,9 @@ internal sealed class WebProbeWindow : Window
 
         return string.Empty;
     }
+
+    /// <summary>--webprobe-url=<url>：探针窗起手就导航到这条 URL（不填用默认的视频页）。</summary>
+    private static readonly string StartUrlArg = GetArg("--webprobe-url=");
 
     private readonly WebView2 _view = new();
     private readonly TextBlock _status = new()
@@ -130,7 +134,7 @@ internal sealed class WebProbeWindow : Window
             (_, e) => OnLoadingFinished(e.ParameterObjectAsJson);
         _ = core.CallDevToolsProtocolMethodAsync("Network.enable", "{}");
 
-        _view.Source = new Uri(StartUrl);
+        _view.Source = new Uri(StartUrlArg.Length > 0 ? StartUrlArg : StartUrl);
         if (CookieOut.Length > 0)
         {
             // 每次导航完等 3 秒再导（让 Set-Cookie 落地），覆盖式写：拿到的永远是最新那罐。

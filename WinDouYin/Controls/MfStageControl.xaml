@@ -366,6 +366,68 @@
                  所以点空白照旧穿透到视频、面板；点在字上则开那条弹幕的操作（复制/屏蔽）。
                  运动是每条一个合成器动画（见 PushDanmaku），暂停/拖拽/倍速都跟着视频时间走。 -->
             <Canvas x:Name="DanmakuLayer" />
+
+            <!-- 图文层：图文帖（imagepost://）不走 MF 播放器，图片列在这里上下翻。
+                 实况图（live_photo）：带实拍 mp4 的那页上把 LiveVideo 叠在图上，播完渐显到静态图、停一秒再循环。
+                 命中测试只在可见时吃事件，平时 Collapsed 不挡视频。 -->
+            <Grid x:Name="ImageGallery"
+                  Visibility="Collapsed"
+                  Background="Black">
+                <ScrollViewer x:Name="ImageScroller"
+                              HorizontalScrollMode="Auto"
+                              HorizontalSnapPointsType="Mandatory"
+                              VerticalScrollMode="Disabled"
+                              HorizontalScrollBarVisibility="Hidden"
+                              ZoomMode="Disabled"
+                              ViewChanged="OnImageGalleryViewChanged">
+                    <ItemsControl x:Name="ImageList">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <!-- 一页 = 一个视口：每张图页绑定 ImageGallery 的实时尺寸，
+                                     窗口一变布局就跟着重排，画面始终占满、居中等比。 -->
+                                <Grid Width="{Binding ElementName=ImageGallery, Path=ActualWidth, Mode=OneWay}"
+                                      Height="{Binding ElementName=ImageGallery, Path=ActualHeight, Mode=OneWay}">
+                                    <Image Source="{Binding}"
+                                           Stretch="Uniform"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <!-- 实况视频覆盖层：当前页带实拍时铺在图上，播到尾由上面这张 LiveStill
+                     渐显盖住尾帧、停一秒，再从头循环——静态图由图文帖决定，不是视频首帧。 -->
+                <MediaPlayerElement x:Name="LiveVideo"
+                                    Visibility="Collapsed"
+                                    AreTransportControlsEnabled="False"
+                                    Stretch="Uniform"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center" />
+
+                <!-- 尾帧 → 静态图的介质：播完把同一页的静态图从上层渐显盖住尾帧，
+                     视频本身不改透明度（尾帧始终不透明）。 -->
+                <Image x:Name="LiveStill"
+                       Visibility="Collapsed"
+                       IsHitTestVisible="False"
+                       Opacity="0"
+                       Stretch="Uniform"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center" />
+
+                <TextBlock x:Name="ImagePagerText"
+                           Margin="0,0,12,12"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Bottom"
+                           FontSize="14"
+                           Foreground="White" />
+            </Grid>
         </Grid>
 
         <!-- 信息区：不参与浮动面板显隐，常驻；但有自己的位移变换，面板上浮时跟着一起上浮 -->
