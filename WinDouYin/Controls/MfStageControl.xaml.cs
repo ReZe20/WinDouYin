@@ -1653,7 +1653,7 @@ public sealed partial class MfStageControl : UserControl
         }
     }
 
-    /// <summary>图文帖：把解析出的图 URL 列表经 Skia 解码后铺到图文层（WebP 用 BitmapImage 常见空白）。
+    /// <summary>图文帖：把解析出的图 URL 列表经 WIC 解码后铺到图文层（WebP 用 BitmapImage 常见空白）。
     /// URL 形如 img~live~mp4 的是实况图（live_photo_type=1），解码后把实拍叠上，播一遍停一秒静态图再循环。</summary>
     private async void ShowImagePost(string[] entries)
     {
