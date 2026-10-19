@@ -364,7 +364,7 @@
                 <Grid>
         <!-- 单通道视频层：视频按画面比例居中，四周让给模糊封面。
              铺满整个可用区——早前给右侧交互列预留的 60px 边距已取消，点赞/评论等直接浮在视频上。 -->
-        <Grid x:Name="Layer">
+        <controls:HandCursorLayer x:Name="Layer">
             <Image x:Name="CoverImage" Stretch="UniformToFill" />
             <Grid x:Name="VideoHost" Background="Transparent">
                 <MediaPlayerElement x:Name="Video"
@@ -373,11 +373,6 @@
                                     HorizontalAlignment="Stretch"
                                     VerticalAlignment="Stretch" />
             </Grid>
-
-            <!-- 弹幕层：盖在画面上。**留白处不吃鼠标**（Canvas 没有 Background，命中测试只落在字上），
-                 所以点空白照旧穿透到视频、面板；点在字上则开那条弹幕的操作（复制/屏蔽）。
-                 运动是每条一个合成器动画（见 PushDanmaku），暂停/拖拽/倍速都跟着视频时间走。 -->
-            <Canvas x:Name="DanmakuLayer" />
 
             <!-- 图文层：图文帖（imagepost://）不走 MF 播放器，图铺满整层显示。
                  尺寸全交给 Stretch：整层多大，图就等比缩放到多大，窗口一变自动跟着变。
@@ -438,14 +433,19 @@
                            IsHitTestVisible="False"
                            FontSize="14"
                            Foreground="White" />
-
-                <!-- 输入层：盖在图上、只收滚轮。图文页不认滚轮翻图，这一发当"换台"交回宿主；
-                     图只有三条翻法：作者行按钮、底部分段进度条、自动切换。 -->
-                <Border x:Name="ImageInputLayer"
-                        Background="Transparent"
-                        PointerWheelChanged="OnImageWheel" />
             </Grid>
-        </Grid>
+
+            <!-- 手势层：接收拖拽换台、单击暂停、双击点赞。**必须排在图文层之后**——
+                 图文帖的 ImageGallery 带黑底、整层吃命中，摆它前面手势层就永远收不到指针。
+                 再上面是弹幕层（Canvas 留白不吃鼠标），弹幕字仍然优先命中。
+                 普通视频的滚轮这里不处理，继续冒泡给宿主页面；图文帖的滚轮转交 WheelRolled。 -->
+            <Border x:Name="GestureLayer" Background="Transparent" />
+
+            <!-- 弹幕层：盖在画面上。**留白处不吃鼠标**（Canvas 没有 Background，命中测试只落在字上），
+                 所以点空白照旧穿透到视频、面板；点在字上则开那条弹幕的操作（复制/屏蔽）。
+                 运动是每条一个合成器动画（见 PushDanmaku），暂停/拖拽/倍速都跟着视频时间走。 -->
+            <Canvas x:Name="DanmakuLayer" />
+        </controls:HandCursorLayer>
 
         <!-- 信息区：不参与浮动面板显隐，常驻；但有自己的位移变换，面板上浮时跟着一起上浮 -->
         <controls:VideoInfoControl x:Name="Info">

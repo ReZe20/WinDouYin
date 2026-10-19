@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Navigation;
 using Windows.Foundation;
 
 namespace WinDouYin.Views;
@@ -33,6 +34,7 @@ public sealed partial class ForYouPage : Page
     private long _lastSwitchMs;
     private int _direction = 1;
     private bool _started;
+    private bool _suspended;
     private Storyboard? _board;
 
     /// <summary>上一条报过历史的 id：history/write 的 pre_item_id 串链用它（照页面实录的连播链）。</summary>
@@ -76,10 +78,115 @@ public sealed partial class ForYouPage : Page
         PageB.Ended += OnFrontEnded;
         PageA.WheelRolled += OnFrontWheelRolled;
         PageB.WheelRolled += OnFrontWheelRolled;
+        PageA.DragStarted += OnDragStarted;
+        PageB.DragStarted += OnDragStarted;
+        PageA.DragDelta += OnDragDelta;
+        PageB.DragDelta += OnDragDelta;
+        PageA.DragCompleted += OnDragCompleted;
+        PageB.DragCompleted += OnDragCompleted;
+    }
+
+    /// <summary>推荐条目摊平给标准舞台页。</summary>
+    private static VideoEntry ToEntry(VideoItem item) => new(
+        item.Id, item.PlayUrl, item.CoverUrl, item.Width, item.Height,
+        item.Author, item.Desc, item.Avatar, RelativeTime.Format(item.CreateTime),
+        item.Digg, item.Comment, item.Collect, item.Share, item.Qualities, item.Music);
+
+    private static bool IsShowing(VideoPage page, VideoItem item) =>
+        string.Equals(page.ItemId, item.Id, StringComparison.Ordinal);
+
+    /// <summary>
+    /// 离场：松开两页的播放源，并把拖拽/换台动效收干净。
+    /// 推荐页是缓存页（NavigationCacheMode=Required），控件不会重建，不清的话两路视频会一直占着内存。
+    /// </summary>
+    private void SuspendPlayback()
+    {
+        if (_suspended)
+        {
+            return;
+        }
+
+        _suspended = true;
+        _wheelAccumulator = 0;
+        _deferredItem = null;
+        _endedWhileDragging = false;
+        _suppressAdvance = false;
+        _isDragging = false;
+        _dragDirection = 0;
+        _dragEdgeSign = 0;
+
+        if (_board is not null)
+        {
+            _board.Stop();
+            _board = null;
+        }
+
+        ((TranslateTransform)_front.RenderTransform).Y = 0;
+        ParkBack(1);
+        SetStageClip(false);
+
+        // 收成一致的静止态：回场时前页出声、后页静音预热（有换台被打断时也不会让幕外页先出声）。
+        // 先 Suspend 再设，避免这一拍把正要停的播放器又 Play 起来。
+        _front.Suspend();
+        _back.Suspend();
+        _front.Standby = false;
+        _back.Standby = true;
+    }
+
+    /// <summary>
+    /// 回场：重架播放链路。列表在离场期间可能已经推进（连播/预取），画面要追到 Current。
+    /// </summary>
+    private void ResumePlayback()
+    {
+        if (!_suspended)
+        {
+            return;
+        }
+
+        _suspended = false;
+        _front.Resume();
+        _back.Resume();
+
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            VideoItem? item = ViewModel.Current;
+            if (_suspended || item is null || IsShowing(_front, item))
+            {
+                return;
+            }
+
+            _direction = 1;
+            Advance();
+        });
+    }
+
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        base.OnNavigatedFrom(e);
+        SuspendPlayback();
+    }
+
+    protected override void OnNavigatedTo(NavigationEventArgs e)
+    {
+        base.OnNavigatedTo(e);
+        ResumePlayback();
     }
 
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
     {
+        // 页面离场期间列表照常推进，但这里不动画面：回场时 Resume 再对齐到 Current
+        if (_suspended)
+        {
+            return;
+        }
+
+        if (e.PropertyName == nameof(ForYouViewModel.Status))
+        {
+            _front.StatusText = ViewModel.Status;
+            _back.StatusText = ViewModel.Status;
+            return;
+        }
+
         if (e.PropertyName != nameof(ForYouViewModel.Current))
         {
             return;
@@ -95,12 +202,36 @@ public sealed partial class ForYouPage : Page
         Advance();
     }
 
-    /// <summary>当前条目变了就换台：滚轮和连播两条路都汇到这里。</summary>
+    /// <summary>当前条目变了就换台：滚轮、连播和拖拽落位都汇到这里。</summary>
     private void Advance()
     {
-        VideoItem? item = ViewModel.Current;
-        if (item is null || ReferenceEquals(_front.Item, item))
+        // 离场期间不动画面；回场时 ResumePlayback 会主动补这一发
+        if (_suspended)
         {
+            return;
+        }
+
+        VideoItem? item = ViewModel.Current;
+        if (item is null || IsShowing(_front, item))
+        {
+            return;
+        }
+
+        // 拖拽落位：两页在拖拽动效里已经摆到位了，这里只记历史。
+        // 不拦的话 GoToIndex 触发的这发通知会再起一次整页滑页，画面连滑两遍。
+        if (_suppressAdvance)
+        {
+            ReportHistory(item);
+            return;
+        }
+
+        // 拖拽/换台动效期间 Current 又变了（连播推来下一条、在途的推列表刚回来）：
+        // 先记下，等这一发收尾再换。两套动画同时改同一对 TranslateTransform，
+        // 页面索引和前后台会对不上——快滑时尤其容易撞上。
+        if (_isDragging || _board is not null)
+        {
+            _deferredItem = item;
+            _deferredDirection = _direction;
             return;
         }
 
@@ -111,7 +242,7 @@ public sealed partial class ForYouPage : Page
             // 首条：没有旧页可滑，直接落位
             _started = true;
             _front.Standby = false;
-            _front.Bind(new VideoPageArgs(ViewModel, item));
+            _front.Bind(ToEntry(item), ViewModel.Status);
             ((TranslateTransform)_front.RenderTransform).Y = 0;
             PrepareBack();
             return;
@@ -124,6 +255,19 @@ public sealed partial class ForYouPage : Page
     private void OnFrontEnded(object? sender, EventArgs e)
     {
         if (!ReferenceEquals(sender, _front))
+        {
+            return;
+        }
+
+        // 拖到一半不换源：等松手回弹（或落位）之后再续下一条
+        if (_isDragging)
+        {
+            _endedWhileDragging = true;
+            return;
+        }
+
+        // 换台动效里旧页还在场：它播完正好轮到新页，不再往前推一条
+        if (_board is not null)
         {
             return;
         }
@@ -167,10 +311,10 @@ public sealed partial class ForYouPage : Page
     {
         int direction = _direction;
 
-        if (!ReferenceEquals(_back.Item, item))
+        if (!IsShowing(_back, item))
         {
             _back.Standby = true;
-            _back.Bind(new VideoPageArgs(ViewModel, item));
+            _back.Bind(ToEntry(item), ViewModel.Status);
         }
 
         ParkBack(direction);
@@ -203,6 +347,11 @@ public sealed partial class ForYouPage : Page
             if (ReferenceEquals(_board, board))
             {
                 _board = null;
+            }
+
+            if (_suspended)
+            {
+                return;
             }
 
             FinishSwitch(outgoing, incoming);
@@ -251,16 +400,19 @@ public sealed partial class ForYouPage : Page
 
         // 收尾完成：幕外页已停到场下，关掉裁剪
         SetStageClip(false);
+
+        // 这一发期间被推迟的 Current 变化在这里补上（通常会再起一次对滑）
+        ApplyDeferred();
     }
 
     /// <summary>幕外那条去装列表里的下一条，静音起播预热；没有下一条就空着停在台下。</summary>
     private void PrepareBack()
     {
         VideoItem? next = ViewModel.Next;
-        if (next is not null && !ReferenceEquals(_back.Item, next))
+        if (next is not null && !IsShowing(_back, next))
         {
             _back.Standby = true;
-            _back.Bind(new VideoPageArgs(ViewModel, next));
+            _back.Bind(ToEntry(next), ViewModel.Status);
         }
 
         ParkBack(1);
@@ -311,7 +463,7 @@ public sealed partial class ForYouPage : Page
     /// </summary>
     private void RollWheel(int delta)
     {
-        if (_board is not null || _front.IsSwitching
+        if (_board is not null || _front.IsSwitching || _isDragging
             || Environment.TickCount64 - _lastSwitchMs < WheelCooldownMs)
         {
             _wheelAccumulator = 0;
@@ -347,5 +499,375 @@ public sealed partial class ForYouPage : Page
         }
 
         RollWheel(delta);
+    }
+
+    // ===== 鼠标跟手拖拽换台 =====
+    private bool _isDragging;
+    private int _dragDirection;   // 0=未定向；+1=下一条从下方入（向上拖），-1=上一条从上方入（向下拖）
+    private int _dragEdgeSign;    // 到头了：指针往这个方向拖没有邻居，只给阻尼
+    private bool _suppressAdvance;
+    private bool _endedWhileDragging;
+
+    /// <summary>拖拽/动效期间 Current 变过但还没换台：收尾时补这一发。</summary>
+    private VideoItem? _deferredItem;
+    private int _deferredDirection = 1;
+
+    /// <summary>松手时越过舞台高度的这个比例就落位；没到也可以靠速度甩过去。</summary>
+    private const double DragCommitRatio = 0.22;
+
+    /// <summary>松手速度（px/s）超过这个数就按"甩"落位，不用非得拖够距离。</summary>
+    private const double DragFlickVelocity = 650;
+
+    /// <summary>到头了还继续拖：位移压到这么点，给一点"拉到头"的手感。</summary>
+    private const double EdgeDragRatio = 0.22;
+
+    private const double DragSwitchMilliseconds = 170;
+    private const double DragSnapBackMilliseconds = 190;
+
+    private void OnDragStarted(object? sender, EventArgs e)
+    {
+        if (!ReferenceEquals(sender, _front) || _isDragging)
+        {
+            return;
+        }
+
+        // 首条还没落位、或这条还没开出来：先不接拖拽（换源/换台会打架）
+        if (_suspended || _board is not null || _front.ItemId.Length == 0 || _front.IsSwitching)
+        {
+            return;
+        }
+
+        _isDragging = true;
+        _dragDirection = 0;
+        _dragEdgeSign = 0;
+        _endedWhileDragging = false;
+        _wheelAccumulator = 0;
+        SetStageClip(true);
+    }
+
+    private void OnDragDelta(object? sender, Controls.MfStageControl.DragDeltaEventArgs e)
+    {
+        if (!_isDragging || !ReferenceEquals(sender, _front))
+        {
+            return;
+        }
+
+        double dy = e.CumulativeY;
+
+        // 先定方向：有邻居才真换台；没有就只做一点压扁的位移。
+        // 方向一旦定下不再改——反向拖只把页停在 0，不露出没有内容的黑边。
+        if (_dragDirection == 0)
+        {
+            int sign = Math.Sign(dy);
+            if (sign == 0)
+            {
+                return;
+            }
+
+            if (_dragEdgeSign != 0 && sign != _dragEdgeSign)
+            {
+                // 反向了：重看另一边有没有邻居
+                _dragEdgeSign = 0;
+            }
+
+            if (_dragEdgeSign == 0)
+            {
+                // 指针向上（sign<0）→ 下一条从下方入（direction=+1）
+                int direction = -sign;
+                VideoItem? neighbor = ViewModel.ItemAt(direction);
+                if (neighbor is null)
+                {
+                    _dragEdgeSign = sign;
+                }
+                else
+                {
+                    _dragDirection = direction;
+                    _back.Standby = true;
+                    if (!IsShowing(_back, neighbor))
+                    {
+                        _back.Bind(ToEntry(neighbor), ViewModel.Status);
+                    }
+
+                    ParkBack(direction);
+                }
+            }
+        }
+
+        double offset;
+        if (_dragDirection != 0)
+        {
+            offset = _dragDirection > 0 ? Math.Min(dy, 0) : Math.Max(dy, 0);
+        }
+        else
+        {
+            offset = (_dragEdgeSign < 0 ? Math.Min(dy, 0) : Math.Max(dy, 0)) * EdgeDragRatio;
+        }
+
+        ((TranslateTransform)_front.RenderTransform).Y = offset;
+        if (_dragDirection != 0)
+        {
+            ((TranslateTransform)_back.RenderTransform).Y = _dragDirection * Offset() + offset;
+        }
+    }
+
+    private void OnDragCompleted(object? sender, Controls.MfStageControl.DragCompletedEventArgs e)
+    {
+        if (!_isDragging || !ReferenceEquals(sender, _front))
+        {
+            return;
+        }
+
+        double dy = e.CumulativeY;
+        double threshold = Offset() * DragCommitRatio;
+        bool commit = !e.Canceled && _dragDirection != 0
+            && (_dragDirection > 0
+                ? dy <= -threshold || e.VelocityY <= -DragFlickVelocity
+                : dy >= threshold || e.VelocityY >= DragFlickVelocity);
+
+        // 松手点和最后一次 Move 可能差几像素：落位从松手那一点接上，不跳
+        double startOffset = 0;
+        if (_dragDirection != 0)
+        {
+            startOffset = _dragDirection > 0 ? Math.Min(dy, 0) : Math.Max(dy, 0);
+        }
+        else if (_dragEdgeSign != 0)
+        {
+            startOffset = (_dragEdgeSign < 0 ? Math.Min(dy, 0) : Math.Max(dy, 0)) * EdgeDragRatio;
+        }
+
+        _isDragging = false;
+        int direction = _dragDirection;
+        _dragDirection = 0;
+        _dragEdgeSign = 0;
+
+        MfLog.Write($"app: 拖拽结束 dir={direction} dy={dy:F0} v={e.VelocityY:F0} commit={commit}");
+
+        try
+        {
+            if (commit)
+            {
+                AnimateDragSwitch(startOffset, direction, ViewModel.CurrentIndex + direction);
+            }
+            else
+            {
+                AnimateDragSnapBack(startOffset, direction);
+            }
+        }
+        catch (Exception ex)
+        {
+            // 输入事件里抛出去会被 WinRT 裹成 0xC000027B 把进程带走，这里先落日志再复位
+            MfLog.Write("app: 拖拽落位抛了 " + ex);
+            _board = null;
+            ResetDragVisuals();
+        }
+    }
+
+    private void ResetDragVisuals()
+    {
+        _isDragging = false;
+        _dragDirection = 0;
+        _dragEdgeSign = 0;
+        ((TranslateTransform)_front.RenderTransform).Y = 0;
+        ParkBack(1);
+        SetStageClip(false);
+    }
+
+    /// <summary>
+    /// 松手后落位：旧页继续滑出、新页补完最后一段。
+    /// 基准值必须先摆到终点——FillBehavior=Stop，动画一停就落回基准，
+    /// 不摆的话会从终点弹回拖拽位置，松手瞬间画面闪一下再跳走。
+    /// </summary>
+    private void AnimateDragSwitch(double fromOffset, int direction, int newIndex)
+    {
+        double page = Offset();
+        var outgoing = _front;
+        var incoming = _back;
+        var outTransform = (TranslateTransform)outgoing.RenderTransform;
+        var inTransform = (TranslateTransform)incoming.RenderTransform;
+
+        // 声音当场交给新的一条；旧页立刻静音（画面照滑）
+        incoming.Standby = false;
+        outgoing.Standby = true;
+
+        // 旧页沿拖拽方向继续滑出（向上拖 → 旧页去 -page），新页从拖到的位置补到 0。
+        // 符号不能写反：旧页终点是 -direction*page，写反会松手后反向穿过屏幕，看着像又播了一遍滚轮换台。
+        outTransform.Y = -direction * page;
+        inTransform.Y = 0;
+
+        var board = new Storyboard();
+        AddDragSlide(board, outTransform, fromOffset, -direction * page, DragSwitchMilliseconds);
+        AddDragSlide(board, inTransform, direction * page + fromOffset, 0, DragSwitchMilliseconds);
+
+        board.Completed += (_, _) =>
+        {
+            try
+            {
+                if (ReferenceEquals(_board, board))
+                {
+                    _board = null;
+                }
+
+                if (_suspended)
+                {
+                    return;
+                }
+
+                // ViewModel 的索引跟界面一起落位。GoToIndex 会发 Current 通知，
+                // Advance 靠 _suppressAdvance 只记历史、不再起第二遍滑页。
+                _suppressAdvance = true;
+                try
+                {
+                    ViewModel.GoToIndex(newIndex);
+                }
+                finally
+                {
+                    _suppressAdvance = false;
+                }
+
+                _endedWhileDragging = false;
+                FinishSwitch(outgoing, incoming);
+            }
+            catch (Exception ex)
+            {
+                MfLog.Write("app: 拖拽换台收尾抛了 " + ex);
+                ResetDragVisuals();
+            }
+        };
+        _board = board;
+        board.Begin();
+    }
+
+    private void AnimateDragSnapBack(double fromOffset, int direction)
+    {
+        if (fromOffset == 0)
+        {
+            // 回弹前幕外页可能停在"上方"那一侧（向下拖时）；关裁剪前先收回台下，
+            // 否则它会探到舞台上面去
+            if (direction != 0)
+            {
+                ParkBack(1);
+            }
+
+            SetStageClip(false);
+            SettleDragEnd();
+            return;
+        }
+
+        var front = (TranslateTransform)_front.RenderTransform;
+        var board = new Storyboard();
+        front.Y = 0;
+
+        if (direction == 0)
+        {
+            // 到头了：只把前页弹回去，幕外页不动
+            AddDragSlide(board, front, fromOffset, 0, DragSnapBackMilliseconds);
+        }
+        else
+        {
+            double page = Offset();
+            var back = (TranslateTransform)_back.RenderTransform;
+            back.Y = direction * page;
+            AddDragSlide(board, front, fromOffset, 0, DragSnapBackMilliseconds);
+            AddDragSlide(board, back, direction * page + fromOffset, direction * page, DragSnapBackMilliseconds);
+        }
+
+        board.Completed += (_, _) =>
+        {
+            try
+            {
+                if (ReferenceEquals(_board, board))
+                {
+                    _board = null;
+                }
+
+                if (_suspended)
+                {
+                    return;
+                }
+
+                if (direction != 0)
+                {
+                    ParkBack(1);
+                }
+
+                SetStageClip(false);
+                SettleDragEnd();
+            }
+            catch (Exception ex)
+            {
+                MfLog.Write("app: 拖拽回弹收尾抛了 " + ex);
+                ResetDragVisuals();
+            }
+        };
+        _board = board;
+        board.Begin();
+    }
+
+    /// <summary>拖拽结束结账：先落位被推迟的 Current 变化，没有再把"拖到一半播完"的那条接上。</summary>
+    private void SettleDragEnd()
+    {
+        if (ApplyDeferred())
+        {
+            _endedWhileDragging = false;
+            return;
+        }
+
+        ResumeEnded();
+    }
+
+    /// <summary>把拖拽/动效期间推迟的那一条补上；返回是否真的起了一次换台。</summary>
+    private bool ApplyDeferred()
+    {
+        VideoItem? item = _deferredItem;
+        _deferredItem = null;
+
+        if (item is null || _isDragging || _board is not null
+            || !ReferenceEquals(ViewModel.Current, item)
+            || IsShowing(_front, item))
+        {
+            return false;
+        }
+
+        _direction = _deferredDirection;
+        ReportHistory(item);
+        SwitchTo(item);
+        return true;
+    }
+
+    /// <summary>拖动期间场上的视频播完了：等画面回位再续下一条，不在拖到一半时换源。</summary>
+    private void ResumeEnded()
+    {
+        if (!_endedWhileDragging)
+        {
+            return;
+        }
+
+        _endedWhileDragging = false;
+        _direction = 1;
+        _ = ViewModel.MoveNextAsync();
+    }
+
+    /// <summary>拖拽收尾动画：比滚轮换台短、ease-out 收住，接在跟手位移后面不显得顿。</summary>
+    private static void AddDragSlide(Storyboard board, TranslateTransform transform, double from, double to, double milliseconds)
+    {
+        var slide = new DoubleAnimationUsingKeyFrames
+        {
+            Duration = new Duration(TimeSpan.FromMilliseconds(milliseconds)),
+            FillBehavior = FillBehavior.Stop,
+        };
+        slide.KeyFrames.Add(new SplineDoubleKeyFrame
+        {
+            KeyTime = KeyTime.FromTimeSpan(TimeSpan.Zero),
+            Value = from,
+        });
+        slide.KeyFrames.Add(new SplineDoubleKeyFrame
+        {
+            KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(milliseconds)),
+            Value = to,
+            KeySpline = new KeySpline { ControlPoint1 = new Point(0.1, 0.9), ControlPoint2 = new Point(0.2, 1) },
+        });
+        Storyboard.SetTarget(slide, transform);
+        Storyboard.SetTargetProperty(slide, "Y");
+        board.Children.Add(slide);
     }
 }

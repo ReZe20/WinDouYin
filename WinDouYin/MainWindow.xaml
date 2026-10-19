@@ -115,17 +115,25 @@
                 <local:NavItem TextKey="Nav_Help" Glyph="&#xE897;" Tag="Help" />
             </NavigationView.FooterMenuItems>
 
-            <Frame x:Name="ContentFrame" />
+            <!-- 消息面板和评论区同一套“右侧内联面板”：包住 ContentFrame，打开时整页让位，
+                 评论区在页面内层，因此自然排在消息面板左侧。导航栏不跟着压缩。 -->
+            <SplitView x:Name="MessagesSplit"
+                       DisplayMode="Inline"
+                       PanePlacement="Right"
+                       OpenPaneLength="380"
+                       IsPaneOpen="False">
+                <SplitView.Pane>
+                    <!-- 账号菜单 →「消息」：右侧展开会话列表；点一行进聊天窗（历史/翻页/发送/表情）。
+                         关闭走面板右上角 ×（CloseRequested）。 -->
+                    <controls:MessagesPanel x:Name="MessagesLayer"
+                                            CloseRequested="OnMessagesCloseClick" />
+                </SplitView.Pane>
+                <SplitView.Content>
+                    <Frame x:Name="ContentFrame" />
+                </SplitView.Content>
+            </SplitView>
         </NavigationView>
         </Grid>
-
-        <!-- 账号菜单 →「消息」：右侧浮出会话列表；点一行进聊天窗（历史/翻页/发送/表情）。
-             面板贴在内容区右缘（顶栏之下），不挤压导航与页面；关掉就走 ×。 -->
-        <controls:MessagesPanel x:Name="MessagesLayer"
-                                Grid.Row="1"
-                                HorizontalAlignment="Right"
-                                Visibility="Collapsed"
-                                CloseRequested="OnMessagesCloseClick" />
 
         <!-- 沉浸（程序内全屏）时的关闭按钮：左上角一颗，只有沉浸态才亮；点它就是退出沉浸。
              加速器挂在它自己身上并藏掉展示——挂整窗时 WinUI 会把 Esc 当 tooltip 满窗弹（踩过）。

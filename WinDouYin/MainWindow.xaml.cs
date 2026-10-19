@@ -73,7 +73,7 @@ public sealed partial class MainWindow : Window
             if (e.PropertyName == nameof(LoginViewModel.IsLoggedIn)
                 && !((App)Application.Current).ViewModel.LoginVM.IsLoggedIn)
             {
-                MessagesLayer.Visibility = Visibility.Collapsed;
+                MessagesSplit.IsPaneOpen = false;
                 MessagesLayer.Reset();
             }
         };
@@ -164,12 +164,12 @@ public sealed partial class MainWindow : Window
 
     private void OnMessagesRequested()
     {
-        MessagesLayer.Visibility = Visibility.Visible;
+        MessagesSplit.IsPaneOpen = true;
         _ = MessagesLayer.OpenAsync();
     }
 
     private void OnMessagesCloseClick(object? sender, EventArgs e) =>
-        MessagesLayer.Visibility = Visibility.Collapsed;
+        MessagesSplit.IsPaneOpen = false;
 
     /// <summary>聊天里点分享卡：取这条视频的详情，在主窗口 ContentFrame 中导航到 SharedVideoPage。</summary>
     private async void OnShareOpenRequested(object? sender, ShareOpenEventArgs e)
@@ -185,10 +185,10 @@ public sealed partial class MainWindow : Window
             if (takenDown)
             {
                 // 下架/不存在：multi/aweme/detail 只回一个空数组。进详情页照样能看来源评论，视频位置放占位。
-                MessagesLayer.Visibility = Visibility.Collapsed;
+                MessagesSplit.IsPaneOpen = false;
                 if (!ContentFrame.Navigate(
                         typeof(SharedVideoPage),
-                        new SharedVideoArgs(SharedVideo.TakenDown(e.VideoId), e.ReviewArgs, e.Context)))
+                        new SharedVideoArgs(VideoEntry.TakenDown(e.VideoId), e.ReviewArgs, e.Context)))
                 {
                     await ShowShareErrorAsync("主窗口没能导航到视频页");
                 }
@@ -202,10 +202,10 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            MessagesLayer.Visibility = Visibility.Collapsed;
+            MessagesSplit.IsPaneOpen = false;
             if (!ContentFrame.Navigate(
                     typeof(SharedVideoPage),
-                    new SharedVideoArgs(SharedVideo.From(card!), e.ReviewArgs, e.Context)))
+                    new SharedVideoArgs(VideoEntry.From(card!), e.ReviewArgs, e.Context)))
             {
                 await ShowShareErrorAsync("主窗口没能导航到视频页");
             }

@@ -349,6 +349,33 @@ public sealed partial class MfStageControl : UserControl
     private bool _panelVisible;
     private Storyboard? _panelBoard;
 
+    // ===== 手势层 =====
+    /// <summary>拖拽/点击状态：按住视频上下拽，画面跟着指针走；单击暂停，双击点赞。</summary>
+    private readonly DispatcherQueueTimer _clickTimer;
+    private Point _gestureOrigin;
+    private bool _gesturePressed;
+    private bool _gestureDragging;
+    private bool _gestureMoved;
+    private double _gestureOffset;
+    private double _gestureReported;
+    private double _gestureVelocity;
+    private double _gestureLastY;
+    private ulong _gestureLastTimestamp;
+    private long _gestureLastMoveMs;
+    private int _clickCount;
+    private const double DragThresholdPx = 6;
+    private const double DragHorizontalRatio = 1.2;
+
+    /// <summary>松手前这么多毫秒内还在动，才把那一段速度算作"甩"。</summary>
+    private const int FlickWindowMs = 120;
+
+    private const int DoubleClickWindowMs = 300;
+
+    /// <summary>拖拽跟手：按住越过死区后，每一次指针移动都实时把偏移报给宿主。</summary>
+    public event EventHandler? DragStarted;
+    public event EventHandler<DragDeltaEventArgs>? DragDelta;
+    public event EventHandler<DragCompletedEventArgs>? DragCompleted;
+
     /// <summary>标题区收起时的底部留白，与 VideoInfoControl.xaml 里 Margin 的底边值一致。</summary>
     private const double InfoRestInset = 16;
 
@@ -760,6 +787,18 @@ public sealed partial class MfStageControl : UserControl
         // 那枚点每次翻开菜单前再对一遍：RadioMenuFlyoutItem 的圆点是打开这一下才渲染的，
         // 摆早了（或在菜单关着时改的）它不一定认账——与倍速同一路，这里多给一道保险。
         QualityButton.Flyout.Opening += (_, _) => SyncQualityMenu();
+
+        // 手势层：拖拽换台、单击暂停、双击点赞
+        _clickTimer = _ui.CreateTimer();
+        _clickTimer.Interval = TimeSpan.FromMilliseconds(DoubleClickWindowMs);
+        _clickTimer.IsRepeating = false;
+        _clickTimer.Tick += (_, _) => FlushClick();
+
+        GestureLayer.AddHandler(PointerPressedEvent, new PointerEventHandler(OnGesturePressed), true);
+        GestureLayer.AddHandler(PointerMovedEvent, new PointerEventHandler(OnGestureMoved), true);
+        GestureLayer.AddHandler(PointerReleasedEvent, new PointerEventHandler(OnGestureReleased), true);
+        GestureLayer.AddHandler(PointerCaptureLostEvent, new PointerEventHandler(OnGestureCaptureLost), true);
+        GestureLayer.PointerWheelChanged += OnGestureWheel;
     }
 
     /// <summary>幕外候场中（见 <see cref="Standby"/>）。</summary>
@@ -812,9 +851,15 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>
     /// 页面被换掉：停表、松掉播放源（源交给延后收尸，见 <see cref="_corpses"/>）。
+    /// 幂等：宿主显式 Suspend 之后控件自己的 Unloaded 还会再来一次，重复拆不能把账拆乱。
     /// </summary>
     private void Teardown()
     {
+        if (_tornDown)
+        {
+            return;
+        }
+
         _tornDown = true;
         _transport.Stop();
         _housekeep.Stop();
@@ -824,6 +869,15 @@ public sealed partial class MfStageControl : UserControl
         _collectFlushTimer.Stop();
         _imageDwell.Stop();
         StopImageMusic();
+
+        // 图文帖的解码帧不小（一帖最多九张 WebP），离场时一并松掉；回场 Rearm 会按当前条目重新解码。
+        _imagePostVersion++;
+        CancelImageSlide();
+        _imageFrames = Array.Empty<SoftwareBitmapSource>();
+        ImageStill.Source = null;
+        ImageIncoming.Source = null;
+        ImageGallery.Visibility = Visibility.Collapsed;
+
         if (_collectFlyout.IsOpen)
         {
             _collectFlyout.Hide();
@@ -860,6 +914,7 @@ public sealed partial class MfStageControl : UserControl
         _media = null;
         _stream = null;
         _tempPath = null;
+        MfLog.Write("app: 拆台释放 " + UrlStub(_playing) + " · " + MemNote());
     }
 
     /// <summary>
@@ -879,6 +934,13 @@ public sealed partial class MfStageControl : UserControl
         _transport.Start();
         _housekeep.Start();
 
+        // 小窗还拿着这个播放器在放：回场只把页面的架子架好，别把源重新装进小窗那个播放器
+        if (_miniWindow is not null)
+        {
+            UpdatePipIcon();
+            return;
+        }
+
         // 拆台时只松了源，没清"正在放哪条"的账：清掉这几笔，Load 才会真的重装一遍
         _playing = string.Empty;
         _opening = false;
@@ -888,6 +950,15 @@ public sealed partial class MfStageControl : UserControl
         LoadEffectiveSource();
         ResetDanmaku(ItemId ?? string.Empty);
     }
+
+    /// <summary>
+    /// 宿主离场（缓存页面切走）：主动松开播放源。控件自己的 Unloaded 也会拆一次，这里只是把
+    /// 释放时机钉死在导航上，不依赖框架是否真的把视觉树卸下来。
+    /// </summary>
+    public void Suspend() => Teardown();
+
+    /// <summary>宿主回场：按当前依赖属性重新装载（顺序是先 Bind/Suspend 期间落属性，再 Resume 只装一次）。</summary>
+    public void Resume() => Rearm();
 
     /// <summary>播放地址（play_addr 里 www.douyin.com/aweme/v1/play/ 那条）；图文帖是 imagepost://url1|url2。</summary>
     public string? Source
@@ -1368,13 +1439,10 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
-    /// 输入层截下的那发滚轮（见 XAML 里 ImageInputLayer 的说明）：图文页不认翻图，这一发当"换台"交回宿主。
+    /// 图文帖盖着整层，滚轮由 <see cref="GestureLayer"/> 截下转到这里（见 OnGestureWheel）：
+    /// 图文页不认滚轮翻图，这一发当"换台"交回宿主。
     /// </summary>
-    private void OnImageWheel(object sender, PointerRoutedEventArgs e)
-    {
-        e.Handled = true;
-        WheelRolled?.Invoke(this, e.GetCurrentPoint(ImageGallery).Properties.MouseWheelDelta);
-    }
+    private void OnImageWheel(int delta) => WheelRolled?.Invoke(this, delta);
 
     /// <summary>图文帖源的 scheme 前缀（NativeFeed.ParseCards 编码，Load 解码）。</summary>
     internal const string ImageScheme = "imagepost://";
@@ -1931,6 +1999,13 @@ public sealed partial class MfStageControl : UserControl
 
     private void Load(string url)
     {
+        // 拆台期间只落属性：Suspend 后宿主换条会改 Source，但媒体等 Resume 再开，
+        // 否则缓存页每 Bind 一次就要白开一路源再马上扔掉。
+        if (_tornDown)
+        {
+            return;
+        }
+
         if (url.Length == 0 || url == _playing)
         {
             return;
@@ -1954,6 +2029,12 @@ public sealed partial class MfStageControl : UserControl
             ShowImagePost(url[ImageScheme.Length..].Split('|'));
             _player.Source = null;
             _player.Pause();
+
+            // 图文帖上台：上一条视频的源物当场退役（播放器已经松手，不用等下一次换条）
+            Retire(_media, _tempPath);
+            _media = null;
+            _stream = null;
+            _tempPath = null;
             return;
         }
 
@@ -2070,8 +2151,30 @@ public sealed partial class MfStageControl : UserControl
 
         if (version != _loadVersion || _tornDown)
         {
-            // 已被后续装载取代（或页面已拆），这条作废
+            // 已被后续装载取代（或页面已拆），这条作废。
+            // 它还没挂到播放器上，可以当场松：源物 + 分段流的 1MB 工作缓冲一起归还，不用进待葬队列。
             DeleteTempFile(tempPath);
+            try
+            {
+                media.Dispose();
+            }
+            catch (Exception ex)
+            {
+                MfLog.Write("app: 作废装载的源物释放抛了 " + ex.GetType().Name + " · " + ex.Message);
+            }
+
+            if (stream is not null)
+            {
+                try
+                {
+                    stream.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    MfLog.Write("app: 作废装载的流释放抛了 " + ex.GetType().Name + " · " + ex.Message);
+                }
+            }
+
             return;
         }
 
@@ -2485,7 +2588,9 @@ public sealed partial class MfStageControl : UserControl
         PlayPauseIcon.Glyph = _player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing ? PauseGlyph : PlayGlyph;
     }
 
-    private void OnPlayPauseClick(object sender, RoutedEventArgs e)
+    private void OnPlayPauseClick(object sender, RoutedEventArgs e) => TogglePlayPause();
+
+    private void TogglePlayPause()
     {
         if (_tornDown || _player.Source is null)
         {
@@ -2629,6 +2734,216 @@ public sealed partial class MfStageControl : UserControl
     }
 
     // ===== 底部面板显隐 =====
+
+    private void OnGesturePressed(object sender, PointerRoutedEventArgs e)
+    {
+        // 位置必须取窗口坐标：GestureLayer 本身随视频页一起被拖动，
+        // 相对它取点等于在移动坐标系里量位移，会和页面位移互相抵消（拖起来一顿一顿）。
+        var point = e.GetCurrentPoint(null);
+        if (!point.Properties.IsLeftButtonPressed || _gesturePressed)
+        {
+            return;
+        }
+
+        // 正在等第二次点击时又按下了：这是双击序列，先掐掉单击计时
+        if (_clickCount == 1)
+        {
+            _clickTimer.Stop();
+        }
+
+        _gestureOrigin = point.Position;
+        _gesturePressed = true;
+        _gestureDragging = false;
+        _gestureMoved = false;
+        _gestureOffset = 0;
+        _gestureReported = 0;
+        _gestureVelocity = 0;
+        _gestureLastY = point.Position.Y;
+        _gestureLastTimestamp = point.Timestamp;
+        _gestureLastMoveMs = Environment.TickCount64;
+
+        // 按住就抓指针：拖出视频区、拖到面板上甚至拖出窗口，Move/Release 都还回到这一层，
+        // 画面不会在半路丢跟手（这是"拖动灵活"的前提，不能靠指针恰好停在视频上）。
+        GestureLayer.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void OnGestureMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_gesturePressed)
+        {
+            return;
+        }
+
+        // 窗口坐标（同上：不能取随页面移动的 GestureLayer）
+        var point = e.GetCurrentPoint(null);
+        if (!point.Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        double dx = point.Position.X - _gestureOrigin.X;
+        double dy = point.Position.Y - _gestureOrigin.Y;
+
+        if (!_gestureDragging)
+        {
+            if (Math.Abs(dx) < DragThresholdPx && Math.Abs(dy) < DragThresholdPx)
+            {
+                return;
+            }
+
+            // 动过就不算单击了：横向划走后松手不能误触暂停
+            _gestureMoved = true;
+
+            // 竖向意图：横向分量更大时宁可什么都不做，也别把视频斜着拽出去
+            if (Math.Abs(dy) < Math.Abs(dx) * DragHorizontalRatio)
+            {
+                return;
+            }
+
+            _gestureDragging = true;
+            _gestureOffset = 0;
+            _gestureReported = 0;
+            _gestureVelocity = 0;
+
+            // 速度从真正越过死区这一拍起算：按下后先停住再拖，不能被那段静止时间稀释
+            _gestureLastY = point.Position.Y;
+            _gestureLastTimestamp = point.Timestamp;
+            _gestureLastMoveMs = Environment.TickCount64;
+            DragStarted?.Invoke(this, EventArgs.Empty);
+        }
+
+        // 死区以内不动；越过死区后 1:1 跟手（先扣掉死区那几像素，起手不跳）
+        _gestureOffset = dy - Math.Sign(dy) * DragThresholdPx;
+        RecordGestureMove(point);
+        DragDelta?.Invoke(this, new DragDeltaEventArgs(_gestureOffset, _gestureOffset - _gestureReported));
+        _gestureReported = _gestureOffset;
+        e.Handled = true;
+    }
+
+    private void OnGestureReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_gesturePressed)
+        {
+            return;
+        }
+
+        // 窗口坐标（同上）
+        var point = e.GetCurrentPoint(null);
+        double dy = point.Position.Y - _gestureOrigin.Y;
+        double offset = _gestureDragging ? dy - Math.Sign(dy) * DragThresholdPx : 0;
+        bool wasDragging = _gestureDragging;
+        bool moved = _gestureMoved;
+        double velocity = wasDragging ? CurrentGestureVelocity() : 0;
+
+        // 先落状态再回调：宿主的吸附动画一开始，这一发旧手势就结束了
+        _gesturePressed = false;
+        _gestureDragging = false;
+        _gestureMoved = false;
+        _gestureOffset = 0;
+        GestureLayer.ReleasePointerCapture(e.Pointer);
+        e.Handled = true;
+
+        if (wasDragging)
+        {
+            ResetClick();
+            DragCompleted?.Invoke(this, new DragCompletedEventArgs(offset, velocity, false));
+            return;
+        }
+
+        if (moved)
+        {
+            ResetClick();
+            return;
+        }
+
+        _clickCount++;
+        if (_clickCount == 1)
+        {
+            _clickTimer.Start();
+        }
+        else
+        {
+            _clickTimer.Stop();
+            _clickCount = 0;
+            OnDoubleClick();
+        }
+    }
+
+    private void OnGestureCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_gesturePressed && !_gestureDragging)
+        {
+            return;
+        }
+
+        bool wasDragging = _gestureDragging;
+        double offset = _gestureOffset;
+        double velocity = wasDragging ? CurrentGestureVelocity() : 0;
+
+        _gesturePressed = false;
+        _gestureDragging = false;
+        _gestureMoved = false;
+        _gestureOffset = 0;
+        ResetClick();
+
+        if (wasDragging)
+        {
+            DragCompleted?.Invoke(this, new DragCompletedEventArgs(offset, velocity, true));
+        }
+    }
+
+    private void OnGestureWheel(object sender, PointerRoutedEventArgs e)
+    {
+        // 图文帖被手势层盖住，滚轮在这里转交宿主当"换台"；普通视频不拦，继续冒泡给页面。
+        if (ImageGallery.Visibility == Visibility.Visible)
+        {
+            e.Handled = true;
+            OnImageWheel(e.GetCurrentPoint(GestureLayer).Properties.MouseWheelDelta);
+        }
+    }
+
+    /// <summary>速度用相邻两次 Move 的时间/位移估，再平滑一下；指针停住就不再算速度。</summary>
+    private void RecordGestureMove(Microsoft.UI.Input.PointerPoint point)
+    {
+        long now = Environment.TickCount64;
+        if (point.Timestamp > _gestureLastTimestamp)
+        {
+            double dt = (point.Timestamp - _gestureLastTimestamp) / 1_000_000.0;
+            if (dt > 0)
+            {
+                double v = (point.Position.Y - _gestureLastY) / dt;
+                _gestureVelocity = _gestureVelocity * 0.4 + v * 0.6;
+            }
+        }
+
+        _gestureLastY = point.Position.Y;
+        _gestureLastTimestamp = point.Timestamp;
+        _gestureLastMoveMs = now;
+    }
+
+    private double CurrentGestureVelocity() =>
+        Environment.TickCount64 - _gestureLastMoveMs <= FlickWindowMs ? _gestureVelocity : 0;
+
+    private void ResetClick()
+    {
+        _clickCount = 0;
+        _clickTimer.Stop();
+    }
+
+    private void FlushClick()
+    {
+        if (_clickCount == 1)
+        {
+            OnSingleClick();
+        }
+
+        _clickCount = 0;
+    }
+
+    private void OnSingleClick() => TogglePlayPause();
+
+    private void OnDoubleClick() => _ = ToggleLikeAsync();
 
     private void OnRootPointerMoved(object sender, PointerRoutedEventArgs e)
     {
@@ -5179,8 +5494,22 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private void SetCommentPanel(bool open)
     {
-        if (_tornDown || open == CommentSplit.IsPaneOpen)
+        if (_tornDown)
         {
+            return;
+        }
+
+        if (open == CommentSplit.IsPaneOpen)
+        {
+            // 缓存页回场/换条后重开：面板还开着，但账面是上一条的（SwitchItem 已把行清空），重取第一页
+            if (open && !string.Equals(_commentFor, ItemId ?? string.Empty, StringComparison.Ordinal))
+            {
+                CommentScroll.ChangeView(null, 0, null, true);
+                _commentCursor = 0;
+                _commentHasMore = true;
+                _ = LoadCommentsAsync(reset: true);
+            }
+
             return;
         }
 
@@ -6308,6 +6637,21 @@ public sealed partial class MfStageControl : UserControl
 
         public object ConvertBack(object value, Type targetType, object parameter, string language) =>
             throw new NotSupportedException();
+    }
+
+    /// <summary>手势层拖拽增量：从按下开始的累计 Y 偏移（已扣掉起手死区）与本次增量。</summary>
+    public sealed class DragDeltaEventArgs(double cumulativeY, double deltaY) : EventArgs
+    {
+        public double CumulativeY { get; } = cumulativeY;
+        public double DeltaY { get; } = deltaY;
+    }
+
+    /// <summary>手势层拖拽结束：最终累计 Y 偏移、松手瞬间的 Y 速度（px/s）与是否被取消。</summary>
+    public sealed class DragCompletedEventArgs(double cumulativeY, double velocityY, bool canceled) : EventArgs
+    {
+        public double CumulativeY { get; } = cumulativeY;
+        public double VelocityY { get; } = velocityY;
+        public bool Canceled { get; } = canceled;
     }
 
     /// <summary>诊断用一行的"私有内存 / 工作集 / 托管堆"读数：任务管理器那条"内存"≈工作集那一档。</summary>

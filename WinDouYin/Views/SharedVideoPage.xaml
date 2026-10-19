@@ -3,40 +3,32 @@
     x:Class="WinDouYin.Views.SharedVideoPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:controls="using:WinDouYin.Controls"
-    xmlns:vm="using:WinDouYin.ViewModels"
-    Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+    xmlns:views="using:WinDouYin.Views"
+    Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+    NavigationCacheMode="Required">
 
     <!-- 从聊天分享卡打开的视频详情：直接在主窗口 ContentFrame 里导航，不另开窗口。
-         来源评论不再占顶部整行，改成打开评论面板并钉在面板顶部（见 MfStageControl.SetPinnedComment）。 -->
+         舞台直接用标准 VideoPage（与推荐页同一套），本页只管上下文与来源评论。
+         页面缓存：离场 Suspend 释放两页播放源，回场 Bind 后 Resume 重装（见代码）。 -->
     <Grid>
-        <!-- 舞台与推荐页同一套双页轮换：场上一页在放，幕外一页候场下一条；
-             换台按方向对滑 250ms，不用等新页重新起播。 -->
+        <!-- 场上一页在放，幕外一页候场下一条；换台按方向对滑 250ms，不用等新页重新起播。 -->
         <Grid x:Name="Host"
               Background="Black">
             <Grid.Clip>
                 <RectangleGeometry x:Name="HostClip" />
             </Grid.Clip>
 
-            <controls:MfStageControl x:Name="StageA"
-                                      AutoPlay="{x:Bind Settings.AppSettingsVM.AutoPlay, Mode=TwoWay}"
-                                      DanmakuOn="{x:Bind Settings.AppSettingsVM.DanmakuOn, Mode=TwoWay}"
-                                      Volume="{x:Bind Settings.AppSettingsVM.Volume, Mode=TwoWay}"
-                                      QualityKey="{x:Bind Settings.AppSettingsVM.QualityKey, Mode=TwoWay}">
-                <controls:MfStageControl.RenderTransform>
+            <views:VideoPage x:Name="StageA">
+                <views:VideoPage.RenderTransform>
                     <TranslateTransform />
-                </controls:MfStageControl.RenderTransform>
-            </controls:MfStageControl>
+                </views:VideoPage.RenderTransform>
+            </views:VideoPage>
 
-            <controls:MfStageControl x:Name="StageB"
-                                      AutoPlay="{x:Bind Settings.AppSettingsVM.AutoPlay, Mode=TwoWay}"
-                                      DanmakuOn="{x:Bind Settings.AppSettingsVM.DanmakuOn, Mode=TwoWay}"
-                                      Volume="{x:Bind Settings.AppSettingsVM.Volume, Mode=TwoWay}"
-                                      QualityKey="{x:Bind Settings.AppSettingsVM.QualityKey, Mode=TwoWay}">
-                <controls:MfStageControl.RenderTransform>
+            <views:VideoPage x:Name="StageB">
+                <views:VideoPage.RenderTransform>
                     <TranslateTransform />
-                </controls:MfStageControl.RenderTransform>
-            </controls:MfStageControl>
+                </views:VideoPage.RenderTransform>
+            </views:VideoPage>
         </Grid>
 
         <!-- 下架/不存在占位：盖在舞台上，黑底大字。评论区还能看（评论接口与视频是否下架无关）。 -->

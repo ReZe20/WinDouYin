@@ -51,6 +51,64 @@ namespace WinDouYin
             InitializeComponent();
             ViewModel = new SettingsViewModel(new ConfigService());
             TrackDisposedThrows();
+            UnhandledException += (_, e) => LogException("xaml-unhandled", e.Exception);
+        }
+
+        private static readonly string ExceptionLogPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin", "exception.log");
+
+        private static readonly object ExceptionGate = new();
+        private static bool _exceptionLogStarted;
+        private static int _exceptionLogCount;
+
+        /// <summary>
+        /// 崩溃取证：0xC000027B 是 WinRT 存根异常，XAML/AppDomain 的 Unhandled 都未必拦得到，
+        /// 但被裹进去的托管异常（历史实测是 ObjectDisposedException）会先以 FirstChance 出现。
+        /// 落盘而不是只写 Debug——没挂调试器时也能拿到最后一发异常的类型/消息/栈。
+        /// </summary>
+        private static void LogException(string source, Exception? ex)
+        {
+            if (ex is null)
+            {
+                return;
+            }
+
+            try
+            {
+                lock (ExceptionGate)
+                {
+                    if (!_exceptionLogStarted)
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(ExceptionLogPath)!);
+                        try
+                        {
+                            // 只保留最近一段：崩溃后重启不能把上一轮的现场冲掉
+                            if (new FileInfo(ExceptionLogPath).Length > 2_000_000)
+                            {
+                                File.WriteAllText(ExceptionLogPath, string.Empty);
+                            }
+                        }
+                        catch
+                        {
+                            // 读不到大小就照常追加
+                        }
+
+                        File.AppendAllText(ExceptionLogPath, $"===== {DateTime.Now:yyyy-MM-dd HH:mm:ss} =====\r\n");
+                        _exceptionLogStarted = true;
+                    }
+
+                    if (_exceptionLogCount++ >= 200)
+                    {
+                        return;
+                    }
+
+                    File.AppendAllText(ExceptionLogPath, $"{DateTime.Now:HH:mm:ss.fff} [{source}] {ex}\r\n");
+                }
+            }
+            catch
+            {
+                // 取证不能反过来把进程带走
+            }
         }
 
         /// <summary>
@@ -65,11 +123,16 @@ namespace WinDouYin
         {
             AppDomain.CurrentDomain.FirstChanceException += (_, e) =>
             {
-                if (e.Exception is ObjectDisposedException)
+                Exception ex = e.Exception;
+                if (ex is ObjectDisposedException or NullReferenceException or InvalidOperationException)
                 {
-                    System.Diagnostics.Debug.WriteLine("[ObjectDisposed] " + e.Exception);
+                    System.Diagnostics.Debug.WriteLine("[" + ex.GetType().Name + "] " + ex);
+                    LogException("first-chance", ex);
                 }
             };
+
+            AppDomain.CurrentDomain.UnhandledException +=
+                (_, e) => LogException("appdomain-unhandled", e.ExceptionObject as Exception);
         }
 
         /// <summary>
