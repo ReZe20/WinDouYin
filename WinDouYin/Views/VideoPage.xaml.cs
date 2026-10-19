@@ -22,6 +22,7 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
         Stage.DragStarted += (_, _) => DragStarted?.Invoke(this, EventArgs.Empty);
         Stage.DragDelta += (_, e) => DragDelta?.Invoke(this, e);
         Stage.DragCompleted += (_, e) => DragCompleted?.Invoke(this, e);
+        Stage.CommentsPaneChanged += (_, open) => CommentsPaneChanged?.Invoke(this, open);
     }
 
     /// <summary>这一页装的是哪条；x:Bind 靠这里的 PropertyChanged 重新取值。</summary>
@@ -72,6 +73,9 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
 
     /// <summary>评论面板是否展开（宿主处理滚轮落点用）。</summary>
     public bool IsCommentsPaneOpen => Stage.IsCommentsPaneOpen;
+
+    /// <summary>评论面板开合变了：宿主把状态同步到另一页，两页保持同一个开合。</summary>
+    public event EventHandler<bool>? CommentsPaneChanged;
 
     /// <summary>评论面板展开宽度。</summary>
     public double CommentsPaneWidth => Stage.CommentsPaneWidth;

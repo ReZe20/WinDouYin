@@ -12,7 +12,7 @@ namespace WinDouYin.ViewModels;
 /// 头像是 <c>user.avatar_thumb.url_list[0]</c>，直接 <see cref="BitmapImage"/> 取（签名链不带任何头）。
 /// 用可写属性而不是 record 的位置参数（init-only）：XamlTypeInfo 生成器要给模板里的类型建 setter，init-only 会编译不过。
 /// </summary>
-public sealed class CommentRowViewModel : INotifyPropertyChanged
+public sealed partial class CommentRowViewModel : INotifyPropertyChanged
 {
     private bool _expanded;
     private bool _expanding;
@@ -60,7 +60,7 @@ public sealed class CommentRowViewModel : INotifyPropertyChanged
     public ImageSource? Avatar { get; }
 
     /// <summary>图片评论的图（一张以上走方网格，见 <see cref="ImageGridVisibility"/>）。</summary>
-    public IReadOnlyList<CommentImageViewModel> Images { get; }
+    public List<CommentImageViewModel> Images { get; }
 
     /// <summary>表情包评论的那张图（没有就是 null）。</summary>
     public CommentStickerViewModel? Sticker { get; }
@@ -253,7 +253,8 @@ public sealed class CommentRowViewModel : INotifyPropertyChanged
 /// 回复节点：头像 + 昵称 + 正文 + 尾注 + 自己的"展开回复"；展开后的子回复放在 <see cref="Children"/>。
 /// 界面把它画成一张圆角卡，父级的卡会把子级的卡包在里面；<see cref="ReplyToLabel"/> 是"回复 @某人"。
 /// </summary>
-public sealed class CommentReplyRowViewModel : INotifyPropertyChanged
+[Microsoft.UI.Xaml.Data.Bindable]
+public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
 {
     private int _digg;
     private bool _liked;
@@ -312,7 +313,7 @@ public sealed class CommentReplyRowViewModel : INotifyPropertyChanged
     public ImageSource? Avatar { get; }
 
     /// <summary>回复里的图片（一张以上走方网格）。</summary>
-    public IReadOnlyList<CommentImageViewModel> Images { get; }
+    public List<CommentImageViewModel> Images { get; }
 
     /// <summary>回复里的表情包（没有就是 null）。</summary>
     public CommentStickerViewModel? Sticker { get; }
@@ -381,6 +382,7 @@ public sealed class CommentReplyRowViewModel : INotifyPropertyChanged
 /// <see cref="DisplayWidth"/>/<see cref="DisplayHeight"/> 是按原图比例塞进 200×200 框后的尺寸——
 /// 单图不裁剪，竖长截图也能整张看到（点击再放大）。
 /// </summary>
+[Microsoft.UI.Xaml.Data.Bindable]
 public sealed class CommentImageViewModel
 {
     private const double MaxSide = 200;
@@ -388,8 +390,25 @@ public sealed class CommentImageViewModel
     private CommentImageViewModel(string url, string thumbUrl, int width, int height)
     {
         Url = url;
-        Source = thumbUrl.Length > 0 ? new BitmapImage(new Uri(thumbUrl)) : null;
         (DisplayWidth, DisplayHeight) = Fit(width, height, MaxSide, MaxSide);
+        Source = thumbUrl.Length > 0 ? Decode(thumbUrl, DisplayWidth, width) : null;
+    }
+
+    /// <summary>
+    /// 面板里最多画 200 逻辑像素：缩略图按 2 倍 DPI 封顶解码，不按原缩略尺寸整张解。
+    /// 一条长截图的缩略就有几 MB 解码内存，评论列表在缓存页里留着时这块最占地方。
+    /// </summary>
+    internal static BitmapImage Decode(string url, double displayWidth, int sourceWidth)
+    {
+        int wanted = Math.Max(1, (int)Math.Ceiling(displayWidth * 2));
+        if (sourceWidth > 0)
+        {
+            wanted = Math.Min(wanted, sourceWidth);
+        }
+
+        var bitmap = new BitmapImage { DecodePixelWidth = wanted };
+        bitmap.UriSource = new Uri(url);
+        return bitmap;
     }
 
     /// <summary>原图地址（点开大图用）。</summary>
@@ -401,7 +420,7 @@ public sealed class CommentImageViewModel
 
     public double DisplayHeight { get; }
 
-    internal static IReadOnlyList<CommentImageViewModel> From(IReadOnlyList<NativeCommentImage>? images)
+    internal static List<CommentImageViewModel> From(IReadOnlyList<NativeCommentImage>? images)
     {
         if (images is null || images.Count == 0)
         {
@@ -441,8 +460,8 @@ public sealed class CommentStickerViewModel
     private CommentStickerViewModel(string url, int width, int height)
     {
         Url = url;
-        Source = new BitmapImage(new Uri(url));
         (DisplayWidth, DisplayHeight) = CommentImageViewModel.Fit(width, height, MaxSide, MaxSide);
+        Source = CommentImageViewModel.Decode(url, DisplayWidth, width);
     }
 
     public string Url { get; }

@@ -25,8 +25,8 @@ using WinRT.Interop;
 namespace WinDouYin.Controls;
 
 /// <summary>
-/// MediaPlayerElement 版舞台（实验分支）：播放核换成 WinUI3 自带的 MediaPlayerElement，
-/// 和 feat/libvlc-stage 上的 <c>VlcStageControl</c> 同接口、并排对照试效果。
+/// MediaPlayerElement 版舞台（当前唯一的舞台）：播放核是 WinUI 3 自带的 MediaPlayerElement（Media Foundation）。
+/// 原先与它并排对照的 libvlc 版舞台 <c>VlcStageControl</c> 已于 2026-10-19 连同 LibVLCSharp 依赖一并退役。
 ///
 /// 内存这条线**自己管，且尽量不在 UI 线程上做**（2026-10-13 第三版）：
 /// - 换下来的 <see cref="MediaSource"/> 不能当场 Dispose（MF 还在读最后几块，RO_E_CLOSED 会裹成
@@ -264,7 +264,7 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>
     /// WinUI3 自带的播放核：MediaPlayerElement + Windows.Media.Playback.MediaPlayer（Media Foundation）。
-    /// 不需要 libvlc 那套"交换链选项必须喂给 LibVLC 构造函数"的仪式——组合由 MediaPlayerElement 自己管。
+    /// 合成与交换链的拼装由 MediaPlayerElement 自己管，应用侧不参与。
     /// </summary>
     private readonly MediaPlayer _player = new();
 
@@ -886,6 +886,21 @@ public sealed partial class MfStageControl : UserControl
         ImageIncoming.Source = null;
         ImageGallery.Visibility = Visibility.Collapsed;
 
+        // 评论行也跟着松：大头是头像/缩略图位图，缓存页在别的页面待着时没人看，留着只是占内存。
+        // 回场 Rearm 时面板还开着就按当前条目重取（见 Rearm）。
+        _commentGen++;
+        _commentLoading = false;
+        CommentRows.Clear();
+        _pinnedFallbackRow = null;
+        _commentFor = string.Empty;
+        _commentCursor = 0;
+        _commentHasMore = true;
+        _commentTotal = -1;
+        ClearReplyTarget();
+        HideCommentImage();
+        ApplyCommentTotal();
+        SetCommentStatus(string.Empty);
+
         if (_collectFlyout.IsOpen)
         {
             _collectFlyout.Hide();
@@ -946,6 +961,14 @@ public sealed partial class MfStageControl : UserControl
         Chrome.ImmersiveChanged += OnImmersiveChanged;
         _transport.Start();
         _housekeep.Start();
+
+        // 离场时评论行已经清空：面板还开着就按当前条目重取第一页
+        //（Bind 在 Suspend 期间先跑过的那一路已经在取，别重发）
+        if (CommentSplit.IsPaneOpen && !_commentLoading)
+        {
+            CommentScroll.ChangeView(null, 0, null, true);
+            _ = LoadCommentsAsync(reset: true);
+        }
 
         // 小窗还拿着这个播放器在放：回场只把页面的架子架好，别把源重新装进小窗那个播放器
         if (_miniWindow is not null)
@@ -2935,7 +2958,7 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
-    /// 把视频元素缩到画面实际比例并居中，四周让给模糊背景板——和 libvlc 版一个观感。
+    /// 把视频元素缩到画面实际比例并居中，四周让给模糊背景板。
     /// </summary>
     private void LayoutVideo()
     {
@@ -3440,7 +3463,9 @@ public sealed partial class MfStageControl : UserControl
     {
         try
         {
-            IReadOnlyList<NativeEmoji> list = await FeedService.Feed.EmojiListAsync(CancellationToken.None);
+            // 表情表跟评论同一发签名链；拉取也放线程池，回到 UI 再装表（EmojiCatalog 只许 UI 线程写）。
+            IReadOnlyList<NativeEmoji> list = await Task.Run(
+                () => FeedService.Feed.EmojiListAsync(CancellationToken.None));
             EmojiCatalog.Set(list);   // 评论正文按这张表把 [码] 换成图
             return EmojiCatalog.List;
         }
@@ -5599,6 +5624,9 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>外部宿主（分享卡详情页）进门就把评论面板展开：用户点分享卡多半是来看评论的。</summary>
     public void OpenCommentsPanel() => SetCommentPanel(true);
 
+    /// <summary>评论面板开合真的变了：宿主拿它把开合状态持久化到另一页（推荐页两页轮流上场）。</summary>
+    public event EventHandler<bool>? CommentsPaneChanged;
+
     /// <summary>
     /// 分享卡详情：来源评论按 cid 置顶——评论列表里找到那一行后移到最上面、卡头显示“置顶”。
     /// 这一行仍是普通评论卡（头像/正文/图/赞/回复都在），只是位置和标记不同。
@@ -5798,6 +5826,8 @@ public sealed partial class MfStageControl : UserControl
 
             _ = EnsurePinnedCommentLoadedAsync();
         }
+
+        CommentsPaneChanged?.Invoke(this, open);
     }
 
     /// <summary>滚到底（留 40px 提前量）且还有下一页就续页；ViewChanged 一页里连发，靠 _commentLoading 挡重入。</summary>
@@ -5846,7 +5876,9 @@ public sealed partial class MfStageControl : UserControl
         {
             long asked = _commentCursor;
             Task<IReadOnlyList<NativeEmoji>> emojiTask = EnsureEmojiAsync();
-            NativeCommentPage page = await FeedService.Feed.CommentsAsync(id, asked, 20, CancellationToken.None);
+            // 签名与 JSON 解析都是同步 CPU 活；从 UI 直接 await 会一路续在 UI 线程上，整发放线程池。
+            NativeCommentPage page = await Task.Run(
+                () => FeedService.Feed.CommentsAsync(id, asked, 20, CancellationToken.None));
             if (_tornDown || gen != _commentGen || !string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
             {
                 return;
@@ -5927,7 +5959,8 @@ public sealed partial class MfStageControl : UserControl
 
         try
         {
-            NativeReplyPage page = await FeedService.Feed.CommentRepliesAsync(id, row.Id, 0, 20, CancellationToken.None);
+            NativeReplyPage page = await Task.Run(
+                () => FeedService.Feed.CommentRepliesAsync(id, row.Id, 0, 20, CancellationToken.None));
             if (_tornDown || !CommentRows.Contains(row))
             {
                 return;   // 期间换了条/清了列表：这一发回来没用了
@@ -6110,7 +6143,8 @@ public sealed partial class MfStageControl : UserControl
         row.SetReplyPage(asked, true, row.ReplyServerTotal, loading: true);
         try
         {
-            NativeReplyPage page = await FeedService.Feed.CommentRepliesAsync(id, row.Id, asked, 20, CancellationToken.None);
+            NativeReplyPage page = await Task.Run(
+                () => FeedService.Feed.CommentRepliesAsync(id, row.Id, asked, 20, CancellationToken.None));
             if (_tornDown || !CommentRows.Contains(row))
             {
                 return;
@@ -6170,7 +6204,8 @@ public sealed partial class MfStageControl : UserControl
         row.ApplyLike(like);
         try
         {
-            (bool ok, string note) = await FeedService.Feed.CommentDiggAsync(id, row.Id, like, CancellationToken.None);
+            (bool ok, string note) = await Task.Run(
+                () => FeedService.Feed.CommentDiggAsync(id, row.Id, like, CancellationToken.None));
             if (_tornDown)
             {
                 return;
@@ -6208,7 +6243,8 @@ public sealed partial class MfStageControl : UserControl
         reply.Owner.ReplyLikeState[reply.Id] = (reply.Liked, reply.DiggValue);
         try
         {
-            (bool ok, string note) = await FeedService.Feed.CommentDiggAsync(id, reply.Id, like, CancellationToken.None);
+            (bool ok, string note) = await Task.Run(
+                () => FeedService.Feed.CommentDiggAsync(id, reply.Id, like, CancellationToken.None));
             if (_tornDown)
             {
                 return;
@@ -6384,7 +6420,8 @@ public sealed partial class MfStageControl : UserControl
         CommentSendButton.IsEnabled = false;
         try
         {
-            (bool ok, string cid, string note) = await FeedService.Feed.CommentPublishAsync(id, text, CancellationToken.None, replyId, replyToId);
+            (bool ok, string cid, string note) = await Task.Run(
+                () => FeedService.Feed.CommentPublishAsync(id, text, CancellationToken.None, replyId, replyToId));
             if (_tornDown)
             {
                 return;
@@ -7103,7 +7140,7 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>进度条拖拽气泡的值转换：秒数显示成 mm:ss。</summary>
-    private sealed class SecondsToolTipConverter : IValueConverter
+    private sealed partial class SecondsToolTipConverter : IValueConverter
     {
         public object Convert(object value, Type targetType, object parameter, string language) =>
             FormatTime(System.Convert.ToDouble(value));
@@ -7116,7 +7153,7 @@ public sealed partial class MfStageControl : UserControl
     /// 弹幕设置那四条滑块的拖动气泡（ThumbToolTip）：不带转换器时它显示的是滑块原始值（0/1/2），
     /// 用户报的就是这个"只有 0、1、2"。文字与标题右边那个值同一个出处，两处不会说两样话。
     /// </summary>
-    private sealed class DanmakuStepToolTipConverter(Func<int, string> text) : IValueConverter
+    private sealed partial class DanmakuStepToolTipConverter(Func<int, string> text) : IValueConverter
     {
         public object Convert(object value, Type targetType, object parameter, string language) =>
             text((int)Math.Round(System.Convert.ToDouble(value)));

@@ -9,7 +9,11 @@ public sealed partial class ReplyCardControl : UserControl
     public ReplyCardControl()
     {
         InitializeComponent();
+        DataContextChanged += (_, _) => Bindings.Update();
     }
+
+    /// <summary>模板里的数据行。x:Bind 走它，避免每张回复卡二十多条反射绑定。</summary>
+    public CommentReplyRowViewModel? Row => DataContext as CommentReplyRowViewModel;
 
     /// <summary>点了卡里的图片/表情包：把原图地址抛给宿主（评论面板那边负责弹大图）。</summary>
     public event EventHandler<string>? ImageTapped;
