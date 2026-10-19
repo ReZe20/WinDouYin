@@ -84,6 +84,8 @@ public sealed partial class ForYouPage : Page
         PageB.DragDelta += OnDragDelta;
         PageA.DragCompleted += OnDragCompleted;
         PageB.DragCompleted += OnDragCompleted;
+        PageA.CommentsPaneChanged += OnCommentsPaneChanged;
+        PageB.CommentsPaneChanged += OnCommentsPaneChanged;
     }
 
     /// <summary>推荐条目摊平给标准舞台页。</summary>
@@ -200,6 +202,28 @@ public sealed partial class ForYouPage : Page
         }
 
         Advance();
+    }
+
+    /// <summary>
+    /// 评论面板开合持久化：两页轮流上场、各自带一套 SplitView，一页变了另一页立刻跟上。
+    /// 这样换台时面板不用"现开"——右栏在滑页前后保持同一个开合，新视频的评论也能提前取。
+    /// </summary>
+    private void OnCommentsPaneChanged(object? sender, bool open)
+    {
+        VideoPage other = ReferenceEquals(sender, _front) ? _back : _front;
+        if (other.IsCommentsPaneOpen == open)
+        {
+            return;
+        }
+
+        if (open)
+        {
+            other.OpenCommentsPanel();
+        }
+        else
+        {
+            other.CloseCommentsPanel();
+        }
     }
 
     /// <summary>当前条目变了就换台：滚轮、连播和拖拽落位都汇到这里。</summary>
