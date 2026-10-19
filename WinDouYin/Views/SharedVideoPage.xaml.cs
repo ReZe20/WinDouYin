@@ -6,38 +6,10 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Navigation;
 using Windows.Foundation;
-using WinDouYin.Controls;
 using WinDouYin.Native;
 using WinDouYin.Service;
 
 namespace WinDouYin.Views;
-
-/// <summary>分享卡点开后要喂给舞台的一条视频（详情接口解析出来的 NativeCard 摊平）。</summary>
-public sealed record SharedVideo(
-    string Id, string Source, string Cover, int Width, int Height, string Author, string Desc, string Avatar,
-    int Digg, int Comment, int Collect, int Share, string TimeText, NativeQualities Qualities, string Music = "")
-{
-    /// <summary>导航参数还没下来时的占位，避免 x:Bind 先撞 null。</summary>
-    public static SharedVideo Empty { get; } = new(
-        string.Empty, string.Empty, string.Empty, 0, 0, string.Empty, string.Empty, string.Empty,
-        0, 0, 0, 0, string.Empty, NativeQualities.Empty);
-
-    public string DiggText => CountText.Format(Digg);
-
-    public string CommentText => CountText.Format(Comment);
-
-    public string CollectText => CountText.Format(Collect);
-
-    public string ShareText => CountText.Format(Share);
-
-    public static SharedVideo From(NativeCard card) => new(
-        card.Id, card.Play, card.Cover, card.Width, card.Height, card.Author, card.Desc, card.Avatar,
-        card.Digg, card.Comment, card.Collect, card.Share, RelativeTime.Format(card.CreateTime), card.Qualities, card.Music);
-
-    public static SharedVideo TakenDown(string id) => new(
-        id, string.Empty, string.Empty, 0, 0, string.Empty, "这条视频已下架或不存在，无法播放",
-        string.Empty, 0, 0, 0, 0, string.Empty, NativeQualities.Empty);
-}
 
 public sealed record SharedReviewArgs(string Text, string Author, string CommentId, IReadOnlyList<ImageSource> Images, IReadOnlyList<ImageSource> Stickers, string ImageUrl = "");
 
@@ -45,9 +17,9 @@ public sealed record SharedReviewArgs(string Text, string Author, string Comment
 public sealed record SharedVideoRef(string VideoId, SharedReviewArgs? ReviewArgs);
 
 public sealed record SharedVideoArgs(
-    SharedVideo Video, SharedReviewArgs? Review = null, IReadOnlyList<SharedVideoRef>? Context = null)
+    VideoEntry Video, SharedReviewArgs? Review = null, IReadOnlyList<SharedVideoRef>? Context = null)
 {
-    public SharedVideoArgs() : this(SharedVideo.Empty)
+    public SharedVideoArgs() : this(VideoEntry.Empty)
     {
     }
 }
@@ -57,9 +29,9 @@ public sealed record ShareOpenEventArgs(
     string VideoId, SharedReviewArgs? ReviewArgs = null, IReadOnlyList<SharedVideoRef>? Context = null);
 
 /// <summary>
-/// 聊天分享卡的视频详情页。舞台与主推荐页是同一个 <see cref="Controls.MfStageControl"/>，
-/// 评论按钮、右排点赞/收藏/分享、清晰度菜单都照旧；本页只负责把详情数据接上。
-/// 由主窗口 ContentFrame 导航进来（不再另开窗口），左上角返回走 Frame.GoBack。
+/// 聊天分享卡的视频详情页：双页轮换直接用标准 <see cref="VideoPage"/>（和推荐页同一种舞台），
+/// 本页只负责把详情数据与来源评论接上。由主窗口 ContentFrame 导航进来（不另开窗口）。
+/// 页面在 Frame 里缓存：离场时显式 Suspend 两页（释放播放源），回场先 Bind 再 Resume，只装新条目一次。
 /// </summary>
 public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 {
@@ -72,9 +44,9 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
     private const double SwitchMilliseconds = 250;
 
     private readonly List<SharedVideoRef> _context = [];
-    private readonly Dictionary<string, SharedVideo> _cache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, VideoEntry> _cache = new(StringComparer.Ordinal);
 
-    private SharedVideoArgs _args = new(SharedVideo.Empty);
+    private SharedVideoArgs _args = new(VideoEntry.Empty);
     private int _index;
     private int _wheelAccumulator;
     private long _lastSwitchMs;
@@ -83,13 +55,13 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
     private bool _left;
 
     /// <summary>场上的那页。</summary>
-    private MfStageControl _frontStage = null!;
+    private VideoPage _frontStage = null!;
 
     /// <summary>幕外那页：装着下一/上一条、静音预热好等着上场。</summary>
-    private MfStageControl _backStage = null!;
+    private VideoPage _backStage = null!;
 
-    private SharedVideo _frontVideo = SharedVideo.Empty;
-    private SharedVideo _backVideo = SharedVideo.Empty;
+    private VideoEntry _frontVideo = VideoEntry.Empty;
+    private VideoEntry _backVideo = VideoEntry.Empty;
 
     /// <summary>滑页动效；持有引用防止被 GC 收走后动画中途停住。</summary>
     private Storyboard? _board;
@@ -111,7 +83,6 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         StageB.Ended += OnFrontEnded;
         StageA.WheelRolled += OnFrontWheelRolled;
         StageB.WheelRolled += OnFrontWheelRolled;
-        _frontStage.Loaded += (_, _) => DispatcherQueue.TryEnqueue(TryOpenComments);
 
         Host.SizeChanged += (_, _) =>
         {
@@ -141,8 +112,6 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
     /// <summary>视频下架/不存在：Source 为空即判定，占位层盖住舞台。</summary>
     public bool IsTakenDown => string.IsNullOrEmpty(Args.Video.Source);
-
-    public ViewModels.SettingsViewModel Settings { get; } = ((App)Microsoft.UI.Xaml.Application.Current).ViewModel;
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
@@ -183,12 +152,18 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
             _index = 0;
         }
 
-        // 舞台：场上那页直接落位，幕外那页去预热下一条（拿不到的到换台时再补）。
+        // 舞台：场上那页直接落位，幕外那页先清空（缓存页上可能还挂着上一次来访的条目）。
+        // 顺序很重要：Bind 在 Suspend 期间只落属性不开源，Resume 再按新属性装一次，只开一路。
         _frontVideo = args.Video;
+        _backVideo = VideoEntry.Empty;
         BindStage(_frontStage, args.Video, args.Review, standby: false);
+        BindStage(_backStage, VideoEntry.Empty, null, standby: true);
         ((TranslateTransform)_frontStage.RenderTransform).Y = 0;
-        _backVideo = SharedVideo.Empty;
         ParkBack(1);
+
+        _frontStage.Resume();
+        _backStage.Resume();
+
         _ = PrepareBackAsync(1);
 
         // 等 DPs 落下去再开评论，否则 MfStageControl 还拿着空 ItemId。
@@ -205,6 +180,10 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
             _board.Stop();
             _board = null;
         }
+
+        // 页面留在 Frame 缓存里：两页的播放源与订阅当场松掉，回来再按新条目重装
+        _frontStage.Suspend();
+        _backStage.Suspend();
 
         base.OnNavigatedFrom(e);
     }
@@ -238,7 +217,7 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         SharedVideoRef reference = _context[target];
         try
         {
-            SharedVideo? video = await LoadVideoAsync(reference.VideoId);
+            VideoEntry? video = await LoadVideoAsync(reference.VideoId);
             if (_left || version != _switchVersion || video is null)
             {
                 return;
@@ -268,9 +247,9 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         }
     }
 
-    private async Task<SharedVideo?> LoadVideoAsync(string id)
+    private async Task<VideoEntry?> LoadVideoAsync(string id)
     {
-        if (_cache.TryGetValue(id, out SharedVideo? cached))
+        if (_cache.TryGetValue(id, out VideoEntry? cached))
         {
             return cached;
         }
@@ -279,9 +258,9 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         {
             (NativeCard? card, bool takenDown) =
                 await FeedService.Feed.VideoDetailProbeAsync(id, CancellationToken.None);
-            SharedVideo video = takenDown || card is null
-                ? SharedVideo.TakenDown(id)
-                : SharedVideo.From(card);
+            VideoEntry video = takenDown || card is null
+                ? VideoEntry.TakenDown(id)
+                : VideoEntry.From(card);
             _cache[id] = video;
             return video;
         }
@@ -311,7 +290,7 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
         int version = ++_prepareVersion;
         SharedVideoRef reference = _context[target];
-        SharedVideo? video = await LoadVideoAsync(reference.VideoId);
+        VideoEntry? video = await LoadVideoAsync(reference.VideoId);
         if (_left || version != _prepareVersion || _switching || _board is not null
             || video is null || target != _index + direction)
         {
@@ -327,29 +306,11 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         ParkBack(1);
     }
 
-    /// <summary>把一条视频的全部依赖属性落到舞台上（Source 放在 Music 之后，避免图文帖串上一帖的歌）。</summary>
-    private static void BindStage(MfStageControl stage, SharedVideo video, SharedReviewArgs? review, bool standby)
+    /// <summary>把一条视频交给标准舞台页。</summary>
+    private static void BindStage(VideoPage stage, VideoEntry video, SharedReviewArgs? review, bool standby)
     {
         stage.Standby = standby;
-        stage.ItemId = video.Id;
-        stage.Qualities = video.Qualities;
-        stage.Music = video.Music;
-        stage.Cover = video.Cover;
-        stage.VideoWidth = video.Width;
-        stage.VideoHeight = video.Height;
-        stage.Author = video.Author;
-        stage.TimeText = video.TimeText;
-        stage.Desc = video.Desc;
-        stage.Avatar = video.Avatar;
-        stage.DiggText = video.DiggText;
-        stage.CommentText = video.CommentText;
-        stage.CollectText = video.CollectText;
-        stage.ShareText = video.ShareText;
-        stage.DiggRaw = video.Digg;
-        stage.CommentRaw = video.Comment;
-        stage.CollectRaw = video.Collect;
-        stage.ShareRaw = video.Share;
-        stage.Source = video.Source;
+        stage.Bind(video);
 
         // 来源评论跟着这一条走：有就置顶到评论列表最上面（接口没回这条时用消息自带内容兜底），没有就清掉
         if (review is null)
@@ -396,7 +357,10 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
                 _board = null;
             }
 
-            FinishSwitch(outgoing, incoming, direction);
+            if (!_left)
+            {
+                FinishSwitch(outgoing, incoming, direction);
+            }
         };
         _board = board;
         board.Begin();
@@ -427,7 +391,7 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
     }
 
     /// <summary>收尾：旧页下场（静音停播、挪回台下基准位），场上/幕外对调，再接续预热。</summary>
-    private void FinishSwitch(MfStageControl outgoing, MfStageControl incoming, int direction)
+    private void FinishSwitch(VideoPage outgoing, VideoPage incoming, int direction)
     {
         bool commentsOpen = outgoing.IsCommentsPaneOpen;
 

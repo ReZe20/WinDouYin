@@ -8,36 +8,35 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <!-- 一条视频一整页：视频舞台 + 信息区 + 右侧竖排 + 控制条都在 MfStageControl 里，
-         页面只负责把这一条的数据接上去。
-         页面刻意**不**缓存（其余页面都是 Required）：换台就是换页，旧页连同它的播放源
-         一起松掉（见 MfStageControl.Teardown），不复用、不残留。 -->
+    <!-- 一条视频一整页的标准层：视频舞台 + 信息区 + 右侧竖排 + 控制条都在 MfStageControl 里，
+         页面只负责把一条 VideoEntry 接上去。推荐页和消息分享页都放两份轮流上场。
+         放映与释放由宿主管：Suspend/Resume 松掉/重架播放源，不靠页面缓存与否。 -->
     <Grid>
         <controls:MfStageControl x:Name="Stage"
-                                  ItemId="{x:Bind Args.Item.Id, Mode=OneWay}"
-                                  Qualities="{x:Bind Args.Item.Qualities, Mode=OneWay}"
-                                  Music="{x:Bind Args.Item.Music, Mode=OneWay}"
-                                  Source="{x:Bind Args.Item.PlayUrl, Mode=OneWay}"
-                                  Cover="{x:Bind Args.Item.CoverUrl, Mode=OneWay}"
-                                  VideoWidth="{x:Bind Args.Item.Width, Mode=OneWay}"
-                                  VideoHeight="{x:Bind Args.Item.Height, Mode=OneWay}"
-                                  Author="{x:Bind Args.Item.Author, Mode=OneWay}"
-                                  TimeText="{x:Bind Args.ViewModel.TimeText, Mode=OneWay}"
-                                  Desc="{x:Bind Args.Item.Desc, Mode=OneWay}"
-                                  Avatar="{x:Bind Args.Item.Avatar, Mode=OneWay}"
-                                  DiggText="{x:Bind Args.Item.DiggText, Mode=OneWay}"
-                                  CommentText="{x:Bind Args.Item.CommentText, Mode=OneWay}"
-                                  CollectText="{x:Bind Args.Item.CollectText, Mode=OneWay}"
-                                  ShareText="{x:Bind Args.Item.ShareText, Mode=OneWay}"
-                                  DiggRaw="{x:Bind Args.Item.Digg, Mode=OneWay}"
-                                  CommentRaw="{x:Bind Args.Item.Comment, Mode=OneWay}"
-                                  CollectRaw="{x:Bind Args.Item.Collect, Mode=OneWay}"
-                                  ShareRaw="{x:Bind Args.Item.Share, Mode=OneWay}"
+                                  ItemId="{x:Bind Entry.Id, Mode=OneWay}"
+                                  Qualities="{x:Bind Entry.Qualities, Mode=OneWay}"
+                                  Music="{x:Bind Entry.Music, Mode=OneWay}"
+                                  Source="{x:Bind Entry.Source, Mode=OneWay}"
+                                  Cover="{x:Bind Entry.Cover, Mode=OneWay}"
+                                  VideoWidth="{x:Bind Entry.Width, Mode=OneWay}"
+                                  VideoHeight="{x:Bind Entry.Height, Mode=OneWay}"
+                                  Author="{x:Bind Entry.Author, Mode=OneWay}"
+                                  TimeText="{x:Bind Entry.TimeText, Mode=OneWay}"
+                                  Desc="{x:Bind Entry.Desc, Mode=OneWay}"
+                                  Avatar="{x:Bind Entry.Avatar, Mode=OneWay}"
+                                  DiggText="{x:Bind Entry.DiggText, Mode=OneWay}"
+                                  CommentText="{x:Bind Entry.CommentText, Mode=OneWay}"
+                                  CollectText="{x:Bind Entry.CollectText, Mode=OneWay}"
+                                  ShareText="{x:Bind Entry.ShareText, Mode=OneWay}"
+                                  DiggRaw="{x:Bind Entry.Digg, Mode=OneWay}"
+                                  CommentRaw="{x:Bind Entry.Comment, Mode=OneWay}"
+                                  CollectRaw="{x:Bind Entry.Collect, Mode=OneWay}"
+                                  ShareRaw="{x:Bind Entry.Share, Mode=OneWay}"
                                   AutoPlay="{x:Bind Settings.AppSettingsVM.AutoPlay, Mode=TwoWay}"
                                   DanmakuOn="{x:Bind Settings.AppSettingsVM.DanmakuOn, Mode=TwoWay}"
                                   Volume="{x:Bind Settings.AppSettingsVM.Volume, Mode=TwoWay}"
                                   QualityKey="{x:Bind Settings.AppSettingsVM.QualityKey, Mode=TwoWay}" />
-        <TextBlock Text="{x:Bind Args.ViewModel.Status, Mode=OneWay}"
+        <TextBlock Text="{x:Bind StatusText, Mode=OneWay}"
                    Foreground="#FFFFFFFF"
                    Margin="8"
                    HorizontalAlignment="Left"

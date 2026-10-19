@@ -61,10 +61,6 @@ public sealed partial class ForYouViewModel : ObservableObject
     [ObservableProperty]
     private string status = string.Empty;
 
-    /// <summary>信息区作者行上的相对时间（"1天前"），跟着当前条目走。</summary>
-    [ObservableProperty]
-    private string timeText = string.Empty;
-
     public ForYouViewModel()
     {
         LoadHistory();
@@ -76,6 +72,10 @@ public sealed partial class ForYouViewModel : ObservableObject
     /// 表现出来就是"点了没反应、一片黑"。落一条日志，缓一拍再试一把，还不行就等下一次动作。</summary>
     public async Task MoveNextAsync()
     {
+        // 等取数期间用户可能已经拖拽落位/换过台：回来时索引要是变了，这一发就作废。
+        // 不作废的话会基于新索引再往前推一条（快滑时就是多跳一条/两套换台撞在一起）。
+        int startIndex = _index;
+
         if (_index + 1 >= _items.Count)
         {
             try
@@ -97,6 +97,11 @@ public sealed partial class ForYouViewModel : ObservableObject
             }
         }
 
+        if (_index != startIndex)
+        {
+            return;
+        }
+
         if (_index + 1 < _items.Count)
         {
             Current = _items[++_index];
@@ -113,6 +118,31 @@ public sealed partial class ForYouViewModel : ObservableObject
         }
     }
 
+    /// <summary>当前索引：宿主做跟手拖拽切换时需要直接定位，不经过 Current 变更通知。</summary>
+    public int CurrentIndex => _index;
+
+    /// <summary>按当前索引的偏移取条目：-1 上一条，+1 下一条，0 当前条。</summary>
+    public VideoItem? ItemAt(int offset)
+    {
+        int idx = _index + offset;
+        return idx >= 0 && idx < _items.Count ? _items[idx] : null;
+    }
+
+    /// <summary>直接跳到某一条：仅用于拖拽切换完成后的最终落位。</summary>
+    public void GoToIndex(int index)
+    {
+        if (index < 0 || index >= _items.Count || index == _index)
+        {
+            return;
+        }
+
+        _index = index;
+        Current = _items[index];
+
+        // 拖拽落位不走 MoveNextAsync，快划到列表尾部时预取得在这里补一脚
+        PrefetchIfNearEnd();
+    }
+
     // 播放层没有可订阅的失败事件，那就在状态文本里带上方括号位置：
     // 黑屏但方括号有数字 = 地址已下发、是播放器的问题；没有数字 = 压根没取到可播条目
     partial void OnCurrentChanged(VideoItem? value)
@@ -122,7 +152,6 @@ public sealed partial class ForYouViewModel : ObservableObject
             Status = FeedService.Feed.Session + " [" + (_index + 1) + "/" + _items.Count + "]";
         }
 
-        TimeText = value is null ? string.Empty : RelativeTime.Format(value.CreateTime);
         UpdateNext();
     }
 
