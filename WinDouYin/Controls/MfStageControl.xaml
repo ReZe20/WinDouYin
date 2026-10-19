@@ -439,7 +439,59 @@
                  图文帖的 ImageGallery 带黑底、整层吃命中，摆它前面手势层就永远收不到指针。
                  再上面是弹幕层（Canvas 留白不吃鼠标），弹幕字仍然优先命中。
                  普通视频的滚轮这里不处理，继续冒泡给宿主页面；图文帖的滚轮转交 WheelRolled。 -->
-            <Border x:Name="GestureLayer" Background="Transparent" />
+            <Border x:Name="GestureLayer" Background="Transparent">
+                <!-- 视频画面的右键菜单：只放"对这条视频的操作"，不复刻底栏的播放/倍速/点赞那套。
+                     只挂在这层上，评论面板/右侧竖排/底栏右键不会弹。 -->
+                <Border.ContextFlyout>
+                    <MenuFlyout x:Name="VideoContextMenu"
+                                Opening="OnVideoContextMenuOpening">
+                        <MenuFlyoutItem Text="视频信息…"
+                                        Click="OnContextVideoInfoClick">
+                            <MenuFlyoutItem.Icon>
+                                <FontIcon Glyph="&#xE946;" />
+                            </MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+
+                        <MenuFlyoutSeparator />
+
+                        <MenuFlyoutItem Text="复制视频链接"
+                                        Click="OnContextCopyLinkClick">
+                            <MenuFlyoutItem.Icon>
+                                <FontIcon Glyph="&#xE8C8;" />
+                            </MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                        <MenuFlyoutItem Text="在浏览器中打开"
+                                        Click="OnContextOpenBrowserClick">
+                            <MenuFlyoutItem.Icon>
+                                <FontIcon Glyph="&#xE8A7;" />
+                            </MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                        <MenuFlyoutItem x:Name="CtxSaveVideo"
+                                        Text="保存视频…"
+                                        Click="OnContextSaveVideoClick">
+                            <MenuFlyoutItem.Icon>
+                                <FontIcon Glyph="&#xE896;" />
+                            </MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                        <MenuFlyoutItem Text="系统分享…"
+                                        Click="OnContextSystemShareClick">
+                            <MenuFlyoutItem.Icon>
+                                <FontIcon Glyph="&#xE72D;" />
+                            </MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+
+                        <MenuFlyoutSeparator />
+
+                        <MenuFlyoutItem x:Name="CtxReload"
+                                        Text="重新加载视频"
+                                        Click="OnContextReloadClick">
+                            <MenuFlyoutItem.Icon>
+                                <FontIcon Glyph="&#xE72C;" />
+                            </MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                    </MenuFlyout>
+                </Border.ContextFlyout>
+            </Border>
 
             <!-- 弹幕层：盖在画面上。**留白处不吃鼠标**（Canvas 没有 Background，命中测试只落在字上），
                  所以点空白照旧穿透到视频、面板；点在字上则开那条弹幕的操作（复制/屏蔽）。
@@ -964,12 +1016,112 @@
                 </StackPanel>
             </Button>
 
-            <!-- 转发 -->
+            <!-- 转发/分享：面板里可以发给应用内会话、复制链接或走 Windows 系统分享 -->
             <Button x:Name="RepostButton"
                     Style="{StaticResource PanelBtnStyle}"
                     HorizontalAlignment="Center"
-                    ToolTipService.ToolTip="转发"
-                    Click="OnRepostClick">
+                    ToolTipService.ToolTip="分享"
+                    PointerEntered="OnRepostPointerEntered">
+                <Button.Flyout>
+                    <Flyout x:Name="ShareFlyout"
+                            Placement="Top"
+                            Opening="OnShareFlyoutOpening">
+                        <StackPanel Width="320"
+                                    Spacing="4">
+                            <TextBlock Text="分享给朋友"
+                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                       Margin="4,0,4,4" />
+
+                            <ListView x:Name="ShareTargetList"
+                                      MaxHeight="240"
+                                      Padding="0"
+                                      SelectionMode="None"
+                                      IsItemClickEnabled="True"
+                                      ItemClick="OnShareTargetClick"
+                                      Visibility="Collapsed">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ShareTargetRow">
+                                        <Grid MinHeight="40"
+                                              ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <PersonPicture Width="32"
+                                                           Height="32"
+                                                           ProfilePicture="{x:Bind Avatar}"
+                                                           Initials="{x:Bind Initials}" />
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{x:Bind Name}"
+                                                       Style="{StaticResource BodyTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                       VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+
+                            <StackPanel x:Name="ShareLoadingRow"
+                                        Orientation="Horizontal"
+                                        Spacing="8"
+                                        Margin="4,4,4,4"
+                                        Visibility="Collapsed">
+                                <ProgressRing x:Name="ShareTargetRing"
+                                              Width="16"
+                                              Height="16"
+                                              IsActive="False" />
+                                <TextBlock Text="正在读取朋友列表…"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+
+                            <TextBlock x:Name="ShareTargetStatus"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="4,2,4,2" />
+
+                            <Border Height="1"
+                                    Margin="0,4"
+                                    Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                            <!-- 命令行用系统按钮的悬停态，整行可点；不做并排等宽按钮 -->
+                            <Button HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Left"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Padding="12,8"
+                                    Click="OnShareCopyClick">
+                                <StackPanel Orientation="Horizontal"
+                                            Spacing="12">
+                                    <FontIcon FontSize="16"
+                                              Glyph="&#xE8C8;"
+                                              Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                    <TextBlock Text="复制链接"
+                                               Style="{StaticResource BodyTextBlockStyle}" />
+                                </StackPanel>
+                            </Button>
+                            <Button HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Left"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Padding="12,8"
+                                    Click="OnShareSystemClick">
+                                <StackPanel Orientation="Horizontal"
+                                            Spacing="12">
+                                    <FontIcon FontSize="16"
+                                              Glyph="&#xE72D;"
+                                              Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                    <TextBlock Text="系统分享…"
+                                               Style="{StaticResource BodyTextBlockStyle}" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Flyout>
+                </Button.Flyout>
                 <StackPanel>
                     <FontIcon FontSize="28" Glyph="&#xE72D;" Foreground="#FFFFFFFF" HorizontalAlignment="Center" />
                     <TextBlock x:Name="RepostCount" Text="0" FontSize="11" Foreground="#FFFFFFFF" HorizontalAlignment="Center" />
@@ -1023,5 +1175,154 @@
                 <FontIcon FontSize="16" Glyph="&#xE711;" Foreground="#FFFFFFFF" />
             </Button>
         </Grid>
+
+        <!-- 视频信息：系统 ContentDialog 默认样式（遮罩、卡片、按钮排布都交给系统），内容按 WinUI 3 属性行排版。
+             值由 OnContextVideoInfoClick 在弹出前填好；正文可选中复制。 -->
+        <ContentDialog x:Name="VideoInfoDialog"
+                       Title="视频信息"
+                       PrimaryButtonText="复制链接"
+                       SecondaryButtonText="复制视频 ID"
+                       CloseButtonText="关闭"
+                       DefaultButton="Close">
+            <ScrollViewer MaxHeight="420"
+                          HorizontalScrollBarVisibility="Disabled"
+                          VerticalScrollBarVisibility="Auto">
+                <Grid MinWidth="360"
+                      RowSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="88" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0"
+                               Text="标题"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Top" />
+                    <TextBlock x:Name="InfoTitleText"
+                               Grid.Row="0"
+                               Grid.Column="1"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                               TextWrapping="Wrap"
+                               IsTextSelectionEnabled="True" />
+
+                    <TextBlock Grid.Row="1"
+                               Text="作者"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Top" />
+                    <TextBlock x:Name="InfoAuthorText"
+                               Grid.Row="1"
+                               Grid.Column="1"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                               TextWrapping="Wrap"
+                               IsTextSelectionEnabled="True" />
+
+                    <TextBlock Grid.Row="2"
+                               Text="视频 ID"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Top" />
+                    <TextBlock x:Name="InfoIdText"
+                               Grid.Row="2"
+                               Grid.Column="1"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                               TextWrapping="Wrap"
+                               IsTextSelectionEnabled="True" />
+
+                    <TextBlock Grid.Row="3"
+                               Text="画面"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Top" />
+                    <TextBlock x:Name="InfoFrameText"
+                               Grid.Row="3"
+                               Grid.Column="1"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                               TextWrapping="Wrap"
+                               IsTextSelectionEnabled="True" />
+
+                    <TextBlock Grid.Row="4"
+                               Text="时长"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Top" />
+                    <TextBlock x:Name="InfoDurationText"
+                               Grid.Row="4"
+                               Grid.Column="1"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                               TextWrapping="Wrap"
+                               IsTextSelectionEnabled="True" />
+
+                    <TextBlock Grid.Row="5"
+                               Text="清晰度"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Top" />
+                    <TextBlock x:Name="InfoQualityText"
+                               Grid.Row="5"
+                               Grid.Column="1"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                               TextWrapping="Wrap"
+                               IsTextSelectionEnabled="True" />
+
+                    <TextBlock Grid.Row="6"
+                               Text="发布时间"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Top" />
+                    <TextBlock x:Name="InfoTimeText"
+                               Grid.Row="6"
+                               Grid.Column="1"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                               TextWrapping="Wrap"
+                               IsTextSelectionEnabled="True" />
+
+                    <TextBlock Grid.Row="7"
+                               Text="数据"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Top" />
+                    <TextBlock x:Name="InfoStatsText"
+                               Grid.Row="7"
+                               Grid.Column="1"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                               TextWrapping="Wrap"
+                               IsTextSelectionEnabled="True" />
+
+                    <TextBlock Grid.Row="8"
+                               Text="链接"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Top" />
+                    <TextBlock x:Name="InfoLinkText"
+                               Grid.Row="8"
+                               Grid.Column="1"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                               TextWrapping="Wrap"
+                               IsTextSelectionEnabled="True" />
+                </Grid>
+            </ScrollViewer>
+        </ContentDialog>
     </Grid>
 </UserControl>
