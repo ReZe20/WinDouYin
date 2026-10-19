@@ -21,6 +21,7 @@
                                   VideoWidth="{x:Bind Entry.Width, Mode=OneWay}"
                                   VideoHeight="{x:Bind Entry.Height, Mode=OneWay}"
                                   Author="{x:Bind Entry.Author, Mode=OneWay}"
+                                  AuthorId="{x:Bind Entry.AuthorId, Mode=OneWay}"
                                   TimeText="{x:Bind Entry.TimeText, Mode=OneWay}"
                                   Desc="{x:Bind Entry.Desc, Mode=OneWay}"
                                   Avatar="{x:Bind Entry.Avatar, Mode=OneWay}"

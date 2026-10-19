@@ -185,6 +185,53 @@ internal sealed class HttpRangeStream : Stream
     private long SafeLength() => _length < 0 ? 0 : _length;
 
     /// <summary>
+    /// 整段下载到指定文件（右键菜单「保存视频」用）：同一套 UA/Referer，但**不带 Range**，
+    /// 让服务端直接给完整 200。失败或取消时删掉半截文件，别在用户选的文件夹里留个坏 mp4。
+    /// </summary>
+    public static async Task DownloadToFileAsync(string url, string path, IProgress<long>? progress, CancellationToken ct)
+    {
+        bool created = false;
+        try
+        {
+            using var request = NewRequest(url, null, null);
+            using HttpResponseMessage response = await Http
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+                .ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+
+            await using Stream body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+            created = true;
+            byte[] buffer = new byte[81920];
+            long total = 0;
+            int got;
+            while ((got = await body.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+            {
+                await file.WriteAsync(buffer.AsMemory(0, got), ct).ConfigureAwait(false);
+                total += got;
+                progress?.Report(total);
+            }
+        }
+        catch
+        {
+            // 只删自己刚建出来的半截文件；CreateNew 撞上同名文件时绝不碰别人的
+            if (created)
+            {
+                try
+                {
+                    File.Delete(path);
+                }
+                catch (IOException)
+                {
+                    // 删不掉也不该盖住真正的下载错误
+                }
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>
     /// 回退路径：有些 CDN 节点不吃 Range，那就整段落到临时文件再播本地 mp4。
     /// 这条路径实测能拿到 200，代价是要等整个文件下完。
     /// </summary>

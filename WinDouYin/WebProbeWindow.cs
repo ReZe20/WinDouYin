@@ -220,7 +220,11 @@ internal sealed class WebProbeWindow : Window
             string? post = req.TryGetProperty("postData", out JsonElement pd) ? (pd.ValueKind == JsonValueKind.String ? pd.GetString() : pd.ToString()) : null;
             if (!string.IsNullOrEmpty(post))
             {
-                sb.Append("\n    body: ").Append(post.Length > 1200 ? post[..1200] + "…" : post);
+                // 分享卡/发送链要紧的字段（message_type、f9、ticket）在正文后半段，1200 会切断；
+                // 但身份令牌是凭据，落盘前先打码。
+                post = System.Text.RegularExpressions.Regex.Replace(post, "\"token\":\"[^\"]*\"", "\"token\":\"…\"");
+                int limit = url.Contains("/v1/message/send", StringComparison.OrdinalIgnoreCase) ? 20000 : 1200;
+                sb.Append("\n    body: ").Append(post.Length > limit ? post[..limit] + "…" : post);
             }
 
             Write(sb.ToString());

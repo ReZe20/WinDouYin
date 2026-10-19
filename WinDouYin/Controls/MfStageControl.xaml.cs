@@ -16,6 +16,7 @@ using Windows.Foundation;
 using Windows.Graphics;
 using Windows.Media.Core;
 using Windows.Media.Playback;
+using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
 using WinDouYin.Native;
 using WinDouYin.Service;
@@ -193,6 +194,13 @@ public sealed partial class MfStageControl : UserControl
         typeof(string),
         typeof(MfStageControl),
         new PropertyMetadata(null, OnItemIdChanged));
+
+    // 作者 uid：分享卡（message_type=8）内容 JSON 的 uid 字段，播放链不碰
+    public static readonly DependencyProperty AuthorIdProperty = DependencyProperty.Register(
+        nameof(AuthorId),
+        typeof(string),
+        typeof(MfStageControl),
+        new PropertyMetadata(null));
 
     // 音量：页面双向绑到共享设置 VM（改即防抖落盘），控件这边把它交给播放器
     public static readonly DependencyProperty VolumeProperty = DependencyProperty.Register(
@@ -883,6 +891,11 @@ public sealed partial class MfStageControl : UserControl
             _collectFlyout.Hide();
         }
 
+        if (ShareFlyout.IsOpen)
+        {
+            ShareFlyout.Hide();
+        }
+
         ClearDanmaku();
         StopLiveVideo();
 
@@ -1102,6 +1115,13 @@ public sealed partial class MfStageControl : UserControl
     {
         get => (string?)GetValue(ItemIdProperty);
         set => SetValue(ItemIdProperty, value);
+    }
+
+    /// <summary>作者 uid：分享卡内容 JSON 要带。</summary>
+    public string? AuthorId
+    {
+        get => (string?)GetValue(AuthorIdProperty);
+        set => SetValue(AuthorIdProperty, value);
     }
 
     /// <summary>自动连播（持久化设置）。开关的勾与这个值永远一致，两条页面也不会各说各话。</summary>
@@ -2589,6 +2609,258 @@ public sealed partial class MfStageControl : UserControl
     }
 
     private void OnPlayPauseClick(object sender, RoutedEventArgs e) => TogglePlayPause();
+
+    // ===== 视频画面右键菜单 =====
+    /// <summary>图文帖没有视频文件，保存与重载置灰；其余操作照常。</summary>
+    private void OnVideoContextMenuOpening(object? sender, object e)
+    {
+        if (_tornDown)
+        {
+            VideoContextMenu.Hide();
+            return;
+        }
+
+        bool video = ImageGallery.Visibility != Visibility.Visible
+            && _playing.Length > 0
+            && !_playing.StartsWith(ImageScheme, StringComparison.Ordinal);
+        CtxSaveVideo.IsEnabled = video;
+        CtxReload.IsEnabled = video;
+    }
+
+    /// <summary>视频信息：标题/作者/ID/画面/时长/清晰度/发布时间/计数/链接，主按钮复制链接、次按钮复制 ID。</summary>
+    private async void OnContextVideoInfoClick(object sender, RoutedEventArgs e)
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        bool image = ImageGallery.Visibility == Visibility.Visible;
+        double total = _player.PlaybackSession.NaturalDuration.TotalSeconds;
+        string quality = Quality.CurrentLabel;
+        if (quality.Length == 0 || quality == "清晰度")
+        {
+            quality = "默认";
+        }
+
+        string id = ItemId ?? string.Empty;
+        InfoTitleText.Text = OrDash(Desc);
+        InfoAuthorText.Text = OrDash(Author);
+        InfoIdText.Text = OrDash(id);
+        InfoFrameText.Text = image
+            ? "图文帖 · " + ImageCount() + " 张"
+            : VideoWidth > 0 && VideoHeight > 0 ? VideoWidth + " × " + VideoHeight : "—";
+        InfoDurationText.Text = image || total <= 0 ? "—" : FormatTime(total);
+        InfoQualityText.Text = image ? "—" : quality;
+        InfoTimeText.Text = OrDash(TimeText);
+        InfoStatsText.Text = "赞 " + CountText.Format(DiggRaw)
+            + " · 评 " + CountText.Format(CommentRaw)
+            + " · 藏 " + CountText.Format(CollectRaw)
+            + " · 转 " + CountText.Format(ShareRaw);
+        InfoLinkText.Text = id.Length > 0 ? "https://www.douyin.com/video/" + id : "—";
+
+        if (VideoInfoDialog.XamlRoot is null)
+        {
+            VideoInfoDialog.XamlRoot = XamlRoot;
+        }
+
+        try
+        {
+            ContentDialogResult result = await VideoInfoDialog.ShowAsync();
+            if (_tornDown)
+            {
+                return;
+            }
+
+            if (result == ContentDialogResult.Primary)
+            {
+                CopyShareLink();
+            }
+            else if (result == ContentDialogResult.Secondary)
+            {
+                CopyVideoId();
+            }
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 视频信息弹窗打不开 " + ex.GetType().Name + " · " + ex.Message);
+        }
+    }
+
+    private static string OrDash(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? "—" : value;
+
+    private void OnContextOpenBrowserClick(object sender, RoutedEventArgs e)
+    {
+        if (!TryShareLink(out string link))
+        {
+            return;
+        }
+
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(link) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 打不开浏览器 " + ex.GetType().Name + " · " + ex.Message);
+            Toast("打不开浏览器：" + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// 保存当前正在放的那条流（当前清晰度）。先让用户选文件夹，再按正文/作者 + 视频 id 起名；
+    /// 下载走 HttpRangeStream 同一套 UA/Referer，Range 不吃时的远端地址也能整段拉。
+    /// </summary>
+    private async void OnContextSaveVideoClick(object sender, RoutedEventArgs e)
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        string url = _playing;
+        if (url.Length == 0 || url.StartsWith(ImageScheme, StringComparison.Ordinal))
+        {
+            Toast("这条没有可保存的视频文件");
+            return;
+        }
+
+        try
+        {
+            var picker = new FolderPicker
+            {
+                SuggestedStartLocation = PickerLocationId.VideosLibrary,
+            };
+            picker.FileTypeFilter.Add("*");
+            IntPtr hwnd = Microsoft.UI.Win32Interop.GetWindowFromWindowId(HostWindow().Id);
+            InitializeWithWindow.Initialize(picker, hwnd);
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is null || _tornDown)
+            {
+                return;
+            }
+
+            string path = UniqueSavePath(folder.Path);
+            long lastReport = 0;
+            var progress = new Progress<long>(bytes =>
+            {
+                long now = Environment.TickCount64;
+                if (_tornDown || now - lastReport < 500)
+                {
+                    return;
+                }
+
+                lastReport = now;
+                Toast("正在保存视频… " + (bytes / 1048576.0).ToString("0.0") + " MB");
+            });
+
+            Toast("正在保存视频…");
+            await HttpRangeStream.DownloadToFileAsync(url, path, progress, CancellationToken.None);
+            if (!_tornDown)
+            {
+                Toast("视频已保存：" + path);
+            }
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 保存视频失败 " + ex.GetType().Name + " · " + ex.Message);
+            if (!_tornDown)
+            {
+                Toast("保存失败：" + ex.Message);
+            }
+        }
+    }
+
+    /// <summary>保存文件名：正文优先、没有就用作者，尾上挂视频 id 防重名；非法字符换成下划线。</summary>
+    private string UniqueSavePath(string folder)
+    {
+        string title = (Desc ?? string.Empty).Trim().ReplaceLineEndings(" ");
+        if (title.Length == 0)
+        {
+            title = (Author ?? string.Empty).Trim();
+        }
+
+        if (title.Length == 0)
+        {
+            title = "抖音视频";
+        }
+
+        char[] invalid = Path.GetInvalidFileNameChars();
+        var sb = new StringBuilder(title.Length);
+        foreach (char c in title)
+        {
+            sb.Append(invalid.Contains(c) ? '_' : c);
+        }
+
+        string name = sb.ToString().Trim().TrimEnd('.');
+        if (name.Length > 60)
+        {
+            name = name[..60].TrimEnd();
+        }
+
+        string id = ItemId ?? string.Empty;
+        if (id.Length > 0)
+        {
+            name += " - " + id;
+        }
+
+        string path = Path.Combine(folder, name + ".mp4");
+        for (int i = 2; File.Exists(path) && i < 1000; i++)
+        {
+            path = Path.Combine(folder, name + " (" + i + ").mp4");
+        }
+
+        return path;
+    }
+
+    private void CopyVideoId()
+    {
+        string id = ItemId ?? string.Empty;
+        if (id.Length == 0)
+        {
+            Toast("这条还没拿到 id");
+            return;
+        }
+
+        Windows.ApplicationModel.DataTransfer.DataPackage pkg = new();
+        pkg.SetText(id);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
+        Toast("视频 ID 已复制：" + id);
+    }
+
+    private void OnContextSystemShareClick(object sender, RoutedEventArgs e) => _ = OpenSystemShareAsync();
+
+    /// <summary>重新装载当前地址：先记住位置与播/停状态，再让 Load 走一遍完整开流（缓存命中会很快）。</summary>
+    private void OnContextReloadClick(object sender, RoutedEventArgs e)
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        string url = _playing;
+        if (url.Length == 0 || url.StartsWith(ImageScheme, StringComparison.Ordinal))
+        {
+            Toast("这条没有可重载的视频");
+            return;
+        }
+
+        MediaPlaybackSession session = _player.PlaybackSession;
+        double position = session.Position.TotalSeconds;
+        double total = session.NaturalDuration.TotalSeconds;
+        if (position > 0 && total > 0.5)
+        {
+            RememberProgress(url, position, total);
+        }
+
+        _pauseNextLoad = session.PlaybackState == MediaPlaybackState.Paused;
+        _playing = string.Empty;
+        Toast("正在重新加载视频…");
+        Load(url);
+    }
+
+    private void OnContextCopyLinkClick(object sender, RoutedEventArgs e) => CopyShareLink();
 
     private void TogglePlayPause()
     {
@@ -6508,28 +6780,242 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
-    /// 分享：把这条视频的链接送进剪贴板。站点没有给普通视频"取分享链接"的接口——
-    /// 网页端那个"复制链接"也是前端拼的 <c>https://www.douyin.com/video/&lt;aweme_id&gt;</c>。
+    /// 分享面板：应用内会话（发文本链）、复制链接、Windows 系统分享。
+    /// 站点没有普通视频"取分享链接"的接口——网页端也是前端拼 <c>https://www.douyin.com/video/&lt;aweme_id&gt;</c>。
     /// </summary>
-    private void OnRepostClick(object sender, RoutedEventArgs e)
+    private IReadOnlyList<ViewModels.ShareTargetRow> _shareTargets = Array.Empty<ViewModels.ShareTargetRow>();
+    private Task<IReadOnlyList<ViewModels.ShareTargetRow>>? _shareTargetsLoading;
+    private DateTimeOffset _shareTargetsAt;
+    private string _shareTargetsError = string.Empty;
+
+    /// <summary>悬停就先把会话列表拉上（NativeFeed 里还有 2 分钟缓存），点开面板不再干等。</summary>
+    private void OnRepostPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (_tornDown || !FeedService.Feed.IsLoggedIn || _shareTargets.Count > 0)
+        {
+            return;
+        }
+
+        _ = LoadShareTargetsAsync();
+    }
+
+    private async void OnShareFlyoutOpening(object? sender, object e)
     {
         if (_tornDown)
         {
             return;
         }
 
-        string id = ItemId ?? string.Empty;
-        if (id.Length == 0)
+        ShareTargetList.ItemsSource = null;
+        ShareTargetList.Visibility = Visibility.Collapsed;
+        ShareTargetStatus.Text = string.Empty;
+        ShareTargetRing.IsActive = false;
+        ShareLoadingRow.Visibility = Visibility.Collapsed;
+
+        if (!FeedService.Feed.IsLoggedIn)
         {
-            Toast("这条还没拿到 id，分享不了");
+            ShareTargetStatus.Text = "登录后可以把视频分享给朋友";
             return;
         }
 
-        string link = "https://www.douyin.com/video/" + id;
+        ShareLoadingRow.Visibility = Visibility.Visible;
+        ShareTargetRing.IsActive = true;
+        IReadOnlyList<ViewModels.ShareTargetRow> rows = await LoadShareTargetsAsync();
+        if (_tornDown)
+        {
+            return;
+        }
+
+        ShareTargetRing.IsActive = false;
+        ShareLoadingRow.Visibility = Visibility.Collapsed;
+        ShareTargetList.ItemsSource = rows;
+        ShareTargetList.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (rows.Count == 0)
+        {
+            ShareTargetStatus.Text = _shareTargetsError.Length > 0
+                ? "朋友列表没读回来：" + _shareTargetsError
+                : "还没有可以分享的会话";
+        }
+    }
+
+    private Task<IReadOnlyList<ViewModels.ShareTargetRow>> LoadShareTargetsAsync()
+    {
+        if (_shareTargets.Count > 0 && DateTimeOffset.UtcNow - _shareTargetsAt < TimeSpan.FromMinutes(2))
+        {
+            return Task.FromResult(_shareTargets);
+        }
+
+        return _shareTargetsLoading ??= LoadShareTargetsCoreAsync();
+    }
+
+    private async Task<IReadOnlyList<ViewModels.ShareTargetRow>> LoadShareTargetsCoreAsync()
+    {
+        try
+        {
+            IReadOnlyList<NativeConversation> list =
+                await FeedService.Feed.ImConversationsAsync(force: false, CancellationToken.None);
+            var rows = list
+                .Where(static c => c.Ticket.Length > 0)
+                .Take(8)
+                .Select(static c => new ViewModels.ShareTargetRow(c))
+                .ToList();
+            _shareTargets = rows;
+            _shareTargetsAt = DateTimeOffset.UtcNow;
+            _shareTargetsError = string.Empty;
+            return rows;
+        }
+        catch (Exception ex)
+        {
+            _shareTargetsError = ex.GetType().Name + " · " + ex.Message;
+            MfLog.Write("app: 分享会话列表读取失败 " + ex.GetType().Name + " · " + ex.Message);
+            return Array.Empty<ViewModels.ShareTargetRow>();
+        }
+        finally
+        {
+            _shareTargetsLoading = null;
+        }
+    }
+
+    /// <summary>点会话发一张视频分享卡（message_type=8，形状照官网分享实录）。</summary>
+    private async void OnShareTargetClick(object sender, ItemClickEventArgs e)
+    {
+        if (_tornDown || e.ClickedItem is not ViewModels.ShareTargetRow row)
+        {
+            return;
+        }
+
+        ShareFlyout.Hide();
+        if (!TryShareLink(out _))
+        {
+            return;
+        }
+
+        var card = new NativeShareCard(
+            ItemId ?? string.Empty,
+            ShareTitle(),
+            Cover ?? string.Empty,
+            VideoWidth,
+            VideoHeight,
+            AuthorId ?? string.Empty,
+            Avatar ?? string.Empty);
+        Toast("正在分享给 " + row.Name + "…");
+        try
+        {
+            var (ok, _, note) = await FeedService.Feed.ImSendShareAsync(
+                row.Conversation, card, CancellationToken.None);
+            if (_tornDown)
+            {
+                return;
+            }
+
+            Toast(ok ? "已分享给 " + row.Name : "分享失败：" + note);
+        }
+        catch (Exception ex)
+        {
+            if (!_tornDown)
+            {
+                Toast("分享失败：" + ex.Message);
+            }
+        }
+    }
+
+    private void OnShareCopyClick(object sender, RoutedEventArgs e)
+    {
+        ShareFlyout.Hide();
+        CopyShareLink();
+    }
+
+    /// <summary>复制站点拼出来的视频链接（分享面板与右键菜单共用）。</summary>
+    private void CopyShareLink()
+    {
+        if (!TryShareLink(out string link))
+        {
+            return;
+        }
+
         Windows.ApplicationModel.DataTransfer.DataPackage pkg = new();
         pkg.SetText(link);
         Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
         Toast("分享链接已复制：" + link);
+    }
+
+    private void OnShareSystemClick(object sender, RoutedEventArgs e)
+    {
+        ShareFlyout.Hide();
+        _ = OpenSystemShareAsync();
+    }
+
+    /// <summary>
+    /// Windows 系统分享（分享面板与右键菜单共用）：先把视频 id 换成官网同款
+    /// <c>v.douyin.com</c> 短链，失败才回退规范长链；分享面板里的「复制链接」仍用长链。
+    /// </summary>
+    private async Task OpenSystemShareAsync()
+    {
+        if (!TryShareLink(out string link))
+        {
+            return;
+        }
+
+        // 标题/长链在等待短链之前就定格：请求途中换台也不能把旧链接配上新标题
+        string title = ShareTitle();
+        string id = ItemId ?? string.Empty;
+        if (id.Length > 0)
+        {
+            Toast("正在生成分享链接…");
+            (string shortUrl, string note) = await FeedService.Feed.ShortLinkAsync(id, CancellationToken.None);
+            if (_tornDown)
+            {
+                return;
+            }
+
+            if (shortUrl.Length > 0)
+            {
+                link = shortUrl;
+            }
+            else
+            {
+                MfLog.Write("app: 短链生成失败，系统分享回退长链 · " + note);
+            }
+        }
+
+        try
+        {
+            IntPtr hwnd = Microsoft.UI.Win32Interop.GetWindowFromWindowId(HostWindow().Id);
+            SystemShare.Show(hwnd, title, link, "抖音视频");
+            Toast("已打开系统分享");
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 系统分享打不开 " + ex.GetType().Name + " · " + ex.Message);
+            Toast("系统分享打不开：" + ex.Message);
+        }
+    }
+
+    private bool TryShareLink(out string link)
+    {
+        string id = ItemId ?? string.Empty;
+        if (id.Length == 0)
+        {
+            link = string.Empty;
+            Toast("这条还没拿到 id，分享不了");
+            return false;
+        }
+
+        link = "https://www.douyin.com/video/" + id;
+        return true;
+    }
+
+    /// <summary>分享文本的标题：优先后半段描述，没有就用作者，再兜底一句通用文案。</summary>
+    private string ShareTitle()
+    {
+        string desc = (Desc ?? string.Empty).Trim().ReplaceLineEndings(" ");
+        if (desc.Length > 0)
+        {
+            return desc.Length > 60 ? desc[..60] + "…" : desc;
+        }
+
+        string author = (Author ?? string.Empty).Trim();
+        return author.Length > 0 ? "@" + author + " 的视频" : "分享一条视频";
     }
 
     /// <summary>
