@@ -6,6 +6,7 @@
     xmlns:controls="using:CommunityToolkit.WinUI.Controls"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:root="using:WinDouYin"
     xmlns:viewmodels="using:WinDouYin.ViewModels"
     d:DataContext="{d:DesignInstance Type=viewmodels:SettingsViewModel}"
     mc:Ignorable="d"
@@ -33,11 +34,18 @@
                     <controls:SettingsCard.HeaderIcon>
                         <FontIcon Glyph="&#xE8A1;" />
                     </controls:SettingsCard.HeaderIcon>
+                    <!-- AOT 收口：原先用 DisplayMemberPath/SelectedValuePath 两个字符串路径让控件反射取属性，
+                         裁剪后属性元数据不保证还在（警告 WMC1510）。改成 ItemTemplate + x:Bind 的具名绑定，
+                         选中项直接绑 AppPage 本身，Tag 的读写收在 SelectedStartupPage 里。视觉与原来一致。 -->
                     <ComboBox MinWidth="150"
                               ItemsSource="{x:Bind ViewModel.AppSettingsVM.StartupPageOptions}"
-                              SelectedValuePath="Tag"
-                              SelectedValue="{x:Bind ViewModel.AppSettingsVM.StartupPage, Mode=TwoWay}"
-                              DisplayMemberPath="DisplayName" />
+                              SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedStartupPage, Mode=TwoWay}">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="root:AppPage">
+                                <TextBlock Text="{x:Bind DisplayName}" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
                 </controls:SettingsCard>
 
                 <TextBlock x:Uid="Settings_ResetHeader" Margin="5,10,0,10" />

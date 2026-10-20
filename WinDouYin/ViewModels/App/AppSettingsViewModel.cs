@@ -11,7 +11,19 @@ public partial class AppSettingsViewModel : ObservableObject
 
     /// <summary>启动页面 Tag，取值见 <see cref="AppPages.StartupChoices"/>。</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedStartupPage))]
     public partial string StartupPage { get; set; } = "Featured";
+
+    /// <summary>
+    /// 下拉框那格实际选中的页面对象：读走 <see cref="AppPages.Find"/>，写回落到 <see cref="StartupPage"/>
+    /// （落盘的仍是那个 Tag 字符串，口径没变）。AOT 收口时用它替掉 ComboBox 的
+    /// DisplayMemberPath/SelectedValuePath 反射路径——那两条在裁剪后不保证还能解析。
+    /// </summary>
+    public AppPage SelectedStartupPage
+    {
+        get => AppPages.Find(StartupPage) ?? AppPages.StartupChoices[0];
+        set => StartupPage = value.Tag;
+    }
 
     /// <summary>播放音量（0~100）。播放组件按这个值同时设两个声道，换台才不会掉回 100%。</summary>
     [ObservableProperty]

@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Windows.Graphics;
 using WinDouYin.Controls;
+using WinDouYin.Native;
 using WinDouYin.ViewModels;
 using WinDouYin.Views;
 
@@ -66,6 +67,14 @@ public sealed partial class MainWindow : Window
         AccountBadgeHost.MessagesRequested += OnMessagesRequested;
         MessagesLayer.ShareOpenRequested += OnShareOpenRequested;
         LoginOverlayPanel.DismissRequested += CloseLoginDialog;
+
+        // 顶部搜索框：聚焦/输入给热搜建议，回车或点建议进搜索页
+        TitleBarSearchBox.TextChanged += OnSearchTextChanged;
+        TitleBarSearchBox.SuggestionChosen += OnSearchSuggestionChosen;
+        TitleBarSearchBox.QuerySubmitted += OnSearchQuerySubmitted;
+        TitleBarSearchBox.GotFocus += OnSearchBoxGotFocus;
+        TitleBarSearchBox.LostFocus += OnSearchBoxLostFocus;
+        RootLayout.Loaded += (_, _) => _ = EnsureHotSearchAsync();
 
         // 退出登录时消息面板不能还挂着上一个号的会话
         ((App)Application.Current).ViewModel.LoginVM.PropertyChanged += (_, e) =>
@@ -170,6 +179,138 @@ public sealed partial class MainWindow : Window
 
     private void OnMessagesCloseClick(object? sender, EventArgs e) =>
         MessagesSplit.IsPaneOpen = false;
+
+    // ===== 顶部搜索框 =====
+
+    private IReadOnlyList<NativeHotSearch> _hotSearches = [];
+    private bool _hotSearchLoading;
+    // AutoSuggestBox 自身不拿焦点（焦点在内层 TextBox 上），它的 FocusState 一直是 Unfocused；
+    // 面板开合只能靠这两个路由事件记账
+    private bool _searchBoxFocused;
+
+    private void OnSearchBoxGotFocus(object sender, RoutedEventArgs e)
+    {
+        _searchBoxFocused = true;
+        // 焦点刚落到内层 TextBox 时开列表不可靠，等这一拍聚焦流程走完再摆
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_searchBoxFocused)
+            {
+                _ = EnsureHotSearchAsync();
+            }
+        });
+    }
+
+    private void OnSearchBoxLostFocus(object sender, RoutedEventArgs e) => _searchBoxFocused = false;
+
+    /// <summary>热搜榜只取一次（进程内缓存）：搜索框聚焦时给建议，取不到就只留手输。</summary>
+    private async Task EnsureHotSearchAsync()
+    {
+        if (_hotSearches.Count > 0 || _hotSearchLoading)
+        {
+            ShowSearchSuggestions(TitleBarSearchBox.Text);
+            return;
+        }
+
+        _hotSearchLoading = true;
+        try
+        {
+            // 签名与 65KB 报文解析都是同步活，扔线程池；回来再摆建议
+            _hotSearches = await Task.Run(() => FeedService.Feed.HotSearchAsync(CancellationToken.None));
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 热搜取不到 " + ex.GetType().Name + " · " + ex.Message);
+        }
+        finally
+        {
+            _hotSearchLoading = false;
+        }
+
+        ShowSearchSuggestions(TitleBarSearchBox.Text);
+    }
+
+    private void OnSearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput)
+        {
+            ShowSearchSuggestions(sender.Text);
+        }
+    }
+
+    private void OnSearchSuggestionChosen(AutoSuggestBox sender, AutoSuggestBoxSuggestionChosenEventArgs args)
+    {
+        if (args.SelectedItem is SearchSuggestion suggestion)
+        {
+            sender.Text = suggestion.Word;
+        }
+    }
+
+    private void OnSearchQuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        string keyword = (args.QueryText ?? string.Empty).Trim();
+        if (keyword.Length == 0 && args.ChosenSuggestion is SearchSuggestion chosen)
+        {
+            keyword = chosen.Word.Trim();
+        }
+
+        if (keyword.Length == 0)
+        {
+            return;
+        }
+
+        sender.Text = keyword;
+        sender.IsSuggestionListOpen = false;
+        OpenSearch(keyword);
+    }
+
+    /// <summary>
+    /// 空输入给热搜前 10；手输时最上面一条是"搜索这句话"，下面再列命中的热搜词。
+    /// 热搜没取到也照样给手输那一条，面板不会因为榜单失败而整块不出现。
+    /// </summary>
+    private void ShowSearchSuggestions(string text)
+    {
+        if (!_searchBoxFocused)
+        {
+            return;
+        }
+
+        string query = (text ?? string.Empty).Trim();
+        var items = new List<SearchSuggestion>();
+        if (query.Length > 0)
+        {
+            items.Add(SearchSuggestion.ForQuery(query));
+        }
+
+        for (int i = 0; i < _hotSearches.Count && items.Count < 10; i++)
+        {
+            NativeHotSearch hot = _hotSearches[i];
+            if (string.Equals(hot.Word, query, StringComparison.Ordinal)
+                || (query.Length > 0 && !hot.Word.Contains(query, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            items.Add(SearchSuggestion.ForHot(hot.Word, i + 1, hot.HotValue));
+        }
+
+        TitleBarSearchBox.ItemsSource = items;
+        TitleBarSearchBox.IsSuggestionListOpen = items.Count > 0;
+    }
+
+    private void OpenSearch(string keyword)
+    {
+        if (ContentFrame.CurrentSourcePageType == typeof(SearchPage) && ContentFrame.Content is SearchPage page)
+        {
+            page.Search(keyword);
+            return;
+        }
+
+        if (!ContentFrame.Navigate(typeof(SearchPage), keyword))
+        {
+            MfLog.Write("app: 搜索页导航失败 " + keyword);
+        }
+    }
 
     /// <summary>聊天里点分享卡：取这条视频的详情，在主窗口 ContentFrame 中导航到 SharedVideoPage。</summary>
     private async void OnShareOpenRequested(object? sender, ShareOpenEventArgs e)

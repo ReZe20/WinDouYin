@@ -72,7 +72,7 @@ public sealed class RelationPostRow
 /// 「关注」页的数据：关注/粉丝两档各留一份缓存，续页用 max_time；
 /// 选中某个用户后按 sec_uid 拉他的资料（就是行本身）与作品列表。
 /// </summary>
-public sealed class FollowingViewModel : INotifyPropertyChanged
+public sealed partial class FollowingViewModel : INotifyPropertyChanged
 {
     private readonly SemaphoreSlim _loadLock = new(1, 1);
     private readonly SemaphoreSlim _postLock = new(1, 1);

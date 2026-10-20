@@ -1436,7 +1436,7 @@ public sealed partial class VideoStageControl : UserControl
     }
 
     /// <summary>进度条拖拽气泡的值转换：秒数显示成 mm:ss。</summary>
-    private sealed class SecondsToolTipConverter : IValueConverter
+    private sealed partial class SecondsToolTipConverter : IValueConverter
     {
         public object Convert(object value, Type targetType, object parameter, string language) =>
             value is double seconds ? FormatTime(seconds) : string.Empty;

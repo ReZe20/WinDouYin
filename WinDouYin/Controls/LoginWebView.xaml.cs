@@ -737,7 +737,7 @@ public sealed partial class LoginWebView : UserControl
 /// <summary>
 /// 登录框自己的日志，落在 %LocalAppData%\WinDouYin\webview.log（每次进程第一行时截断）。
 /// 裁剪这类事只在界面里说一句话，出了偏差要看的是"到底裁到了哪个元素、多大、缩放多少"，
-/// 所以状态话也照抄一份到这儿。和 vlc.log 一个套路：常驻 writer，别逐条开关文件。
+/// 所以状态话也照抄一份到这儿。口径与其余日志一致：常驻 writer，别逐条开关文件。
 /// </summary>
 internal static class WebLog
 {

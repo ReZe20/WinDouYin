@@ -51,15 +51,18 @@ public sealed partial class ForYouViewModel : ObservableObject
     private int _index = -1;
     private Task? _fetching;
 
+    // AOT 收口：[ObservableProperty] 走 partial 属性而不是字段。字段式生成的代码要靠运行时反射拿
+    // 属性信息，WinUI 3 / Native AOT 下不兼容（警告 MVVMTK0045）；partial 属性让源生成器把
+    // INotifyPropertyChanged 与 WinRT 投影都直接写死在编译期，OnXxxChanged 钩子名不变。
     [ObservableProperty]
-    private VideoItem? current;
+    public partial VideoItem? Current { get; set; }
 
     /// <summary>下一条：播放组件拿它做预载（静音候场），滚动到它时即刻切换。</summary>
     [ObservableProperty]
-    private VideoItem? next;
+    public partial VideoItem? Next { get; set; }
 
     [ObservableProperty]
-    private string status = string.Empty;
+    public partial string Status { get; set; } = string.Empty;
 
     public ForYouViewModel()
     {

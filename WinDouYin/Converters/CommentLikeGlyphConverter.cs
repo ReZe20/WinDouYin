@@ -7,7 +7,7 @@ namespace WinDouYin.Converters;
 /// VM 只吐"赞没赞过"，字形是视图的事。码位与弹幕那颗心相同，但两边各用一个转换器——
 /// 将来动一处的视觉不会牵动另一处。
 /// </summary>
-public sealed class CommentLikeGlyphConverter : IValueConverter
+public sealed partial class CommentLikeGlyphConverter : IValueConverter
 {
     /// <summary>空心字形（没赞过）。</summary>
     public const string OutlineGlyph = "\uEB51";

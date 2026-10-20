@@ -8,7 +8,7 @@ namespace WinDouYin.Converters;
 /// 评论点赞那颗心的颜色：赞过用**系统强调色**，没赞过用三级文字色。
 /// 评论面板按用户要求走 WinUI 3 设计语言，不掺抖音红（弹幕列表那枚红心是另一套）。
 /// </summary>
-public sealed class CommentLikeBrushConverter : IValueConverter
+public sealed partial class CommentLikeBrushConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, string language)
     {

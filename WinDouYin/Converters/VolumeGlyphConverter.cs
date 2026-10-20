@@ -6,7 +6,7 @@ namespace WinDouYin.Converters;
 /// 音量图标：0（静音）与大于 0 用两枚不同的字形。
 /// VM 只吐"音量是多少"这一个数，具体用哪个图标是视图的事，中间就这一层（跟 BoolToVisibility 一个道理）。
 /// </summary>
-public sealed class VolumeGlyphConverter : IValueConverter
+public sealed partial class VolumeGlyphConverter : IValueConverter
 {
     /// <summary>静音字形（用户 2026-10-14 点名用这枚）。</summary>
     public const string MuteGlyph = "\uE74F";

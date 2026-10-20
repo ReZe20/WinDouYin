@@ -14,7 +14,7 @@ namespace WinDouYin;
 /// 异步段一律 ConfigureAwait(false)：这条流的调用方可能是 UI 线程（装载），但网络续体绝不该弹回 UI——
 /// 首块的 1MB 落在哪个线程上读，就是哪个线程在等磁盘/网络。
 /// </summary>
-internal sealed class HttpRangeStream : Stream
+internal sealed partial class HttpRangeStream : Stream
 {
     private static readonly HttpClient Http = new();
 

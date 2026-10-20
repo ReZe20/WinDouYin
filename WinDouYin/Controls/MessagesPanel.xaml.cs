@@ -481,7 +481,7 @@ public sealed partial class MessagesPanel : UserControl
 }
 
 /// <summary>按消息种类挑气泡模板：系统提示居中，自己的靠右，别人的靠左。</summary>
-public sealed class ChatTemplateSelector : DataTemplateSelector
+public sealed partial class ChatTemplateSelector : DataTemplateSelector
 {
     public DataTemplate? IncomingTemplate { get; set; }
 
