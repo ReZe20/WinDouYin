@@ -12,6 +12,7 @@ using Windows.Foundation;
 using Windows.Graphics;
 using Windows.Media.Core;
 using Windows.Media.Playback;
+using WinDouYin.Service;
 
 namespace WinDouYin;
 
@@ -78,6 +79,9 @@ public sealed partial class MiniPlayerWindow : Window
 
     /// <summary>已经收过场了（含"静默关"）：回调只跑一次。</summary>
     private bool _closed;
+
+    /// <summary>使用账本：上一次计时的时刻（0 = 当前没在放）。小窗接管时舞台那边跳开，由这里记。</summary>
+    private long _watchLastMs;
 
     // 页面拆掉时接过来的东西：源与落地文件（见 AdoptPlayback）。
     // 非空就说明"这条视频现在归小窗自己放了"——关窗时要把它停掉并延后收尸。
@@ -180,6 +184,8 @@ public sealed partial class MiniPlayerWindow : Window
         Closed += (_, _) =>
         {
             _tick.Stop();
+            _watchLastMs = 0;
+            UsageStore.Flush();   // 小窗关掉这一下把还没落盘的观看秒数写掉
             player.PlaybackSession.PlaybackStateChanged -= _stateChanged;
             if (Current == this)
             {
@@ -286,6 +292,7 @@ public sealed partial class MiniPlayerWindow : Window
         }
 
         MediaPlaybackSession session = _player.PlaybackSession;
+        AccumulateWatchTime(session);
         double total = session.NaturalDuration.TotalSeconds;
         double seconds = session.Position.TotalSeconds;
 
@@ -303,6 +310,40 @@ public sealed partial class MiniPlayerWindow : Window
         }
 
         PlayPauseIcon.Glyph = session.PlaybackState == MediaPlaybackState.Playing ? "\uE769" : "\uE768";
+    }
+
+    /// <summary>
+    /// 使用账本：小窗里实际播放了多久。舞台把小窗开着时自己不计时（见 MfStageControl.AccumulateWatchTime），
+    /// 页面拆掉、播放器整套交给小窗之后也由这里接着记——不然挂在小窗看一小时，热力图上会是空的。
+    /// </summary>
+    private void AccumulateWatchTime(MediaPlaybackSession session)
+    {
+        if (_closed || session.PlaybackState != MediaPlaybackState.Playing)
+        {
+            _watchLastMs = 0;
+            return;
+        }
+
+        long now = Environment.TickCount64;
+        if (_watchLastMs == 0)
+        {
+            _watchLastMs = now;
+            return;
+        }
+
+        long delta = now - _watchLastMs;
+        _watchLastMs = now;
+        if (delta <= 0)
+        {
+            return;
+        }
+
+        if (delta > 5000)
+        {
+            delta = 5000;   // 与舞台同一条：长卡顿不算连续观看
+        }
+
+        UsageStore.AddWatch(TimeSpan.FromMilliseconds(delta));
     }
 
     private void OnProgressChanged(object sender, RangeBaseValueChangedEventArgs e)

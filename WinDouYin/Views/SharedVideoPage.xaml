@@ -52,18 +52,6 @@
             </StackPanel>
         </Border>
 
-        <!-- 返回键直接浮在视频上，不单独占一行 -->
-        <Button Click="OnBackClick"
-                HorizontalAlignment="Left"
-                VerticalAlignment="Top"
-                Margin="12"
-                Padding="8"
-                Background="#66000000"
-                BorderThickness="0"
-                ToolTipService.ToolTip="返回">
-            <FontIcon Glyph="&#xE72B;"
-                      FontSize="16"
-                      Foreground="White" />
-        </Button>
+        <!-- 返回键不再浮在画面上：归左栏那颗 NavigationView 原生 BackButton -->
     </Grid>
 </Page>

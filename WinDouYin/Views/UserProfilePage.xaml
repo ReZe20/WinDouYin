@@ -40,28 +40,20 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 页头：返回 + 页名；正在取时右边转一圈（翻页也走同一颗）。 -->
+        <!-- 页头：页名；正在取时右边转一圈（翻页也走同一颗）。返回归左栏那颗 NavigationView BackButton，
+             本人主页是根页面、回访栈是空的，那颗自然不出现——原来靠 BackVisibility 分的那一档不用在这儿做了。 -->
         <Grid Grid.Row="0" Margin="24,16,24,12" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <Button Click="OnBackClick"
-                    AutomationProperties.Name="返回"
-                    ToolTipService.ToolTip="返回"
-                    VerticalAlignment="Center">
-                <FontIcon Glyph="&#xE72B;" FontSize="16" />
-            </Button>
-
-            <TextBlock Grid.Column="1"
-                       Text="个人主页"
+            <TextBlock Text="{x:Bind ViewModel.PageTitle, Mode=OneWay}"
                        Style="{StaticResource SubtitleTextBlockStyle}"
                        VerticalAlignment="Center"
                        TextTrimming="CharacterEllipsis" />
 
-            <ProgressRing Grid.Column="2"
+            <ProgressRing Grid.Column="1"
                           Width="20"
                           Height="20"
                           IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}"
@@ -72,6 +64,7 @@
                       Grid.Row="1"
                       VerticalScrollBarVisibility="Auto"
                       VerticalScrollMode="Auto"
+                      Visibility="{x:Bind ViewModel.SelfProfileBodyVisibility, Mode=OneWay}"
                       ViewChanged="OnScrollChanged">
             <StackPanel Padding="24,0,24,32">
 
@@ -328,13 +321,108 @@
                     </Grid>
                 </Border>
 
-                <!-- 一级页签：作品（带计数）/ 推荐 / 喜欢 -->
+                <!-- 本机使用热力图：只有本人「账号」页亮。数据是本机的观看账本（每天累计播放了多久），
+                     不是作品发布量，也不是账号侧的播放/点赞——那些拿不到按天的流水。
+                     53 列 × 7 行，列=周（周日起），格子 tooltip 给日期与时长。 -->
+                <Border Margin="0,12,0,0"
+                        Padding="16"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{ThemeResource OverlayCornerRadius}"
+                        Visibility="{x:Bind ViewModel.HeatmapVisibility, Mode=OneWay}">
+                    <StackPanel Spacing="10">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="使用热力图"
+                                       Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock Text="近一年每日观看时长（本机记录）"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+
+                        <!-- Viewbox 负责随窗宽等比缩：宽窗按 1056 的原始格子尺寸排，窄窗整体缩，格子始终保持正方形 -->
+                        <Viewbox MaxWidth="1060"
+                                 HorizontalAlignment="Left"
+                                 Stretch="Uniform">
+                            <ItemsRepeater ItemsSource="{x:Bind ViewModel.Heatmap.Weeks, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Orientation="Horizontal" Spacing="4" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:UsageHeatmapWeek">
+                                        <ItemsRepeater ItemsSource="{x:Bind Days}">
+                                            <ItemsRepeater.Layout>
+                                                <StackLayout Orientation="Vertical" Spacing="4" />
+                                            </ItemsRepeater.Layout>
+                                            <ItemsRepeater.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:UsageHeatmapDay">
+                                                    <Border Width="16"
+                                                            Height="16"
+                                                            CornerRadius="3"
+                                                            Background="{x:Bind Fill}"
+                                                            ToolTipService.ToolTip="{x:Bind Tooltip}" />
+                                                </DataTemplate>
+                                            </ItemsRepeater.ItemTemplate>
+                                        </ItemsRepeater>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </Viewbox>
+
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock Text="{x:Bind ViewModel.Heatmap.Summary, Mode=OneWay}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       VerticalAlignment="Center" />
+
+                            <!-- 图例：少 → 多；不写具体档位，时长在每格 tooltip 里 -->
+                            <StackPanel Grid.Column="1"
+                                        Orientation="Horizontal"
+                                        Spacing="3"
+                                        VerticalAlignment="Center">
+                                <TextBlock Text="少"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                           VerticalAlignment="Center" />
+                                <Border Width="12" Height="12" CornerRadius="2" Background="{x:Bind ViewModel.Heatmap.EmptyBrush, Mode=OneWay}" />
+                                <Border Width="12" Height="12" CornerRadius="2" Background="{x:Bind ViewModel.Heatmap.Level1Brush, Mode=OneWay}" />
+                                <Border Width="12" Height="12" CornerRadius="2" Background="{x:Bind ViewModel.Heatmap.Level2Brush, Mode=OneWay}" />
+                                <Border Width="12" Height="12" CornerRadius="2" Background="{x:Bind ViewModel.Heatmap.Level3Brush, Mode=OneWay}" />
+                                <Border Width="12" Height="12" CornerRadius="2" Background="{x:Bind ViewModel.Heatmap.Level4Brush, Mode=OneWay}" />
+                                <TextBlock Text="多"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock Text="{x:Bind ViewModel.Heatmap.Note, Mode=OneWay}"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                   TextWrapping="Wrap"
+                                   Visibility="{x:Bind ViewModel.Heatmap.NoteVisibility, Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 一级页签：作品（带计数）/ 推荐 / 喜欢；本人页再多两枚只读自己账号的档 -->
                 <SelectorBar x:Name="TabsBar"
                              Margin="0,4,0,0"
                              SelectionChanged="OnTabChanged">
                     <SelectorBarItem x:Name="WorksTabItem" Text="{x:Bind ViewModel.WorksHeaderLine, Mode=OneWay}" />
                     <SelectorBarItem x:Name="RecommendTabItem" Text="推荐" />
                     <SelectorBarItem x:Name="LikesTabItem" Text="喜欢" />
+                    <!-- 只有自己的页面摆：collects/* 与 history/read 读的都是本账号，他人主页没有这两档 -->
+                    <SelectorBarItem x:Name="FavoriteTabItem"
+                                     Text="收藏"
+                                     Visibility="{x:Bind ViewModel.SelfOnlyTabVisibility, Mode=OneWay}" />
+                    <SelectorBarItem x:Name="HistoryTabItem"
+                                     Text="观看历史"
+                                     Visibility="{x:Bind ViewModel.SelfOnlyTabVisibility, Mode=OneWay}" />
                 </SelectorBar>
 
                 <!-- 二级页签只在「作品」下出现；合集/短剧按资料的 is_mix_user / is_series_user 决定摆不摆 -->
@@ -349,6 +437,45 @@
                                      Text="短剧"
                                      Visibility="{x:Bind ViewModel.SeriesSectionVisibility, Mode=OneWay}" />
                 </SelectorBar>
+
+                <!-- 收藏下的二级页签：官方还有 音乐 / 合集 / 短剧 三档，端点没实测就先不摆（摆了也只会是空壳） -->
+                <SelectorBar x:Name="FavoriteSectionsBar"
+                             Visibility="{x:Bind ViewModel.FavoriteSectionsVisibility, Mode=OneWay}"
+                             SelectionChanged="OnFavoriteSectionChanged">
+                    <SelectorBarItem x:Name="FoldersSectionItem" Text="收藏夹" />
+                    <SelectorBarItem x:Name="FavoriteVideosSectionItem" Text="视频" />
+                </SelectorBar>
+
+                <!-- 点开某个收藏夹后的夹头：返回 + 夹名 + 条数（照官方夹内页那一行） -->
+                <Grid Margin="0,8,0,0"
+                      ColumnSpacing="12"
+                      Visibility="{x:Bind ViewModel.FolderHeaderVisibility, Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Button Click="OnFolderBackClick"
+                            AutomationProperties.Name="返回收藏夹"
+                            ToolTipService.ToolTip="返回收藏夹"
+                            VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE72B;" FontSize="16" />
+                    </Button>
+
+                    <TextBlock Grid.Column="1"
+                               Text="{x:Bind ViewModel.OpenedFolderName, Mode=OneWay}"
+                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+
+                    <TextBlock Grid.Column="2"
+                               Text="{x:Bind ViewModel.OpenedFolderCountText, Mode=OneWay}"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Center" />
+                </Grid>
 
                 <Grid Margin="0,8,0,0">
                     <!-- 作品 / 喜欢：竖封面。原来压在封面上的点赞数移到卡底信息区，封面只留置顶/图文角标，
@@ -434,6 +561,20 @@
                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                            VerticalAlignment="Center" />
                                             </StackPanel>
+
+                                            <!-- 观看历史档多一行"什么时候看过"（aweme_date，不是发布时间）；作品/喜欢两档收起 -->
+                                            <StackPanel Orientation="Horizontal"
+                                                        Spacing="6"
+                                                        Visibility="{x:Bind WatchedAtVisibility}">
+                                                <FontIcon FontSize="14"
+                                                          Glyph="&#xE81C;"
+                                                          Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                          VerticalAlignment="Center" />
+                                                <TextBlock Text="{x:Bind WatchedAtText}"
+                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                           VerticalAlignment="Center" />
+                                            </StackPanel>
                                         </StackPanel>
                                     </StackPanel>
                                 </Button>
@@ -496,6 +637,47 @@
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>
 
+                    <!-- 收藏夹格子：一张 collects_cover 封面 + 夹名 + 条数。
+                         官方卡面上那排 5 枚小封面是页面按夹逐发 collects/video/list 拼出来的（84 夹就是 84 发），
+                         这里只用回包自带的单封面。没封面时垫一枚文件夹字形，不留黑块。 -->
+                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.CollectFolders}"
+                                   Visibility="{x:Bind ViewModel.FolderGridVisibility, Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <UniformGridLayout MinItemWidth="240"
+                                               MinColumnSpacing="12"
+                                               MinRowSpacing="16"
+                                               ItemsStretch="Fill" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="vm:UserProfileCollectFolderRow">
+                                <Button Style="{StaticResource ProfileCardButtonStyle}"
+                                        Tag="{x:Bind Id}"
+                                        Click="OnFolderClick">
+                                    <StackPanel>
+                                        <Grid Height="160"
+                                              Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                            <FontIcon Glyph="&#xE8B7;"
+                                                      FontSize="40"
+                                                      HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center"
+                                                      Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                            <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
+                                        </Grid>
+                                        <StackPanel Padding="12" Spacing="6">
+                                            <TextBlock Text="{x:Bind Name}"
+                                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                       MaxLines="1"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{x:Bind CountText}"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+
                     <!-- 推荐档：官方在他人主页就是这一句，且实测连请求都不发，所以我们也不假装去取 -->
                     <TextBlock Text="{x:Bind ViewModel.RecommendNotice, Mode=OneWay}"
                                Style="{StaticResource BodyTextBlockStyle}"
@@ -534,5 +716,30 @@
                            Visibility="Collapsed" />
             </StackPanel>
         </ScrollViewer>
+
+        <!-- 本人主页但未登录：整块内容收起，居中给登录闸门。资料取不回来时头部没东西可画，
+             与其停在「正在读取主页…」，不如直接说清要登录。他人主页不会亮这块。 -->
+        <Grid Grid.Row="1"
+              Visibility="{x:Bind ViewModel.SelfLoginGateVisibility, Mode=OneWay}">
+            <StackPanel HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        MaxWidth="360"
+                        Spacing="12">
+                <FontIcon Glyph="&#xE77B;"
+                          FontSize="36"
+                          HorizontalAlignment="Center"
+                          Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                <TextBlock Text="登录后查看自己的账号主页"
+                           Style="{StaticResource BodyTextBlockStyle}"
+                           HorizontalAlignment="Center"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Button Content="登录"
+                        Style="{StaticResource AccentButtonStyle}"
+                        HorizontalAlignment="Center"
+                        Click="OnLoginRequested" />
+            </StackPanel>
+        </Grid>
     </Grid>
 </Page>

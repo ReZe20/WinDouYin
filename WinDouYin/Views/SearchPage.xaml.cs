@@ -74,18 +74,6 @@ public sealed partial class SearchPage : Page
         _ = ViewModel.SearchAsync(keyword);
     }
 
-    private void OnBackClick(object sender, RoutedEventArgs e)
-    {
-        if (Frame.CanGoBack)
-        {
-            Frame.GoBack();
-        }
-        else
-        {
-            Frame.Navigate(typeof(ForYouPage));
-        }
-    }
-
     private void SwitchTab(int index)
     {
         NativeSearchKind kind = index switch

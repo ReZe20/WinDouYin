@@ -255,6 +255,10 @@ public sealed partial class MfStageControl : UserControl
     private readonly DispatcherQueueTimer _housekeep;
     private long _lastTrimMs;
 
+    /// <summary>使用账本的心跳：每秒看一眼主播放器与图文 BGM，谁在放就把这一段墙钟时间记进去。</summary>
+    private readonly DispatcherQueueTimer _watch;
+    private long _watchLastMs;
+
     /// <summary>视频元素的落位合拍器：拖拽缩放期间不逐帧重配视频面（那是帧成本大头），停下 220ms 落一次最终位置。</summary>
     private readonly DispatcherQueueTimer _layoutSettle;
     private long _lastHostResizeMs;
@@ -687,6 +691,12 @@ public sealed partial class MfStageControl : UserControl
         _housekeep.Tick += (_, _) => TrimWorkingSetIfHigh();
         _housekeep.Start();
 
+        // 使用账本：每秒一拍，按实际播放状态累计（见 AccumulateWatchTime）
+        _watch = _ui.CreateTimer();
+        _watch.Interval = TimeSpan.FromSeconds(1);
+        _watch.Tick += (_, _) => AccumulateWatchTime();
+        _watch.Start();
+
         // 弹幕的运动不在这儿起表：每条弹幕上屏时自己带一条合成器动画（见 PushDanmaku），
         // 暂停/拖拽/倍速靠 SyncDanmakuMotion 与 SeekDanmaku 对回去。
 
@@ -878,6 +888,11 @@ public sealed partial class MfStageControl : UserControl
         _tornDown = true;
         _transport.Stop();
         _housekeep.Stop();
+        _watch.Stop();
+        _watchLastMs = 0;
+
+        // 使用账本：离场这一下把内存里还没落盘的秒数写掉（小窗接管那条也在下面提前返回之前落）
+        UsageStore.Flush();
         _toastTimer.Stop();
         _volumeHoverTimer.Stop();
         _collectHoverTimer.Stop();
@@ -968,6 +983,7 @@ public sealed partial class MfStageControl : UserControl
         Chrome.ImmersiveChanged += OnImmersiveChanged;
         _transport.Start();
         _housekeep.Start();
+        _watch.Start();
 
         // 离场时评论行已经清空：面板还开着就按当前条目重取第一页
         //（Bind 在 Suspend 期间先跑过的那一路已经在取，别重发）
@@ -2639,6 +2655,48 @@ public sealed partial class MfStageControl : UserControl
         {
             _duration[url] = total;
         }
+    }
+
+    /// <summary>
+    /// 使用账本：按墙钟累计实际播放时长。倍速按实际耗时算；暂停、缓冲、幕外候场都不记。
+    /// 主播放器在放视频，或图文帖的 BGM 在放，都算“在看”（图文没有可读的视频进度，BGM 就是它的在场信号）。
+    /// 小窗接管画面时主窗口这边跳开，避免同一条被两边各记一遍（小窗自己记，见 MiniPlayerWindow.Refresh）。
+    /// </summary>
+    private void AccumulateWatchTime()
+    {
+        bool active = !_tornDown
+            && !_standby
+            && _miniWindow is null
+            && (_player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing
+                || _bgm.PlaybackSession.PlaybackState == MediaPlaybackState.Playing);
+
+        if (!active)
+        {
+            _watchLastMs = 0;   // 停过一段：下次起播重新取基准，别把暂停的空档记进去
+            return;
+        }
+
+        long now = Environment.TickCount64;
+        if (_watchLastMs == 0)
+        {
+            _watchLastMs = now;
+            return;
+        }
+
+        long delta = now - _watchLastMs;
+        _watchLastMs = now;
+        if (delta <= 0)
+        {
+            return;
+        }
+
+        // UI 被长任务卡住时别把整段停顿都算成观看；正常一拍就是 1 秒上下
+        if (delta > 5000)
+        {
+            delta = 5000;
+        }
+
+        UsageStore.AddWatch(TimeSpan.FromMilliseconds(delta));
     }
 
     // ===== 传输控制 =====

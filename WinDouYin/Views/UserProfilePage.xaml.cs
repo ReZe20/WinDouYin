@@ -10,14 +10,17 @@ using WinDouYin.ViewModels;
 namespace WinDouYin.Views;
 
 /// <summary>
-/// 导航到用户主页带的两样：要打开谁的 <c>sec_uid</c>，以及来路给的昵称
-/// （资料接口还没回来之前，头部靠它先占位；取到资料就以资料为准）。
+/// 导航到用户主页带的参数：要打开谁的 <c>sec_uid</c>、来路给的昵称
+/// （资料接口还没回来之前头部靠它先占位），以及是不是底部「账号」的本人模式
+/// （本人模式不带 sec_uid，进去以后现取自己的）。
 /// </summary>
-public sealed record UserProfileArgs(string SecUid, string Nickname = "");
+public sealed record UserProfileArgs(string SecUid, string Nickname = "", bool Self = false);
 
 /// <summary>
-/// 用户主页（他人视角）：头部一份资料 + 「作品 / 推荐 / 喜欢」三档，作品下再分「作品 / 合集 / 短剧」。
-/// 取数全部走纯 C# 那条通道（<see cref="UserProfileViewModel"/>），页面只管把账面交给系统控件画。
+/// 用户主页：头部一份资料 + 「作品 / 推荐 / 喜欢」（本人页多一档「观看历史」），作品下再分「作品 / 合集 / 短剧」。
+/// 他人视角与底部「账号」（本人视角）共用同一份页面与取数：本人模式只是先补自己的 sec_uid，
+/// 之后的资料/作品/合集/喜欢全走同一条通道（见 <see cref="UserProfileViewModel.LoadSelfAsync"/>），
+/// 观看历史是账号侧 <c>history/read</c>，只有本人页摆。
 /// </summary>
 public sealed partial class UserProfilePage : Page
 {
@@ -38,20 +41,58 @@ public sealed partial class UserProfilePage : Page
         }
     }
 
+    /// <summary>底部「账号」：本人主页。自己的 sec_uid 由页面进去以后现取，入口这里不带身份。</summary>
+    public static void OpenSelf(Frame frame)
+    {
+        if (!frame.Navigate(typeof(UserProfilePage), new UserProfileArgs(string.Empty, Self: true)))
+        {
+            MfLog.Write("app: 本人主页导航失败");
+        }
+    }
+
     public UserProfileViewModel ViewModel { get; } = new();
 
+    /// <summary>本人主页闸门里的「登录」：页面不自己弹面板，交给宿主（主窗口）开统一那张登录框。</summary>
+    public event Action? LoginRequested;
+
+    /// <summary>当前页是不是底部「账号」的本人模式——主窗口用它避免重复导航与登录后刷新。</summary>
+    public bool IsSelfProfile => ViewModel.IsSelfProfile;
+
     private string _secUid = string.Empty;
+    private bool _selfLoaded;
+    private bool _selfStale;
     private DispatcherQueueTimer? _tipTimer;
     private bool _openingMix;
 
     public UserProfilePage()
     {
         InitializeComponent();
+
+        // 热力图的五档底色跟着系统主题换；换主题时重算一遍（不碰主页数据）
+        ActualThemeChanged += (_, _) => ViewModel.RefreshUsageHeatmap();
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+
+        if (e.Parameter is UserProfileArgs { Self: true })
+        {
+            if (_selfLoaded && !_selfStale)
+            {
+                // 同一趟本人主页重复进来：保住已翻到的页与滚动，只把本机使用热力图对一遍最新账本
+                ViewModel.RefreshUsageHeatmap();
+                return;
+            }
+
+            _selfLoaded = true;
+            _selfStale = false;
+            _secUid = string.Empty;
+            _ = ViewModel.LoadSelfAsync();
+            return;
+        }
+
+        _selfLoaded = false;
         string secUid = e.Parameter switch
         {
             UserProfileArgs a => a.SecUid,
@@ -68,6 +109,23 @@ public sealed partial class UserProfilePage : Page
         _ = ViewModel.LoadAsync(secUid);
     }
 
+    /// <summary>
+    /// 登录/退出后由主窗口喊一声：本人主页要按新会话重取，不能还挂着上一个号的资料。
+    /// 页面不在前台时只记脏，等下次导航回来自动重载（保住"看视频看到一半退出登录"那条路）。
+    /// </summary>
+    public void MarkSelfProfileStale() => _selfStale = true;
+
+    public void ReloadSelfProfile()
+    {
+        if (_selfLoaded)
+        {
+            _selfStale = false;
+            _ = ViewModel.LoadSelfAsync();
+        }
+    }
+
+    private void OnLoginRequested(object sender, RoutedEventArgs e) => LoginRequested?.Invoke();
+
     /// <summary>滚到底（留 600px 提前量，照搜索页那档）就续当前这一页签的下一页。</summary>
     private void OnScrollChanged(object sender, ScrollViewerViewChangedEventArgs e)
     {
@@ -80,11 +138,15 @@ public sealed partial class UserProfilePage : Page
 
     private void OnTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        UserProfileTab tab = ReferenceEquals(sender.SelectedItem, LikesTabItem)
-            ? UserProfileTab.Likes
-            : ReferenceEquals(sender.SelectedItem, RecommendTabItem)
-                ? UserProfileTab.Recommend
-                : UserProfileTab.Works;
+        UserProfileTab tab = ReferenceEquals(sender.SelectedItem, HistoryTabItem)
+            ? UserProfileTab.History
+            : ReferenceEquals(sender.SelectedItem, FavoriteTabItem)
+                ? UserProfileTab.Favorite
+                : ReferenceEquals(sender.SelectedItem, LikesTabItem)
+                    ? UserProfileTab.Likes
+                    : ReferenceEquals(sender.SelectedItem, RecommendTabItem)
+                        ? UserProfileTab.Recommend
+                        : UserProfileTab.Works;
         _ = ViewModel.SelectTabAsync(tab);
     }
 
@@ -97,6 +159,33 @@ public sealed partial class UserProfilePage : Page
                 : UserProfileSection.Posts;
         _ = ViewModel.SelectSectionAsync(section);
     }
+
+    private void OnFavoriteSectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        UserFavoriteSection section = ReferenceEquals(sender.SelectedItem, FavoriteVideosSectionItem)
+            ? UserFavoriteSection.Videos
+            : UserFavoriteSection.Folders;
+        _ = ViewModel.SelectFavoriteSectionAsync(section);
+    }
+
+    /// <summary>点收藏夹卡：换到那一夹的夹内列表（同一张卡模板，游标从头）。</summary>
+    private void OnFolderClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string id } || id.Length == 0)
+        {
+            return;
+        }
+
+        UserProfileCollectFolderRow? row = ViewModel.CollectFolders.FirstOrDefault(
+            r => string.Equals(r.Id, id, StringComparison.Ordinal));
+        if (row is not null)
+        {
+            _ = ViewModel.OpenFolderAsync(row);
+        }
+    }
+
+    /// <summary>夹内列表退回收藏夹格子：账面还在，不重取。</summary>
+    private void OnFolderBackClick(object sender, RoutedEventArgs e) => ViewModel.CloseFolder();
 
     /// <summary>点作品卡进视频页：上下文就用主页已经翻到的这批，滚轮能在里头前后切（照搜索页那条）。</summary>
     private void OnPostClick(object sender, RoutedEventArgs e)
@@ -259,14 +348,6 @@ public sealed partial class UserProfilePage : Page
         finally
         {
             _openingMix = false;
-        }
-    }
-
-    private void OnBackClick(object sender, RoutedEventArgs e)
-    {
-        if (Frame.CanGoBack)
-        {
-            Frame.GoBack();
         }
     }
 

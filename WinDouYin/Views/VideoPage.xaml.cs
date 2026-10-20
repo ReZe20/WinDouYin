@@ -90,7 +90,8 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
         set => Stage.Standby = value;
     }
 
-    /// <summary>换成本条：舞台上会去装载新地址；起播与静音由 <see cref="Standby"/> 决定。</summary>
+    /// <summary>换成本条：舞台上会去装载新地址；起播与静音由 <see cref="Standby"/> 决定。
+    /// 使用账本的计时在舞台里按播放状态累计，页面不再按“看了几条”记账。</summary>
     public void Bind(VideoEntry entry, string status = "")
     {
         StatusText = status;

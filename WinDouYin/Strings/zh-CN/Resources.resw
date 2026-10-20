@@ -82,8 +82,8 @@
   <data name="Nav_Live" xml:space="preserve">
     <value>直播</value>
   </data>
-  <data name="Nav_Help" xml:space="preserve">
-    <value>帮助</value>
+  <data name="Nav_Account" xml:space="preserve">
+    <value>账号</value>
   </data>
   <data name="FeaturedPage_Title.Text" xml:space="preserve">
     <value>精选</value>

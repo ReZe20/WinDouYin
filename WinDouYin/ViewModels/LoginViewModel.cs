@@ -44,6 +44,7 @@ public sealed partial class LoginViewModel : ObservableObject
     public async Task RefreshLoginStateAsync()
     {
         await FeedService.Feed.RefreshLoginStateAsync();
+        FeedService.SyncUsageAccount();   // 登录态这一问回来才拿到 uid：使用账本跟着换到/退出当前号
 
         // 真登录态为准；问不出来（null）才退回"罐里有没有 sessionid"
         IsLoggedIn = FeedService.Feed.LoginVerified ?? FeedService.Feed.IsLoggedIn;
@@ -87,6 +88,7 @@ public sealed partial class LoginViewModel : ObservableObject
     {
         await Task.Delay(2000);
         await FeedService.Feed.RefreshLoginStateAsync();
+        FeedService.SyncUsageAccount();
     }
 
     /// <summary>

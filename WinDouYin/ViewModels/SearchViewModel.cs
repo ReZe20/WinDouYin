@@ -134,6 +134,8 @@ public sealed class SearchSuggestion
         HotText = isQuery ? "搜索" : hotValue > 0 ? CountText.Format(hotValue) + " 热度" : string.Empty;
         RankVisibility = rank > 0 ? Visibility.Visible : Visibility.Collapsed;
         QueryIconVisibility = isQuery ? Visibility.Visible : Visibility.Collapsed;
+        // 没热度也得让整列收掉：列上写 MinWidth 的话，空热度那几行右边会白占 72px，词没到右沿就折行
+        HotVisibility = HotText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public string Word { get; }
@@ -146,9 +148,34 @@ public sealed class SearchSuggestion
 
     public Visibility QueryIconVisibility { get; }
 
+    public Visibility HotVisibility { get; }
+
     public static SearchSuggestion ForQuery(string word) => new(word, 0, 0, isQuery: true);
 
     public static SearchSuggestion ForHot(string word, int rank, int hotValue) => new(word, rank, hotValue, isQuery: false);
+
+    /// <summary>只有一颗词，没名次也没热度：搜索历史那几颗胶囊、以及从「猜你想搜」里命中的词。</summary>
+    public static SearchSuggestion ForPlain(string word) => new(word, 0, 0, isQuery: false);
+}
+
+/// <summary>
+/// 「猜你想搜」的一行：官方那一栏是两列铺开的短词，所以一行装两条。
+/// 词少时右列留空（<see cref="RightVisibility"/> 收掉），不用可空对象——模板里 x:Bind 走空路径不值当冒险。
+/// </summary>
+public sealed class SearchGuessPair
+{
+    public SearchGuessPair(string left, string right)
+    {
+        Left = left;
+        Right = right;
+        RightVisibility = right.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public string Left { get; }
+
+    public string Right { get; }
+
+    public Visibility RightVisibility { get; }
 }
 
 /// <summary>
@@ -284,6 +311,7 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
     private string _keyword = string.Empty;
     private string _refine = string.Empty;
     private string _searchId = string.Empty;
+    private string _nilType = string.Empty;
     private NativeSearchKind _kind = NativeSearchKind.General;
     private int _sortType;
     private int _publishTime;
@@ -361,8 +389,16 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
     public string StatusText => _status;
 
     public string EmptyText => (IsUserTab ? UserResults.Count : Results.Count) == 0 && !_loading
-        ? _keyword.Length == 0 ? "输入关键词开始搜索" : "没搜到相关内容"
+        ? _keyword.Length == 0 ? "输入关键词开始搜索" : EmptyReason
         : string.Empty;
+
+    /// <summary>
+    /// 空页分两种：真没结果，和回包明说的 <c>search_nil_type</c>（实测 <c>verify_check</c>＝有货也不给，
+    /// 这一档被挡在验证之外）。混着报会让人白找——2026-10-20 那次搜索全空就是这么被误判成端点坏了的。
+    /// </summary>
+    private string EmptyReason => _nilType.Length == 0
+        ? "没搜到相关内容"
+        : $"这一档被抖音挡在验证之外（{_nilType}），过几分钟再搜";
 
     public Visibility EmptyVisibility => EmptyText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -502,6 +538,7 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
             bool nextHasMore = false;
             string nextSearchId = _searchId;
             List<string> guideWords = [];
+            string nilType = string.Empty;
             string error = string.Empty;
             try
             {
@@ -513,6 +550,7 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
                     nextCursor = page.Cursor;
                     nextHasMore = page.HasMore;
                     nextSearchId = page.SearchId;
+                    nilType = page.NilType;
                 }
                 else
                 {
@@ -523,6 +561,7 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
                     nextCursor = page.Cursor;
                     nextHasMore = page.HasMore;
                     nextSearchId = page.SearchId;
+                    nilType = page.NilType;
                 }
             }
             catch (Exception ex)
@@ -538,6 +577,7 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
             if (error.Length > 0)
             {
                 _hasMore = false;
+                _nilType = string.Empty;
                 _status = "搜索没读回来：" + error;
                 Notify(nameof(StatusText));
                 return;
@@ -581,11 +621,12 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
             int shown = IsUserTab ? UserResults.Count : Results.Count;
             _cursor = nextCursor;
             _searchId = nextSearchId;
+            _nilType = nilType;
             // 一页可能全是榜单/相关卡这类非视频条目；连续几页都没添到新东西才认"到底"
             _emptyPages = added > 0 ? 0 : _emptyPages + 1;
             _hasMore = nextHasMore && _emptyPages < 3;
             _status = shown == 0
-                ? (_hasMore ? "正在搜索…" : "没搜到相关内容")
+                ? (_hasMore ? "正在搜索…" : EmptyReason)
                 : $"已取 {shown} 条" + (_hasMore ? " · 继续下滑加载更多" : " · 到底了");
             Notify(nameof(StatusText));
             Notify(nameof(HasMore));
