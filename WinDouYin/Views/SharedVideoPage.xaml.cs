@@ -22,6 +22,9 @@ public sealed record SharedVideoArgs(
     public SharedVideoArgs() : this(VideoEntry.Empty)
     {
     }
+
+    /// <summary>进门是否自动展开评论：消息分享卡默认展开；搜索结果进视频不展开。</summary>
+    public bool OpenComments { get; init; } = true;
 }
 
 /// <summary>面板向宿主请求打开分享卡时携带的数据；Context 是当前会话里已加载的分享视频顺序。</summary>
@@ -190,10 +193,12 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
     private void TryOpenComments()
     {
-        if (!string.IsNullOrEmpty(_frontStage.ItemId))
+        if (_left || !Args.OpenComments || string.IsNullOrEmpty(_frontStage.ItemId))
         {
-            _frontStage.OpenCommentsPanel();   // 来源评论已在 BindStage 里置顶
+            return;
         }
+
+        _frontStage.OpenCommentsPanel();   // 来源评论已在 BindStage 里置顶
     }
 
     /// <summary>连播（Stage.Ended 只在开了连播时抛）和滚轮都走这里：在消息上下文里前后切。</summary>

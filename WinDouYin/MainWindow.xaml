@@ -33,7 +33,43 @@
                             Grid.Column="1"
                             Margin="8,0,8,0"
                             VerticalAlignment="Center"
-                            QueryIcon="Find" />
+                            TextMemberPath="Word"
+                            QueryIcon="Find">
+                <!-- 热搜建议：名次 + 词 + 热度；手输那一条换成放大镜图标、右侧写"搜索" -->
+                <AutoSuggestBox.ItemTemplate>
+                    <DataTemplate>
+                        <Grid ColumnSpacing="10" Padding="0,4" MinWidth="300">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="20" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock Text="{Binding RankText}"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       FontSize="12"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                       Visibility="{Binding RankVisibility}" />
+                            <FontIcon Glyph="&#xE721;"
+                                      FontSize="12"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center"
+                                      Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                      Visibility="{Binding QueryIconVisibility}" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding Word}"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="2"
+                                       Text="{Binding HotText}"
+                                       VerticalAlignment="Center"
+                                       FontSize="12"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                        </Grid>
+                    </DataTemplate>
+                </AutoSuggestBox.ItemTemplate>
+            </AutoSuggestBox>
 
             <!-- 右上角账号格：未登录是 E710+圆框，登录后换真头像，点开就是账号菜单。
                  做成独立控件而不是就地写 x:Bind——Window 里的绑定生成类要把根当 FrameworkElement 找转换器，

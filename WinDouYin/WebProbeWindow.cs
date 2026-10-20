@@ -18,7 +18,14 @@ namespace WinDouYin;
 /// 为什么要有它（2026-10-14）：发弹幕/点赞这些**写**接口在纯 C# 那条路上会回 200 空包（被服务端丢），
 /// 而浏览器里同样的操作没事——要把"浏览器到底多带了什么"逐字看清，就得有个能真发、又能抓的地方。
 /// 它顺带就是"写操作走 WebView2"那条备选路线的原型。
-/// 日志里 **Cookie 与 Set-Cookie 的值一律不落**（只留名字），凭据不外流。
+/// 日志里 **Cookie 与 Set-Cookie 的值一律不落**（只留名字与属性），凭据不外流。
+///
+/// 2026-10-19 补三条，收口"登录那一发抓不到"的取证盲区：
+/// ① **文档/导航应答一律记**（不受观察名单约束）——会话是随顶层导航的 Set-Cookie 落进罐子的，
+///    按 URL 里的 `passport` 关键字永远逮不到它；② 挂 <c>responseReceivedExtraInfo</c> 逐枚记
+///    Set-Cookie 的名字+域+路径+属性，连**没落成的**（blockedCookieLines / blockReason）一起记，
+///    名单每变一次对一次罐子、关键 cookie 落罐打 ★——<c>responseReceived</c> 的 headers 是合并过的，
+///    同名只留一条，Set-Cookie 只有 extraInfo 这一发才齐全；③ 挂 WS 建链/首帧/关闭，长连接不再是盲区。
 /// </summary>
 internal sealed class WebProbeWindow : Window
 {
@@ -81,6 +88,24 @@ internal sealed class WebProbeWindow : Window
     /// <summary>requestId → url，loadingFinished 时拿它认领响应体。</summary>
     private readonly Dictionary<string, string> _pending = [];
 
+    /// <summary>WS 账本：requestId →（url、收帧数、首帧前缀）。连接一多就数帧不存原文，只有首帧落日志。</summary>
+    private readonly Dictionary<string, (string Url, int Frames, string First)> _ws = [];
+
+    /// <summary>文档应答的 requestId：loadingFinished 靠它认领"这一跳的正文也要"。</summary>
+    private readonly HashSet<string> _docIds = [];
+
+    /// <summary>罐子名字快照（name@domain）：变了就记一行"落点"，只比名字、不碰值。</summary>
+    private HashSet<string> _jarNames = [];
+
+    private bool _jarBusy;
+
+    /// <summary>登录链的路标 cookie：这些落罐要在日志里一眼看见。</summary>
+    private static readonly string[] KeyCookies =
+    [
+        "sessionid", "sessionid_ss", "ssid_ucp_v1", "d_ticket", "passport_mfa_token",
+        "passport_csrf_token", "ttwid", "webid", "bd_ticket_guard_client_data",
+    ];
+
     public WebProbeWindow()
     {
         Title = "WinDouYin 探针：在这个窗口里登录并发弹幕";
@@ -132,7 +157,20 @@ internal sealed class WebProbeWindow : Window
             (_, e) => OnResponse(e.ParameterObjectAsJson);
         core.GetDevToolsProtocolEventReceiver("Network.loadingFinished").DevToolsProtocolEventReceived +=
             (_, e) => OnLoadingFinished(e.ParameterObjectAsJson);
+        // Set-Cookie 逐枚齐全（含没落成的那几枚）只在这一发里给；responseReceived 的 headers 同名只留一条
+        core.GetDevToolsProtocolEventReceiver("Network.responseReceivedExtraInfo").DevToolsProtocolEventReceived +=
+            (_, e) => OnExtraInfo(e.ParameterObjectAsJson);
+        core.GetDevToolsProtocolEventReceiver("Network.webSocketCreated").DevToolsProtocolEventReceived +=
+            (_, e) => OnWsCreated(e.ParameterObjectAsJson);
+        core.GetDevToolsProtocolEventReceiver("Network.webSocketFrameReceived").DevToolsProtocolEventReceived +=
+            (_, e) => OnWsFrame(e.ParameterObjectAsJson);
+        core.GetDevToolsProtocolEventReceiver("Network.webSocketClosed").DevToolsProtocolEventReceived +=
+            (_, e) => OnWsClosed(e.ParameterObjectAsJson);
+        // 导航本身：会话就是随某一跳主帧导航的 Set-Cookie 落的，得看得见"哪一跳、什么 MIME"
+        core.GetDevToolsProtocolEventReceiver("Page.frameNavigated").DevToolsProtocolEventReceived +=
+            (_, e) => OnFrameNavigated(e.ParameterObjectAsJson);
         _ = core.CallDevToolsProtocolMethodAsync("Network.enable", "{}");
+        _ = core.CallDevToolsProtocolMethodAsync("Page.enable", "{}");
 
         _view.Source = new Uri(StartUrlArg.Length > 0 ? StartUrlArg : StartUrl);
         if (CookieOut.Length > 0)
@@ -152,7 +190,7 @@ internal sealed class WebProbeWindow : Window
             };
         }
 
-        Note("抓包已挂（全量记录版）。用法：在页面里做你要的动作（评论/点赞/任何点按），完事聊天里说一声对账。日志：webprobe.log");
+        Note("抓包已挂（导航/Set-Cookie 落点/WS 都记）。用法：在页面里做你要的动作（登录、评论、点赞、任何点按），完事聊天里说一声对账。日志：webprobe.log");
     }
 
     /// <summary>把 douyin 域的整罐 cookie 导成 jar（与 session.cookies.json 同形）。只落本地文件，值不进日志。</summary>
@@ -187,12 +225,15 @@ internal sealed class WebProbeWindow : Window
                 return;
             }
 
-            string url = req.TryGetProperty("url", out JsonElement u) ? u.GetString() ?? string.Empty : string.Empty;
-            string method = req.TryGetProperty("method", out JsonElement m) ? m.GetString() ?? string.Empty : string.Empty;
-            string id = p.TryGetProperty("requestId", out JsonElement r) ? r.GetString() ?? string.Empty : string.Empty;
+            string url = Str(req, "url");
+            string method = Str(req, "method");
+            string id = Str(p, "requestId");
+            string type = Str(p, "type");
             _pending[id] = url;
 
-            bool watched = LogAll || Watch.Any(w => url.Contains(w, StringComparison.OrdinalIgnoreCase));
+            // 文档/导航一律记（它就是"会话落罐那一跳"的载体）；其余仍按观察名单筛，别把日志淹了
+            bool watched = LogAll || type.Equals("Document", StringComparison.Ordinal)
+                || Watch.Any(w => url.Contains(w, StringComparison.OrdinalIgnoreCase));
             if (!watched)
             {
                 return;   // 没在观察名单里的只当作背景噪音
@@ -200,6 +241,10 @@ internal sealed class WebProbeWindow : Window
 
             var sb = new StringBuilder();
             sb.Append("\n>>> ").Append(DateTime.Now.ToString("HH:mm:ss.fff")).Append(' ').Append(method).Append(' ').Append(url);
+            if (type.Length > 0)
+            {
+                sb.Append("  [").Append(type).Append("]");
+            }
 
             if (req.TryGetProperty("headers", out JsonElement hs) && hs.ValueKind == JsonValueKind.Object)
             {
@@ -246,8 +291,10 @@ internal sealed class WebProbeWindow : Window
                 return;
             }
 
-            string url = resp.TryGetProperty("url", out JsonElement u) ? u.GetString() ?? string.Empty : string.Empty;
-            if (!LogAll && !Watch.Any(w => url.Contains(w, StringComparison.OrdinalIgnoreCase)))
+            string url = Str(resp, "url");
+            string type = Str(p, "type");
+            bool isDoc = type.Equals("Document", StringComparison.Ordinal);
+            if (!LogAll && !isDoc && !Watch.Any(w => url.Contains(w, StringComparison.OrdinalIgnoreCase)))
             {
                 return;
             }
@@ -255,15 +302,20 @@ internal sealed class WebProbeWindow : Window
             int status = resp.TryGetProperty("status", out JsonElement s) && s.TryGetInt32(out int sv) ? sv : 0;
             var sb = new StringBuilder();
             sb.Append("\n<<< ").Append(DateTime.Now.ToString("HH:mm:ss.fff")).Append(' ').Append(status).Append(' ').Append(url);
+            if (type.Length > 0)
+            {
+                sb.Append("  [").Append(type).Append("]");
+            }
+
+            bool landed = false;
             if (resp.TryGetProperty("headers", out JsonElement hs) && hs.ValueKind == JsonValueKind.Object)
             {
                 foreach (JsonProperty h in hs.EnumerateObject())
                 {
                     if (h.Name.Equals("set-cookie", StringComparison.OrdinalIgnoreCase))
                     {
-                        string raw = h.Value.GetString() ?? string.Empty;
-                        int eq = raw.IndexOf('=');
-                        sb.Append("\n    set-cookie: ").Append(eq > 0 ? raw[..eq].Trim() : raw.Trim());
+                        sb.Append("\n    set-cookie: ").Append(CookieLanding(h.Value));
+                        landed = true;
                         continue;
                     }
 
@@ -274,7 +326,28 @@ internal sealed class WebProbeWindow : Window
                 }
             }
 
+            // 302 那一跳的应答躲在 redirectResponse 里，导航链就得整条看见（会话常常是链尾那跳落的）
+            if (resp.TryGetProperty("redirectResponse", out JsonElement rr) && rr.ValueKind == JsonValueKind.Object)
+            {
+                sb.Append("\n    上一跳: ").Append(Raw(rr, "status")).Append(' ').Append(Shorten(Str(rr, "url"), 110));
+                if (rr.TryGetProperty("headers", out JsonElement rhs) && rhs.ValueKind == JsonValueKind.Object
+                    && rhs.TryGetProperty("set-cookie", out JsonElement rsc))
+                {
+                    sb.Append("\n    上一跳 set-cookie: ").Append(CookieLanding(rsc));
+                    landed = true;
+                }
+            }
+
             Write(sb.ToString());
+            if (isDoc)
+            {
+                _docIds.Add(Str(p, "requestId"));   // loadingFinished 那一拍靠它认领正文
+            }
+
+            if (landed || isDoc)
+            {
+                _ = DiffJarAsync();
+            }
         }
         catch (Exception ex)
         {
@@ -294,26 +367,323 @@ internal sealed class WebProbeWindow : Window
             }
 
             _pending.Remove(id);
-            if (!url.Contains("/danmaku/", StringComparison.OrdinalIgnoreCase)
-                && !url.Contains("mssdk", StringComparison.OrdinalIgnoreCase)
-                && !url.Contains("asgw", StringComparison.OrdinalIgnoreCase))
+            // 只对"有判决意义的应答"取正文：写接口那三条、观察名单命中的（challenge/validate_code 回的
+            // 就是判据本身）、文档那一跳。静态资源照旧跳过。
+            bool wanted = LogAll || _docIds.Remove(id)
+                || url.Contains("/danmaku/", StringComparison.OrdinalIgnoreCase)
+                || url.Contains("mssdk", StringComparison.OrdinalIgnoreCase)
+                || url.Contains("asgw", StringComparison.OrdinalIgnoreCase)
+                || Watch.Any(w => url.Contains(w, StringComparison.OrdinalIgnoreCase));
+            if (!wanted || AssetExt.Any(e => url.Contains(e, StringComparison.OrdinalIgnoreCase)))
             {
-                // 全量模式：接口应答（非静态资源）也要正文——举报那一发看的就是它的 status_code
-                if (!LogAll || AssetExt.Any(e => url.Contains(e, StringComparison.OrdinalIgnoreCase)))
-                {
-                    return;
-                }
+                return;
             }
 
-            string args = "{\"requestId\":" + JsonSerializer.Serialize(id) + "}";
+            string args = "{\"requestId\":" + JsonText.Quote(id) + "}";
             string body = await _view.CoreWebView2.CallDevToolsProtocolMethodAsync("Network.getResponseBody", args);
-            Write("\n    resp-body: " + (body.Length > 1200 ? body[..1200] + "…" : body));
+            Write("\n    resp-body: " + Shorten(Scrub(body), 1200));
         }
         catch (Exception ex)
         {
             Write("!! getResponseBody 失败：" + ex.Message);
         }
     }
+
+    /// <summary>
+    /// Set-Cookie 的逐枚原文只有这一发齐全（<c>responseReceived</c> 的 headers 同名只留一条），
+    /// 而"该落却没落"的那几枚（blockedCookieLines / blockReason）也只出现在这里——
+    /// 会话没落罐时要看的就是这条。同样只记名字与属性，值不落。
+    /// </summary>
+    private void OnExtraInfo(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            JsonElement p = doc.RootElement;
+            var sb = new StringBuilder();
+            bool any = false;
+
+            if (p.TryGetProperty("headers", out JsonElement hs) && hs.ValueKind == JsonValueKind.Object
+                && hs.TryGetProperty("set-cookie", out JsonElement sc))
+            {
+                sb.Append("\n    set-cookie: ").Append(CookieLanding(sc));
+                any = true;
+            }
+
+            if (p.TryGetProperty("blockedCookieLines", out JsonElement bl) && bl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement line in bl.EnumerateArray())
+                {
+                    if (line.ValueKind != JsonValueKind.String)
+                    {
+                        continue;
+                    }
+
+                    sb.Append("\n    没落成: ").Append(Blocked(line.GetString() ?? string.Empty));
+                    any = true;
+                }
+            }
+
+            if (p.TryGetProperty("associatedCookies", out JsonElement ac) && ac.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement c in ac.EnumerateArray())
+                {
+                    if (c.ValueKind != JsonValueKind.Object || !c.TryGetProperty("blockReason", out JsonElement br)
+                        || br.ValueKind != JsonValueKind.String || br.GetString() is not { Length: > 0 } why)
+                    {
+                        continue;   // 没被挡的别占行，罐里每枚都列一遍就没法看了
+                    }
+
+                    JsonElement ck = c.TryGetProperty("cookie", out JsonElement x) && x.ValueKind == JsonValueKind.Object
+                        ? x : default;
+                    sb.Append("\n    被挡: ").Append(Str(ck, "name")).Append('@').Append(Str(ck, "domain")).Append(Str(ck, "path"))
+                        .Append(" 原因=").Append(Shorten(why, 160));
+                    any = true;
+                }
+            }
+
+            if (!any)
+            {
+                return;
+            }
+
+            Write("\n### " + DateTime.Now.ToString("HH:mm:ss.fff") + " 落点 " + Shorten(Str(p, "url"), 110) + sb);
+            _ = DiffJarAsync();
+        }
+        catch (Exception ex)
+        {
+            Write("!! responseReceivedExtraInfo 解析失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>Set-Cookie 的落点写法：名字+域+路径+属性，**值一律不落**；同名多枚（数组或换行拼接）逐条摊开。</summary>
+    private static string CookieLanding(JsonElement value)
+    {
+        var parts = new List<string>();
+        if (value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement v in value.EnumerateArray())
+            {
+                if (v.ValueKind == JsonValueKind.String)
+                {
+                    AddLandings(parts, v.GetString() ?? string.Empty);
+                }
+            }
+        }
+        else
+        {
+            AddLandings(parts, value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : value.GetRawText());
+        }
+
+        return string.Join(" | ", parts);
+    }
+
+    /// <summary>
+    /// Chromium 在合并过的 headers 里会把多枚 Set-Cookie **用换行拼成一条串**——不先按行切开，
+    /// 后一枚的 `名字=值` 会被当前这一枚当成属性整段抄进日志（2026-10-19 实测泄漏过 `__ac_nonce` 的值）。
+    /// </summary>
+    private static void AddLandings(List<string> into, string raw)
+    {
+        foreach (string line in raw.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            into.Add(Landing(line));
+        }
+    }
+
+    private static string Landing(string raw)
+    {
+        string[] seg = raw.Split(';');
+        int first = seg[0].IndexOf('=');
+        var attrs = new List<string>();
+        foreach (string a in seg.Skip(1))
+        {
+            string t = a.Trim();
+            int i = t.IndexOf('=');
+            string key = (i > 0 ? t[..i] : t).Trim();
+            // Expires 那串又长又没信息量——落点时间由日志自己盖
+            if (key.Equals("Expires", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (key is "Domain" or "Path" or "Max-Age" or "HttpOnly" or "Secure" or "SameSite" or "Partitioned")
+            {
+                // 值只取等号后到下一个空白为止，多余内容（换行拼进来的下一枚）一律丢掉
+                string v = i > 0 ? t[(i + 1)..].Split([' ', '\t'], 2)[0].Trim() : string.Empty;
+                attrs.Add(i > 0 && v.Length > 0 ? key + "=" + v : key);
+            }
+        }
+
+        return (first > 0 ? seg[0][..first] : seg[0]).Trim() + " {" + string.Join(" ", attrs) + "}";
+    }
+
+    /// <summary>CDP 的 blockedCookieLines 形如 <c>Set-Cookie: name=value; attrs: 原因</c>——名字与原因都要，值抹掉。</summary>
+    private static string Blocked(string line)
+    {
+        string body = line.StartsWith("Set-Cookie:", StringComparison.OrdinalIgnoreCase)
+            ? line["Set-Cookie:".Length..].Trim()
+            : line;
+        int reason = body.LastIndexOf(": ", StringComparison.Ordinal);
+        string tail = reason > 0 ? Shorten(body[(reason + 2)..].Trim(), 120) : "—";
+        int eq = body.IndexOf('=');
+        string head = eq > 0 ? body[..eq] : body;
+        int semi = head.IndexOf(';');
+        return (semi > 0 ? head[..semi] : head).Trim() + " 原因=" + tail;
+    }
+
+    private void OnWsCreated(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            string url = Str(doc.RootElement, "url");
+            _ws[Str(doc.RootElement, "requestId")] = (url, 0, string.Empty);
+            Write("\n~~~ " + DateTime.Now.ToString("HH:mm:ss.fff") + " WS 建链 " + Shorten(url, 150));
+        }
+        catch (Exception ex)
+        {
+            Write("!! webSocketCreated 解析失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>每根连接只把**首帧**落原文，往后逐帧只计数——"是不是私有协议"看的就是首帧那一眼的形状。</summary>
+    private void OnWsFrame(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            JsonElement p = doc.RootElement;
+            string id = Str(p, "requestId");
+            if (!_ws.TryGetValue(id, out var e))
+            {
+                return;
+            }
+
+            _ws[id] = (e.Url, e.Frames + 1, e.First);
+            if (e.Frames >= 1)
+            {
+                return;
+            }
+
+            JsonElement resp = p.TryGetProperty("response", out JsonElement r) && r.ValueKind == JsonValueKind.Object ? r : default;
+            int op = resp.ValueKind == JsonValueKind.Object && resp.TryGetProperty("opcode", out JsonElement o)
+                && o.TryGetInt32(out int ov) ? ov : -1;
+            string data = Str(resp, "payloadData");
+            string preview = Shorten(Printable(data), 220);
+            _ws[id] = (e.Url, e.Frames + 1, preview);
+            Write("\n~~~ " + DateTime.Now.ToString("HH:mm:ss.fff") + " WS 首帧 op=" + op + " len=" + data.Length
+                + "（二进制帧这里给的是 base64） " + preview);
+        }
+        catch (Exception ex)
+        {
+            Write("!! webSocketFrameReceived 解析失败：" + ex.Message);
+        }
+    }
+
+    private void OnWsClosed(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            string id = Str(doc.RootElement, "requestId");
+            if (!_ws.TryGetValue(id, out var e))
+            {
+                return;
+            }
+
+            Write("\n~~~ " + DateTime.Now.ToString("HH:mm:ss.fff") + " WS 关闭 收 " + e.Frames + " 帧 " + Shorten(e.Url, 150));
+        }
+        catch (Exception ex)
+        {
+            Write("!! webSocketClosed 解析失败：" + ex.Message);
+        }
+    }
+
+    private static string Printable(string s) =>
+        new(s.Select(static c => c >= 32 && c < 127 ? c : '?').ToArray());
+
+    /// <summary>导航这一跳（主帧/子帧）：会话落罐就挂在它身上，MIME 与 URL 都要留。</summary>
+    private void OnFrameNavigated(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            JsonElement fr = doc.RootElement.TryGetProperty("frame", out JsonElement f) && f.ValueKind == JsonValueKind.Object
+                ? f
+                : default;
+            string url = Str(fr, "url");
+            if (url.Length == 0 || url.StartsWith("about:", StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            Write("\n>>> " + DateTime.Now.ToString("HH:mm:ss.fff") + " 导航 "
+                + (Str(fr, "parentId").Length == 0 ? "主帧" : "子帧") + " [" + Str(fr, "mimeType") + "] "
+                + Shorten(url, 140) + " loader=" + Str(fr, "loaderId"));
+        }
+        catch (Exception ex)
+        {
+            Write("!! frameNavigated 解析失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// 罐子对账：douyin 域 cookie 的**名字**每变一次记一行，路标那几枚落罐打 ★。
+    /// "会话到底随哪一跳落进来"以此为准，比从报文里猜可靠，且值一个不落。
+    /// </summary>
+    private async Task DiffJarAsync()
+    {
+        if (_jarBusy)
+        {
+            return;
+        }
+
+        _jarBusy = true;
+        try
+        {
+            IReadOnlyList<CoreWebView2Cookie> list = await _view.CoreWebView2.CookieManager.GetCookiesAsync("https://www.douyin.com");
+            HashSet<string> now = list.Select(static c => c.Name + "@" + c.Domain).ToHashSet();
+            if (_jarNames.Count > 0 && !now.SetEquals(_jarNames))
+            {
+                string added = string.Join(",", now.Except(_jarNames));
+                string gone = string.Join(",", _jarNames.Except(now));
+                string stars = string.Join(",", added.Split(',').Where(static n => KeyCookies.Contains(n.Split('@')[0])));
+                Write("\n### " + DateTime.Now.ToString("HH:mm:ss.fff") + " 罐子变了 +[" + added + "] -[" + gone
+                    + "] 共 " + now.Count + " 枚" + (stars.Length > 0 ? "  ★ " + stars : string.Empty));
+            }
+
+            _jarNames = now;
+        }
+        catch (Exception ex)
+        {
+            Write("!! 罐子对账失败：" + ex.Message);
+        }
+        finally
+        {
+            _jarBusy = false;
+        }
+    }
+
+    private static string Str(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.String
+            ? v.GetString() ?? string.Empty
+            : string.Empty;
+
+    /// <summary>数字型字段（status 那一档）取原文。</summary>
+    private static string Raw(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out JsonElement v) && v.ValueKind != JsonValueKind.Null
+            ? v.GetRawText()
+            : string.Empty;
+
+    private static string Shorten(string text, int max)
+    {
+        string one = text.ReplaceLineEndings(" ").Trim();
+        return one.Length <= max ? one : one[..max] + "…";
+    }
+
+    /// <summary>落盘前打码：令牌/票据/手机号/二维码图不留原文。</summary>
+    private static string Scrub(string text) =>
+        System.Text.RegularExpressions.Regex.Replace(text, "\"(token|ticket|passportiv|mobile|qrcode)\":\"[^\"]*\"", "\"$1\":\"…\"");
 
     private void Note(string text) => _status.Text = text;
 

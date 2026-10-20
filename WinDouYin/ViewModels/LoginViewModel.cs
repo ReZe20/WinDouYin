@@ -17,19 +17,20 @@ public sealed partial class LoginViewModel : ObservableObject
 {
     private readonly DispatcherQueue? _ui = DispatcherQueue.GetForCurrentThread();
 
+    // AOT 收口：partial 属性替代字段式 [ObservableProperty]（MVVMTK0045），理由见 ForYouViewModel 同处注释。
     [ObservableProperty]
-    private string statusText = string.Empty;
+    public partial string StatusText { get; set; } = string.Empty;
 
     [ObservableProperty]
-    private bool isLoggedIn;
+    public partial bool IsLoggedIn { get; set; }
 
     /// <summary>已登录且拿到了头像才换图，否则标题栏那格仍是 E710 圆框。</summary>
     [ObservableProperty]
-    private ImageSource? avatar;
+    public partial ImageSource? Avatar { get; set; }
 
     /// <summary>登录上的那个账号叫什么。头像拿不到时，面板至少要说得出"登进来的是谁"。</summary>
     [ObservableProperty]
-    private string nickname = string.Empty;
+    public partial string Nickname { get; set; } = string.Empty;
 
     /// <summary>标题栏那格显示占位字形还是真头像。</summary>
     public bool IsGlyphVisible => Avatar is null;

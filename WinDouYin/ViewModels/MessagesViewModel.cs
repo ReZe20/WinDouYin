@@ -417,7 +417,7 @@ public enum StickerSource
 }
 
 /// <summary>表情包里的一格：图 + 名字 + 当前号有没有收藏（右键菜单文案跟着变）。</summary>
-public sealed class StickerItem : INotifyPropertyChanged
+public sealed partial class StickerItem : INotifyPropertyChanged
 {
     private bool _isFavorite;
 
@@ -461,7 +461,7 @@ public sealed class StickerItem : INotifyPropertyChanged
 /// 历史消息走 imapi get_by_conversation（向上翻页），发送走 /v1/message/send；
 /// 表情走官方 emoji/list，表情包走 im/resources/emoticon/trending + 最近/收藏/搜索。
 /// </summary>
-public sealed class MessagesViewModel : INotifyPropertyChanged
+public sealed partial class MessagesViewModel : INotifyPropertyChanged
 {
     private readonly List<NativeImMessage> _chatMessages = [];
     private readonly Dictionary<string, NativeImUser> _chatUsers = new(StringComparer.Ordinal);
