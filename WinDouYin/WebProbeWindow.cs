@@ -44,6 +44,13 @@ internal sealed class WebProbeWindow : Window
     /// </summary>
     private static readonly string CookieOut = GetArg("--webprobe-cookies=");
 
+    /// <summary>
+    /// <c>--webprobe-cookies-in=&lt;路径&gt;</c>：导航前把 session.cookies.json 灌进这个 profile。
+    /// 探针 profile 与登录框 profile 是分开的；要看"登录后自己的主页"，不用重扫一次码。
+    /// 只读文件、不落值，异常只报枚数。
+    /// </summary>
+    private static readonly string CookieIn = GetArg("--webprobe-cookies-in=");
+
     /// <summary>有哪些请求要"全过程"记（其余只记一行）。图文帖调查：aweme_images 的图也要在名单里。</summary>
     private static readonly string[] Watch =
     [
@@ -172,6 +179,11 @@ internal sealed class WebProbeWindow : Window
         _ = core.CallDevToolsProtocolMethodAsync("Network.enable", "{}");
         _ = core.CallDevToolsProtocolMethodAsync("Page.enable", "{}");
 
+        if (CookieIn.Length > 0)
+        {
+            ImportCookies(core);
+        }
+
         _view.Source = new Uri(StartUrlArg.Length > 0 ? StartUrlArg : StartUrl);
         if (CookieOut.Length > 0)
         {
@@ -212,6 +224,54 @@ internal sealed class WebProbeWindow : Window
 
         await File.WriteAllTextAsync(CookieOut, text);
         Note($"cookie 已导出（{seeds.Length} 枚）→ {CookieOut}");
+    }
+
+    /// <summary>把 session.cookies.json 灌进探针 profile（只报成功枚数，值不进日志）。</summary>
+    private void ImportCookies(CoreWebView2 core)
+    {
+        try
+        {
+            if (!File.Exists(CookieIn))
+            {
+                Note("cookie 导入：文件不存在 → " + CookieIn);
+                return;
+            }
+
+            Native.CookieSeed[] seeds = JsonSerializer.Deserialize(
+                File.ReadAllText(CookieIn), Service.SessionJsonContext.Default.CookieSeedArray) ?? [];
+            CoreWebView2CookieManager manager = core.CookieManager;
+            int added = 0;
+            foreach (Native.CookieSeed s in seeds)
+            {
+                try
+                {
+                    if (s.Name.Length == 0 || s.Domain.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    CoreWebView2Cookie cookie = manager.CreateCookie(
+                        s.Name, s.Value, s.Domain, s.Path.Length == 0 ? "/" : s.Path);
+                    if (s.ExpiresUnix > 0)
+                    {
+                        cookie.Expires = s.ExpiresUnix;
+                    }
+
+                    manager.AddOrUpdateCookie(cookie);
+                    added++;
+                }
+                catch
+                {
+                    // 单枚不合规（__Host- 域约束、过期时间等）跳过，不拖累整罐
+                }
+            }
+
+            Note($"cookie 已导入探针 profile：{added}/{seeds.Length} 枚（值不落日志）");
+        }
+        catch (Exception ex)
+        {
+            Note("cookie 导入异常：" + ex.GetType().Name);
+        }
     }
 
     private void OnRequestSent(string json)

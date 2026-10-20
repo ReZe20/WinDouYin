@@ -511,16 +511,4 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         _wheelAccumulator = 0;
         _ = SwitchAsync(direction);
     }
-
-    private void OnBackClick(object sender, RoutedEventArgs e)
-    {
-        if (Frame.CanGoBack)
-        {
-            Frame.GoBack();
-        }
-        else
-        {
-            Frame.Navigate(typeof(ForYouPage));
-        }
-    }
 }

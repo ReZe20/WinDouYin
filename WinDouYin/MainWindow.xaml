@@ -5,81 +5,361 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:WinDouYin"
     xmlns:controls="using:WinDouYin.Controls"
+    xmlns:ui="using:Microsoft.UI.Xaml"
+    xmlns:vm="using:WinDouYin.ViewModels"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
     Title="WinDouYin">
 
     <Grid x:Name="RootLayout">
+        <!-- 顶栏搜索建议的口径都放这一层：原生下拉（AutoSuggestBox.ItemTemplate）和自绘弹层都在它的子树里，
+             静态资源按解析树往上找才够得着。行度量照系统列表项（generic.xaml 实测：MinHeight 40、Padding 16,0,12,0）。 -->
+        <Grid.Resources>
+            <!-- 自绘面板的行：钮外 4 让圆角矩形缩进、钮内 12 把文字推到 16；底色走 SubtleButtonStyle 轻量档。
+                 原生那面不能再套这颗钮——列表项自己吃点击，套了会两份动作。 -->
+            <Style x:Key="SuggestRowStyle"
+                   TargetType="Button"
+                   BasedOn="{StaticResource SubtleButtonStyle}">
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="Height" Value="40" />
+                <Setter Property="Margin" Value="4,0" />
+                <Setter Property="Padding" Value="12,0" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Left" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+            </Style>
+            <!-- 段标题：WinUI 组头口径（12 半粗、次要色），左边 16 = 行的 4+12，与行文字齐平 -->
+            <Style x:Key="SuggestHeaderStyle"
+                   TargetType="TextBlock"
+                   BasedOn="{StaticResource CaptionTextBlockStyle}">
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <!-- 搜索历史的胶囊：面/描边/圆角全取系统填充档（同 CheckBox 那颗的底），不自己调色。
+                 宽度仍由内容决定（LinedFlowLayout 逐条排），但**封顶一行一半**：386 能摆胶囊 − 一颗间距 8
+                 再对折＝189，取 188 → 一行稳稳两颗，长词自己省略号，不会把同排那颗挤下去。 -->
+            <Style x:Key="SuggestChipStyle"
+                   TargetType="Button"
+                   BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="Margin" Value="0" />
+                <Setter Property="Padding" Value="10,4" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="28" />
+                <Setter Property="MaxWidth" Value="188" />
+                <Setter Property="Background" Value="{ThemeResource ControlFillColorSecondaryBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+            </Style>
+            <!-- 名次 | 放大镜 | 词 | 热度。两份模板内容一致、只差外层那颗钮（原生面靠列表项吃点击），
+                 改一处记得改另一处。两头那两列都**空了就整列收掉**：MinWidth 挂在子元素上、不挂在列上，
+                 否则没名次/没热度的行左边白占 18+12、右边白占 72+12，词没到右沿就提前折行；
+                 名次与放大镜同列互斥出现，列宽仍恒等 18，行与行不会错开。词一律单行，长了省略号。 -->
+            <DataTemplate x:Key="SuggestNativeRowTemplate" x:DataType="vm:SearchSuggestion">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Text="{x:Bind RankText}"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               MinWidth="18"
+                               VerticalAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                               Visibility="{x:Bind RankVisibility}" />
+                    <FontIcon Glyph="&#xE721;"
+                              FontSize="12"
+                              MinWidth="18"
+                              HorizontalAlignment="Left"
+                              VerticalAlignment="Center"
+                              Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                              Visibility="{x:Bind QueryIconVisibility}" />
+                    <TextBlock Grid.Column="1"
+                               Text="{x:Bind Word}"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               VerticalAlignment="Center"
+                               MaxLines="1"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="2"
+                               Text="{x:Bind HotText}"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               MinWidth="72"
+                               HorizontalAlignment="Right"
+                               VerticalAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                               Visibility="{x:Bind HotVisibility}" />
+                </Grid>
+            </DataTemplate>
+            <DataTemplate x:Key="SuggestWordRowTemplate" x:DataType="vm:SearchSuggestion">
+                <Button Style="{StaticResource SuggestRowStyle}"
+                        Tag="{x:Bind Word}"
+                        Click="OnSuggestRowClick">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Text="{x:Bind RankText}"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   MinWidth="18"
+                                   VerticalAlignment="Center"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                   Visibility="{x:Bind RankVisibility}" />
+                        <FontIcon Glyph="&#xE721;"
+                                  FontSize="12"
+                                  MinWidth="18"
+                                  HorizontalAlignment="Left"
+                                  VerticalAlignment="Center"
+                                  Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                  Visibility="{x:Bind QueryIconVisibility}" />
+                        <TextBlock Grid.Column="1"
+                                   Text="{x:Bind Word}"
+                                   Style="{StaticResource BodyTextBlockStyle}"
+                                   VerticalAlignment="Center"
+                                   MaxLines="1"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="2"
+                                   Text="{x:Bind HotText}"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   MinWidth="72"
+                                   HorizontalAlignment="Right"
+                                   VerticalAlignment="Center"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                   Visibility="{x:Bind HotVisibility}" />
+                    </Grid>
+                </Button>
+            </DataTemplate>
+        </Grid.Resources>
+
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Grid x:Name="AppTitleBar" Height="48">
-            <!-- 搜索框放中间那列，三列等分星号：窗口变宽它跟着拉（封顶 520），变窄它先瘦（保底 160），
-                 轮不到和头像抢位置——原来是固定 360 居中，窄窗时会被头像压上来 -->
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="*"
-                                  MinWidth="160"
-                                  MaxWidth="520" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
+        <!-- 顶栏换成系统自带的 TitleBar 控件（本包 generic.xaml:23042 起 DefaultTitleBarStyle 实测在）。
+             要它就是因为命中区归它自管（AutoRefreshDragRegions / RecomputeDragRegions）：
+             以前是"标题栏整条算拖动区，要点的控件我们逐个挖成 Passthrough"，少挖一个就看得见点不动，
+             现在这段账本交回控件，代码里不再量矩形。
+             返回键就是模板里那颗 PART_BackButton：AnimatedIcon 版 E72B、宽 TitleBarBackButtonWidth=40、
+             悬停/按下/禁用态全归系统，不自己画。没得回整颗收掉（IsBackButtonVisible=false），照口述规格；
+             NavigationView 栏顶那颗继续永久收着，免得两头各一颗。 -->
+        <TitleBar x:Name="AppTitleBar"
+                  Height="48"
+                  AutoRefreshDragRegions="True"
+                  IsBackButtonVisible="False"
+                  IsPaneToggleButtonVisible="False"
+                  BackRequested="OnTitleBarBackRequested">
+            <TitleBar.Resources>
+                <!-- 模板根写死 Height={ThemeResource TitleBarCompactHeight}，本包实测那条量尺是 32；
+                     而顶栏按官方 Tall 档（AppWindow.TitleBar.PreferredHeightOption）是 48。
+                     覆盖这一条系统量尺就能落到 48，模板本体一行不动。 -->
+                <x:Double x:Key="TitleBarCompactHeight">48</x:Double>
+                <!-- Content 那个 ContentPresenter 默认 Center：只按内容想要的宽度排版、拉不满中间那一列。
+                     改 Stretch 让它先把可用宽交下来，下面那层星号列的收缩合同才有得算。 -->
+                <ui:HorizontalAlignment x:Key="TitleBarContentHorizontalAlignment">Stretch</ui:HorizontalAlignment>
+            </TitleBar.Resources>
 
-            <AutoSuggestBox x:Name="TitleBarSearchBox"
-                            x:Uid="SearchBox"
-                            Grid.Column="1"
-                            Margin="8,0,8,0"
-                            VerticalAlignment="Center"
-                            TextMemberPath="Word"
-                            QueryIcon="Find">
-                <!-- 热搜建议：名次 + 词 + 热度；手输那一条换成放大镜图标、右侧写"搜索" -->
-                <AutoSuggestBox.ItemTemplate>
-                    <DataTemplate>
-                        <Grid ColumnSpacing="10" Padding="0,4" MinWidth="300">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="20" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
+            <TitleBar.Content>
+                <!-- 合同还是"三列等分星号，中间那列 MinWidth 160 / MaxWidth 520"，窗口变宽它跟着拉、
+                     变窄它先瘦，轮不到和头像抢位置。这层 Grid 不是多余的：ContentPresenter 在模板里是
+                     **Center** 对齐（只按内容想要的宽度排版），`*` 列的可用宽根本传不到框上——上一版把
+                     MinWidth/MaxWidth 直接挂到框自己身上，它就停在 MinWidth，看着像没 stretch。
+                     星号列自己的 DesiredWidth 就是"占满可用宽"，所以这层 Grid 无论 presenter 是 Center
+                     还是 Stretch 都铺得开，宽度合同由列说话、代码里不算宽高。
+                     分工也照官方、照 WinUI 自己的口径：
+                     · 一输词 → 交回 AutoSuggestBox **原生自带**的那个下拉（它就是为"边打字边出建议"造的，
+                       焦点、翻页、回车都不用我们操心）；模板换成 x:Bind 的三列 Grid，所以不再是空行。
+                     · 还没输（清空/刚聚焦）→ 自绘的三段弹层摆 搜索历史 / 猜你想搜 / 抖音热点。
+                     自绘弹层必须 ShowMode=Transient：FlyoutShowMode.Standard 的官方原文是
+                     "The open flyout takes focus"——一开就把焦点从输入框抢走，打字就被打断（踩过两次）。 -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*"
+                                          MinWidth="160"
+                                          MaxWidth="520" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
 
-                            <TextBlock Text="{Binding RankText}"
-                                       HorizontalAlignment="Center"
-                                       VerticalAlignment="Center"
-                                       FontSize="12"
-                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                       Visibility="{Binding RankVisibility}" />
-                            <FontIcon Glyph="&#xE721;"
-                                      FontSize="12"
-                                      HorizontalAlignment="Center"
-                                      VerticalAlignment="Center"
-                                      Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                      Visibility="{Binding QueryIconVisibility}" />
-                            <TextBlock Grid.Column="1"
-                                       Text="{Binding Word}"
-                                       VerticalAlignment="Center"
-                                       TextTrimming="CharacterEllipsis" />
-                            <TextBlock Grid.Column="2"
-                                       Text="{Binding HotText}"
-                                       VerticalAlignment="Center"
-                                       FontSize="12"
-                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                        </Grid>
-                    </DataTemplate>
-                </AutoSuggestBox.ItemTemplate>
-            </AutoSuggestBox>
+                    <AutoSuggestBox x:Name="TitleBarSearchBox"
+                                    x:Uid="SearchBox"
+                                    Grid.Column="1"
+                                    Margin="8,0,8,0"
+                                    VerticalAlignment="Center"
+                                    ItemTemplate="{StaticResource SuggestNativeRowTemplate}"
+                                    QueryIcon="Find">
+                        <FlyoutBase.AttachedFlyout>
+                            <Flyout x:Name="SuggestFlyout"
+                                    Placement="Bottom"
+                                    ShowMode="Transient"
+                                    AllowFocusOnInteraction="False"
+                                    ShouldConstrainToRootBounds="True">
+                                <!-- 宽度写死 422，不是随手定的：FlyoutPresenter 的模板把内容塞进它**自己那个** ScrollViewer
+                                     （generic.xaml 实测：Horizontal{ScrollMode,ScrollBarVisibility} 都是 Auto），而 presenter
+                                     自身 MaxWidth=FlyoutThemeMaxWidth 456、内容 Margin=FlyoutContentPadding 左右各 16、描边各 1
+                                     → 能用宽只有 422，这就是这一档弹层的物理上限。以前这里写 MinWidth 绑搜索框 ActualWidth +
+                                     MaxWidth 520，比 422 宽出 98，于是弹层底部横着出一条横向滚动条（搜索框最宽能到 504，
+                                     MinWidth>MaxWidth 时 MinWidth 说话，宽窗下必然顶破，所以干脆不绑）。 -->
+                                <Grid Width="422">
+                                    <ScrollViewer x:Name="SuggestPanel"
+                                                  MaxHeight="460"
+                                                  Padding="0,0,12,4"
+                                                  HorizontalScrollMode="Disabled"
+                                                  VerticalScrollBarVisibility="Auto"
+                                                  AutomationProperties.Name="搜索建议">
+                                        <StackPanel>
+
+                                            <!-- ── 空输入：搜索历史 / 猜你想搜 / 抖音热点，哪段没货哪段不摆 ── -->
+                                            <StackPanel x:Name="Composite">
+
+                                                <Grid x:Name="HistoryHeader"
+                                                      Margin="16,10,12,2"
+                                                      ColumnSpacing="8"
+                                                      Visibility="Collapsed">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="搜索历史"
+                                                               Style="{StaticResource SuggestHeaderStyle}" />
+                                                    <HyperlinkButton Grid.Column="1"
+                                                                     Margin="0,0,2,0"
+                                                                     Padding="6,2"
+                                                                     FontSize="12"
+                                                                     VerticalAlignment="Center"
+                                                                     Tag="clear"
+                                                                     Click="OnSuggestHeaderClick">
+                                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                                            <FontIcon Glyph="&#xE74D;" FontSize="12" />
+                                                            <TextBlock Text="清空" FontSize="12" />
+                                                        </StackPanel>
+                                                    </HyperlinkButton>
+                                                </Grid>
+                                                <!-- 胶囊按内容宽排、但单颗封顶一行一半（见 SuggestChipStyle）→ 一行两颗；
+                                                     四行是可视档（一颗 30 高 + 行距 6：4×30+3×6=138，连下内缩取 140），
+                                                     其余往下滚。内缩那 12 是给这条内滚动条让道，别压住右列胶囊。 -->
+                                                <ScrollViewer MaxHeight="140"
+                                                              Padding="0,0,12,0"
+                                                              HorizontalScrollMode="Disabled"
+                                                              VerticalScrollBarVisibility="Auto">
+                                                    <ItemsRepeater x:Name="HistoryList"
+                                                                   Margin="12,0,12,2"
+                                                                   AutomationProperties.Name="搜索历史">
+                                                        <ItemsRepeater.Layout>
+                                                            <LinedFlowLayout MinItemSpacing="8"
+                                                                           LineSpacing="6"
+                                                                           ItemsJustification="Start"
+                                                                           ItemsStretch="None" />
+                                                        </ItemsRepeater.Layout>
+                                                        <ItemsRepeater.ItemTemplate>
+                                                            <DataTemplate x:DataType="vm:SearchSuggestion">
+                                                                <Button Style="{StaticResource SuggestChipStyle}"
+                                                                        Tag="{x:Bind Word}"
+                                                                        Click="OnSuggestRowClick">
+                                                                    <TextBlock Text="{x:Bind Word}"
+                                                                               Style="{StaticResource BodyTextBlockStyle}"
+                                                                               MaxLines="1"
+                                                                               TextTrimming="CharacterEllipsis" />
+                                                                </Button>
+                                                            </DataTemplate>
+                                                        </ItemsRepeater.ItemTemplate>
+                                                    </ItemsRepeater>
+                                                </ScrollViewer>
+
+                                                <Grid x:Name="GuessHeader"
+                                                      Margin="16,10,12,2"
+                                                      ColumnSpacing="8"
+                                                      Visibility="Collapsed">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="猜你想搜"
+                                                               Style="{StaticResource SuggestHeaderStyle}" />
+                                                    <HyperlinkButton Grid.Column="1"
+                                                                     Margin="0,0,2,0"
+                                                                     Padding="6,2"
+                                                                     FontSize="12"
+                                                                     VerticalAlignment="Center"
+                                                                     Tag="shuffle"
+                                                                     Click="OnSuggestHeaderClick">
+                                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                                            <FontIcon Glyph="&#xE72C;" FontSize="12" />
+                                                            <TextBlock Text="换一换" FontSize="12" />
+                                                        </StackPanel>
+                                                    </HyperlinkButton>
+                                                </Grid>
+                                                <!-- 两列：一行装两条词，凑不满时右列收掉（官方这一栏就是两列铺开） -->
+                                                <ItemsRepeater x:Name="GuessList">
+                                                    <ItemsRepeater.ItemTemplate>
+                                                        <DataTemplate x:DataType="vm:SearchGuessPair">
+                                                            <Grid>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*" />
+                                                                    <ColumnDefinition Width="*" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <Button Grid.Column="0"
+                                                                        Style="{StaticResource SuggestRowStyle}"
+                                                                        Tag="{x:Bind Left}"
+                                                                        Click="OnSuggestRowClick">
+                                                                    <TextBlock Text="{x:Bind Left}"
+                                                                               Style="{StaticResource BodyTextBlockStyle}"
+                                                                               VerticalAlignment="Center"
+                                                                               TextTrimming="CharacterEllipsis" />
+                                                                </Button>
+                                                                <Button Grid.Column="1"
+                                                                        Style="{StaticResource SuggestRowStyle}"
+                                                                        Tag="{x:Bind Right}"
+                                                                        Visibility="{x:Bind RightVisibility}"
+                                                                        Click="OnSuggestRowClick">
+                                                                    <TextBlock Text="{x:Bind Right}"
+                                                                               Style="{StaticResource BodyTextBlockStyle}"
+                                                                               VerticalAlignment="Center"
+                                                                               TextTrimming="CharacterEllipsis" />
+                                                                </Button>
+                                                            </Grid>
+                                                        </DataTemplate>
+                                                    </ItemsRepeater.ItemTemplate>
+                                                </ItemsRepeater>
+
+                                                <Grid x:Name="HotHeader"
+                                                      Margin="16,10,12,2"
+                                                      Visibility="Collapsed">
+                                                    <TextBlock Text="抖音热点"
+                                                               Style="{StaticResource SuggestHeaderStyle}" />
+                                                </Grid>
+                                                <ItemsRepeater x:Name="HotList"
+                                                               ItemTemplate="{StaticResource SuggestWordRowTemplate}" />
+                                            </StackPanel>
+
+                                        </StackPanel>
+                                    </ScrollViewer>
+                                </Grid>
+                            </Flyout>
+                        </FlyoutBase.AttachedFlyout>
+                    </AutoSuggestBox>
+                </Grid>
+            </TitleBar.Content>
 
             <!-- 右上角账号格：未登录是 E710+圆框，登录后换真头像，点开就是账号菜单。
                  做成独立控件而不是就地写 x:Bind——Window 里的绑定生成类要把根当 FrameworkElement 找转换器，
                  Window 不是 FrameworkElement，带 Converter 的 x:Bind 在 Window 里直接编译不过。
-                 它在非客户区里，必须和搜索框一起挖进 Passthrough 才点得动（见 SetRegionsForCustomTitleBar）。 -->
-            <controls:AccountBadge x:Name="AccountBadgeHost"
-                                   Grid.Column="3"
-                                   Margin="0,0,12,0"
-                                   VerticalAlignment="Center" />
-        </Grid>
+                 放 RightHeader 就够：控件把它贴到可用宽度的最右，命中区也算进它自己那本账，不再单独挖洞；
+                 系统那三颗按钮占掉的宽度仍由代码按 AppWindow.TitleBar.RightInset 补右边距（见构造函数）。 -->
+            <TitleBar.RightHeader>
+                <controls:AccountBadge x:Name="AccountBadgeHost"
+                                       Margin="0,0,12,0"
+                                       VerticalAlignment="Center" />
+            </TitleBar.RightHeader>
+        </TitleBar>
 
         <!-- 外层 Grid 是缩放骤发的"冻结框"：拖拽期间把内容钉在旧尺寸、只更新这一层的缩放变换，
              NavigationView 里整棵树（两页乒乓、视频面、信息区）就不再逐帧重排重渲——浏览器式的拖拽观感。
@@ -108,9 +388,21 @@
                                 VerticalAlignment="Center"
                                 Spacing="5"
                                 Margin="0,5">
-                        <FontIcon Glyph="{x:Bind Glyph}"
-                                  FontSize="24"
-                                  HorizontalAlignment="Center" />
+                        <!-- 页脚「账号」登录后换成真头像；其余项没有 Avatar，照旧画字形 -->
+                        <Grid Width="24" Height="24" HorizontalAlignment="Center">
+                            <FontIcon Glyph="{x:Bind Glyph}"
+                                      FontSize="24"
+                                      HorizontalAlignment="Center"
+                                      Visibility="{x:Bind GlyphVisibility, Mode=OneWay}" />
+                            <Ellipse Width="24"
+                                     Height="24"
+                                     Visibility="{x:Bind AvatarVisibility, Mode=OneWay}">
+                                <Ellipse.Fill>
+                                    <ImageBrush ImageSource="{x:Bind Avatar, Mode=OneWay}"
+                                                Stretch="UniformToFill" />
+                                </Ellipse.Fill>
+                            </Ellipse>
+                        </Grid>
                         <TextBlock Text="{x:Bind Text}"
                                    FontSize="12"
                                    HorizontalAlignment="Center" />
@@ -148,7 +440,8 @@
             </NavigationView.MenuItems>
 
             <NavigationView.FooterMenuItems>
-                <local:NavItem TextKey="Nav_Help" Glyph="&#xE897;" Tag="Help" />
+                <!-- 页脚只放本人入口：账号 = 登录用户的用户主页（顶部那颗头像菜单仍管登录/消息/退出） -->
+                <local:NavItem TextKey="Nav_Account" Glyph="&#xE8D4;" Tag="Account" />
             </NavigationView.FooterMenuItems>
 
             <!-- 消息面板和评论区同一套“右侧内联面板”：包住 ContentFrame，打开时整页让位，
@@ -173,7 +466,8 @@
 
         <!-- 沉浸（程序内全屏）时的关闭按钮：左上角一颗，只有沉浸态才亮；点它就是退出沉浸。
              加速器挂在它自己身上并藏掉展示——挂整窗时 WinUI 会把 Esc 当 tooltip 满窗弹（踩过）。
-             它在非客户区里（顶区是拖动区），要点得动必须挖进 Passthrough（见 SetRegionsForCustomTitleBar）。 -->
+             顶栏在场时命中区整本账归系统 TitleBar 控件；但沉浸态顶栏收掉了，这颗不在控件里，
+             控件管不着，仍要我们挖进 Passthrough 才点得动（见 SetRegionsForCustomTitleBar，现在只剩它）。 -->
         <Button x:Name="ImmersiveCloseButton"
                 Grid.RowSpan="2"
                 Margin="12,12,0,0"

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
@@ -10,8 +11,11 @@ using Microsoft.UI.Xaml.Media.Animation;
 using Windows.Graphics;
 using WinDouYin.Controls;
 using WinDouYin.Native;
+using WinDouYin.Service;
 using WinDouYin.ViewModels;
 using WinDouYin.Views;
+// Windows.System 整包引进来会和 Microsoft.UI.Dispatching 的 DispatcherQueueTimer 撞名，只借这一个枚举
+using VirtualKey = Windows.System.VirtualKey;
 
 namespace WinDouYin;
 
@@ -34,6 +38,12 @@ public sealed partial class MainWindow : Window
     private double _freezeW;
     private double _freezeH;
 
+    // 用户主页（Frame 按类型缓存，就这一份）：登录态一变，哪怕它不在前台也要记脏
+    private UserProfilePage? _profilePage;
+
+    // 页脚「账号」那一项：图标跟着登录账号的头像走（未登录时回落到字形）
+    private NavItem? _accountNavItem;
+
     // ── 诊断总闸：窗口尺寸变化路径上的"我们的代码"─────────────────────────
     // false = 拖拽/缩放窗口时，下列全部不跑：诊断量尺（帧计数/日志）、内容冻结框（UpdateNavFreeze）、
     // 舞台的缩放通知（NoteWindowResize）、标题栏续拍、登录面板随窗适配。
@@ -47,17 +57,34 @@ public sealed partial class MainWindow : Window
         App.Log("MW: XAML 已加载");
         AppWindow.Resize(new SizeInt32(1560, 980));
 
+        // 页脚「账号」用登录账号的头像做图标；登录/退出时由 LoginVM 的属性通知带过来
+        _accountNavItem = FindNavItem("Account") as NavItem;
+        SyncAccountAvatar();
+
+        ContentFrame.Navigated += (_, e) =>
+        {
+            // 本人主页的登录闸门要弹主窗口那张统一登录框：页面只管喊，宿主负责开
+            if (e.Content is UserProfilePage page)
+            {
+                _profilePage = page;
+                page.LoginRequested -= OnLoginRequested;
+                page.LoginRequested += OnLoginRequested;
+            }
+
+            SyncTitleBarBack();
+        };
+
         var startup = AppPages.Find(((App)Application.Current).ViewModel.AppSettingsVM.StartupPage)
             ?? AppPages.StartupChoices[0];
         Nav.SelectedItem = FindNavItem(startup.Tag);
-        ContentFrame.Navigate(startup.PageType);
-        App.Log("MW: 起始站已导航 " + startup.PageType.Name);
+        NavigateTo(startup);
+        App.Log("MW: 起始站已导航 " + startup.Tag);
         Nav.ItemInvoked += Nav_ItemInvoked;
 
         ExtendsContentIntoTitleBar = true;
 
-        // 头像格要让位给系统那三颗按钮，RightInset 就是它们占掉的宽度。
-        // 要在首帧布局之前定好，否则 Passthrough 量到的是挪位前的矩形。
+        // 头像格要让位给系统那三颗按钮，RightInset 就是它们占掉的宽度；
+        // RightHeader 只负责把它贴到可用宽度的最右，让位这件事得我们自己补右边距。
         AccountBadgeHost.Margin = new Thickness(0, 0, AppWindow.TitleBar.RightInset + 12, 0);
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
 
@@ -68,22 +95,49 @@ public sealed partial class MainWindow : Window
         MessagesLayer.ShareOpenRequested += OnShareOpenRequested;
         LoginOverlayPanel.DismissRequested += CloseLoginDialog;
 
-        // 顶部搜索框：聚焦/输入给热搜建议，回车或点建议进搜索页
+        // 顶部搜索框的分工：输词走 AutoSuggestBox 原生下拉，空输入走自绘的三段弹层（SuggestFlyout）。
+        // 原生那面只管建议列表本身，焦点/回车/上下键都是它的，我们只喂 ItemsSource。
         TitleBarSearchBox.TextChanged += OnSearchTextChanged;
         TitleBarSearchBox.SuggestionChosen += OnSearchSuggestionChosen;
         TitleBarSearchBox.QuerySubmitted += OnSearchQuerySubmitted;
         TitleBarSearchBox.GotFocus += OnSearchBoxGotFocus;
         TitleBarSearchBox.LostFocus += OnSearchBoxLostFocus;
-        RootLayout.Loaded += (_, _) => _ = EnsureHotSearchAsync();
+        TitleBarSearchBox.PreviewKeyDown += OnSearchBoxPreviewKeyDown;
+        SuggestFlyout.Closed += (_, _) => ClearSuggestionRows();
+        RootLayout.Loaded += (_, _) => _ = EnsureSuggestionDataAsync();
 
-        // 退出登录时消息面板不能还挂着上一个号的会话
+        // 预输入补全的合拍器：官方是每敲一下发一发，我们敲字停 220ms 才发（一发 20KB，且回包按字轮转）
+        _sugDebounce = DispatcherQueue.CreateTimer();
+        _sugDebounce.Interval = TimeSpan.FromMilliseconds(220);
+        _sugDebounce.IsRepeating = false;
+        _sugDebounce.Tick += OnSugDebounceTick;
+
+        // 退出登录时消息面板不能还挂着上一个号的会话；本人主页也要按新会话重取/退回登录闸门
         ((App)Application.Current).ViewModel.LoginVM.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(LoginViewModel.IsLoggedIn)
-                && !((App)Application.Current).ViewModel.LoginVM.IsLoggedIn)
+            if (e.PropertyName == nameof(LoginViewModel.Avatar))
+            {
+                SyncAccountAvatar();
+            }
+
+            if (e.PropertyName != nameof(LoginViewModel.IsLoggedIn))
+            {
+                return;
+            }
+
+            if (!((App)Application.Current).ViewModel.LoginVM.IsLoggedIn)
             {
                 MessagesSplit.IsPaneOpen = false;
                 MessagesLayer.Reset();
+            }
+
+            if (_profilePage is not null)
+            {
+                _profilePage.MarkSelfProfileStale();
+                if (ReferenceEquals(ContentFrame.Content, _profilePage) && _profilePage.IsSelfProfile)
+                {
+                    _profilePage.ReloadSelfProfile();
+                }
             }
         };
         RootLayout.SizeChanged += (_, _) =>
@@ -155,15 +209,73 @@ public sealed partial class MainWindow : Window
         return null;
     }
 
+    /// <summary>页脚「账号」的图标：登录账号的头像；没有头像（未登录/取图失败）就回落到人形字形。</summary>
+    private void SyncAccountAvatar()
+    {
+        if (_accountNavItem is not null)
+        {
+            _accountNavItem.Avatar = ((App)Application.Current).ViewModel.LoginVM.Avatar;
+        }
+    }
+
     private void Nav_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
     {
-        var target = args.IsSettingsInvoked
-            ? typeof(SettingsPage)
-            : args.InvokedItem is NavItem item ? AppPages.Find(item.Tag)?.PageType : null;
-
-        if (target is not null && ContentFrame.CurrentSourcePageType != target)
+        if (args.IsSettingsInvoked)
         {
-            ContentFrame.Navigate(target);
+            if (ContentFrame.CurrentSourcePageType != typeof(SettingsPage))
+            {
+                ContentFrame.Navigate(typeof(SettingsPage));
+            }
+        }
+        else if (args.InvokedItem is NavItem item && AppPages.Find(item.Tag) is { } page)
+        {
+            NavigateTo(page);
+        }
+        else
+        {
+            return;
+        }
+
+        // 点左栏那几项是"换根页面"、不是"往里钻"：清掉回访栈，返回键才只在真有来路的地方出现
+        ContentFrame.BackStack.Clear();
+        SyncTitleBarBack();
+    }
+
+    /// <summary>
+    /// 返回键归标题栏那颗（NavigationView 栏顶那颗永久收着）：只在真有来路时出现，不常驻占位。
+    /// 亮/藏之后请控件自己重算一次命中区——顶栏这本账归系统 TitleBar 控件，我们只在沉浸态才动手。
+    /// </summary>
+    private void SyncTitleBarBack()
+    {
+        AppTitleBar.IsBackButtonVisible = ContentFrame.CanGoBack;
+        SetRegionsForCustomTitleBar();
+    }
+
+    private void OnTitleBarBackRequested(TitleBar sender, object args)
+    {
+        if (ContentFrame.CanGoBack)
+        {
+            ContentFrame.GoBack();
+        }
+    }
+
+    /// <summary>按注册表导航：本人主页和他人主页共用一个 Page 类型，但参数不一样，不能只比对类型。</summary>
+    private void NavigateTo(AppPage page)
+    {
+        if (page.SelfProfile)
+        {
+            if (ContentFrame.Content is UserProfilePage { IsSelfProfile: true })
+            {
+                return;   // 已经在本人主页上：再点一次不重载、不丢翻到的页
+            }
+
+            UserProfilePage.OpenSelf(ContentFrame);
+            return;
+        }
+
+        if (ContentFrame.CurrentSourcePageType != page.PageType)
+        {
+            ContentFrame.Navigate(page.PageType);
         }
     }
 
@@ -183,10 +295,20 @@ public sealed partial class MainWindow : Window
     // ===== 顶部搜索框 =====
 
     private IReadOnlyList<NativeHotSearch> _hotSearches = [];
-    private bool _hotSearchLoading;
+    private List<string> _guessWords = [];
+    private List<string> _history = [];
+    // 预输入（search/sug）：敲字停一下才发；回包认序号——用户又敲了字的过期包一律丢；
+    // 同一个前缀这一程缓存着，来回删字不再重发。
+    private readonly DispatcherQueueTimer _sugDebounce;
+    private string _sugPending = string.Empty;
+    private int _sugSeq;
+    private readonly Dictionary<string, List<string>> _sugCache = new(StringComparer.Ordinal);
+    private bool _suggestionLoading;
     // AutoSuggestBox 自身不拿焦点（焦点在内层 TextBox 上），它的 FocusState 一直是 Unfocused；
     // 面板开合只能靠这两个路由事件记账
     private bool _searchBoxFocused;
+    // 弹层记账：Flyout 被系统光点掉（点外面）时不会通知我们，只能跟着它的 Closed 走
+    private bool _suggestionsShown;
 
     private void OnSearchBoxGotFocus(object sender, RoutedEventArgs e)
     {
@@ -196,35 +318,50 @@ public sealed partial class MainWindow : Window
         {
             if (_searchBoxFocused)
             {
-                _ = EnsureHotSearchAsync();
+                _ = EnsureSuggestionDataAsync();
             }
         });
     }
 
+    // 焦点离开输入框不主动收面板：点外面本来就由 Flyout 的光点 dismiss 负责（和原先自带下拉一个行为），
+    // 而点建议行/换一换那一下焦点正是往弹层里走的，这时候收等于把这一击吞掉。
     private void OnSearchBoxLostFocus(object sender, RoutedEventArgs e) => _searchBoxFocused = false;
 
-    /// <summary>热搜榜只取一次（进程内缓存）：搜索框聚焦时给建议，取不到就只留手输。</summary>
-    private async Task EnsureHotSearchAsync()
+    /// <summary>
+    /// 面板要用的两份远端数据（热搜榜、猜你想搜）各取一次、进程内缓存；搜索历史读盘。
+    /// 哪一份取不到就少摆哪一栏，不拦着面板出现。
+    /// </summary>
+    private async Task EnsureSuggestionDataAsync()
     {
-        if (_hotSearches.Count > 0 || _hotSearchLoading)
+        if (_history.Count == 0)
+        {
+            _history = SearchHistory.Load();
+        }
+
+        if ((_hotSearches.Count > 0 || _guessWords.Count > 0) || _suggestionLoading)
         {
             ShowSearchSuggestions(TitleBarSearchBox.Text);
             return;
         }
 
-        _hotSearchLoading = true;
+        _suggestionLoading = true;
         try
         {
-            // 签名与 65KB 报文解析都是同步活，扔线程池；回来再摆建议
-            _hotSearches = await Task.Run(() => FeedService.Feed.HotSearchAsync(CancellationToken.None));
+            // 签名与几十 KB 报文解析都是同步活，扔线程池；两发互不相干，一起等
+            Task<IReadOnlyList<NativeHotSearch>> hot = Task.Run(() => FeedService.Feed.HotSearchAsync(CancellationToken.None));
+            Task<IReadOnlyList<string>> guess = Task.Run(() => FeedService.Feed.GuessWordsAsync(CancellationToken.None));
+            await Task.WhenAll(hot, guess);
+            // WhenAll 只把第一个异常抛上来，所以两份各按任务状态取，成功的那份不跟着丢
+            _hotSearches = hot.IsCompletedSuccessfully ? hot.Result : [];
+            _guessWords = guess.IsCompletedSuccessfully ? [.. guess.Result] : [];
         }
         catch (Exception ex)
         {
-            MfLog.Write("app: 热搜取不到 " + ex.GetType().Name + " · " + ex.Message);
+            MfLog.Write("app: 搜索建议取不到 " + ex.GetType().Name + " · " + ex.Message);
         }
         finally
         {
-            _hotSearchLoading = false;
+            _suggestionLoading = false;
         }
 
         ShowSearchSuggestions(TitleBarSearchBox.Text);
@@ -238,6 +375,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>原生下拉里选中一条（回车或点击都会走到这）：把词填回输入框。</summary>
     private void OnSearchSuggestionChosen(AutoSuggestBox sender, AutoSuggestBoxSuggestionChosenEventArgs args)
     {
         if (args.SelectedItem is SearchSuggestion suggestion)
@@ -260,46 +398,328 @@ public sealed partial class MainWindow : Window
         }
 
         sender.Text = keyword;
-        sender.IsSuggestionListOpen = false;
+        CloseSuggestions();
         OpenSearch(keyword);
     }
 
+    /// <summary>自绘弹层开着时 Esc 收它。上下键与回车一律不拦——输词那面是原生下拉，那是它的活。</summary>
+    private void OnSearchBoxPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (_suggestionsShown && e.Key == VirtualKey.Escape)
+        {
+            CloseSuggestions();
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>面板里任何一行被点中或被回车选中：填进搜索框、收面板、进搜索页（历史在 OpenSearch 里记）。</summary>
+    private void Choose(string word)
+    {
+        word = word.Trim();
+        if (word.Length == 0)
+        {
+            return;
+        }
+
+        _searchBoxFocused = false;
+        TitleBarSearchBox.Text = word;
+        CloseSuggestions();
+        OpenSearch(word);
+    }
+
+    /// <summary>复合面板的一行（历史词 / 猜你想搜 / 热点词）：Tag 就是那颗词。</summary>
+    private void OnSuggestRowClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string word })
+        {
+            Choose(word);
+        }
+    }
+
+    /// <summary>段标题右侧那两颗：清空（本机历史）与换一换（重发猜你想搜那一发）。走完再重摆一次，面板不收。</summary>
+    private async void OnSuggestHeaderClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string command })
+        {
+            return;
+        }
+
+        if (command == "clear")
+        {
+            SearchHistory.Clear();
+            _history = [];
+        }
+        else if (command == "shuffle")
+        {
+            try
+            {
+                IReadOnlyList<string> fresh = await Task.Run(() => FeedService.Feed.GuessWordsAsync(CancellationToken.None));
+                _guessWords = [.. fresh];
+            }
+            catch (Exception ex)
+            {
+                MfLog.Write("app: 猜你想搜换一换失败 " + ex.GetType().Name + " · " + ex.Message);
+            }
+        }
+
+        ShowSearchSuggestions(TitleBarSearchBox.Text);
+    }
+
+    /// <summary>两面一起收：自绘弹层 Hide，原生下拉关列表。</summary>
+    private void CloseSuggestions()
+    {
+        TitleBarSearchBox.IsSuggestionListOpen = false;
+        if (_suggestionsShown)
+        {
+            SuggestFlyout.Hide();
+        }
+    }
+
+    /// <summary>弹层收起（含系统光点掉）后清场：三份行数据连同容器一并放掉，别挂在内存里。</summary>
+    private void ClearSuggestionRows()
+    {
+        _suggestionsShown = false;
+        Composite.Visibility = Visibility.Collapsed;
+        HistoryList.ItemsSource = null;
+        GuessList.ItemsSource = null;
+        HotList.ItemsSource = null;
+    }
+
     /// <summary>
-    /// 空输入给热搜前 10；手输时最上面一条是"搜索这句话"，下面再列命中的热搜词。
-    /// 热搜没取到也照样给手输那一条，面板不会因为榜单失败而整块不出现。
+    /// 摆哪一面看有没有输词：空输入是三段复合面板（搜索历史 / 猜你想搜 / 抖音热点），一开输就换成
+    /// <c>AutoSuggestBox</c> 原生下拉喂单列建议，最上面那条永远是"搜索这句话"。官方也是这个分工——
+    /// 复合面板只在空输入时出现。输词这面的词由本地池先出、服务端 <c>search/sug</c> 补全晚到再换表。
     /// </summary>
     private void ShowSearchSuggestions(string text)
     {
-        if (!_searchBoxFocused)
+        // 面板还开着就允许刷新：点「换一换」「清空」时焦点已经不在输入框上了
+        if (!_searchBoxFocused && !_suggestionsShown)
         {
             return;
         }
 
         string query = (text ?? string.Empty).Trim();
-        var items = new List<SearchSuggestion>();
-        if (query.Length > 0)
+        if (query.Length == 0)
         {
-            items.Add(SearchSuggestion.ForQuery(query));
+            ShowCompositePanel();
+            return;
         }
 
-        for (int i = 0; i < _hotSearches.Count && items.Count < 10; i++)
-        {
-            NativeHotSearch hot = _hotSearches[i];
-            if (string.Equals(hot.Word, query, StringComparison.Ordinal)
-                || (query.Length > 0 && !hot.Word.Contains(query, StringComparison.OrdinalIgnoreCase)))
-            {
-                continue;
-            }
+        // 本地池先出，保证敲下第一个字就有东西看；真正的补全在下面那一发
+        List<SearchSuggestion> items = BuildSuggestions(query, null);
 
-            items.Add(SearchSuggestion.ForHot(hot.Word, i + 1, hot.HotValue));
+        // 输词这面整个交回 AutoSuggestBox 原生下拉：只喂数据、开列表，焦点/上下键/回车都是它自己的事
+        if (_suggestionsShown)
+        {
+            SuggestFlyout.Hide();
         }
 
         TitleBarSearchBox.ItemsSource = items;
         TitleBarSearchBox.IsSuggestionListOpen = items.Count > 0;
+
+        RequestSug(query);
+    }
+
+    /// <summary>
+    /// 输词那一面的建议表：第一条永远是"搜索这句话"，其后先服务端补全、再本地（历史 → 热点 → 猜你想搜）。
+    /// 跟当前输入同词的丢掉、重复词只留先到的那条；命中的正好在热榜上，就顺手带上名次与热度。
+    /// </summary>
+    private List<SearchSuggestion> BuildSuggestions(string query, IReadOnlyList<string>? sug)
+    {
+        var items = new List<SearchSuggestion> { SearchSuggestion.ForQuery(query) };
+
+        void Add(string word)
+        {
+            if (items.Count >= 10 || word.Length == 0 || string.Equals(word, query, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            foreach (SearchSuggestion seen in items)
+            {
+                if (string.Equals(seen.Word, word, StringComparison.Ordinal))
+                {
+                    return;
+                }
+            }
+
+            int hot = IndexOfHot(word);
+            items.Add(hot >= 0
+                ? SearchSuggestion.ForHot(word, hot + 1, _hotSearches[hot].HotValue)
+                : SearchSuggestion.ForPlain(word));
+        }
+
+        if (sug != null)
+        {
+            foreach (string word in sug)
+            {
+                Add(word);
+            }
+        }
+
+        foreach (string word in _history)
+        {
+            if (word.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                Add(word);
+            }
+        }
+
+        foreach (NativeHotSearch hot in _hotSearches)
+        {
+            if (hot.Word.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                Add(hot.Word);
+            }
+        }
+
+        foreach (string word in _guessWords)
+        {
+            if (word.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                Add(word);
+            }
+        }
+
+        return items;
+    }
+
+    private int IndexOfHot(string word)
+    {
+        for (int i = 0; i < _hotSearches.Count; i++)
+        {
+            if (string.Equals(_hotSearches[i].Word, word, StringComparison.Ordinal))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>给这一发补全排期：命中缓存就地换表，否则重计时 220ms（连打只发最后一发）。</summary>
+    private void RequestSug(string query)
+    {
+        if (_sugCache.TryGetValue(query, out List<string>? cached))
+        {
+            MergeSug(query, cached);
+            return;
+        }
+
+        _sugPending = query;
+        _sugSeq++;
+        _sugDebounce.Stop();
+        _sugDebounce.Start();
+    }
+
+    private async void OnSugDebounceTick(object? sender, object e)
+    {
+        _sugDebounce.Stop();
+        string query = _sugPending;
+        int seq = _sugSeq;
+        try
+        {
+            IReadOnlyList<string> words = await Task.Run(() => FeedService.Feed.SugAsync(query, CancellationToken.None));
+            var list = new List<string>(words);
+            if (_sugCache.Count > 120)
+            {
+                _sugCache.Clear();
+            }
+
+            _sugCache[query] = list;
+            MergeSug(query, list, seq);
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 预输入补全失败 " + ex.GetType().Name + " · " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// 补全回包换表。三道闸：序号过期（用户又敲了字）、词已经改了（删字/清空）、列表被 Esc 收掉——
+    /// 任一条踩中就丢包，晚到的包不许把面板重新撑开。
+    /// </summary>
+    private void MergeSug(string query, IReadOnlyList<string> words, int seq = -1)
+    {
+        if (seq >= 0 && seq != _sugSeq)
+        {
+            return;
+        }
+
+        if (!TitleBarSearchBox.IsSuggestionListOpen
+            || (TitleBarSearchBox.Text ?? string.Empty).Trim() != query)
+        {
+            return;
+        }
+
+        TitleBarSearchBox.ItemsSource = BuildSuggestions(query, words);
+    }
+
+    /// <summary>空输入那一面：三段各自按"有没有货"显隐，三段都空就干脆不开面板。</summary>
+    private void ShowCompositePanel()
+    {
+        // 原生那面断源，免得两层建议叠着出
+        TitleBarSearchBox.ItemsSource = null;
+        TitleBarSearchBox.IsSuggestionListOpen = false;
+
+        // 历史整罐倒进去（本机存 20 条）：四行是可视档，剩下的由这一段自己滚，面板那层不再跟着长高
+        var history = new List<SearchSuggestion>();
+        foreach (string word in _history)
+        {
+            history.Add(SearchSuggestion.ForPlain(word));
+        }
+
+        // 猜你想搜两列铺开，摆四行（官方那一栏就是 8 条）
+        var guess = new List<SearchGuessPair>();
+        for (int i = 0; i < _guessWords.Count && guess.Count < 4; i += 2)
+        {
+            string right = i + 1 < _guessWords.Count ? _guessWords[i + 1] : string.Empty;
+            guess.Add(new SearchGuessPair(_guessWords[i], right));
+        }
+
+        var hot = new List<SearchSuggestion>();
+        for (int i = 0; i < _hotSearches.Count && i < 10; i++)
+        {
+            hot.Add(SearchSuggestion.ForHot(_hotSearches[i].Word, i + 1, _hotSearches[i].HotValue));
+        }
+
+        HistoryHeader.Visibility = history.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        GuessHeader.Visibility = guess.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        HotHeader.Visibility = hot.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        HistoryList.ItemsSource = history;
+        GuessList.ItemsSource = guess;
+        HotList.ItemsSource = hot;
+
+        Composite.Visibility = history.Count > 0 || guess.Count > 0 || hot.Count > 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        OpenPanel();
+    }
+
+    /// <summary>自绘弹层该不该在：三段有内容就开、全空就收。</summary>
+    private void OpenPanel()
+    {
+        if (Composite.Visibility != Visibility.Visible)
+        {
+            CloseSuggestions();
+            return;
+        }
+
+        if (_suggestionsShown)
+        {
+            return;
+        }
+
+        _suggestionsShown = true;
+        SuggestFlyout.ShowAt(TitleBarSearchBox);
     }
 
     private void OpenSearch(string keyword)
     {
+        // 记一笔本机搜索历史（官方那本记在浏览器 localStorage 里、按 uid 分账）
+        SearchHistory.Append(keyword);
+        _history = SearchHistory.Load();
+
         if (ContentFrame.CurrentSourcePageType == typeof(SearchPage) && ContentFrame.Content is SearchPage page)
         {
             page.Search(keyword);
@@ -568,6 +988,8 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void EnterImmersive()
     {
+        // 顶栏要收平（高 48→0），搜索建议先撤：留着就成了悬在片上的孤儿弹层
+        CloseSuggestions();
         ImmersiveCloseButton.Visibility = Visibility.Visible;
 
         double width = NavFreeze.ActualWidth;
@@ -683,25 +1105,32 @@ public sealed partial class MainWindow : Window
 
     private void SetRegionsForCustomTitleBar()
     {
-        double scale = RootLayout.XamlRoot.RasterizationScale;
-
-        // 顶栏在场：挖搜索框与账号格两颗；沉浸态顶栏收掉了，只剩左上角那颗关闭按钮要吃点击
-        var clickable = new List<RectInt32>();
+        // 顶栏在场时命中区这本账整个归系统 TitleBar 控件（AutoRefreshDragRegions）：我们这时写一次
+        // Passthrough 就是把它的账本盖掉，搜索框/账号格反倒点不动。只请它自己重算一遍。
         if (AppTitleBar.Visibility == Visibility.Visible)
         {
-            clickable.Add(RectOf(TitleBarSearchBox, scale));
-            clickable.Add(RectOf(AccountBadgeHost, scale));
-        }
-        else
-        {
-            clickable.Add(RectOf(ImmersiveCloseButton, scale));
+            if (AppTitleBar.IsLoaded)
+            {
+                AppTitleBar.RecomputeDragRegions();
+            }
+
+            return;
         }
 
-        // 标题栏整条是非客户区（拖动区），凡是要点的控件都得逐个挖成 Passthrough，
-        // 少挖一个就是"看得见但点不动"，按下变成拖窗口。
+        // 构造期"起始站已导航"那一下也会走到这里，可那时窗口还没实化：XamlRoot 是 null、
+        // RasterizationScale 也还是 0（实测直接 NullReferenceException）。等 AppTitleBar.Loaded
+        // 与缩放合拍器再算就对了，这里整次跳过。
+        double scale = RootLayout.XamlRoot?.RasterizationScale ?? 0;
+        if (scale <= 0)
+        {
+            return;
+        }
+
+        // 沉浸态顶栏整个收掉了，只剩左上角那颗关闭按钮还悬在系统拖动区里。它不在控件里，控件管不着，
+        // 这一颗只能我们自己挖洞：不挖就是"看得见点不动"，按下变成拖窗口。
         InputNonClientPointerSource.GetForWindowId(AppWindow.Id).SetRegionRects(
             NonClientRegionKind.Passthrough,
-            [.. clickable]);
+            [RectOf(ImmersiveCloseButton, scale)]);
     }
 
     private static RectInt32 RectOf(FrameworkElement element, double scale)
@@ -717,10 +1146,35 @@ public sealed partial class MainWindow : Window
     }
 }
 
-public sealed class NavItem
+public sealed partial class NavItem : INotifyPropertyChanged
 {
+    private ImageSource? _avatar;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
     public string TextKey { get; set; } = "";
     public string Text => Strings.Get(TextKey);
     public string Glyph { get; set; } = "";
     public string Tag { get; set; } = "";
+
+    /// <summary>有头像时模板换成圆头像（页脚「账号」），没有就继续画 <see cref="Glyph"/>。</summary>
+    public ImageSource? Avatar
+    {
+        get => _avatar;
+        set
+        {
+            if (ReferenceEquals(_avatar, value))
+            {
+                return;
+            }
+
+            _avatar = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Avatar)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AvatarVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(GlyphVisibility)));
+        }
+    }
+
+    public Visibility AvatarVisibility => _avatar is null ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility GlyphVisibility => _avatar is null ? Visibility.Visible : Visibility.Collapsed;
 }

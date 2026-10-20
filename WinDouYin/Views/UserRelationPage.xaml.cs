@@ -51,12 +51,4 @@ public sealed partial class UserRelationPage : Page
             UserProfilePage.Open(Frame, secUid);
         }
     }
-
-    private void OnBackClick(object sender, RoutedEventArgs e)
-    {
-        if (Frame.CanGoBack)
-        {
-            Frame.GoBack();
-        }
-    }
 }
