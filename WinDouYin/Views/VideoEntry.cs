@@ -10,7 +10,7 @@ public sealed record VideoEntry(
     string Id, string Source, string Cover, int Width, int Height,
     string Author, string Desc, string Avatar, string TimeText,
     int Digg, int Comment, int Collect, int Share,
-    NativeQualities Qualities, string Music = "", string AuthorId = "")
+    NativeQualities Qualities, string Music = "", string AuthorId = "", string AuthorSecUid = "")
 {
     /// <summary>还没装条目时的占位，避免 x:Bind 先撞 null。</summary>
     public static VideoEntry Empty { get; } = new(
@@ -25,10 +25,12 @@ public sealed record VideoEntry(
 
     public string ShareText => CountText.Format(Share);
 
+    /// <summary>AuthorSecUid 是给「点作者进主页」用的：<c>user/profile/other</c> 只认 sec_user_id，
+    /// 光有 uid（AuthorId）进不去，所以这里把它一起摊平带过来。</summary>
     public static VideoEntry From(NativeCard card) => new(
         card.Id, card.Play, card.Cover, card.Width, card.Height, card.Author, card.Desc, card.Avatar,
         RelativeTime.Format(card.CreateTime), card.Digg, card.Comment, card.Collect, card.Share,
-        card.Qualities, card.Music, card.AuthorId);
+        card.Qualities, card.Music, card.AuthorId, card.SecUid);
 
     public static VideoEntry TakenDown(string id) => new(
         id, string.Empty, string.Empty, 0, 0, string.Empty, "这条视频已下架或不存在，无法播放",

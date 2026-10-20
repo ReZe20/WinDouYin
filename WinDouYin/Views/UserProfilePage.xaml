@@ -1,0 +1,538 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="WinDouYin.Views.UserProfilePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:vm="using:WinDouYin.ViewModels"
+    mc:Ignorable="d"
+    NavigationCacheMode="Required">
+
+    <!-- 用户主页按 WinUI 3 设计语言重排：顶部是标准页头（返回 + 页名），资料收进一张系统卡片
+         （封面作横幅、头像/昵称/统计/简介/操作都在普通主题底色上）。不再用「377 高封面压白字」那套网页仿制，
+         深色/浅色主题都由 ThemeResource 出；字阶只用 Title/Subtitle/Body/BodyStrong/Caption。
+         页签仍是系统 SelectorBar，内容卡仍是带描边的 Button 卡（悬停/按下/焦点由控件自带）。 -->
+
+    <Page.Resources>
+        <!-- 封面上的角标是"媒体覆盖层"：固定深底白字，不随主题翻（浅色主题下白底白字会看不见）。
+             与搜索页卡片的角标同一口径。 -->
+        <SolidColorBrush x:Key="ProfileMediaBadgeBrush" Color="#B3000000" />
+        <SolidColorBrush x:Key="ProfileMediaBadgeTextBrush" Color="White" />
+
+        <!-- 卡=带描边的系统卡片；跟搜索页那套同规格（CardBackground/CardStroke + ControlCornerRadius） -->
+        <Style x:Key="ProfileCardButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+        </Style>
+    </Page.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 页头：返回 + 页名；正在取时右边转一圈（翻页也走同一颗）。 -->
+        <Grid Grid.Row="0" Margin="24,16,24,12" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Button Click="OnBackClick"
+                    AutomationProperties.Name="返回"
+                    ToolTipService.ToolTip="返回"
+                    VerticalAlignment="Center">
+                <FontIcon Glyph="&#xE72B;" FontSize="16" />
+            </Button>
+
+            <TextBlock Grid.Column="1"
+                       Text="个人主页"
+                       Style="{StaticResource SubtitleTextBlockStyle}"
+                       VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" />
+
+            <ProgressRing Grid.Column="2"
+                          Width="20"
+                          Height="20"
+                          IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}"
+                          Visibility="{x:Bind ViewModel.LoadingVisibility, Mode=OneWay}" />
+        </Grid>
+
+        <ScrollViewer x:Name="PageScroll"
+                      Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto"
+                      VerticalScrollMode="Auto"
+                      ViewChanged="OnScrollChanged">
+            <StackPanel Padding="24,0,24,32">
+
+                <!-- 资料卡：封面横幅 + 头像（压进横幅 44px）+ 昵称/认证/直播标 + 三数 + 抖音号/IP/地区 + 简介 + 操作。
+                     整卡只有一个内容块，圆角交给 OverlayCornerRadius；文字都在主题底色上，不再依赖封面颜色。 -->
+                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{ThemeResource OverlayCornerRadius}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <!-- 横幅：没有封面时留一块主题表面色，不用黑色兜底 -->
+                        <Grid Height="160"
+                              Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                            <Image Source="{x:Bind ViewModel.CoverImage, Mode=OneWay}"
+                                   Stretch="UniformToFill"
+                                   Visibility="{x:Bind ViewModel.CoverVisibility, Mode=OneWay}" />
+                        </Grid>
+
+                        <Grid Grid.Row="1" Padding="16" ColumnSpacing="20">
+                            <!-- 宽度不够时操作按钮从右侧第三列落到信息下方（一行变两行），
+                                 窄窗不会把昵称和简介挤成一条缝。阈值取 720：再窄三列就放不下。 -->
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup>
+                                    <VisualState x:Name="WideProfile">
+                                        <VisualState.StateTriggers>
+                                            <AdaptiveTrigger MinWindowWidth="720" />
+                                        </VisualState.StateTriggers>
+                                        <VisualState.Setters>
+                                            <Setter Target="ActionsPanel.(Grid.Row)" Value="0" />
+                                            <Setter Target="ActionsPanel.(Grid.Column)" Value="2" />
+                                            <Setter Target="ActionsPanel.(Grid.ColumnSpan)" Value="1" />
+                                            <Setter Target="ActionsPanel.Margin" Value="0" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="NarrowProfile">
+                                        <VisualState.StateTriggers>
+                                            <AdaptiveTrigger MinWindowWidth="0" />
+                                        </VisualState.StateTriggers>
+                                        <VisualState.Setters>
+                                            <Setter Target="ActionsPanel.(Grid.Row)" Value="1" />
+                                            <Setter Target="ActionsPanel.(Grid.Column)" Value="1" />
+                                            <Setter Target="ActionsPanel.(Grid.ColumnSpan)" Value="2" />
+                                            <Setter Target="ActionsPanel.Margin" Value="0,8,0,0" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- 头像：104 外圈 + 96 正圆，向上压 44 进横幅；取不到图就垫昵称首字 -->
+                            <Border Width="104"
+                                    Height="104"
+                                    Margin="0,-44,0,0"
+                                    VerticalAlignment="Top"
+                                    CornerRadius="52"
+                                    Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    Padding="3">
+                                <PersonPicture Width="96"
+                                               Height="96"
+                                               ProfilePicture="{x:Bind ViewModel.AvatarImage, Mode=OneWay}"
+                                               Initials="{x:Bind ViewModel.Initials, Mode=OneWay}" />
+                            </Border>
+
+                            <StackPanel Grid.Column="1" Spacing="8">
+                                <!-- 昵称 + 认证（系统对勾字形 + 文案） + 直播标（系统警告色，只标识不跳转）。
+                                     昵称拿 * 列，长名字在认证标之前先截断，不会把右侧操作顶出去。 -->
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <TextBlock Text="{x:Bind ViewModel.Nickname, Mode=OneWay}"
+                                               Style="{StaticResource TitleTextBlockStyle}"
+                                               TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" />
+
+                                    <StackPanel Grid.Column="1"
+                                                Orientation="Horizontal"
+                                                Spacing="4"
+                                                VerticalAlignment="Center"
+                                                ToolTipService.ToolTip="官方认证"
+                                                Visibility="{x:Bind ViewModel.VerifyVisibility, Mode=OneWay}">
+                                        <FontIcon FontSize="14"
+                                                  Glyph="&#xE73E;"
+                                                  Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                  VerticalAlignment="Center" />
+                                        <TextBlock Text="{x:Bind ViewModel.VerifyLabel, Mode=OneWay}"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+
+                                    <Border Grid.Column="2"
+                                            Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
+                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                            Padding="6,2"
+                                            VerticalAlignment="Center"
+                                            ToolTipService.ToolTip="直播中（应用内暂不支持观看直播）"
+                                            Visibility="{x:Bind ViewModel.IsLivingVisibility, Mode=OneWay}">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <Ellipse Width="6"
+                                                     Height="6"
+                                                     Fill="{ThemeResource SystemFillColorCriticalBrush}"
+                                                     VerticalAlignment="Center" />
+                                            <TextBlock Text="直播中"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+
+                                <!-- 抖音号 / IP 属地 / 年龄·地区（ip_location 实测自带「IP属地：」前缀，照抄） -->
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <TextBlock Text="{x:Bind ViewModel.HandleLine, Mode=OneWay}"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Visibility="{x:Bind ViewModel.HandleVisibility, Mode=OneWay}"
+                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                    <TextBlock Text="{x:Bind ViewModel.IpLine, Mode=OneWay}"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Visibility="{x:Bind ViewModel.IpVisibility, Mode=OneWay}"
+                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                    <TextBlock Text="{x:Bind ViewModel.RegionLine, Mode=OneWay}"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Visibility="{x:Bind ViewModel.RegionVisibility, Mode=OneWay}"
+                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                </StackPanel>
+
+                                <!-- 三数：数字在上、标签在下。他人主页只是文本（官方实测点它们不发请求、无弹层）；
+                                     自己的主页把三数做成可点块，进关注/粉丝列表。 -->
+                                <StackPanel Orientation="Horizontal"
+                                            Spacing="24"
+                                            Visibility="{x:Bind ViewModel.StatsVisibility, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal"
+                                                Spacing="24"
+                                                Visibility="{x:Bind ViewModel.StatsTextVisibility, Mode=OneWay}">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="{x:Bind ViewModel.FollowCountText, Mode=OneWay}"
+                                                       Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                            <TextBlock Text="关注"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                        </StackPanel>
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="{x:Bind ViewModel.FollowerCountText, Mode=OneWay}"
+                                                       Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                            <TextBlock Text="粉丝"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                        </StackPanel>
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="{x:Bind ViewModel.FavoritedCountText, Mode=OneWay}"
+                                                       Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                            <TextBlock Text="获赞"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                        </StackPanel>
+                                    </StackPanel>
+
+                                    <StackPanel Orientation="Horizontal"
+                                                Spacing="24"
+                                                Visibility="{x:Bind ViewModel.StatsEntryVisibility, Mode=OneWay}">
+                                        <HyperlinkButton Padding="0"
+                                                         MinHeight="0"
+                                                         FontSize="14"
+                                                         FontWeight="SemiBold"
+                                                         Click="OnFollowingListClick">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="{x:Bind ViewModel.FollowCountText, Mode=OneWay}"
+                                                           Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                                <TextBlock Text="关注"
+                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                            </StackPanel>
+                                        </HyperlinkButton>
+                                        <HyperlinkButton Padding="0"
+                                                         MinHeight="0"
+                                                         FontSize="14"
+                                                         FontWeight="SemiBold"
+                                                         Click="OnFollowersListClick">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="{x:Bind ViewModel.FollowerCountText, Mode=OneWay}"
+                                                           Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                                <TextBlock Text="粉丝"
+                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                            </StackPanel>
+                                        </HyperlinkButton>
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="{x:Bind ViewModel.FavoritedCountText, Mode=OneWay}"
+                                                       Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                            <TextBlock Text="获赞"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <!-- 简介：默认 3 行 + 「更多」；点开不限行，按钮文案跟着翻 -->
+                                <TextBlock Text="{x:Bind ViewModel.SignatureText, Mode=OneWay}"
+                                           Style="{StaticResource BodyTextBlockStyle}"
+                                           MaxLines="{x:Bind ViewModel.SignatureMaxLines, Mode=OneWay}"
+                                           TextWrapping="Wrap"
+                                           TextTrimming="CharacterEllipsis"
+                                           Visibility="{x:Bind ViewModel.SignatureVisibility, Mode=OneWay}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <HyperlinkButton Content="{x:Bind ViewModel.SignatureToggleLabel, Mode=OneWay}"
+                                                 Visibility="{x:Bind ViewModel.SignatureToggleVisibility, Mode=OneWay}"
+                                                 Padding="0"
+                                                 MinHeight="0"
+                                                 FontSize="12"
+                                                 Click="OnSignatureToggle" />
+                            </StackPanel>
+
+                            <!-- 操作：分享主页 + 关注/已关注。关注走实测过的 commit/follow/user；
+                                 尺寸、圆角、悬停/焦点全部交回系统 Button，不再钉 33/88/12。 -->
+                            <StackPanel x:Name="ActionsPanel"
+                                        Grid.Row="0"
+                                        Grid.Column="2"
+                                        Orientation="Horizontal"
+                                        Spacing="8"
+                                        VerticalAlignment="Top">
+                                <Button Content="分享主页" Click="OnShareClick" />
+                                <Button Style="{StaticResource AccentButtonStyle}"
+                                        Content="关注"
+                                        Click="OnFollowClick"
+                                        Visibility="{x:Bind ViewModel.FollowButtonVisibility, Mode=OneWay}" />
+                                <Button Content="已关注"
+                                        Click="OnFollowClick"
+                                        ToolTipService.ToolTip="再点一次取消关注"
+                                        Visibility="{x:Bind ViewModel.FollowingButtonVisibility, Mode=OneWay}" />
+                            </StackPanel>
+                        </Grid>
+                    </Grid>
+                </Border>
+
+                <!-- 一级页签：作品（带计数）/ 推荐 / 喜欢 -->
+                <SelectorBar x:Name="TabsBar"
+                             Margin="0,4,0,0"
+                             SelectionChanged="OnTabChanged">
+                    <SelectorBarItem x:Name="WorksTabItem" Text="{x:Bind ViewModel.WorksHeaderLine, Mode=OneWay}" />
+                    <SelectorBarItem x:Name="RecommendTabItem" Text="推荐" />
+                    <SelectorBarItem x:Name="LikesTabItem" Text="喜欢" />
+                </SelectorBar>
+
+                <!-- 二级页签只在「作品」下出现；合集/短剧按资料的 is_mix_user / is_series_user 决定摆不摆 -->
+                <SelectorBar x:Name="SectionsBar"
+                             Visibility="{x:Bind ViewModel.IsWorksTab, Mode=OneWay}"
+                             SelectionChanged="OnSectionChanged">
+                    <SelectorBarItem x:Name="PostsSectionItem" Text="作品" />
+                    <SelectorBarItem x:Name="MixSectionItem"
+                                      Text="合集"
+                                      Visibility="{x:Bind ViewModel.MixSectionVisibility, Mode=OneWay}" />
+                    <SelectorBarItem x:Name="SeriesSectionItem"
+                                     Text="短剧"
+                                     Visibility="{x:Bind ViewModel.SeriesSectionVisibility, Mode=OneWay}" />
+                </SelectorBar>
+
+                <Grid Margin="0,8,0,0">
+                    <!-- 作品 / 喜欢：竖封面。原来压在封面上的点赞数移到卡底信息区，封面只留置顶/图文角标，
+                         卡面更接近系统媒体列表。MinItemWidth 218 → 封面 291（≈3:4）。 -->
+                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.Posts}"
+                                   Visibility="{x:Bind ViewModel.PostsViewVisibility, Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <UniformGridLayout MinItemWidth="218"
+                                               MinColumnSpacing="12"
+                                               MinRowSpacing="16"
+                                               ItemsStretch="Fill" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="vm:UserProfilePostRow">
+                                <Button Style="{StaticResource ProfileCardButtonStyle}"
+                                        Tag="{x:Bind Id}"
+                                        Click="OnPostClick">
+                                    <!-- 右键只放对象操作（复制链接 / 浏览器打开 / 复制 ID），不复刻底栏的播放与互动 -->
+                                    <Button.ContextFlyout>
+                                        <MenuFlyout>
+                                            <MenuFlyoutItem Text="复制链接"
+                                                            Tag="{x:Bind Id}"
+                                                            Click="OnCopyVideoLink" />
+                                            <MenuFlyoutItem Text="在浏览器打开"
+                                                            Tag="{x:Bind Id}"
+                                                            Click="OnOpenVideoInBrowser" />
+                                            <MenuFlyoutItem Text="复制作品 ID"
+                                                            Tag="{x:Bind Id}"
+                                                            Click="OnCopyVideoId" />
+                                        </MenuFlyout>
+                                    </Button.ContextFlyout>
+                                    <StackPanel>
+                                        <Grid Height="291"
+                                              Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                            <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
+
+                                            <!-- 置顶角标：实测 aweme/post 前三条 is_top=1，官方把它放封面左上 -->
+                                            <Border Height="20"
+                                                    Padding="6,0"
+                                                    Margin="8,8,0,0"
+                                                    HorizontalAlignment="Left"
+                                                    VerticalAlignment="Top"
+                                                    Background="{StaticResource ProfileMediaBadgeBrush}"
+                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                    Visibility="{x:Bind PinnedVisibility}">
+                                                <TextBlock Text="置顶"
+                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
+                                                           VerticalAlignment="Center" />
+                                            </Border>
+
+                                            <!-- 图文帖标放右上，免得跟置顶抢位置 -->
+                                            <Border Height="20"
+                                                    Padding="6,0"
+                                                    Margin="0,8,8,0"
+                                                    HorizontalAlignment="Right"
+                                                    VerticalAlignment="Top"
+                                                    Background="{StaticResource ProfileMediaBadgeBrush}"
+                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                    Visibility="{x:Bind ImageBadgeVisibility}">
+                                                <TextBlock Text="图文"
+                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
+                                                           VerticalAlignment="Center" />
+                                            </Border>
+                                        </Grid>
+
+                                        <StackPanel Padding="12" Spacing="6">
+                                            <TextBlock Text="{x:Bind Desc}"
+                                                       Style="{StaticResource BodyTextBlockStyle}"
+                                                       MaxLines="2"
+                                                       TextWrapping="Wrap"
+                                                       TextTrimming="CharacterEllipsis" />
+
+                                            <!-- 卡上那个数实测是点赞（203.9万 ↔ digg_count=2038849），不是播放数 -->
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon FontSize="14"
+                                                          Glyph="&#xEB51;"
+                                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                          VerticalAlignment="Center" />
+                                                <TextBlock Text="{x:Bind LikeText}"
+                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                           VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+
+                    <!-- 合集 / 短剧：同一张竖封面卡；集数与热度都在卡底信息区。
+                         合集点开照官方落到第一集视频页（官方 /collection/{id}/1 实测 302 到 /video/{第一集id}），
+                         上下文带整页集数供滚轮前后切；短剧内容端点还没验，点了只提示。 -->
+                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.Mixes}"
+                                   Visibility="{x:Bind ViewModel.MixViewVisibility, Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <UniformGridLayout MinItemWidth="218"
+                                               MinColumnSpacing="12"
+                                               MinRowSpacing="16"
+                                               ItemsStretch="Fill" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="vm:UserProfileMixRow">
+                                <Button Style="{StaticResource ProfileCardButtonStyle}"
+                                        Tag="{x:Bind Id}"
+                                        Click="OnMixClick">
+                                    <StackPanel>
+                                        <Grid Height="291"
+                                              Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                            <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
+                                            <Border Height="20"
+                                                    Padding="6,0"
+                                                    Margin="0,8,8,0"
+                                                    HorizontalAlignment="Right"
+                                                    VerticalAlignment="Top"
+                                                    Background="{StaticResource ProfileMediaBadgeBrush}"
+                                                    CornerRadius="{ThemeResource ControlCornerRadius}">
+                                                <TextBlock Text="合集"
+                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
+                                                           VerticalAlignment="Center" />
+                                            </Border>
+                                        </Grid>
+                                        <StackPanel Padding="12" Spacing="6">
+                                            <TextBlock Text="{x:Bind Name}"
+                                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                       MaxLines="1"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                                <TextBlock Text="{x:Bind EpisodeText}"
+                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                           Visibility="{x:Bind EpisodeVisibility}" />
+                                                <TextBlock Text="{x:Bind HotText}"
+                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                           Visibility="{x:Bind HotVisibility}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+
+                    <!-- 推荐档：官方在他人主页就是这一句，且实测连请求都不发，所以我们也不假装去取 -->
+                    <TextBlock Text="{x:Bind ViewModel.RecommendNotice, Mode=OneWay}"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               HorizontalAlignment="Center"
+                               Margin="0,60"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                               Visibility="{x:Bind ViewModel.RecommendNoticeVisibility, Mode=OneWay}" />
+
+                    <!-- 喜欢档：资料没公开就给官方那两句（判据 show_favorite_list=false） -->
+                    <TextBlock Text="{x:Bind ViewModel.LikesNotice, Mode=OneWay}"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               HorizontalAlignment="Center"
+                               Margin="0,60"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                               Visibility="{x:Bind ViewModel.LikesNoticeVisibility, Mode=OneWay}" />
+                </Grid>
+
+                <!-- 状态：空态、上限说明、错误都走这一行（不抢列表首屏的居中位） -->
+                <StackPanel Spacing="8" Margin="0,16,0,0">
+                    <TextBlock Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               HorizontalAlignment="Center"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                </StackPanel>
+
+                <!-- 复制完的落地提示（没有 Toast 帮手，用一枚自己收的轻提示） -->
+                <TextBlock x:Name="TipText"
+                           Style="{StaticResource CaptionTextBlockStyle}"
+                           HorizontalAlignment="Center"
+                           Margin="0,16,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           Visibility="Collapsed" />
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Page>

@@ -194,6 +194,9 @@ public sealed class SearchUserRow
 
     public NativeUser User { get; }
 
+    /// <summary>点这一行进作者主页要带的：主页接口只认 sec_user_id。</summary>
+    public string SecUid => User.SecUid;
+
     public string Name { get; }
 
     public string HandleText { get; }
@@ -231,7 +234,7 @@ public sealed class SearchUserRow
 /// 相关词那排 chip（官方第二行，来自回包 <c>guide_search_words[]</c>）：点一枚就把关键词改成「词 该词」重搜。
 /// 外观整个交给系统 <c>ToggleButton</c>——这里只报"选没选"，不报颜色不报字重。
 /// </summary>
-public sealed class SearchChip : INotifyPropertyChanged
+public sealed partial class SearchChip : INotifyPropertyChanged
 {
     private bool _selected;
 

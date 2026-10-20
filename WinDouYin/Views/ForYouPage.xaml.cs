@@ -86,6 +86,11 @@ public sealed partial class ForYouPage : Page
         PageB.DragCompleted += OnDragCompleted;
         PageA.CommentsPaneChanged += OnCommentsPaneChanged;
         PageB.CommentsPaneChanged += OnCommentsPaneChanged;
+
+        // 点作者头像 → 用本页的 Frame 开用户主页。离场停播由既有的 OnNavigatedFrom/Suspend 那条管，
+        // 这儿只负责把导航发出去（两页轮流上场，所以两边都挂）。
+        PageA.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
+        PageB.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
     }
 
     /// <summary>推荐条目摊平给标准舞台页。</summary>
