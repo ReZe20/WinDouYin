@@ -223,4 +223,16 @@ public sealed partial class SearchPage : Page
             MfLog.Write("app: 搜索结果点开后导航失败 " + id);
         }
     }
+
+    /// <summary>点用户页签的整宽行：进那位作者的主页（第五十四轮留的那条「用户行点不开主页」）。</summary>
+    private void OnUserClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string secUid } || secUid.Length == 0)
+        {
+            return;
+        }
+
+        string nickname = ViewModel.UserResults.FirstOrDefault(r => string.Equals(r.SecUid, secUid, StringComparison.Ordinal))?.Name ?? string.Empty;
+        UserProfilePage.Open(Frame, secUid, nickname);
+    }
 }

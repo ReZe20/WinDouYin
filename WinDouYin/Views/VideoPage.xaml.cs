@@ -112,4 +112,13 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
 
     /// <summary>宿主回场：重新架起播放链路，按当前 <see cref="Entry"/> 重装一次。</summary>
     public void Resume() => Stage.Resume();
+
+    /// <summary>
+    /// 点了作者头像（舞台回抛的）。这一页不是用 Frame 导航出来的、手里没有 Frame，
+    /// 所以原样再往上一抛，让宿主（推荐页 / 分享视频页）用它们的 Frame 去开主页。
+    /// </summary>
+    public event EventHandler<Controls.MfStageControl.AuthorOpenEventArgs>? AuthorOpenRequested;
+
+    private void OnAuthorOpen(object sender, Controls.MfStageControl.AuthorOpenEventArgs e) =>
+        AuthorOpenRequested?.Invoke(this, e);
 }

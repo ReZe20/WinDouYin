@@ -1229,7 +1229,9 @@
                                Style="{StaticResource BodyTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                TextWrapping="Wrap"
-                               IsTextSelectionEnabled="True" />
+                               IsTextSelectionEnabled="True"
+                               Tapped="OnInfoAuthorTapped"
+                               ToolTipService.ToolTip="打开作者主页" />
 
                     <TextBlock Grid.Row="2"
                                Text="视频 ID"

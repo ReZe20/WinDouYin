@@ -87,6 +87,10 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         StageA.WheelRolled += OnFrontWheelRolled;
         StageB.WheelRolled += OnFrontWheelRolled;
 
+        // 点作者头像 → 用本页的 Frame 开用户主页（两页轮流上场，所以两边都挂）
+        StageA.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
+        StageB.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
+
         Host.SizeChanged += (_, _) =>
         {
             if (_board is not null)

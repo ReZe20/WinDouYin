@@ -411,7 +411,11 @@
                         </ItemsRepeater.Layout>
                         <ItemsRepeater.ItemTemplate>
                             <DataTemplate x:DataType="vm:SearchUserRow">
-                                <Button Style="{StaticResource CardButtonStyle}" Padding="16">
+                                <!-- 点一行进作者主页（第五十四轮记的「用户行点不开主页」在这收掉） -->
+                                <Button Style="{StaticResource CardButtonStyle}"
+                                        Padding="16"
+                                        Tag="{x:Bind SecUid}"
+                                        Click="OnUserClick">
                                     <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />

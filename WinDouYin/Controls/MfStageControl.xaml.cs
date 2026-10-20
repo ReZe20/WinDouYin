@@ -202,6 +202,13 @@ public sealed partial class MfStageControl : UserControl
         typeof(MfStageControl),
         new PropertyMetadata(null));
 
+    // 作者 sec_uid：点作者头像进主页要用（user/profile/other 只认 sec_user_id，uid 进不去）
+    public static readonly DependencyProperty AuthorSecUidProperty = DependencyProperty.Register(
+        nameof(AuthorSecUid),
+        typeof(string),
+        typeof(MfStageControl),
+        new PropertyMetadata(null));
+
     // 音量：页面双向绑到共享设置 VM（改即防抖落盘），控件这边把它交给播放器
     public static readonly DependencyProperty VolumeProperty = DependencyProperty.Register(
         nameof(Volume),
@@ -1146,6 +1153,16 @@ public sealed partial class MfStageControl : UserControl
         get => (string?)GetValue(AuthorIdProperty);
         set => SetValue(AuthorIdProperty, value);
     }
+
+    /// <summary>作者 sec_uid：点作者头像进主页时交给宿主（控件自己不导航，宿主才有 Frame）。</summary>
+    public string? AuthorSecUid
+    {
+        get => (string?)GetValue(AuthorSecUidProperty);
+        set => SetValue(AuthorSecUidProperty, value);
+    }
+
+    /// <summary>点了作者头像：把 sec_uid 与昵称回抛给宿主页面去导航（宿主没有主页可开时也可以只更新提示）。</summary>
+    public event EventHandler<AuthorOpenEventArgs>? AuthorOpenRequested;
 
     /// <summary>自动连播（持久化设置）。开关的勾与这个值永远一致，两条页面也不会各说各话。</summary>
     public bool AutoPlay
@@ -5536,7 +5553,39 @@ public sealed partial class MfStageControl : UserControl
     }
 
     // 点赞/收藏/发评论都是写接口：匿名 ttwid 没有 sessionid，必吃登录墙，等登录态再按真实报文接
-    private void OnAuthorClick(object sender, RoutedEventArgs e) { }
+    /// <summary>
+    /// 点作者头像：带得上 sec_uid 就回抛给宿主开主页。
+    /// 带不上就如实说——消息里那张分享卡的报文只有 uid 没有 sec_uid，
+    /// 而 <c>user/profile/other</c> 只认 sec_user_id，硬去开只会拿到一个空主页。
+    /// </summary>
+    private void OnAuthorClick(object sender, RoutedEventArgs e) => OpenAuthor();
+
+    /// <summary>信息对话框里的作者名也可点（官方那行就是入口）；先把对话框收掉，别挡在新页上面。</summary>
+    private void OnInfoAuthorTapped(object sender, TappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+        try
+        {
+            VideoInfoDialog.Hide();   // WinUI 的 ContentDialog 没有 IsOpen，没开着时 Hide 也无害
+        }
+        catch (InvalidOperationException)
+        {
+        }
+
+        OpenAuthor();
+    }
+
+    private void OpenAuthor()
+    {
+        string secUid = AuthorSecUid ?? string.Empty;
+        if (secUid.Length == 0)
+        {
+            Toast("这条没带上作者的 sec_uid，主页开不了");
+            return;
+        }
+
+        AuthorOpenRequested?.Invoke(this, new AuthorOpenEventArgs(secUid, Author ?? string.Empty));
+    }
 
     private void OnLikeClick(object sender, RoutedEventArgs e) => _ = ToggleLikeAsync();
 
@@ -7247,5 +7296,13 @@ public sealed partial class MfStageControl : UserControl
         {
             /* 播放器还占着就留给进程退出后清理 */
         }
+    }
+
+    /// <summary>点作者头像回抛给宿主：要开的主页 sec_uid，和来路上先垫着的昵称。</summary>
+    public sealed class AuthorOpenEventArgs(string secUid, string nickname) : EventArgs
+    {
+        public string SecUid { get; } = secUid;
+
+        public string Nickname { get; } = nickname;
     }
 }

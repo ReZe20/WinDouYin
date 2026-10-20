@@ -141,16 +141,18 @@
     -->
     <KeptMuiCultureRegex>[\\/](zh-CN|en-us)[\\/][^\\/]+\.mui$</KeptMuiCultureRegex>
     <!--
-      第五十三轮自包含档模块审计：启动 + MF 播放 + 弹幕链路上，下面三个 DLL 从未被加载；
+      第五十三轮自包含档模块审计：启动 + MF 播放 + 弹幕链路上，下面几个 DLL 从未被加载；
       批量移走后首帧、心跳 6、Playing、弹幕照常，截图确认中文/搜索框/导航文字渲染完整。
       · DWriteCore.dll：WinUI 文本走系统 DirectWrite，本应用没有直接调 WASDK DWrite API；
-      · wuceffectsi.dll：全仓没有 Mica/Acrylic/SystemBackdrop 用法；
       · Bootstrap.dll：自包含档走 undocked WinRT，不需要引导系统运行时——框架依赖档必须留。
       workloads*.json 与 Workloads.pri 属于已摘的 Workloads 组件。
       19h1/common 资源 DLL 在 Win11 未加载，但保留给目标下限 Win10 19041；
       WebView2 在网页窗才用，保留。
+      **2026-10-20 更正**：wuceffectsi.dll 不能摘——第六十轮自包含档冒烟在 MF 起播后
+      以 0xC06D007E（延迟加载失败）退出，补回它即稳定；进程模块表实测它确实被加载
+      （DWriteCore 同次仍未加载，继续摘）。第五十三轮那条"从未加载"的判据放到今天不成立。
     -->
-    <SelfContainedOnlyUnshippedRegex>^(DWriteCore\.dll|wuceffectsi\.dll|Microsoft\.WindowsAppRuntime\.Bootstrap\.dll|workloads(\.[^.]+)*\.json|Microsoft\.Windows\.Workloads\.pri)$</SelfContainedOnlyUnshippedRegex>
+    <SelfContainedOnlyUnshippedRegex>^(DWriteCore\.dll|Microsoft\.WindowsAppRuntime\.Bootstrap\.dll|workloads(\.[^.]+)*\.json|Microsoft\.Windows\.Workloads\.pri)$</SelfContainedOnlyUnshippedRegex>
   </PropertyGroup>
   <Target Name="TrimUnshippedPayload" AfterTargets="ComputeResolvedFilesToPublishList">
     <ItemGroup>
