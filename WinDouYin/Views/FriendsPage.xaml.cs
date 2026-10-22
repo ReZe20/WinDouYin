@@ -1,3 +1,5 @@
+
+using WinDouYin.Contracts;
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -113,7 +115,7 @@ public sealed partial class FriendsPage : Page
 
     private async void OnPageLoaded(object sender, RoutedEventArgs e)
     {
-        bool loggedIn = FeedService.Feed.IsLoggedIn;
+        bool loggedIn = Douyin.Feed.IsLoggedIn;
         if (!_loadedOnce)
         {
             _loadedOnce = true;
@@ -801,7 +803,7 @@ public sealed partial class FriendsPage : Page
         string pre = _historyPrevId;
         _historyPrevId = item.Id;
         if (item.Id.Length == 0 || item.AuthorId.Length == 0
-            || !FeedService.Feed.IsLoggedIn || FeedService.Feed.LoginVerified == false)
+            || !Douyin.Feed.IsLoggedIn || Douyin.Feed.LoginVerified == false)
         {
             return;
         }
@@ -810,7 +812,7 @@ public sealed partial class FriendsPage : Page
         {
             try
             {
-                await FeedService.Feed.HistoryWriteAsync(item.Id, item.AuthorId, pre, CancellationToken.None);
+                await Douyin.Feed.HistoryWriteAsync(item.Id, item.AuthorId, pre, CancellationToken.None);
             }
             catch (Exception ex)
             {

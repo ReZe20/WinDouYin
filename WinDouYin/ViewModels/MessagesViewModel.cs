@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using WinDouYin.Controls;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 using WinDouYin.Views;
 
 namespace WinDouYin.ViewModels;
@@ -14,7 +14,7 @@ namespace WinDouYin.ViewModels;
 /// <summary>消息列表里的一行：头像 + 会话名 + 最后一条摘要 + 相对时间。</summary>
 public sealed class MessageRow
 {
-    public MessageRow(NativeConversation conversation)
+    public MessageRow(ImConversation conversation)
     {
         Conversation = conversation;
         string title = conversation.Title.Length > 0 ? conversation.Title : "抖音用户";
@@ -28,7 +28,7 @@ public sealed class MessageRow
     }
 
     /// <summary>点进去聊天要用的原始会话（ticket、short id、对端资料都在里面）。</summary>
-    public NativeConversation Conversation { get; }
+    public ImConversation Conversation { get; }
 
     public string Title { get; }
 
@@ -75,8 +75,8 @@ public sealed class ChatMessageRow
     /// <param name="showSenderName">这一条要不要出头像与名字：换人或隔了 5 分钟以上才出。</param>
     /// <param name="quoteSender">被引用那条的昵称兜底（f18 里 nickname 缺失时由调用方按 uid 认）。</param>
     public ChatMessageRow(
-        NativeImMessage message, NativeConversation conversation,
-        NativeImUser? sender = null, bool showSenderName = true, string quoteSender = "")
+        ImMessage message, ImConversation conversation,
+        ImContact? sender = null, bool showSenderName = true, string quoteSender = "")
     {
         IsMine = message.IsMine;
         IsSystem = message.MessageType is 1 or 1001;
@@ -111,7 +111,7 @@ public sealed class ChatMessageRow
             ? sender.AvatarUrl
             : conversation.AvatarUrl;
         Avatar = IsMine
-            ? MessageRow.ImageOf(FeedService.Feed.MyAvatarUrl)
+            ? MessageRow.ImageOf(Douyin.Feed.MyAvatarUrl)
             : MessageRow.ImageOf(incomingAvatar);
         string incomingName = IsGroup && sender is not null ? sender.DisplayName : conversation.Title;
         AvatarInitials = IsMine
@@ -219,10 +219,10 @@ public sealed class ChatMessageRow
 
     public Visibility ReviewVisibility => ReviewArgs is not null ? Visibility.Visible : Visibility.Collapsed;
 
-    internal static long TimeOf(NativeImMessage message) =>
+    internal static long TimeOf(ImMessage message) =>
         message.TimeMs > 0 ? message.TimeMs : message.SortUs / 1000;
 
-    private void Parse(NativeImMessage message)
+    private void Parse(ImMessage message)
     {
         if (message.Content.Length == 0)
         {
@@ -482,7 +482,7 @@ public sealed partial class StickerItem : INotifyPropertyChanged
 {
     private bool _isFavorite;
 
-    public StickerItem(NativeImSticker sticker, bool isFavorite)
+    public StickerItem(ImSticker sticker, bool isFavorite)
     {
         Sticker = sticker;
         _isFavorite = isFavorite;
@@ -491,7 +491,7 @@ public sealed partial class StickerItem : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public NativeImSticker Sticker { get; }
+    public ImSticker Sticker { get; }
 
     public string Id => Sticker.Id;
 
@@ -524,13 +524,13 @@ public sealed partial class StickerItem : INotifyPropertyChanged
 /// </summary>
 public sealed partial class MessagesViewModel : INotifyPropertyChanged
 {
-    private readonly List<NativeImMessage> _chatMessages = [];
-    private readonly Dictionary<string, NativeImUser> _chatUsers = new(StringComparer.Ordinal);
+    private readonly List<ImMessage> _chatMessages = [];
+    private readonly Dictionary<string, ImContact> _chatUsers = new(StringComparer.Ordinal);
 
     private bool _isLoading;
     private string _status = string.Empty;
 
-    private NativeConversation? _chat;
+    private ImConversation? _chat;
     private bool _chatOpen;
     private bool _chatLoading;
     private bool _loadingOlder;
@@ -540,11 +540,11 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     private long _olderCursor;
     private bool _hasMore;
 
-    private IReadOnlyList<NativeImSticker> _stickers = [];
-    private IReadOnlyList<NativeImSticker> _recentStickers = [];
+    private IReadOnlyList<ImSticker> _stickers = [];
+    private IReadOnlyList<ImSticker> _recentStickers = [];
     private readonly ObservableCollection<StickerItem> _stickerItems = [];
-    private Task<IReadOnlyList<NativeImSticker>>? _stickerTask;
-    private Task<IReadOnlyList<NativeEmoji>>? _emojiTask;
+    private Task<IReadOnlyList<ImSticker>>? _stickerTask;
+    private Task<IReadOnlyList<EmojiItem>>? _emojiTask;
     private StickerSource _stickerPane = StickerSource.Trending;
     private string _stickerStatus = string.Empty;
     private bool _stickerLoading;
@@ -609,7 +609,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             return;
         }
 
-        if (!FeedService.Feed.IsLoggedIn)
+        if (!Douyin.Feed.IsLoggedIn)
         {
             Reset();
             _status = "登录后可以查看消息";
@@ -622,11 +622,11 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         NotifyState();
         try
         {
-            IReadOnlyList<NativeConversation> list =
-                await FeedService.Feed.ImConversationsAsync(force: false, CancellationToken.None);
+            IReadOnlyList<ImConversation> list =
+                await Douyin.Feed.ImConversationsAsync(force: false, CancellationToken.None);
 
             Rows.Clear();
-            foreach (NativeConversation conversation in list)
+            foreach (ImConversation conversation in list)
             {
                 Rows.Add(new MessageRow(conversation));
             }
@@ -715,9 +715,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         NotifyChatState();
         try
         {
-            NativeImMessagePage page = await FeedService.Feed.ImMessagesAsync(_chat, _olderCursor, CancellationToken.None);
+            ImMessagePage page = await Douyin.Feed.ImMessagesAsync(_chat, _olderCursor, CancellationToken.None);
             var known = _chatMessages.Select(KeyOf).ToHashSet(StringComparer.Ordinal);
-            foreach (NativeImMessage message in page.Items)
+            foreach (ImMessage message in page.Items)
             {
                 if (known.Add(KeyOf(message)))
                 {
@@ -776,14 +776,14 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         try
         {
             (bool ok, long serverId, string note) =
-                await FeedService.Feed.ImSendTextAsync(_chat, text, CancellationToken.None);
+                await Douyin.Feed.ImSendTextAsync(_chat, text, CancellationToken.None);
             if (!ok)
             {
                 _sendStatus = note;
                 return false;
             }
 
-            AppendOwn(NativeFeed.TextContent(text), 7, serverId);
+            AppendOwn(Douyin.Feed.ImTextContent(text), 7, serverId);
             TouchPreview(text);
             return true;
         }
@@ -800,7 +800,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     }
 
     /// <summary>发一张表情包（网页版点一下直接发，message_type=5）。</summary>
-    public async Task<bool> SendStickerAsync(NativeImSticker sticker)
+    public async Task<bool> SendStickerAsync(ImSticker sticker)
     {
         if (_chat is null || _sending)
         {
@@ -813,14 +813,14 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         try
         {
             (bool ok, long serverId, string note) =
-                await FeedService.Feed.ImSendStickerAsync(_chat, sticker, CancellationToken.None);
+                await Douyin.Feed.ImSendStickerAsync(_chat, sticker, CancellationToken.None);
             if (!ok)
             {
                 _sendStatus = note;
                 return false;
             }
 
-            AppendOwn(NativeFeed.StickerContent(sticker), 5, serverId);
+            AppendOwn(Douyin.Feed.ImStickerContent(sticker), 5, serverId);
             TouchPreview("[表情]");
             _ = RecordRecentSafeAsync(sticker);
             return true;
@@ -838,7 +838,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     }
 
     /// <summary>发送后上报「最近使用」；失败不影响已发出去的表情包。</summary>
-    private async Task RecordRecentSafeAsync(NativeImSticker sticker)
+    private async Task RecordRecentSafeAsync(ImSticker sticker)
     {
         if (_chat is null)
         {
@@ -847,7 +847,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
         try
         {
-            await FeedService.Feed.ImStickerRecentRecordAsync(sticker, _chat.Id, CancellationToken.None);
+            await Douyin.Feed.ImStickerRecentRecordAsync(sticker, _chat.Id, CancellationToken.None);
         }
         catch
         {
@@ -856,7 +856,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     }
 
     /// <summary>官方表情表：一次运行取一次（和评论/弹幕共用 EmojiCatalog）。</summary>
-    internal async Task<IReadOnlyList<NativeEmoji>> EnsureEmojisAsync()
+    internal async Task<IReadOnlyList<EmojiItem>> EnsureEmojisAsync()
     {
         if (EmojiCatalog.Count > 0)
         {
@@ -874,15 +874,15 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
     }
 
-    private static async Task<IReadOnlyList<NativeEmoji>> LoadEmojisAsync()
+    private static async Task<IReadOnlyList<EmojiItem>> LoadEmojisAsync()
     {
-        IReadOnlyList<NativeEmoji> list = await FeedService.Feed.EmojiListAsync(CancellationToken.None);
+        IReadOnlyList<EmojiItem> list = await Douyin.Feed.EmojiListAsync(CancellationToken.None);
         EmojiCatalog.Set(list);
         return EmojiCatalog.List;
     }
 
     /// <summary>表情包资源（热门那一组）：View 只取一次；失败放空、下次再试。</summary>
-    public async Task<IReadOnlyList<NativeImSticker>> EnsureStickersAsync()
+    public async Task<IReadOnlyList<ImSticker>> EnsureStickersAsync()
     {
         if (_stickers.Count > 0)
         {
@@ -891,7 +891,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
         try
         {
-            _stickers = await (_stickerTask ??= FeedService.Feed.ImStickersAsync(force: false, CancellationToken.None));
+            _stickers = await (_stickerTask ??= Douyin.Feed.ImStickersAsync(force: false, CancellationToken.None));
             return _stickers;
         }
         catch
@@ -910,7 +910,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     {
         try
         {
-            await FeedService.Feed.ImFavoriteStickersAsync(force: false, CancellationToken.None);
+            await Douyin.Feed.ImFavoriteStickersAsync(force: false, CancellationToken.None);
         }
         catch
         {
@@ -931,7 +931,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             switch (pane)
             {
                 case StickerSource.Recent:
-                    _recentStickers = await FeedService.Feed.ImRecentStickersAsync(CancellationToken.None);
+                    _recentStickers = await Douyin.Feed.ImRecentStickersAsync(CancellationToken.None);
                     FillStickerItems(_recentStickers, allFavorite: false);
                     if (_stickerItems.Count == 0)
                     {
@@ -941,8 +941,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                     break;
 
                 case StickerSource.Favorite:
-                    IReadOnlyList<NativeImSticker> favorites =
-                        await FeedService.Feed.ImFavoriteStickersAsync(force: false, CancellationToken.None);
+                    IReadOnlyList<ImSticker> favorites =
+                        await Douyin.Feed.ImFavoriteStickersAsync(force: false, CancellationToken.None);
                     FillStickerItems(favorites, allFavorite: true);
                     if (_stickerItems.Count == 0)
                     {
@@ -1029,7 +1029,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         NotifyStickerState();
         try
         {
-            NativeImStickerPage page = await FeedService.Feed.ImSearchStickersAsync(
+            ImStickerPage page = await Douyin.Feed.ImSearchStickersAsync(
                 _searchKeyword, _searchCursor, _chat?.Id ?? string.Empty, CancellationToken.None);
             AppendStickerItems(page.Items, allFavorite: false);
             _searchCursor = page.NextCursor;
@@ -1065,7 +1065,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         try
         {
             (bool ok, string note) =
-                await FeedService.Feed.ImStickerCollectAsync(item.Sticker, collect, CancellationToken.None);
+                await Douyin.Feed.ImStickerCollectAsync(item.Sticker, collect, CancellationToken.None);
             _stickerStatus = note;
             if (!ok)
             {
@@ -1097,7 +1097,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     private async Task SearchFirstPageAsync()
     {
         _stickerItems.Clear();
-        NativeImStickerPage page = await FeedService.Feed.ImSearchStickersAsync(
+        ImStickerPage page = await Douyin.Feed.ImSearchStickersAsync(
             _searchKeyword, 0, _chat?.Id ?? string.Empty, CancellationToken.None);
         FillStickerItems(page.Items, allFavorite: false);
         _searchCursor = page.NextCursor;
@@ -1108,23 +1108,23 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
     }
 
-    private void FillStickerItems(IReadOnlyList<NativeImSticker> list, bool allFavorite)
+    private void FillStickerItems(IReadOnlyList<ImSticker> list, bool allFavorite)
     {
         _stickerItems.Clear();
         AppendStickerItems(list, allFavorite);
     }
 
-    private void AppendStickerItems(IReadOnlyList<NativeImSticker> list, bool allFavorite)
+    private void AppendStickerItems(IReadOnlyList<ImSticker> list, bool allFavorite)
     {
         var known = _stickerItems.Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
-        foreach (NativeImSticker sticker in list)
+        foreach (ImSticker sticker in list)
         {
             if (sticker.Id.Length > 0 && !known.Add(sticker.Id))
             {
                 continue;
             }
 
-            bool favorite = allFavorite || FeedService.Feed.IsImStickerFavorite(sticker.Id);
+            bool favorite = allFavorite || Douyin.Feed.IsImStickerFavorite(sticker.Id);
             _stickerItems.Add(new StickerItem(sticker, favorite));
         }
     }
@@ -1156,7 +1156,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             return;
         }
 
-        NativeConversation chat = _chat;
+        ImConversation chat = _chat;
         _chatLoading = true;
         if (first)
         {
@@ -1171,7 +1171,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                     ? chat.LastSortUs + 10_000
                     : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000
                 : _olderCursor;
-            NativeImMessagePage page = await FeedService.Feed.ImMessagesAsync(chat, before, CancellationToken.None);
+            ImMessagePage page = await Douyin.Feed.ImMessagesAsync(chat, before, CancellationToken.None);
             if (first)
             {
                 _chatMessages.Clear();
@@ -1180,7 +1180,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             else
             {
                 var known = _chatMessages.Select(KeyOf).ToHashSet(StringComparer.Ordinal);
-                foreach (NativeImMessage message in page.Items)
+                foreach (ImMessage message in page.Items)
                 {
                     if (known.Add(KeyOf(message)))
                     {
@@ -1224,7 +1224,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// 群聊里每条消息只带发送者 uid/sec_uid，昵称和头像要另取。一页里出现的发送者去重后
     /// 走一次 im/user/info（30 个一批），失败就回落群头像，不阻塞消息上屏。
     /// </summary>
-    private async Task LoadChatUsersAsync(IReadOnlyList<NativeImMessage> messages)
+    private async Task LoadChatUsersAsync(IReadOnlyList<ImMessage> messages)
     {
         if (_chat is null || _chat.Type != 2)
         {
@@ -1233,7 +1233,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
         var wanted = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (NativeImMessage message in messages)
+        foreach (ImMessage message in messages)
         {
             if (message.IsMine || message.MessageType is 1 or 1001)
             {
@@ -1254,9 +1254,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             var batch = wanted.Skip(i).Take(30).ToList();
             try
             {
-                IReadOnlyDictionary<string, NativeImUser> map =
-                    await FeedService.Feed.ImUsersAsync(batch, CancellationToken.None);
-                foreach ((string sec, NativeImUser user) in map)
+                IReadOnlyDictionary<string, ImContact> map =
+                    await Douyin.Feed.ImUsersAsync(batch, CancellationToken.None);
+                foreach ((string sec, ImContact user) in map)
                 {
                     _chatUsers[sec] = user;
                 }
@@ -1346,11 +1346,11 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         bool group = _chat.Type == 2;
         long previous = 0;
         string previousSender = string.Empty;
-        foreach (NativeImMessage message in _chatMessages)
+        foreach (ImMessage message in _chatMessages)
         {
             long time = ChatMessageRow.TimeOf(message);
             bool showTime = previous == 0 || time - previous >= 5 * 60 * 1000;
-            NativeImUser? sender = null;
+            ImContact? sender = null;
             if (group && !message.IsMine && message.SenderSecUid.Length > 0)
             {
                 _chatUsers.TryGetValue(message.SenderSecUid, out sender);
@@ -1360,7 +1360,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             string quoteSender = string.Empty;
             if (message.ReferType > 0 && message.ReferSenderName.Length == 0)
             {
-                if (message.ReferSenderUid == FeedService.Feed.MyUid)
+                if (message.ReferSenderUid == Douyin.Feed.MyUid)
                 {
                     quoteSender = "我";
                 }
@@ -1369,7 +1369,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                     quoteSender = _chat.Title;
                 }
                 else if (message.ReferSenderSecUid.Length > 0
-                    && _chatUsers.TryGetValue(message.ReferSenderSecUid, out NativeImUser? quoteUser))
+                    && _chatUsers.TryGetValue(message.ReferSenderSecUid, out ImContact? quoteUser))
                 {
                     quoteSender = quoteUser.DisplayName;
                 }
@@ -1389,9 +1389,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
 
         long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        _chatMessages.Add(new NativeImMessage(
+        _chatMessages.Add(new ImMessage(
             _chat.Id, serverId, messageType, messageType,
-            FeedService.Feed.MyUid, FeedService.Feed.MySecUid, content,
+            Douyin.Feed.MyUid, Douyin.Feed.MySecUid, content,
             nowMs, nowMs * 1000, 0, string.Empty, true));
         RebuildChatRows();
     }
@@ -1404,7 +1404,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
 
         long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        NativeConversation updated = _chat with
+        ImConversation updated = _chat with
         {
             Preview = preview,
             LastTimeMs = nowMs,
@@ -1422,7 +1422,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
     }
 
-    private static string KeyOf(NativeImMessage message) =>
+    private static string KeyOf(ImMessage message) =>
         message.ServerId > 0
             ? "s:" + message.ServerId
             : "c:" + message.SortUs + ":" + message.SenderUid + ":" + message.MessageType + ":" + message.Content;

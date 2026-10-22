@@ -1,5 +1,5 @@
 using System.ComponentModel;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 
 namespace WinDouYin.ViewModels;
 
@@ -9,7 +9,7 @@ public sealed partial class CollectFolderRow : INotifyPropertyChanged
     // CheckBox.IsChecked 是 bool?：null 会画成"半勾"。初始态必须是明确的未勾选。
     private bool? _isChecked = false;
 
-    public CollectFolderRow(NativeCollectFolder folder)
+    public CollectFolderRow(CollectFolder folder)
     {
         Id = folder.Id;
         Name = folder.Name;

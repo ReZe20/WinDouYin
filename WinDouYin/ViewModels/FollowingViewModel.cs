@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 
 namespace WinDouYin.ViewModels;
 
@@ -14,7 +14,7 @@ namespace WinDouYin.ViewModels;
 /// </summary>
 public sealed class FollowUserRow
 {
-    public FollowUserRow(NativeUser user)
+    public FollowUserRow(UserInfo user)
     {
         Uid = user.Uid;
         SecUid = user.SecUid;
@@ -24,7 +24,7 @@ public sealed class FollowUserRow
         StatusText = string.Empty;
     }
 
-    public FollowUserRow(NativeLiveUser live)
+    public FollowUserRow(LiveCard live)
     {
         Uid = live.Uid;
         SecUid = live.SecUid;
@@ -270,7 +270,7 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
     /// <summary>页面第一次进场：登录态变了就重来，否则沿用已有账面（页面是缓存页）。</summary>
     public async Task EnsureLoadedAsync(CancellationToken ct = default)
     {
-        bool loggedIn = FeedService.Feed.IsLoggedIn;
+        bool loggedIn = Douyin.Feed.IsLoggedIn;
         if (_loaded && loggedIn == _loggedInLastLoad)
         {
             return;
@@ -298,7 +298,7 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
         StatusText = string.Empty;
         LoadingVisibility = Visibility.Visible;
 
-        if (!FeedService.Feed.IsLoggedIn)
+        if (!Douyin.Feed.IsLoggedIn)
         {
             LoadingVisibility = Visibility.Collapsed;
             StatusText = "登录后才会出现关注内容";
@@ -309,7 +309,7 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
         try
         {
             // 先要视频流；左栏随后单独跑——两路共用发送闸，反正也是串行。
-            NativeFollowPage page = await FeedService.Feed.FollowFeedAsync(0, 0, ct);
+            FollowFeedPage page = await Douyin.Feed.FollowFeedAsync(0, 0, ct);
             if (feedGen != _feedGeneration)
             {
                 return;
@@ -416,7 +416,7 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
     /// <summary>左栏滚到底：按 min_time 续页。服务端 has_more 常是 0，所以只看 next 与条数。</summary>
     public async Task LoadMoreFollowsAsync(CancellationToken ct = default)
     {
-        if (_listBusy || !_followMore || FeedService.Feed.IsLoggedIn == false)
+        if (_listBusy || !_followMore || Douyin.Feed.IsLoggedIn == false)
         {
             return;
         }
@@ -426,7 +426,7 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
         ListLoadingVisibility = Visibility.Visible;
         try
         {
-            NativeUserPage page = await FeedService.Feed.FollowingSidebarAsync(_followNext, _sortSource, ListPageSize, ct);
+            UserInfoPage page = await Douyin.Feed.FollowingSidebarAsync(_followNext, _sortSource, ListPageSize, ct);
             if (gen != _listGeneration)
             {
                 return;
@@ -461,7 +461,7 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
         _followNext = 0;
         _followMore = true;
         RebuildList();
-        if (!FeedService.Feed.IsLoggedIn)
+        if (!Douyin.Feed.IsLoggedIn)
         {
             return;
         }
@@ -471,7 +471,7 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
         ListStatus = string.Empty;
         try
         {
-            NativeUserPage page = await FeedService.Feed.FollowingSidebarAsync(0, _sortSource, ListPageSize, ct);
+            UserInfoPage page = await Douyin.Feed.FollowingSidebarAsync(0, _sortSource, ListPageSize, ct);
             if (generation != _listGeneration)
             {
                 return;
@@ -500,10 +500,10 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
         }
     }
 
-    private int AppendFollows(NativeUserPage page)
+    private int AppendFollows(UserInfoPage page)
     {
         int added = 0;
-        foreach (NativeUser user in page.Items)
+        foreach (UserInfo user in page.Items)
         {
             if (user.Uid.Length == 0 || _allFollows.Any(r => r.Uid == user.Uid))
             {
@@ -517,9 +517,9 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
         return added;
     }
 
-    private void AppendFeed(NativeFollowPage page)
+    private void AppendFeed(FollowFeedPage page)
     {
-        foreach (NativeCard card in page.Videos)
+        foreach (VideoCard card in page.Videos)
         {
             if (card.Id.Length == 0 || !_videoIds.Add(card.Id) || _videos.Count >= MaxVideos)
             {
@@ -529,7 +529,7 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
             _videos.Add(ItemOf(card));
         }
 
-        foreach (NativeLiveUser live in page.Lives)
+        foreach (LiveCard live in page.Lives)
         {
             if (live.Uid.Length == 0 || !_liveUids.Add(live.Uid))
             {
@@ -556,7 +556,7 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
         _feedBusy = true;
         try
         {
-            NativeFollowPage page = await FeedService.Feed.FollowFeedAsync(_cursor, 2, ct);
+            FollowFeedPage page = await Douyin.Feed.FollowFeedAsync(_cursor, 2, ct);
             if (gen != _feedGeneration)
             {
                 return;
@@ -636,12 +636,12 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
         }
 
         ListStatus = _allFollows.Count == 0 && _allLives.Count == 0
-            ? (FeedService.Feed.IsLoggedIn ? "还没有关注任何人" : "登录后才会出现关注列表")
+            ? (Douyin.Feed.IsLoggedIn ? "还没有关注任何人" : "登录后才会出现关注列表")
             : query.Length > 0 && follows.Count == 0 && lives.Count == 0 ? "没有匹配的用户"
             : string.Empty;
     }
 
-    private static VideoItem ItemOf(NativeCard card) => new(
+    private static VideoItem ItemOf(VideoCard card) => new(
         card.Id, card.Desc, card.Author, card.Play, card.Cover, card.CreateTime,
         card.SecUid, card.AuthorId, card.Avatar, card.Digg, card.Comment, card.Collect, card.Share,
         card.Width, card.Height, card.Qualities, card.Music, card.FriendRecommender);

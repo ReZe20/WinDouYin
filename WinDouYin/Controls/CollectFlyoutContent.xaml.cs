@@ -1,7 +1,7 @@
 using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 using WinDouYin.ViewModels;
 
 namespace WinDouYin.Controls;
@@ -29,9 +29,9 @@ public sealed partial class CollectFlyoutContent : UserControl
 
     public int SelectedCount => _rows.Count(static r => r.IsChecked == true);
 
-    public IReadOnlyList<NativeCollectFolder> SelectedFolders =>
+    public IReadOnlyList<CollectFolder> SelectedFolders =>
         _rows.Where(static r => r.IsChecked == true)
-            .Select(static r => new NativeCollectFolder(r.Id, r.Name, r.Count))
+            .Select(static r => new CollectFolder(r.Id, r.Name, r.Count))
             .ToList();
 
     public void SetLoading()
@@ -42,10 +42,10 @@ public sealed partial class CollectFlyoutContent : UserControl
         StatusText.Visibility = Visibility.Visible;
     }
 
-    public void SetFolders(IReadOnlyList<NativeCollectFolder> folders)
+    public void SetFolders(IReadOnlyList<CollectFolder> folders)
     {
         _rows.Clear();
-        foreach (NativeCollectFolder folder in folders)
+        foreach (CollectFolder folder in folders)
         {
             _rows.Add(new CollectFolderRow(folder));
         }

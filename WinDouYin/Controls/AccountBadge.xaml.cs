@@ -1,3 +1,5 @@
+
+using WinDouYin.Contracts;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using WinDouYin.ViewModels;
@@ -88,7 +90,7 @@ public sealed partial class AccountBadge : UserControl
             return;
         }
 
-        bool isCurrent = string.Equals(WinDouYin.Service.AccountStore.CurrentUid, uid, StringComparison.Ordinal)
+        bool isCurrent = string.Equals(Douyin.Feed.CurrentAccountUid, uid, StringComparison.Ordinal)
             && ViewModel.LoginVM.IsLoggedIn;
         if (isCurrent)
         {

@@ -1,3 +1,5 @@
+
+using WinDouYin.Contracts;
 using System.Diagnostics;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;

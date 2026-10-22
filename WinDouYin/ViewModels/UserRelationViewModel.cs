@@ -4,19 +4,19 @@ using System.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 
 namespace WinDouYin.ViewModels;
 
 /// <summary>
-/// 关注/粉丝列表里的一行。数据来自既有的 <c>relation/list</c> 读链（<see cref="NativeUser"/>），
+/// 关注/粉丝列表里的一行。数据来自既有的 <c>relation/list</c> 读链（<see cref="UserInfo"/>），
 /// 头像按 2 倍封顶解码；点行进去是对方主页。
 /// </summary>
 public sealed class UserRelationRow
 {
     private const int AvatarDecodeWidth = 96;
 
-    public UserRelationRow(NativeUser user)
+    public UserRelationRow(UserInfo user)
     {
         User = user;
         SecUid = user.SecUid;
@@ -36,7 +36,7 @@ public sealed class UserRelationRow
             : null;
     }
 
-    public NativeUser User { get; }
+    public UserInfo User { get; }
 
     public string SecUid { get; }
 
@@ -128,13 +128,13 @@ public sealed partial class UserRelationViewModel : INotifyPropertyChanged
             Notify(nameof(IsLoading));
             Notify(nameof(LoadingVisibility));
 
-            NativeUserPage page = new([], 0, false, 0);
+            UserInfoPage page = new([], 0, false, 0);
             string error = string.Empty;
             try
             {
                 page = await Task.Run(() => _followers
-                    ? FeedService.Feed.FollowersAsync(_nextMaxTime, PageSize, CancellationToken.None)
-                    : FeedService.Feed.FollowingAsync(_nextMaxTime, PageSize, CancellationToken.None));
+                    ? Douyin.Feed.FollowersAsync(_nextMaxTime, PageSize, CancellationToken.None)
+                    : Douyin.Feed.FollowingAsync(_nextMaxTime, PageSize, CancellationToken.None));
             }
             catch (Exception ex)
             {
@@ -154,7 +154,7 @@ public sealed partial class UserRelationViewModel : INotifyPropertyChanged
                 return;
             }
 
-            foreach (NativeUser user in page.Items)
+            foreach (UserInfo user in page.Items)
             {
                 string key = user.Uid.Length > 0 ? user.Uid : user.SecUid;
                 if (key.Length == 0 || !_ids.Add(key))

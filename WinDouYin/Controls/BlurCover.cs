@@ -4,7 +4,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.Graphics.Imaging;
 using Windows.Security.Cryptography;
 using Windows.Storage.Streams;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 
 namespace WinDouYin.Controls;
 
@@ -89,14 +89,8 @@ internal static class BlurCover
     private static async Task<SoftwareBitmap?> DecodeAsync(string url, int width, bool blur)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.TryAddWithoutValidation("User-Agent", DouyinClient.DefaultUserAgent);
-        request.Headers.Referrer = new Uri(DouyinClient.Origin);
+        Douyin.Feed.ApplyMediaHeaders(request);
         request.Headers.TryAddWithoutValidation("Accept", "image/*");
-        string cookie = FeedService.Feed.CookieHeader;
-        if (cookie.Length > 0)
-        {
-            request.Headers.TryAddWithoutValidation("Cookie", cookie);
-        }
 
         using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
         if (!response.IsSuccessStatusCode)

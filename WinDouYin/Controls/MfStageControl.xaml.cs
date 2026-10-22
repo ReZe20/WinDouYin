@@ -18,7 +18,7 @@ using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 using WinDouYin.Service;
 using WinRT.Interop;
 
@@ -226,7 +226,7 @@ public sealed partial class MfStageControl : UserControl
     // 这条视频的清晰度档位（从高到低 + 默认流属于哪一档）：干净的数据管道——页面把条目上那份绑进来，控件只读不取
     public static readonly DependencyProperty QualitiesProperty = DependencyProperty.Register(
         nameof(Qualities),
-        typeof(NativeQualities),
+        typeof(VideoQualitySet),
         typeof(MfStageControl),
         new PropertyMetadata(null, OnQualitiesChanged));
 
@@ -459,7 +459,7 @@ public sealed partial class MfStageControl : UserControl
     private bool _danmakuPushed;
 
     /// <summary>这条视频的弹幕，按时间排好。接口一页只给 32 秒窗口，跟着播放往后续（见 PumpDanmaku）。</summary>
-    private readonly List<NativeDanmaku> _danmakuItems = [];
+    private readonly List<DanmakuItem> _danmakuItems = [];
 
     /// <summary>弹幕列表（XAML 那条 DanmakuListFlyout 的数据源）：打开时铺一版快照——行里的心点没点过，看各自的 Liked。</summary>
     public ObservableCollection<ViewModels.DanmakuRowViewModel> DanmakuListRows { get; } = [];
@@ -507,7 +507,7 @@ public sealed partial class MfStageControl : UserControl
     /// 自己的弹幕没道可落时先挂这儿（发送那条不能像别人的那样静默丢掉）：PumpDanmaku 每拍来捞，
     /// 等过 6 秒还挤就直接挑最闲的道硬上（见 FlushMineDanmaku）。
     /// </summary>
-    private readonly List<NativeDanmaku> _danmakuMineWaiting = [];
+    private readonly List<DanmakuItem> _danmakuMineWaiting = [];
 
     /// <summary>已手动上过屏的弹幕 id：时间轴游标万一把它扫到，跳过那一遍别吐重。</summary>
     private readonly HashSet<string> _danmakuPostedIds = [];
@@ -593,13 +593,13 @@ public sealed partial class MfStageControl : UserControl
     private string _collectClosingVideoId = string.Empty;
 
     /// <summary>程序化收面板（换条/切台）时先把勾选定住：Closed 万一来得晚，也不能读成下一轮已重置的空选择。</summary>
-    private IReadOnlyList<NativeCollectFolder>? _collectClosingSnapshot;
-    private IReadOnlyList<NativeCollectFolder> _collectFolderCache = [];
+    private IReadOnlyList<CollectFolder>? _collectClosingSnapshot;
+    private IReadOnlyList<CollectFolder> _collectFolderCache = [];
 
     /// <summary>面板关掉后攒下的写入（按视频排队）；350ms 防抖到点后逐条落。</summary>
     private readonly List<CollectWrite> _collectWrites = [];
 
-    private sealed record CollectWrite(string VideoId, IReadOnlyList<NativeCollectFolder> Folders);
+    private sealed record CollectWrite(string VideoId, IReadOnlyList<CollectFolder> Folders);
 
     /// <summary>读夹代次：切视频/重试时让上一发的慢应答作废。</summary>
     private int _collectLoadGen;
@@ -1164,9 +1164,9 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>这条视频的清晰度档位（从高到低 + 默认流属于哪一档）；没绑就是空表，菜单那几行全置灰。</summary>
-    public NativeQualities? Qualities
+    public VideoQualitySet? Qualities
     {
-        get => (NativeQualities?)GetValue(QualitiesProperty);
+        get => (VideoQualitySet?)GetValue(QualitiesProperty);
         set => SetValue(QualitiesProperty, value);
     }
 
@@ -3490,7 +3490,7 @@ public sealed partial class MfStageControl : UserControl
     private bool _danmakuSending;
 
     /// <summary>取表情表那一发（在飞的共用同一个任务，别各点各的）。</summary>
-    private Task<IReadOnlyList<NativeEmoji>>? _emojiTask;
+    private Task<IReadOnlyList<EmojiItem>>? _emojiTask;
 
     /// <summary>
     /// 表情面板打开：第一次去要官方表情表（371 条里 hide=0 的 214 条），摆成每行 8 个的格子。
@@ -3503,7 +3503,7 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        IReadOnlyList<NativeEmoji> list = await EnsureEmojiAsync();
+        IReadOnlyList<EmojiItem> list = await EnsureEmojiAsync();
         if (_tornDown || list.Count == 0)
         {
             MfLog.Write("app: 表情面板开不起来（表情表是空的）");
@@ -3523,7 +3523,7 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        IReadOnlyList<NativeEmoji> list = await EnsureEmojiAsync();
+        IReadOnlyList<EmojiItem> list = await EnsureEmojiAsync();
         if (_tornDown || list.Count == 0)
         {
             MfLog.Write("app: 评论表情面板开不起来（表情表是空的）");
@@ -3539,7 +3539,7 @@ public sealed partial class MfStageControl : UserControl
     /// 表情表：一次运行取一次（在飞的共用同一个任务）。表放在 <see cref="EmojiCatalog"/> 里，
     /// 两个舞台实例与评论正文共用；别的实例已经取到就直接用，不再发第二发。
     /// </summary>
-    private Task<IReadOnlyList<NativeEmoji>> EnsureEmojiAsync()
+    private Task<IReadOnlyList<EmojiItem>> EnsureEmojiAsync()
     {
         if (EmojiCatalog.Count > 0)
         {
@@ -3549,13 +3549,13 @@ public sealed partial class MfStageControl : UserControl
         return _emojiTask ??= LoadEmojiAsync();
     }
 
-    private async Task<IReadOnlyList<NativeEmoji>> LoadEmojiAsync()
+    private async Task<IReadOnlyList<EmojiItem>> LoadEmojiAsync()
     {
         try
         {
             // 表情表跟评论同一发签名链；拉取也放线程池，回到 UI 再装表（EmojiCatalog 只许 UI 线程写）。
-            IReadOnlyList<NativeEmoji> list = await Task.Run(
-                () => FeedService.Feed.EmojiListAsync(CancellationToken.None));
+            IReadOnlyList<EmojiItem> list = await Task.Run(
+                () => Douyin.Feed.EmojiListAsync(CancellationToken.None));
             EmojiCatalog.Set(list);   // 评论正文按这张表把 [码] 换成图
             return EmojiCatalog.List;
         }
@@ -3568,7 +3568,7 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>把表情摆成每行 8 个的格子：每个是一枚无边框小按钮，点一下把表情插进目标输入框。</summary>
-    private Panel BuildEmojiRows(IReadOnlyList<NativeEmoji> list, RichEditBox target)
+    private Panel BuildEmojiRows(IReadOnlyList<EmojiItem> list, RichEditBox target)
     {
         var rows = new StackPanel { Spacing = 2 };
         StackPanel? row = null;
@@ -3580,7 +3580,7 @@ public sealed partial class MfStageControl : UserControl
                 rows.Children.Add(row);
             }
 
-            NativeEmoji emoji = list[i];
+            EmojiItem emoji = list[i];
             var button = new Button
             {
                 Width = 34,
@@ -3608,7 +3608,7 @@ public sealed partial class MfStageControl : UserControl
     /// 紧跟一个 1px 透明的标签字符带走"这是第几个表情"。图得先转成 PNG——抖音图床只给 webp，
     /// 而 InsertImage 只认 PNG/JPEG（见 EmojiImage）。
     /// </summary>
-    private async Task InsertEmojiAsync(NativeEmoji emoji, RichEditBox target)
+    private async Task InsertEmojiAsync(EmojiItem emoji, RichEditBox target)
     {
         int index = EmojiCatalog.IndexOf(emoji);
         if (index < 0 || index > char.MaxValue - EmojiTagBase)
@@ -3689,7 +3689,6 @@ public sealed partial class MfStageControl : UserControl
 
     private string CommentBoxText() => EmojiBoxText(CommentInput);
 
-
     /// <summary>
     /// 发送弹幕：正文走 <see cref="DanmakuText"/>（表情图换回码），位置取当前播放时间（毫秒，接口按这个定位），
     /// 接口 <c>danmaku/post_v2/</c>（见 <see cref="NativeFeed.DanmakuPostAsync"/>）。
@@ -3719,7 +3718,7 @@ public sealed partial class MfStageControl : UserControl
         _danmakuSending = true;
         try
         {
-            (bool ok, string id, string note) = await FeedService.Feed.DanmakuPostAsync(
+            (bool ok, string id, string note) = await Douyin.Feed.DanmakuPostAsync(
                 ItemId ?? string.Empty, text, (long)(position * 1000), CancellationToken.None);
             if (_tornDown)
             {
@@ -3734,8 +3733,8 @@ public sealed partial class MfStageControl : UserControl
             }
 
             DanmakuInput.Document.SetText(TextSetOptions.None, string.Empty);
-            PushMineDanmaku(new NativeDanmaku(position, text, FeedService.Feed.MyUid, id, 0, false));
-            MfLog.Write($"app: 弹幕发出去了 id={id} · uid已记={FeedService.Feed.MyUid.Length > 0}");
+            PushMineDanmaku(new DanmakuItem(position, text, Douyin.Feed.MyUid, id, 0, false));
+            MfLog.Write($"app: 弹幕发出去了 id={id} · uid已记={Douyin.Feed.MyUid.Length > 0}");
             Toast("弹幕发出去了");
         }
         catch (Exception ex)
@@ -3882,7 +3881,7 @@ public sealed partial class MfStageControl : UserControl
     private void OnDanmakuList(object sender, RoutedEventArgs e)
     {
         DanmakuListRows.Clear();
-        foreach (NativeDanmaku item in _danmakuItems)
+        foreach (DanmakuItem item in _danmakuItems)
         {
             DanmakuListRows.Add(new ViewModels.DanmakuRowViewModel(
                 item,
@@ -3933,7 +3932,7 @@ public sealed partial class MfStageControl : UserControl
         button.IsEnabled = false;
         try
         {
-            (bool ok, string note) = await FeedService.Feed.DanmakuDiggAsync(awemeId, danmakuId, !wasLiked, CancellationToken.None);
+            (bool ok, string note) = await Douyin.Feed.DanmakuDiggAsync(awemeId, danmakuId, !wasLiked, CancellationToken.None);
             if (_tornDown)
             {
                 return;
@@ -3967,13 +3966,13 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>弹幕进层的门：PumpDanmaku 按播放进度往这儿送（手工插一条也走它：uid/id/赞数都空）。</summary>
     public void PushDanmaku(string text) =>
-        PushDanmaku(new NativeDanmaku(_player.PlaybackSession.Position.TotalSeconds, text, string.Empty, string.Empty, 0, false));
+        PushDanmaku(new DanmakuItem(_player.PlaybackSession.Position.TotalSeconds, text, string.Empty, string.Empty, 0, false));
 
     /// <summary>
     /// 自己刚发出去的那条进层：先塞进**时间轴**（拖回到这个点再播会照常出现），再立刻上屏一次——
     /// 上屏碰不上空道就挂在等待队列里由每拍来捞（自己发的必须看得见，不按"没道就丢"办）。
     /// </summary>
-    private void PushMineDanmaku(NativeDanmaku item)
+    private void PushMineDanmaku(DanmakuItem item)
     {
         if (_tornDown)
         {
@@ -4010,13 +4009,13 @@ public sealed partial class MfStageControl : UserControl
     /// 起点在右边界外、终点完全滑出左边界，时长 = 距离 ÷ 速度；SpeedRatio 跟着倍速。
     /// 位置由视频时间决定 ⇒ 暂停、拖拽、倍速三种情况都能精确对回去（见 SeekDanmaku / SyncDanmakuMotion）。
     /// </summary>
-    private void PushDanmaku(NativeDanmaku item) => PushDanmakuCore(item, allowQueue: true);
+    private void PushDanmaku(DanmakuItem item) => PushDanmakuCore(item, allowQueue: true);
 
     /// <summary>
     /// 上屏的实体。别人发的：没空道就丢（比叠成一团强）。自己发的：<paramref name="allowQueue"/> 为真时先挂进
     /// _danmakuMineWaiting 等下一拍；等够 6 秒还挤就挑最闲的道硬上——自己刚发的必须看得见。
     /// </summary>
-    private void PushDanmakuCore(NativeDanmaku item, bool allowQueue)
+    private void PushDanmakuCore(DanmakuItem item, bool allowQueue)
     {
         string text = item.Text;
         if (_tornDown || !_danmakuOn || _standby || text.Length == 0 || DanmakuLayer.ActualWidth <= 1)
@@ -4297,8 +4296,8 @@ public sealed partial class MfStageControl : UserControl
     /// 是不是自己发的：① 发送者 uid 跟登录账号对上（服务端翻页把同一条带回来也算，一起高亮）；
     /// ② 本次运行里自己发出去、id 在册的（uid 没记下时的兜底）。
     /// </summary>
-    private bool IsMine(NativeDanmaku item) =>
-        (item.UserId.Length > 0 && string.Equals(item.UserId, FeedService.Feed.MyUid, StringComparison.Ordinal))
+    private bool IsMine(DanmakuItem item) =>
+        (item.UserId.Length > 0 && string.Equals(item.UserId, Douyin.Feed.MyUid, StringComparison.Ordinal))
         || (item.DanmakuId.Length > 0 && _danmakuMineIds.Contains(item.DanmakuId));
 
     /// <summary>
@@ -4586,7 +4585,7 @@ public sealed partial class MfStageControl : UserControl
     /// 罐里有枚过期的 sessionid 时，光看 <c>IsLoggedIn</c> 会一直以为有账号，于是"没账号还照有账号的规矩弹面板"。
     /// </summary>
     private static bool NoAccount =>
-        !FeedService.Feed.IsLoggedIn || FeedService.Feed.LoginVerified == false;
+        !Douyin.Feed.IsLoggedIn || Douyin.Feed.LoginVerified == false;
 
     /// <summary>
     /// 点开一条弹幕：上面一行内容，下面一行小按钮、**靠右**（点赞；自己的再加删除）。没账号就别弹这个面板——
@@ -4682,7 +4681,7 @@ public sealed partial class MfStageControl : UserControl
         button.IsEnabled = false;
         try
         {
-            (bool ok, string note) = await FeedService.Feed.DanmakuDiggAsync(awemeId, danmakuId, !liked, CancellationToken.None);
+            (bool ok, string note) = await Douyin.Feed.DanmakuDiggAsync(awemeId, danmakuId, !liked, CancellationToken.None);
             if (!ok)
             {
                 Toast(note);
@@ -4723,7 +4722,7 @@ public sealed partial class MfStageControl : UserControl
         button.IsEnabled = false;
         try
         {
-            (bool ok, string note) = await FeedService.Feed.DanmakuDeleteAsync(danmakuId, 1, CancellationToken.None);
+            (bool ok, string note) = await Douyin.Feed.DanmakuDeleteAsync(danmakuId, CancellationToken.None);
             if (_tornDown)
             {
                 return false;
@@ -4790,7 +4789,7 @@ public sealed partial class MfStageControl : UserControl
         (liked ? "已赞 " : "点赞 ") + (liked ? digg + 1 : digg);
 
     /// <summary>弹幕的身份证：优先后端给的 danmaku_id，退而用文字。</summary>
-    private static string DanmakuKey(NativeDanmaku item) =>
+    private static string DanmakuKey(DanmakuItem item) =>
         item.DanmakuId.Length > 0 ? item.DanmakuId : item.Text;
 
     // ===== 弹幕取数：换条重取第一页，之后跟着播放往后续 =====
@@ -4868,7 +4867,7 @@ public sealed partial class MfStageControl : UserControl
         _danmakuLoading = true;
         try
         {
-            NativeDanmakuPage page = await FeedService.Feed.DanmakuPageAsync(id, startMs, CancellationToken.None);
+            DanmakuPage page = await Douyin.Feed.DanmakuPageAsync(id, startMs, CancellationToken.None);
             if (_tornDown || !string.Equals(_danmakuFor, id, StringComparison.Ordinal))
             {
                 return;   // 已经换到别的条了，这一页作废
@@ -4899,7 +4898,7 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private void FlushMineDanmaku(double positionSeconds)
     {
-        foreach (NativeDanmaku item in _danmakuMineWaiting.ToArray())
+        foreach (DanmakuItem item in _danmakuMineWaiting.ToArray())
         {
             PushDanmakuCore(item, allowQueue: positionSeconds - item.Seconds <= 6);
         }
@@ -4940,7 +4939,7 @@ public sealed partial class MfStageControl : UserControl
             && _danmakuItems[_danmakuCursorIndex].Seconds <= positionSeconds
             && pushed < 6)
         {
-            NativeDanmaku due = _danmakuItems[_danmakuCursorIndex];
+            DanmakuItem due = _danmakuItems[_danmakuCursorIndex];
             if (due.DanmakuId.Length == 0 || !_danmakuPostedIds.Remove(due.DanmakuId))
             {
                 if (!_standby)
@@ -5049,7 +5048,7 @@ public sealed partial class MfStageControl : UserControl
         TranslateTransform slide,
         Storyboard story,
         DoubleAnimation move,
-        NativeDanmaku item,
+        DanmakuItem item,
         int lane,
         double width,
         double speed)
@@ -5067,7 +5066,7 @@ public sealed partial class MfStageControl : UserControl
         /// <summary>改 X 的那条动画：从"当前位置"接着飞时要改它的 From 与 Duration。</summary>
         public DoubleAnimation Move { get; } = move;
 
-        public NativeDanmaku Item { get; } = item;
+        public DanmakuItem Item { get; } = item;
 
         /// <summary>它在第几条道上（命中测试要按道的上沿算）。</summary>
         public int Lane { get; } = lane;
@@ -5253,7 +5252,7 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private string PickKey()
     {
-        IReadOnlyList<NativeQuality> items = Qualities?.Items ?? [];
+        IReadOnlyList<VideoQuality> items = Qualities?.Items ?? [];
         string key = QualityKey ?? string.Empty;
         if (key.Length == 0 || items.Count == 0)
         {
@@ -5285,7 +5284,7 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>这条视频该播哪条流：<see cref="PickKey"/> 挑出来的那一档；挑不出来就 feed 下发的那条。</summary>
     private string PickUrl()
     {
-        IReadOnlyList<NativeQuality> items = Qualities?.Items ?? [];
+        IReadOnlyList<VideoQuality> items = Qualities?.Items ?? [];
         string key = PickKey();
         return key.Length > 0
             ? items.FirstOrDefault(q => q.Key == key)?.Url ?? Source ?? string.Empty
@@ -5304,7 +5303,7 @@ public sealed partial class MfStageControl : UserControl
             return string.Empty;
         }
 
-        NativeQuality? byUrl = (Qualities?.Items ?? []).FirstOrDefault(q => q.Url == _playing);
+        VideoQuality? byUrl = (Qualities?.Items ?? []).FirstOrDefault(q => q.Url == _playing);
         if (byUrl is not null)
         {
             return byUrl.Key;
@@ -5325,7 +5324,7 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        IReadOnlyList<NativeQuality> items = Qualities?.Items ?? [];
+        IReadOnlyList<VideoQuality> items = Qualities?.Items ?? [];
         string target = PickKey();
         if (target.Length > 0 && target != CurrentQualityKey())
         {
@@ -5397,7 +5396,7 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private void SyncQualityMenu()
     {
-        IReadOnlyList<NativeQuality> items = Qualities?.Items ?? [];
+        IReadOnlyList<VideoQuality> items = Qualities?.Items ?? [];
         string current = CurrentQualityKey();
         Quality.Available = [.. items.Select(static q => q.Key)];
         Quality.CurrentKey = current;
@@ -5484,7 +5483,7 @@ public sealed partial class MfStageControl : UserControl
         string note;
         try
         {
-            note = await FeedService.Feed.WatchLaterAddAsync(id, CancellationToken.None);
+            note = await Douyin.Feed.WatchLaterAddAsync(id, CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -5691,7 +5690,7 @@ public sealed partial class MfStageControl : UserControl
         {
             bool like = !_likedVideos.Contains(id);
             Toast(like ? "正在点赞…" : "正在取消赞…");
-            (bool ok, bool liked, string note) = await FeedService.Feed.LikeAsync(id, like, CancellationToken.None);
+            (bool ok, bool liked, string note) = await Douyin.Feed.LikeAsync(id, like, CancellationToken.None);
             if (_tornDown)
             {
                 return;
@@ -5824,8 +5823,8 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        NativeCommentImage[] images = _pinnedImageUrl.Length > 0
-            ? [new NativeCommentImage(_pinnedImageUrl, _pinnedImageUrl, 0, 0)]
+        CommentImageItem[] images = _pinnedImageUrl.Length > 0
+            ? [new CommentImageItem(_pinnedImageUrl, _pinnedImageUrl, 0, 0)]
             : [];
 
         var row = new ViewModels.CommentRowViewModel(
@@ -5997,10 +5996,10 @@ public sealed partial class MfStageControl : UserControl
         try
         {
             long asked = _commentCursor;
-            Task<IReadOnlyList<NativeEmoji>> emojiTask = EnsureEmojiAsync();
+            Task<IReadOnlyList<EmojiItem>> emojiTask = EnsureEmojiAsync();
             // 签名与 JSON 解析都是同步 CPU 活；从 UI 直接 await 会一路续在 UI 线程上，整发放线程池。
-            NativeCommentPage page = await Task.Run(
-                () => FeedService.Feed.CommentsAsync(id, asked, 20, CancellationToken.None));
+            CommentPage page = await Task.Run(
+                () => Douyin.Feed.CommentsAsync(id, asked, 20, CancellationToken.None));
             if (_tornDown || gen != _commentGen || !string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
             {
                 return;
@@ -6009,7 +6008,7 @@ public sealed partial class MfStageControl : UserControl
             // 评论/回复正文要把 [码] 铺成官方表情图；表没到就晚一点再铺这一页
             await emojiTask;
 
-            foreach (NativeComment c in page.Items)
+            foreach (CommentItem c in page.Items)
             {
                 CommentRows.Add(new ViewModels.CommentRowViewModel(
                     c.Author.Length > 0 ? c.Author : "抖音用户",
@@ -6081,8 +6080,8 @@ public sealed partial class MfStageControl : UserControl
 
         try
         {
-            NativeReplyPage page = await Task.Run(
-                () => FeedService.Feed.CommentRepliesAsync(id, row.Id, 0, 20, CancellationToken.None));
+            ReplyPage page = await Task.Run(
+                () => Douyin.Feed.CommentRepliesAsync(id, row.Id, 0, 20, CancellationToken.None));
             if (_tornDown || !CommentRows.Contains(row))
             {
                 return;   // 期间换了条/清了列表：这一发回来没用了
@@ -6118,8 +6117,8 @@ public sealed partial class MfStageControl : UserControl
     private void FillReplyRows(ViewModels.CommentRowViewModel row)
     {
         row.Replies.Clear();
-        var byId = new Dictionary<string, NativeReply>(StringComparer.Ordinal);
-        foreach (NativeReply r in row.ReplyItems)
+        var byId = new Dictionary<string, ReplyItem>(StringComparer.Ordinal);
+        foreach (ReplyItem r in row.ReplyItems)
         {
             if (r.Id.Length > 0)
             {
@@ -6127,13 +6126,13 @@ public sealed partial class MfStageControl : UserControl
             }
         }
 
-        var children = new Dictionary<string, List<NativeReply>>(StringComparer.Ordinal);
-        var roots = new List<NativeReply>();
-        foreach (NativeReply r in row.ReplyItems)
+        var children = new Dictionary<string, List<ReplyItem>>(StringComparer.Ordinal);
+        var roots = new List<ReplyItem>();
+        foreach (ReplyItem r in row.ReplyItems)
         {
             if (r.ReplyToId.Length > 0 && !string.Equals(r.ReplyToId, r.Id, StringComparison.Ordinal) && byId.ContainsKey(r.ReplyToId))
             {
-                if (!children.TryGetValue(r.ReplyToId, out List<NativeReply>? kids))
+                if (!children.TryGetValue(r.ReplyToId, out List<ReplyItem>? kids))
                 {
                     children[r.ReplyToId] = kids = [];
                 }
@@ -6147,7 +6146,7 @@ public sealed partial class MfStageControl : UserControl
         }
 
         var visited = new HashSet<string>(StringComparer.Ordinal);
-        void Walk(NativeReply r, ObservableCollection<ViewModels.CommentReplyRowViewModel>? target)
+        void Walk(ReplyItem r, ObservableCollection<ViewModels.CommentReplyRowViewModel>? target)
         {
             if (!visited.Add(r.Id))
             {
@@ -6157,9 +6156,9 @@ public sealed partial class MfStageControl : UserControl
             if (target is null)
             {
                 // 父级折叠着：整棵子树只标"已到达"，别让末尾补漏循环把它们当根铺出来
-                if (children.TryGetValue(r.Id, out List<NativeReply>? hidden))
+                if (children.TryGetValue(r.Id, out List<ReplyItem>? hidden))
                 {
-                    foreach (NativeReply k in hidden)
+                    foreach (ReplyItem k in hidden)
                     {
                         Walk(k, null);
                     }
@@ -6168,12 +6167,12 @@ public sealed partial class MfStageControl : UserControl
                 return;
             }
 
-            bool hasChildren = children.TryGetValue(r.Id, out List<NativeReply>? kids) && kids.Count > 0;
+            bool hasChildren = children.TryGetValue(r.Id, out List<ReplyItem>? kids) && kids.Count > 0;
             bool expanded = hasChildren && row.ExpandedReplyIds.Contains(r.Id);
 
             string replyTo = string.Empty;
             if (r.ReplyToId.Length > 0 && !string.Equals(r.ReplyToId, r.Id, StringComparison.Ordinal)
-                && byId.TryGetValue(r.ReplyToId, out NativeReply? parent) && parent.Author.Length > 0
+                && byId.TryGetValue(r.ReplyToId, out ReplyItem? parent) && parent.Author.Length > 0
                 && !r.Text.Contains("@" + parent.Author, StringComparison.Ordinal))
             {
                 replyTo = "回复 @" + parent.Author;
@@ -6209,19 +6208,19 @@ public sealed partial class MfStageControl : UserControl
 
             if (hasChildren)
             {
-                foreach (NativeReply k in kids!)
+                foreach (ReplyItem k in kids!)
                 {
                     Walk(k, expanded ? vm.Children : null);
                 }
             }
         }
 
-        foreach (NativeReply r in roots)
+        foreach (ReplyItem r in roots)
         {
             Walk(r, row.Replies);
         }
 
-        foreach (NativeReply r in row.ReplyItems)
+        foreach (ReplyItem r in row.ReplyItems)
         {
             Walk(r, row.Replies);   // 成环/父缺失的漏网项：至少铺成根（visited 防重）
         }
@@ -6265,8 +6264,8 @@ public sealed partial class MfStageControl : UserControl
         row.SetReplyPage(asked, true, row.ReplyServerTotal, loading: true);
         try
         {
-            NativeReplyPage page = await Task.Run(
-                () => FeedService.Feed.CommentRepliesAsync(id, row.Id, asked, 20, CancellationToken.None));
+            ReplyPage page = await Task.Run(
+                () => Douyin.Feed.CommentRepliesAsync(id, row.Id, asked, 20, CancellationToken.None));
             if (_tornDown || !CommentRows.Contains(row))
             {
                 return;
@@ -6274,7 +6273,7 @@ public sealed partial class MfStageControl : UserControl
 
             HashSet<string> known = row.ReplyItems.Select(static r => r.Id).ToHashSet(StringComparer.Ordinal);
             int added = 0;
-            foreach (NativeReply reply in page.Items)
+            foreach (ReplyItem reply in page.Items)
             {
                 if (reply.Id.Length > 0 && known.Add(reply.Id))
                 {
@@ -6327,7 +6326,7 @@ public sealed partial class MfStageControl : UserControl
         try
         {
             (bool ok, string note) = await Task.Run(
-                () => FeedService.Feed.CommentDiggAsync(id, row.Id, like, CancellationToken.None));
+                () => Douyin.Feed.CommentDiggAsync(id, row.Id, like, CancellationToken.None));
             if (_tornDown)
             {
                 return;
@@ -6366,7 +6365,7 @@ public sealed partial class MfStageControl : UserControl
         try
         {
             (bool ok, string note) = await Task.Run(
-                () => FeedService.Feed.CommentDiggAsync(id, reply.Id, like, CancellationToken.None));
+                () => Douyin.Feed.CommentDiggAsync(id, reply.Id, like, CancellationToken.None));
             if (_tornDown)
             {
                 return;
@@ -6543,7 +6542,7 @@ public sealed partial class MfStageControl : UserControl
         try
         {
             (bool ok, string cid, string note) = await Task.Run(
-                () => FeedService.Feed.CommentPublishAsync(id, text, CancellationToken.None, replyId, replyToId));
+                () => Douyin.Feed.CommentPublishAsync(id, text, CancellationToken.None, replyId, replyToId));
             if (_tornDown)
             {
                 return;
@@ -6721,7 +6720,7 @@ public sealed partial class MfStageControl : UserControl
         }
 
         // 程序化收起时用收面板那一刻的快照；用户自己关（悬停离开/点别处）时快照为空，读当前勾选
-        IReadOnlyList<NativeCollectFolder> selected = _collectClosingSnapshot ?? _collectContent.SelectedFolders;
+        IReadOnlyList<CollectFolder> selected = _collectClosingSnapshot ?? _collectContent.SelectedFolders;
         _collectClosingSnapshot = null;
 
         string vid = closingId.Length > 0 ? closingId : _collectFlyoutVideoId;
@@ -6750,7 +6749,7 @@ public sealed partial class MfStageControl : UserControl
         int gen = ++_collectLoadGen;
         try
         {
-            IReadOnlyList<NativeCollectFolder> folders = await FeedService.Feed.CollectsFoldersAsync(force, CancellationToken.None);
+            IReadOnlyList<CollectFolder> folders = await Douyin.Feed.CollectsFoldersAsync(force, CancellationToken.None);
             if (_tornDown || gen != _collectLoadGen
                 || !string.Equals(id, _collectFlyoutVideoId, StringComparison.Ordinal))
             {
@@ -6797,7 +6796,7 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>一条待写落地：先确认视频被收藏（没收藏的先发 aweme/collect），再逐个夹发 move。</summary>
-    private async Task FlushCollectWriteAsync(string id, IReadOnlyList<NativeCollectFolder> folders)
+    private async Task FlushCollectWriteAsync(string id, IReadOnlyList<CollectFolder> folders)
     {
         if (_tornDown || id.Length == 0 || folders.Count == 0)
         {
@@ -6815,7 +6814,7 @@ public sealed partial class MfStageControl : UserControl
         {
             if (!_collectedVideos.Contains(id))
             {
-                (bool ok, string note) = await FeedService.Feed.CollectAsync(id, true, 0, CancellationToken.None);
+                (bool ok, string note) = await Douyin.Feed.CollectAsync(id, true, CancellationToken.None);
                 if (_tornDown)
                 {
                     return;
@@ -6834,7 +6833,7 @@ public sealed partial class MfStageControl : UserControl
                 }
             }
 
-            (_, string moveNote) = await FeedService.Feed.CollectsMoveAsync(id, folders, CancellationToken.None);
+            (_, string moveNote) = await Douyin.Feed.CollectsMoveAsync(id, folders, CancellationToken.None);
             if (_tornDown)
             {
                 return;
@@ -6906,8 +6905,8 @@ public sealed partial class MfStageControl : UserControl
         try
         {
             // aweme_type 照页面 JS 的默认给普通视频（0）；卡片上是图文时服务端会自己挑毛病，
-            // 到时候把类型从报文里带出来再传（见 NativeCard）
-            (bool ok, string note) = await FeedService.Feed.CollectAsync(id, collect, 0, CancellationToken.None);
+            // 到时候把类型从报文里带出来再传（见 VideoCard）
+            (bool ok, string note) = await Douyin.Feed.CollectAsync(id, collect, CancellationToken.None);
             if (_tornDown)
             {
                 return;
@@ -6950,7 +6949,7 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>悬停就先把会话列表拉上（NativeFeed 里还有 2 分钟缓存），点开面板不再干等。</summary>
     private void OnRepostPointerEntered(object sender, PointerRoutedEventArgs e)
     {
-        if (_tornDown || !FeedService.Feed.IsLoggedIn || _shareTargets.Count > 0)
+        if (_tornDown || !Douyin.Feed.IsLoggedIn || _shareTargets.Count > 0)
         {
             return;
         }
@@ -6971,7 +6970,7 @@ public sealed partial class MfStageControl : UserControl
         ShareTargetRing.IsActive = false;
         ShareLoadingRow.Visibility = Visibility.Collapsed;
 
-        if (!FeedService.Feed.IsLoggedIn)
+        if (!Douyin.Feed.IsLoggedIn)
         {
             ShareTargetStatus.Text = "登录后可以把视频分享给朋友";
             return;
@@ -7011,8 +7010,8 @@ public sealed partial class MfStageControl : UserControl
     {
         try
         {
-            IReadOnlyList<NativeConversation> list =
-                await FeedService.Feed.ImConversationsAsync(force: false, CancellationToken.None);
+            IReadOnlyList<ImConversation> list =
+                await Douyin.Feed.ImConversationsAsync(force: false, CancellationToken.None);
             var rows = list
                 .Where(static c => c.Ticket.Length > 0)
                 .Take(8)
@@ -7049,7 +7048,7 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        var card = new NativeShareCard(
+        var card = new ShareCard(
             ItemId ?? string.Empty,
             ShareTitle(),
             Cover ?? string.Empty,
@@ -7060,7 +7059,7 @@ public sealed partial class MfStageControl : UserControl
         Toast("正在分享给 " + row.Name + "…");
         try
         {
-            var (ok, _, note) = await FeedService.Feed.ImSendShareAsync(
+            var (ok, _, note) = await Douyin.Feed.ImSendShareAsync(
                 row.Conversation, card, CancellationToken.None);
             if (_tornDown)
             {
@@ -7121,7 +7120,7 @@ public sealed partial class MfStageControl : UserControl
         if (id.Length > 0)
         {
             Toast("正在生成分享链接…");
-            (string shortUrl, string note) = await FeedService.Feed.ShortLinkAsync(id, CancellationToken.None);
+            (string shortUrl, string note) = await Douyin.Feed.ShortLinkAsync(id, CancellationToken.None);
             if (_tornDown)
             {
                 return;

@@ -1,5 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 
 namespace WinDouYin.ViewModels;
 
@@ -10,7 +10,7 @@ namespace WinDouYin.ViewModels;
 /// </summary>
 public partial class DanmakuRowViewModel : ObservableObject
 {
-    public DanmakuRowViewModel(NativeDanmaku item, string timeText, bool liked)
+    public DanmakuRowViewModel(DanmakuItem item, string timeText, bool liked)
     {
         Item = item;
         DisplayText = timeText + "   " + item.Text;
@@ -18,7 +18,7 @@ public partial class DanmakuRowViewModel : ObservableObject
     }
 
     /// <summary>原始弹幕（身份 / 文字 / 服务端赞数都在这）。</summary>
-    public NativeDanmaku Item { get; }
+    public DanmakuItem Item { get; }
 
     /// <summary>一行字：时间 + 弹幕正文（格式化的活在这一处收口）。</summary>
     public string DisplayText { get; }
@@ -26,7 +26,7 @@ public partial class DanmakuRowViewModel : ObservableObject
     /// <summary>有没有弹幕 id：没有的话这行不放心——拿不到身份，赞不了。</summary>
     public bool CanLike => Item.DanmakuId.Length > 0;
 
-    /// <summary>点没点过赞（别人赞过的数在 <see cref="NativeDanmaku.Digg"/>；这里只管我自己这一票，跟 _likedDanmakuIds 一本账）。</summary>
+    /// <summary>点没点过赞（别人赞过的数在 <see cref="DanmakuItem.Digg"/>；这里只管我自己这一票，跟 _likedDanmakuIds 一本账）。</summary>
     [ObservableProperty]
     public partial bool Liked { get; set; }
 }

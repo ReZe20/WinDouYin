@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Navigation;
 using Windows.Foundation;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 using WinDouYin.Service;
 
 namespace WinDouYin.Views;
@@ -265,8 +265,8 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
         try
         {
-            (NativeCard? card, bool takenDown) =
-                await FeedService.Feed.VideoDetailProbeAsync(id, CancellationToken.None);
+            (VideoCard? card, bool takenDown) =
+                await Douyin.Feed.VideoDetailProbeAsync(id, CancellationToken.None);
             VideoEntry video = takenDown || card is null
                 ? VideoEntry.TakenDown(id)
                 : VideoEntry.From(card);

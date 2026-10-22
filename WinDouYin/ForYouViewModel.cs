@@ -1,6 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using System.IO;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 
 namespace WinDouYin;
 
@@ -12,7 +12,7 @@ namespace WinDouYin;
 public sealed record VideoItem(
     string Id, string Desc, string Author, string PlayUrl, string CoverUrl, long CreateTime,
     string SecUid, string AuthorId, string Avatar, int Digg, int Comment, int Collect, int Share, int Width, int Height,
-    NativeQualities Qualities, string Music = "", string FriendRecommender = "")
+    VideoQualitySet Qualities, string Music = "", string FriendRecommender = "")
 {
     public string DiggText => CountText.Format(Digg);
 
@@ -152,7 +152,7 @@ public sealed partial class ForYouViewModel : ObservableObject
     {
         if (value is not null)
         {
-            Status = FeedService.Feed.Session + " [" + (_index + 1) + "/" + _items.Count + "]";
+            Status = Douyin.Feed.Session + " [" + (_index + 1) + "/" + _items.Count + "]";
         }
 
         UpdateNext();
@@ -181,7 +181,7 @@ public sealed partial class ForYouViewModel : ObservableObject
         return _fetching;
     }
 
-    private static VideoItem ItemOf(NativeCard card) => new(
+    private static VideoItem ItemOf(VideoCard card) => new(
         card.Id, card.Desc, card.Author, card.Play, card.Cover, card.CreateTime,
         card.SecUid, card.AuthorId, card.Avatar, card.Digg, card.Comment, card.Collect, card.Share, card.Width, card.Height,
         card.Qualities, card.Music, card.FriendRecommender);
@@ -195,9 +195,9 @@ public sealed partial class ForYouViewModel : ObservableObject
             presented.Add(_history[i]);
         }
 
-        IReadOnlyList<NativeCard> page = await FeedService.Feed.NextBurstAsync(presented, BurstFanout, CancellationToken.None);
+        IReadOnlyList<VideoCard> page = await Douyin.Feed.NextBurstAsync(presented, BurstFanout, CancellationToken.None);
         bool grew = false;
-        foreach (NativeCard card in page)
+        foreach (VideoCard card in page)
         {
             // _seenIds.Add 返回 false 表示这条历史里已经推过——跳过，杜绝跨会话的重复条目
             if (card.Play.Length > 0 && _seenIds.Add(card.Id))
@@ -212,9 +212,9 @@ public sealed partial class ForYouViewModel : ObservableObject
         // 严格去重会把整批都判成"看过"，库存见底就是黑屏没得播。宁可重播最久没看的那条。
         if (!grew)
         {
-            NativeCard? replay = null;
+            VideoCard? replay = null;
             int oldest = int.MaxValue;
-            foreach (NativeCard c in page)
+            foreach (VideoCard c in page)
             {
                 int at = c.Play.Length > 0 && c.Id != Current?.Id ? _history.IndexOf(c.Id) : -1;
                 if (at >= 0 && at < oldest)
@@ -238,7 +238,7 @@ public sealed partial class ForYouViewModel : ObservableObject
 
         // 列表长了，原先"没有下一条"的可能就有了：预载跟着补上
         UpdateNext();
-        Status = FeedService.Feed.Session;
+        Status = Douyin.Feed.Session;
     }
 
     /// <summary>启动时读回历史：填 _seenIds（去重）和 _history（presented_ids 的种子）。</summary>

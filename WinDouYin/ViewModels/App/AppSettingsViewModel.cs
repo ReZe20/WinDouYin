@@ -1,3 +1,6 @@
+
+using WinDouYin.Contracts;
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using WinDouYin.Models;
 
@@ -6,8 +9,16 @@ namespace WinDouYin.ViewModels;
 /// <summary>程序级设置：启动页面。</summary>
 public partial class AppSettingsViewModel : ObservableObject
 {
-    /// <summary>下拉数据源：AppPages 注册表是唯一事实源，显示名由 AppPage.DisplayName 走 resw。</summary>
-    public IReadOnlyList<AppPage> StartupPageOptions { get; } = AppPages.StartupChoices;
+    /// <summary>
+    /// 下拉数据源：<see cref="AppPages.StartupChoices"/> 仍是唯一事实源，这里只把它灌成
+    /// <see cref="ObservableCollection{T}"/>——XAML 的 <c>ItemsSource</c> 过 WinRT 向量那道口只认这一种，
+    /// 交 <c>IReadOnlyList</c>/数组会在 x:Bind 设源当场抛（点开设置就断在 <c>Debugger.Break()</c>、
+    /// 报 "Value does not fall within the expected range."；exception.log 里 2026-10-19 20:16 那条
+    /// <c>IItemsControlMethods.set_ItemsSource → SettingsPage_obj1_Bindings.Update_ViewModel_AppSettingsVM</c>
+    /// 就是它，热力图那台 <c>ItemsRepeater</c> 是同一家族，见 <see cref="UsageHeatmapViewModel.Days"/>）。
+    /// 候选项运行期不变，一次灌好即可。
+    /// </summary>
+    public ObservableCollection<AppPage> StartupPageOptions { get; } = [.. AppPages.StartupChoices];
 
     /// <summary>启动页面 Tag，取值见 <see cref="AppPages.StartupChoices"/>。</summary>
     [ObservableProperty]

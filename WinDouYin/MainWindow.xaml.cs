@@ -10,7 +10,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Windows.Graphics;
 using WinDouYin.Controls;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 using WinDouYin.Service;
 using WinDouYin.ViewModels;
 using WinDouYin.Views;
@@ -184,7 +184,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             VideoDiskCache.Flush();
-            FeedService.PersistCurrentAccountNow();
+            Douyin.Feed.PersistCurrentAccountNow();
             MiniPlayerWindow.Current?.CloseWithoutReturn();
         };
 
@@ -316,9 +316,9 @@ public sealed partial class MainWindow : Window
 
         // 精选账本按号分：先作废旧内容，再在后台把「全部」第一页给新号取回来。
         // 页面在缓存里复用时不会因为这行重建，但账面已经清空，OnPageLoaded 会重新铺。
-        string featuredUid = FeedService.Feed.MyUid.Length > 0 ? FeedService.Feed.MyUid : FeedService.CurrentAccountUid;
+        string featuredUid = Douyin.Feed.MyUid.Length > 0 ? Douyin.Feed.MyUid : Douyin.Feed.CurrentAccountUid;
         FeaturedViewModel.Shared.ResetForAccount(featuredUid);
-        if (FeedService.Feed.IsLoggedIn)
+        if (Douyin.Feed.IsLoggedIn)
         {
             FeaturedViewModel.Shared.PrefetchAfter(
                 FeaturedViewModel.CategoryTable[0], TimeSpan.FromSeconds(2));
@@ -355,7 +355,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>搜索历史按账号分本：uid 没认出来就归到"匿名"那一本，别让 A 号的词跑到 B 号面板上。</summary>
     private static string CurrentSearchUid() =>
-        FeedService.Feed.MyUid.Length > 0 ? FeedService.Feed.MyUid : FeedService.CurrentAccountUid;
+        Douyin.Feed.MyUid.Length > 0 ? Douyin.Feed.MyUid : Douyin.Feed.CurrentAccountUid;
 
     /// <summary>把当前这一站整页重建（账号切了，页面上的关注/朋友/精选列表都不再属于这个号）。</summary>
     private void ReNavigateCurrentPage()
@@ -382,7 +382,7 @@ public sealed partial class MainWindow : Window
 
     // ===== 顶部搜索框 =====
 
-    private IReadOnlyList<NativeHotSearch> _hotSearches = [];
+    private IReadOnlyList<HotWord> _hotSearches = [];
     private List<string> _guessWords = [];
     private List<string> _history = [];
     private string? _historyUid;
@@ -439,8 +439,8 @@ public sealed partial class MainWindow : Window
         try
         {
             // 签名与几十 KB 报文解析都是同步活，扔线程池；两发互不相干，一起等
-            Task<IReadOnlyList<NativeHotSearch>> hot = Task.Run(() => FeedService.Feed.HotSearchAsync(CancellationToken.None));
-            Task<IReadOnlyList<string>> guess = Task.Run(() => FeedService.Feed.GuessWordsAsync(CancellationToken.None));
+            Task<IReadOnlyList<HotWord>> hot = Task.Run(() => Douyin.Feed.HotSearchAsync(CancellationToken.None));
+            Task<IReadOnlyList<string>> guess = Task.Run(() => Douyin.Feed.GuessWordsAsync(CancellationToken.None));
             await Task.WhenAll(hot, guess);
             // WhenAll 只把第一个异常抛上来，所以两份各按任务状态取，成功的那份不跟着丢
             _hotSearches = hot.IsCompletedSuccessfully ? hot.Result : [];
@@ -546,7 +546,7 @@ public sealed partial class MainWindow : Window
         {
             try
             {
-                IReadOnlyList<string> fresh = await Task.Run(() => FeedService.Feed.GuessWordsAsync(CancellationToken.None));
+                IReadOnlyList<string> fresh = await Task.Run(() => Douyin.Feed.GuessWordsAsync(CancellationToken.None));
                 _guessWords = [.. fresh];
             }
             catch (Exception ex)
@@ -658,7 +658,7 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        foreach (NativeHotSearch hot in _hotSearches)
+        foreach (HotWord hot in _hotSearches)
         {
             if (hot.Word.Contains(query, StringComparison.OrdinalIgnoreCase))
             {
@@ -712,7 +712,7 @@ public sealed partial class MainWindow : Window
         int seq = _sugSeq;
         try
         {
-            IReadOnlyList<string> words = await Task.Run(() => FeedService.Feed.SugAsync(query, CancellationToken.None));
+            IReadOnlyList<string> words = await Task.Run(() => Douyin.Feed.SugAsync(query, CancellationToken.None));
             var list = new List<string>(words);
             if (_sugCache.Count > 120)
             {
@@ -837,7 +837,7 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            (WinDouYin.Native.NativeCard? card, bool takenDown) = await FeedService.Feed.VideoDetailProbeAsync(e.VideoId, CancellationToken.None);
+            (WinDouYin.Contracts.VideoCard? card, bool takenDown) = await Douyin.Feed.VideoDetailProbeAsync(e.VideoId, CancellationToken.None);
             if (takenDown)
             {
                 // 下架/不存在：multi/aweme/detail 只回一个空数组。进详情页照样能看来源评论，视频位置放占位。
