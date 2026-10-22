@@ -333,9 +333,13 @@
                      未来的不造格子，过去的可造；整个热力图右对齐；左边空缺的继续用过去的事格子填充；
                      超过一年就在热力图上面写上对应年份；右上角 combobox 选择年份仍保留"。
                      落到这一版：<b>格子固定 16 DIP、不随面板缩放</b>，右端钉在"这一天以里最近的那个真日子"
-                     （选今年就是今天，选往年就是那年的 12/31，选明年一格不画），未来的日子不占格；
+                     （选今年就是今天，选往年就是那年的 12/31），未来的日子不占格；
                      <b>画几列由这张卡的实测宽度给</b>（下面那台 Grid 的 SizeChanged 报给 ViewModel），
-                     窗口拉宽 → 左边不留空缺，多出来的列继续往左吃更早的真日子（会跨年，跨年就在上面那行写年份）。
+                     窗口拉宽 → 左边不留空缺，多出来的列继续往左吃更早的真日子（会跨年，跨年就在上面那行写年份），
+                     而且<b>不设左边界</b>（2026-10-22 口述：超宽窗口里也照宽度铺满，原来的 160 列封顶会左边空一大截）；
+                     上面的年份行<b>常亮</b>（同日口述"即使视图内只有一年，也要显示年份"），
+                     月份行每月 1 号照报、1 月不让位（同日口述"少了 1 月的显示"）；
+                     年份选项到今年为止，不列未来（同日口述"选择年份不能选择未来"）。
                      一列就是"往前数七天"，最后一列不满七天也照画，所以条带不再要求每列从周日起。 -->
                 <Border Margin="0,12,0,0"
                         Padding="16"
@@ -365,7 +369,7 @@
                         </Grid.RowDefinitions>
 
                         <!-- 卡头：左边标题与副标题，右边年份选项（WinUI 3 系统 ComboBox，
-                             候选与当前年都来自 Heatmap：最早那笔到今年，再加明年）。
+                             候选与当前年都来自 Heatmap：最早那笔到今年为止，不列未来）。
                              选年份走 SelectionChanged → ViewModel.SelectYear：
                              不拿 x:Bind TwoWay 去顶 SelectedItem，免得程序改选与用户点选互相打转。 -->
                         <Grid Grid.Row="0" ColumnSpacing="12">
@@ -395,21 +399,17 @@
                         <!-- 形态（第九十八轮按用户口述定形：固定大小 + 右对齐，不再缩放铺满）：
                              **独立一张卡 + 三台 ItemsRepeater**（年份一行、格子七行、月份一行）。
 
-                             格子那台的朝向口径（本包 Microsoft.WinUI.xml:29688 那句
-                             "maximum number of items per row (for <b>Vertical</b> orientation) or column
-                             (for <b>Horizontal</b> orientation)"，配上 Orientation 默认是 Vertical、
-                             ItemsJustification 那句"non-scrolling axis"）：
-                             <b>Vertical = 一行放满再往下一行（竖向滚），Horizontal = 一列放满再往右一列（横向滚）</b>。
-                             所以格子那台 <c>Orientation=Horizontal + MaximumRowsOrColumns=7</c>，
+                             格子那台的朝向口径（**第九十九轮 F5 实测定死，包里文档是反的**）：
+                             <b>Horizontal = 一行放满再往下一行，Vertical = 一列放满再往右一列</b>——
+                             与 StackLayout 同读法。上一版按 Microsoft.WinUI.xml:29690 那句
+                             "maximum number of items per row (for Vertical) or column (for Horizontal)"
+                             选了 <c>Horizontal + MaximumRowsOrColumns=7</c>，F5 出来是
+                             7 列宽 × 53 行的高塔（用户截图"现在热力图成竖向的了"）：
+                             Horizontal 把 7 个排成一行就往下折，文档那句与实现相反，别再信它。
+                             所以格子那台用 <c>Orientation=Vertical + MaximumRowsOrColumns=7</c>，
                              配 VM 的<b>列优先</b>数据（一天接一天、七天一列）——只有"列优先 + 一列限七天"
-                             容得下最后一列不满七天；竖向可用高是无限（页面 ScrollViewer 竖向给的是 ∞），
-                             那一行放七个的额度不会被高度卡住。
-                             <b>这一版还没跑过（F5 待验）</b>：上一版是 <c>Orientation=Horizontal</c> 却绑
-                             <c>MaximumRowsOrColumns=列数</c> 并配<b>行优先</b>数据，照文档那句推就是"一列放 52 个"，
-                             整个转置成 7 列 × 52 行的高塔——那是复盘推理，不是实测。
-                             万一文档那句与实现相反（真跑出高塔），改法是把 <c>Orientation</c> 与
-                             <c>MaximumRowsOrColumns</c> 对调（Horizontal+7 换 Vertical+列数），
-                             <b>数据顺序不用动</b>（列优先 + 一列限七天是唯一能容忍最后一列不满七天的排法）。
+                             容得下最后一列不满七天；一列的高度是 7×16+6×4=136，竖向可用高是无限
+                             （页面 ScrollViewer 竖向给的是 ∞），额度不会被高度卡住。
 
                              标签两台不走 UniformGridLayout，走 <c>StackLayout Orientation=Horizontal Spacing=4</c>：
                               wrap 布局自己还会按可用宽算"一行放几枚"，那把尺与 VM 算列数那把尺是两把尺，
@@ -442,10 +442,12 @@
                              ScrollingScrollBarVisibility 没有 Disabled 会吃 WMC0055、ContentOrientation 才是量尺开关、
                              视口高必须有源）。
 
-                             年份那一行（2026-10-22 口述"超过一年就在热力图上面写上对应年份"）：
-                             只在条带跨到选定那一年<b>之外</b>的日子时才亮，只有一年就 Collapsed、不占位。
-                             摆法照官方——年份压在各年的开头：<b>最左那一列</b>报它第一天所在的年，
+                             年份那一行（2026-10-22 口述"即使视图内只有一年，也要显示年份"）：
+                             <b>常亮</b>，不再按"条带是否跨年"收放。摆法照官方——年份压在各年的开头：
+                             <b>最左那一列</b>报它第一天所在的年，
                              之后哪一列里撞上 1 月 1 号就在那列报那一年（列是"往前数七天"，年界多半落在某一列中途）。
+                             月份行随之改回每月 1 号照报（同日口述"少了 1 月的显示"），
+                             1 月不再让位给年份行——年份在上面、月份在下面，两行各说各的。
 
                              标签包在 Canvas 里：Canvas 给孩子无限测量空间、自己又不剪，TextBlock 才按自然宽
                              走出自己那格（官方那种走字）。直接摆会被剪半个字——剪它的不是父容器，
@@ -456,7 +458,6 @@
                                        Width="{x:Bind ViewModel.Heatmap.StripWidth, Mode=OneWay}"
                                        Margin="0,10,0,0"
                                        HorizontalAlignment="Right"
-                                       Visibility="{x:Bind ViewModel.Heatmap.YearRowVisibility, Mode=OneWay}"
                                        ItemsSource="{x:Bind ViewModel.Heatmap.YearLabels, Mode=OneWay}">
                             <ItemsRepeater.Layout>
                                 <!-- 一枚接一枚往右排，档距 = 画布 16 + Spacing 4 = 20，与格子那台同源。 -->
@@ -481,10 +482,11 @@
                                        HorizontalAlignment="Right"
                                        ItemsSource="{x:Bind ViewModel.Heatmap.Days, Mode=OneWay}">
                             <ItemsRepeater.Layout>
-                                <!-- 一列放满七天再往右换列（Orientation=Horizontal + Max=7），
+                                <!-- 一列放满七天再往右换列（Orientation=Vertical + Max=7，第九十九轮实测：
+                                     Horizontal 是"一行放满"，会折成高塔；Vertical 才是"一列放满"），
                                      配的正是 VM 的列优先数据；最后一列不满七天也只是那列短一截。
                                      列数不进这里——宽度只决定"画几天"，格子本身固定 16。 -->
-                                <UniformGridLayout Orientation="Horizontal"
+                                <UniformGridLayout Orientation="Vertical"
                                                    MaximumRowsOrColumns="7"
                                                    MinItemWidth="16"
                                                    MinItemHeight="16"
