@@ -7,8 +7,11 @@ namespace WinDouYin.ViewModels;
 
 /// <summary>
 /// 「朋友」页的账面：官方 <c>/friend</c> 只吃一条 <c>familiar/feed</c> 的竖向流。
-/// 首页 6 条；回包的 cursor 是"这一发的时间戳"，回传只会拿到同一批，
-/// 所以续页按实测用 <c>cursor=0&amp;pull_type=2</c>，每发换出一小批、按 id 去重，直到没有新条为止。
+/// App 吃 <b>level=1「朋友推荐」</b>：每条带 `friend_recommend_info.label_user_list`，推荐人已经由
+/// <see cref="NativeCard.FriendRecommender"/> 摊平，页面在底部信息区显示「朋友 刘鼎业 推荐」。
+/// 首页 6 条；回包 cursor 是这一发的时间戳，回传只会拿到同一批，续页用
+/// <c>cursor=0&amp;pull_type=2</c> 换一批，按 id 去重，直到没有新条为止。
+/// （level=2 是互关好友作品，没有推荐人字段，备用。）
 /// </summary>
 public sealed partial class FriendsViewModel : INotifyPropertyChanged
 {
@@ -163,6 +166,7 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
             }
 
             AppendFeed(page);
+            _more = page.HasMore && _videos.Count > 0;
             if (_videos.Count > 0)
             {
                 _index = 0;
@@ -239,7 +243,7 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
         _busy = true;
         try
         {
-            // 官方回包的 cursor 是这一发的时间戳，回传只会重复同一批；续页固定 cursor=0 + pull=2。
+            // level=1 的续页固定 cursor=0 + pull=2“换一批”；回包 cursor 是这一发的时间戳，回传只会重复同一批。
             NativeFamiliarPage page = await FeedService.Feed.FamiliarFeedAsync(0, 2, ct);
             if (gen != _generation)
             {
@@ -248,7 +252,7 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
 
             int before = _videos.Count;
             AppendFeed(page);
-            if (_videos.Count == before)
+            if (!page.HasMore || _videos.Count == before || _videos.Count >= MaxVideos)
             {
                 _more = false;
             }
@@ -308,7 +312,7 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
     private static VideoItem ItemOf(NativeCard card) => new(
         card.Id, card.Desc, card.Author, card.Play, card.Cover, card.CreateTime,
         card.SecUid, card.AuthorId, card.Avatar, card.Digg, card.Comment, card.Collect, card.Share,
-        card.Width, card.Height, card.Qualities, card.Music);
+        card.Width, card.Height, card.Qualities, card.Music, card.FriendRecommender);
 
     private void Raise([CallerMemberName] string name = "") =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));

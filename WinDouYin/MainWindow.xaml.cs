@@ -314,6 +314,16 @@ public sealed partial class MainWindow : Window
         MessagesSplit.IsPaneOpen = false;
         MessagesLayer.Reset();
 
+        // 精选账本按号分：先作废旧内容，再在后台把「全部」第一页给新号取回来。
+        // 页面在缓存里复用时不会因为这行重建，但账面已经清空，OnPageLoaded 会重新铺。
+        string featuredUid = FeedService.Feed.MyUid.Length > 0 ? FeedService.Feed.MyUid : FeedService.CurrentAccountUid;
+        FeaturedViewModel.Shared.ResetForAccount(featuredUid);
+        if (FeedService.Feed.IsLoggedIn)
+        {
+            FeaturedViewModel.Shared.PrefetchAfter(
+                FeaturedViewModel.CategoryTable[0], TimeSpan.FromSeconds(2));
+        }
+
         // 搜索历史也按号分本；标脏一次，下次聚焦搜索框重新读当前那本。
         _historyUid = null;
 
@@ -330,7 +340,10 @@ public sealed partial class MainWindow : Window
 
         switch (ContentFrame.Content)
         {
-            case FeaturedPage:
+            case FeaturedPage featured:
+                // 精选页有按分类的账本，直接把账清到新号并重铺，别赌缓存页重新 Loaded。
+                featured.ReloadForAccountChange();
+                break;
             case FollowingPage:
             case FriendsPage:
                 ReNavigateCurrentPage();

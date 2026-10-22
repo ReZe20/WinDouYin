@@ -248,6 +248,13 @@ public sealed partial class MfStageControl : UserControl
         typeof(MfStageControl),
         new PropertyMetadata(null, OnInfoChanged));
 
+    /// <summary>朋友推荐人（已排版好的名字串；空 = 不是朋友推荐）。</summary>
+    public static readonly DependencyProperty FriendRecommenderProperty = DependencyProperty.Register(
+        nameof(FriendRecommender),
+        typeof(string),
+        typeof(MfStageControl),
+        new PropertyMetadata(null, OnInfoChanged));
+
     private readonly DispatcherQueue _ui;
     private readonly DispatcherQueueTimer _transport;
 
@@ -1075,6 +1082,13 @@ public sealed partial class MfStageControl : UserControl
         set => SetValue(DescProperty, value);
     }
 
+    /// <summary>信息区：朋友推荐人（空串则整行不显示）。</summary>
+    public string? FriendRecommender
+    {
+        get => (string?)GetValue(FriendRecommenderProperty);
+        set => SetValue(FriendRecommenderProperty, value);
+    }
+
     /// <summary>竖排：作者头像地址。</summary>
     public string? Avatar
     {
@@ -1235,6 +1249,7 @@ public sealed partial class MfStageControl : UserControl
         stage.Info.Author = stage.Author;
         stage.Info.TimeText = stage.TimeText;
         stage.Info.Desc = stage.Desc;
+        stage.Info.FriendRecommender = stage.FriendRecommender;
         stage.Info.IsImagePost = IsImagePostSource(stage.Source);
     }
 

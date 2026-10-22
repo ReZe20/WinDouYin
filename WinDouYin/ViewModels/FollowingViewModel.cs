@@ -644,7 +644,7 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
     private static VideoItem ItemOf(NativeCard card) => new(
         card.Id, card.Desc, card.Author, card.Play, card.Cover, card.CreateTime,
         card.SecUid, card.AuthorId, card.Avatar, card.Digg, card.Comment, card.Collect, card.Share,
-        card.Width, card.Height, card.Qualities, card.Music);
+        card.Width, card.Height, card.Qualities, card.Music, card.FriendRecommender);
 
     private void Raise([CallerMemberName] string name = "") =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
