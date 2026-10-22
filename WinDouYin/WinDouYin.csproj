@@ -85,13 +85,18 @@
   </ItemGroup>
 
   <!--
-    签名资产（a_bogus 的 50 格画像、bd-ticket-guard 的服务端证书）编进程序集，不再落散文件：
-    以前它们是躺在 exe 旁边、记事本可开的明文。读取走 Signing/SigningAssets.cs——先取内嵌，
-    取不到才退到 BaseDirectory 的散文件（tools/ 那几个探针还在用散文件做"换格子重签"的对照）。
+    工程的拆法（第 106 轮，两仓共用同一份本文件）：
+      WinDouYin.Contracts  界面与取数之间的契约（开放类型 + IDouyinFeed）
+      WinDouYin.Core       两边共用的工具面（MfLog / JsonText / UsageStore）
+      WinDouYin.Douyin     取数那半；真源码只在私有仓，公开仓那边自动落空实现档（见那枚 csproj）
+    所以本工程 glob 到的只有不碰抖音服务器的那半——闭源源码已经搬出这个目录。
+    这一份文件在两个仓里逐字节相同：公开仓 clone 后 Native/Signing 那些路径不存在，
+    Bridge\** 与 Assets\bridge\** 这两段 glob 自然落空，不需要分叉。
   -->
   <ItemGroup>
-    <EmbeddedResource Include="Assets\sign\abogus-profile.json" />
-    <EmbeddedResource Include="Assets\sign\ticket-guard-server-cert.pem" />
+    <ProjectReference Include="..\WinDouYin.Contracts\WinDouYin.Contracts.csproj" />
+    <ProjectReference Include="..\WinDouYin.Core\WinDouYin.Core.csproj" />
+    <ProjectReference Include="..\WinDouYin.Douyin\WinDouYin.Douyin.csproj" />
   </ItemGroup>
 
   <ItemGroup>

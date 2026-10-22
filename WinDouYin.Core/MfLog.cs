@@ -7,8 +7,13 @@ namespace WinDouYin;
 ///
 /// 原先是播放舞台的私有类，后来提出来共用：推荐流那条链（取数、解析）是
 /// `_ = MoveNextAsync()` 起的火，异常没人接——只有落进这里的日志才看得见它抛了什么。
+///
+/// 为什么 public 而不是 internal：分仓后它住在开源共享工程 <c>WinDouYin.Core</c> 里，闭源那半
+/// （<c>WinDouYin.Douyin</c>）要调它写取数与签名的关键节点。不这么办就得两边各编一份自己的副本，
+/// 两份 MfLog 去抢同一个 <c>mf.log</c>——<c>StreamWriter</c> 默认只开 FileShare.Read，第二份当场抛
+/// IOException，日志反而少一半。
 /// </summary>
-internal static class MfLog
+public static class MfLog
 {
     private static readonly object Gate = new();
     private static readonly string FilePath = System.IO.Path.Combine(

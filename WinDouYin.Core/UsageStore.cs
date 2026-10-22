@@ -30,8 +30,12 @@ namespace WinDouYin.Service;
 ///
 /// 记的是墙钟播放时间（倍速按实际耗时算），暂停、缓冲、幕外候场都不进账；
 /// 视频和图文 BGM 都算，时长比“看了几条”更能反映长视频与短视频的差别。
+///
+/// public 的理由与 <see cref="MfLog"/> 同一条：这本账有两个读者——界面侧记时长，闭源侧在认完账号之后调
+/// <see cref="SetAccount"/> 把账本切到那个 uid 的本子上。各编一份副本的话就是两份进程内静态状态对着
+/// 同一个 <c>usage.&lt;键&gt;.json</c> 各自攒、各自整本写回，后落盘的那本把前一天的累计盖掉。
 /// </summary>
-internal static class UsageStore
+public static class UsageStore
 {
     /// <summary>账本格式版本：1 存的是“条数”，2 存“秒数”但整本 DPAPI，3 起是“JSON + 按天 AES-GCM”。</summary>
     private const int CurrentVersion = 3;
