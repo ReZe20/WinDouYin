@@ -14,11 +14,10 @@ public sealed class UsageHeatmapDay
         Date = date;
         Seconds = seconds;
         FillOpacity = fillOpacity;
-        // 右边界锚在今天之后，最右一列（本周）会带出几天"还没到"的日子——那几天不能报"没有观看"。
-        string tail = date > DateOnly.FromDateTime(DateTime.Now)
-            ? "还没到"
-            : seconds > 0 ? "看了 " + UsageHeatmapViewModel.DurationText(seconds) : "没有观看";
-        Tooltip = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " · " + tail;
+        // 条带右端就是"这一天以里最近的那个真日子"（选今年=今天，选往年=那年 12/31），
+        // 未来的一天都不画，所以这里也不必有"还没到"那一句（2026-10-22 口述"未来的不造格子"）。
+        Tooltip = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " · "
+            + (seconds > 0 ? "看了 " + UsageHeatmapViewModel.DurationText(seconds) : "没有观看");
     }
 
     public DateOnly Date { get; }
@@ -43,20 +42,32 @@ public sealed class UsageHeatmapDay
 public sealed record UsageHeatmapMonthLabel(string Text);
 
 /// <summary>
+/// 年份标签的一枚：也是<b>每列一枚</b>，摆在这条带的<b>上面</b>（2026-10-22 口述"超过一年就在热力图上面写上对应年份"）。
+/// 只在条带跨到选定那一年之外的日子时整行才亮；亮的时候按"哪一列开头换了年就在这列报一次"给，
+/// 同一年内的列一律空串——与月份那台同样按列铺满，两台的列才对得齐（理由见 <see cref="UsageHeatmapMonthLabel"/>）。
+/// </summary>
+public sealed record UsageHeatmapYearLabel(string Text);
+
+/// <summary>
 /// 本人主页的“使用热力图”：<b>按年份</b>画那一年每天累计看了多久（按实际播放计时）。
-/// 一年一档是右边那颗年份选项换来的口径（2026-10-21 口述“过长可以链接下一年，即使那一年没有数据”）：
-/// 跨度不再靠“把整条接长”去顶，换年就是换一档。
-/// 画布用 <c>UniformGridLayout</c> + <c>ItemsStretch=Uniform</c> <b>按可用宽铺满</b>：格子等比放大且保持正方形，
-/// <b>不经 <c>Viewbox</c></b>——那颗 0xC0000005 实测过"Viewbox 与这台 repeater 同树就炸，
-/// 与旁边有没有第二台并排 repeater 无关"（仓库笔记第 50 条），所以"铺满"改由布局自己算尺寸。
-/// 格子与标签各是一台 <c>ItemsRepeater</c>：格子<b>按行优先平铺</b>（一行 = 同一个星期几跨全年，七行铺完），
-/// 标签按列铺一行，两台的 <c>MaximumRowsOrColumns</c> 都是列数、同一个列间距，才对得齐。
-/// 画布按整周排，每一列的第一行都是周日。
-/// <b>右边界锚在"今天"</b>（2026-10-22 口述"右边永远是最新的、今天的；倘若用户延伸长度至超过已有，
-/// 则左边填充以前的，越长越填充以前的，即使没有"）：所选那一年还没过完时，最右一列就是今天所在的这一周，
-/// 年尾那几个月不再占着一排空格子把今天往左推；列数仍按整年的周数给（52~54），
-/// 缺出来的那几列<b>往左补</b>——补的是真日子（邻年的），有账就画、没账也照样画空。
-/// 只有"还没到的那一年"（明年）不锚：它整条都是空的，照整年的 Jan 1–Dec 31 排。
+/// 一年一档是右边那颗年份选项换来的口径（2026-10-21 口述“过长可以链接下一年，即使那一年没有数据”），选项照旧留。
+/// <b>格子是固定大小</b>：16 DIP 一方、列间 4 DIP，<c>ItemsStretch=None</c>（2026-10-22 口述
+/// "现在是自动缩放填充面板，改成固定大小，用之前的大小"——"之前的大小"就是最初那版
+/// 16×16 + 4 间距，<c>aafb279</c> 里 Viewbox 内那颗 Border 的宽高），不再随面板宽缩放。
+/// <b>不经 <c>Viewbox</c></b>：那颗 0xC0000005 实测过"Viewbox 与这台 repeater 同树就炸，
+/// 与旁边有没有第二台并排 repeater 无关"（仓库笔记第 50 条），**没有新证据别再第三次试**。
+/// <b>整条带右对齐</b>（三台 repeater 都 <c>HorizontalAlignment=Right</c>），
+/// <b>右端是"这一天以里最近的那个真日子"</b>：选今年就是今天，选往年就是那年的 12/31，
+/// <b>未来的一天一律不造格子</b>（同一句口述"最右边是最新的，也就是当天的，未来的不造格子过去的可造"）——
+/// 所以最右那一列不满七天也照旧只画到今天，不再像上一版那样把整周补齐、右边挂几天"还没到"。
+/// <b>画几列由面板实测宽度给</b>（见 <see cref="SetAvailableWidth"/>）：一列 20 DIP，放得下几列就铺几列；
+/// 往右边扩宽窗口时左边不再空缺，多出来的列继续用<b>更早的真日子</b>往左填（可能跨年），
+/// 跨到选定那一年之外时，条带<b>上面</b>那一行按"哪一列开头换了年就在那一列报一次"写上年份（<see cref="YearLabels"/>）。
+/// 反过来，面板窄到放不下整年时不往右扩，只画得下几周就画几周，说明那句把这件事讲清楚。
+/// 选"明年"那一档：<b>一格都不画</b>——它是未来的那一年，按上面那条"未来的不造格子"就该是空的。
+/// 格子那台是<b>列优先</b>（七天一列、<c>Orientation=Horizontal</c> + <c>MaximumRowsOrColumns=7</c>），
+/// 标签两台是<b>一行按列铺</b>（<c>Orientation=Vertical</c> + <c>MaximumRowsOrColumns=列数</c>）：
+/// 三台共用"格 16 + 列间 4"这一个档距，加上列数同源，才对得一格对一格。
 /// 汇总那句只认<b>选定那一年</b>，与画出去的列数、左边补了多少都没关系。
 /// 数据只来自本机 <see cref="UsageStore"/>，不拿账号侧历史（history/read 一页 20 条，一年回填不现实）。
 /// 浓淡分五档：0 / 1-9 分钟 / 10-29 分钟 / 30-59 分钟 / 60 分钟以上，走 Windows 强调色
@@ -65,28 +76,41 @@ public sealed record UsageHeatmapMonthLabel(string Text);
 /// </summary>
 public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
 {
-    /// <summary>一格的<b>最小</b>尺寸与行列间距：XAML 那侧 <c>UniformGridLayout</c> 的
-    /// <c>MinItemWidth/MinItemHeight/MinRowSpacing/MinColumnSpacing</c> 必须与这两个数一致。
-    /// <c>ItemsStretch=Uniform</c> 会按可用宽把格子等比放大到铺满，所以实际边长 ≥ 这个 16，
-    /// 但比例与间距照这两个数走。</summary>
+    /// <summary>一格的<b>固定</b>尺寸与行列间距：XAML 那侧 <c>UniformGridLayout</c> 的
+    /// <c>MinItemWidth/MinItemHeight/MinRowSpacing/MinColumnSpacing</c> 与格子模板的 <c>Width/Height</c>
+    /// 都写死这四个数，<c>ItemsStretch=None</c> 不再缩放（2026-10-22 口述"改成固定大小，用之前的大小"）。
+    /// 列数改由面板宽度换算：<see cref="ColumnPitch"/> 就是"一列占多少 DIP"。</summary>
     public const double CellSize = 16;
     public const double ColumnSpacing = 4;
     public const double ColumnPitch = CellSize + ColumnSpacing;
 
-    /// <summary>一列几天 = 几行（周日起到周六），<c>UniformGridLayout.MaximumRowsOrColumns</c> 就是这个数。</summary>
+    /// <summary>一列几天 = 几行（一列就是连续的七天，右端那一列可以不满），
+    /// 格子那台 <c>UniformGridLayout.MaximumRowsOrColumns</c> 就是这个 7。</summary>
     public const int DaysPerColumn = 7;
+
+    /// <summary>列数封顶：按 20 DIP 一列算到 160 列是 3200 DIP，比任何窗口都宽，
+    /// 真被塞进超宽容器也只是别让条带无限往左吃日子。</summary>
+    private const int MaxColumns = 160;
 
     /// <summary>年份选项最远往前列几年：防一本被写花的账（掺进 1900 年）把选项列满屏。</summary>
     private const int MaxYearBack = 5;
 
     private int _year = DateOnly.FromDateTime(DateTime.Now).Year;
     private int _columnCount;
+    private double _stripWidth;
+
+    /// <summary>面板实测宽度换算出来的列数；0 = 还没量到（这时一格都不建，等页里 <c>SizeChanged</c> 报宽再铺）。</summary>
+    private int _wantedColumns;
+
     private string _summary = string.Empty;
     private string _note = string.Empty;
     private Visibility _noteVisibility = Visibility.Visible;
+    private Visibility _yearRowVisibility = Visibility.Collapsed;
 
-    /// <summary>账本内容 + 年份 + 当天日期的指纹：没变就一个格子都不重建（进页会连调两次，第二发是空转）。
-    /// 年份必须进指纹——不然换到一本同样总数的空年份会被判成"图没变"。</summary>
+    /// <summary>账本内容 + 年份 + 列数 + 当天日期的指纹：没变就一个格子都不重建
+    /// （进页会连调两次、拖窗沿会连发几十次，多出来的那些发都空转在这一条上）。
+    /// 年份与列数都必须进指纹——不然换到一本同样总数的空年份、或窗口拉宽又缩回去（列数没变），
+    /// 都会被判成"图没变"。</summary>
     private string _stamp = string.Empty;
 
     /// <summary>同一时刻可能有多发在飞（进页一发、身份对齐后一发、换年一发）：只让最新那发落地。</summary>
@@ -94,16 +118,20 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    /// <summary>一整年的格子，<b>按行优先平铺</b>（一行 = 同一个星期几跨全年，共七行：周日那行、周一那行……）。
-    /// ItemsRepeater.ItemsSource 走 WinRT 向量：必须是 ObservableCollection，交 IReadOnlyList 会在
-    /// x:Bind 设源时抛 "Argument 'source' is not a supported vector"。下面 MonthLabels 同理。</summary>
+    /// <summary>这一条带的格子，<b>按列优先平铺</b>（一天接一天，七天一列，最后一列可以不满七天）。
+    /// 布局那侧 <c>Orientation=Horizontal</c> + <c>MaximumRowsOrColumns=7</c> 认的就是这个顺序：
+    /// 一列放满七天再往右换列。ItemsRepeater.ItemsSource 走 WinRT 向量：必须是 ObservableCollection，
+    /// 交 IReadOnlyList 会在 x:Bind 设源时抛 "Argument 'source' is not a supported vector"。下面两台标签同理。</summary>
     public ObservableCollection<UsageHeatmapDay> Days { get; } = [];
 
-    /// <summary>月份标签，<b>每列一枚</b>（不该亮的给空串），列数与 <see cref="Days"/> 的列数一致才能对齐。</summary>
+    /// <summary>月份标签，<b>每列一枚</b>（不该亮的给空串），摆在格子那台的<b>下面</b>。</summary>
     public ObservableCollection<UsageHeatmapMonthLabel> MonthLabels { get; } = [];
 
+    /// <summary>年份标签，同样<b>每列一枚</b>，摆在格子那台的<b>上面</b>：只在条带跨到选定那一年之外时整行才亮。</summary>
+    public ObservableCollection<UsageHeatmapYearLabel> YearLabels { get; } = [];
+
     /// <summary>右边那颗年份选项的候选：账本最早年（最远退 <see cref="MaxYearBack"/> 年）到今年，
-    /// 再带上明年——明年一格数据都没有也照列，选它就是一整年空格子。</summary>
+    /// 再带上明年——明年照旧列着，但选它<b>一格都不画</b>（"未来的不造格子"，2026-10-22 口述）。</summary>
     public ObservableCollection<int> Years { get; } = [];
 
     /// <summary>当前看的是哪一年。</summary>
@@ -122,9 +150,10 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
         }
     }
 
-    /// <summary>这一年的列数（= 周数，52~54）。两台 <c>UniformGridLayout</c> 的
-    /// <c>MaximumRowsOrColumns</c> 都绑这个数：一行放满列数，行数自然就是七（周日到周六），
-    /// 而朝向 Horizontal 时"非滚动方向"就是横向——ItemsStretch 铺的正是它。</summary>
+    /// <summary>这一条带画几列（= 几周）：照面板实测宽度放得下几列给，还没量到就是 0（一格不画）。
+    /// 界面那侧只有 <see cref="StripWidth"/> 进 XAML（三台 repeater 的宽），列数本身不进——
+    /// 格子那台的 <c>MaximumRowsOrColumns</c> 写死 7，标签两台走 <c>StackLayout</c> 按枚往右排；
+    /// 两个数同出一处（都从这里的列数算），才对得齐。</summary>
     public int ColumnCount => _columnCount;
 
     /// <summary>“2026 年看过 12 小时 40 分钟 · 50 天有记录”。</summary>
@@ -134,6 +163,10 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
     public string Note => _note;
 
     public Visibility NoteVisibility => _noteVisibility;
+
+    /// <summary>上面那一行年份标签只在条带<b>跨到选定那一年之外</b>的日子时才亮
+    /// （2026-10-22 口述"超过一年就在热力图上面写上对应年份"）；只有一年就整行收掉，不占那 20 DIP。</summary>
+    public Visibility YearRowVisibility => _yearRowVisibility;
 
     /// <summary>换年份：立刻重画那一年。只认 <see cref="Years"/> 里给出的年份，
     /// 且与当前相同就当没这回事——选项被程序改选时也会走一发，不收口就会自转一圈。</summary>
@@ -149,19 +182,48 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
         _ = RefreshAsync();
     }
 
+    /// <summary>列数与档距算出的条带宽（<c>列数 × 20 − 4</c>，列数为 0 时给 0）。
+    /// 三台 repeater 都把这个数写进 <c>Width</c> 再 <c>HorizontalAlignment=Right</c>：
+    /// repeater 自己有确定宽，量出来的就是这条带的宽，右对齐才有东西可对齐——
+    /// 只写 HorizontalAlignment 不可靠（ItemsRepeater 量到的若是被可用宽夹住的宽，它就铺满整格、
+    /// 条带反而贴左，右边留空缺，正是要修的那件事）。列数是照宽度算的，所以这个数永远不大于可用宽，
+    /// 不会顶出横向滚动条。</summary>
+    public double StripWidth => _stripWidth;
+
+    /// <summary>页里那张卡的 <c>SizeChanged</c> 把可用宽报进来：<b>换成"放得下几列"</b>，列数没变就一根手指都不动
+    /// （拖窗沿会连发几十发，收口只收在这一条——格子是固定 16 DIP，宽度只决定画几天，不决定格子多大）。
+    /// 这是本图唯一一处"界面量出来的数进 ViewModel"：条带要<b>右对齐并按宽度往左补更早的日子</b>，
+    /// 列数就只能由实测宽度给，纯 XAML 那头没处表达"缺的宽度用日子填"。
+    /// 口径取 <c>宽度 / 20</c> 向下取整（一列 = 格 16 + 间距 4）：这样算出的列数换算成条带宽是
+    /// <c>列数 × 20 − 4</c>，永远比可用宽小，既顶不出横向滚动条，也不会把最后一列挤到卡片描边外面。
+    /// <c>width&lt;=0</c>（还没排过版）报 0：<b>一格都不建</b>，等第一次量到宽再铺。</summary>
+    public void SetAvailableWidth(double width)
+    {
+        int columns = width > 0 ? Math.Clamp((int)(width / ColumnPitch), 1, MaxColumns) : 0;
+        if (columns == _wantedColumns)
+        {
+            return;
+        }
+
+        _wantedColumns = columns;
+        _ = RefreshAsync();
+    }
+
     /// <summary>
     /// 重算整张图。读账本（第一次要逐条解 AES-GCM + 读 JSON）与那年几百格对象的构建都在线程池，
-    /// UI 线程只做最后那一次集合替换——进本人主页、切回本人主页、换号、换年份各调一次。
+    /// UI 线程只做最后那一次集合替换——进本人主页、切回本人主页、换号、换年份、窗口宽度换算成另一档列数
+    /// 各调一次（同一发里 <c>UsageStore.Snapshot()</c> 也顺带把账本读新，回到页面时最新那天就在图上）。
     /// 颜色那侧不用管主题（ThemeResource 自己跟），所以换主题不必重算。
     /// </summary>
     public async Task RefreshAsync()
     {
         int gen = ++_refreshGen;
         int year = _year;
-        HeatmapSnapshot shot = await Task.Run(() => BuildSnapshot(year));
+        int wantedColumns = _wantedColumns;
+        HeatmapSnapshot shot = await Task.Run(() => BuildSnapshot(year, wantedColumns));
         if (gen != _refreshGen || string.Equals(shot.Stamp, _stamp, StringComparison.Ordinal))
         {
-            return;   // 又发了一发（让新的落地），或账本没长、日子没翻、年没换：一格都不用重建
+            return;   // 又发了一发（让新的落地），或账本没长、日子没翻、年没换、列数没变：一格都不用重建
         }
 
         _stamp = shot.Stamp;
@@ -169,6 +231,8 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
         _note = shot.Note;
         _noteVisibility = shot.NoteVisibility;
         _columnCount = shot.Columns;
+        _stripWidth = shot.Columns == 0 ? 0 : shot.Columns * ColumnPitch - ColumnSpacing;
+        _yearRowVisibility = shot.YearRowVisibility;
 
         if (shot.Year != _year)
         {
@@ -184,9 +248,15 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
         }
 
         MonthLabels.Clear();
-        foreach (UsageHeatmapMonthLabel label in shot.Labels)
+        foreach (UsageHeatmapMonthLabel label in shot.MonthLabels)
         {
             MonthLabels.Add(label);
+        }
+
+        YearLabels.Clear();
+        foreach (UsageHeatmapYearLabel label in shot.YearLabels)
+        {
+            YearLabels.Add(label);
         }
 
         if (!Years.SequenceEqual(shot.Years))
@@ -201,8 +271,9 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
         NotifyAll();
     }
 
-    /// <summary>线程池那一半：只碰纯 CLR 对象（ObservableCollection 不是 DependencyObject，可以在后台建）。</summary>
-    private static HeatmapSnapshot BuildSnapshot(int requestedYear)
+    /// <summary>线程池那一半：只碰纯 CLR 对象（ObservableCollection 不是 DependencyObject，可以在后台建）。
+    /// <paramref name="wantedColumns"/> 是页里报进来的可用宽换算成的列数，0 = 还没量到。</summary>
+    private static HeatmapSnapshot BuildSnapshot(int requestedYear, int wantedColumns)
     {
         IReadOnlyDictionary<string, double> secondsByDay = UsageStore.Snapshot();
         DateOnly today = DateOnly.FromDateTime(DateTime.Now);
@@ -238,17 +309,22 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
         DateOnly jan1 = new(year, 1, 1);
         DateOnly dec31 = new(year, 12, 31);
 
-        // 整年按周取齐后的两头：先算出"这一年该有几列"，再决定这一条条带从哪天排到哪天。
+        // 整年按周取齐有几列（52~54）。这一档现在只用来判"这一屏放不放得下整年"（说明那句要讲），
+        // 真正画几列照面板实测宽度给：放得下几列就铺几列，左边不再留空缺（2026-10-22 口述）。
+        // 还没量到宽（wantedColumns=0）时<b>一格都不建</b>：固定大小的条带要是先按整年铺 1036 DIP，
+        // 窄卡里那一发就会溢出到卡片描边外面，等 SizeChanged 纠正已经晚了一帧。
         DateOnly calStart = jan1.AddDays(-(int)jan1.DayOfWeek);
         DateOnly calEnd = dec31.AddDays(-(int)dec31.DayOfWeek + 6);
-        int columns = (calEnd.DayNumber - calStart.DayNumber + 1 + DaysPerColumn - 1) / DaysPerColumn;
+        int yearColumns = (calEnd.DayNumber - calStart.DayNumber + 1 + DaysPerColumn - 1) / DaysPerColumn;
+        int columns = wantedColumns;
 
-        // 右边界锚在"今天"那一周（2026-10-22 口述"右边永远是最新的、今天的"）：
-        // 年还没过完就别把 Jan·Feb… 之外的空月份摆在右边，格子数照整年给，缺口一律<b>往左补</b>——
-        // 左边补出来的是更早的真日子（邻年的），有账就画、没账也照画（"越长越填充以前的，即使没有"）。
-        // 明年那种"整条都还没到"的不锚：锚了会把去年的记录画进"明年"这一档，直接按整年排空格子。
-        DateOnly todayWeekEnd = today.AddDays(6 - (int)today.DayOfWeek);
-        DateOnly gridEnd = year <= thisYear && todayWeekEnd < calEnd ? todayWeekEnd : calEnd;
+        // 右端 = "这一天以里最近的那个真日子"（2026-10-22 口述"最右边是最新的，也就是当天的，
+        // 未来的不造格子过去的可造"）：选今年就是今天，选往年就是那年的 12/31，选明年一天都不画。
+        // 上一版把右端取到"今天所在那一周"的周六，右边几天"还没到"也占格——现在未来的一天根本不画，
+        // 所以最后一列不满七天就是那列短一截，条带也不再要求每列从周日起（每列就是往前数七天）。
+        // 缺口一律往<b>左</b>补，补的是更早的真日子（邻年的），有账就画、没账也照样画空。
+        bool drawNothing = year > thisYear;
+        DateOnly gridEnd = today < dec31 ? today : dec31;
         DateOnly gridStart = gridEnd.AddDays(-(columns * DaysPerColumn - 1));
 
         // 汇总只认这一年内、且已经过去的日子：还没到的那几个月不能算进"看过多久"。
@@ -272,99 +348,101 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
             ? year + " 年看过 " + DurationText(total) + " · " + activeDays + " 天有记录"
             : year + " 年还没有观看记录";
 
-        string note;
-        Visibility noteVisibility;
-        if (year > thisYear)
+        // 说明这一行是"能拼就拼"：账本从哪天起、这一屏放得下几周，两件事用户都会问。
+        // 排他地只留一句会把另一件说没——账本才几星期大时，"从 X 开始记录"年年抢先，
+        // "这一屏只放得下 N 周"就永远看不见（固定大小之后这条最该说，2026-10-22）。
+        var parts = new List<string>();
+        if (drawNothing)
         {
-            note = year + " 年还没到，格子先空着";
-            noteVisibility = Visibility.Visible;
-        }
-        else if (UsageStore.RecordRejected)
-        {
-            note = "本机账本有日期没能通过校验（可能被改动过），那些日期已丢弃，其余照常";
-            noteVisibility = Visibility.Visible;
-        }
-        else if (earliest is null)
-        {
-            note = "从本版本开始累计：播放时按实际时长计时";
-            noteVisibility = Visibility.Visible;
-        }
-        else if (earliest.Value > gridStart)
-        {
-            note = "本机从 " + Key(earliest.Value) + " 开始记录，之前的日期留空";
-            noteVisibility = Visibility.Visible;
-        }
-        else if (year == thisYear && today.DayOfWeek != DayOfWeek.Saturday)
-        {
-            // 本周只剩今天之后那几天是空的（右边锚的就是今天这一周），说清那几格为什么空。
-            note = "最右一列是本周，今天之后的那几天还没到，留空";
-            noteVisibility = Visibility.Visible;
+            parts.Add(year + " 年还没到，一天都不画");
         }
         else
         {
-            note = string.Empty;
-            noteVisibility = Visibility.Collapsed;
-        }
-
-        // 先按<b>列优先</b>建（一天接一天，七天一列）：标签要按列找"这一列里有没有某个月的 1 号"，这个顺序最省事。
-        var byColumn = new List<UsageHeatmapDay>();
-        for (DateOnly day = gridStart; day <= gridEnd; day = day.AddDays(1))
-        {
-            double seconds = secondsByDay.GetValueOrDefault(Key(day));
-            byColumn.Add(new UsageHeatmapDay(day, seconds, OpacityFor(seconds)));
-        }
-
-        // gridEnd 取在周六、往左退整数周，理论上必然整除；真被写花的账弄歪了，就按进位留一列短的。
-        columns = (byColumn.Count + DaysPerColumn - 1) / DaysPerColumn;
-
-        // 布局那侧要<b>行优先</b>（一行 = 同一个星期几跨全年）：UniformGridLayout 只有朝向是 Horizontal 时，
-        // ItemsStretch 那句"fill the available space in the non-scrolling direction"才落在横向上——
-        // 上一版按列优先 + Orientation=Vertical，非滚动方向成了竖向，横向就永远铺不满（2026-10-22）。
-        var days = new List<UsageHeatmapDay>(byColumn.Count);
-        for (int row = 0; row < DaysPerColumn; row++)
-        {
-            for (int column = 0; column < columns; column++)
+            if (UsageStore.RecordRejected)
             {
-                int index = column * DaysPerColumn + row;
-                if (index < byColumn.Count)
-                {
-                    days.Add(byColumn[index]);
-                }
+                parts.Add("本机账本有日期没能通过校验（可能被改动过），那些日期已丢弃，其余照常");
+            }
+
+            if (earliest is null)
+            {
+                parts.Add("从本版本开始累计：播放时按实际时长计时");
+            }
+            else if (earliest.Value > gridStart)
+            {
+                // 账本还没满一条带（本机开始记的日子比条带最左那一格还晚）：讲清左边那段空白的来历。
+                parts.Add("本机从 " + Key(earliest.Value) + " 开始记录，之前的日期留空");
+            }
+
+            if (wantedColumns > 0 && columns < yearColumns)
+            {
+                // 格子固定大小、不随面板缩放，窄屏就只画得下离右端最近的这几周；
+                // 把"想看更早的日子就把窗口拉宽"这句话留给用户，省得他以为那一年没数据。
+                parts.Add("格子是固定大小：这一屏只放得下 " + columns + " 周，把窗口拉宽会往左边补更早的日子");
             }
         }
 
-        // 标签按列铺一枚（不该亮的空串）：列数与格子那台一致，两台的列才会一格对一格。
-        var labels = new List<UsageHeatmapMonthLabel>(columns);
-        for (int k = 0; k < columns; k++)
+        string note = string.Join("；", parts);
+        Visibility noteVisibility = parts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        // 格子按<b>列优先</b>出（一天接一天，七天一列）：布局那侧 Orientation=Horizontal +
+        // MaximumRowsOrColumns=7 认的就是这个顺序（"一列放满七天再往右换列"）。
+        // 标签也照这个顺序按列找"这一列里有没有某个月的 1 号"、"这一列里有没有 1 月 1 号"，最省事。
+        var days = new List<UsageHeatmapDay>();
+        if (!drawNothing)
         {
-            labels.Add(new UsageHeatmapMonthLabel(MonthLabelFor(byColumn, k, year)));
+            for (DateOnly day = gridStart; day <= gridEnd; day = day.AddDays(1))
+            {
+                double seconds = secondsByDay.GetValueOrDefault(Key(day));
+                days.Add(new UsageHeatmapDay(day, seconds, OpacityFor(seconds)));
+            }
         }
 
-        string stamp = year.ToString(CultureInfo.InvariantCulture) + "|" + Key(today)
+        // 天数就是列数的出处（七天一列，进位留一列短的）；明年那档 0 天 → 0 列，两台标签跟着空。
+        columns = (days.Count + DaysPerColumn - 1) / DaysPerColumn;
+
+        // 条带跨到选定那一年之外了吗：往左补的日子会把邻年带进来，这时上面那一行才写年份
+        // （2026-10-22 口述"超过一年就在热力图上面写上对应年份"）。
+        bool spansYears = days.Count > 0 && (days[0].Date.Year != year || days[^1].Date.Year != year);
+
+        // 两行标签都按列铺一枚（不该亮的空串）：列数与格子那台同源，三台的列才会一格对一格。
+        var monthLabels = new List<UsageHeatmapMonthLabel>(columns);
+        var yearLabels = new List<UsageHeatmapYearLabel>(columns);
+        for (int k = 0; k < columns; k++)
+        {
+            monthLabels.Add(new UsageHeatmapMonthLabel(MonthLabelFor(days, k, spansYears)));
+            yearLabels.Add(new UsageHeatmapYearLabel(YearLabelFor(days, k, spansYears)));
+        }
+
+        // 列数进指纹：拖动窗口只改宽度、不改列数时这一发整张图空转，一根格子都不重建。
+        string stamp = year.ToString(CultureInfo.InvariantCulture) + "|" + columns.ToString(CultureInfo.InvariantCulture)
+            + "|" + Key(today)
             + "|" + secondsByDay.Count.ToString(CultureInfo.InvariantCulture)
             + "|" + total.ToString("F0", CultureInfo.InvariantCulture)
             + "|" + (earliest is null ? "-" : Key(earliest.Value))
             + "|" + (UsageStore.RecordRejected ? "1" : "0");
-        return new HeatmapSnapshot(year, columns, days, labels, years, summary, note, noteVisibility, stamp);
+        return new HeatmapSnapshot(year, columns, days, monthLabels, yearLabels,
+            spansYears ? Visibility.Visible : Visibility.Collapsed,
+            years, summary, note, noteVisibility, stamp);
     }
 
     private sealed record HeatmapSnapshot(
         int Year,
         int Columns,
         List<UsageHeatmapDay> Days,
-        List<UsageHeatmapMonthLabel> Labels,
+        List<UsageHeatmapMonthLabel> MonthLabels,
+        List<UsageHeatmapYearLabel> YearLabels,
+        Visibility YearRowVisibility,
         List<int> Years,
         string Summary,
         string Note,
         Visibility NoteVisibility,
         string Stamp);
 
-    /// <summary>第 <paramref name="column"/> 列该报什么：
-    /// ① 这一列里有<b>选定那一年</b>某个月的 1 号 → 报"N月"（一列七天，最多撞上一个 1 号）；
-    /// ② 落在左边补出来的那段（邻年）里的 1 月 1 号 → 报"yyyy年"，别的邻年月份一律不报——
-    ///    否则同一条带上会出现两个"10月"，看着像画错了；
-    /// ③ 最左那一列本身就在邻年（前面没有别的标记）→ 补一枚"yyyy年"，让左边那段空白的来历说得清。</summary>
-    private static string MonthLabelFor(List<UsageHeatmapDay> days, int column, int year)
+    /// <summary>第 <paramref name="column"/> 列下面那枚月份标签：这一列里（最多七天）撞上了某个月的 1 号就报"N月"。
+    /// 条带跨年时<b>1 号那一列让位给上面那行年份</b>——同一列上下各写一串"2025年"与"1月"太挤，
+    /// 官方也是这么处理的（年份压在一年开头，把那一格的月份顶掉）。其余年份的月份照报，
+    /// 左边补出来的那段也是真日子，月份跟着走才对得上格子 tooltip 里的日期。</summary>
+    private static string MonthLabelFor(List<UsageHeatmapDay> days, int column, bool spansYears)
     {
         int from = column * DaysPerColumn;
         int to = Math.Min(from + DaysPerColumn, days.Count);
@@ -376,20 +454,41 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
                 continue;
             }
 
-            if (date.Year == year)
-            {
-                return date.Month + "月";
-            }
+            return date.Month == 1 && spansYears
+                ? string.Empty
+                : date.Month + "月";
+        }
 
-            if (date.Month == 1)
+        return string.Empty;
+    }
+
+    /// <summary>第 <paramref name="column"/> 列上面那枚年份标签：只在条带<b>跨到别的那几年</b>时才亮整行。
+    /// 亮法照官方"年份压在一年的开头"：<b>最左那一列</b>报它第一天所在的年（它前面没东西了，得先有个起头），
+    /// 之后哪一列里<b>撞上了 1 月 1 号</b>就在这列报那一年——年界多半落在某一列的中途（列是"往前数七天"，
+    /// 不要求从周日起），所以判据只能是"这列里有没有 Jan 1"，不能是"这列开头换年了没有"
+    /// （照后者实测会漏掉整条带上唯一那个新年头，2026-10-22 用 2025-11-07→2026-10-22 这条带验出来）。
+    /// 同一年内的列一律空串。</summary>
+    private static string YearLabelFor(List<UsageHeatmapDay> days, int column, bool spansYears)
+    {
+        int from = column * DaysPerColumn;
+        if (!spansYears || from >= days.Count)
+        {
+            return string.Empty;
+        }
+
+        if (column == 0)
+        {
+            return days[from].Date.Year + "年";
+        }
+
+        int to = Math.Min(from + DaysPerColumn, days.Count);
+        for (int i = from; i < to; i++)
+        {
+            DateOnly date = days[i].Date;
+            if (date.Month == 1 && date.Day == 1)
             {
                 return date.Year + "年";
             }
-        }
-
-        if (column == 0 && to > from && days[from].Date.Year != year)
-        {
-            return days[from].Date.Year + "年";
         }
 
         return string.Empty;
@@ -437,6 +536,7 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
 
     private static readonly string[] Names =
     [
-        nameof(Days), nameof(MonthLabels), nameof(ColumnCount), nameof(Year), nameof(YearIndex), nameof(Summary), nameof(Note), nameof(NoteVisibility),
+        nameof(Days), nameof(MonthLabels), nameof(YearLabels), nameof(ColumnCount), nameof(StripWidth),
+        nameof(YearRowVisibility), nameof(Year), nameof(YearIndex), nameof(Summary), nameof(Note), nameof(NoteVisibility),
     ];
 }

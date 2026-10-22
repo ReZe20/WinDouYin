@@ -328,9 +328,15 @@
                      塞进资料卡那一版作废，资料卡回到"横幅 + 资料区"两行）。
                      只有本人「账号」页亮——数据是本机那本观看账本（每天累计播了多久），
                      不是作品发布量，也不是账号侧的播放/点赞（那些拿不到按天的流水）。
-                     一年一档、一列一周（周日起到周六），格子 tooltip 给日期与时长。
-                     列的起点不写死在 Jan 1：<b>最右一列锚在今天这一周</b>，条带按整年的列数往左长，
-                     左边补出来的是更早的日子（2026-10-22 口述）。 -->
+                     一年一档，格子 tooltip 给日期与时长。
+                     2026-10-22 口述定形（原话）："改成固定大小，用之前的大小；最右边是最新的，也就是当天的；
+                     未来的不造格子，过去的可造；整个热力图右对齐；左边空缺的继续用过去的事格子填充；
+                     超过一年就在热力图上面写上对应年份；右上角 combobox 选择年份仍保留"。
+                     落到这一版：<b>格子固定 16 DIP、不随面板缩放</b>，右端钉在"这一天以里最近的那个真日子"
+                     （选今年就是今天，选往年就是那年的 12/31，选明年一格不画），未来的日子不占格；
+                     <b>画几列由这张卡的实测宽度给</b>（下面那台 Grid 的 SizeChanged 报给 ViewModel），
+                     窗口拉宽 → 左边不留空缺，多出来的列继续往左吃更早的真日子（会跨年，跨年就在上面那行写年份）。
+                     一列就是"往前数七天"，最后一列不满七天也照画，所以条带不再要求每列从周日起。 -->
                 <Border Margin="0,12,0,0"
                         Padding="16"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
@@ -338,17 +344,24 @@
                         BorderThickness="1"
                         CornerRadius="{ThemeResource OverlayCornerRadius}"
                         Visibility="{x:Bind ViewModel.HeatmapVisibility, Mode=OneWay}">
-                    <!-- 卡里用 Grid 分行，不用 StackPanel：StackPanel 量孩子给的是"你想要多宽要多宽"，
-                         两台 ItemsRepeater 就拿不到确定的可用宽，UniformGridLayout 的 ItemsStretch
-                         也就没处可铺（2026-10-21 用户点的就是这条）。Grid 的星号列把宽度钉死，
-                         行距用各段自己的 Margin 顶出来。 -->
-                    <Grid>
+                    <!-- 卡里用 Grid 分行：行与行各占一段，行距用各段自己的 Margin 顶出来。
+                         这台 Grid 兼任"量宽的那把尺"——SizeChanged 把实测宽报给 Heatmap.SetAvailableWidth，
+                         VM 换算成"往左画几周"（格子固定大小，宽度只决定画几天，不决定格子多大）。
+                         列数没变时 VM 那头发的是空转，拖窗沿不会重排格子。 -->
+                    <Grid x:Name="HeatmapRoot" SizeChanged="OnHeatmapSizeChanged">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
+                            <!-- 0 卡头（标题 + 右上角年份选项） -->
                             <RowDefinition Height="Auto" />
+                            <!-- 1 年份一行：只在条带跨到选定那一年之外时才亮 -->
                             <RowDefinition Height="Auto" />
+                            <!-- 2 格子（七行 × 列数） -->
                             <RowDefinition Height="Auto" />
+                            <!-- 3 月份一行 -->
                             <RowDefinition Height="Auto" />
+                            <!-- 4 汇总 + 图例 -->
+                            <RowDefinition Height="Auto" />
+                            <!-- 5 说明 -->
                         </Grid.RowDefinitions>
 
                         <!-- 卡头：左边标题与副标题，右边年份选项（WinUI 3 系统 ComboBox，
@@ -379,89 +392,79 @@
                                       SelectionChanged="OnHeatmapYearSelected" />
                         </Grid>
 
-                        <!-- 形态（第九十六轮收口，铺满靠布局、不靠缩放宿主）：
-                             **独立一张卡 + 两台 ItemsRepeater 各配 UniformGridLayout**。
-                             两台都是 Orientation=Horizontal + MaximumRowsOrColumns=列数（绑 ViewModel.Heatmap.ColumnCount）：
-                             一行放满列数，行数自然就是七（周日那行到周六那行），"非滚动方向"落在横向上——
-                             ItemsStretch=Uniform 的语义是本包 Microsoft.WinUI.xml:29766 那句
-                             "sized to both fill the available space in the non-scrolling direction and maintain
-                             its aspect ratio"，于是格子按可用宽被等比放大且保持正方形，一整年铺满整张卡，
-                             不出横向滚动条。MinItemWidth/Height=16 与 MinRow/ColumnSpacing=4 是"最小"值，
-                             必须跟 VM 的 CellSize / ColumnSpacing / DaysPerColumn 对得上。
-                             （上一版写成 Orientation=Vertical：非滚动方向变成竖向，横向永远铺不满——
-                             加上外层是 StackPanel 不给确定宽，两处一起才是"不会填充"的真因，2026-10-22。）
-                             标签那台同朝向、同列数、同 MinColumnSpacing（VM 按列各给一枚，不该亮的给空串），
-                             两台的列才会一格对一格。
-                             列的口径（第九十七轮，用户口述"右边永远是最新的、今天的。倘若用户延伸长度至超过已有，
-                             则左边填充以前的，越长越填充以前的，即使没有"）：<b>最右一列是今天所在的这一周</b>，
-                             列数仍照整年的周数给，右边不再挂一排"还没到"的空月份；多出来的长度往<b>左</b>长，
-                             补的是更早的真日子（可能跨年），有账就画、没账也照样画空。
-                             只有"明年"那一档不锚——整条都还没到，锚了会把今年的记录画进明年。
-                             尺寸全在 VM 里按日期算，XAML 这侧不量宽不量高。
+                        <!-- 形态（第九十八轮按用户口述定形：固定大小 + 右对齐，不再缩放铺满）：
+                             **独立一张卡 + 三台 ItemsRepeater**（年份一行、格子七行、月份一行）。
+
+                             格子那台的朝向口径（本包 Microsoft.WinUI.xml:29688 那句
+                             "maximum number of items per row (for <b>Vertical</b> orientation) or column
+                             (for <b>Horizontal</b> orientation)"，配上 Orientation 默认是 Vertical、
+                             ItemsJustification 那句"non-scrolling axis"）：
+                             <b>Vertical = 一行放满再往下一行（竖向滚），Horizontal = 一列放满再往右一列（横向滚）</b>。
+                             所以格子那台 <c>Orientation=Horizontal + MaximumRowsOrColumns=7</c>，
+                             配 VM 的<b>列优先</b>数据（一天接一天、七天一列）——只有"列优先 + 一列限七天"
+                             容得下最后一列不满七天；竖向可用高是无限（页面 ScrollViewer 竖向给的是 ∞），
+                             那一行放七个的额度不会被高度卡住。
+                             <b>这一版还没跑过（F5 待验）</b>：上一版是 <c>Orientation=Horizontal</c> 却绑
+                             <c>MaximumRowsOrColumns=列数</c> 并配<b>行优先</b>数据，照文档那句推就是"一列放 52 个"，
+                             整个转置成 7 列 × 52 行的高塔——那是复盘推理，不是实测。
+                             万一文档那句与实现相反（真跑出高塔），改法是把 <c>Orientation</c> 与
+                             <c>MaximumRowsOrColumns</c> 对调（Horizontal+7 换 Vertical+列数），
+                             <b>数据顺序不用动</b>（列优先 + 一列限七天是唯一能容忍最后一列不满七天的排法）。
+
+                             标签两台不走 UniformGridLayout，走 <c>StackLayout Orientation=Horizontal Spacing=4</c>：
+                              wrap 布局自己还会按可用宽算"一行放几枚"，那把尺与 VM 算列数那把尺是两把尺，
+                             差一个 DIP 就把月份/年份挤成第二行、整行错位（实测口径拿不到，不赌）。
+                             StackLayout 不 wrap，一枚接一枚往右排，档距就等于"画布宽 16 + Spacing 4"这一个式子，
+                             与格子那台的 20 DIP 完全同源——这才是三台对得齐的凭据。
+                             标签画布写死 <c>Width=16 Height=16</c>（Canvas 自己量出来是 0，不写死就没档距），
+                             里面的 TextBlock 照样走出画布（Canvas 不剪孩子），"10月"那种三字标签不会丢尾。
+
+                             大小：<c>ItemsStretch=None</c>（本包 Microsoft.WinUI.xml:29762 那句
+                             "The item retains its natural size"），格子模板里 <c>Width/Height</c> 写死 16——
+                             就是最初那版（aafb279，Viewbox 里面那颗 Border）的尺寸。上一版的
+                             <c>ItemsStretch=Uniform</c> 会把格子按可用宽等比放大，用户点的正是这一点：
+                             "现在是自动缩放填充面板，改成固定大小"。
+                             宽度那侧现在只剩一个用途：<b>决定画几列</b>。列数由这台 Grid 的 SizeChanged
+                             报给 VM（<c>SetAvailableWidth</c>，取 <c>宽度/20</c> 向下取整），三台 repeater 都写
+                             <c>Width=ViewModel.Heatmap.StripWidth</c>（列数 × 20 − 4）再 <c>HorizontalAlignment=Right</c>：
+                             repeater 得有确定宽，右对齐才有东西可对齐——只写 HorizontalAlignment 不算，
+                             横向滚的那台量到的宽会被可用宽夹住（铺满整格），条带反而贴左、空缺跑到右边。
+                             StripWidth 是列数算出来的，永远不大于可用宽，顶不出横向滚动条；
+                             <b>还没量到宽时一格都不建</b>（VM 报 0 列、StripWidth=0），
+                             免得先按整年铺 1036 DIP 那一发溢出到卡片描边外面。
 
                              为什么不走 Viewbox：那颗 0xC0000005 已实测"Viewbox 与这台 repeater 同树就炸，
                              与旁边有没有第二台并排 repeater 无关"——只剩一台时换回 Viewbox 照样崩
-                             （第八十九轮四步 + 第九十四轮这一步，都是确定结果）。所以"铺满"改由布局算尺寸，
+                             （第八十九轮四步 + 第九十四轮这一步，都是确定结果）。
                              **没有新证据别再第三次试 Viewbox**。
-                             上一档"定尺寸 + 定高横向 ScrollView"的实测（ScrollView≠ScrollViewer、
+                             要退"定尺寸 + 定高横向 ScrollView"那条随时退得回去：实测记 HANDOVER 第九十轮
+                             与仓库笔记第 50、51 条（ScrollView≠ScrollViewer、
                              ScrollingScrollBarVisibility 没有 Disabled 会吃 WMC0055、ContentOrientation 才是量尺开关、
-                             视口高必须有源）记 HANDOVER 第九十轮与仓库笔记第 50、51 条，那条路随时退得回去。
+                             视口高必须有源）。
 
-                             月份标签包在 Canvas 里：Canvas 给孩子无限测量空间、自己又不剪，TextBlock 才按自然宽
+                             年份那一行（2026-10-22 口述"超过一年就在热力图上面写上对应年份"）：
+                             只在条带跨到选定那一年<b>之外</b>的日子时才亮，只有一年就 Collapsed、不占位。
+                             摆法照官方——年份压在各年的开头：<b>最左那一列</b>报它第一天所在的年，
+                             之后哪一列里撞上 1 月 1 号就在那列报那一年（列是"往前数七天"，年界多半落在某一列中途）。
+
+                             标签包在 Canvas 里：Canvas 给孩子无限测量空间、自己又不剪，TextBlock 才按自然宽
                              走出自己那格（官方那种走字）。直接摆会被剪半个字——剪它的不是父容器，
                              是 TextBlock 自己按 arrange 宽剪（2026-10-21 实测"10月/12月"丢尾）。
                              再早那版"标签单独一行 + 每枚前面垫一段空白"更糟：额度按 60 DIP 记、字实际只有 30 上下，
                              一枚偏一点累积下来月份就落错列。 -->
                         <ItemsRepeater Grid.Row="1"
+                                       Width="{x:Bind ViewModel.Heatmap.StripWidth, Mode=OneWay}"
                                        Margin="0,10,0,0"
-                                       ItemsSource="{x:Bind ViewModel.Heatmap.Days, Mode=OneWay}">
+                                       HorizontalAlignment="Right"
+                                       Visibility="{x:Bind ViewModel.Heatmap.YearRowVisibility, Mode=OneWay}"
+                                       ItemsSource="{x:Bind ViewModel.Heatmap.YearLabels, Mode=OneWay}">
                             <ItemsRepeater.Layout>
-                                <!-- 朝向必须是 Horizontal，ItemsStretch 那句"fill the available space in the
-                                     non-scrolling direction"才落在横向上：上一版 Orientation=Vertical 时
-                                     非滚动方向是竖向，横向就永远铺不满。
-                                     一行 ColumnCount 个（= 这一年的列数），行数自然就是七行（周日到周六）。 -->
-                                <UniformGridLayout Orientation="Horizontal"
-                                                   MaximumRowsOrColumns="{x:Bind ViewModel.Heatmap.ColumnCount, Mode=OneWay}"
-                                                   MinItemWidth="16"
-                                                   MinItemHeight="16"
-                                                   MinRowSpacing="4"
-                                                   MinColumnSpacing="4"
-                                                   ItemsStretch="Uniform" />
+                                <!-- 一枚接一枚往右排，档距 = 画布 16 + Spacing 4 = 20，与格子那台同源。 -->
+                                <StackLayout Orientation="Horizontal" Spacing="4" />
                             </ItemsRepeater.Layout>
                             <ItemsRepeater.ItemTemplate>
-                                <DataTemplate x:DataType="vm:UsageHeatmapDay">
-                                    <!-- 底下那层中性灰是"这天没看"，有记录才在上面叠一层 Windows 强调色，
-                                         浓淡由每格的 FillOpacity 报（0.25/0.5/0.75/1）。两层都走 ThemeResource：
-                                         换明暗主题、换用户自己挑的强调色，这张图一行代码都不用重算。
-                                         宽高都不写死：尺寸由 UniformGridLayout 按 ItemsStretch 现算。 -->
-                                    <Border CornerRadius="3"
-                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                                            ToolTipService.ToolTip="{x:Bind Tooltip}">
-                                        <Border CornerRadius="3"
-                                                Background="{ThemeResource AccentFillColorDefaultBrush}"
-                                                Opacity="{x:Bind FillOpacity}" />
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
-
-                        <ItemsRepeater Grid.Row="2"
-                                       Margin="0,6,0,0"
-                                       ItemsSource="{x:Bind ViewModel.Heatmap.MonthLabels, Mode=OneWay}">
-                            <ItemsRepeater.Layout>
-                                <!-- 与格子那台同朝向、同列数、同 MinColumnSpacing：两台的列才会一格对一格。 -->
-                                <UniformGridLayout Orientation="Horizontal"
-                                                   MaximumRowsOrColumns="{x:Bind ViewModel.Heatmap.ColumnCount, Mode=OneWay}"
-                                                   MinItemWidth="16"
-                                                   MinItemHeight="16"
-                                                   MinColumnSpacing="4"
-                                                   ItemsStretch="Uniform" />
-                            </ItemsRepeater.Layout>
-                            <ItemsRepeater.ItemTemplate>
-                                <DataTemplate x:DataType="vm:UsageHeatmapMonthLabel">
-                                    <!-- 不写 Width：槽位宽由布局给。标签仍包在 Canvas 里才能走出自己那格
-                                         （TextBlock 会按 arrange 宽自剪半个字，见仓库笔记第 53 条）。 -->
-                                    <Canvas>
+                                <DataTemplate x:DataType="vm:UsageHeatmapYearLabel">
+                                    <Canvas Width="16" Height="16">
                                         <TextBlock Canvas.Left="0"
                                                    Canvas.Top="0"
                                                    Text="{x:Bind Text}"
@@ -472,7 +475,68 @@
                             </ItemsRepeater.ItemTemplate>
                         </ItemsRepeater>
 
-                        <Grid Grid.Row="3"
+                        <ItemsRepeater Grid.Row="2"
+                                       Width="{x:Bind ViewModel.Heatmap.StripWidth, Mode=OneWay}"
+                                       Margin="0,6,0,0"
+                                       HorizontalAlignment="Right"
+                                       ItemsSource="{x:Bind ViewModel.Heatmap.Days, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <!-- 一列放满七天再往右换列（Orientation=Horizontal + Max=7），
+                                     配的正是 VM 的列优先数据；最后一列不满七天也只是那列短一截。
+                                     列数不进这里——宽度只决定"画几天"，格子本身固定 16。 -->
+                                <UniformGridLayout Orientation="Horizontal"
+                                                   MaximumRowsOrColumns="7"
+                                                   MinItemWidth="16"
+                                                   MinItemHeight="16"
+                                                   MinRowSpacing="4"
+                                                   MinColumnSpacing="4"
+                                                   ItemsStretch="None" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="vm:UsageHeatmapDay">
+                                    <!-- 底下那层中性灰是"这天没看"，有记录才在上面叠一层 Windows 强调色，
+                                         浓淡由每格的 FillOpacity 报（0.25/0.5/0.75/1）。两层都走 ThemeResource：
+                                         换明暗主题、换用户自己挑的强调色，这张图一行代码都不用重算。
+                                         宽高写死 16：这就是"用之前的大小"那颗 Border 的尺寸。 -->
+                                    <Border Width="16"
+                                            Height="16"
+                                            CornerRadius="3"
+                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                            ToolTipService.ToolTip="{x:Bind Tooltip}">
+                                        <Border CornerRadius="3"
+                                                Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                Opacity="{x:Bind FillOpacity}" />
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+
+                        <ItemsRepeater Grid.Row="3"
+                                       Width="{x:Bind ViewModel.Heatmap.StripWidth, Mode=OneWay}"
+                                       Margin="0,6,0,0"
+                                       HorizontalAlignment="Right"
+                                       ItemsSource="{x:Bind ViewModel.Heatmap.MonthLabels, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <!-- 与年份那台同一条式子：画布 16 + Spacing 4 = 20 档距，一格对一格。 -->
+                                <StackLayout Orientation="Horizontal" Spacing="4" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="vm:UsageHeatmapMonthLabel">
+                                    <!-- 画布写死 16 宽（Canvas 自己量出来是 0，不写死就没档距）；
+                                         标签仍包在 Canvas 里才能走出自己那格
+                                         （TextBlock 会按 arrange 宽自剪半个字，见仓库笔记第 53 条）。 -->
+                                    <Canvas Width="16" Height="16">
+                                        <TextBlock Canvas.Left="0"
+                                                   Canvas.Top="0"
+                                                   Text="{x:Bind Text}"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </Canvas>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+
+                        <Grid Grid.Row="4"
                               Margin="0,10,0,0"
                               ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
@@ -506,7 +570,7 @@
                             </StackPanel>
                         </Grid>
 
-                        <TextBlock Grid.Row="4"
+                        <TextBlock Grid.Row="5"
                                    Margin="0,10,0,0"
                                    Text="{x:Bind ViewModel.Heatmap.Note, Mode=OneWay}"
                                    Style="{StaticResource CaptionTextBlockStyle}"
