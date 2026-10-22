@@ -13,7 +13,8 @@ namespace WinDouYin.Views;
 /// <summary>
 /// 朋友页的宿主：没有左栏，整页就是标准 VideoPage 的竖向舞台。
 /// 两页常驻、幕外预热、按滚轮方向对滑 250ms；右缘 68px 放上下两条箭头。
-/// 数据只吃 <c>familiar/feed</c>（首页 pull=0，续批 cursor=0 + pull=2，按 id 去重）。
+/// 数据只吃 <c>familiar/feed</c> 的 <b>level=1（朋友推荐）</b>：首页 pull=0，续批 cursor=0 + pull=2，按 id 去重；
+/// 每条带出的推荐人由信息区在作者/时间下面显示「朋友 XXX 推荐」。
 /// </summary>
 public sealed partial class FriendsPage : Page
 {
@@ -92,7 +93,8 @@ public sealed partial class FriendsPage : Page
     private static VideoEntry ToEntry(VideoItem item) => new(
         item.Id, item.PlayUrl, item.CoverUrl, item.Width, item.Height,
         item.Author, item.Desc, item.Avatar, RelativeTime.Format(item.CreateTime),
-        item.Digg, item.Comment, item.Collect, item.Share, item.Qualities, item.Music);
+        item.Digg, item.Comment, item.Collect, item.Share, item.Qualities, item.Music,
+        FriendRecommender: item.FriendRecommender);
 
     private static bool IsShowing(VideoPage page, VideoItem item) =>
         string.Equals(page.ItemId, item.Id, StringComparison.Ordinal);

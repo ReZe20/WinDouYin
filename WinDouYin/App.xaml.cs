@@ -175,6 +175,11 @@ namespace WinDouYin
                 {
                     FeedService.PrefetchCollects();
                     FeedService.PrefetchMessages();
+
+                    // 精选第一页要三四秒（3MB 上下）且要排取数节拍：先让它在后台跑，
+                    // 用户点到「精选」时账面已经有内容；若点得更早就等同一发，不重复取。
+                    FeaturedViewModel.Shared.PrefetchAfter(
+                        FeaturedViewModel.CategoryTable[0], TimeSpan.FromSeconds(3));
                 }
 
                 // 首帧到底画没画出来，只能事后问一句布局有没有发生

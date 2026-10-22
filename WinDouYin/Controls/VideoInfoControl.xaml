@@ -84,6 +84,15 @@
                            IsHitTestVisible="False"
                            VerticalAlignment="Center" />
             </StackPanel>
+            <!-- 朋友推荐：只在 level=1 的朋友推荐流里出现，空串收起；格式「朋友 刘鼎业 推荐」。 -->
+            <TextBlock x:Name="FriendLine"
+                       Visibility="Collapsed"
+                       FontFamily="Microsoft YaHei"
+                       FontSize="12"
+                       LineHeight="16.8"
+                       Margin="0,3,0,0"
+                       TextWrapping="Wrap"
+                       IsHitTestVisible="False" />
             <TextBlock x:Name="DescBlock"
                        FontFamily="Microsoft YaHei"
                        FontSize="14"

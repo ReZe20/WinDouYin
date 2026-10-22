@@ -54,6 +54,12 @@ public sealed partial class VideoInfoControl : UserControl
         typeof(VideoInfoControl),
         new PropertyMetadata(string.Empty, OnDataChanged));
 
+    public static readonly DependencyProperty FriendRecommenderProperty = DependencyProperty.Register(
+        nameof(FriendRecommender),
+        typeof(string),
+        typeof(VideoInfoControl),
+        new PropertyMetadata(string.Empty, OnDataChanged));
+
     public static readonly DependencyProperty IsImagePostProperty = DependencyProperty.Register(
         nameof(IsImagePost),
         typeof(bool),
@@ -77,6 +83,7 @@ public sealed partial class VideoInfoControl : UserControl
         InitializeComponent();
         AuthorLine.Foreground = NameBrush;
         TimeLine.Foreground = DimBrush;
+        FriendLine.Foreground = DimBrush;
     }
 
     /// <summary>作者昵称，不含 @。</summary>
@@ -98,6 +105,13 @@ public sealed partial class VideoInfoControl : UserControl
     {
         get => (string?)GetValue(DescProperty);
         set => SetValue(DescProperty, value);
+    }
+
+    /// <summary>朋友推荐人（名字已排好；空串则不显示这一行）。</summary>
+    public string? FriendRecommender
+    {
+        get => (string?)GetValue(FriendRecommenderProperty);
+        set => SetValue(FriendRecommenderProperty, value);
     }
 
     /// <summary>这条是图文/动图帖：作者名右侧显示“图文”胶囊。</summary>
@@ -163,6 +177,10 @@ public sealed partial class VideoInfoControl : UserControl
 
         TimeLine.Text = time.Length > 0 ? Separator + time : string.Empty;
         TimeLine.Visibility = time.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        string friend = FriendRecommender ?? string.Empty;
+        FriendLine.Text = friend.Length > 0 ? "朋友 " + friend + " 推荐" : string.Empty;
+        FriendLine.Visibility = friend.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         string desc = Desc ?? string.Empty;
         DescBlock.Inlines.Clear();
