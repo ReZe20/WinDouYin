@@ -51,10 +51,26 @@ public sealed partial class MainWindow : Window
     // 目的：回答"缩放卡顿到底是不是我们自己的代码造成的"——全关了还卡，就该去框架/机器侧找。
     internal static readonly bool ResizeWorkEnabled = false;
 
+    // 诊断裁剪链（顶栏档 + 本人页构建档）2026-10-21 结案后拆干净了：
+    // 那发 0xC0000005 定死在"缩放宿主(Viewbox) + 第二台并排 ItemsRepeater"这棵树上，
+    // 与顶栏自管命中区、与集合替换、与线程都无关（详见 HANDOVER 与仓库笔记第 50 条）。
+    // 包时间戳这条留着——它挡的是"拿旧二进制下结论"那一类假证，成本一行。
+    private static string PackageStamp()
+    {
+        try
+        {
+            return "包=" + System.IO.File.GetLastWriteTime(Environment.ProcessPath ?? "WinDouYin.exe").ToString("MM-dd HH:mm:ss");
+        }
+        catch (Exception)
+        {
+            return "包=?";
+        }
+    }
+
     public MainWindow()
     {
         InitializeComponent();
-        App.Log("MW: XAML 已加载");
+        App.Log("MW: XAML 已加载 · " + PackageStamp());
         AppWindow.Resize(new SizeInt32(1560, 980));
 
         // 页脚「账号」用登录账号的头像做图标；登录/退出时由 LoginVM 的属性通知带过来
@@ -82,15 +98,12 @@ public sealed partial class MainWindow : Window
         Nav.ItemInvoked += Nav_ItemInvoked;
 
         ExtendsContentIntoTitleBar = true;
-
-        // 头像格要让位给系统那三颗按钮，RightInset 就是它们占掉的宽度；
-        // RightHeader 只负责把它贴到可用宽度的最右，让位这件事得我们自己补右边距。
-        AccountBadgeHost.Margin = new Thickness(0, 0, AppWindow.TitleBar.RightInset + 12, 0);
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
 
         // 头像格点开的是账号菜单（AccountBadge 自己的 Flyout），菜单里"登录"那枚才喊到这里：开居中登录面板；
-        // 登录成功后面板自己请我们收起
+        // "添加账号"开同一张面板，但要它挂一张新码并保留当前号。登录成功后面板自己请我们收起
         AccountBadgeHost.LoginRequested += OnLoginRequested;
+        AccountBadgeHost.AddAccountRequested += OnAddAccountRequested;
         AccountBadgeHost.MessagesRequested += OnMessagesRequested;
         MessagesLayer.ShareOpenRequested += OnShareOpenRequested;
         LoginOverlayPanel.DismissRequested += CloseLoginDialog;
@@ -112,34 +125,17 @@ public sealed partial class MainWindow : Window
         _sugDebounce.IsRepeating = false;
         _sugDebounce.Tick += OnSugDebounceTick;
 
-        // 退出登录时消息面板不能还挂着上一个号的会话；本人主页也要按新会话重取/退回登录闸门
+        // 头像属性带着页脚「账号」那颗走；账号本体换了（加号/切号/退出）由下面的 AccountChanged 统一收场。
         ((App)Application.Current).ViewModel.LoginVM.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(LoginViewModel.Avatar))
             {
                 SyncAccountAvatar();
             }
-
-            if (e.PropertyName != nameof(LoginViewModel.IsLoggedIn))
-            {
-                return;
-            }
-
-            if (!((App)Application.Current).ViewModel.LoginVM.IsLoggedIn)
-            {
-                MessagesSplit.IsPaneOpen = false;
-                MessagesLayer.Reset();
-            }
-
-            if (_profilePage is not null)
-            {
-                _profilePage.MarkSelfProfileStale();
-                if (ReferenceEquals(ContentFrame.Content, _profilePage) && _profilePage.IsSelfProfile)
-                {
-                    _profilePage.ReloadSelfProfile();
-                }
-            }
         };
+
+        // 多账号下只看 IsLoggedIn 不够：A 号切 B 号时它一直是 true，上一号的关注/朋友/精选列表却全失效了。
+        ((App)Application.Current).ViewModel.LoginVM.AccountChanged += OnAccountContextChanged;
         RootLayout.SizeChanged += (_, _) =>
         {
             if (!ResizeWorkEnabled)
@@ -166,14 +162,14 @@ public sealed partial class MainWindow : Window
         _titlebarSettle = DispatcherQueue.CreateTimer();
         _titlebarSettle.Interval = TimeSpan.FromMilliseconds(120);
         _titlebarSettle.IsRepeating = false;
-        _titlebarSettle.Tick += (_, _) => SetRegionsForCustomTitleBar();
+        _titlebarSettle.Tick += (_, _) => NudgeDragRegions();
 
         // 缩放骤发的帧率取证（见 NoteResizeBurst）：手停下来 400ms 记一行
         _resizeReport = DispatcherQueue.CreateTimer();
         _resizeReport.Interval = TimeSpan.FromMilliseconds(400);
         _resizeReport.IsRepeating = false;
         _resizeReport.Tick += (_, _) => ReportResizeBurst();
-        AppTitleBar.Loaded += (_, _) => SetRegionsForCustomTitleBar();
+        AppTitleBar.Loaded += (_, _) => NudgeDragRegions();
         AppTitleBar.SizeChanged += (_, _) =>
         {
             _titlebarSettle.Stop();
@@ -183,8 +179,14 @@ public sealed partial class MainWindow : Window
         // 沉浸态跨控件共享：舞台那颗按钮翻状态，这里收顶栏、藏侧边栏、亮左上角关闭按钮
         Chrome.ImmersiveChanged += ApplyImmersive;
 
-        // 主窗口关掉时把小窗一起收掉：它挂着那条播放器，留着就成一个没有回处的窗口
-        Closed += (_, _) => MiniPlayerWindow.Current?.CloseWithoutReturn();
+        // 主窗口关掉时把小窗一起收掉：它挂着那条播放器，留着就成一个没有回处的窗口。
+        // 当前号的会话与 guard 材料也在这儿落一次——切号过程中攒的新 cookie 不该只留在内存里。
+        Closed += (_, _) =>
+        {
+            VideoDiskCache.Flush();
+            FeedService.PersistCurrentAccountNow();
+            MiniPlayerWindow.Current?.CloseWithoutReturn();
+        };
 
         // 内置设置项不会被 MenuItemTemplate 套用，且自带 AnimatedIcon 会与竖排模板重复；换成竖排模板并清掉图标
         Nav.Loaded += (_, _) =>
@@ -242,13 +244,25 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
+    /// 顶栏那颗返回键（模板里的 <c>PART_BackButton</c>）要不要进场。<b>true = 照常按 <c>CanGoBack</c> 亮/藏</b>。
+    /// 留这个开关只为取证：再遇到顶栏相关的原生崩溃，把它设 false 让那颗延迟零件永不进树，一眼分辨是不是它。
+    /// 2026-10-21 那次 <c>0xC0000005</c> 就是用它排除过一轮（设 false 照崩 ⇒ 与返回键无关）。
+    /// 开着它时命中区要替那颗键挖洞，见 <see cref="SetRegionsForCustomTitleBar"/>。
+    /// </summary>
+    internal static readonly bool TitleBarBackButtonEnabled = true;
+
+    /// <summary>
     /// 返回键归标题栏那颗（NavigationView 栏顶那颗永久收着）：只在真有来路时出现，不常驻占位。
     /// 亮/藏之后请控件自己重算一次命中区——顶栏这本账归系统 TitleBar 控件，我们只在沉浸态才动手。
     /// </summary>
     private void SyncTitleBarBack()
     {
-        AppTitleBar.IsBackButtonVisible = ContentFrame.CanGoBack;
-        SetRegionsForCustomTitleBar();
+        if (TitleBarBackButtonEnabled)
+        {
+            AppTitleBar.IsBackButtonVisible = ContentFrame.CanGoBack;
+        }
+
+        NudgeDragRegions();
     }
 
     private void OnTitleBarBackRequested(TitleBar sender, object args)
@@ -281,7 +295,68 @@ public sealed partial class MainWindow : Window
 
     private bool _loginDialogOpen;
 
-    private void OnLoginRequested() => _ = OpenLoginDialogAsync();
+    private void OnLoginRequested() => _ = OpenLoginDialogAsync(addAccount: false);
+
+    private void OnAddAccountRequested() => _ = OpenLoginDialogAsync(addAccount: true);
+
+    /// <summary>
+    /// 当前号换了：消息面板、账号相关页面都得跟着换，不能把上一个号的列表继续摆着。
+    /// 前台页重建一次就够；不在前台的本人主页只记脏，等导航回来自动重载。
+    /// </summary>
+    private void OnAccountContextChanged()
+    {
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(OnAccountContextChanged);
+            return;
+        }
+
+        MessagesSplit.IsPaneOpen = false;
+        MessagesLayer.Reset();
+
+        // 搜索历史也按号分本；标脏一次，下次聚焦搜索框重新读当前那本。
+        _historyUid = null;
+
+        if (_profilePage is not null)
+        {
+            _profilePage.MarkSelfProfileStale();
+            if (ReferenceEquals(ContentFrame.Content, _profilePage) && _profilePage.IsSelfProfile)
+            {
+                _profilePage.ReloadSelfProfile();
+                SyncAccountAvatar();
+                return;
+            }
+        }
+
+        switch (ContentFrame.Content)
+        {
+            case FeaturedPage:
+            case FollowingPage:
+            case FriendsPage:
+                ReNavigateCurrentPage();
+                break;
+        }
+
+        SyncAccountAvatar();
+    }
+
+    /// <summary>搜索历史按账号分本：uid 没认出来就归到"匿名"那一本，别让 A 号的词跑到 B 号面板上。</summary>
+    private static string CurrentSearchUid() =>
+        FeedService.Feed.MyUid.Length > 0 ? FeedService.Feed.MyUid : FeedService.CurrentAccountUid;
+
+    /// <summary>把当前这一站整页重建（账号切了，页面上的关注/朋友/精选列表都不再属于这个号）。</summary>
+    private void ReNavigateCurrentPage()
+    {
+        Type? pageType = ContentFrame.CurrentSourcePageType;
+        if (pageType is null)
+        {
+            return;
+        }
+
+        ContentFrame.BackStack.Clear();
+        ContentFrame.Navigate(pageType);
+        SyncTitleBarBack();
+    }
 
     private void OnMessagesRequested()
     {
@@ -297,6 +372,7 @@ public sealed partial class MainWindow : Window
     private IReadOnlyList<NativeHotSearch> _hotSearches = [];
     private List<string> _guessWords = [];
     private List<string> _history = [];
+    private string? _historyUid;
     // 预输入（search/sug）：敲字停一下才发；回包认序号——用户又敲了字的过期包一律丢；
     // 同一个前缀这一程缓存着，来回删字不再重发。
     private readonly DispatcherQueueTimer _sugDebounce;
@@ -333,9 +409,11 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private async Task EnsureSuggestionDataAsync()
     {
-        if (_history.Count == 0)
+        string uid = CurrentSearchUid();
+        if (_historyUid != uid || _history.Count == 0)
         {
-            _history = SearchHistory.Load();
+            _historyUid = uid;
+            _history = SearchHistory.Load(uid);
         }
 
         if ((_hotSearches.Count > 0 || _guessWords.Count > 0) || _suggestionLoading)
@@ -446,8 +524,10 @@ public sealed partial class MainWindow : Window
 
         if (command == "clear")
         {
-            SearchHistory.Clear();
+            string uid = CurrentSearchUid();
+            SearchHistory.Clear(uid);
             _history = [];
+            _historyUid = uid;
         }
         else if (command == "shuffle")
         {
@@ -716,9 +796,11 @@ public sealed partial class MainWindow : Window
 
     private void OpenSearch(string keyword)
     {
-        // 记一笔本机搜索历史（官方那本记在浏览器 localStorage 里、按 uid 分账）
-        SearchHistory.Append(keyword);
-        _history = SearchHistory.Load();
+        // 记一笔本机搜索历史。官方按 uid 分本，这里也跟着切号；当前号还没认出来就进"匿名"那本。
+        string uid = CurrentSearchUid();
+        SearchHistory.Append(uid, keyword);
+        _historyUid = uid;
+        _history = SearchHistory.Load(uid);
 
         if (ContentFrame.CurrentSourcePageType == typeof(SearchPage) && ContentFrame.Content is SearchPage page)
         {
@@ -797,11 +879,12 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 登录面板 = 默认样式的 ContentDialog。开门前只做两件事之外的两个小动作：
+    /// 登录面板 = 默认样式的 ContentDialog。开门前只做两件事之外的三个小动作：
     /// ① 默认的 ContentDialogMaxWidth 是 548，会把面板憋小——按窗口预算放开（只动尺寸，观感保持系统默认）；
-    /// ② 每次打开重挂一张码（LoginPanel.Restart，上一张多半已过期）。
+    /// ② 每次打开重挂一张码（LoginPanel.Restart，上一张多半已过期）；
+    /// ③ "添加账号"先把当前号落档——登录框那一下会把它自己的 guard 材料顶成全局那份。
     /// </summary>
-    private async Task OpenLoginDialogAsync()
+    private async Task OpenLoginDialogAsync(bool addAccount)
     {
         if (_loginDialogOpen)
         {
@@ -809,6 +892,18 @@ public sealed partial class MainWindow : Window
         }
 
         _loginDialogOpen = true;
+        try
+        {
+            if (addAccount)
+            {
+                await ((App)Application.Current).ViewModel.LoginVM.PrepareAddAccountAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            App.Log("添加账号前落档失败：" + ex.Message);
+        }
+
         LoginDialog.Resources["ContentDialogMaxWidth"] = Math.Max(600, RootLayout.ActualWidth - 160);
         if (LoginDialog.XamlRoot is null)
         {
@@ -816,6 +911,11 @@ public sealed partial class MainWindow : Window
         }
 
         FitLoginOverlay();
+        if (addAccount)
+        {
+            LoginOverlayPanel.BeginAddAccount();
+        }
+
         LoginOverlayPanel.Restart();
         try
         {
@@ -827,9 +927,10 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
-            // 面板收场统一走这儿：停轮询、放掉这一趟
+            // 面板收场统一走这儿：停轮询、放掉这一趟、退出添加模式
             _loginDialogOpen = false;
             LoginOverlayPanel.Cancel();
+            LoginOverlayPanel.EndAddAccount();
         }
     }
 
@@ -1019,7 +1120,7 @@ public sealed partial class MainWindow : Window
             AppTitleBar.Height = TitleBarHeight;
             Nav.IsPaneVisible = false;
             ResetNavSlide();
-            SetRegionsForCustomTitleBar();
+            NudgeDragRegions();
         };
         board.Begin();
     }
@@ -1061,7 +1162,7 @@ public sealed partial class MainWindow : Window
             AppTitleBar.Height = TitleBarHeight;
             AppTitleBar.Opacity = 1;
             ResetNavSlide();
-            SetRegionsForCustomTitleBar();
+            NudgeDragRegions();
         };
         board.Begin();
     }
@@ -1103,20 +1204,24 @@ public sealed partial class MainWindow : Window
         Chrome.SetImmersive(false);
     }
 
+    /// <summary>
+    /// 顶栏命中区这本账**整个归我们记**：把顶栏上可点的那几块挖成 Passthrough，其余留给系统当拖动区。
+    ///
+    /// 为什么不交回系统 <c>TitleBar</c> 控件自管（XAML 里 <c>AutoRefreshDragRegions=False</c>）：
+    /// 开着自管时它要在布局那一拍遍历自己那棵树去算矩形，而这条遍历在本工程这棵顶栏树上读空指针——
+    /// <c>0xC0000005 读取位置 0x0</c>，栈顶与循环体整屏是同一组框架地址（<c>Microsoft.ui.xaml.dll</c> 偏移 …bbe614d 起）。
+    /// 三轮 F5 排掉了"我们主动调 <c>RecomputeDragRegions()</c>"（删掉调用照崩）、
+    /// 排掉了"调的时机"（延后一整拍 dispatcher 照崩，第八十六轮的时序假说作废）、
+    /// 也排掉了模板里那颗延迟装载的 <c>PART_BackButton</c>（<see cref="TitleBarBackButtonEnabled"/> 设 false 让它永不进树，照崩）。
+    /// 剩下能确定的是：**只要它去走那棵树就炸**，所以这条路整个不走。
+    ///
+    /// 代价：顶栏每加一个可点控件，下面就得补一块矩形——漏挖的表现是"看得见点不动，按下变拖窗"。
+    ///
+    /// 另记一笔已核过的账（头像让位）：控件模板第 11 列 RightPaddingColumn 运行时已按 AppWindow 的 inset
+    /// 折算成 DIP 占好位，RightHeader 贴的那个"最右"本来就是按钮区左沿，所以 XAML 里那道 margin 一律不要。
+    /// </summary>
     private void SetRegionsForCustomTitleBar()
     {
-        // 顶栏在场时命中区这本账整个归系统 TitleBar 控件（AutoRefreshDragRegions）：我们这时写一次
-        // Passthrough 就是把它的账本盖掉，搜索框/账号格反倒点不动。只请它自己重算一遍。
-        if (AppTitleBar.Visibility == Visibility.Visible)
-        {
-            if (AppTitleBar.IsLoaded)
-            {
-                AppTitleBar.RecomputeDragRegions();
-            }
-
-            return;
-        }
-
         // 构造期"起始站已导航"那一下也会走到这里，可那时窗口还没实化：XamlRoot 是 null、
         // RasterizationScale 也还是 0（实测直接 NullReferenceException）。等 AppTitleBar.Loaded
         // 与缩放合拍器再算就对了，这里整次跳过。
@@ -1126,11 +1231,89 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // 沉浸态顶栏整个收掉了，只剩左上角那颗关闭按钮还悬在系统拖动区里。它不在控件里，控件管不着，
-        // 这一颗只能我们自己挖洞：不挖就是"看得见点不动"，按下变成拖窗口。
+        var rects = new List<RectInt32>();
+        if (AppTitleBar.Visibility == Visibility.Visible)
+        {
+            // 顶栏在场：中间那颗搜索框、右边那颗账号格要能点；返回键进场了也得挖（它在模板里，只能按名找）。
+            AddPassthrough(rects, TitleBarSearchBox, scale);
+            AddPassthrough(rects, AccountBadgeHost, scale);
+            if (AppTitleBar.IsBackButtonVisible)
+            {
+                AddPassthrough(rects, FindTemplatePart("PART_BackButton"), scale);
+            }
+        }
+        else
+        {
+            // 沉浸态顶栏整个收掉了，只剩左上角那颗关闭按钮还悬在系统拖动区里。不挖就是"看得见点不动"。
+            AddPassthrough(rects, ImmersiveCloseButton, scale);
+        }
+
         InputNonClientPointerSource.GetForWindowId(AppWindow.Id).SetRegionRects(
-            NonClientRegionKind.Passthrough,
-            [RectOf(ImmersiveCloseButton, scale)]);
+            NonClientRegionKind.Passthrough, rects.ToArray());
+    }
+
+    /// <summary>量一块矩形记进账本；还没排版出来（没进树、宽或高为 0）的跳过——硬量会得一个 0x0 的洞。</summary>
+    private static void AddPassthrough(List<RectInt32> rects, FrameworkElement? element, double scale)
+    {
+        if (element is { IsLoaded: true } el && el.ActualWidth > 0 && el.ActualHeight > 0)
+        {
+            rects.Add(RectOf(el, scale));
+        }
+    }
+
+    /// <summary>
+    /// 按名找顶栏模板里的零件。<c>PART_BackButton</c> 这类是 <c>x:DeferLoadStrategy="Lazy"</c> 的模板件，
+    /// 外面没有可引用的字段，只能等它进树之后从视觉树里找；没进场就交 null（那时它本来也不该点）。
+    /// </summary>
+    private FrameworkElement? FindTemplatePart(string name) => FindDescendant(AppTitleBar, name);
+
+    private static FrameworkElement? FindDescendant(DependencyObject root, string name)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is FrameworkElement { Name: not null } fe && string.Equals(fe.Name, name, StringComparison.Ordinal))
+            {
+                return fe;
+            }
+
+            FrameworkElement? hit = FindDescendant(child, name);
+            if (hit is not null)
+            {
+                return hit;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>这一发已经排下去了就别再排。</summary>
+    private bool _dragRegionNudgePending;
+
+    /// <summary>
+    /// 过一拍 dispatcher 再记命中区的账，并且去重。
+    /// 为什么要延后：沉浸态那一支要读 <c>XamlRoot.RasterizationScale</c> 与关闭按钮的
+    /// <c>TransformToVisual</c>，这些在排版没落定时是 0/null（构造期实测直接 NullReferenceException）。
+    /// **注意它不是拿来治崩溃的**：崩溃那条是 <c>RecomputeDragRegions()</c> 本身，
+    /// 延后一整拍照崩，已经按"不再调用它"收（见 <see cref="SetRegionsForCustomTitleBar"/> 上方那段账）。
+    /// </summary>
+    private void NudgeDragRegions()
+    {
+        if (_dragRegionNudgePending)
+        {
+            return;
+        }
+
+        _dragRegionNudgePending = true;
+        if (!DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Normal, () =>
+        {
+            _dragRegionNudgePending = false;
+            SetRegionsForCustomTitleBar();
+        }))
+        {
+            _dragRegionNudgePending = false;
+        }
     }
 
     private static RectInt32 RectOf(FrameworkElement element, double scale)

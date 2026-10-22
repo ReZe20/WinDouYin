@@ -20,7 +20,9 @@
         <SolidColorBrush x:Key="ProfileMediaBadgeBrush" Color="#B3000000" />
         <SolidColorBrush x:Key="ProfileMediaBadgeTextBrush" Color="White" />
 
-        <!-- 卡=带描边的系统卡片；跟搜索页那套同规格（CardBackground/CardStroke + ControlCornerRadius） -->
+        <!-- 卡=带描边的系统卡片。外圆角用 OverlayCornerRadius（8，与资料卡同一档），
+             封面再往里收 4px 用 ControlCornerRadius（4）——8 减 4 正好同心，卡面与描边在四周露出来；
+             媒体直接铺到卡沿会把圆角盖住，整张卡看着就是一张方图（截图实测）。 -->
         <Style x:Key="ProfileCardButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
             <Setter Property="Padding" Value="0" />
             <Setter Property="MinWidth" Value="0" />
@@ -30,7 +32,7 @@
             <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
             <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+            <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
         </Style>
     </Page.Resources>
 
@@ -68,8 +70,9 @@
                       ViewChanged="OnScrollChanged">
             <StackPanel Padding="24,0,24,32">
 
-                <!-- 资料卡：封面横幅 + 头像（压进横幅 44px）+ 昵称/认证/直播标 + 三数 + 抖音号/IP/地区 + 简介 + 操作。
-                     整卡只有一个内容块，圆角交给 OverlayCornerRadius；文字都在主题底色上，不再依赖封面颜色。 -->
+                <!-- 资料卡：封面横幅 + 头像（压进横幅 44px）+ 昵称/认证/直播标 + 三数 + 抖音号/IP/地区 + 简介 + 操作，
+                     第三行是本人的「使用热力图」段（只本人页亮，2026-10-21 口述直接塞进卡里，不再另起一张卡）。
+                     圆角交给 OverlayCornerRadius；文字都在主题底色上，不再依赖封面颜色。 -->
                 <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1"
@@ -321,9 +324,13 @@
                     </Grid>
                 </Border>
 
-                <!-- 本机使用热力图：只有本人「账号」页亮。数据是本机的观看账本（每天累计播放了多久），
-                     不是作品发布量，也不是账号侧的播放/点赞——那些拿不到按天的流水。
-                     53 列 × 7 行，列=周（周日起），格子 tooltip 给日期与时长。 -->
+                <!-- 本机使用热力图：**单独一张卡**（2026-10-21 口述"不太行，改为之前分离的"——
+                     塞进资料卡那一版作废，资料卡回到"横幅 + 资料区"两行）。
+                     只有本人「账号」页亮——数据是本机那本观看账本（每天累计播了多久），
+                     不是作品发布量，也不是账号侧的播放/点赞（那些拿不到按天的流水）。
+                     一年一档、一列一周（周日起到周六），格子 tooltip 给日期与时长。
+                     列的起点不写死在 Jan 1：<b>最右一列锚在今天这一周</b>，条带按整年的列数往左长，
+                     左边补出来的是更早的日子（2026-10-22 口述）。 -->
                 <Border Margin="0,12,0,0"
                         Padding="16"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
@@ -331,45 +338,143 @@
                         BorderThickness="1"
                         CornerRadius="{ThemeResource OverlayCornerRadius}"
                         Visibility="{x:Bind ViewModel.HeatmapVisibility, Mode=OneWay}">
-                    <StackPanel Spacing="10">
-                        <StackPanel Spacing="4">
-                            <TextBlock Text="使用热力图"
-                                       Style="{StaticResource BodyStrongTextBlockStyle}" />
-                            <TextBlock Text="近一年每日观看时长（本机记录）"
-                                       Style="{StaticResource CaptionTextBlockStyle}"
-                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        </StackPanel>
+                    <!-- 卡里用 Grid 分行，不用 StackPanel：StackPanel 量孩子给的是"你想要多宽要多宽"，
+                         两台 ItemsRepeater 就拿不到确定的可用宽，UniformGridLayout 的 ItemsStretch
+                         也就没处可铺（2026-10-21 用户点的就是这条）。Grid 的星号列把宽度钉死，
+                         行距用各段自己的 Margin 顶出来。 -->
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
 
-                        <!-- Viewbox 负责随窗宽等比缩：宽窗按 1056 的原始格子尺寸排，窄窗整体缩，格子始终保持正方形 -->
-                        <Viewbox MaxWidth="1060"
-                                 HorizontalAlignment="Left"
-                                 Stretch="Uniform">
-                            <ItemsRepeater ItemsSource="{x:Bind ViewModel.Heatmap.Weeks, Mode=OneWay}">
-                                <ItemsRepeater.Layout>
-                                    <StackLayout Orientation="Horizontal" Spacing="4" />
-                                </ItemsRepeater.Layout>
-                                <ItemsRepeater.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:UsageHeatmapWeek">
-                                        <ItemsRepeater ItemsSource="{x:Bind Days}">
-                                            <ItemsRepeater.Layout>
-                                                <StackLayout Orientation="Vertical" Spacing="4" />
-                                            </ItemsRepeater.Layout>
-                                            <ItemsRepeater.ItemTemplate>
-                                                <DataTemplate x:DataType="vm:UsageHeatmapDay">
-                                                    <Border Width="16"
-                                                            Height="16"
-                                                            CornerRadius="3"
-                                                            Background="{x:Bind Fill}"
-                                                            ToolTipService.ToolTip="{x:Bind Tooltip}" />
-                                                </DataTemplate>
-                                            </ItemsRepeater.ItemTemplate>
-                                        </ItemsRepeater>
-                                    </DataTemplate>
-                                </ItemsRepeater.ItemTemplate>
-                            </ItemsRepeater>
-                        </Viewbox>
+                        <!-- 卡头：左边标题与副标题，右边年份选项（WinUI 3 系统 ComboBox，
+                             候选与当前年都来自 Heatmap：最早那笔到今年，再加明年）。
+                             选年份走 SelectionChanged → ViewModel.SelectYear：
+                             不拿 x:Bind TwoWay 去顶 SelectedItem，免得程序改选与用户点选互相打转。 -->
+                        <Grid Grid.Row="0" ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                        <Grid ColumnSpacing="12">
+                            <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                <TextBlock Text="使用热力图"
+                                           Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock Text="本机每日观看时长（按年查看）"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+
+                            <ComboBox x:Name="HeatmapYearBox"
+                                      Grid.Column="1"
+                                      MinWidth="96"
+                                      VerticalAlignment="Center"
+                                      AutomationProperties.Name="选择年份"
+                                      ItemsSource="{x:Bind ViewModel.Heatmap.Years, Mode=OneWay}"
+                                      SelectedIndex="{x:Bind ViewModel.Heatmap.YearIndex, Mode=OneWay}"
+                                      SelectionChanged="OnHeatmapYearSelected" />
+                        </Grid>
+
+                        <!-- 形态（第九十六轮收口，铺满靠布局、不靠缩放宿主）：
+                             **独立一张卡 + 两台 ItemsRepeater 各配 UniformGridLayout**。
+                             两台都是 Orientation=Horizontal + MaximumRowsOrColumns=列数（绑 ViewModel.Heatmap.ColumnCount）：
+                             一行放满列数，行数自然就是七（周日那行到周六那行），"非滚动方向"落在横向上——
+                             ItemsStretch=Uniform 的语义是本包 Microsoft.WinUI.xml:29766 那句
+                             "sized to both fill the available space in the non-scrolling direction and maintain
+                             its aspect ratio"，于是格子按可用宽被等比放大且保持正方形，一整年铺满整张卡，
+                             不出横向滚动条。MinItemWidth/Height=16 与 MinRow/ColumnSpacing=4 是"最小"值，
+                             必须跟 VM 的 CellSize / ColumnSpacing / DaysPerColumn 对得上。
+                             （上一版写成 Orientation=Vertical：非滚动方向变成竖向，横向永远铺不满——
+                             加上外层是 StackPanel 不给确定宽，两处一起才是"不会填充"的真因，2026-10-22。）
+                             标签那台同朝向、同列数、同 MinColumnSpacing（VM 按列各给一枚，不该亮的给空串），
+                             两台的列才会一格对一格。
+                             列的口径（第九十七轮，用户口述"右边永远是最新的、今天的。倘若用户延伸长度至超过已有，
+                             则左边填充以前的，越长越填充以前的，即使没有"）：<b>最右一列是今天所在的这一周</b>，
+                             列数仍照整年的周数给，右边不再挂一排"还没到"的空月份；多出来的长度往<b>左</b>长，
+                             补的是更早的真日子（可能跨年），有账就画、没账也照样画空。
+                             只有"明年"那一档不锚——整条都还没到，锚了会把今年的记录画进明年。
+                             尺寸全在 VM 里按日期算，XAML 这侧不量宽不量高。
+
+                             为什么不走 Viewbox：那颗 0xC0000005 已实测"Viewbox 与这台 repeater 同树就炸，
+                             与旁边有没有第二台并排 repeater 无关"——只剩一台时换回 Viewbox 照样崩
+                             （第八十九轮四步 + 第九十四轮这一步，都是确定结果）。所以"铺满"改由布局算尺寸，
+                             **没有新证据别再第三次试 Viewbox**。
+                             上一档"定尺寸 + 定高横向 ScrollView"的实测（ScrollView≠ScrollViewer、
+                             ScrollingScrollBarVisibility 没有 Disabled 会吃 WMC0055、ContentOrientation 才是量尺开关、
+                             视口高必须有源）记 HANDOVER 第九十轮与仓库笔记第 50、51 条，那条路随时退得回去。
+
+                             月份标签包在 Canvas 里：Canvas 给孩子无限测量空间、自己又不剪，TextBlock 才按自然宽
+                             走出自己那格（官方那种走字）。直接摆会被剪半个字——剪它的不是父容器，
+                             是 TextBlock 自己按 arrange 宽剪（2026-10-21 实测"10月/12月"丢尾）。
+                             再早那版"标签单独一行 + 每枚前面垫一段空白"更糟：额度按 60 DIP 记、字实际只有 30 上下，
+                             一枚偏一点累积下来月份就落错列。 -->
+                        <ItemsRepeater Grid.Row="1"
+                                       Margin="0,10,0,0"
+                                       ItemsSource="{x:Bind ViewModel.Heatmap.Days, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <!-- 朝向必须是 Horizontal，ItemsStretch 那句"fill the available space in the
+                                     non-scrolling direction"才落在横向上：上一版 Orientation=Vertical 时
+                                     非滚动方向是竖向，横向就永远铺不满。
+                                     一行 ColumnCount 个（= 这一年的列数），行数自然就是七行（周日到周六）。 -->
+                                <UniformGridLayout Orientation="Horizontal"
+                                                   MaximumRowsOrColumns="{x:Bind ViewModel.Heatmap.ColumnCount, Mode=OneWay}"
+                                                   MinItemWidth="16"
+                                                   MinItemHeight="16"
+                                                   MinRowSpacing="4"
+                                                   MinColumnSpacing="4"
+                                                   ItemsStretch="Uniform" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="vm:UsageHeatmapDay">
+                                    <!-- 底下那层中性灰是"这天没看"，有记录才在上面叠一层 Windows 强调色，
+                                         浓淡由每格的 FillOpacity 报（0.25/0.5/0.75/1）。两层都走 ThemeResource：
+                                         换明暗主题、换用户自己挑的强调色，这张图一行代码都不用重算。
+                                         宽高都不写死：尺寸由 UniformGridLayout 按 ItemsStretch 现算。 -->
+                                    <Border CornerRadius="3"
+                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                            ToolTipService.ToolTip="{x:Bind Tooltip}">
+                                        <Border CornerRadius="3"
+                                                Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                Opacity="{x:Bind FillOpacity}" />
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+
+                        <ItemsRepeater Grid.Row="2"
+                                       Margin="0,6,0,0"
+                                       ItemsSource="{x:Bind ViewModel.Heatmap.MonthLabels, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <!-- 与格子那台同朝向、同列数、同 MinColumnSpacing：两台的列才会一格对一格。 -->
+                                <UniformGridLayout Orientation="Horizontal"
+                                                   MaximumRowsOrColumns="{x:Bind ViewModel.Heatmap.ColumnCount, Mode=OneWay}"
+                                                   MinItemWidth="16"
+                                                   MinItemHeight="16"
+                                                   MinColumnSpacing="4"
+                                                   ItemsStretch="Uniform" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="vm:UsageHeatmapMonthLabel">
+                                    <!-- 不写 Width：槽位宽由布局给。标签仍包在 Canvas 里才能走出自己那格
+                                         （TextBlock 会按 arrange 宽自剪半个字，见仓库笔记第 53 条）。 -->
+                                    <Canvas>
+                                        <TextBlock Canvas.Left="0"
+                                                   Canvas.Top="0"
+                                                   Text="{x:Bind Text}"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </Canvas>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+
+                        <Grid Grid.Row="3"
+                              Margin="0,10,0,0"
+                              ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
@@ -389,11 +494,11 @@
                                            Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                            VerticalAlignment="Center" />
-                                <Border Width="12" Height="12" CornerRadius="2" Background="{x:Bind ViewModel.Heatmap.EmptyBrush, Mode=OneWay}" />
-                                <Border Width="12" Height="12" CornerRadius="2" Background="{x:Bind ViewModel.Heatmap.Level1Brush, Mode=OneWay}" />
-                                <Border Width="12" Height="12" CornerRadius="2" Background="{x:Bind ViewModel.Heatmap.Level2Brush, Mode=OneWay}" />
-                                <Border Width="12" Height="12" CornerRadius="2" Background="{x:Bind ViewModel.Heatmap.Level3Brush, Mode=OneWay}" />
-                                <Border Width="12" Height="12" CornerRadius="2" Background="{x:Bind ViewModel.Heatmap.Level4Brush, Mode=OneWay}" />
+                                <Border Width="12" Height="12" CornerRadius="2" Background="{ThemeResource ControlFillColorSecondaryBrush}" />
+                                <Border Width="12" Height="12" CornerRadius="2" Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.25" />
+                                <Border Width="12" Height="12" CornerRadius="2" Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.5" />
+                                <Border Width="12" Height="12" CornerRadius="2" Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.75" />
+                                <Border Width="12" Height="12" CornerRadius="2" Background="{ThemeResource AccentFillColorDefaultBrush}" />
                                 <TextBlock Text="多"
                                            Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
@@ -401,12 +506,14 @@
                             </StackPanel>
                         </Grid>
 
-                        <TextBlock Text="{x:Bind ViewModel.Heatmap.Note, Mode=OneWay}"
+                        <TextBlock Grid.Row="4"
+                                   Margin="0,10,0,0"
+                                   Text="{x:Bind ViewModel.Heatmap.Note, Mode=OneWay}"
                                    Style="{StaticResource CaptionTextBlockStyle}"
                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                    TextWrapping="Wrap"
                                    Visibility="{x:Bind ViewModel.Heatmap.NoteVisibility, Mode=OneWay}" />
-                    </StackPanel>
+                    </Grid>
                 </Border>
 
                 <!-- 一级页签：作品（带计数）/ 推荐 / 喜欢；本人页再多两枚只读自己账号的档 -->
@@ -438,12 +545,16 @@
                                      Visibility="{x:Bind ViewModel.SeriesSectionVisibility, Mode=OneWay}" />
                 </SelectorBar>
 
-                <!-- 收藏下的二级页签：官方还有 音乐 / 合集 / 短剧 三档，端点没实测就先不摆（摆了也只会是空壳） -->
+                <!-- 收藏下的二级页签：官方五档全摆，端点都实测过
+                     （collects/list、aweme/listcollection、music/listcollection、mix/listcollection、series/collections）。 -->
                 <SelectorBar x:Name="FavoriteSectionsBar"
                              Visibility="{x:Bind ViewModel.FavoriteSectionsVisibility, Mode=OneWay}"
                              SelectionChanged="OnFavoriteSectionChanged">
                     <SelectorBarItem x:Name="FoldersSectionItem" Text="收藏夹" />
                     <SelectorBarItem x:Name="FavoriteVideosSectionItem" Text="视频" />
+                    <SelectorBarItem x:Name="FavoriteMusicSectionItem" Text="音乐" />
+                    <SelectorBarItem x:Name="FavoriteCompilationSectionItem" Text="合集" />
+                    <SelectorBarItem x:Name="FavoritePlayletSectionItem" Text="短剧" />
                 </SelectorBar>
 
                 <!-- 点开某个收藏夹后的夹头：返回 + 夹名 + 条数（照官方夹内页那一行） -->
@@ -478,9 +589,27 @@
                 </Grid>
 
                 <Grid Margin="0,8,0,0">
+                    <!-- 空档占位：这一档取回来了却一条都没有，就在列表原位摆一行说清为什么是空的。
+                         不摆的话整块列表区一片空白，看着像还没加载出来（文案跟着账面派生，见 EmptyHintText）。 -->
+                    <Border Height="48"
+                            VerticalAlignment="Top"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                            Visibility="{x:Bind ViewModel.EmptyHintVisibility, Mode=OneWay}">
+                        <TextBlock Text="{x:Bind ViewModel.EmptyHintText, Mode=OneWay}"
+                                   Style="{StaticResource BodyTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center" />
+                    </Border>
                     <!-- 作品 / 喜欢：竖封面。原来压在封面上的点赞数移到卡底信息区，封面只留置顶/图文角标，
-                         卡面更接近系统媒体列表。MinItemWidth 218 → 封面 291（≈3:4）。 -->
-                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.Posts}"
+                         卡面更接近系统媒体列表。MinItemWidth 218 → 封面 291（≈3:4）。
+                         ItemsSource 必须 Mode=OneWay：ViewModel.Posts 是"按当前档现取集合实例"的计算属性
+                         （作品/喜欢/历史/收藏/夹内各一份账），OneTime 只在加载那一刻绑一次，
+                         换页签就还挂着作品那份集合——表现就是喜欢、收藏视频、夹内全都"读不到"。 -->
+                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.Posts, Mode=OneWay}"
                                    Visibility="{x:Bind ViewModel.PostsViewVisibility, Mode=OneWay}">
                         <ItemsRepeater.Layout>
                             <UniformGridLayout MinItemWidth="218"
@@ -508,62 +637,101 @@
                                         </MenuFlyout>
                                     </Button.ContextFlyout>
                                     <StackPanel>
-                                        <Grid Height="291"
-                                              Background="{ThemeResource ControlFillColorSecondaryBrush}">
-                                            <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
+                                        <!-- 封面收在卡内 4px：卡外圆角 8、里层 4，同心；卡面与描边在四周露出一圈 -->
+                                        <Border Height="291"
+                                                Margin="4,4,4,0"
+                                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                CornerRadius="{ThemeResource ControlCornerRadius}">
+                                            <Grid>
+                                                <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
 
-                                            <!-- 置顶角标：实测 aweme/post 前三条 is_top=1，官方把它放封面左上 -->
-                                            <Border Height="20"
-                                                    Padding="6,0"
-                                                    Margin="8,8,0,0"
-                                                    HorizontalAlignment="Left"
-                                                    VerticalAlignment="Top"
-                                                    Background="{StaticResource ProfileMediaBadgeBrush}"
-                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                    Visibility="{x:Bind PinnedVisibility}">
-                                                <TextBlock Text="置顶"
-                                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                                           Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
-                                                           VerticalAlignment="Center" />
-                                            </Border>
+                                                <!-- 置顶角标：实测 aweme/post 前三条 is_top=1，官方把它放封面左上 -->
+                                                <Border Height="20"
+                                                        Padding="6,0"
+                                                        Margin="8,8,0,0"
+                                                        HorizontalAlignment="Left"
+                                                        VerticalAlignment="Top"
+                                                        Background="{StaticResource ProfileMediaBadgeBrush}"
+                                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                        Visibility="{x:Bind PinnedVisibility}">
+                                                    <TextBlock Text="置顶"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
+                                                               VerticalAlignment="Center" />
+                                                </Border>
 
-                                            <!-- 图文帖标放右上，免得跟置顶抢位置 -->
-                                            <Border Height="20"
-                                                    Padding="6,0"
-                                                    Margin="0,8,8,0"
-                                                    HorizontalAlignment="Right"
-                                                    VerticalAlignment="Top"
-                                                    Background="{StaticResource ProfileMediaBadgeBrush}"
-                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                    Visibility="{x:Bind ImageBadgeVisibility}">
-                                                <TextBlock Text="图文"
-                                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                                           Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
-                                                           VerticalAlignment="Center" />
-                                            </Border>
-                                        </Grid>
+                                                <!-- 图文帖标放右上，免得跟置顶抢位置 -->
+                                                <Border Height="20"
+                                                        Padding="6,0"
+                                                        Margin="0,8,8,0"
+                                                        HorizontalAlignment="Right"
+                                                        VerticalAlignment="Top"
+                                                        Background="{StaticResource ProfileMediaBadgeBrush}"
+                                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                        Visibility="{x:Bind ImageBadgeVisibility}">
+                                                    <TextBlock Text="图文"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
+                                                               VerticalAlignment="Center" />
+                                                </Border>
+
+                                                <!-- 右下时长（回包 video.duration，毫秒）；图文帖没有这一项 -->
+                                                <Border Height="20"
+                                                        Padding="6,0"
+                                                        Margin="0,0,8,8"
+                                                        HorizontalAlignment="Right"
+                                                        VerticalAlignment="Bottom"
+                                                        Background="{StaticResource ProfileMediaBadgeBrush}"
+                                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                        Visibility="{x:Bind DurationVisibility}">
+                                                    <TextBlock Text="{x:Bind DurationText}"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
+                                                               VerticalAlignment="Center" />
+                                                </Border>
+                                            </Grid>
+                                        </Border>
 
                                         <StackPanel Padding="12" Spacing="6">
+                                            <!-- 标题这格高度钉死两行（14 字 · 行高 22.4 → 45）：
+                                                 UniformGridLayout 的"统一格高"是按实测那一刻的内容算的，
+                                                 描述位图/文案晚到一步，格高就按一行甚至零行定下来，
+                                                 卡片底下那行点赞数被裁掉半截（截图实测少 33 DIP）。
+                                                 钉住之后每张卡想要的宽高都与内容无关，量几次都是同一个数。 -->
                                             <TextBlock Text="{x:Bind Desc}"
+                                                       Height="45"
                                                        Style="{StaticResource BodyTextBlockStyle}"
                                                        MaxLines="2"
                                                        TextWrapping="Wrap"
                                                        TextTrimming="CharacterEllipsis" />
 
-                                            <!-- 卡上那个数实测是点赞（203.9万 ↔ digg_count=2038849），不是播放数 -->
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <FontIcon FontSize="14"
-                                                          Glyph="&#xEB51;"
-                                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                          VerticalAlignment="Center" />
-                                                <TextBlock Text="{x:Bind LikeText}"
+                                            <!-- 卡上那个数实测是点赞（203.9万 ↔ digg_count=2038849），不是播放数；
+                                                 右侧补发布日期（create_time），与点赞同一行，行高钉死 20 -->
+                                            <Grid Height="20">
+                                                <StackPanel Orientation="Horizontal"
+                                                            Spacing="6"
+                                                            HorizontalAlignment="Left">
+                                                    <FontIcon FontSize="14"
+                                                              Glyph="&#xEB51;"
+                                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                              VerticalAlignment="Center" />
+                                                    <TextBlock Text="{x:Bind LikeText}"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                               VerticalAlignment="Center" />
+                                                </StackPanel>
+
+                                                <TextBlock Text="{x:Bind PublishedText}"
+                                                           HorizontalAlignment="Right"
+                                                           VerticalAlignment="Center"
                                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                           VerticalAlignment="Center" />
-                                            </StackPanel>
+                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                           Visibility="{x:Bind PublishedVisibility}" />
+                                            </Grid>
 
                                             <!-- 观看历史档多一行"什么时候看过"（aweme_date，不是发布时间）；作品/喜欢两档收起 -->
                                             <StackPanel Orientation="Horizontal"
+                                                        Height="20"
                                                         Spacing="6"
                                                         Visibility="{x:Bind WatchedAtVisibility}">
                                                 <FontIcon FontSize="14"
@@ -582,10 +750,11 @@
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>
 
-                    <!-- 合集 / 短剧：同一张竖封面卡；集数与热度都在卡底信息区。
+                    <!-- 合集 / 短剧：同一张竖封面卡；集数与热度都在卡底信息区。主页「作品→合集/短剧」与
+                         收藏「合集/短剧」两档共用这张（回包数组键同形，只是端点与 count 不同）。
                          合集点开照官方落到第一集视频页（官方 /collection/{id}/1 实测 302 到 /video/{第一集id}），
                          上下文带整页集数供滚轮前后切；短剧内容端点还没验，点了只提示。 -->
-                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.Mixes}"
+                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.Mixes, Mode=OneWay}"
                                    Visibility="{x:Bind ViewModel.MixViewVisibility, Mode=OneWay}">
                         <ItemsRepeater.Layout>
                             <UniformGridLayout MinItemWidth="218"
@@ -599,22 +768,26 @@
                                         Tag="{x:Bind Id}"
                                         Click="OnMixClick">
                                     <StackPanel>
-                                        <Grid Height="291"
-                                              Background="{ThemeResource ControlFillColorSecondaryBrush}">
-                                            <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
-                                            <Border Height="20"
-                                                    Padding="6,0"
-                                                    Margin="0,8,8,0"
-                                                    HorizontalAlignment="Right"
-                                                    VerticalAlignment="Top"
-                                                    Background="{StaticResource ProfileMediaBadgeBrush}"
-                                                    CornerRadius="{ThemeResource ControlCornerRadius}">
-                                                <TextBlock Text="合集"
-                                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                                           Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
-                                                           VerticalAlignment="Center" />
-                                            </Border>
-                                        </Grid>
+                                        <Border Height="291"
+                                                Margin="4,4,4,0"
+                                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                CornerRadius="{ThemeResource ControlCornerRadius}">
+                                            <Grid>
+                                                <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
+                                                <Border Height="20"
+                                                        Padding="6,0"
+                                                        Margin="0,8,8,0"
+                                                        HorizontalAlignment="Right"
+                                                        VerticalAlignment="Top"
+                                                        Background="{StaticResource ProfileMediaBadgeBrush}"
+                                                        CornerRadius="{ThemeResource ControlCornerRadius}">
+                                                    <TextBlock Text="{x:Bind BadgeText}"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
+                                                               VerticalAlignment="Center" />
+                                                </Border>
+                                            </Grid>
+                                        </Border>
                                         <StackPanel Padding="12" Spacing="6">
                                             <TextBlock Text="{x:Bind Name}"
                                                        Style="{StaticResource BodyStrongTextBlockStyle}"
@@ -637,10 +810,58 @@
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>
 
+                    <!-- 收藏 → 音乐：方封面 + 曲名 + 作者（回包 mc_list 只给这三样）。
+                         播放链没实测过（这批回包里没有可播的地址），所以卡面故意不做成按钮——只摆形状，不给动作。 -->
+                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.Musics, Mode=OneWay}"
+                                   Visibility="{x:Bind ViewModel.MusicViewVisibility, Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <UniformGridLayout MinItemWidth="168"
+                                               MinColumnSpacing="12"
+                                               MinRowSpacing="16"
+                                               ItemsStretch="Fill" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="vm:UserProfileMusicRow">
+                                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="{ThemeResource OverlayCornerRadius}">
+                                    <StackPanel>
+                                        <Border Height="168"
+                                                Margin="4,4,4,0"
+                                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                CornerRadius="{ThemeResource ControlCornerRadius}">
+                                            <Grid>
+                                                <FontIcon Glyph="&#xE8D6;"
+                                                          FontSize="40"
+                                                          HorizontalAlignment="Center"
+                                                          VerticalAlignment="Center"
+                                                          Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
+                                            </Grid>
+                                        </Border>
+                                        <StackPanel Padding="12" Spacing="6">
+                                            <TextBlock Text="{x:Bind Title}"
+                                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                       MaxLines="1"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{x:Bind Author}"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       MaxLines="1"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Visibility="{x:Bind AuthorVisibility}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+
                     <!-- 收藏夹格子：一张 collects_cover 封面 + 夹名 + 条数。
                          官方卡面上那排 5 枚小封面是页面按夹逐发 collects/video/list 拼出来的（84 夹就是 84 发），
                          这里只用回包自带的单封面。没封面时垫一枚文件夹字形，不留黑块。 -->
-                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.CollectFolders}"
+                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.CollectFolders, Mode=OneWay}"
                                    Visibility="{x:Bind ViewModel.FolderGridVisibility, Mode=OneWay}">
                         <ItemsRepeater.Layout>
                             <UniformGridLayout MinItemWidth="240"
@@ -654,15 +875,19 @@
                                         Tag="{x:Bind Id}"
                                         Click="OnFolderClick">
                                     <StackPanel>
-                                        <Grid Height="160"
-                                              Background="{ThemeResource ControlFillColorSecondaryBrush}">
-                                            <FontIcon Glyph="&#xE8B7;"
-                                                      FontSize="40"
-                                                      HorizontalAlignment="Center"
-                                                      VerticalAlignment="Center"
-                                                      Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                            <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
-                                        </Grid>
+                                        <Border Height="160"
+                                                Margin="4,4,4,0"
+                                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                CornerRadius="{ThemeResource ControlCornerRadius}">
+                                            <Grid>
+                                                <FontIcon Glyph="&#xE8B7;"
+                                                          FontSize="40"
+                                                          HorizontalAlignment="Center"
+                                                          VerticalAlignment="Center"
+                                                          Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
+                                            </Grid>
+                                        </Border>
                                         <StackPanel Padding="12" Spacing="6">
                                             <TextBlock Text="{x:Bind Name}"
                                                        Style="{StaticResource BodyStrongTextBlockStyle}"

@@ -68,6 +68,10 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial int DanmakuSpeed { get; set; } = 1;
 
+    /// <summary>视频磁盘缓存开关（默认开）：改动即生效并防抖落盘。</summary>
+    [ObservableProperty]
+    public partial bool VideoDiskCache { get; set; } = true;
+
     /// <summary>
     /// 清晰度档（空串=默认）：面板上那枚「清晰度」写它即防抖落盘，换台时新上场那页从这儿读。
     /// 存的是分辨率数字（"1080"/"720"…），这条视频没有那一档就自动降档（逻辑在舞台控件里）。
@@ -87,6 +91,7 @@ public partial class AppSettingsViewModel : ObservableObject
         DanmakuRows = Math.Clamp(settings.DanmakuRows, 0, 2);
         DanmakuFont = Math.Clamp(settings.DanmakuFont, 0, 2);
         DanmakuSpeed = Math.Clamp(settings.DanmakuSpeed, 0, 2);
+        VideoDiskCache = settings.VideoDiskCache;
         QualityKey = settings.QualityKey ?? string.Empty;
     }
 
@@ -102,6 +107,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.DanmakuRows = DanmakuRows;
         settings.DanmakuFont = DanmakuFont;
         settings.DanmakuSpeed = DanmakuSpeed;
+        settings.VideoDiskCache = VideoDiskCache;
         settings.QualityKey = QualityKey;
     }
 }

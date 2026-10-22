@@ -39,6 +39,12 @@ public class AppSettings
     public int DanmakuSpeed { get; set; } = 1;
 
     /// <summary>
+    /// 视频磁盘缓存：把看过的视频分块落到本机（上限 512MB、低 IO 优先级、写限速），
+    /// 重新打开时起播更快。关掉后不再读写磁盘，已有缓存留着不删。
+    /// </summary>
+    public bool VideoDiskCache { get; set; } = true;
+
+    /// <summary>
     /// 清晰度档：空串 = 默认（feed 下发的那条流），否则是分辨率数字（"1080" / "720" / "540"…）。
     /// 跟着一条条视频沿用；这条视频没有该档时自动降档（见 MfStageControl.PickQuality）。
     /// </summary>

@@ -68,8 +68,30 @@ public sealed partial class UserProfilePage : Page
     {
         InitializeComponent();
 
-        // 热力图的五档底色跟着系统主题换；换主题时重算一遍（不碰主页数据）
-        ActualThemeChanged += (_, _) => ViewModel.RefreshUsageHeatmap();
+        // 诊断裁剪链（"正文留前几块"与"热力图卡内留前几块"两档）2026-10-21 结案后拆干净了。
+        // 那颗点页尾「账号」时的 0xC0000005 定死在"Viewbox 缩放宿主 + 第二台并排 ItemsRepeater"这棵树上：
+        // 标签一枚都不喂、集合一次都不改也必崩 ⇒ 与数据与线程无关；摘掉任一样都确定不崩。
+        // 现在整张热力图只剩一台 repeater（月份标签并回列里），外层换成定高横向 ScrollView。
+        // 结论与那三步确定结果记在 XAML 上那段注释与仓库笔记里。
+
+        // 热力图的底色全走 ThemeResource，换主题由系统自己重取，不必重建那一年几百个格子。
+    }
+
+    /// <summary>
+    /// 热力图右边那颗年份选项。走事件而不是 <c>x:Bind Mode=TwoWay</c> 顶 <c>SelectedItem</c>：
+    /// 年份集合刷新（换号、账本跨年）会让选项被程序改选一次，两条路并存就是一场自转——
+    /// <c>SelectYear</c> 那头也按"与当前相同就当没这回事"再收一道。
+    /// sender 必须写 <c>object</c>：ComboBox.SelectionChanged 是老式委托
+    /// <c>SelectionChangedEventHandler(object, SelectionChangedEventArgs)</c>，第一个参数不认具体类型
+    /// （写成 ComboBox 就是实测那条 CS0123）；上面 <see cref="OnTabChanged"/> 能写 SelectorBar，
+    /// 是因为那个事件走的是 TypedEventHandler&lt;TSender,TArgs&gt;。
+    /// </summary>
+    private void OnHeatmapYearSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (sender is ComboBox { SelectedItem: int year })
+        {
+            ViewModel.Heatmap.SelectYear(year);
+        }
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -80,8 +102,10 @@ public sealed partial class UserProfilePage : Page
         {
             if (_selfLoaded && !_selfStale)
             {
-                // 同一趟本人主页重复进来：保住已翻到的页与滚动，只把本机使用热力图对一遍最新账本
+                // 同一趟本人主页重复进来：保住已翻到的页与滚动，只把热力图对一遍最新账本，
+                // 再向服务端补一发增量（资料 + 当前档第一页里没见过的条目）
                 ViewModel.RefreshUsageHeatmap();
+                _ = ViewModel.RefreshAsync();
                 return;
             }
 
@@ -100,9 +124,16 @@ public sealed partial class UserProfilePage : Page
             _ => string.Empty,
         };
 
-        if (secUid.Length == 0 || string.Equals(secUid, _secUid, StringComparison.Ordinal))
+        if (secUid.Length == 0)
         {
-            return;   // 同一个人重复进来不重取（返回再进来也保住已经翻到的页）
+            return;
+        }
+
+        if (string.Equals(secUid, _secUid, StringComparison.Ordinal))
+        {
+            // 同一个人重复进来：已翻到的页与滚动都保住，只做增量（缓存已在内存里，新条目补到最前）
+            _ = ViewModel.RefreshAsync();
+            return;
         }
 
         _secUid = secUid;
@@ -164,7 +195,13 @@ public sealed partial class UserProfilePage : Page
     {
         UserFavoriteSection section = ReferenceEquals(sender.SelectedItem, FavoriteVideosSectionItem)
             ? UserFavoriteSection.Videos
-            : UserFavoriteSection.Folders;
+            : ReferenceEquals(sender.SelectedItem, FavoriteMusicSectionItem)
+                ? UserFavoriteSection.Music
+                : ReferenceEquals(sender.SelectedItem, FavoriteCompilationSectionItem)
+                    ? UserFavoriteSection.Compilation
+                    : ReferenceEquals(sender.SelectedItem, FavoritePlayletSectionItem)
+                        ? UserFavoriteSection.Playlet
+                        : UserFavoriteSection.Folders;
         _ = ViewModel.SelectFavoriteSectionAsync(section);
     }
 

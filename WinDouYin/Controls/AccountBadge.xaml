@@ -7,6 +7,7 @@
     xmlns:conv="using:WinDouYin.Converters"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:vm="using:WinDouYin.ViewModels"
     mc:Ignorable="d">
 
     <UserControl.Resources>
@@ -29,7 +30,8 @@
             <Flyout x:Name="AccountFlyout"
                     Placement="BottomEdgeAlignedRight"
                     ShouldConstrainToRootBounds="True">
-                <StackPanel MinWidth="216"
+                <StackPanel MinWidth="256"
+                            MaxWidth="332"
                             Spacing="4">
                     <Grid x:Name="FlyoutHeader"
                           ColumnSpacing="10"
@@ -50,6 +52,64 @@
                                    TextTrimming="CharacterEllipsis"
                                    Text="{x:Bind ViewModel.LoginVM.Nickname, Mode=OneWay}" />
                     </Grid>
+
+                    <!-- 这台机器上登过的号：点谁就切谁，当前那颗带勾。多账号的正门就在这排，
+                         不再逼用户"先退出才能登下一个"。 -->
+                    <ScrollViewer x:Name="AccountListHost"
+                                  MaxHeight="252"
+                                  Margin="-4,0,-4,0"
+                                  Visibility="{x:Bind ViewModel.LoginVM.AccountsVisibility, Mode=OneWay}">
+                        <ItemsControl ItemsSource="{x:Bind ViewModel.LoginVM.Accounts, Mode=OneWay}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:AccountRowViewModel">
+                                    <Button HorizontalAlignment="Stretch"
+                                            HorizontalContentAlignment="Left"
+                                            Tag="{x:Bind Uid}"
+                                            ToolTipService.ToolTip="{x:Bind AvatarTip}"
+                                            Click="OnAccountRowClick">
+                                        <Grid ColumnSpacing="10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="24" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="20" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid Width="24"
+                                                  Height="24">
+                                                <Ellipse Stroke="{ThemeResource TextFillColorSecondaryBrush}"
+                                                         StrokeThickness="1"
+                                                         Visibility="{x:Bind HasGlyph, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                                                <FontIcon FontSize="9"
+                                                          HorizontalAlignment="Center"
+                                                          VerticalAlignment="Center"
+                                                          Glyph="&#xE710;"
+                                                          Visibility="{x:Bind HasGlyph, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                                                <Ellipse Visibility="{x:Bind HasAvatar, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                                                    <Ellipse.Fill>
+                                                        <ImageBrush ImageSource="{x:Bind Avatar, Mode=OneWay}"
+                                                                    Stretch="UniformToFill" />
+                                                    </Ellipse.Fill>
+                                                </Ellipse>
+                                            </Grid>
+                                            <TextBlock Grid.Column="1"
+                                                       VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Text="{x:Bind Nickname}" />
+                                            <FontIcon Grid.Column="2"
+                                                      VerticalAlignment="Center"
+                                                      FontSize="12"
+                                                      Glyph="&#xE73E;"
+                                                      Visibility="{x:Bind CurrentMarkVisibility}" />
+                                        </Grid>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+
+                    <Border Height="1"
+                            Margin="4,2"
+                            Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
                     <Button x:Name="FlyoutMessages"
                             x:Uid="AccountFlyout_Messages"
                             HorizontalAlignment="Stretch"
@@ -60,16 +120,23 @@
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Left"
                             Click="OnFlyoutLogin" />
-                    <Button x:Name="FlyoutReopen"
-                            x:Uid="AccountFlyout_Reopen"
+                    <Button x:Name="FlyoutAddAccount"
+                            x:Uid="AccountFlyout_Add"
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Left"
-                            Click="OnFlyoutLogin" />
+                            Click="OnFlyoutAddAccount" />
                     <Button x:Name="FlyoutSignOut"
                             x:Uid="AccountFlyout_SignOut"
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Left"
                             Click="OnFlyoutSignOut" />
+
+                    <TextBlock x:Name="AccountMessage"
+                               Margin="8,2,8,4"
+                               TextWrapping="Wrap"
+                               Visibility="{x:Bind ViewModel.LoginVM.AccountMessageVisibility, Mode=OneWay}"
+                               Text="{x:Bind ViewModel.LoginVM.AccountMessage, Mode=OneWay}"
+                               Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
                 </StackPanel>
             </Flyout>
         </Button.Flyout>

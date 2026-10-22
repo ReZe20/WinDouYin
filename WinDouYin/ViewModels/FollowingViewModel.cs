@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -7,20 +8,30 @@ using WinDouYin.Native;
 
 namespace WinDouYin.ViewModels;
 
-/// <summary>关注/粉丝列表里的一行。头像直接 BitmapImage 取（图床不带任何头）。</summary>
-public sealed class RelationUserRow
+/// <summary>
+/// 关注页左栏的一行。视频流里的作者和直播房主都摊成这一格：
+/// 直播行多一圈红框 + 「直播中」，其余字段（头像/昵称/sec_uid）一样。
+/// </summary>
+public sealed class FollowUserRow
 {
-    public RelationUserRow(NativeUser user)
+    public FollowUserRow(NativeUser user)
     {
         Uid = user.Uid;
         SecUid = user.SecUid;
         Nickname = user.Nickname.Length > 0 ? user.Nickname : "抖音用户";
-        Signature = user.Signature;
-        Handle = user.Handle.Length > 0 ? "抖音号：" + user.Handle : string.Empty;
-        Stats = $"粉丝 {WinDouYin.CountText.Format(user.FollowerCount)} · 作品 {WinDouYin.CountText.Format(user.AwemeCount)}";
-        Badge = user.FollowStatus == 3 ? "互关" : user.FollowStatus == 0 ? "未回关" : string.Empty;
         Avatar = user.Avatar.Length > 0 ? new BitmapImage(new Uri(user.Avatar)) : null;
-        Initials = Nickname[..1];
+        IsLive = false;
+        StatusText = string.Empty;
+    }
+
+    public FollowUserRow(NativeLiveUser live)
+    {
+        Uid = live.Uid;
+        SecUid = live.SecUid;
+        Nickname = live.Nickname;
+        Avatar = live.Avatar.Length > 0 ? new BitmapImage(new Uri(live.Avatar)) : null;
+        IsLive = true;
+        StatusText = live.Title;
     }
 
     public string Uid { get; }
@@ -29,373 +40,612 @@ public sealed class RelationUserRow
 
     public string Nickname { get; }
 
-    public string Signature { get; }
-
-    public string Handle { get; }
-
-    public string Stats { get; }
-
-    public string Badge { get; }
-
-    public string Initials { get; }
-
     public ImageSource? Avatar { get; }
 
-    public Visibility SignatureVisibility => Signature.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public string Initials => Nickname.Length > 0 ? Nickname[..1] : "抖";
 
-    public Visibility HandleVisibility => Handle.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public bool IsLive { get; }
 
-    public Visibility BadgeVisibility => Badge.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-}
+    public string StatusText { get; }
 
-/// <summary>用户作品列表里的一格：封面 + 文案 + 点赞数。</summary>
-public sealed class RelationPostRow
-{
-    public RelationPostRow(NativeCard card)
-    {
-        Id = card.Id;
-        Desc = card.Desc.Length > 0 ? card.Desc : "无标题";
-        Stats = "赞 " + WinDouYin.CountText.Format(card.Digg);
-        Cover = card.Cover.Length > 0 ? new BitmapImage(new Uri(card.Cover)) : null;
-    }
+    public Visibility BadgeVisibility => IsLive ? Visibility.Visible : Visibility.Collapsed;
 
-    public string Id { get; }
+    public Visibility StatusVisibility => StatusText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-    public string Desc { get; }
-
-    public string Stats { get; }
-
-    public ImageSource? Cover { get; }
+    public Visibility RingVisibility => IsLive ? Visibility.Visible : Visibility.Collapsed;
 }
 
 /// <summary>
-/// 「关注」页的数据：关注/粉丝两档各留一份缓存，续页用 max_time；
-/// 选中某个用户后按 sec_uid 拉他的资料（就是行本身）与作品列表。
+/// 左栏的小节头：「正在直播(n)」「我的关注(n)」。和用户行一起平铺在 ListView 里，
+/// 模板由 <see cref="WinDouYin.Controls.FollowItemTemplateSelector"/> 按类型选。
+/// </summary>
+public sealed class FollowSectionRow
+{
+    public FollowSectionRow(string header)
+    {
+        Header = header;
+    }
+
+    public string Header { get; }
+}
+
+/// <summary>
+/// 「关注」页的账面：舞台吃 <c>follow/feed</c>（一页 5~6 条，首页 pull=0、续页 pull=2 + cursor），
+/// 左栏吃 <c>user/following/list</c>（综合=source_type 4 / 最近=1 / 最早=3，续页用 min_time 当 max_time）。
+/// 两路互不阻塞：一路失败另一路照常出。
+///
+/// 舞台条目复用推荐页的 <see cref="VideoItem"/>；直播条目只进左栏（应用没有直播播放，不摆一张点不开的卡）。
 /// </summary>
 public sealed partial class FollowingViewModel : INotifyPropertyChanged
 {
-    private readonly SemaphoreSlim _loadLock = new(1, 1);
-    private readonly SemaphoreSlim _postLock = new(1, 1);
-    private int _gen;
-    private int _postGen;
-    private bool _isFollowing = true;
-    private bool _loadedFollowing;
-    private bool _loadedFollowers;
-    private string _loadedUid = string.Empty;
-    private bool _isLoading;
-    private bool _hasMore;
-    private long _nextMaxTime;
-    private int _total;
-    private string _status = string.Empty;
-    private RelationUserRow? _selectedUser;
-    private string _postStatus = string.Empty;
-    private bool _postHasMore;
-    private long _postCursor;
-    private bool _postLoading;
+    private const int ListPageSize = 20;
+    private const int MaxVideos = 240;
+
+    private readonly List<VideoItem> _videos = [];
+    private readonly List<FollowUserRow> _allFollows = [];
+    private readonly List<FollowUserRow> _allLives = [];
+    private readonly HashSet<string> _videoIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _liveUids = new(StringComparer.Ordinal);
+    private int _index = -1;
+    private int _feedGeneration;
+    private int _listGeneration;
+    private long _cursor;
+    private bool _feedMore = true;
+    private bool _feedBusy;
+    private bool _listBusy;
+    private long _followNext;
+    private bool _followMore = true;
+    private int _followTotal;
+    private int _sortSource = 4;
+    private string _search = string.Empty;
+    private bool _loaded;
+    private bool _loggedInLastLoad;
+    private VideoItem? _current;
+    private VideoItem? _next;
+    private string _statusText = string.Empty;
+    private Visibility _statusVisibility = Visibility.Collapsed;
+    private Visibility _loadingVisibility = Visibility.Collapsed;
+    private Visibility _listLoadingVisibility = Visibility.Collapsed;
+    private string _listStatus = string.Empty;
+    private Visibility _listStatusVisibility = Visibility.Collapsed;
+
+    public FollowingViewModel()
+    {
+    }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public ObservableCollection<RelationUserRow> Users { get; } = [];
+    /// <summary>左栏的行：小节头（<see cref="FollowSectionRow"/>）与用户行（<see cref="FollowUserRow"/>）混排。</summary>
+    public ObservableCollection<object> ListItems { get; } = [];
 
-    public ObservableCollection<RelationPostRow> Posts { get; } = [];
+    /// <summary>收起后的头像条：直播在前、普通关注在后，和官方 72px 窄条一致。</summary>
+    public ObservableCollection<FollowUserRow> RailItems { get; } = [];
 
-    public bool IsFollowing => _isFollowing;
-
-    public bool IsLoading => _isLoading;
-
-    public RelationUserRow? SelectedUser => _selectedUser;
-
-    public string SelectedNickname => _selectedUser?.Nickname ?? string.Empty;
-
-    public string SelectedInitials => _selectedUser?.Initials ?? string.Empty;
-
-    public ImageSource? SelectedAvatar => _selectedUser?.Avatar;
-
-    public string SelectedHandle => _selectedUser?.Handle ?? string.Empty;
-
-    public string SelectedStats => _selectedUser?.Stats ?? string.Empty;
-
-    public string SelectedSignature => _selectedUser?.Signature ?? string.Empty;
-
-    public string SelectedBadge => _selectedUser?.Badge ?? string.Empty;
-
-    public Visibility SelectedBadgeVisibility => _selectedUser?.BadgeVisibility ?? Visibility.Collapsed;
-
-    public Visibility SelectedSignatureVisibility => _selectedUser?.SignatureVisibility ?? Visibility.Collapsed;
-
-    public Visibility SelectedHandleVisibility => _selectedUser?.HandleVisibility ?? Visibility.Collapsed;
-
-    public string Status => _status;
-
-    public string PostStatus => _postStatus;
-
-    public string TotalText => _total > 0 ? WinDouYin.CountText.Format(_total) + " 人" : string.Empty;
-
-    public Visibility LoadingVisibility => _isLoading ? Visibility.Visible : Visibility.Collapsed;
-
-    public Visibility LoadMoreVisibility => !_isLoading && _hasMore ? Visibility.Visible : Visibility.Collapsed;
-
-    public Visibility StatusVisibility => _status.Length > 0 && !_isLoading ? Visibility.Visible : Visibility.Collapsed;
-
-    public Visibility DetailVisibility => _selectedUser is null ? Visibility.Collapsed : Visibility.Visible;
-
-    public Visibility DetailEmptyVisibility => _selectedUser is null ? Visibility.Visible : Visibility.Collapsed;
-
-    public Visibility PostStatusVisibility => _postStatus.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-
-    public Visibility MorePostsVisibility => !_postLoading && _postHasMore ? Visibility.Visible : Visibility.Collapsed;
-
-    /// <summary>清掉右侧详情（换账号/重读名单时，上一位用户的作品不能留着）。</summary>
-    private void ClearSelection()
+    public VideoItem? Current
     {
-        _selectedUser = null;
-        _postGen++;
-        Posts.Clear();
-        _postHasMore = false;
-        _postCursor = 0;
-        _postStatus = string.Empty;
-        Notify(nameof(SelectedUser));
-        NotifyDetailState();
+        get => _current;
+        private set
+        {
+            if (ReferenceEquals(_current, value))
+            {
+                return;
+            }
+
+            _current = value;
+            Raise(nameof(Current));
+            UpdateNext();
+            StatusVisibility = _statusText.Length > 0 && value is null ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
-    /// <summary>切关注/粉丝。已读过的档直接吃缓存，<paramref name="force"/> 才重读。</summary>
-    public async Task LoadAsync(bool following, bool force = false)
+    public VideoItem? Next => _next;
+
+    /// <summary>拖拽落位/取邻居用：当前下标与前后各一条。</summary>
+    public int CurrentIndex => _index;
+
+    public VideoItem? ItemAt(int direction)
     {
-        _isFollowing = following;
-        Notify(nameof(IsFollowing));
+        int index = _index + direction;
+        return index >= 0 && index < _videos.Count ? _videos[index] : null;
+    }
+
+    /// <summary>拖拽落位：画面已经滑到位，这里只把账面索引跟着挪过去。</summary>
+    public void GoToIndex(int index)
+    {
+        if (index < 0 || index >= _videos.Count || index == _index)
+        {
+            return;
+        }
+
+        _index = index;
+        Current = _videos[_index];
+        StatusText = string.Empty;
+    }
+
+    public string StatusText
+    {
+        get => _statusText;
+        private set
+        {
+            if (string.Equals(_statusText, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _statusText = value;
+            Raise(nameof(StatusText));
+            StatusVisibility = value.Length > 0 && _current is null ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    public Visibility StatusVisibility
+    {
+        get => _statusVisibility;
+        private set
+        {
+            if (_statusVisibility == value)
+            {
+                return;
+            }
+
+            _statusVisibility = value;
+            Raise(nameof(StatusVisibility));
+        }
+    }
+
+    public Visibility LoadingVisibility
+    {
+        get => _loadingVisibility;
+        private set
+        {
+            if (_loadingVisibility == value)
+            {
+                return;
+            }
+
+            _loadingVisibility = value;
+            Raise(nameof(LoadingVisibility));
+        }
+    }
+
+    public Visibility ListLoadingVisibility
+    {
+        get => _listLoadingVisibility;
+        private set
+        {
+            if (_listLoadingVisibility == value)
+            {
+                return;
+            }
+
+            _listLoadingVisibility = value;
+            Raise(nameof(ListLoadingVisibility));
+        }
+    }
+
+    public string ListStatus
+    {
+        get => _listStatus;
+        private set
+        {
+            if (string.Equals(_listStatus, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _listStatus = value;
+            Raise(nameof(ListStatus));
+            ListStatusVisibility = value.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    public Visibility ListStatusVisibility
+    {
+        get => _listStatusVisibility;
+        private set
+        {
+            if (_listStatusVisibility == value)
+            {
+                return;
+            }
+
+            _listStatusVisibility = value;
+            Raise(nameof(ListStatusVisibility));
+        }
+    }
+
+    public string SortLabel => _sortSource switch
+    {
+        1 => "最近关注",
+        3 => "最早关注",
+        _ => "综合排序",
+    };
+
+    public int SortSource => _sortSource;
+
+    public string SearchText => _search;
+
+    public bool HasMoreFollows => _followMore && !_listBusy;
+
+    /// <summary>页面第一次进场：登录态变了就重来，否则沿用已有账面（页面是缓存页）。</summary>
+    public async Task EnsureLoadedAsync(CancellationToken ct = default)
+    {
+        bool loggedIn = FeedService.Feed.IsLoggedIn;
+        if (_loaded && loggedIn == _loggedInLastLoad)
+        {
+            return;
+        }
+
+        _loaded = true;
+        _loggedInLastLoad = loggedIn;
+        await RefreshAsync(ct);
+    }
+
+    /// <summary>切进这一页/登录态变化时整页重来：视频流回首页，左栏回第一页。</summary>
+    public async Task RefreshAsync(CancellationToken ct = default)
+    {
+        int feedGen = ++_feedGeneration;
+        int listGen = ++_listGeneration;
+        _videos.Clear();
+        _videoIds.Clear();
+        _allLives.Clear();
+        _liveUids.Clear();
+        _index = -1;
+        _cursor = 0;
+        _feedMore = true;
+        Current = null;
+        UpdateNext();
+        StatusText = string.Empty;
+        LoadingVisibility = Visibility.Visible;
 
         if (!FeedService.Feed.IsLoggedIn)
         {
-            Users.Clear();
-            _total = 0;
-            _hasMore = false;
-            _status = "登录后可以查看关注和粉丝";
-            _loadedFollowing = false;
-            _loadedFollowers = false;
-            ClearSelection();
-            NotifyState();
+            LoadingVisibility = Visibility.Collapsed;
+            StatusText = "登录后才会出现关注内容";
+            RebuildList();
             return;
         }
 
-        string uid = FeedService.Feed.MyUid;
-        if (!force && _loadedUid == uid && (following ? _loadedFollowing : _loadedFollowers))
-        {
-            return;
-        }
-
-        await _loadLock.WaitAsync();
         try
         {
-            int gen = ++_gen;
-            _isLoading = true;
-            _status = string.Empty;
-            ClearSelection();
-            NotifyState();
-
-            NativeUserPage page = following
-                ? await FeedService.Feed.FollowingAsync(0, 20, CancellationToken.None)
-                : await FeedService.Feed.FollowersAsync(0, 20, CancellationToken.None);
-            if (gen != _gen)
+            // 先要视频流；左栏随后单独跑——两路共用发送闸，反正也是串行。
+            NativeFollowPage page = await FeedService.Feed.FollowFeedAsync(0, 0, ct);
+            if (feedGen != _feedGeneration)
             {
                 return;
             }
 
-            Users.Clear();
-            foreach (NativeUser user in page.Items)
+            AppendFeed(page);
+            if (_videos.Count > 0)
             {
-                Users.Add(new RelationUserRow(user));
-            }
-
-            _nextMaxTime = page.NextMaxTime;
-            _hasMore = page.HasMore;
-            _total = page.Total;
-            _status = page.Items.Count == 0 ? "这里还没有人" : string.Empty;
-            _loadedUid = uid;
-            if (following)
-            {
-                _loadedFollowing = true;
+                _index = 0;
+                Current = _videos[0];
             }
             else
             {
-                _loadedFollowers = true;
+                StatusText = page.Note.Length > 0 ? page.Note : "关注的人暂时没有新作品";
             }
-
-            Notify(nameof(TotalText));
-            NotifyState();
         }
         catch (Exception ex)
         {
-            _status = "读取失败：" + ex.Message;
-            NotifyState();
+            if (feedGen == _feedGeneration)
+            {
+                StatusText = "关注流没取到：" + ex.Message;
+            }
         }
         finally
         {
-            _isLoading = false;
-            NotifyState();
-            _loadLock.Release();
+            if (feedGen == _feedGeneration)
+            {
+                LoadingVisibility = Visibility.Collapsed;
+            }
         }
+
+        await ReloadFollowsAsync(listGen, ct);
     }
 
-    public async Task LoadMoreAsync()
+    /// <summary>舞台往前一条：列表见底就续一页；续完还是见底就停在原处。</summary>
+    public async Task MoveNextAsync(CancellationToken ct = default)
     {
-        if (_isLoading || !_hasMore)
+        int start = _index;
+        if (_index + 1 >= _videos.Count)
+        {
+            await LoadMoreFeedAsync(ct);
+        }
+
+        if (_feedGeneration == 0 || _index != start)
         {
             return;
         }
 
-        await _loadLock.WaitAsync();
-        try
+        if (_index + 1 < _videos.Count)
         {
-            int gen = _gen;
-            _isLoading = true;
-            NotifyState();
-
-            NativeUserPage page = _isFollowing
-                ? await FeedService.Feed.FollowingAsync(_nextMaxTime, 20, CancellationToken.None)
-                : await FeedService.Feed.FollowersAsync(_nextMaxTime, 20, CancellationToken.None);
-            if (gen != _gen)
-            {
-                return;
-            }
-
-            HashSet<string> seen = [.. Users.Select(static u => u.Uid)];
-            foreach (NativeUser user in page.Items)
-            {
-                if (seen.Add(user.Uid))
-                {
-                    Users.Add(new RelationUserRow(user));
-                }
-            }
-
-            _nextMaxTime = page.NextMaxTime;
-            _hasMore = page.HasMore;
-            _total = page.Total;
-            Notify(nameof(TotalText));
-            NotifyState();
+            _index++;
+            Current = _videos[_index];
+            PrefetchIfNearEnd();
         }
-        catch (Exception ex)
+        else
         {
-            _status = "读取失败：" + ex.Message;
-            NotifyState();
-        }
-        finally
-        {
-            _isLoading = false;
-            NotifyState();
-            _loadLock.Release();
+            StatusText = "没有更多了";
         }
     }
 
-    /// <summary>选中一个用户：清掉上一位的作品，按 sec_uid 读第一页。</summary>
-    public async Task SelectUserAsync(RelationUserRow user)
+    /// <summary>上一条只在已取到的列表里回退，不重取。</summary>
+    public void MovePrevious()
     {
-        _selectedUser = user;
-        _postGen++;
-        Posts.Clear();
-        _postHasMore = false;
-        _postCursor = 0;
-        _postStatus = "正在读取作品…";
-        Notify(nameof(SelectedUser));
-        NotifyDetailState();
-
-        await LoadPostsAsync(user.SecUid, 0, _postGen);
+        if (_index > 0)
+        {
+            _index--;
+            Current = _videos[_index];
+            StatusText = string.Empty;
+        }
     }
 
-    public async Task LoadMorePostsAsync()
+    /// <summary>搜索框：只过滤左栏（视频流不受影响），本地过滤已加载的关注行。</summary>
+    public void SetSearch(string text)
     {
-        if (_selectedUser is null || _postLoading || !_postHasMore)
+        string next = (text ?? string.Empty).Trim();
+        if (string.Equals(_search, next, StringComparison.Ordinal))
         {
             return;
         }
 
-        await LoadPostsAsync(_selectedUser.SecUid, _postCursor, _postGen);
+        _search = next;
+        RebuildList();
     }
 
-    private async Task LoadPostsAsync(string secUid, long cursor, int gen)
+    /// <summary>排序档变化：只重取左栏（官方三个档就是 source_type 4/1/3）。</summary>
+    public async Task SetSortAsync(int sourceType, CancellationToken ct = default)
     {
-        await _postLock.WaitAsync();
+        if (_sortSource == sourceType)
+        {
+            return;
+        }
+
+        _sortSource = sourceType;
+        Raise(nameof(SortLabel));
+        Raise(nameof(SortSource));
+        int gen = ++_listGeneration;
+        _allFollows.Clear();
+        _followNext = 0;
+        _followMore = true;
+        RebuildList();
+        await ReloadFollowsAsync(gen, ct);
+    }
+
+    /// <summary>左栏滚到底：按 min_time 续页。服务端 has_more 常是 0，所以只看 next 与条数。</summary>
+    public async Task LoadMoreFollowsAsync(CancellationToken ct = default)
+    {
+        if (_listBusy || !_followMore || FeedService.Feed.IsLoggedIn == false)
+        {
+            return;
+        }
+
+        int gen = _listGeneration;
+        _listBusy = true;
+        ListLoadingVisibility = Visibility.Visible;
         try
         {
-            _postLoading = true;
-            NotifyDetailState();
-
-            NativeUserPostPage page = await FeedService.Feed.UserPostsAsync(secUid, cursor, 18, CancellationToken.None);
-            if (gen != _postGen)
+            NativeUserPage page = await FeedService.Feed.FollowingSidebarAsync(_followNext, _sortSource, ListPageSize, ct);
+            if (gen != _listGeneration)
             {
                 return;
             }
 
-            if (cursor == 0)
-            {
-                Posts.Clear();
-            }
-
-            HashSet<string> seen = [.. Posts.Select(static p => p.Id)];
-            foreach (NativeCard card in page.Items)
-            {
-                if (seen.Add(card.Id))
-                {
-                    Posts.Add(new RelationPostRow(card));
-                }
-            }
-
-            _postCursor = page.MaxCursor;
-            _postHasMore = page.HasMore;
-            _postStatus = Posts.Count == 0 ? "还没有作品" : string.Empty;
+            int added = AppendFollows(page);
+            _followNext = page.NextMaxTime;
+            _followMore = added > 0 && page.NextMaxTime > 0;
+            _followTotal = page.Total;
+            RebuildList();
         }
         catch (Exception ex)
         {
-            if (gen == _postGen)
+            if (gen == _listGeneration)
             {
-                _postStatus = "作品读取失败：" + ex.Message;
+                ListStatus = "关注列表没取到：" + ex.Message;
             }
         }
         finally
         {
-            _postLoading = false;
-            if (gen == _postGen)
+            if (gen == _listGeneration)
             {
-                NotifyDetailState();
+                _listBusy = false;
+                ListLoadingVisibility = Visibility.Collapsed;
+            }
+        }
+    }
+
+    private async Task ReloadFollowsAsync(int generation, CancellationToken ct)
+    {
+        _allFollows.Clear();
+        _followNext = 0;
+        _followMore = true;
+        RebuildList();
+        if (!FeedService.Feed.IsLoggedIn)
+        {
+            return;
+        }
+
+        _listBusy = true;
+        ListLoadingVisibility = Visibility.Visible;
+        ListStatus = string.Empty;
+        try
+        {
+            NativeUserPage page = await FeedService.Feed.FollowingSidebarAsync(0, _sortSource, ListPageSize, ct);
+            if (generation != _listGeneration)
+            {
+                return;
             }
 
-            _postLock.Release();
+            int added = AppendFollows(page);
+            _followNext = page.NextMaxTime;
+            _followMore = added > 0 && page.NextMaxTime > 0;
+            _followTotal = page.Total;
+            RebuildList();
         }
-    }
-
-    private void NotifyState()
-    {
-        Notify(nameof(IsLoading));
-        Notify(nameof(Status));
-        Notify(nameof(TotalText));
-        Notify(nameof(LoadingVisibility));
-        Notify(nameof(LoadMoreVisibility));
-        Notify(nameof(StatusVisibility));
-    }
-
-    private void NotifyDetailState()
-    {
-        Notify(nameof(PostStatus));
-        Notify(nameof(DetailVisibility));
-        Notify(nameof(DetailEmptyVisibility));
-        Notify(nameof(PostStatusVisibility));
-        Notify(nameof(MorePostsVisibility));
-        Notify(nameof(SelectedNickname));
-        Notify(nameof(SelectedInitials));
-        Notify(nameof(SelectedAvatar));
-        Notify(nameof(SelectedHandle));
-        Notify(nameof(SelectedStats));
-        Notify(nameof(SelectedSignature));
-        Notify(nameof(SelectedBadge));
-        Notify(nameof(SelectedBadgeVisibility));
-        Notify(nameof(SelectedSignatureVisibility));
-        Notify(nameof(SelectedHandleVisibility));
-    }
-
-    private void Notify(params string[] names)
-    {
-        foreach (string name in names)
+        catch (Exception ex)
         {
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+            if (generation == _listGeneration)
+            {
+                ListStatus = "关注列表没取到：" + ex.Message;
+            }
+        }
+        finally
+        {
+            if (generation == _listGeneration)
+            {
+                _listBusy = false;
+                ListLoadingVisibility = Visibility.Collapsed;
+            }
         }
     }
+
+    private int AppendFollows(NativeUserPage page)
+    {
+        int added = 0;
+        foreach (NativeUser user in page.Items)
+        {
+            if (user.Uid.Length == 0 || _allFollows.Any(r => r.Uid == user.Uid))
+            {
+                continue;
+            }
+
+            _allFollows.Add(new FollowUserRow(user));
+            added++;
+        }
+
+        return added;
+    }
+
+    private void AppendFeed(NativeFollowPage page)
+    {
+        foreach (NativeCard card in page.Videos)
+        {
+            if (card.Id.Length == 0 || !_videoIds.Add(card.Id) || _videos.Count >= MaxVideos)
+            {
+                continue;
+            }
+
+            _videos.Add(ItemOf(card));
+        }
+
+        foreach (NativeLiveUser live in page.Lives)
+        {
+            if (live.Uid.Length == 0 || !_liveUids.Add(live.Uid))
+            {
+                continue;
+            }
+
+            _allLives.Add(new FollowUserRow(live));
+        }
+
+        _cursor = page.NextCursor;
+        _feedMore = page.HasMore && _videos.Count < MaxVideos;
+        UpdateNext();
+        RebuildList();
+    }
+
+    private async Task LoadMoreFeedAsync(CancellationToken ct)
+    {
+        if (_feedBusy || !_feedMore)
+        {
+            return;
+        }
+
+        int gen = _feedGeneration;
+        _feedBusy = true;
+        try
+        {
+            NativeFollowPage page = await FeedService.Feed.FollowFeedAsync(_cursor, 2, ct);
+            if (gen != _feedGeneration)
+            {
+                return;
+            }
+
+            int before = _videos.Count;
+            AppendFeed(page);
+            if (_videos.Count == before && page.Lives.Count == 0)
+            {
+                _feedMore = false;
+            }
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 关注流续页抛了 " + ex.GetType().Name + " · " + ex.Message);
+            StatusText = "关注流续页没取到";
+        }
+        finally
+        {
+            if (gen == _feedGeneration)
+            {
+                _feedBusy = false;
+            }
+        }
+    }
+
+    private void PrefetchIfNearEnd()
+    {
+        if (_feedMore && !_feedBusy && _videos.Count - _index <= 2)
+        {
+            _ = LoadMoreFeedAsync(CancellationToken.None);
+        }
+    }
+
+    private void UpdateNext()
+    {
+        VideoItem? next = _index >= 0 && _index + 1 < _videos.Count ? _videos[_index + 1] : null;
+        if (ReferenceEquals(_next, next))
+        {
+            return;
+        }
+
+        _next = next;
+        Raise(nameof(Next));
+    }
+
+    private void RebuildList()
+    {
+        string query = _search;
+        List<FollowUserRow> lives = query.Length == 0
+            ? [.. _allLives]
+            : [.. _allLives.Where(r => r.Nickname.Contains(query, StringComparison.OrdinalIgnoreCase))];
+        List<FollowUserRow> follows = query.Length == 0
+            ? [.. _allFollows]
+            : [.. _allFollows.Where(r => r.Nickname.Contains(query, StringComparison.OrdinalIgnoreCase))];
+
+        ListItems.Clear();
+        RailItems.Clear();
+        if (lives.Count > 0)
+        {
+            ListItems.Add(new FollowSectionRow("正在直播(" + lives.Count + ")"));
+            foreach (FollowUserRow live in lives)
+            {
+                ListItems.Add(live);
+                RailItems.Add(live);
+            }
+        }
+
+        string followHeader = query.Length == 0 && _followTotal > 0
+            ? "我的关注(" + Math.Max(_followTotal, _allFollows.Count) + ")"
+            : "我的关注(" + follows.Count + ")";
+        ListItems.Add(new FollowSectionRow(followHeader));
+        foreach (FollowUserRow row in follows)
+        {
+            ListItems.Add(row);
+            RailItems.Add(row);
+        }
+
+        ListStatus = _allFollows.Count == 0 && _allLives.Count == 0
+            ? (FeedService.Feed.IsLoggedIn ? "还没有关注任何人" : "登录后才会出现关注列表")
+            : query.Length > 0 && follows.Count == 0 && lives.Count == 0 ? "没有匹配的用户"
+            : string.Empty;
+    }
+
+    private static VideoItem ItemOf(NativeCard card) => new(
+        card.Id, card.Desc, card.Author, card.Play, card.Cover, card.CreateTime,
+        card.SecUid, card.AuthorId, card.Avatar, card.Digg, card.Comment, card.Collect, card.Share,
+        card.Width, card.Height, card.Qualities, card.Music);
+
+    private void Raise([CallerMemberName] string name = "") =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }

@@ -19,6 +19,9 @@ internal sealed partial class HttpRangeStream : Stream
     private static readonly HttpClient Http = new();
 
     private readonly string _url;
+
+    // 跨进程认人用的键：整条地址每次播放都会换签名/节点，只有 /video/tos/… 对象后缀不变
+    private readonly string _diskKey;
     private readonly Lock _gate = new();
 
     // Media Foundation 会从自己的线程上同时喂视频与音频解码器，读取与 seek 必须串行，
@@ -37,7 +40,11 @@ internal sealed partial class HttpRangeStream : Stream
     // 读前向同一时刻只允许一根链在跑：视频与音频两条读线程都在填块，不然会各发一份重复请求
     private int _warmBusy;
 
-    public HttpRangeStream(string url) => _url = url;
+    public HttpRangeStream(string url)
+    {
+        _url = url;
+        _diskKey = VideoDiskCache.KeyOf(url);
+    }
 
     public override bool CanRead => true;
 
@@ -268,11 +275,23 @@ internal sealed partial class HttpRangeStream : Stream
     {
         // 按 1MB 对齐块取：块号=起点/1MB。命中缓存直接把槽内容拷进本流的工作缓冲——回看/切回来的地址一个网络请求都不用发
         long blockStart = from / MediaCache.BlockSize * MediaCache.BlockSize;
-        if (MediaCache.TryGet(_url, blockStart / MediaCache.BlockSize, _chunk, out int length, out long totalLength))
+        long block = blockStart / MediaCache.BlockSize;
+        if (MediaCache.TryGet(_url, block, _chunk, out int length, out long totalLength))
         {
             _chunkStart = blockStart;
             _chunkLength = length;
             _length = totalLength;
+            WarmAhead(blockStart, totalLength);
+            return;
+        }
+
+        // 再退一步查磁盘：上一进程看过的视频（含重新打开后的推荐页）这里就能直接起播
+        if (VideoDiskCache.TryRead(_diskKey, block, _chunk, out length, out totalLength))
+        {
+            _chunkStart = blockStart;
+            _chunkLength = length;
+            _length = totalLength;
+            MediaCache.Put(_url, block, _chunk, length, totalLength);
             WarmAhead(blockStart, totalLength);
             return;
         }
@@ -348,19 +367,27 @@ internal sealed partial class HttpRangeStream : Stream
 
     private async Task CacheBlockAsync(long blockStart, CancellationToken ct)
     {
-        using HttpResponseMessage response = await Http.SendAsync(
-            NewRequest(_url, blockStart, blockStart + MediaCache.BlockSize - 1),
-            HttpCompletionOption.ResponseHeadersRead,
-            ct).ConfigureAwait(false);
-
-        if (response.StatusCode != HttpStatusCode.PartialContent)
-        {
-            return;
-        }
-
+        long block = blockStart / MediaCache.BlockSize;
         byte[] buffer = MediaCache.RentBuffer();
         try
         {
+            // 磁盘里已经有这一块就不必再走网络，直接回填内存
+            if (VideoDiskCache.TryRead(_diskKey, block, buffer, out int diskLength, out long diskTotal))
+            {
+                MediaCache.Put(_url, block, buffer, diskLength, diskTotal);
+                return;
+            }
+
+            using HttpResponseMessage response = await Http.SendAsync(
+                NewRequest(_url, blockStart, blockStart + MediaCache.BlockSize - 1),
+                HttpCompletionOption.ResponseHeadersRead,
+                ct).ConfigureAwait(false);
+
+            if (response.StatusCode != HttpStatusCode.PartialContent)
+            {
+                return;
+            }
+
             int got = 0;
             using Stream body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             int n;
@@ -374,7 +401,8 @@ internal sealed partial class HttpRangeStream : Stream
             // 和同步路径同一条规矩：只有拿满这一块才进缓存，短读的块留着会让后续读取吃到空洞
             if (total > 0 && got == Math.Min((long)MediaCache.BlockSize, total - blockStart))
             {
-                MediaCache.Put(_url, blockStart / MediaCache.BlockSize, buffer, got, total);
+                MediaCache.Put(_url, block, buffer, got, total);
+                VideoDiskCache.RequestWrite(_diskKey, block, buffer, got, total);
             }
         }
         finally
@@ -403,6 +431,17 @@ internal sealed partial class HttpRangeStream : Stream
                 _chunkStart = 0;
                 _chunkLength = length;
                 _length = totalLength;
+                return;
+            }
+
+            // 首块在磁盘里（上一进程播过）就不用发这一发请求，起播直接走本地
+            if (VideoDiskCache.TryRead(_diskKey, 0, _chunk, out length, out totalLength))
+            {
+                _chunkStart = 0;
+                _chunkLength = length;
+                _length = totalLength;
+                MediaCache.Put(_url, 0, _chunk, length, totalLength);
+                MfLog.Write($"cache: 首块磁盘命中 {length}B/{totalLength}B · {_diskKey}");
                 return;
             }
         }
@@ -452,6 +491,7 @@ internal sealed partial class HttpRangeStream : Stream
         if (got == Math.Min(MediaCache.BlockSize, _length - blockStart))
         {
             MediaCache.Put(_url, blockStart / MediaCache.BlockSize, _chunk, got, _length);
+            VideoDiskCache.RequestWrite(_diskKey, blockStart / MediaCache.BlockSize, _chunk, got, _length);
         }
     }
 
