@@ -3,8 +3,10 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Storage.Streams;
 using Windows.System;
@@ -29,6 +31,10 @@ public sealed partial class MessagesPanel : UserControl
     private bool _emojiBuilt;
     private bool _sending;
 
+    /// <summary>引用跳转落点的高亮记账：同一时间只亮一行，淡出结束自己收。</summary>
+    private Storyboard? _flashBoard;
+    private Border? _flashLayer;
+
     public MessagesPanel()
     {
         InitializeComponent();
@@ -43,7 +49,7 @@ public sealed partial class MessagesPanel : UserControl
 
     public async Task OpenAsync()
     {
-        PickerPanel.Visibility = Visibility.Collapsed;
+        PickerFlyout.Hide();
         await Messages.LoadAsync();
         _ = PrefetchPickerAsync();
     }
@@ -75,14 +81,16 @@ public sealed partial class MessagesPanel : UserControl
     /// <summary>收起面板：聊天窗也一并收掉，下次打开回到会话列表。</summary>
     public void Close()
     {
-        PickerPanel.Visibility = Visibility.Collapsed;
+        PickerFlyout.Hide();
+        StopFlash();
         Messages.CloseChat();
         ClearInput();
     }
 
     public void Reset()
     {
-        PickerPanel.Visibility = Visibility.Collapsed;
+        PickerFlyout.Hide();
+        StopFlash();
         ClearInput();
         Messages.Reset();
     }
@@ -94,25 +102,25 @@ public sealed partial class MessagesPanel : UserControl
             return;
         }
 
-        PickerPanel.Visibility = Visibility.Collapsed;
+        PickerFlyout.Hide();
+        StopFlash();
         await Messages.OpenChatAsync(row);
         ScrollChatToEnd();
     }
 
     private void OnChatBackClick(object sender, RoutedEventArgs e)
     {
-        PickerPanel.Visibility = Visibility.Collapsed;
+        PickerFlyout.Hide();
+        StopFlash();
         Messages.CloseChat();
     }
 
-    private void OnShareTapped(object sender, TappedRoutedEventArgs e)
+    private void OnShareClick(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { Tag: string id } || id.Length == 0)
         {
             return;
         }
-
-        e.Handled = true;
 
         // 视频列表取当前会话里已加载的分享卡（按聊天顺序、同一条视频只留一次），
         // 带着它进详情页，上一/下一就在这组上下文里走。
@@ -145,31 +153,173 @@ public sealed partial class MessagesPanel : UserControl
     private async void OnOlderClick(object sender, RoutedEventArgs e) =>
         await Messages.LoadOlderAsync();
 
-    private async void OnEmojiToggleClick(object sender, RoutedEventArgs e)
+    /// <summary>点引用：跳到被回复那条（没加载就先往上翻几页），并把落点那一行淡入淡出高亮一下。</summary>
+    private async void OnQuoteClick(object sender, RoutedEventArgs e)
     {
-        if (PickerPanel.Visibility == Visibility.Visible)
+        if (sender is not Button { Tag: ChatMessageRow source })
         {
-            PickerPanel.Visibility = Visibility.Collapsed;
             return;
         }
 
-        PickerPanel.Visibility = Visibility.Visible;
+        ChatMessageRow? target = await Messages.LocateQuotedRowAsync(source);
+        if (target is null)
+        {
+            // 找不到时 ViewModel 已经把话写在发送状态那一行。
+            return;
+        }
+
+        // 翻页后整表重建，给系统一拍把容器实例化出来再滚、再高亮（与 ScrollChatToEnd 同口径）。
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            ChatList.ScrollIntoView(target);
+            FlashRow(target);
+        });
+    }
+
+    /// <summary>高亮落点那一行：淡入 180ms → 停 1.1s → 淡出 700ms。纯代码驱动，不进 ViewModel。</summary>
+    private void FlashRow(ChatMessageRow target)
+    {
+        StopFlash();
+
+        if (FindFlashLayer(ChatList.ContainerFromItem(target) as DependencyObject) is not Border layer)
+        {
+            return;
+        }
+
+        var board = new Storyboard();
+        board.Children.Add(FadeAnimation(0, 1, 180, 0));
+        board.Children.Add(FadeAnimation(1, 0, 700, 1_100));
+        foreach (DoubleAnimation animation in board.Children)
+        {
+            Storyboard.SetTargetProperty(animation, "Opacity");
+        }
+
+        Storyboard.SetTarget(board, layer);
+        board.Completed += (_, _) => StopFlash();
+
+        layer.Opacity = 0;
+        board.Begin();
+
+        _flashBoard = board;
+        _flashLayer = layer;
+    }
+
+    private static DoubleAnimation FadeAnimation(double from, double to, int durationMs, int beginMs) => new()
+    {
+        From = from,
+        To = to,
+        Duration = TimeSpan.FromMilliseconds(durationMs),
+        BeginTime = TimeSpan.FromMilliseconds(beginMs),
+    };
+
+    /// <summary>从列表项容器往下找模板里那层高亮底（Tag="flash" 的 Border）。</summary>
+    private static Border? FindFlashLayer(DependencyObject? node)
+    {
+        if (node is null)
+        {
+            return null;
+        }
+
+        if (node is Border { Tag: "flash" } layer)
+        {
+            return layer;
+        }
+
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+        {
+            if (FindFlashLayer(VisualTreeHelper.GetChild(node, i)) is { } hit)
+            {
+                return hit;
+            }
+        }
+
+        return null;
+    }
+
+    private void StopFlash()
+    {
+        _flashBoard?.Stop();
+        _flashBoard = null;
+        if (_flashLayer is not null)
+        {
+            _flashLayer.Opacity = 0;
+            _flashLayer = null;
+        }
+    }
+
+    /// <summary>表情面板挂在输入框上（以整条输入框为锚点，弹层水平居中）；按钮只负责开合。</summary>
+    private void OnEmojiClick(object sender, RoutedEventArgs e)
+    {
+        if (PickerFlyout.IsOpen)
+        {
+            PickerFlyout.Hide();
+            return;
+        }
+
+        FlyoutBase.ShowAttachedFlyout(ChatInput);
+    }
+
+    /// <summary>Flyout 打开：按当前选中的页签刷新（表情表建一次，表情包按 tab 取）。</summary>
+    private async void OnPickerFlyoutOpened(object? sender, object e)
+    {
         await RefreshPickerAsync();
     }
 
-    private async void OnPickerTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    private bool _pickerRefreshQueued;
+
+    private void OnPickerTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        if (PickerPanel is null || PickerPanel.Visibility != Visibility.Visible)
+        if (PickerFlyout is null || !PickerFlyout.IsOpen)
         {
             return;
         }
 
-        await RefreshPickerAsync();
+        // SelectorBar 抛 SelectionChanged 时，item 的选中态可能还没落定；挪到下一拍再读，
+        // 否则第一下点击会按旧页签刷新（表现为要来回切一次才跳对）。
+        QueuePickerRefresh();
+    }
+
+    /// <summary>兜底：个别情况下第一次点击只落到焦点、没提交选择；这里把被点的页签补成选中。</summary>
+    private void OnPickerTabItemTapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (PickerFlyout is null || !PickerFlyout.IsOpen)
+        {
+            return;
+        }
+
+        if (sender is SelectorBarItem item && !item.IsSelected)
+        {
+            item.IsSelected = true;
+            QueuePickerRefresh();
+        }
+    }
+
+    /// <summary>把同一拍里的多次页签点击并成一次刷新，刷新时读最终选中的页签。</summary>
+    private void QueuePickerRefresh()
+    {
+        if (_pickerRefreshQueued)
+        {
+            return;
+        }
+
+        _pickerRefreshQueued = true;
+        DispatcherQueue.TryEnqueue(async () =>
+        {
+            _pickerRefreshQueued = false;
+            if (PickerFlyout is null || !PickerFlyout.IsOpen)
+            {
+                return;
+            }
+
+            await RefreshPickerAsync();
+        });
     }
 
     private async Task RefreshPickerAsync()
     {
-        bool stickers = StickerTab.IsSelected;
+        bool stickers = PickerTabs.SelectedItem is null
+            ? StickerTab.IsSelected
+            : PickerTabs.SelectedItem as SelectorBarItem == StickerTab;
         EmojiPane.Visibility = stickers ? Visibility.Collapsed : Visibility.Visible;
         StickerPane.Visibility = stickers ? Visibility.Visible : Visibility.Collapsed;
         if (stickers)
@@ -184,32 +334,42 @@ public sealed partial class MessagesPanel : UserControl
 
     private StickerSource SelectedStickerPane()
     {
-        if (StickerPane is null)
+        if (StickerTabs is null)
         {
             return StickerSource.Trending;
         }
 
-        if (RecentStickerTab.IsSelected)
+        // 按 `SelectorBarItem?` 收一手再比：`SelectedItem` 是 object，直接拿它和具体 item 比，
+        // C# 会报 CS0252「可能非有意的引用比较」——这里要的正是引用比较（同一枚 item 实例），
+        // 把左边收成同类型就把这层意思写实了。
+        SelectorBarItem? selected = StickerTabs.SelectedItem as SelectorBarItem;
+        if (selected == RecentStickerTab)
         {
             return StickerSource.Recent;
         }
 
-        if (FavoriteStickerTab.IsSelected)
+        if (selected == FavoriteStickerTab)
         {
             return StickerSource.Favorite;
         }
 
-        return SearchStickerTab.IsSelected ? StickerSource.Search : StickerSource.Trending;
+        if (selected == SearchStickerTab)
+        {
+            return StickerSource.Search;
+        }
+
+        return StickerSource.Trending;
     }
 
-    private async void OnStickerTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    private void OnStickerTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        if (StickerPane is null || StickerPane.Visibility != Visibility.Visible)
+        if (PickerFlyout is null || !PickerFlyout.IsOpen || StickerPane is null || StickerPane.Visibility != Visibility.Visible)
         {
             return;
         }
 
-        await Messages.ShowStickerPaneAsync(SelectedStickerPane());
+        // 同上：等 SelectorBar 的选中态落定后再按 SelectedItem 取来源。
+        QueuePickerRefresh();
     }
 
     private async void OnStickerMoreClick(object sender, RoutedEventArgs e) =>
@@ -427,7 +587,7 @@ public sealed partial class MessagesPanel : UserControl
         if (ok)
         {
             ClearInput();
-            PickerPanel.Visibility = Visibility.Collapsed;
+            PickerFlyout.Hide();
             ScrollChatToEnd();
         }
 
@@ -447,7 +607,7 @@ public sealed partial class MessagesPanel : UserControl
         bool ok = await Messages.SendStickerAsync(sticker);
         if (ok)
         {
-            PickerPanel.Visibility = Visibility.Collapsed;
+            PickerFlyout.Hide();
             ScrollChatToEnd();
         }
 
@@ -480,21 +640,17 @@ public sealed partial class MessagesPanel : UserControl
     }
 }
 
-/// <summary>按消息种类挑气泡模板：系统提示居中，自己的靠右，别人的靠左。</summary>
+/// <summary>按消息种类挑模板：系统提示居中，其余消息都走同一条会话行（对方在左、自己在右）。</summary>
 public sealed partial class ChatTemplateSelector : DataTemplateSelector
 {
-    public DataTemplate? IncomingTemplate { get; set; }
-
-    public DataTemplate? OutgoingTemplate { get; set; }
+    public DataTemplate? MessageTemplate { get; set; }
 
     public DataTemplate? SystemTemplate { get; set; }
 
     protected override DataTemplate SelectTemplateCore(object item) =>
-        item is ChatMessageRow row
-            ? row.IsSystem
-                ? SystemTemplate ?? IncomingTemplate!
-                : row.IsMine ? OutgoingTemplate ?? IncomingTemplate! : IncomingTemplate!
-            : IncomingTemplate!;
+        item is ChatMessageRow { IsSystem: true }
+            ? SystemTemplate ?? MessageTemplate!
+            : MessageTemplate!;
 
     protected override DataTemplate SelectTemplateCore(object item, DependencyObject container) =>
         SelectTemplateCore(item);

@@ -94,6 +94,19 @@ public sealed partial class UserProfilePage : Page
         }
     }
 
+    /// <summary>
+    /// 热力图那张卡量到宽了：把可用宽交给 <see cref="UsageHeatmapViewModel.SetAvailableWidth"/> 换成"往左画几周"。
+    /// 这是"界面尺寸的出处"唯一进热力图 ViewModel 的一道口子——格子固定 16 DIP 不缩放，
+    /// 宽度只决定画几天（2026-10-22 口述"左边空缺的继续用过去的事格子填充"），
+    /// 纯 XAML 那头表达不了"缺出来的宽度用日子填"，只能报个数进去；列数没变时 VM 那头发空转，
+    /// 拖窗沿不会重排格子，也不会顶出横向滚动条。
+    /// 事件是老式 <c>SizeChangedEventHandler(object, SizeChangedEventArgs)</c>，sender 只能写 object。
+    /// </summary>
+    private void OnHeatmapSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        ViewModel.Heatmap.SetAvailableWidth(e.NewSize.Width);
+    }
+
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);

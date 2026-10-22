@@ -66,23 +66,44 @@ public sealed class MessageRow
 
 /// <summary>
 /// 聊天窗里的一条消息。正文 JSON 按消息类型拆成：文本（含 [码] → 表情图）、表情包、
-/// 图片、分享卡片、系统提示；界面按可见性挑一种画，头像/气泡方向由 <see cref="IsMine"/> 决定。
+/// 图片、分享卡片、系统提示；界面按可见性挑一种画。界面是「会话行」——没有彩色气泡，
+/// 但文字与引用一起装进系统卡片框住；头像与名字只在一次连续发言的第一条出现，
+/// 时间每条都出、统一一行放在消息下面；对方在左、自己在右，自己的名字用系统 Accent 标出。
 /// </summary>
 public sealed class ChatMessageRow
 {
+    /// <param name="showSenderName">这一条要不要出头像与名字：换人或隔了 5 分钟以上才出。</param>
+    /// <param name="quoteSender">被引用那条的昵称兜底（f18 里 nickname 缺失时由调用方按 uid 认）。</param>
     public ChatMessageRow(
-        NativeImMessage message, NativeConversation conversation, bool showTime, NativeImUser? sender = null, bool showSenderName = true)
+        NativeImMessage message, NativeConversation conversation,
+        NativeImUser? sender = null, bool showSenderName = true, string quoteSender = "")
     {
         IsMine = message.IsMine;
         IsSystem = message.MessageType is 1 or 1001;
         IsGroup = conversation.Type == 2;
+        ServerId = message.ServerId;
+        SortUs = message.SortUs;
+        ReferServerId = message.ReferServerId;
+        ReferSortUs = message.ReferSortUs;
 
         long timeMs = TimeOf(message);
-        TimeText = showTime && !IsSystem ? FormatTime(timeMs) : string.Empty;
+        // 时间不再跟着发言头分组，每条消息下面都出一行（系统提示本来就没有时间）。
+        TimeText = IsSystem ? string.Empty : FormatTime(timeMs);
         TimeVisibility = TimeText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        SenderName = sender?.DisplayName ?? string.Empty;
-        SenderNameVisibility = IsGroup && !IsMine && !IsSystem && showSenderName && SenderName.Length > 0
+        // 1:1 里对方的名字取会话标题；自己的写「我」。群聊里拿不到成员资料时留空，
+        // 发言头整行收起（头像仍是群头像/首字），不要编一个假名字。
+        SenderName = IsMine
+            ? "我"
+            : IsGroup
+                ? sender?.DisplayName ?? string.Empty
+                : conversation.Title;
+        bool header = !IsSystem && showSenderName;
+        PeerHeaderVisibility = header && !IsMine ? Visibility.Visible : Visibility.Collapsed;
+        MineHeaderVisibility = header && IsMine ? Visibility.Visible : Visibility.Collapsed;
+        PeerAvatarVisibility = PeerHeaderVisibility;
+        MineAvatarVisibility = MineHeaderVisibility;
+        PeerNameVisibility = PeerHeaderVisibility == Visibility.Visible && SenderName.Length > 0
             ? Visibility.Visible
             : Visibility.Collapsed;
 
@@ -97,6 +118,13 @@ public sealed class ChatMessageRow
             ? "我"
             : incomingName.Length > 0 ? incomingName[..1] : IsGroup ? "群" : "友";
 
+        // 引用回复：优先用 f18 里的 nickname，拿不到才用调用方补的名字（我 / 1:1 会话标题 / 群成员）。
+        string quoteName = message.ReferSenderName.Length > 0 ? message.ReferSenderName : quoteSender;
+        QuoteText = message.ReferText.Length > 0
+            ? quoteName.Length > 0 ? quoteName + "：" + message.ReferText : message.ReferText
+            : string.Empty;
+        QuoteVisibility = QuoteText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
         Parse(message);
     }
 
@@ -108,7 +136,40 @@ public sealed class ChatMessageRow
 
     public string SenderName { get; }
 
-    public Visibility SenderNameVisibility { get; }
+    /// <summary>发言头与头像按方向分两侧：对方在左、自己在右；连续同一人的后续消息两侧都收起。</summary>
+    public Visibility PeerHeaderVisibility { get; }
+
+    public Visibility MineHeaderVisibility { get; }
+
+    public Visibility PeerAvatarVisibility { get; }
+
+    public Visibility MineAvatarVisibility { get; }
+
+    public Visibility PeerNameVisibility { get; }
+
+    /// <summary>图片、贴纸、分享卡贴向自己那一侧。</summary>
+    public HorizontalAlignment AttachmentAlign => IsMine ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+
+    /// <summary>正文卡片只在「有文字」或「有引用」时出框；图片/贴纸/分享卡本身已经是框。</summary>
+    public Visibility BodyCardVisibility => TextVisibility == Visibility.Visible || QuoteVisibility == Visibility.Visible
+        ? Visibility.Visible
+        : Visibility.Collapsed;
+
+    /// <summary>引用回复块：没有 f18 或取不到摘要时收起。</summary>
+    public Visibility QuoteVisibility { get; }
+
+    /// <summary>「原发言者：摘要」；群聊里拿不到昵称时就只出摘要。</summary>
+    public string QuoteText { get; }
+
+    /// <summary>本条消息的 server id 与 sort：点引用时靠它们认人。</summary>
+    public long ServerId { get; }
+
+    public long SortUs { get; }
+
+    /// <summary>被引用那条的 server id / sort（f18.f1、f18.f8）；两个都缺就没法跳。</summary>
+    public long ReferServerId { get; }
+
+    public long ReferSortUs { get; }
 
     public string TimeText { get; }
 
@@ -1207,6 +1268,73 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// 点引用：先在已加载的行里认被回复那条（按 server id，缺 id 才按 sort）；
+    /// 没命中就往上翻最多 6 页再认。翻完还没有就把话写在发送状态那一行，不另开提示位。
+    /// </summary>
+    public async Task<ChatMessageRow?> LocateQuotedRowAsync(ChatMessageRow source)
+    {
+        ChatMessageRow? hit = MatchQuote(source);
+        for (int attempt = 0; hit is null && attempt < 6; attempt++)
+        {
+            if (!_hasMore || _chatLoading || _loadingOlder)
+            {
+                break;
+            }
+
+            int before = ChatRows.Count;
+            try
+            {
+                await LoadOlderAsync();
+            }
+            catch
+            {
+                break;
+            }
+
+            if (ChatRows.Count == before)
+            {
+                break;
+            }
+
+            hit = MatchQuote(source);
+        }
+
+        if (hit is null)
+        {
+            SetSendNote(source.ReferServerId == 0 && source.ReferSortUs == 0
+                ? "这条回复没带原消息的编号，跳不过去"
+                : "没找到被回复的那条消息（已翻到本地历史的最前面）");
+        }
+
+        return hit;
+    }
+
+    private ChatMessageRow? MatchQuote(ChatMessageRow source)
+    {
+        foreach (ChatMessageRow row in ChatRows)
+        {
+            if (source.ReferServerId > 0 && row.ServerId == source.ReferServerId)
+            {
+                return row;
+            }
+
+            if (source.ReferServerId == 0 && source.ReferSortUs > 0 && row.SortUs == source.ReferSortUs)
+            {
+                return row;
+            }
+        }
+
+        return null;
+    }
+
+    private void SetSendNote(string note)
+    {
+        _sendStatus = note;
+        Notify(nameof(SendStatus));
+        Notify(nameof(SendStatusVisibility));
+    }
+
     private void RebuildChatRows()
     {
         ChatRows.Clear();
@@ -1229,7 +1357,25 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             }
 
             bool showSender = showTime || message.SenderUid != previousSender;
-            ChatRows.Add(new ChatMessageRow(message, _chat, showTime, sender, showSender));
+            string quoteSender = string.Empty;
+            if (message.ReferType > 0 && message.ReferSenderName.Length == 0)
+            {
+                if (message.ReferSenderUid == FeedService.Feed.MyUid)
+                {
+                    quoteSender = "我";
+                }
+                else if (!group)
+                {
+                    quoteSender = _chat.Title;
+                }
+                else if (message.ReferSenderSecUid.Length > 0
+                    && _chatUsers.TryGetValue(message.ReferSenderSecUid, out NativeImUser? quoteUser))
+                {
+                    quoteSender = quoteUser.DisplayName;
+                }
+            }
+
+            ChatRows.Add(new ChatMessageRow(message, _chat, sender, showSender, quoteSender));
             previous = time;
             previousSender = message.SenderUid;
         }
