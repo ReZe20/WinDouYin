@@ -13,25 +13,4 @@
   <Project Path="WinDouYin.Contracts/WinDouYin.Contracts.csproj" />
   <Project Path="WinDouYin.Core/WinDouYin.Core.csproj" />
   <Project Path="WinDouYin.Douyin/WinDouYin.Douyin.csproj" />
-  <!--
-    解决方案文件夹「开源档」里那枚就是公开仓的应用工程（住 Public\，是 split\Sync-Public.ps1 的导出产物，
-    被本仓 .gitignore 整片挡着）。为什么非要一枚解决方案文件夹：.slnx 解析器不许同一个解决方案文件夹里
-    出现两个同名工程——直接平铺时报的是 Project name 'WinDouYin' already exists in the 'Root' solution folder，
-    而工程显示名取自文件名，Public\ 那份按设计必须仍叫 WinDouYin.csproj（外人 clone 后看到的应用名就是这个）。
-    解决方案文件夹的写法照 SDK 解析器要求来：属性是 Name 而不是 Path，且 Name 就是路径、首尾必须带斜杠
-    （写成 Path="/…/" 报 Missing or invalid 'Name' item in type 'Folder'，写成 Name="开源档" 报 must start and end with '/'）。
-    把它挂进来的目的：开源档 UI 也能在这一枚解决方案里 F5——它引用的 Contracts/Core/Douyin 都是 Public\ 下那几枚，
-    而 Public\WinDouYin.Douyin 盘上没有 Native/Signing/Service，档位自动落 Stub，起来自带空态。
-    两条代价：① 「生成解决方案」会连它一起编（多约 20 秒），F5 只起当前启动工程，不受影响；
-    ② 这枚工程的路径不在 git 里，换机器 clone 本仓后它显示「项目不可用」，先跑一次同步脚本就回来。
-    真数据那档仍走第一枚 WinDouYin/WinDouYin.csproj（Real 档）。
-  -->
-  <Folder Name="/开源档/" Type="SolutionFolder">
-    <Project Path="Public/WinDouYin/WinDouYin.csproj">
-      <Platform Solution="*|ARM64" Project="ARM64" />
-      <Platform Solution="*|x64" Project="x64" />
-      <Platform Solution="*|x86" Project="x86" />
-      <Deploy />
-    </Project>
-  </Folder>
 </Solution>
