@@ -1,14 +1,14 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Microsoft.UI.Xaml;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 
 namespace WinDouYin.ViewModels;
 
 /// <summary>
 /// 「朋友」页的账面：官方 <c>/friend</c> 只吃一条 <c>familiar/feed</c> 的竖向流。
 /// App 吃 <b>level=1「朋友推荐」</b>：每条带 `friend_recommend_info.label_user_list`，推荐人已经由
-/// <see cref="NativeCard.FriendRecommender"/> 摊平，页面在底部信息区显示「朋友 刘鼎业 推荐」。
+/// <see cref="VideoCard.FriendRecommender"/> 摊平，页面在底部信息区显示「朋友 刘鼎业 推荐」。
 /// 首页 6 条；回包 cursor 是这一发的时间戳，回传只会拿到同一批，续页用
 /// <c>cursor=0&amp;pull_type=2</c> 换一批，按 id 去重，直到没有新条为止。
 /// （level=2 是互关好友作品，没有推荐人字段，备用。）
@@ -127,7 +127,7 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
     /// <summary>页面第一次进场：登录态变了就重来，否则沿用已有账面（页面是缓存页）。</summary>
     public async Task EnsureLoadedAsync(CancellationToken ct = default)
     {
-        bool loggedIn = FeedService.Feed.IsLoggedIn;
+        bool loggedIn = Douyin.Feed.IsLoggedIn;
         if (_loaded && loggedIn == _loggedInLastLoad)
         {
             return;
@@ -150,7 +150,7 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
         StatusText = string.Empty;
         LoadingVisibility = Visibility.Visible;
 
-        if (!FeedService.Feed.IsLoggedIn)
+        if (!Douyin.Feed.IsLoggedIn)
         {
             LoadingVisibility = Visibility.Collapsed;
             StatusText = "登录后才会出现朋友内容";
@@ -159,7 +159,7 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
 
         try
         {
-            NativeFamiliarPage page = await FeedService.Feed.FamiliarFeedAsync(0, 0, ct);
+            FamiliarFeedPage page = await Douyin.Feed.FamiliarFeedAsync(0, 0, ct);
             if (gen != _generation)
             {
                 return;
@@ -234,7 +234,7 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
 
     private async Task LoadMoreAsync(CancellationToken ct)
     {
-        if (_busy || !_more || FeedService.Feed.IsLoggedIn == false)
+        if (_busy || !_more || Douyin.Feed.IsLoggedIn == false)
         {
             return;
         }
@@ -244,7 +244,7 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
         try
         {
             // level=1 的续页固定 cursor=0 + pull=2“换一批”；回包 cursor 是这一发的时间戳，回传只会重复同一批。
-            NativeFamiliarPage page = await FeedService.Feed.FamiliarFeedAsync(0, 2, ct);
+            FamiliarFeedPage page = await Douyin.Feed.FamiliarFeedAsync(0, 2, ct);
             if (gen != _generation)
             {
                 return;
@@ -282,9 +282,9 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
         }
     }
 
-    private void AppendFeed(NativeFamiliarPage page)
+    private void AppendFeed(FamiliarFeedPage page)
     {
-        foreach (NativeCard card in page.Videos)
+        foreach (VideoCard card in page.Videos)
         {
             if (card.Id.Length == 0 || !_videoIds.Add(card.Id) || _videos.Count >= MaxVideos)
             {
@@ -309,7 +309,7 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
         Raise(nameof(Next));
     }
 
-    private static VideoItem ItemOf(NativeCard card) => new(
+    private static VideoItem ItemOf(VideoCard card) => new(
         card.Id, card.Desc, card.Author, card.Play, card.Cover, card.CreateTime,
         card.SecUid, card.AuthorId, card.Avatar, card.Digg, card.Comment, card.Collect, card.Share,
         card.Width, card.Height, card.Qualities, card.Music, card.FriendRecommender);

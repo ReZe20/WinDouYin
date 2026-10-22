@@ -6,12 +6,11 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Storage.Streams;
 using Windows.System;
 using Windows.UI.Core;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 using WinDouYin.ViewModels;
 using WinDouYin.Views;
 
@@ -31,9 +30,8 @@ public sealed partial class MessagesPanel : UserControl
     private bool _emojiBuilt;
     private bool _sending;
 
-    /// <summary>引用跳转落点的高亮记账：同一时间只亮一行，淡出结束自己收。</summary>
-    private Storyboard? _flashBoard;
-    private Border? _flashLayer;
+    /// <summary>当前正放着落点高亮的那一个列表项容器（换会话、关面板、重铺列表时都要掐回 Normal，免得留着半截动画）。</summary>
+    private ListViewItem? _flashedItem;
 
     public MessagesPanel()
     {
@@ -67,7 +65,7 @@ public sealed partial class MessagesPanel : UserControl
 
         try
         {
-            if (FeedService.Feed.IsLoggedIn)
+            if (Douyin.Feed.IsLoggedIn)
             {
                 await Messages.EnsureStickersAsync();
                 await Messages.EnsureFavoritesAsync();
@@ -176,74 +174,35 @@ public sealed partial class MessagesPanel : UserControl
         });
     }
 
-    /// <summary>高亮落点那一行：淡入 180ms → 停 1.1s → 淡出 700ms。纯代码驱动，不进 ViewModel。</summary>
+    /// <summary>
+    /// 高亮落点那一行：动画（淡入 180ms → 停 1.1s → 淡出 700ms）整个写在
+    /// <c>ChatList.ItemContainerStyle</c> 的 <c>Flashed</c> 状态里，这里只把那个容器从 Normal 切到 Flashed。
+    /// 状态挂在列表项容器上而不是会话行里，是因为 WinUI 3 的 <see cref="VisualStateManager.GoToState"/>
+    /// 只接受 <see cref="Control"/>（包内 metadata 实测只有 GoToState(Control,…)、没有 UWP 的
+    /// GoToElementState），而会话行的根是 Grid；<see cref="ListViewItem"/> 本身就是 Control。
+    /// 先落一次 Normal：已经在 Flashed 的容器再切一次不会重播。
+    /// </summary>
     private void FlashRow(ChatMessageRow target)
     {
         StopFlash();
 
-        if (FindFlashLayer(ChatList.ContainerFromItem(target) as DependencyObject) is not Border layer)
+        if (ChatList.ContainerFromItem(target) is not ListViewItem item)
         {
             return;
         }
 
-        var board = new Storyboard();
-        board.Children.Add(FadeAnimation(0, 1, 180, 0));
-        board.Children.Add(FadeAnimation(1, 0, 700, 1_100));
-        foreach (DoubleAnimation animation in board.Children)
-        {
-            Storyboard.SetTargetProperty(animation, "Opacity");
-        }
-
-        Storyboard.SetTarget(board, layer);
-        board.Completed += (_, _) => StopFlash();
-
-        layer.Opacity = 0;
-        board.Begin();
-
-        _flashBoard = board;
-        _flashLayer = layer;
+        VisualStateManager.GoToState(item, "Normal", false);
+        VisualStateManager.GoToState(item, "Flashed", true);
+        _flashedItem = item;
     }
 
-    private static DoubleAnimation FadeAnimation(double from, double to, int durationMs, int beginMs) => new()
-    {
-        From = from,
-        To = to,
-        Duration = TimeSpan.FromMilliseconds(durationMs),
-        BeginTime = TimeSpan.FromMilliseconds(beginMs),
-    };
-
-    /// <summary>从列表项容器往下找模板里那层高亮底（Tag="flash" 的 Border）。</summary>
-    private static Border? FindFlashLayer(DependencyObject? node)
-    {
-        if (node is null)
-        {
-            return null;
-        }
-
-        if (node is Border { Tag: "flash" } layer)
-        {
-            return layer;
-        }
-
-        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
-        {
-            if (FindFlashLayer(VisualTreeHelper.GetChild(node, i)) is { } hit)
-            {
-                return hit;
-            }
-        }
-
-        return null;
-    }
-
+    /// <summary>掐掉落点高亮：切回 Normal 时那条动画会被系统停掉，Opacity 也就回到模板里写死的 0。</summary>
     private void StopFlash()
     {
-        _flashBoard?.Stop();
-        _flashBoard = null;
-        if (_flashLayer is not null)
+        if (_flashedItem is not null)
         {
-            _flashLayer.Opacity = 0;
-            _flashLayer = null;
+            VisualStateManager.GoToState(_flashedItem, "Normal", false);
+            _flashedItem = null;
         }
     }
 
@@ -417,7 +376,7 @@ public sealed partial class MessagesPanel : UserControl
         SetPickerStatus("正在读取官方表情…");
         try
         {
-            IReadOnlyList<NativeEmoji> list = await Messages.EnsureEmojisAsync();
+            IReadOnlyList<EmojiItem> list = await Messages.EnsureEmojisAsync();
             if (list.Count == 0)
             {
                 SetPickerStatus("表情表是空的");
@@ -434,7 +393,7 @@ public sealed partial class MessagesPanel : UserControl
         }
     }
 
-    private void BuildEmojiRows(IReadOnlyList<NativeEmoji> list)
+    private void BuildEmojiRows(IReadOnlyList<EmojiItem> list)
     {
         EmojiHost.Children.Clear();
         var rows = new StackPanel { Spacing = 2 };
@@ -447,7 +406,7 @@ public sealed partial class MessagesPanel : UserControl
                 rows.Children.Add(row);
             }
 
-            NativeEmoji emoji = list[i];
+            EmojiItem emoji = list[i];
             var button = new Button
             {
                 Width = 34,
@@ -480,7 +439,7 @@ public sealed partial class MessagesPanel : UserControl
     /// 插一个官方表情（真图片 + 透明标签）。图先转 PNG——RichEditBox.InsertImage 不认图床给的 webp
     /// （见 <see cref="EmojiImage"/>）。
     /// </summary>
-    private async Task InsertEmojiAsync(NativeEmoji emoji)
+    private async Task InsertEmojiAsync(EmojiItem emoji)
     {
         int index = EmojiCatalog.IndexOf(emoji);
         if (index < 0 || index > char.MaxValue - EmojiTagBase)
@@ -595,7 +554,7 @@ public sealed partial class MessagesPanel : UserControl
         UpdateSendState();
     }
 
-    private async Task SendStickerAsync(NativeImSticker sticker)
+    private async Task SendStickerAsync(ImSticker sticker)
     {
         if (_sending)
         {

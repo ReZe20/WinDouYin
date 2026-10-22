@@ -3,7 +3,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 
 namespace WinDouYin.ViewModels;
 
@@ -11,7 +11,7 @@ namespace WinDouYin.ViewModels;
 public sealed record FeaturedCategory(string Label, string Tag);
 
 /// <summary>
-/// 一张精选卡。底层是 feed 那条 <see cref="NativeCard"/>，这里只补"视图要的两副面孔"：
+/// 一张精选卡。底层是 feed 那条 <see cref="VideoCard"/>，这里只补"视图要的两副面孔"：
 /// 大卡（标题/作者压在封面上）与小卡（信息在封面下）。同一份模板切换，避免两套封面重复下载。
 /// </summary>
 public sealed class FeaturedRow : INotifyPropertyChanged
@@ -20,16 +20,16 @@ public sealed class FeaturedRow : INotifyPropertyChanged
     private bool _hovered;
     private bool _menuOpen;
 
-    public FeaturedRow(NativeFeaturedItem item)
+    public FeaturedRow(FeaturedCard item)
     {
         Item = item;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public NativeFeaturedItem Item { get; }
+    public FeaturedCard Item { get; }
 
-    public NativeCard Card => Item.Card;
+    public VideoCard Card => Item.Card;
 
     public string Id => Card.Id;
 
@@ -496,7 +496,7 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
             return;
         }
 
-        if (!FeedService.Feed.IsLoggedIn)
+        if (!Douyin.Feed.IsLoggedIn)
         {
             return;
         }
@@ -589,7 +589,7 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
     /// <summary>把账本认到当前账号（预取可能先于页面发生）。uid 没变时 ResetForAccount 是空操作。</summary>
     private void AdoptCurrentAccount()
     {
-        string uid = FeedService.Feed.MyUid.Length > 0 ? FeedService.Feed.MyUid : FeedService.CurrentAccountUid;
+        string uid = Douyin.Feed.MyUid.Length > 0 ? Douyin.Feed.MyUid : Douyin.Feed.CurrentAccountUid;
         ResetForAccount(uid);
     }
 
@@ -616,7 +616,7 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
             return state.FirstTask;
         }
 
-        if (!FeedService.Feed.IsLoggedIn)
+        if (!Douyin.Feed.IsLoggedIn)
         {
             state.Note = "登录后才会出现精选内容";
             return null;
@@ -632,7 +632,7 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
         CancellationToken ct = _accountCts.Token;
         try
         {
-            NativeFeaturedPage page = await FeedService.Feed.FeaturedFeedAsync(state.Tag, 1, ct);
+            FeaturedFeedPage page = await Douyin.Feed.FeaturedFeedAsync(state.Tag, 1, ct);
             if (epoch != _epoch)
             {
                 return;   // 已经切号
@@ -655,7 +655,7 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
             else
             {
                 state.HasMore = true;   // 上一次失败可能把 has_more 写成 false，重试成功要以新回包为准
-                foreach (NativeFeaturedItem item in page.Items)
+                foreach (FeaturedCard item in page.Items)
                 {
                     if (state.Rows.Count >= MaxItems)
                     {
@@ -702,7 +702,7 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
         CancellationToken ct = _accountCts.Token;
         try
         {
-            NativeFeaturedPage page = await FeedService.Feed.FeaturedFeedAsync(state.Tag, index, ct);
+            FeaturedFeedPage page = await Douyin.Feed.FeaturedFeedAsync(state.Tag, index, ct);
             if (epoch != _epoch)
             {
                 return;
@@ -725,7 +725,7 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
 
             state.RetryAfter = default;
             int added = 0;
-            foreach (NativeFeaturedItem item in page.Items)
+            foreach (FeaturedCard item in page.Items)
             {
                 if (state.Rows.Count >= MaxItems)
                 {
@@ -795,7 +795,7 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
         }
     }
 
-    private static void AddRow(CategoryState state, NativeFeaturedItem item)
+    private static void AddRow(CategoryState state, FeaturedCard item)
     {
         if (item.Card.Id.Length == 0 || !state.Ids.Add(item.Card.Id))
         {

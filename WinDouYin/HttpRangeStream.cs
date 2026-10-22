@@ -1,3 +1,4 @@
+using WinDouYin.Contracts;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -498,8 +499,7 @@ internal sealed partial class HttpRangeStream : Stream
     private static HttpRequestMessage NewRequest(string url, long? from, long? to)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.TryAddWithoutValidation("User-Agent", DouyinClient.DefaultUserAgent);
-        request.Headers.Referrer = new Uri(DouyinClient.Origin);
+        Douyin.Feed.ApplyMediaHeaders(request);
 
         if (from is not null)
         {

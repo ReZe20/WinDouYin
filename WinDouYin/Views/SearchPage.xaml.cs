@@ -2,7 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Navigation;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 using WinDouYin.ViewModels;
 
 namespace WinDouYin.Views;
@@ -76,11 +76,11 @@ public sealed partial class SearchPage : Page
 
     private void SwitchTab(int index)
     {
-        NativeSearchKind kind = index switch
+        SearchKind kind = index switch
         {
-            1 => NativeSearchKind.Video,
-            2 => NativeSearchKind.User,
-            _ => NativeSearchKind.General,
+            1 => SearchKind.Video,
+            2 => SearchKind.User,
+            _ => SearchKind.General,
         };
 
         if (kind == ViewModel.Kind)

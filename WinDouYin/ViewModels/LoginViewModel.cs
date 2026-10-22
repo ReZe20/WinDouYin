@@ -7,7 +7,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 
 using WinDouYin.Controls;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 using WinDouYin.Service;
 
 namespace WinDouYin.ViewModels;
@@ -70,17 +70,17 @@ public sealed partial class LoginViewModel : ObservableObject
     /// </summary>
     public async Task RefreshLoginStateAsync()
     {
-        await FeedService.Feed.RefreshLoginStateAsync();
-        FeedService.SyncUsageAccount();   // 登录态这一问回来才拿到 uid：使用账本跟着换到/退出当前号
+        await Douyin.Feed.RefreshLoginStateAsync();
+        Douyin.Feed.SyncUsageAccount();   // 登录态这一问回来才拿到 uid：使用账本跟着换到/退出当前号
 
         // 真登录态为准；问不出来（null）才退回"罐里有没有 sessionid"
-        IsLoggedIn = FeedService.Feed.LoginVerified ?? FeedService.Feed.IsLoggedIn;
-        if (!IsLoggedIn && FeedService.Feed.IsLoggedIn)
+        IsLoggedIn = Douyin.Feed.LoginVerified ?? Douyin.Feed.IsLoggedIn;
+        if (!IsLoggedIn && Douyin.Feed.IsLoggedIn)
         {
             StatusText = "登录已过期，重新登一次";
         }
 
-        SavedAccount? current = AccountStore.Current;
+        SavedAccountInfo? current = Douyin.Feed.CurrentSavedAccount();
         if (IsLoggedIn && current is not null)
         {
             if (Nickname.Length == 0 && current.Nickname.Length > 0)
@@ -112,22 +112,22 @@ public sealed partial class LoginViewModel : ObservableObject
 
     /// <summary>
     /// 登录框摸到 sessionid 之后的收尾：这条会话可能是"第一次登录"，也可能是"再加一个号"。
-    /// 会话罐与账号档案的搬迁、失败回滚都在 <see cref="FeedService.AdoptSessionAsync"/> 里；
+    /// 会话罐与账号档案的搬迁、失败回滚都在 <see cref="Douyin.Feed.AdoptSessionAsync"/> 里；
     /// 这里只把回执写成界面状态。**判"登上了没"以认得出 uid 为准**（刚登完服务端偶尔慢半拍，见 FeedService）。
     /// </summary>
-    public async Task AdoptSessionAsync(IReadOnlyList<CookieSeed> seeds)
+    public async Task AdoptSessionAsync(IReadOnlyList<SessionCookie> seeds)
     {
         AccountMessage = string.Empty;
-        AccountChange result = await FeedService.AdoptSessionAsync(seeds);
-        if (result.Kind == AccountChangeKind.Success)
+        AccountResult result = await Douyin.Feed.AdoptSessionAsync(seeds);
+        if (result.Kind == AccountOutcome.Success)
         {
             IsLoggedIn = true;
             Avatar = null;
             Nickname = result.Nickname;
             StatusText = result.Nickname.Length > 0 ? "登录成功：" + result.Nickname : "登录成功";
             RefreshAccounts();
-            FeedService.PrefetchCollects();
-            FeedService.PrefetchMessages();
+            Douyin.Feed.PrefetchCollects();
+            Douyin.Feed.PrefetchMessages();
             await LoadSelfAsync();
             RaiseAccountChanged();
             _ = ReverifyLoginLaterAsync();
@@ -147,7 +147,7 @@ public sealed partial class LoginViewModel : ObservableObject
         AccountMessage = string.Empty;
         if (IsLoggedIn)
         {
-            await FeedService.PersistCurrentAccountAsync();
+            await Douyin.Feed.PersistCurrentAccountAsync();
         }
 
         RefreshAccounts();
@@ -161,9 +161,9 @@ public sealed partial class LoginViewModel : ObservableObject
             return false;
         }
 
-        if (string.Equals(AccountStore.CurrentUid, uid, StringComparison.Ordinal)
+        if (string.Equals(Douyin.Feed.CurrentAccountUid, uid, StringComparison.Ordinal)
             && IsLoggedIn
-            && FeedService.Feed.MyUid.Length > 0)
+            && Douyin.Feed.MyUid.Length > 0)
         {
             AccountMessage = string.Empty;
             return true;
@@ -174,8 +174,8 @@ public sealed partial class LoginViewModel : ObservableObject
         bool ok;
         try
         {
-            AccountChange result = await FeedService.SwitchAccountAsync(uid);
-            ok = result.Kind == AccountChangeKind.Success;
+            AccountResult result = await Douyin.Feed.SwitchAccountAsync(uid);
+            ok = result.Kind == AccountOutcome.Success;
             if (ok)
             {
                 IsLoggedIn = true;
@@ -183,8 +183,8 @@ public sealed partial class LoginViewModel : ObservableObject
                 Nickname = result.Nickname;
                 StatusText = result.Nickname.Length > 0 ? "已切换到：" + result.Nickname : "已切换账号";
                 RefreshAccounts();
-                FeedService.PrefetchCollects();
-                FeedService.PrefetchMessages();
+                Douyin.Feed.PrefetchCollects();
+                Douyin.Feed.PrefetchMessages();
                 await LoadSelfAsync();
             }
             else
@@ -207,8 +207,8 @@ public sealed partial class LoginViewModel : ObservableObject
     private async Task ReverifyLoginLaterAsync()
     {
         await Task.Delay(2000);
-        await FeedService.Feed.RefreshLoginStateAsync();
-        FeedService.SyncUsageAccount();
+        await Douyin.Feed.RefreshLoginStateAsync();
+        Douyin.Feed.SyncUsageAccount();
     }
 
     /// <summary>
@@ -219,7 +219,7 @@ public sealed partial class LoginViewModel : ObservableObject
     public async Task SignOutAsync()
     {
         AccountMessage = string.Empty;
-        await FeedService.SignOutAsync();
+        await Douyin.Feed.SignOutAsync();
         IsLoggedIn = false;
         Nickname = string.Empty;
         Avatar = null;
@@ -234,10 +234,10 @@ public sealed partial class LoginViewModel : ObservableObject
     /// <summary>从档案重建账号那一排；头像随后按档案 URL 各取一张。</summary>
     public void RefreshAccounts()
     {
-        string current = AccountStore.CurrentUid;
+        string current = Douyin.Feed.CurrentAccountUid;
         List<AccountRowViewModel> rows =
         [
-            .. AccountStore.Recent().Select(a => new AccountRowViewModel(a.Uid, a.Nickname, a.AvatarUrl, a.Uid == current)),
+            .. Douyin.Feed.RecentSavedAccounts().Select(a => new AccountRowViewModel(a.Uid, a.Nickname, a.AvatarUrl, a.Uid == current)),
         ];
 
         Accounts.Clear();
@@ -260,10 +260,10 @@ public sealed partial class LoginViewModel : ObservableObject
         {
             // 昵称/头像以用户资料接口为准（account/info/v2 的 name 是账号默认名，会跟主页显示不一致）；
             // 资料拿不到再退回 passport 的身份那条。
-            NativeSelf self = await FeedService.Feed.Login.ProfileAsync(CancellationToken.None);
+            OwnProfile self = await Douyin.Feed.SignIn.ProfileAsync(CancellationToken.None);
             if (self.Nickname.Length == 0)
             {
-                self = await FeedService.Feed.Login.SelfAsync(CancellationToken.None);
+                self = await Douyin.Feed.SignIn.SelfAsync(CancellationToken.None);
             }
 
             if (self.Nickname.Length > 0)
@@ -286,7 +286,7 @@ public sealed partial class LoginViewModel : ObservableObject
                 });
             }
 
-            await FeedService.UpdateCurrentProfileAsync(FeedService.Feed.MySecUid, Nickname, self.AvatarUrl);
+            await Douyin.Feed.UpdateCurrentProfileAsync(Douyin.Feed.MySecUid, Nickname, self.AvatarUrl);
             RefreshAccounts();
         }
         catch
@@ -301,8 +301,8 @@ public sealed partial class LoginViewModel : ObservableObject
     /// </summary>
     private async Task RestoreUiFromCurrentSessionAsync()
     {
-        IsLoggedIn = FeedService.Feed.LoginVerified ?? FeedService.Feed.IsLoggedIn;
-        SavedAccount? current = AccountStore.Current;
+        IsLoggedIn = Douyin.Feed.LoginVerified ?? Douyin.Feed.IsLoggedIn;
+        SavedAccountInfo? current = Douyin.Feed.CurrentSavedAccount();
         Nickname = IsLoggedIn ? current?.Nickname ?? string.Empty : string.Empty;
         Avatar = null;
 

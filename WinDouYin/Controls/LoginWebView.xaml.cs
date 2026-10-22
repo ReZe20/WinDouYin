@@ -2,8 +2,7 @@ using System.IO;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
-using WinDouYin.Native;
-using WinDouYin.Signing;
+using WinDouYin.Contracts;
 
 namespace WinDouYin.Controls;
 
@@ -341,7 +340,7 @@ public sealed partial class LoginWebView : UserControl
     private bool _watching;
 
     /// <summary>摸到 sessionid 就触发，带出来的是官方罐子里那一整组 cookie。</summary>
-    public event Action<IReadOnlyList<CookieSeed>>? SessionLanded;
+    public event Action<IReadOnlyList<SessionCookie>>? SessionLanded;
 
     /// <summary>宿主面板用它把 WebView2 的失败原因显示成人话。</summary>
     public event Action<string>? Failed;
@@ -624,7 +623,7 @@ public sealed partial class LoginWebView : UserControl
             // 导航中途取不到，下一拍再来
         }
 
-        IReadOnlyList<CookieSeed> seeds = await ReadCookiesAsync(core);
+        IReadOnlyList<SessionCookie> seeds = await ReadCookiesAsync(core);
 
         // 罐子每有变化都留痕：sessionid 这类关键 cookie 一到，日志第一时间见分晓
         var now = new HashSet<string>(seeds.Select(static s => s.Name + "@" + s.Domain));
@@ -672,13 +671,13 @@ public sealed partial class LoginWebView : UserControl
         string json = string.Empty;
         try
         {
-            string kick = GuardMaterials.DecodeScriptResult(await core.ExecuteScriptAsync(GuardMaterials.ExtractScript));
+            string kick = Douyin.Feed.DecodeGuardScript(await core.ExecuteScriptAsync(Douyin.Feed.GuardExtractScript));
             WebLog.Write("guard 材料：提取脚本已注入（" + Shorten(kick) + "）");
 
             for (int i = 0; i < 10; i++)
             {
                 await Task.Delay(800);
-                string drain = GuardMaterials.DecodeScriptResult(await core.ExecuteScriptAsync(GuardMaterials.DrainScript));
+                string drain = Douyin.Feed.DecodeGuardScript(await core.ExecuteScriptAsync(Douyin.Feed.GuardDrainScript));
                 if (drain.Length > 2)
                 {
                     json = drain;
@@ -697,38 +696,29 @@ public sealed partial class LoginWebView : UserControl
             return;
         }
 
-        GuardMaterials? m = GuardMaterials.ParsePageJson(json);
-        if (m is null || !m.HasKey)
+        if (!Douyin.Feed.AdoptGuardMaterials(json))
         {
-            WebLog.Write("guard 材料：解析不到私钥（" + (m?.Summary ?? "空包") + "）");
+            WebLog.Write("guard 材料：解析不到私钥（" + Douyin.Feed.GuardSummary + "）");
             return;
         }
 
-        if (m.Source.Length == 0)
-        {
-            m.Source = "login-webview";
-        }
-
-        m.SavedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
-        m.Save();
-        bool adopted = TicketGuard.Adopt(m);
-        WebLog.Write("guard 材料已取回：" + m.Summary + " · 采用" + (adopted ? "成功" : "失败")
-            + " · 钥匙指纹 " + TicketGuard.HmacKeyFingerprint);
+        WebLog.Write("guard 材料已取回：" + Douyin.Feed.GuardSummary
+            + " · 钥匙指纹 " + Douyin.Feed.GuardKeyFingerprint);
     }
 
     /// <summary>
     /// sessionid 是 httpOnly，JS 读不到，但 CookieManager 能——这正是"只借它过一次验证"
     /// 之后唯一要拿的东西。域名/路径要一起带走，回填时才不会把会话还原成半个。
     /// </summary>
-    private static async Task<IReadOnlyList<CookieSeed>> ReadCookiesAsync(CoreWebView2 core)
+    private static async Task<IReadOnlyList<SessionCookie>> ReadCookiesAsync(CoreWebView2 core)
     {
         var list = await core.CookieManager.GetCookiesAsync(LoginUrl);
-        var seeds = new List<CookieSeed>(list.Count);
+        var seeds = new List<SessionCookie>(list.Count);
         foreach (CoreWebView2Cookie c in list)
         {
             // Expires 是 double（JS 那套"距 1970 的秒数"），不是 DateTime；会话级的那枚给的是负数或 NaN。
             long exp = c.Expires > 0 && c.Expires < 4_102_444_800 ? (long)c.Expires : 0;
-            seeds.Add(new CookieSeed(c.Name, c.Value, c.Domain, c.Path.Length == 0 ? "/" : c.Path, exp));
+            seeds.Add(new SessionCookie(c.Name, c.Value, c.Domain, c.Path.Length == 0 ? "/" : c.Path, exp));
         }
 
         return seeds;

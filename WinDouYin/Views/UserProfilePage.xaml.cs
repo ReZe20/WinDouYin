@@ -4,7 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
 using Windows.ApplicationModel.DataTransfer;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 using WinDouYin.ViewModels;
 
 namespace WinDouYin.Views;
@@ -372,7 +372,7 @@ public sealed partial class UserProfilePage : Page
         try
         {
             ShowTip("合集读取中…");
-            NativeMixEpisodePage page = await Task.Run(() => FeedService.Feed.MixEpisodesAsync(id, 0, 20, CancellationToken.None));
+            MixEpisodePage page = await Task.Run(() => Douyin.Feed.MixEpisodesAsync(id, 0, 20, CancellationToken.None));
             if (page.Items.Count == 0)
             {
                 ShowTip("这个合集还没取到内容");
@@ -383,7 +383,7 @@ public sealed partial class UserProfilePage : Page
                 .Where(static x => x.Card.Id.Length > 0)
                 .Select(static x => new SharedVideoRef(x.Card.Id, null))
                 .ToList();
-            NativeMixEpisode first = page.Items[0];
+            MixEpisode first = page.Items[0];
             if (!Frame.Navigate(typeof(SharedVideoPage), new SharedVideoArgs(VideoEntry.From(first.Card), null, context)))
             {
                 ShowTip("合集打开失败");

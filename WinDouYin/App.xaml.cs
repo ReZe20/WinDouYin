@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using WinDouYin.Contracts;
 using WinDouYin.Service;
 using WinDouYin.ViewModels;
 
@@ -148,8 +149,12 @@ namespace WinDouYin
                 await ViewModel.InitializeAsync();
                 Log("设置已装载");
 
+                // 组合根：App 是全工程唯一直接认识 FeedService 这份实现的地方，挂上之后界面只认 Douyin.Feed。
+                Douyin.Attach(FeedService.Facade);
+
                 // 会话要在第一次取数之前灌回罐子，否则首屏拿到的还是匿名那份
-                await FeedService.RestoreSessionAsync();
+                await Douyin.Feed.RestoreSessionAsync();
+
                 await ViewModel.LoginVM.RefreshLoginStateAsync();
                 Log("会话已还原，已登录=" + ViewModel.LoginVM.IsLoggedIn);
 
@@ -173,8 +178,8 @@ namespace WinDouYin
                 // 收藏夹在登录态就绪后立刻预取，悬停面板直接用缓存（读失败不影响首屏）
                 if (ViewModel.LoginVM.IsLoggedIn)
                 {
-                    FeedService.PrefetchCollects();
-                    FeedService.PrefetchMessages();
+                    Douyin.Feed.PrefetchCollects();
+                    Douyin.Feed.PrefetchMessages();
 
                     // 精选第一页要三四秒（3MB 上下）且要排取数节拍：先让它在后台跑，
                     // 用户点到「精选」时账面已经有内容；若点得更早就等同一发，不重复取。

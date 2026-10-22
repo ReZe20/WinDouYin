@@ -3,7 +3,7 @@ using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 
 namespace WinDouYin.ViewModels;
 
@@ -19,7 +19,7 @@ public sealed class SearchResultRow
     /// <summary>单列行的头像画 42，按 2 倍封顶解码。</summary>
     private const int AvatarDecodeWidth = 84;
 
-    public SearchResultRow(NativeCard card)
+    public SearchResultRow(VideoCard card)
     {
         Card = card;
         Id = card.Id;
@@ -37,7 +37,7 @@ public sealed class SearchResultRow
         Initials = Name[..1];
     }
 
-    public NativeCard Card { get; }
+    public VideoCard Card { get; }
 
     public string Id { get; }
 
@@ -71,7 +71,7 @@ public sealed class SearchResultRow
     public Visibility InitialsVisibility => Avatar is null ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>封面：视频条目用 video.cover；图文帖没有封面时退回第一张图（去掉实况段）。</summary>
-    private static string CoverUrl(NativeCard card)
+    private static string CoverUrl(VideoCard card)
     {
         if (card.Cover.Length > 0)
         {
@@ -89,7 +89,7 @@ public sealed class SearchResultRow
         return live > 0 ? first[..live] : first;
     }
 
-    /// <summary>右下时长标：NativeCard.Stats 开头是 "127s"；官方一小时以内 m:ss、过一小时补到两位小时。</summary>
+    /// <summary>右下时长标：VideoCard.Stats 开头是 "127s"；官方一小时以内 m:ss、过一小时补到两位小时。</summary>
     private static string FormatDuration(string stats)
     {
         int cut = stats.IndexOf('s');
@@ -187,7 +187,7 @@ public sealed class SearchUserRow
     /// <summary>头像画 62，按 2 倍封顶解码。</summary>
     private const int AvatarDecodeWidth = 128;
 
-    public SearchUserRow(NativeUser user)
+    public SearchUserRow(UserInfo user)
     {
         User = user;
         Name = user.Nickname.Length > 0 ? user.Nickname : "抖音用户";
@@ -219,7 +219,7 @@ public sealed class SearchUserRow
 
     private static Visibility Shown(string text) => text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-    public NativeUser User { get; }
+    public UserInfo User { get; }
 
     /// <summary>点这一行进作者主页要带的：主页接口只认 sec_user_id。</summary>
     public string SecUid => User.SecUid;
@@ -312,7 +312,7 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
     private string _refine = string.Empty;
     private string _searchId = string.Empty;
     private string _nilType = string.Empty;
-    private NativeSearchKind _kind = NativeSearchKind.General;
+    private SearchKind _kind = SearchKind.General;
     private int _sortType;
     private int _publishTime;
     private bool _multiColumn = true;
@@ -332,7 +332,7 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
     /// <summary>「全部」+ 相关词；整排重建，所以每项的选中态直接算，不背 INPC。</summary>
     public ObservableCollection<SearchChip> Chips { get; } = [];
 
-    public NativeSearchKind Kind => _kind;
+    public SearchKind Kind => _kind;
 
     public bool MultiColumn => _multiColumn;
 
@@ -359,7 +359,7 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
     public int PublishTime => _publishTime;
 
     /// <summary>视频类页签（综合/视频）共用卡片网格；用户页签走整宽行卡。</summary>
-    public bool IsUserTab => _kind == NativeSearchKind.User;
+    public bool IsUserTab => _kind == SearchKind.User;
 
     public Visibility MultiViewVisibility => IsUserTab || !_multiColumn ? Visibility.Collapsed : Visibility.Visible;
 
@@ -368,15 +368,15 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
     public Visibility UserViewVisibility => IsUserTab ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>相关词整排只在回包给了 guide_search_words 时才出现（官方没词就收掉这一行）。</summary>
-    public Visibility ChipsVisibility => _kind != NativeSearchKind.User && _guideWords.Count > 0
+    public Visibility ChipsVisibility => _kind != SearchKind.User && _guideWords.Count > 0
         ? Visibility.Visible
         : Visibility.Collapsed;
 
     /// <summary>多列/单列只在综合页签给（官方 enableListChange 就综合这一枚开着）。</summary>
-    public Visibility ColumnToggleVisibility => _kind == NativeSearchKind.General ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ColumnToggleVisibility => _kind == SearchKind.General ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>筛选只有综合/视频两组值可用（官方用户/直播页签的 filter 是空数组）。</summary>
-    public Visibility FilterVisibility => _kind is NativeSearchKind.General or NativeSearchKind.Video
+    public Visibility FilterVisibility => _kind is SearchKind.General or SearchKind.Video
         ? Visibility.Visible
         : Visibility.Collapsed;
 
@@ -419,7 +419,7 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
     }
 
     /// <summary>切页签：官方换页签就是重发一发（search_source 走 switch_tab，我们沿用 normal_search，实测都能通）。</summary>
-    public Task SetKindAsync(NativeSearchKind kind)
+    public Task SetKindAsync(SearchKind kind)
     {
         if (kind == _kind)
         {
@@ -529,11 +529,11 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
             Notify(nameof(EmptyVisibility));
 
             string query = _refine.Length > 0 ? _keyword + " " + _refine : _keyword;
-            var request = new NativeSearchRequest(
+            var request = new SearchQuery(
                 _kind, query, _cursor, PageSize, _searchId, _sortType, _publishTime, _multiColumn);
 
-            IReadOnlyList<NativeCard> cards = [];
-            IReadOnlyList<NativeUser> users = [];
+            IReadOnlyList<VideoCard> cards = [];
+            IReadOnlyList<UserInfo> users = [];
             long nextCursor = _cursor;
             bool nextHasMore = false;
             string nextSearchId = _searchId;
@@ -542,10 +542,10 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
             string error = string.Empty;
             try
             {
-                if (_kind == NativeSearchKind.User)
+                if (_kind == SearchKind.User)
                 {
-                    NativeSearchUserPage page = await Task.Run(
-                        () => FeedService.Feed.SearchUsersAsync(request, CancellationToken.None));
+                    SearchUserPage page = await Task.Run(
+                        () => Douyin.Feed.SearchUsersAsync(request, CancellationToken.None));
                     users = page.Items;
                     nextCursor = page.Cursor;
                     nextHasMore = page.HasMore;
@@ -554,8 +554,8 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
                 }
                 else
                 {
-                    NativeSearchPage page = await Task.Run(
-                        () => FeedService.Feed.SearchAsync(request, CancellationToken.None));
+                    SearchVideoPage page = await Task.Run(
+                        () => Douyin.Feed.SearchAsync(request, CancellationToken.None));
                     cards = page.Items;
                     guideWords = [.. page.GuideWords ?? []];
                     nextCursor = page.Cursor;
@@ -584,9 +584,9 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
             }
 
             int added = 0;
-            if (_kind == NativeSearchKind.User)
+            if (_kind == SearchKind.User)
             {
-                foreach (NativeUser user in users)
+                foreach (UserInfo user in users)
                 {
                     string key = user.Uid.Length > 0 ? user.Uid : user.SecUid;
                     if (key.Length == 0 || !_ids.Add(key))
@@ -600,7 +600,7 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
             }
             else
             {
-                foreach (NativeCard card in cards)
+                foreach (VideoCard card in cards)
                 {
                     if (card.Id.Length == 0 || !_ids.Add(card.Id))
                     {
@@ -612,7 +612,7 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
                 }
             }
 
-            if (_kind != NativeSearchKind.User && _guideWords.Count == 0 && guideWords.Count > 0)
+            if (_kind != SearchKind.User && _guideWords.Count == 0 && guideWords.Count > 0)
             {
                 _guideWords.AddRange(guideWords);
                 RebuildChips();
@@ -649,7 +649,7 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
     private void RebuildChips()
     {
         Chips.Clear();
-        if (_kind == NativeSearchKind.User)
+        if (_kind == SearchKind.User)
         {
             return;
         }

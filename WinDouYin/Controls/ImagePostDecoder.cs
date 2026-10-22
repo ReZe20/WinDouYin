@@ -1,3 +1,5 @@
+
+using WinDouYin.Contracts;
 using Microsoft.UI.Xaml.Media.Imaging;
 using System;
 using System.Collections.Generic;
@@ -69,7 +71,7 @@ internal static class ImagePostDecoder
     private static async Task<SoftwareBitmap> DecodeAsync(string url)
     {
         using HttpRequestMessage req = new(HttpMethod.Get, url);
-        req.Headers.TryAddWithoutValidation("Referer", "https://www.douyin.com/");
+        Douyin.Feed.ApplyMediaHeaders(req);
         using HttpResponseMessage resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
         resp.EnsureSuccessStatusCode();
         byte[] bytes = await resp.Content.ReadAsByteArrayAsync();

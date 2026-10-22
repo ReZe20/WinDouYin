@@ -1,6 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 
 namespace WinDouYin.Controls;
 
@@ -96,7 +96,7 @@ public sealed partial class LoginPanel : UserControl
         Restart();
     }
 
-    private async void OnSessionLanded(IReadOnlyList<CookieSeed> seeds)
+    private async void OnSessionLanded(IReadOnlyList<SessionCookie> seeds)
     {
         await ViewModel.LoginVM.AdoptSessionAsync(seeds);
         Status.Text = ViewModel.LoginVM.StatusText;

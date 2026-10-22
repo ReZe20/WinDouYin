@@ -49,20 +49,13 @@
         <DataTemplate x:Key="ChatMessageTemplate" x:DataType="vm:ChatMessageRow">
             <Grid Padding="0,4"
                   ColumnSpacing="12">
+                <!-- 这行不吃高亮动画：点引用跳转的那层底与它的时间线在 ChatList 的 ItemContainerStyle 里
+                     （只有列表项容器是 Control，才切得动 VisualState）。 -->
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="32" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="32" />
                 </Grid.ColumnDefinitions>
-                <!-- 跳转落点的高亮层：常驻但 Opacity=0，由 code-behind 的 Storyboard 淡入淡出
-                     （Collapsed 的元素不在视觉树里，容器里就找不到了）。不吃命中，文字照样能选中。 -->
-                <Border Grid.ColumnSpan="3"
-                        Tag="flash"
-                        Opacity="0"
-                        Margin="-4,-2"
-                        CornerRadius="{ThemeResource ControlCornerRadius}"
-                        Background="{ThemeResource AccentFillColorTertiaryBrush}"
-                        IsHitTestVisible="False" />
                 <PersonPicture Grid.Column="0"
                                Width="32"
                                Height="32"
@@ -445,17 +438,69 @@
                               ItemTemplateSelector="{StaticResource ChatTemplateSelector}"
                               SelectionMode="None"
                               Padding="12,2,12,8">
-                        <!-- 会话行不可点，把系统列表项的悬停/按下底色收掉；选中态本来就不会出现。 -->
-                        <ListView.Resources>
-                            <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="Transparent" />
-                            <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="Transparent" />
-                        </ListView.Resources>
+                        <!-- 会话行不可点、也不出悬停/按下底色：这两档底色原本靠把 ListViewItemBackgroundPointerOver/Pressed
+                             收成 Transparent 得来，现在模板里没有那面会读它们的 ListViewItemPresenter（见下面的 ItemContainerStyle），
+                             这两枚覆盖成了死键，一并撤掉。选中态本来就不会出现（SelectionMode=None）。 -->
                         <ListView.ItemContainerStyle>
                             <Style TargetType="ListViewItem">
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                                 <Setter Property="Padding" Value="0" />
                                 <Setter Property="MinHeight" Value="0" />
                                 <Setter Property="IsTabStop" Value="False" />
+                                <!-- 引用跳转的落点高亮整个放在这层模板里，code-behind 只对容器递一句
+                                     GoToState(item, "Flashed")。为什么不放在会话行的模板里——WinUI 3 只有
+                                     GoToState(Control,…)（包内 metadata 实测没有 UWP 那个 GoToElementState），
+                                     会话行的根是 Grid，切不动状态；ListViewItem 本身是 Control。
+                                     模板根从系统的 ListViewItemPresenter 换成普通 Grid：那层控件管的就是
+                                     悬停/按下/选中底色与勾选框，而这一列 SelectionMode=None、悬停与按下
+                                     底色早先就被收成了 Transparent，照搬不过来等于没丢视觉。
+                                     写法照 generic.xaml 里官方那两面换过模板的 ListViewItem（选择器浮层、
+                                     RadioButtons 条目）：ContentPresenter 显式绑 Content/ContentTemplate。 -->
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListViewItem">
+                                            <Grid>
+                                                <VisualStateManager.VisualStateGroups>
+                                                    <VisualStateGroup x:Name="ChatFlashStates">
+                                                        <VisualState x:Name="Normal" />
+                                                        <VisualState x:Name="Flashed">
+                                                            <!-- 淡入 180ms → 停 1.1s → 淡出 700ms。四拍必须打在
+                                                                 同一条关键帧动画上：同一个 Storyboard 里两条动画
+                                                                 指同一个元素的同一个属性，Begin() 会被 XAML 直接拒掉
+                                                                 （实测 COMException 0x800F1000）。 -->
+                                                            <Storyboard>
+                                                                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="FlashLayer"
+                                                                                               Storyboard.TargetProperty="Opacity"
+                                                                                               Duration="0:0:1.980">
+                                                                    <LinearDoubleKeyFrame Value="0" KeyTime="0:0:0" />
+                                                                    <LinearDoubleKeyFrame Value="1" KeyTime="0:0:0.180" />
+                                                                    <LinearDoubleKeyFrame Value="1" KeyTime="0:0:1.280" />
+                                                                    <LinearDoubleKeyFrame Value="0" KeyTime="0:0:1.980" />
+                                                                </DoubleAnimationUsingKeyFrames>
+                                                            </Storyboard>
+                                                        </VisualState>
+                                                    </VisualStateGroup>
+                                                </VisualStateManager.VisualStateGroups>
+                                                <!-- 高亮层常驻但 Opacity=0（Collapsed 的元素不在视觉树里，切状态时找不到它）；
+                                                     排在内容前面=垫在文字底下，不吃命中，文字照样能选中。
+                                                     左右各出 4px、上下仍留 2px，跟会话行原来那层的取景一致。 -->
+                                                <Border x:Name="FlashLayer"
+                                                        Opacity="0"
+                                                        Margin="-4,2"
+                                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                        Background="{ThemeResource AccentFillColorTertiaryBrush}"
+                                                        IsHitTestVisible="False" />
+                                                <ContentPresenter x:Name="ContentPresenter"
+                                                                  Content="{TemplateBinding Content}"
+                                                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                                  ContentTransitions="{TemplateBinding ContentTransitions}"
+                                                                  Margin="{TemplateBinding Padding}"
+                                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                                            </Grid>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
                             </Style>
                         </ListView.ItemContainerStyle>
                     </ListView>

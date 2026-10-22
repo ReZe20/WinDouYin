@@ -84,11 +84,14 @@
     <Content Include="Assets\bridge\**\*.*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- a_bogus 的会话画像同样放磁盘：换会话或 SDK 升版时重抽一份 JSON，不必重编译 -->
+  <!--
+    签名资产（a_bogus 的 50 格画像、bd-ticket-guard 的服务端证书）编进程序集，不再落散文件：
+    以前它们是躺在 exe 旁边、记事本可开的明文。读取走 Signing/SigningAssets.cs——先取内嵌，
+    取不到才退到 BaseDirectory 的散文件（tools/ 那几个探针还在用散文件做"换格子重签"的对照）。
+  -->
   <ItemGroup>
-    <Content Include="Assets\sign\abogus-profile.json" CopyToOutputDirectory="PreserveNewest" />
-    <!-- bd-ticket-guard 用的服务端证书（secsdk 里硬编码那张，P-256） -->
-    <Content Include="Assets\sign\ticket-guard-server-cert.pem" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="Assets\sign\abogus-profile.json" />
+    <EmbeddedResource Include="Assets\sign\ticket-guard-server-cert.pem" />
   </ItemGroup>
 
   <ItemGroup>

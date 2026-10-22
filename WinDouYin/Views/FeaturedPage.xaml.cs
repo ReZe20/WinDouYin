@@ -1,3 +1,5 @@
+
+using WinDouYin.Contracts;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -63,7 +65,7 @@ public sealed partial class FeaturedPage : Page
     /// </summary>
     public void ReloadForAccountChange()
     {
-        string uid = FeedService.Feed.MyUid.Length > 0 ? FeedService.Feed.MyUid : FeedService.CurrentAccountUid;
+        string uid = Douyin.Feed.MyUid.Length > 0 ? Douyin.Feed.MyUid : Douyin.Feed.CurrentAccountUid;
         if (string.Equals(uid, _accountUid, StringComparison.Ordinal) && ViewModel.Current is not null)
         {
             return;   // 登录失败/加号没加成：号没变，账本留着
@@ -73,7 +75,7 @@ public sealed partial class FeaturedPage : Page
         ViewModel.ResetForAccount(uid);
         ResetTransientViewState();
         _started = true;
-        _lastLoggedIn = FeedService.Feed.IsLoggedIn;
+        _lastLoggedIn = Douyin.Feed.IsLoggedIn;
         SelectCategorySilently(0);
         _ = LoadFirstCategoryAsync();
     }
@@ -114,8 +116,8 @@ public sealed partial class FeaturedPage : Page
 
         ViewModel.SetPageVisible(true);
 
-        bool loggedIn = FeedService.Feed.IsLoggedIn;
-        string uid = FeedService.Feed.MyUid.Length > 0 ? FeedService.Feed.MyUid : FeedService.CurrentAccountUid;
+        bool loggedIn = Douyin.Feed.IsLoggedIn;
+        string uid = Douyin.Feed.MyUid.Length > 0 ? Douyin.Feed.MyUid : Douyin.Feed.CurrentAccountUid;
 
         // 换号（或首次登录）后整本账作废：缓存按号分，导出的旧内容不许铺到新号上。
         if (!string.Equals(uid, _accountUid, StringComparison.Ordinal))

@@ -1,3 +1,5 @@
+
+using WinDouYin.Contracts;
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;

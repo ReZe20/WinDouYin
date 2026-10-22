@@ -3,7 +3,7 @@ using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 
 namespace WinDouYin.ViewModels;
 
@@ -24,7 +24,7 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
     private bool _pinned;
 
     public CommentRowViewModel(string author, string text, string meta, string id = "", string avatarUrl = "", int replyTotal = 0,
-        IReadOnlyList<NativeCommentImage>? images = null, NativeCommentSticker? sticker = null, int digg = 0, bool liked = false)
+        IReadOnlyList<CommentImageItem>? images = null, CommentStickerItem? sticker = null, int digg = 0, bool liked = false)
     {
         Id = id;
         Author = author;
@@ -148,14 +148,14 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
     public ObservableCollection<CommentReplyRowViewModel> Replies { get; } = [];
 
     /// <summary>原始回复（接口是平铺一串，三级也在里面；按 reply_to 链在代码里拼树后铺进 <see cref="Replies"/>）。</summary>
-    internal List<NativeReply> ReplyItems { get; } = [];
+    internal List<ReplyItem> ReplyItems { get; } = [];
 
     /// <summary>已点开"展开回复"的那几条回复 cid（逐层展开；整楼收起再开时保留）。</summary>
     internal HashSet<string> ExpandedReplyIds { get; } = new(StringComparer.Ordinal);
 
     /// <summary>
     /// 回复那颗心的本地状态（cid → 赞没赞过 + 当时赞数）：回复树每次重铺都会按原始
-    /// <see cref="NativeReply"/> 重建 VM，这里把用户点过的状态压上去，免得"展开/收起"一下心又空了。
+    /// <see cref="ReplyItem"/> 重建 VM，这里把用户点过的状态压上去，免得"展开/收起"一下心又空了。
     /// 服务端读回（换视频重开面板）时以接口为准。
     /// </summary>
     internal Dictionary<string, (bool Liked, int Digg)> ReplyLikeState { get; } = new(StringComparer.Ordinal);
@@ -261,8 +261,8 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
 
     public CommentReplyRowViewModel(string author, string text, string meta, string id, CommentRowViewModel owner,
         string avatarUrl = "", string replyTo = "", bool hasChildren = false, bool isExpanded = false,
-        Action<CommentReplyRowViewModel>? toggle = null, IReadOnlyList<NativeCommentImage>? images = null,
-        NativeCommentSticker? sticker = null, Action<CommentReplyRowViewModel>? like = null, int digg = 0, bool liked = false,
+        Action<CommentReplyRowViewModel>? toggle = null, IReadOnlyList<CommentImageItem>? images = null,
+        CommentStickerItem? sticker = null, Action<CommentReplyRowViewModel>? like = null, int digg = 0, bool liked = false,
         Action<CommentReplyRowViewModel>? reply = null)
     {
         Id = id;
@@ -420,7 +420,7 @@ public sealed class CommentImageViewModel
 
     public double DisplayHeight { get; }
 
-    internal static List<CommentImageViewModel> From(IReadOnlyList<NativeCommentImage>? images)
+    internal static List<CommentImageViewModel> From(IReadOnlyList<CommentImageItem>? images)
     {
         if (images is null || images.Count == 0)
         {
@@ -428,7 +428,7 @@ public sealed class CommentImageViewModel
         }
 
         List<CommentImageViewModel> list = new(images.Count);
-        foreach (NativeCommentImage img in images)
+        foreach (CommentImageItem img in images)
         {
             list.Add(new CommentImageViewModel(img.Url, img.ThumbUrl, img.Width, img.Height));
         }
@@ -472,7 +472,7 @@ public sealed class CommentStickerViewModel
 
     public double DisplayHeight { get; }
 
-    internal static CommentStickerViewModel? From(NativeCommentSticker? sticker) =>
+    internal static CommentStickerViewModel? From(CommentStickerItem? sticker) =>
         sticker is null ? null : new CommentStickerViewModel(sticker.Url, sticker.Width, sticker.Height);
 }
 

@@ -1,4 +1,4 @@
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 
 namespace WinDouYin.Controls;
 
@@ -9,16 +9,16 @@ namespace WinDouYin.Controls;
 /// </summary>
 internal static class EmojiCatalog
 {
-    private static List<NativeEmoji> _list = [];
+    private static List<EmojiItem> _list = [];
     private static Dictionary<string, string> _urls = new(StringComparer.Ordinal);
 
     /// <summary>表里现有多少条（0 = 还没取到）。</summary>
     public static int Count => _list.Count;
 
-    public static IReadOnlyList<NativeEmoji> List => _list;
+    public static IReadOnlyList<EmojiItem> List => _list;
 
     /// <summary>装表：只在真的拿到东西时替换，失败的空白不清掉已有的。</summary>
-    public static void Set(IReadOnlyList<NativeEmoji> list)
+    public static void Set(IReadOnlyList<EmojiItem> list)
     {
         if (list.Count == 0)
         {
@@ -27,13 +27,13 @@ internal static class EmojiCatalog
 
         _list = [.. list];
         _urls = new Dictionary<string, string>(list.Count, StringComparer.Ordinal);
-        foreach (NativeEmoji emoji in _list)
+        foreach (EmojiItem emoji in _list)
         {
             _urls.TryAdd(emoji.Code, emoji.ImageUrl);
         }
     }
 
-    public static int IndexOf(NativeEmoji emoji)
+    public static int IndexOf(EmojiItem emoji)
     {
         for (int i = 0; i < _list.Count; i++)
         {

@@ -3,7 +3,7 @@ using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
-using WinDouYin.Native;
+using WinDouYin.Contracts;
 using WinDouYin.Service;
 
 namespace WinDouYin.ViewModels;
@@ -56,14 +56,14 @@ public enum UserFavoriteSection
 /// <summary>
 /// 主页作品卡的一行。规格取官方主页实测：封面 <c>3:4</c>（实录 311×413），
 /// 卡上那个数是**点赞**不是播放（实测卡面「203.9万」对回包 <c>statistics.digg_count=2038849</c>），
-/// 前三条带「置顶」（回包 <c>is_top=1</c>，已落成 <see cref="NativeCard.Pinned"/>）。
+/// 前三条带「置顶」（回包 <c>is_top=1</c>，已落成 <see cref="VideoCard.Pinned"/>）。
 /// </summary>
 public sealed class UserProfilePostRow
 {
     /// <summary>卡宽按 240 画，2 倍封顶解码，别把整张竖封面解进内存。</summary>
     private const int CoverDecodeWidth = 480;
 
-    public UserProfilePostRow(NativeCard card, long watchedAtMs = 0)
+    public UserProfilePostRow(VideoCard card, long watchedAtMs = 0)
     {
         Card = card;
         Id = card.Id;
@@ -86,7 +86,7 @@ public sealed class UserProfilePostRow
     }
 
     /// <summary>点卡进视频页要的原条目。</summary>
-    public NativeCard Card { get; }
+    public VideoCard Card { get; }
 
     public string Id { get; }
 
@@ -167,13 +167,13 @@ public sealed class UserProfilePostRow
 
 /// <summary>
 /// 合集 / 短剧卡的一行：竖封面 + 名称 + 「更 N 集」+ 热度。
-/// 字段口径见 <see cref="NativeMixItem"/>（实测 statis.updated_to_episode / play_vv）。
+/// 字段口径见 <see cref="MixCard"/>（实测 statis.updated_to_episode / play_vv）。
 /// </summary>
 public sealed class UserProfileMixRow
 {
     private const int CoverDecodeWidth = 480;
 
-    public UserProfileMixRow(NativeMixItem mix)
+    public UserProfileMixRow(MixCard mix)
     {
         IsMix = true;
         MixSource = mix;
@@ -185,7 +185,7 @@ public sealed class UserProfileMixRow
         Cover = mix.Cover.Length > 0 ? Decode(mix.Cover) : null;
     }
 
-    public UserProfileMixRow(NativeSeriesItem series)
+    public UserProfileMixRow(SeriesCard series)
     {
         SeriesSource = series;
         Id = series.Id;
@@ -203,9 +203,9 @@ public sealed class UserProfileMixRow
     public string BadgeText => IsMix ? "合集" : "短剧";
 
     /// <summary>落盘缓存的原始条目（二选一）。</summary>
-    public NativeMixItem? MixSource { get; }
+    public MixCard? MixSource { get; }
 
-    public NativeSeriesItem? SeriesSource { get; }
+    public SeriesCard? SeriesSource { get; }
 
     public string Id { get; }
 
@@ -239,7 +239,7 @@ public sealed class UserProfileMusicRow
 {
     private const int CoverDecodeWidth = 360;
 
-    public UserProfileMusicRow(NativeMusicItem music)
+    public UserProfileMusicRow(MusicCard music)
     {
         Music = music;
         Id = music.Id;
@@ -252,7 +252,7 @@ public sealed class UserProfileMusicRow
     public string Id { get; }
 
     /// <summary>落盘缓存用的原始条目。</summary>
-    public NativeMusicItem Music { get; }
+    public MusicCard Music { get; }
 
     public string Title { get; }
 
@@ -280,7 +280,7 @@ public sealed class UserProfileCollectFolderRow
 {
     private const int CoverDecodeWidth = 480;
 
-    public UserProfileCollectFolderRow(NativeCollectFolder folder)
+    public UserProfileCollectFolderRow(CollectFolder folder)
     {
         Folder = folder;
         Id = folder.Id;
@@ -290,7 +290,7 @@ public sealed class UserProfileCollectFolderRow
     }
 
     /// <summary>点开夹内列表要用回包原对象（id + 名字 + 条数）。</summary>
-    public NativeCollectFolder Folder { get; }
+    public CollectFolder Folder { get; }
 
     public string Id { get; }
 
@@ -365,12 +365,12 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
 
     private readonly ObservableCollection<UserProfileCollectFolderRow> _folders = [];
     private UserFavoriteSection _favoriteSection = UserFavoriteSection.Folders;
-    private NativeCollectFolder? _openedFolder;
+    private CollectFolder? _openedFolder;
     private string _secUid = string.Empty;
-    private NativeUserProfile? _profile;
+    private UserProfile? _profile;
 
     /// <summary>这个人硬盘上那份快照（读完一直留在内存里：切页签时按档补铺，不必再读盘）。</summary>
-    private ProfileCacheFile? _cache;
+    private ProfileSnapshot? _cache;
 
     // 头像/封面位图按 URL 缓存：这两个属性每轮 NotifyEverything 都被 x:Bind 重读一次
     // （CoverVisibility 原来还要再读一遍 CoverImage），而 getter 里每次都 new BitmapImage、
@@ -600,8 +600,8 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     /// </summary>
     public bool IsSelf => _profile is not null
         && (_selfMode
-            || (FeedService.Feed.MySecUid.Length > 0
-                && string.Equals(_profile.SecUid, FeedService.Feed.MySecUid, StringComparison.Ordinal)));
+            || (Douyin.Feed.MySecUid.Length > 0
+                && string.Equals(_profile.SecUid, Douyin.Feed.MySecUid, StringComparison.Ordinal)));
 
     /// <summary>未关注时的强调色按钮；资料没取到、是自己的主页、或已关注时收起来。</summary>
     public Visibility FollowButtonVisibility => _profile is null || IsSelf || IsFollowing
@@ -624,7 +624,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             return;
         }
 
-        if (FeedService.Feed.LoginVerified != true)
+        if (Douyin.Feed.LoginVerified != true)
         {
             _status = "先登录再关注";
             Notify(nameof(StatusText));
@@ -637,7 +637,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         string note;
         try
         {
-            (ok, note) = await Task.Run(() => FeedService.Feed.FollowUserAsync(
+            (ok, note) = await Task.Run(() => Douyin.Feed.FollowUserAsync(
                 _profile.Uid, _secUid, follow, CancellationToken.None));
         }
         catch (Exception ex)
@@ -662,7 +662,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     {
         try
         {
-            _profile = await Task.Run(() => FeedService.Feed.UserProfileOtherAsync(_secUid, CancellationToken.None));
+            _profile = await Task.Run(() => Douyin.Feed.UserProfileOtherAsync(_secUid, CancellationToken.None));
             _status = string.Empty;
         }
         catch (Exception ex)
@@ -864,7 +864,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         int gen = _gen;
 
         string wanted = _secUid;
-        ProfileCacheFile? cache = await Task.Run(() => ProfileCache.Load(wanted));
+        ProfileSnapshot? cache = await Task.Run(() => Douyin.Feed.LoadProfileSnapshot(wanted));
         if (gen != _gen)
         {
             return;
@@ -895,8 +895,8 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
 
         // 先用"这个 uid 上次本人是谁"把缓存铺出来，身份那一发在后台核对——不用等网络才见内容。
         // uid 还没认出来就不拿全局旧 self.json 赌：多账号下那很可能是上一个号的本人页。
-        string knownUid = FeedService.Feed.MyUid;
-        ProfileCacheFile? cache = await Task.Run(() => ProfileCache.LoadSelf(knownUid));
+        string knownUid = Douyin.Feed.MyUid;
+        ProfileSnapshot? cache = await Task.Run(() => Douyin.Feed.LoadSelfSnapshot(knownUid));
         if (gen != _gen)
         {
             return;
@@ -912,7 +912,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         string secUid;
         try
         {
-            secUid = await Task.Run(() => FeedService.Feed.EnsureMyIdentityAsync(CancellationToken.None));
+            secUid = await Task.Run(() => Douyin.Feed.EnsureMyIdentityAsync(CancellationToken.None));
         }
         catch (Exception ex)
         {
@@ -928,7 +928,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         // 身份这一发顺带把 uid 补回来（启动时那一问偶尔问不出）：使用账本跟到这个号上。
         // 放在 gen 判断之前——身份是全局的，页面换掉了账本归属也得对。
         // 换号时这一步会把旧账落盘（逐条 AES-GCM 封装 + 写 JSON），所以扔线程池，别在 UI 线程上做。
-        await Task.Run(FeedService.SyncUsageAccount);
+        await Task.Run(Douyin.Feed.SyncUsageAccount);
 
         if (gen != _gen)
         {
@@ -940,7 +940,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         if (secUid.Length == 0)
         {
             // 真登录过（服务端说过 true）却拿不到身份，多半是这一发没回来：别误报成"没登录"去弹登录框
-            bool verified = FeedService.Feed.LoginVerified == true;
+            bool verified = Douyin.Feed.LoginVerified == true;
             _selfLoginRequired = !verified;
             _status = verified
                 ? "自己的账号身份没取回来，稍后再试"
@@ -955,7 +955,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             _secUid = secUid;
             Reset(secUid);
             gen = _gen;
-            ProfileCacheFile? own = await Task.Run(() => ProfileCache.Load(secUid));
+            ProfileSnapshot? own = await Task.Run(() => Douyin.Feed.LoadProfileSnapshot(secUid));
             if (gen != _gen)
             {
                 return;
@@ -972,10 +972,10 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             _secUid = secUid;
         }
 
-        string ownUid = FeedService.Feed.MyUid;
+        string ownUid = Douyin.Feed.MyUid;
         if (ownUid.Length > 0 && cache?.SecUid != secUid)
         {
-            _ = Task.Run(() => ProfileCache.SaveSelfSecUid(ownUid, secUid));
+            _ = Task.Run(() => Douyin.Feed.SaveSelfSecUid(ownUid, secUid));
         }
 
         await LoadProfileAsync(gen);
@@ -991,7 +991,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     /// 把硬盘快照铺到当前档：资料先顶上，当前档的行直接进场（封面位图仍走网络，但骨架与文字立刻在）。
     /// 只铺"还没加载过"的档——已经翻了更深的页就别拿旧快照盖回去。
     /// </summary>
-    private void ApplyCache(ProfileCacheFile cache)
+    private void ApplyCache(ProfileSnapshot cache)
     {
         _cache = cache;
         if (cache.Profile is not null)
@@ -1005,12 +1005,12 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     private bool HydrateFromCache(FeedState state)
     {
         if (state.Loaded || state.CacheKey.Length == 0 || _cache is null
-            || !_cache.States.TryGetValue(state.CacheKey, out ProfileFeedSnapshot? snap))
+            || !_cache.States.TryGetValue(state.CacheKey, out FeedSnapshot? snap))
         {
             return false;
         }
 
-        foreach (NativeCard card in snap.Cards)
+        foreach (VideoCard card in snap.Cards)
         {
             if (card.Id.Length == 0 || !state.Ids.Add(card.Id))
             {
@@ -1020,7 +1020,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             state.Posts.Add(new UserProfilePostRow(card, snap.WatchedAt.GetValueOrDefault(card.Id)));
         }
 
-        foreach (NativeMixItem mix in snap.Mixes)
+        foreach (MixCard mix in snap.Mixes)
         {
             if (mix.Id.Length == 0 || !state.Ids.Add(mix.Id))
             {
@@ -1030,7 +1030,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             state.Mixes.Add(new UserProfileMixRow(mix));
         }
 
-        foreach (NativeSeriesItem one in snap.Series)
+        foreach (SeriesCard one in snap.Series)
         {
             if (one.Id.Length == 0 || !state.Ids.Add(one.Id))
             {
@@ -1040,7 +1040,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             state.Mixes.Add(new UserProfileMixRow(one));
         }
 
-        foreach (NativeMusicItem music in snap.Musics)
+        foreach (MusicCard music in snap.Musics)
         {
             if (music.Id.Length == 0 || !state.Ids.Add(music.Id))
             {
@@ -1053,7 +1053,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         if (ReferenceEquals(state, _foldersState))
         {
             _folders.Clear();
-            foreach (NativeCollectFolder folder in snap.Folders)
+            foreach (CollectFolder folder in snap.Folders)
             {
                 if (folder.Id.Length == 0 || !state.Ids.Add(folder.Id))
                 {
@@ -1086,13 +1086,13 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             return;
         }
 
-        ProfileCacheFile file = BuildCacheFile();
-        _ = Task.Run(() => ProfileCache.Save(file));
+        ProfileSnapshot file = BuildCacheFile();
+        _ = Task.Run(() => Douyin.Feed.SaveProfileSnapshot(file));
     }
 
-    private ProfileCacheFile BuildCacheFile()
+    private ProfileSnapshot BuildCacheFile()
     {
-        var file = new ProfileCacheFile { SecUid = _secUid, Profile = _profile };
+        var file = new ProfileSnapshot { SecUid = _secUid, Profile = _profile };
         foreach (FeedState state in AllStates())
         {
             if (!state.Loaded || state.CacheKey.Length == 0)
@@ -1106,12 +1106,12 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                 rows = _folders.Count;
             }
 
-            if (rows == 0 || rows > ProfileCache.MaxRows)
+            if (rows == 0 || rows > Douyin.Feed.MaxProfileCacheRows)
             {
                 continue;   // 空档没有可铺的；超上限的档宁可下次重取
             }
 
-            var snap = new ProfileFeedSnapshot { Cursor = state.Cursor, HasMore = state.HasMore };
+            var snap = new FeedSnapshot { Cursor = state.Cursor, HasMore = state.HasMore };
             snap.Cards.AddRange(state.Posts.Select(static r => r.Card));
             foreach (UserProfilePostRow row in state.Posts)
             {
@@ -1121,8 +1121,8 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                 }
             }
 
-            snap.Mixes.AddRange(state.Mixes.Select(static r => r.MixSource).OfType<NativeMixItem>());
-            snap.Series.AddRange(state.Mixes.Select(static r => r.SeriesSource).OfType<NativeSeriesItem>());
+            snap.Mixes.AddRange(state.Mixes.Select(static r => r.MixSource).OfType<MixCard>());
+            snap.Series.AddRange(state.Mixes.Select(static r => r.SeriesSource).OfType<SeriesCard>());
             snap.Musics.AddRange(state.Musics.Select(static r => r.Music));
             if (ReferenceEquals(state, _foldersState))
             {
@@ -1300,11 +1300,11 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
 
     private async Task LoadProfileAsync(int gen)
     {
-        NativeUserProfile? profile = null;
+        UserProfile? profile = null;
         string error = string.Empty;
         try
         {
-            profile = await Task.Run(() => FeedService.Feed.UserProfileOtherAsync(_secUid, CancellationToken.None));
+            profile = await Task.Run(() => Douyin.Feed.UserProfileOtherAsync(_secUid, CancellationToken.None));
         }
         catch (Exception ex)
         {
@@ -1377,11 +1377,11 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                 && _favoriteSection is UserFavoriteSection.Compilation or UserFavoriteSection.Playlet;
             bool musicMode = IsFavoriteTab && _favoriteSection == UserFavoriteSection.Music;
             bool mixMode = (_tab == UserProfileTab.Works && _section != UserProfileSection.Posts) || favMixSection;
-            IReadOnlyList<NativeCard> cards = [];
+            IReadOnlyList<VideoCard> cards = [];
             IReadOnlyDictionary<string, long> watchedAt = EmptyWatchedAt;
-            IReadOnlyList<NativeMixItem> mixes = [];
-            IReadOnlyList<NativeSeriesItem> series = [];
-            IReadOnlyList<NativeMusicItem> musics = [];
+            IReadOnlyList<MixCard> mixes = [];
+            IReadOnlyList<SeriesCard> series = [];
+            IReadOnlyList<MusicCard> musics = [];
             long nextCursor = 0;
             bool nextHasMore = false;
             IReadOnlyList<string> months = [];
@@ -1390,7 +1390,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             {
                 if (musicMode)
                 {
-                    NativeMusicPage page = await Task.Run(() => FeedService.Feed.FavoriteMusicsAsync(
+                    MusicPage page = await Task.Run(() => Douyin.Feed.FavoriteMusicsAsync(
                         requestCursor, MusicPageSize, CancellationToken.None));
                     musics = page.Items;
                     nextCursor = page.Cursor;
@@ -1400,11 +1400,11 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                 {
                     // 主页那两档带 sec_user_id、走 mix/list 与 series/list；收藏那两档不带、走 mix/listcollection
                     // 与 series/collections。count 也不同（官方 12 对 18），回包数组键同形所以一份解析、一张卡模板。
-                    NativeUserMixPage page = favMixSection
-                        ? await Task.Run(() => FeedService.Feed.FavoriteMixPageAsync(
+                    MixListPage page = favMixSection
+                        ? await Task.Run(() => Douyin.Feed.FavoriteMixPageAsync(
                             _favoriteSection == UserFavoriteSection.Playlet ? "series" : "mix",
                             requestCursor, CollectionPageSize, CancellationToken.None))
-                        : await Task.Run(() => FeedService.Feed.UserMixPageAsync(
+                        : await Task.Run(() => Douyin.Feed.UserMixPageAsync(
                             _section == UserProfileSection.Series ? "series" : "mix",
                             _secUid, requestCursor, PageSize, CancellationToken.None));
                     mixes = page.Mixes;
@@ -1414,7 +1414,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                 }
                 else if (_tab == UserProfileTab.Likes)
                 {
-                    NativeUserPostPage page = await Task.Run(() => FeedService.Feed.UserFavoritesAsync(
+                    UserPostPage page = await Task.Run(() => Douyin.Feed.UserFavoritesAsync(
                         _secUid, requestCursor, PageSize, CancellationToken.None));
                     cards = page.Items;
                     nextCursor = page.MaxCursor;
@@ -1423,7 +1423,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                 else if (_tab == UserProfileTab.History)
                 {
                     // 历史接口一页最多 20 条（count=50 回空页），别跟作品一样用 18。
-                    NativeHistoryPage page = await Task.Run(() => FeedService.Feed.HistoryPageAsync(
+                    WatchHistoryPage page = await Task.Run(() => Douyin.Feed.HistoryPageAsync(
                         requestCursor, HistoryPageSize, CancellationToken.None));
                     cards = page.Items;
                     watchedAt = page.WatchedAt;
@@ -1435,9 +1435,9 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                     // 点开夹就走 collects/video/list（游标是已取条数 0/10/20…），
                     // 「视频」档走 aweme/listcollection（游标是时间戳形态），两档都原样回传上一页给的 cursor。
                     string folderId = _openedFolder?.Id ?? string.Empty;
-                    NativeCollectedPage page = await Task.Run(() => folderId.Length > 0
-                        ? FeedService.Feed.CollectsVideosAsync(folderId, requestCursor, FavoritePageSize, CancellationToken.None)
-                        : FeedService.Feed.CollectedVideosAsync(requestCursor, FavoritePageSize, CancellationToken.None));
+                    CollectedPage page = await Task.Run(() => folderId.Length > 0
+                        ? Douyin.Feed.CollectsVideosAsync(folderId, requestCursor, FavoritePageSize, CancellationToken.None)
+                        : Douyin.Feed.CollectedVideosAsync(requestCursor, FavoritePageSize, CancellationToken.None));
                     cards = page.Items;
                     nextCursor = page.Cursor;
                     nextHasMore = page.HasMore;
@@ -1447,7 +1447,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                     // 本人视角要走网页版「我」的那套页面参数（from_user_page=0），私密作品才会一起回来；
                     // 他人视角仍用 from_user_page=1，免得把"私密作品不可见"的边界混掉。
                     bool fromSelf = _selfMode || IsSelf;
-                    NativeUserPostPage page = await Task.Run(() => FeedService.Feed.UserPostsAsync(
+                    UserPostPage page = await Task.Run(() => Douyin.Feed.UserPostsAsync(
                         _secUid, requestCursor, PageSize, CancellationToken.None, fromSelf));
                     cards = page.Items;
                     months = [.. page.Months ?? []];
@@ -1477,7 +1477,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             {
                 int added = 0;
                 int insertAt = 0;
-                foreach (NativeMusicItem one in musics)
+                foreach (MusicCard one in musics)
                 {
                     if (state.Musics.Count >= MaxRows)
                     {
@@ -1513,7 +1513,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             else if (mixMode)
             {
                 int insertAt = 0;
-                foreach (NativeMixItem mix in mixes)
+                foreach (MixCard mix in mixes)
                 {
                     if (state.Mixes.Count >= MaxRows)
                     {
@@ -1536,7 +1536,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                     }
                 }
 
-                foreach (NativeSeriesItem one in series)
+                foreach (SeriesCard one in series)
                 {
                     if (state.Mixes.Count >= MaxRows)
                     {
@@ -1568,7 +1568,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             else
             {
                 int insertAt = 0;
-                foreach (NativeCard card in cards)
+                foreach (VideoCard card in cards)
                 {
                     if (state.Posts.Count >= MaxRows)
                     {
@@ -1630,11 +1630,11 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     /// </summary>
     private async Task LoadCollectFoldersAsync(FeedState state, int gen, bool force)
     {
-        IReadOnlyList<NativeCollectFolder> folders = [];
+        IReadOnlyList<CollectFolder> folders = [];
         string error = string.Empty;
         try
         {
-            folders = await Task.Run(() => FeedService.Feed.CollectsFoldersAsync(force, CancellationToken.None));
+            folders = await Task.Run(() => Douyin.Feed.CollectsFoldersAsync(force, CancellationToken.None));
         }
         catch (Exception ex)
         {
@@ -1664,7 +1664,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
 
         if (_folders.Count == 0)
         {
-            foreach (NativeCollectFolder one in folders)
+            foreach (CollectFolder one in folders)
             {
                 if (one.Id.Length == 0 || !state.Ids.Add(one.Id))
                 {
