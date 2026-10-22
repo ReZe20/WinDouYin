@@ -1,10 +1,12 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.Web.WebView2.Core;
 using Windows.Graphics;
+using WinDouYin.Contracts;
 
 namespace WinDouYin;
 
@@ -209,13 +211,13 @@ internal sealed class WebProbeWindow : Window
     private async Task DumpCookiesAsync()
     {
         IReadOnlyList<CoreWebView2Cookie> list = await _view.CoreWebView2.CookieManager.GetCookiesAsync("https://www.douyin.com");
-        Native.CookieSeed[] seeds = list.Select(c => new Native.CookieSeed(
+        SessionCookie[] seeds = list.Select(c => new SessionCookie(
             c.Name,
             c.Value,
             c.Domain,
             c.Path.Length == 0 ? "/" : c.Path,
             c.Expires > 0 && c.Expires < 4_102_444_800 ? (long)c.Expires : 0)).ToArray();
-        string text = JsonSerializer.Serialize(seeds, Service.SessionJsonContext.Default.CookieSeedArray);
+        string text = JsonSerializer.Serialize(seeds, ProbeCookieJsonContext.Default.SessionCookieArray);
         string? dir = Path.GetDirectoryName(CookieOut);
         if (!string.IsNullOrEmpty(dir))
         {
@@ -237,11 +239,11 @@ internal sealed class WebProbeWindow : Window
                 return;
             }
 
-            Native.CookieSeed[] seeds = JsonSerializer.Deserialize(
-                File.ReadAllText(CookieIn), Service.SessionJsonContext.Default.CookieSeedArray) ?? [];
+            SessionCookie[] seeds = JsonSerializer.Deserialize(
+                File.ReadAllText(CookieIn), ProbeCookieJsonContext.Default.SessionCookieArray) ?? [];
             CoreWebView2CookieManager manager = core.CookieManager;
             int added = 0;
-            foreach (Native.CookieSeed s in seeds)
+            foreach (SessionCookie s in seeds)
             {
                 try
                 {
@@ -762,4 +764,16 @@ internal sealed class WebProbeWindow : Window
             // 日志写不进去不该把探针弄挂
         }
     }
+}
+
+/// <summary>
+/// 探针自己的 cookie 序列化上下文（源生成，无反射）。
+/// 类型用 <see cref="SessionCookie"/> 而不是闭源侧那枚 <c>CookieSeed</c>：两者字段名与顺序完全一致
+/// （Name/Value/Domain/Path/ExpiresUnix），而源生成上下文的成员名就是属性名，
+/// 所以这个探针导出的文件与 <c>session.cookies.json</c> 同形，闭源侧照样吃得进来——
+/// 界面侧因此一处都不必认识闭源类型。
+/// </summary>
+[JsonSerializable(typeof(SessionCookie[]))]
+internal sealed partial class ProbeCookieJsonContext : JsonSerializerContext
+{
 }

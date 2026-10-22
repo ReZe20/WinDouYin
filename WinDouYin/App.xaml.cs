@@ -149,8 +149,9 @@ namespace WinDouYin
                 await ViewModel.InitializeAsync();
                 Log("设置已装载");
 
-                // 组合根：App 是全工程唯一直接认识 FeedService 这份实现的地方，挂上之后界面只认 Douyin.Feed。
-                Douyin.Attach(FeedService.Facade);
+                // 组合根：闭源那半对外的唯一入口就这一枚 DouyinBoot（见 DouyinBoot.cs），
+                // 挂上之后界面只认 Douyin.Feed，编译期碰不到任何实现类型。
+                DouyinBoot.Attach();
 
                 // 会话要在第一次取数之前灌回罐子，否则首屏拿到的还是匿名那份
                 await Douyin.Feed.RestoreSessionAsync();

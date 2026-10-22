@@ -859,7 +859,7 @@
                         </Button>
 
                         <!-- 清晰度：形制与倍速一模一样（按钮脸显示**正在放**的那一档，点开是单选菜单，同一套 PanelBtnStyle）。
-                             档位数据来自 feed 的 video.bit_rate[]（见 NativeFeed.QualitiesOf），选中即落设置、跨视频沿用；
+                             档位数据来自 feed 的 video.bit_rate[]（摊表那步在取数层，源码只在私有仓 WinDouYin-dev），选中即落设置、跨视频沿用；
                              没有的档置灰（由 Quality.Available 经转换器算出来），正在放的那一档那枚点由 SyncQualityMenu
                              从代码里摆——与倍速的 SyncSpeedFlyout 同一路（RadioMenuFlyoutItem 的点从绑定驱动时不渲染）。 -->
                         <Button x:Name="QualityButton" Style="{StaticResource PanelBtnStyle}"
@@ -881,7 +881,7 @@
                             </Button.Flyout>
                         </Button>
 
-                        <!-- 稍后再看：加入抖音那边「稍后再看」（系统收藏夹）。接口侧见 NativeFeed.WatchLaterAddAsync——
+                        <!-- 稍后再看：加入抖音那边「稍后再看」（系统收藏夹）。接口侧见 IDouyinFeed.WatchLaterAddAsync——
                              今天这条路被 Argus 签名墙挡着，点下去会把服务端的原话弹在屏上。 -->
                         <Button x:Name="WatchLaterButton" Style="{StaticResource PanelBtnStyle}"
                                 ToolTipService.ToolTip="加入稍后再看"
