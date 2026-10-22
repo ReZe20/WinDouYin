@@ -144,16 +144,20 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 顶栏换成系统自带的 TitleBar 控件（本包 generic.xaml:23042 起 DefaultTitleBarStyle 实测在）。
-             要它就是因为命中区归它自管（AutoRefreshDragRegions / RecomputeDragRegions）：
-             以前是"标题栏整条算拖动区，要点的控件我们逐个挖成 Passthrough"，少挖一个就看得见点不动，
-             现在这段账本交回控件，代码里不再量矩形。
+        <!-- 顶栏换成系统自带的 TitleBar 控件（本包 generic.xaml:23042 起 DefaultTitleBarStyle 实测在），
+             但要**关掉 AutoRefreshDragRegions**：命中区这本账不能交回它自管。
+             开着自管时，控件在布局那一拍遍历自己那棵树去算矩形，实测在我们这棵顶栏树上读空指针——
+             0xC0000005 读取 0x0，栈顶与循环体整屏是同一组框架地址（Microsoft.ui.xaml.dll 偏移 …bbe614d 起）；
+             我们主动调 RecomputeDragRegions() 是它，删掉调用、只留自管也是它（2026-10-21 三轮 F5），
+             连"返回键那颗 x:DeferLoadStrategy=Lazy 的 PART_BackButton 永不进树"也排除了。
+             所以退回手挖那套：搜索框与账号格各自的矩形由 MainWindow.SetRegionsForCustomTitleBar 记，
+             少挖一个就看得见点不动——加可点控件记得同时补一笔账。
              返回键就是模板里那颗 PART_BackButton：AnimatedIcon 版 E72B、宽 TitleBarBackButtonWidth=40、
-             悬停/按下/禁用态全归系统，不自己画。没得回整颗收掉（IsBackButtonVisible=false），照口述规格；
-             NavigationView 栏顶那颗继续永久收着，免得两头各一颗。 -->
+             悬停/按下/禁用态全归系统，不自己画；它要不要进场由 MainWindow.TitleBarBackButtonEnabled 管
+             （诊断期先收着，见那边注释），NavigationView 栏顶那颗继续永久收着，免得两头各一颗。 -->
         <TitleBar x:Name="AppTitleBar"
                   Height="48"
-                  AutoRefreshDragRegions="True"
+                  AutoRefreshDragRegions="False"
                   IsBackButtonVisible="False"
                   IsPaneToggleButtonVisible="False"
                   BackRequested="OnTitleBarBackRequested">
@@ -168,8 +172,11 @@
             </TitleBar.Resources>
 
             <TitleBar.Content>
-                <!-- 合同还是"三列等分星号，中间那列 MinWidth 160 / MaxWidth 520"，窗口变宽它跟着拉、
-                     变窄它先瘦，轮不到和头像抢位置。这层 Grid 不是多余的：ContentPresenter 在模板里是
+                <!-- 合同是"左垫（星号列封顶 200）+ 1:1:3:1"，窗口变宽框跟着拉、变窄先缩垫子再谈框
+                     （下面那格注释记了左垫的来路和为什么不能写死）。
+                     最早这版是三列等分星号，中间永远只拿可用宽的 1/3——窗口 1200 那档框就停在 330 左右，
+                     看着像被头像压短了，其实是两侧那两列空星号各分走一份；头像真正的账是右边多让了一笔（见 RightHeader 那条）。
+                     这层 Grid 不是多余的：ContentPresenter 在模板里是
                      **Center** 对齐（只按内容想要的宽度排版），`*` 列的可用宽根本传不到框上——上一版把
                      MinWidth/MaxWidth 直接挂到框自己身上，它就停在 MinWidth，看着像没 stretch。
                      星号列自己的 DesiredWidth 就是"占满可用宽"，所以这层 Grid 无论 presenter 是 Center
@@ -182,18 +189,26 @@
                      "The open flyout takes focus"——一开就把焦点从输入框抢走，打字就被打断（踩过两次）。 -->
                 <Grid>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
+                        <!-- 第一格是"左垫"：右边被头像 34 + 模板最小拖动列 48 + 系统按钮区 138 吃掉一大截（实测随窗口宽窄在
+                             175~220 DIP 之间浮），模板左边只占 2。不抵平，中间这格就是"剩余区的中心"而不是"窗口的中心"，
+                             框看着偏左一截——微软商店实测框的中心正好压在窗口中线上。
+                             但这一格**必须能缩**：写成固定 218 时，527 DIP 的窄窗里 218+右边 219 已经把可用宽吃光，
+                             搜索框被挤成一条裁掉的缝。所以它是星号列 + MaxWidth，宽窗抵到 200 就停，窄窗跟着一起缩；
+                             框那格另设 MinWidth=160 兜住，缩也是先缩垫子。两侧 1 份只留呼吸位，框拿 3 份。 -->
                         <ColumnDefinition Width="*"
-                                          MinWidth="160"
-                                          MaxWidth="520" />
+                                          MaxWidth="200" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="3*"
+                                          MinWidth="160" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
                     <AutoSuggestBox x:Name="TitleBarSearchBox"
                                     x:Uid="SearchBox"
-                                    Grid.Column="1"
-                                    Margin="8,0,8,0"
+                                    Grid.Column="2"
+                                    Margin="0,0,0,0"
                                     VerticalAlignment="Center"
+                                    HorizontalAlignment="Stretch"
                                     ItemTemplate="{StaticResource SuggestNativeRowTemplate}"
                                     QueryIcon="Find">
                         <FlyoutBase.AttachedFlyout>
@@ -352,12 +367,15 @@
             <!-- 右上角账号格：未登录是 E710+圆框，登录后换真头像，点开就是账号菜单。
                  做成独立控件而不是就地写 x:Bind——Window 里的绑定生成类要把根当 FrameworkElement 找转换器，
                  Window 不是 FrameworkElement，带 Converter 的 x:Bind 在 Window 里直接编译不过。
-                 放 RightHeader 就够：控件把它贴到可用宽度的最右，命中区也算进它自己那本账，不再单独挖洞；
-                 系统那三颗按钮占掉的宽度仍由代码按 AppWindow.TitleBar.RightInset 补右边距（见构造函数）。 -->
+                 放 RightHeader 就够：控件把它贴到可用宽度的最右，命中区也算进它自己那本账，不再单独挖洞。
+                 系统那三颗按钮的位置**控件自己已经留好了**（模板第 11 列 RightPaddingColumn 运行时按 AppWindow 的
+                 inset 折算成 DIP 占位），所以这里一道 margin 都不要——手搓顶栏时代补的那道 184 已经销账，
+                 实测账目见 MainWindow.SetRegionsForCustomTitleBar 上方注释。 -->
             <TitleBar.RightHeader>
                 <controls:AccountBadge x:Name="AccountBadgeHost"
-                                       Margin="0,0,12,0"
-                                       VerticalAlignment="Center" />
+                                       VerticalAlignment="Center"
+                                       HorizontalAlignment="Right"
+                                       Margin="0,0,0,0"/>
             </TitleBar.RightHeader>
         </TitleBar>
 

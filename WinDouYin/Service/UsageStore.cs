@@ -1,5 +1,4 @@
-using System.ComponentModel;
-using System.Runtime.InteropServices;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -10,12 +9,21 @@ namespace WinDouYin.Service;
 /// <summary>
 /// 本机使用账本：按天累计“内容实际播放了多久”，给本人主页的使用热力图用。
 ///
-/// 落盘走 Windows DPAPI（<c>CryptProtectData</c>，当前用户 + 本应用熵），文件是
-/// <c>%LOCALAPPDATA%\WinDouYin\usage.&lt;账号&gt;.dat</c>：不是明文，手改一个字节就解不开；拷到别的
-/// 用户/机器上也解不开。**按抖音 uid 分账**：换号读各自那份，密文里还记着账号标识，
-/// 把 A 号的文件改名成 B 号的会被认出来。
-/// 它只挡“随手改”，不是防伪的终点——同一个 Windows 账号下写脚本重新调 DPAPI、或者直接改程序，
-/// 仍然能伪造；真删掉文件也拦不住（用户点名：真想改不拦着）。要真正不可伪造只能服务端签名。
+/// 落盘是<b>能直接看的 JSON</b>：<c>%LOCALAPPDATA%\WinDouYin\usage.&lt;账号&gt;.json</c>——
+/// 日期、账号键都是明文，<b>只有每天的秒数是一段密文</b>（2026-10-22 用户点名：取消整本 DPAPI，
+/// 改 json 记录，但时间要加密，且与日期和账号的某个固定值绑定）。
+///
+/// 算法选 <b>AES-256-GCM</b>（AEAD，BCL 自带、Native AOT 可用，不引第三方包），每条这么封：
+/// <list type="number">
+/// <item>钥匙用 <b>HKDF-SHA256</b> 现推，不落盘：IKM = 应用内固定胡椒，salt = 账号键
+///   （uid 的 SHA256 前 16 位十六进制），info = <c>"day|yyyy-MM-dd"</c> →
+///   每账号每天一把 32 字节钥匙，<b>换了账号或日期就解不开</b>；</item>
+/// <item><c>"v3|账号键|日期"</c> 再当 AAD 参与认证——把某天的密文抄到别的日期/别的账号下，GCM 校验必失败；</item>
+/// <item>存盘串 = <c>Base64(nonce 12B | tag 16B | 密文 8B)</c>，8 字节就是一个 double 秒数。</item>
+/// </list>
+/// 校验失败的只丢<b>那一条</b>（别的日期照用），并置 <see cref="RecordRejected"/>，热力图会出提示。
+/// 仍然只挡“随手改”：胡椒在程序里、算法是公开的，真有人写脚本重新封一条照样能伪造，
+/// 用户点名“真想改不拦着”。要真正不可伪造只能服务端签名。
 ///
 /// 账号侧 <c>history/read</c> 虽然能读，但一页 20 条、按观看时间翻页，补一年要几千发，
 /// 所以历史不做回填，从本版本开始按天累计。
@@ -25,21 +33,26 @@ namespace WinDouYin.Service;
 /// </summary>
 internal static class UsageStore
 {
-    /// <summary>账本格式版本：1 存的是“条数”，2 起存“秒数”，两种单位不能混着算。</summary>
-    private const int CurrentVersion = 2;
+    /// <summary>账本格式版本：1 存的是“条数”，2 存“秒数”但整本 DPAPI，3 起是“JSON + 按天 AES-GCM”。</summary>
+    private const int CurrentVersion = 3;
+
+    private const int KeySize = 32;
+    private const int NonceSize = 12;
+    private const int TagSize = 16;
+    private const int PayloadSize = sizeof(double);
+    private const int SealedSize = NonceSize + TagSize + PayloadSize;
+
+    /// <summary>一天最多 24 小时：解出来超这个数只可能是被硬塞的，按坏条目丢掉。</summary>
+    private const double MaxSecondsPerDay = 86400;
 
     private static readonly object Gate = new();
     private static readonly string FolderPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin");
 
-    /// <summary>分账之前的单本账本：第一次给某个账号建账时接过去，之后不再使用。</summary>
-    private static readonly string LegacyLedgerPath = Path.Combine(FolderPath, "usage.dat");
-
-    /// <summary>更早的明文账本：只在升级时清掉，不读、不导入（能随手改的格式不能当可信输入）。</summary>
-    private static readonly string LegacyPlainPath = Path.Combine(FolderPath, "usage.json");
-
-    /// <summary>DPAPI 的附加熵：把这个密文绑到本应用，别的程序只拿到当前用户也解不出来。</summary>
-    private static readonly byte[] Entropy = SHA256.HashData(Encoding.UTF8.GetBytes("WinDouYin.UsageStore.v2"));
+    /// <summary>HKDF 的 IKM：应用内固定胡椒。它不是秘密（程序里读得到），作用只是把我们的密文
+    /// 与“换个人照 RFC 抄一遍”区分开；真正把值钉住的是 salt（账号键）与 info（日期）。</summary>
+    private static readonly byte[] KeyPepper = SHA256.HashData(
+        Encoding.UTF8.GetBytes("WinDouYin.UsageStore.v3|day-key"));
 
     /// <summary>最多留一年多一点；滚出去的日期不再占文件。</summary>
     private const int RetainDays = 400;
@@ -47,21 +60,21 @@ internal static class UsageStore
     /// <summary>两次落盘至少隔这么久：记账是每秒都在加的，不能每一拍都写文件。</summary>
     private const long SaveIntervalMs = 15000;
 
-    private const int CryptProtectUiForbidden = 0x1;
-
     private static UsageLog? _log;
     private static bool _loaded;
     private static long _lastSaveMs;
 
-    /// <summary>当前账本属于哪个账号：uid 的哈希前 16 位。空串 = 没登录，不记账也不读盘。</summary>
+    /// <summary>当前账本属于哪个账号：uid 的哈希前 16 位。空串 = 没登录，不记账也不读盘。
+    /// 它同时是文件名、UsageFile.Account 与 HKDF 的 salt——同一个值把三处钉在一起。</summary>
     private static string _accountKey = string.Empty;
 
     /// <summary>
-    /// 盘上那份账本没能通过校验（被改过、损坏、或从别的用户/机器拷来），本次运行已按空账本重来。
-    /// 热力图拿它出一句提示，别把“被改过”静默演成“本来就没记”。
+    /// 盘上那份账本里有条目没能通过校验（被改过、日期被挪过、或文件损坏），那些条目已丢弃，
+    /// 其余日期照用。热力图拿它出一句提示，别把“被改过”静默演成“本来就没记”。
     /// </summary>
     public static bool RecordRejected { get; private set; }
 
+    /// <summary>内存里的账本（秒数明文）。落盘前后由 <see cref="UsageFile"/> 做一层“日期 → 密文”的映射。</summary>
     internal sealed class UsageLog
     {
         public int Version { get; set; } = CurrentVersion;
@@ -71,6 +84,18 @@ internal static class UsageStore
 
         /// <summary>yyyy-MM-dd → 当天累计播放秒数。</summary>
         public Dictionary<string, double> Days { get; set; } = [];
+    }
+
+    /// <summary>盘上那一份：日期明文、秒数密文。</summary>
+    internal sealed class UsageFile
+    {
+        public int Version { get; set; } = CurrentVersion;
+
+        public string Account { get; set; } = string.Empty;
+
+        /// <summary>yyyy-MM-dd → Base64(nonce|tag|密文)。用 <see cref="SortedDictionary{TKey,TValue}"/>
+        /// 让 JSON 里的日期按时间排好，人翻文件时好读。</summary>
+        public SortedDictionary<string, string> Days { get; set; } = new(StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -118,7 +143,8 @@ internal static class UsageStore
 
             UsageLog log = LoadLocked();
             string today = DateTime.Now.ToString("yyyy-MM-dd");
-            log.Days[today] = log.Days.GetValueOrDefault(today) + seconds;
+            // 一天顶格 24 小时：跨午夜回拨/改系统钟这类怪事下也不会记出一个解不开的荒唐值。
+            log.Days[today] = Math.Min(log.Days.GetValueOrDefault(today) + seconds, MaxSecondsPerDay);
             PruneLocked(log);
 
             long now = Environment.TickCount64;
@@ -167,7 +193,6 @@ internal static class UsageStore
         }
 
         _loaded = true;
-        TryRemoveLegacyPlaintext();
 
         if (_accountKey.Length == 0)
         {
@@ -179,30 +204,45 @@ internal static class UsageStore
         {
             if (!File.Exists(path))
             {
-                // 分账之前只有一本账：第一次给账号建账时接过来，接完旧文件就删
-                TryAdoptLegacyLocked();
                 return _log ??= new UsageLog();
             }
 
-            byte[] sealedBytes = File.ReadAllBytes(path);
-            if (!TryUnprotect(sealedBytes, out byte[] plain))
+            UsageFile? file = JsonSerializer.Deserialize(
+                File.ReadAllText(path, Encoding.UTF8), UsageJsonContext.Default.UsageFile);
+            if (file is null
+                || file.Version != CurrentVersion
+                || !string.Equals(file.Account, _accountKey, StringComparison.Ordinal))
             {
-                RecordRejected = true;   // 解密/完整性校验没过：文件被改过，或不是这台机器这个用户封的
+                RecordRejected = true;   // 不是这个号的本子（被对调/改过），或格式版本不认
                 return _log ??= new UsageLog();
             }
 
-            UsageLog? loaded = JsonSerializer.Deserialize(
-                Encoding.UTF8.GetString(plain), UsageJsonContext.Default.UsageLog);
-            if (loaded is null
-                || loaded.Version < CurrentVersion
-                || !string.Equals(loaded.Account, _accountKey, StringComparison.Ordinal))
+            file.Days ??= new SortedDictionary<string, string>(StringComparer.Ordinal);
+            var log = new UsageLog { Version = CurrentVersion, Account = _accountKey };
+            bool bad = false;
+            foreach ((string date, string sealedText) in file.Days)
             {
-                RecordRejected = true;   // 解开了但不是这个号的本子（被对调/改过）
-                return _log ??= new UsageLog();
+                if (!DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                        DateTimeStyles.None, out _)
+                    || !TryOpenSeconds(_accountKey, date, sealedText, out double seconds))
+                {
+                    bad = true;   // 认不出的日期 / 解不开、被挪过的那一条：丢一条，别把整本废掉
+                    continue;
+                }
+
+                log.Days[date] = seconds;
             }
 
-            loaded.Days ??= [];
-            _log = loaded;
+            if (bad)
+            {
+                RecordRejected = true;
+            }
+
+            _log = log;
+        }
+        catch (JsonException)
+        {
+            RecordRejected = true;   // 不是合法 JSON / 值不是字符串：结构被改坏了，按“有条目没过校验”报出来
         }
         catch
         {
@@ -225,11 +265,24 @@ internal static class UsageStore
         try
         {
             Directory.CreateDirectory(FolderPath);
-            string text = JsonSerializer.Serialize(log, UsageJsonContext.Default.UsageLog);
-            byte[] sealedBytes = Protect(Encoding.UTF8.GetBytes(text));
+            var file = new UsageFile
+            {
+                Version = CurrentVersion,
+                Account = _accountKey,
+                Days = new SortedDictionary<string, string>(StringComparer.Ordinal),
+            };
+            foreach ((string date, double seconds) in log.Days)
+            {
+                if (seconds > 0)
+                {
+                    file.Days[date] = SealSeconds(_accountKey, date, seconds);
+                }
+            }
 
-            // 先写临时文件再原子替换：写到一半掉电也不会留下一个解不开的半截账本
-            File.WriteAllBytes(temp, sealedBytes);
+            string text = JsonSerializer.Serialize(file, UsageJsonContext.Default.UsageFile);
+
+            // 先写临时文件再原子替换：写到一半掉电也不会留下半截 JSON
+            File.WriteAllText(temp, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             File.Move(temp, path, overwrite: true);
             return true;
         }
@@ -249,52 +302,11 @@ internal static class UsageStore
         }
     }
 
-    /// <summary>分账前的单本账本：只有当前账号还没有自己的文件时才接一次，接完删除旧文件。</summary>
-    private static bool TryAdoptLegacyLocked()
-    {
-        try
-        {
-            if (!File.Exists(LegacyLedgerPath))
-            {
-                return false;
-            }
-
-            byte[] sealedBytes = File.ReadAllBytes(LegacyLedgerPath);
-            if (!TryUnprotect(sealedBytes, out byte[] plain))
-            {
-                return false;
-            }
-
-            UsageLog? legacy = JsonSerializer.Deserialize(
-                Encoding.UTF8.GetString(plain), UsageJsonContext.Default.UsageLog);
-            if (legacy is null
-                || legacy.Version < CurrentVersion
-                || !string.IsNullOrEmpty(legacy.Account))
-            {
-                return false;
-            }
-
-            legacy.Account = _accountKey;
-            legacy.Days ??= [];
-            if (!SaveLocked(legacy))
-            {
-                return false;   // 新本子没落成，旧本子先留着，下次再试
-            }
-
-            _log = legacy;
-            File.Delete(LegacyLedgerPath);
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     private static string FilePathFor(string accountKey) =>
-        Path.Combine(FolderPath, "usage." + accountKey + ".dat");
+        Path.Combine(FolderPath, "usage." + accountKey + ".json");
 
-    /// <summary>文件名只放 uid 的哈希：不把账号 ID 明晃晃摊在目录里，也足够避免两个号撞名。</summary>
+    /// <summary>文件名与 HKDF 的 salt 只放 uid 的哈希前 16 位：不把账号 ID 明晃晃摊在目录里，
+    /// 也足够避免两个号撞名。</summary>
     private static string KeyOf(string uid) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(uid)))[..16];
 
@@ -316,156 +328,99 @@ internal static class UsageStore
         }
     }
 
-    /// <summary>旧版明文账本留在盘上只会把“可随手改的旧数据”混进来：升级后清掉，不导入。</summary>
-    private static void TryRemoveLegacyPlaintext()
+    // ===== 秒数额的封装：AES-256-GCM，钥匙按 (账号, 日期) 现推，不落盘 =====
+
+    /// <summary>每账号每天一把钥匙：HKDF-SHA256(IKM=应用胡椒, salt=账号键, info="day|yyyy-MM-dd")。
+    /// 所以把 A 号某天的密文搬到 B 号或别的日期下，解出来只会是 GCM 校验失败。</summary>
+    private static byte[] DeriveDayKey(string accountKey, string date) =>
+        HKDF.DeriveKey(
+            HashAlgorithmName.SHA256,
+            KeyPepper,
+            KeySize,
+            Encoding.UTF8.GetBytes(accountKey),
+            Encoding.UTF8.GetBytes("day|" + date));
+
+    /// <summary>AAD：把“我们这套格式 + 账号 + 日期”一起签进去，GCM 顺手就把“挪位置”这类改动判死。</summary>
+    private static byte[] AadFor(string accountKey, string date) =>
+        Encoding.UTF8.GetBytes("v3|" + accountKey + "|" + date);
+
+    private static string SealSeconds(string accountKey, string date, double seconds)
     {
-        try
+        byte[] key = DeriveDayKey(accountKey, date);
+        byte[] aad = AadFor(accountKey, date);
+        byte[] packed = new byte[SealedSize];
+
+        Span<byte> nonce = packed.AsSpan(0, NonceSize);
+        Span<byte> tag = packed.AsSpan(NonceSize, TagSize);
+        Span<byte> cipher = packed.AsSpan(NonceSize + TagSize, PayloadSize);
+        Span<byte> plain = stackalloc byte[PayloadSize];
+        BitConverter.TryWriteBytes(plain, seconds);
+        RandomNumberGenerator.Fill(nonce);
+
+        using (var aes = new AesGcm(key, TagSize))
         {
-            if (File.Exists(LegacyPlainPath))
-            {
-                File.Delete(LegacyPlainPath);
-            }
+            aes.Encrypt(nonce, plain, cipher, tag, aad);
         }
-        catch
-        {
-            // 删不掉也不读它
-        }
+
+        return Convert.ToBase64String(packed);
     }
 
-    // ===== DPAPI：加解密都在进程内同步做，账本只有几 KB，不占 UI =====
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct DataBlob
+    private static bool TryOpenSeconds(string accountKey, string date, string sealedText, out double seconds)
     {
-        public int Size;
-        public IntPtr Data;
-    }
-
-    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CryptProtectData(
-        ref DataBlob dataIn,
-        string? description,
-        ref DataBlob optionalEntropy,
-        IntPtr reserved,
-        IntPtr promptStruct,
-        int flags,
-        out DataBlob dataOut);
-
-    [DllImport("crypt32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CryptUnprotectData(
-        ref DataBlob dataIn,
-        IntPtr dataDescr,
-        ref DataBlob optionalEntropy,
-        IntPtr reserved,
-        IntPtr promptStruct,
-        int flags,
-        out DataBlob dataOut);
-
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr LocalFree(IntPtr mem);
-
-    private static byte[] Protect(byte[] plain)
-    {
-        IntPtr plainPtr = IntPtr.Zero;
-        IntPtr entropyPtr = IntPtr.Zero;
-        DataBlob output = default;
+        seconds = 0;
+        byte[] packed;
         try
         {
-            plainPtr = CopyToNative(plain);
-            entropyPtr = CopyToNative(Entropy);
-            var input = new DataBlob { Size = plain.Length, Data = plainPtr };
-            var entropy = new DataBlob { Size = Entropy.Length, Data = entropyPtr };
-
-            if (!CryptProtectData(ref input, "WinDouYin usage ledger", ref entropy,
-                    IntPtr.Zero, IntPtr.Zero, CryptProtectUiForbidden, out output))
-            {
-                throw new Win32Exception(Marshal.GetLastWin32Error());
-            }
-
-            return CopyFromNative(output);
-        }
-        finally
-        {
-            if (output.Data != IntPtr.Zero)
-            {
-                LocalFree(output.Data);
-            }
-
-            if (plainPtr != IntPtr.Zero)
-            {
-                Marshal.FreeHGlobal(plainPtr);
-            }
-
-            if (entropyPtr != IntPtr.Zero)
-            {
-                Marshal.FreeHGlobal(entropyPtr);
-            }
-        }
-    }
-
-    private static bool TryUnprotect(byte[] sealedBytes, out byte[] plain)
-    {
-        plain = [];
-        IntPtr sealedPtr = IntPtr.Zero;
-        IntPtr entropyPtr = IntPtr.Zero;
-        DataBlob output = default;
-        try
-        {
-            sealedPtr = CopyToNative(sealedBytes);
-            entropyPtr = CopyToNative(Entropy);
-            var input = new DataBlob { Size = sealedBytes.Length, Data = sealedPtr };
-            var entropy = new DataBlob { Size = Entropy.Length, Data = entropyPtr };
-
-            if (!CryptUnprotectData(ref input, IntPtr.Zero, ref entropy,
-                    IntPtr.Zero, IntPtr.Zero, CryptProtectUiForbidden, out output))
-            {
-                return false;
-            }
-
-            plain = CopyFromNative(output);
-            return true;
+            packed = Convert.FromBase64String(sealedText);
         }
         catch
         {
             return false;
         }
-        finally
+
+        if (packed.Length != SealedSize)
         {
-            if (output.Data != IntPtr.Zero)
-            {
-                LocalFree(output.Data);
-            }
-
-            if (sealedPtr != IntPtr.Zero)
-            {
-                Marshal.FreeHGlobal(sealedPtr);
-            }
-
-            if (entropyPtr != IntPtr.Zero)
-            {
-                Marshal.FreeHGlobal(entropyPtr);
-            }
+            return false;
         }
-    }
 
-    private static IntPtr CopyToNative(byte[] bytes)
-    {
-        IntPtr ptr = Marshal.AllocHGlobal(bytes.Length);
-        Marshal.Copy(bytes, 0, ptr, bytes.Length);
-        return ptr;
-    }
+        byte[] key = DeriveDayKey(accountKey, date);
+        byte[] aad = AadFor(accountKey, date);
+        Span<byte> plain = stackalloc byte[PayloadSize];
+        try
+        {
+            using var aes = new AesGcm(key, TagSize);
+            aes.Decrypt(
+                packed.AsSpan(0, NonceSize),
+                packed.AsSpan(NonceSize + TagSize, PayloadSize),
+                packed.AsSpan(NonceSize, TagSize),
+                plain,
+                aad);
+        }
+        catch (CryptographicException)
+        {
+            return false;
+        }
 
-    private static byte[] CopyFromNative(DataBlob blob)
-    {
-        byte[] bytes = new byte[blob.Size];
-        Marshal.Copy(blob.Data, bytes, 0, blob.Size);
-        return bytes;
+        double value = BitConverter.ToDouble(plain);
+        if (!double.IsFinite(value) || value < 0 || value > MaxSecondsPerDay)
+        {
+            return false;   // 解开了但数值荒唐：同样按坏条目丢掉
+        }
+
+        seconds = value;
+        return true;
     }
 }
 
-[JsonSerializable(typeof(UsageStore.UsageLog))]
+/// <summary>源生成序列化（Native AOT 下不用反射）。JSON 写明缩进：人翻文件、手改都容易看清结构
+/// （<c>version</c> / <c>account</c> / <c>days: { "yyyy-MM-dd": "密文" }</c>）——日期与账号键本来就看得懂，
+/// 只有每个日期对应的那段 `days` 值才是密文。</summary>
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    WriteIndented = true,
+    ReadCommentHandling = JsonCommentHandling.Skip,
+    AllowTrailingCommas = true)]
+[JsonSerializable(typeof(UsageStore.UsageFile))]
 internal sealed partial class UsageJsonContext : JsonSerializerContext
 {
 }

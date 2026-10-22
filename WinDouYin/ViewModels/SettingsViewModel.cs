@@ -39,6 +39,12 @@ public partial class SettingsViewModel : ObservableObject
 
     private void OnSubViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        // 磁盘缓存开关要立刻生效，不等 500ms 防抖落盘（批量装载时由 ApplySettingsToViewModels 统一对齐）
+        if (e.PropertyName == nameof(AppSettingsViewModel.VideoDiskCache))
+        {
+            VideoDiskCache.Enabled = AppSettingsVM.VideoDiskCache;
+        }
+
         if (_isBatchUpdating) return;
         _ = SaveAsync();
     }
@@ -71,7 +77,11 @@ public partial class SettingsViewModel : ObservableObject
     }
 
     /// <summary>把 _settings 的当前值填充到所有子 VM（InitializeAsync 与 ResetAllSettingsAsync 共用）。</summary>
-    private void ApplySettingsToViewModels() => AppSettingsVM.LoadFrom(_settings);
+    private void ApplySettingsToViewModels()
+    {
+        AppSettingsVM.LoadFrom(_settings);
+        VideoDiskCache.Enabled = AppSettingsVM.VideoDiskCache;
+    }
 
     private async Task SaveAsync()
     {

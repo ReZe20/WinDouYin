@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using WinDouYin.Native;
+using WinDouYin.Service;
 
 namespace WinDouYin.ViewModels;
 
@@ -31,15 +32,25 @@ public enum UserProfileSection
 }
 
 /// <summary>
-/// 「收藏」下的二级页签。官方实测有 <c>收藏夹 / 视频 / 音乐 / 合集 / 短剧</c> 五档
-/// （<c>semiTabfavorite_folder</c> / <c>semiTabvideo</c> / <c>semiTabmusic</c> /
-/// <c>semiTabcompilation</c> / <c>semiTabplaylet</c>），这里只摆**端点已实测**的两档：
-/// 收藏夹走 <c>collects/list</c> + <c>collects/video/list</c>，视频走 <c>aweme/listcollection</c>。
+/// 「收藏」下的二级页签，官方实测就这五档（<c>semiTabfavorite_folder</c> / <c>semiTabvideo</c> /
+/// <c>semiTabmusic</c> / <c>semiTabcompilation</c> / <c>semiTabplaylet</c>），端点逐条实测过：
+/// 收藏夹 <c>collects/list</c> + <c>collects/video/list</c>、视频 <c>aweme/listcollection</c>、
+/// 音乐 <c>music/listcollection</c>、合集 <c>mix/listcollection</c>、短剧 <c>series/collections</c>。
+/// 合集与短剧的回包数组键与主页那两档同形，所以共用那张卡模板。
 /// </summary>
 public enum UserFavoriteSection
 {
     Folders,
     Videos,
+
+    /// <summary>音乐：卡是"原声"轨，与视频卡、合集卡都不同形，单独一份账。</summary>
+    Music,
+
+    /// <summary>合集：走 mix/listcollection，卡与主页「作品→合集」同形，复用同一张卡模板。</summary>
+    Compilation,
+
+    /// <summary>短剧：走 series/collections，同样复用合集卡模板。</summary>
+    Playlet,
 }
 
 /// <summary>
@@ -63,6 +74,15 @@ public sealed class UserProfilePostRow
         ImageBadgeVisibility = pic ? Visibility.Visible : Visibility.Collapsed;
         Cover = card.Cover.Length > 0 ? Decode(card.Cover) : null;
         WatchedAtText = watchedAtMs > 0 ? "看过 · " + FormatWatchedAt(watchedAtMs) : string.Empty;
+        WatchedAtMs = watchedAtMs;
+
+        // 时长与发布时间都来自同一条 aweme：video.duration（毫秒）与 create_time（秒），
+        // 2026-10-21 拿 aweme/post 的真实回包核过——21 条里 20 条时长 > 0、21 条都带 create_time。
+        // 图文帖（aweme_type=68）video.duration 是 0，实况图也可能有值，所以按 Kind 挡掉而不是按时长挡。
+        DurationText = pic ? string.Empty : FormatDuration(card.DurationMs);
+        DurationVisibility = DurationText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        PublishedText = FormatPublishedAt(card.CreateTime);
+        PublishedVisibility = PublishedText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>点卡进视频页要的原条目。</summary>
@@ -83,7 +103,44 @@ public sealed class UserProfilePostRow
     /// <summary>观看历史卡的"什么时候看过"；作品/喜欢两档没有这一项（空串 → 整行收起）。</summary>
     public string WatchedAtText { get; }
 
+    /// <summary>观看时间原值：落盘缓存时要把它跟条目一起存回去（只有历史档有）。</summary>
+    public long WatchedAtMs { get; }
+
     public Visibility WatchedAtVisibility => WatchedAtText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>封面右下角的时长（原生 m:ss / h:mm:ss）；图文帖为空。</summary>
+    public string DurationText { get; }
+
+    public Visibility DurationVisibility { get; }
+
+    /// <summary>卡底右侧的发布时间；当年只写「10月19日」，跨年补年份。</summary>
+    public string PublishedText { get; }
+
+    public Visibility PublishedVisibility { get; }
+
+    /// <summary>毫秒 → m:ss（过一小时补到 h:mm:ss）。四舍五入到秒，38820ms 记作 0:39 而不是 0:38。</summary>
+    private static string FormatDuration(int durationMs)
+    {
+        int seconds = (durationMs + 500) / 1000;
+        return seconds <= 0
+            ? string.Empty
+            : seconds >= 3600
+                ? $"{seconds / 3600:00}:{seconds % 3600 / 60:00}:{seconds % 60:00}"
+                : $"{seconds / 60}:{seconds % 60:00}";
+    }
+
+    private static string FormatPublishedAt(long unixSeconds)
+    {
+        if (unixSeconds <= 0)
+        {
+            return string.Empty;
+        }
+
+        DateTime when = DateTimeOffset.FromUnixTimeSeconds(unixSeconds).LocalDateTime;
+        return when.Year == DateTime.Now.Year
+            ? $"{when.Month}月{when.Day}日"
+            : $"{when.Year}年{when.Month}月{when.Day}日";
+    }
 
     /// <summary>观看时间：今天/昨天只给时分，今年只给月日，跨年才带年份（账号历史回到很早也不至于太长）。</summary>
     private static string FormatWatchedAt(long unixMs)
@@ -119,6 +176,7 @@ public sealed class UserProfileMixRow
     public UserProfileMixRow(NativeMixItem mix)
     {
         IsMix = true;
+        MixSource = mix;
         Id = mix.Id;
         Name = mix.Name.Length > 0 ? mix.Name : "合集";
         Desc = mix.Desc;
@@ -129,6 +187,7 @@ public sealed class UserProfileMixRow
 
     public UserProfileMixRow(NativeSeriesItem series)
     {
+        SeriesSource = series;
         Id = series.Id;
         Name = series.Name.Length > 0 ? series.Name : "短剧";
         Desc = series.Desc;
@@ -139,6 +198,14 @@ public sealed class UserProfileMixRow
 
     /// <summary>true=合集（内容端点已验，可点开）；false=短剧（内容端点未验，点了只给说明）。</summary>
     public bool IsMix { get; }
+
+    /// <summary>角标按真实形态写：这两档共用一张卡，短剧不能挂着"合集"两个字。</summary>
+    public string BadgeText => IsMix ? "合集" : "短剧";
+
+    /// <summary>落盘缓存的原始条目（二选一）。</summary>
+    public NativeMixItem? MixSource { get; }
+
+    public NativeSeriesItem? SeriesSource { get; }
 
     public string Id { get; }
 
@@ -153,6 +220,45 @@ public sealed class UserProfileMixRow
     public string HotText { get; }
 
     public Visibility HotVisibility => HotText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public ImageSource? Cover { get; }
+
+    private static BitmapImage Decode(string url)
+    {
+        var bitmap = new BitmapImage { DecodePixelWidth = CoverDecodeWidth };
+        bitmap.UriSource = new Uri(url);
+        return bitmap;
+    }
+}
+
+/// <summary>
+/// 收藏音乐卡的一行：方封面 + 曲名 + 作者。官方这条只是「原声」，播放链我们没验过，
+/// 所以卡面不做成按钮——能摆形状，不能给动作。
+/// </summary>
+public sealed class UserProfileMusicRow
+{
+    private const int CoverDecodeWidth = 360;
+
+    public UserProfileMusicRow(NativeMusicItem music)
+    {
+        Music = music;
+        Id = music.Id;
+        Title = music.Title.Length > 0 ? music.Title : "未命名音乐";
+        Author = music.Author;
+        AuthorVisibility = music.Author.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        Cover = music.Cover.Length > 0 ? Decode(music.Cover) : null;
+    }
+
+    public string Id { get; }
+
+    /// <summary>落盘缓存用的原始条目。</summary>
+    public NativeMusicItem Music { get; }
+
+    public string Title { get; }
+
+    public string Author { get; }
+
+    public Visibility AuthorVisibility { get; }
 
     public ImageSource? Cover { get; }
 
@@ -218,6 +324,12 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     /// <summary>收藏两档（夹内 <c>collects/video/list</c> 与全量 <c>aweme/listcollection</c>）官方页面实录都是 count=10。</summary>
     private const int FavoritePageSize = 10;
 
+    /// <summary>收藏的合集/短剧两档官方页面实录 count=12（与主页那两档的 18 不同，端点也不是同一条）。</summary>
+    private const int CollectionPageSize = 12;
+
+    /// <summary>收藏音乐 <c>music/listcollection</c> 官方页面实录 count=20（实测回 8 条，账号本来就这么些）。</summary>
+    private const int MusicPageSize = 20;
+
     private static readonly IReadOnlyDictionary<string, long> EmptyWatchedAt = new Dictionary<string, long>();
 
     /// <summary>
@@ -227,26 +339,47 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     private const int MaxRows = 500;
 
     private readonly SemaphoreSlim _loadLock = new(1, 1);
-    private readonly FeedState _works = new();
-    private readonly FeedState _likes = new();
-    private readonly FeedState _history = new();
-    private readonly FeedState _mix = new();
-    private readonly FeedState _series = new();
+    private readonly FeedState _works = new("works");
+    private readonly FeedState _likes = new("likes");
+    private readonly FeedState _history = new("history");
+    private readonly FeedState _mix = new("mix");
+    private readonly FeedState _series = new("series");
 
     /// <summary>「收藏 &gt; 视频」这一档的账（全账号收藏平铺，<c>aweme/listcollection</c>）。</summary>
-    private readonly FeedState _favorite = new();
+    private readonly FeedState _favorite = new("favorite");
 
     /// <summary>「收藏 &gt; 收藏夹」格子的账：一发取全，Loaded 之后 HasMore 一直是 false（不参与续页）。</summary>
-    private readonly FeedState _foldersState = new();
+    private readonly FeedState _foldersState = new("folders");
 
     /// <summary>点开某个收藏夹后那一档的账（<c>collects/video/list</c>）。</summary>
-    private readonly FeedState _folder = new();
+    private readonly FeedState _folder = new("folder");
+
+    /// <summary>「收藏 &gt; 音乐」（<c>music/listcollection</c>，回包 <c>mc_list</c>）。</summary>
+    private readonly FeedState _favMusic = new("favMusic");
+
+    /// <summary>「收藏 &gt; 合集」（<c>mix/listcollection</c>，回包 <c>mix_infos</c>，与主页合集同形）。</summary>
+    private readonly FeedState _favMix = new("favMix");
+
+    /// <summary>「收藏 &gt; 短剧」（<c>series/collections</c>，回包 <c>series_infos</c>）。</summary>
+    private readonly FeedState _favSeries = new("favSeries");
 
     private readonly ObservableCollection<UserProfileCollectFolderRow> _folders = [];
     private UserFavoriteSection _favoriteSection = UserFavoriteSection.Folders;
     private NativeCollectFolder? _openedFolder;
     private string _secUid = string.Empty;
     private NativeUserProfile? _profile;
+
+    /// <summary>这个人硬盘上那份快照（读完一直留在内存里：切页签时按档补铺，不必再读盘）。</summary>
+    private ProfileCacheFile? _cache;
+
+    // 头像/封面位图按 URL 缓存：这两个属性每轮 NotifyEverything 都被 x:Bind 重读一次
+    // （CoverVisibility 原来还要再读一遍 CoverImage），而 getter 里每次都 new BitmapImage、
+    // 封面按 1280 宽解码——进一次主页就是十来张封面的重复下载解码，卡顿主要出在这。
+    // BitmapImage 有线程亲和，只能在 UI 线程建，所以这里只缓存、不往线程池挪。
+    private BitmapImage? _avatarSource;
+    private string _avatarSourceUrl = string.Empty;
+    private BitmapImage? _coverSource;
+    private string _coverSourceUrl = string.Empty;
     private UserProfileTab _tab = UserProfileTab.Works;
     private UserProfileSection _section = UserProfileSection.Posts;
     private IReadOnlyList<string> _months = [];
@@ -259,17 +392,25 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 
     /// <summary>
-    /// 作品 / 喜欢 / 观看历史 / 收藏（两档 + 格子）/ 合集 / 短剧各一份账
+    /// 作品 / 喜欢 / 观看历史 / 合集 / 短剧，再加收藏那一族（格子、夹内、视频、音乐、合集、短剧）——每档一份账
     /// （集合 + 游标 + 去重 + 是否已取过第一页）。
     /// 切页签只换账面、不重取：已加载的档切回来直接还原，行对象与位图都复用。
     /// </summary>
     private sealed class FeedState
     {
+        public FeedState(string cacheKey) => CacheKey = cacheKey;
+
+        /// <summary>硬盘缓存里的档名（works / likes / history / favorite / folders / folder:&lt;id&gt; / mix / series / favMusic / favMix / favSeries）。</summary>
+        public string CacheKey { get; set; }
+
         public HashSet<string> Ids { get; } = new(StringComparer.Ordinal);
 
         public ObservableCollection<UserProfilePostRow> Posts { get; } = [];
 
         public ObservableCollection<UserProfileMixRow> Mixes { get; } = [];
+
+        /// <summary>只有「收藏→音乐」那份额外用得到（音乐轨与视频卡/合集卡不同形）。</summary>
+        public ObservableCollection<UserProfileMusicRow> Musics { get; } = [];
 
         public long Cursor { get; set; }
 
@@ -283,6 +424,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             Ids.Clear();
             Posts.Clear();
             Mixes.Clear();
+            Musics.Clear();
             Cursor = 0;
             HasMore = true;
             Loaded = false;
@@ -294,6 +436,9 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         UserProfileTab.Likes => _likes,
         UserProfileTab.History => _history,
         UserProfileTab.Favorite when _favoriteSection == UserFavoriteSection.Videos => _favorite,
+        UserProfileTab.Favorite when _favoriteSection == UserFavoriteSection.Music => _favMusic,
+        UserProfileTab.Favorite when _favoriteSection == UserFavoriteSection.Compilation => _favMix,
+        UserProfileTab.Favorite when _favoriteSection == UserFavoriteSection.Playlet => _favSeries,
         UserProfileTab.Favorite when _openedFolder is not null => _folder,
         UserProfileTab.Favorite => _foldersState,
         UserProfileTab.Works when _section == UserProfileSection.Series => _series,
@@ -306,6 +451,9 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
 
     /// <summary>当前档的合集/短剧列。</summary>
     public ObservableCollection<UserProfileMixRow> Mixes => CurrentState.Mixes;
+
+    /// <summary>「收藏 &gt; 音乐」那一档的卡列（音乐轨，别的档用不上，空表）。</summary>
+    public ObservableCollection<UserProfileMusicRow> Musics => CurrentState.Musics;
 
     /// <summary>「收藏 &gt; 收藏夹」的卡列表（一发取全，不续页）。</summary>
     public ObservableCollection<UserProfileCollectFolderRow> CollectFolders => _folders;
@@ -414,15 +562,30 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         Notify(nameof(SignatureMaxLines));
     }
 
-    public ImageSource? AvatarImage => _profile is null || _profile.Avatar.Length == 0
-        ? null
-        : Decode(_profile.Avatar, 224);
+    public ImageSource? AvatarImage => CachedImage(ref _avatarSource, ref _avatarSourceUrl, _profile?.Avatar, 224);
 
-    public ImageSource? CoverImage => _profile is null || _profile.Cover.Length == 0
-        ? null
-        : Decode(_profile.Cover, 1280);
+    public ImageSource? CoverImage => CachedImage(ref _coverSource, ref _coverSourceUrl, _profile?.Cover, 1280);
 
-    public Visibility CoverVisibility => CoverImage is null ? Visibility.Collapsed : Visibility.Visible;
+    /// <summary>判据看 URL 而不是判缓存：绑定的求值顺序不保证 CoverImage 先跑。</summary>
+    public Visibility CoverVisibility => _profile is { Cover.Length: > 0 } ? Visibility.Visible : Visibility.Collapsed;
+
+    private static ImageSource? CachedImage(ref BitmapImage? cache, ref string cachedUrl, string? url, int decodeWidth)
+    {
+        if (string.IsNullOrEmpty(url))
+        {
+            cache = null;
+            cachedUrl = string.Empty;
+            return null;
+        }
+
+        if (!string.Equals(url, cachedUrl, StringComparison.Ordinal))
+        {
+            cachedUrl = url;
+            cache = Decode(url, decodeWidth);
+        }
+
+        return cache;
+    }
 
     public string Initials => Nickname.Length > 0 ? Nickname[..1] : "?";
 
@@ -612,7 +775,14 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             ? Visibility.Visible
             : Visibility.Collapsed;
 
-    public Visibility MixViewVisibility => IsWorksTab && _section != UserProfileSection.Posts
+    /// <summary>合集卡那张列表该不该摆：主页「作品→合集/短剧」，以及收藏→合集/短剧（回包同形，共用模板）。</summary>
+    public Visibility MixViewVisibility => (IsWorksTab && _section != UserProfileSection.Posts)
+        || (IsFavoriteTab && _favoriteSection is UserFavoriteSection.Compilation or UserFavoriteSection.Playlet)
+        ? Visibility.Visible
+        : Visibility.Collapsed;
+
+    /// <summary>音乐卡那张列表只在「收藏 → 音乐」摆（别的档没这形）。</summary>
+    public Visibility MusicViewVisibility => IsFavoriteTab && _favoriteSection == UserFavoriteSection.Music
         ? Visibility.Visible
         : Visibility.Collapsed;
 
@@ -624,15 +794,89 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
 
     public string StatusText => _status;
 
+    /// <summary>
+    /// 当前档已经取回来、却一条都没有 → 列表区摆一行占位，把"为什么是空的"说清（文案照官方原句压成一行）。
+    /// 做成派生属性而不是往 <c>_status</c> 里塞：切页签/换档时 _status 要在七八个地方归零，占位跟着账面走
+    /// 才不会把上一档的空态说成这一档的。判据只看 <c>state.Loaded</c>（第一页真回来过）与 NeedsFetch
+    /// （本来就不该取的档——推荐、没公开的喜欢——不亮）：首帧在飞的时候 Loaded 还是 false，
+    /// 所以那几种是"还没拿"，不是"没有"。
+    /// </summary>
+    public string EmptyHintText
+    {
+        get
+        {
+            FeedState state = CurrentState;
+            if (!state.Loaded || !NeedsFetch)
+            {
+                return string.Empty;
+            }
+
+            bool folderGrid = _tab == UserProfileTab.Favorite
+                && _favoriteSection == UserFavoriteSection.Folders
+                && _openedFolder is null;
+            int count = folderGrid
+                ? _folders.Count
+                : MusicViewVisibility == Visibility.Visible ? state.Musics.Count
+                    : MixViewVisibility == Visibility.Visible ? state.Mixes.Count : state.Posts.Count;
+            if (count > 0)
+            {
+                return string.Empty;
+            }
+
+            return _tab switch
+            {
+                UserProfileTab.History => "暂无观看历史 · 看过的视频会按时间记在这里",
+                UserProfileTab.Likes => _selfMode ? "喜欢列表暂时没有取到内容" : "没有公开的喜欢",
+                UserProfileTab.Favorite => folderGrid
+                    ? "还没有收藏夹 · 在视频页把它收进某个夹，这里就会出现"
+                    : _openedFolder is not null
+                        ? "这个收藏夹还没有取到作品"
+                        : _favoriteSection switch
+                        {
+                            UserFavoriteSection.Music => "还没有收藏的音乐",
+                            UserFavoriteSection.Compilation => "还没有收藏的合集",
+                            UserFavoriteSection.Playlet => "还没有收藏的短剧",
+                            _ => "还没有收藏的视频",
+                        },
+                _ => _section switch
+                {
+                    UserProfileSection.Series => "暂无内容 · 该账号还未发布过短剧哦～",
+                    UserProfileSection.Mix => "暂无内容 · 该账号还未发布过合集哦～",
+                    _ => "暂无内容 · 该账号还未发布过作品哦～",
+                },
+            };
+        }
+    }
+
+    public Visibility EmptyHintVisibility => EmptyHintText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
     /// <summary>作品回包自带的月份表（<c>time_list</c>，实测 "2026·10" 这样）。主页「日期筛选」的数据源，动作还没接。</summary>
     public IReadOnlyList<string> Months => _months;
 
-    /// <summary>进页面（他人视角）：先把资料取回来（头部与页签都等它），同发顺带取作品第一页。</summary>
-    public Task LoadAsync(string secUid)
+    /// <summary>
+    /// 进页面（他人视角）：先把硬盘上那份快照铺出来（资料 + 上次的作品），再向服务端做增量更新
+    /// ——资料整发重取，作品只把第一页里没见过的条目补到最前。
+    /// </summary>
+    public async Task LoadAsync(string secUid)
     {
         _selfMode = false;
         Reset(secUid);
-        return LoadProfileAsync(_gen);
+        int gen = _gen;
+
+        string wanted = _secUid;
+        ProfileCacheFile? cache = await Task.Run(() => ProfileCache.Load(wanted));
+        if (gen != _gen)
+        {
+            return;
+        }
+
+        if (cache is not null)
+        {
+            ApplyCache(cache);
+            NotifyEverything();
+        }
+
+        await LoadProfileAsync(gen);
     }
 
     /// <summary>
@@ -645,9 +889,26 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     {
         _selfMode = true;
         Reset(string.Empty);
-        Heatmap.Refresh();
+        _ = Heatmap.RefreshAsync();   // 读账本与建格子都在线程池，别卡住进页这一拍
 
         int gen = _gen;
+
+        // 先用"这个 uid 上次本人是谁"把缓存铺出来，身份那一发在后台核对——不用等网络才见内容。
+        // uid 还没认出来就不拿全局旧 self.json 赌：多账号下那很可能是上一个号的本人页。
+        string knownUid = FeedService.Feed.MyUid;
+        ProfileCacheFile? cache = await Task.Run(() => ProfileCache.LoadSelf(knownUid));
+        if (gen != _gen)
+        {
+            return;
+        }
+
+        if (cache is not null)
+        {
+            _secUid = cache.SecUid;
+            ApplyCache(cache);
+            NotifyEverything();
+        }
+
         string secUid;
         try
         {
@@ -666,14 +927,15 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
 
         // 身份这一发顺带把 uid 补回来（启动时那一问偶尔问不出）：使用账本跟到这个号上。
         // 放在 gen 判断之前——身份是全局的，页面换掉了账本归属也得对。
-        FeedService.SyncUsageAccount();
+        // 换号时这一步会把旧账落盘（逐条 AES-GCM 封装 + 写 JSON），所以扔线程池，别在 UI 线程上做。
+        await Task.Run(FeedService.SyncUsageAccount);
 
         if (gen != _gen)
         {
             return;   // 身份还没回来又换页了，这一发作废
         }
 
-        Heatmap.Refresh();   // 归属刚对齐：重算一次，别拿上一个号的热力图顶上
+        _ = Heatmap.RefreshAsync();   // 归属刚对齐：重算一次，别拿上一个号的热力图顶上
 
         if (secUid.Length == 0)
         {
@@ -687,12 +949,211 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             return;
         }
 
-        _secUid = secUid;
+        if (!string.Equals(secUid, _secUid, StringComparison.Ordinal))
+        {
+            // 缓存铺的是上一个号（或压根没铺）：换成本号那本重来，别把别人的列表当自己的。
+            _secUid = secUid;
+            Reset(secUid);
+            gen = _gen;
+            ProfileCacheFile? own = await Task.Run(() => ProfileCache.Load(secUid));
+            if (gen != _gen)
+            {
+                return;
+            }
+
+            if (own is not null)
+            {
+                ApplyCache(own);
+                NotifyEverything();
+            }
+        }
+        else
+        {
+            _secUid = secUid;
+        }
+
+        string ownUid = FeedService.Feed.MyUid;
+        if (ownUid.Length > 0 && cache?.SecUid != secUid)
+        {
+            _ = Task.Run(() => ProfileCache.SaveSelfSecUid(ownUid, secUid));
+        }
+
         await LoadProfileAsync(gen);
     }
 
+    /// <summary>回到已加载的主页：资料重取一发，当前档补第一页里没见过的条目（增量），已翻的页不动。</summary>
+    public Task RefreshAsync() => _secUid.Length == 0 ? Task.CompletedTask : LoadProfileAsync(_gen);
+
     /// <summary>回到本人主页/主题变化时只重算本机使用热力图，不碰已加载的主页数据。</summary>
-    public void RefreshUsageHeatmap() => Heatmap.Refresh();
+    public void RefreshUsageHeatmap() => _ = Heatmap.RefreshAsync();
+
+    /// <summary>
+    /// 把硬盘快照铺到当前档：资料先顶上，当前档的行直接进场（封面位图仍走网络，但骨架与文字立刻在）。
+    /// 只铺"还没加载过"的档——已经翻了更深的页就别拿旧快照盖回去。
+    /// </summary>
+    private void ApplyCache(ProfileCacheFile cache)
+    {
+        _cache = cache;
+        if (cache.Profile is not null)
+        {
+            _profile = cache.Profile;
+        }
+
+        HydrateFromCache(CurrentState);
+    }
+
+    private bool HydrateFromCache(FeedState state)
+    {
+        if (state.Loaded || state.CacheKey.Length == 0 || _cache is null
+            || !_cache.States.TryGetValue(state.CacheKey, out ProfileFeedSnapshot? snap))
+        {
+            return false;
+        }
+
+        foreach (NativeCard card in snap.Cards)
+        {
+            if (card.Id.Length == 0 || !state.Ids.Add(card.Id))
+            {
+                continue;
+            }
+
+            state.Posts.Add(new UserProfilePostRow(card, snap.WatchedAt.GetValueOrDefault(card.Id)));
+        }
+
+        foreach (NativeMixItem mix in snap.Mixes)
+        {
+            if (mix.Id.Length == 0 || !state.Ids.Add(mix.Id))
+            {
+                continue;
+            }
+
+            state.Mixes.Add(new UserProfileMixRow(mix));
+        }
+
+        foreach (NativeSeriesItem one in snap.Series)
+        {
+            if (one.Id.Length == 0 || !state.Ids.Add(one.Id))
+            {
+                continue;
+            }
+
+            state.Mixes.Add(new UserProfileMixRow(one));
+        }
+
+        foreach (NativeMusicItem music in snap.Musics)
+        {
+            if (music.Id.Length == 0 || !state.Ids.Add(music.Id))
+            {
+                continue;
+            }
+
+            state.Musics.Add(new UserProfileMusicRow(music));
+        }
+
+        if (ReferenceEquals(state, _foldersState))
+        {
+            _folders.Clear();
+            foreach (NativeCollectFolder folder in snap.Folders)
+            {
+                if (folder.Id.Length == 0 || !state.Ids.Add(folder.Id))
+                {
+                    continue;
+                }
+
+                _folders.Add(new UserProfileCollectFolderRow(folder));
+            }
+        }
+
+        if (ReferenceEquals(state, _works) && snap.Months.Count > 0)
+        {
+            _months = [.. snap.Months];
+        }
+
+        state.Cursor = snap.Cursor;
+        state.HasMore = snap.HasMore;
+        state.Loaded = true;
+        return true;
+    }
+
+    /// <summary>
+    /// 把已加载的各档连同资料写成快照。超过上限的档不存（截断会跟游标对不上，留下看不到的空洞）。
+    /// 组装必须在 UI 线程（要读绑定集合），序列化与写盘在线程池。
+    /// </summary>
+    private void SaveCache()
+    {
+        if (_secUid.Length == 0)
+        {
+            return;
+        }
+
+        ProfileCacheFile file = BuildCacheFile();
+        _ = Task.Run(() => ProfileCache.Save(file));
+    }
+
+    private ProfileCacheFile BuildCacheFile()
+    {
+        var file = new ProfileCacheFile { SecUid = _secUid, Profile = _profile };
+        foreach (FeedState state in AllStates())
+        {
+            if (!state.Loaded || state.CacheKey.Length == 0)
+            {
+                continue;
+            }
+
+            int rows = state.Posts.Count + state.Mixes.Count + state.Musics.Count;
+            if (ReferenceEquals(state, _foldersState))
+            {
+                rows = _folders.Count;
+            }
+
+            if (rows == 0 || rows > ProfileCache.MaxRows)
+            {
+                continue;   // 空档没有可铺的；超上限的档宁可下次重取
+            }
+
+            var snap = new ProfileFeedSnapshot { Cursor = state.Cursor, HasMore = state.HasMore };
+            snap.Cards.AddRange(state.Posts.Select(static r => r.Card));
+            foreach (UserProfilePostRow row in state.Posts)
+            {
+                if (row.WatchedAtMs > 0)
+                {
+                    snap.WatchedAt[row.Id] = row.WatchedAtMs;
+                }
+            }
+
+            snap.Mixes.AddRange(state.Mixes.Select(static r => r.MixSource).OfType<NativeMixItem>());
+            snap.Series.AddRange(state.Mixes.Select(static r => r.SeriesSource).OfType<NativeSeriesItem>());
+            snap.Musics.AddRange(state.Musics.Select(static r => r.Music));
+            if (ReferenceEquals(state, _foldersState))
+            {
+                snap.Folders.AddRange(_folders.Select(static r => r.Folder));
+            }
+
+            if (ReferenceEquals(state, _works))
+            {
+                snap.Months.AddRange(_months);
+            }
+
+            file.States[state.CacheKey] = snap;
+        }
+
+        return file;
+    }
+
+    private IEnumerable<FeedState> AllStates()
+    {
+        yield return _works;
+        yield return _likes;
+        yield return _history;
+        yield return _mix;
+        yield return _series;
+        yield return _favorite;
+        yield return _foldersState;
+        yield return _folder;
+        yield return _favMusic;
+        yield return _favMix;
+        yield return _favSeries;
+    }
 
     /// <summary>把各档账面与头部整体清回未加载态；他人/本人都从这里起步，免得两套重置逻辑漂移。</summary>
     private void Reset(string secUid)
@@ -700,13 +1161,19 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         _secUid = secUid.Trim();
         _gen++;
         _profile = null;
+        _cache = null;
+        _folder.CacheKey = "folder";
         _tab = UserProfileTab.Works;
         _section = UserProfileSection.Posts;
         _favoriteSection = UserFavoriteSection.Folders;
         _openedFolder = null;
         _months = [];
         _selfLoginRequired = false;
-        foreach (FeedState state in new[] { _works, _likes, _history, _favorite, _foldersState, _folder, _mix, _series })
+        foreach (FeedState state in new[]
+        {
+            _works, _likes, _history, _favorite, _foldersState, _folder, _mix, _series,
+            _favMusic, _favMix, _favSeries,
+        })
         {
             state.Reset();
         }
@@ -716,7 +1183,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         NotifyEverything();
     }
 
-    /// <summary>换一级页签：推荐那档不取数（官方也不发请求）；作品与喜欢各自有账，切回已加载的档不重取。</summary>
+    /// <summary>换一级页签：推荐那档不取数（官方也不发请求）；别的档先吃硬盘快照，再补第一页增量。</summary>
     public Task SelectTabAsync(UserProfileTab tab)
     {
         if (tab == _tab)
@@ -728,7 +1195,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         _gen++;
         _status = string.Empty;
         NotifyEverything();
-        return NeedsFetch && !CurrentState.Loaded ? LoadNextPageAsync(_gen) : Task.CompletedTask;
+        return EnsureFeedAsync();
     }
 
     /// <summary>换二级页签（作品 / 合集 / 短剧）：每档各有一份账，切回已加载的档不重取。</summary>
@@ -743,14 +1210,14 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         _gen++;
         _status = string.Empty;
         NotifyEverything();
-        return !CurrentState.Loaded ? LoadNextPageAsync(_gen) : Task.CompletedTask;
+        return EnsureFeedAsync();
     }
 
     /// <summary>滚到底续页：按当前档的游标往前。</summary>
     public Task LoadMoreAsync() => NeedsFetch && HasMore && !_loading ? LoadNextPageAsync(_gen) : Task.CompletedTask;
 
     /// <summary>
-    /// 「收藏」下的二级页签（收藏夹 / 视频）：两档各有一份账，切回已加载的档不重取。
+    /// 「收藏」下的二级页签（五档各有一份账）：切回已加载的档不重取。
     /// 切档顺手把点开的收藏夹收回去——官方也是这个行为（换页签就回到夹列表）。
     /// </summary>
     public Task SelectFavoriteSectionAsync(UserFavoriteSection section)
@@ -765,7 +1232,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         _gen++;
         _status = string.Empty;
         NotifyEverything();
-        return !CurrentState.Loaded ? LoadNextPageAsync(_gen) : Task.CompletedTask;
+        return EnsureFeedAsync();
     }
 
     /// <summary>点开一个收藏夹：换到那一档的账上从头取（夹内列表按 cursor 递增，实测 0/10/20…）。</summary>
@@ -773,11 +1240,13 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     {
         _openedFolder = row.Folder;
         _favoriteSection = UserFavoriteSection.Folders;
+        _folder.CacheKey = "folder:" + row.Folder.Id;
         _folder.Reset();
         _gen++;
         _status = string.Empty;
+        bool hydrated = HydrateFromCache(_folder);
         NotifyEverything();
-        return LoadNextPageAsync(_gen);
+        return LoadNextPageAsync(_gen, topRefresh: hydrated);
     }
 
     /// <summary>从夹内列表退回收藏夹格子：账面还在，不重取。</summary>
@@ -803,6 +1272,31 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         UserProfileTab.Favorite => _selfMode || IsSelf,
         _ => true,
     };
+
+    /// <summary>
+    /// 切到某一档：没加载过就先吃硬盘快照；吃过快照的顺手补一发第一页增量，
+    /// 连快照都没有才去取第一页。资料还没回来时先不动——LoadProfileAsync 收尾会按当前档取。
+    /// </summary>
+    private Task EnsureFeedAsync()
+    {
+        if (!NeedsFetch || CurrentState.Loaded)
+        {
+            return Task.CompletedTask;
+        }
+
+        bool hydrated = HydrateFromCache(CurrentState);
+        if (hydrated)
+        {
+            NotifyEverything();
+        }
+
+        if (_profile is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        return LoadNextPageAsync(_gen, topRefresh: hydrated);
+    }
 
     private async Task LoadProfileAsync(int gen)
     {
@@ -835,10 +1329,26 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         }
 
         NotifyEverything();
-        await LoadNextPageAsync(gen);
+        if (CurrentState.Loaded)
+        {
+            // 缓存已经把这一档铺出来了：只补第一页里没见过的条目（增量），已翻的页与游标不动
+            await LoadNextPageAsync(gen, topRefresh: true);
+        }
+        else if (NeedsFetch)
+        {
+            await LoadNextPageAsync(gen);
+        }
+        else
+        {
+            SaveCache();   // 这一档不取数（推荐 / 未公开的喜欢）：至少把资料存下来
+        }
     }
 
-    private async Task LoadNextPageAsync(int gen)
+    /// <summary>
+    /// 取一页。默认从这一档的游标往后接；<paramref name="topRefresh"/>＝只取第一页（cursor 0），
+    /// 把缓存里没见过的条目插到最前——用于"进页时吃缓存 + 增量"。
+    /// </summary>
+    private async Task LoadNextPageAsync(int gen, bool topRefresh = false)
     {
         await _loadLock.WaitAsync();
         try
@@ -854,29 +1364,49 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             Notify(nameof(StatusText));
 
             FeedState state = CurrentState;
+            long requestCursor = topRefresh ? 0 : state.Cursor;
 
             // 收藏夹格子：collects/list 一发取全（NativeFeed 内部已把 5 页翻完并缓存），不参与续页
             if (_tab == UserProfileTab.Favorite && _favoriteSection == UserFavoriteSection.Folders && _openedFolder is null)
             {
-                await LoadCollectFoldersAsync(state, gen);
+                await LoadCollectFoldersAsync(state, gen, force: topRefresh);
                 return;
             }
 
-            bool mixMode = _tab == UserProfileTab.Works && _section != UserProfileSection.Posts;
+            bool favMixSection = IsFavoriteTab
+                && _favoriteSection is UserFavoriteSection.Compilation or UserFavoriteSection.Playlet;
+            bool musicMode = IsFavoriteTab && _favoriteSection == UserFavoriteSection.Music;
+            bool mixMode = (_tab == UserProfileTab.Works && _section != UserProfileSection.Posts) || favMixSection;
             IReadOnlyList<NativeCard> cards = [];
             IReadOnlyDictionary<string, long> watchedAt = EmptyWatchedAt;
             IReadOnlyList<NativeMixItem> mixes = [];
             IReadOnlyList<NativeSeriesItem> series = [];
+            IReadOnlyList<NativeMusicItem> musics = [];
             long nextCursor = 0;
             bool nextHasMore = false;
             IReadOnlyList<string> months = [];
             string error = string.Empty;
             try
             {
-                if (mixMode)
+                if (musicMode)
                 {
-                    NativeUserMixPage page = await Task.Run(() => FeedService.Feed.UserMixPageAsync(
-                        _section == UserProfileSection.Series ? "series" : "mix", _secUid, state.Cursor, PageSize, CancellationToken.None));
+                    NativeMusicPage page = await Task.Run(() => FeedService.Feed.FavoriteMusicsAsync(
+                        requestCursor, MusicPageSize, CancellationToken.None));
+                    musics = page.Items;
+                    nextCursor = page.Cursor;
+                    nextHasMore = page.HasMore;
+                }
+                else if (mixMode)
+                {
+                    // 主页那两档带 sec_user_id、走 mix/list 与 series/list；收藏那两档不带、走 mix/listcollection
+                    // 与 series/collections。count 也不同（官方 12 对 18），回包数组键同形所以一份解析、一张卡模板。
+                    NativeUserMixPage page = favMixSection
+                        ? await Task.Run(() => FeedService.Feed.FavoriteMixPageAsync(
+                            _favoriteSection == UserFavoriteSection.Playlet ? "series" : "mix",
+                            requestCursor, CollectionPageSize, CancellationToken.None))
+                        : await Task.Run(() => FeedService.Feed.UserMixPageAsync(
+                            _section == UserProfileSection.Series ? "series" : "mix",
+                            _secUid, requestCursor, PageSize, CancellationToken.None));
                     mixes = page.Mixes;
                     series = page.Series;
                     nextCursor = page.Cursor;
@@ -885,7 +1415,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                 else if (_tab == UserProfileTab.Likes)
                 {
                     NativeUserPostPage page = await Task.Run(() => FeedService.Feed.UserFavoritesAsync(
-                        _secUid, state.Cursor, PageSize, CancellationToken.None));
+                        _secUid, requestCursor, PageSize, CancellationToken.None));
                     cards = page.Items;
                     nextCursor = page.MaxCursor;
                     nextHasMore = page.HasMore;
@@ -894,7 +1424,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                 {
                     // 历史接口一页最多 20 条（count=50 回空页），别跟作品一样用 18。
                     NativeHistoryPage page = await Task.Run(() => FeedService.Feed.HistoryPageAsync(
-                        state.Cursor, HistoryPageSize, CancellationToken.None));
+                        requestCursor, HistoryPageSize, CancellationToken.None));
                     cards = page.Items;
                     watchedAt = page.WatchedAt;
                     nextCursor = page.MaxCursor;
@@ -906,8 +1436,8 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                     // 「视频」档走 aweme/listcollection（游标是时间戳形态），两档都原样回传上一页给的 cursor。
                     string folderId = _openedFolder?.Id ?? string.Empty;
                     NativeCollectedPage page = await Task.Run(() => folderId.Length > 0
-                        ? FeedService.Feed.CollectsVideosAsync(folderId, state.Cursor, FavoritePageSize, CancellationToken.None)
-                        : FeedService.Feed.CollectedVideosAsync(state.Cursor, FavoritePageSize, CancellationToken.None));
+                        ? FeedService.Feed.CollectsVideosAsync(folderId, requestCursor, FavoritePageSize, CancellationToken.None)
+                        : FeedService.Feed.CollectedVideosAsync(requestCursor, FavoritePageSize, CancellationToken.None));
                     cards = page.Items;
                     nextCursor = page.Cursor;
                     nextHasMore = page.HasMore;
@@ -918,7 +1448,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                     // 他人视角仍用 from_user_page=1，免得把"私密作品不可见"的边界混掉。
                     bool fromSelf = _selfMode || IsSelf;
                     NativeUserPostPage page = await Task.Run(() => FeedService.Feed.UserPostsAsync(
-                        _secUid, state.Cursor, PageSize, CancellationToken.None, fromSelf));
+                        _secUid, requestCursor, PageSize, CancellationToken.None, fromSelf));
                     cards = page.Items;
                     months = [.. page.Months ?? []];
                     nextCursor = page.MaxCursor;
@@ -943,8 +1473,46 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                 return;
             }
 
-            if (mixMode)
+            if (musicMode)
             {
+                int added = 0;
+                int insertAt = 0;
+                foreach (NativeMusicItem one in musics)
+                {
+                    if (state.Musics.Count >= MaxRows)
+                    {
+                        break;
+                    }
+
+                    if (one.Id.Length == 0 || !state.Ids.Add(one.Id))
+                    {
+                        continue;
+                    }
+
+                    var row = new UserProfileMusicRow(one);
+                    if (topRefresh)
+                    {
+                        state.Musics.Insert(insertAt++, row);
+                    }
+                    else
+                    {
+                        state.Musics.Add(row);
+                    }
+
+                    added++;
+                }
+
+                if (!topRefresh)
+                {
+                    state.Cursor = nextCursor;
+                    // 续页判据用「这一发真加进了行」而不是回包条数：这档的游标形态没像作品那样确认可推进，
+                    // 万一它每次都回同一批，去重后加不进新行就该就地收住，而不是让滚到底一直空转重发。
+                    state.HasMore = nextHasMore && added > 0 && state.Musics.Count < MaxRows;
+                }
+            }
+            else if (mixMode)
+            {
+                int insertAt = 0;
                 foreach (NativeMixItem mix in mixes)
                 {
                     if (state.Mixes.Count >= MaxRows)
@@ -957,7 +1525,15 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                         continue;
                     }
 
-                    state.Mixes.Add(new UserProfileMixRow(mix));
+                    var row = new UserProfileMixRow(mix);
+                    if (topRefresh)
+                    {
+                        state.Mixes.Insert(insertAt++, row);
+                    }
+                    else
+                    {
+                        state.Mixes.Add(row);
+                    }
                 }
 
                 foreach (NativeSeriesItem one in series)
@@ -972,14 +1548,26 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                         continue;
                     }
 
-                    state.Mixes.Add(new UserProfileMixRow(one));
+                    var row = new UserProfileMixRow(one);
+                    if (topRefresh)
+                    {
+                        state.Mixes.Insert(insertAt++, row);
+                    }
+                    else
+                    {
+                        state.Mixes.Add(row);
+                    }
                 }
 
-                state.Cursor = nextCursor;
-                state.HasMore = nextHasMore && (mixes.Count > 0 || series.Count > 0) && state.Mixes.Count < MaxRows;
+                if (!topRefresh)
+                {
+                    state.Cursor = nextCursor;
+                    state.HasMore = nextHasMore && (mixes.Count > 0 || series.Count > 0) && state.Mixes.Count < MaxRows;
+                }
             }
             else
             {
+                int insertAt = 0;
                 foreach (NativeCard card in cards)
                 {
                     if (state.Posts.Count >= MaxRows)
@@ -993,11 +1581,23 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                     }
 
                     long watched = watchedAt.TryGetValue(card.Id, out long ms) ? ms : 0;
-                    state.Posts.Add(new UserProfilePostRow(card, watched));
+                    var row = new UserProfilePostRow(card, watched);
+                    if (topRefresh)
+                    {
+                        state.Posts.Insert(insertAt++, row);
+                    }
+                    else
+                    {
+                        state.Posts.Add(row);
+                    }
                 }
 
-                state.Cursor = nextCursor;
-                state.HasMore = nextHasMore && cards.Count > 0 && state.Posts.Count < MaxRows;
+                if (!topRefresh)
+                {
+                    state.Cursor = nextCursor;
+                    state.HasMore = nextHasMore && cards.Count > 0 && state.Posts.Count < MaxRows;
+                }
+
                 if (months.Count > 0)
                 {
                     _months = months;
@@ -1005,27 +1605,11 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             }
 
             state.Loaded = true;
-            bool capped = (mixMode ? state.Mixes.Count : state.Posts.Count) >= MaxRows;
-            if (state.Posts.Count == 0 && state.Mixes.Count == 0 && NeedsFetch)
-            {
-                // 空态文案照官方原句（实测影视飓风的短剧页就是「暂无内容 / 该账号还未发布过短剧哦～」）
-                _status = mixMode
-                    ? _section == UserProfileSection.Series
-                        ? "暂无内容\n该账号还未发布过短剧哦～"
-                        : "暂无内容\n该账号还未发布过合集哦～"
-                    : _tab == UserProfileTab.Favorite
-                        ? (_openedFolder is not null ? "这个收藏夹还没有取到作品" : "还没有收藏的视频")
-                        : _tab == UserProfileTab.History
-                        ? "暂无观看历史\n看过的视频会按时间记在这里"
-                        : _tab == UserProfileTab.Likes
-                            ? (_selfMode ? "喜欢列表暂时没有取到内容" : "没有公开的喜欢")
-                            : "暂无内容\n该账号还未发布过作品哦～";
-            }
-            else
-            {
-                _status = capped ? "只显示最近 " + MaxRows + " 条（再多会一直往内存里堆）" : string.Empty;
-            }
+            bool capped = (musicMode ? state.Musics.Count : mixMode ? state.Mixes.Count : state.Posts.Count) >= MaxRows;
+            // 空档不在这里说话：走 EmptyHintText 那行占位（跟着账面派生），这一行只报上限与错误。
+            _status = capped ? "只显示最近 " + MaxRows + " 条（再多会一直往内存里堆）" : string.Empty;
 
+            SaveCache();
             NotifyEverything();
         }
         finally
@@ -1044,13 +1628,13 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     /// 取完把 HasMore 钉成 false——格子不分页，滚到底也不该再发；84 个夹的卡都在内存里，
     /// 只有一张封面位图，不像视频卡那样按 500 行封顶。
     /// </summary>
-    private async Task LoadCollectFoldersAsync(FeedState state, int gen)
+    private async Task LoadCollectFoldersAsync(FeedState state, int gen, bool force)
     {
         IReadOnlyList<NativeCollectFolder> folders = [];
         string error = string.Empty;
         try
         {
-            folders = await Task.Run(() => FeedService.Feed.CollectsFoldersAsync(force: false, CancellationToken.None));
+            folders = await Task.Run(() => FeedService.Feed.CollectsFoldersAsync(force, CancellationToken.None));
         }
         catch (Exception ex)
         {
@@ -1071,6 +1655,13 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             return;
         }
 
+        if (force)
+        {
+            // 增量那一发要按服务端最新的夹列表整体换一遍（夹可能改名、增减）
+            state.Ids.Clear();
+            _folders.Clear();
+        }
+
         if (_folders.Count == 0)
         {
             foreach (NativeCollectFolder one in folders)
@@ -1084,7 +1675,8 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             }
         }
 
-        _status = _folders.Count == 0 ? "还没有收藏夹\n在视频页把它收进某个夹，这里就会出现" : string.Empty;
+        _status = string.Empty;
+        SaveCache();
         NotifyEverything();
     }
 
@@ -1098,9 +1690,17 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     /// <summary>主页的账面都从一份资料与几个游标派生，翻一处就整串通知——比一个个点名少漏。</summary>
     private void NotifyEverything()
     {
+        // 一轮通知是进页/切档的重活：超过一帧就落一笔，下次再听"卡"时有据可查。
+        long start = Environment.TickCount64;
         foreach (string name in Names)
         {
             Notify(name);
+        }
+
+        long cost = Environment.TickCount64 - start;
+        if (cost >= 16)
+        {
+            MfLog.Write("profile: 一轮属性通知 " + cost + "ms");
         }
     }
 
@@ -1126,9 +1726,10 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         nameof(FolderHeaderVisibility), nameof(OpenedFolderName), nameof(OpenedFolderCountText),
         nameof(ListAreaVisibility), nameof(RecommendNotice), nameof(RecommendNoticeVisibility),
         nameof(LikesNotice), nameof(LikesNoticeVisibility),
-        nameof(CardsVisibility), nameof(PostsViewVisibility), nameof(MixViewVisibility),
-        nameof(Posts), nameof(Mixes), nameof(CollectFolders),
+        nameof(CardsVisibility), nameof(PostsViewVisibility), nameof(MixViewVisibility), nameof(MusicViewVisibility),
+        nameof(Posts), nameof(Mixes), nameof(Musics), nameof(CollectFolders),
         nameof(HasMore), nameof(IsLoading), nameof(LoadingVisibility), nameof(StatusText), nameof(Months),
+        nameof(EmptyHintText), nameof(EmptyHintVisibility),
         nameof(IsSelfProfile), nameof(HeatmapVisibility), nameof(PageTitle),
         nameof(SelfLoginGateVisibility), nameof(SelfProfileBodyVisibility),
     ];

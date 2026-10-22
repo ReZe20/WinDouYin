@@ -460,7 +460,8 @@ public sealed partial class LoginWebView : UserControl
 
             // 每次开都从匿名起步：内核自己的 profile 里留着上一回的 cookie，不清就会把那个号直接举回来，
             // 人看到的就不是登录框、而是"已经登好了"，且登的是谁完全由上一回决定。
-            // 我们这个框只负责"登一次"，登录态的正主是原生罐子 + 落盘文件，换号得走退出登录。
+            // 我们这个框只负责"登一次"，登录态的正主是原生罐子 + 多账号档；
+            // 要换号走"退出登录"，要再加一个号走"添加账号"，别让 profile 替用户决定登的是谁。
             // 清罐子用 DeleteAllCookies：这个 profile 只归登录框；拿 GetCookiesAsync 的结果逐个 DeleteCookie
             // 会因罐里某一枚 cookie 的属性被判非法、在第一个起就同步抛 E_INVALIDARG（2026-10-12 17:23 的
             // webview.log 连抛十次，登录框从此每次"起不来"）。清失败就继续走——最多显示上一回的登录态。

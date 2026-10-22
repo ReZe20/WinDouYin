@@ -121,6 +121,15 @@
   <data name="Settings_StartupPage.Description" xml:space="preserve">
     <value>应用启动时进入的页面，下次启动生效</value>
   </data>
+  <data name="Settings_Playback.Text" xml:space="preserve">
+    <value>播放与缓存</value>
+  </data>
+  <data name="Settings_VideoCache.Description" xml:space="preserve">
+    <value>把看过的视频分块留一份到本机，重新打开时起播更快；关掉后不再读写磁盘，已有缓存保留</value>
+  </data>
+  <data name="Settings_VideoCacheToggle.Content" xml:space="preserve">
+    <value>视频磁盘缓存</value>
+  </data>
   <data name="Settings_ResetHeader.Text" xml:space="preserve">
     <value>重置设置</value>
   </data>
@@ -163,8 +172,8 @@
   <data name="AccountFlyout_Login.Content" xml:space="preserve">
     <value>登录</value>
   </data>
-  <data name="AccountFlyout_Reopen.Content" xml:space="preserve">
-    <value>重新打开登录框</value>
+  <data name="AccountFlyout_Add.Content" xml:space="preserve">
+    <value>添加账号</value>
   </data>
   <data name="AccountFlyout_SignOut.Content" xml:space="preserve">
     <value>退出登录</value>

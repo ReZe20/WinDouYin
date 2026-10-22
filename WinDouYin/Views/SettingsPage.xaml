@@ -48,6 +48,20 @@
                     </ComboBox>
                 </controls:SettingsCard>
 
+                <TextBlock x:Uid="Settings_Playback" Margin="5,10,0,10" />
+
+                <!-- 二值开关按本页规范放 Header 槽，文案由 CheckBox 自己带；卡片只补描述。
+                     EE94 = 扫描/缓存字形。 -->
+                <controls:SettingsCard x:Uid="Settings_VideoCache" Margin="0,0,0,10">
+                    <controls:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xEE94;" />
+                    </controls:SettingsCard.HeaderIcon>
+                    <controls:SettingsCard.Header>
+                        <CheckBox x:Uid="Settings_VideoCacheToggle"
+                                  IsChecked="{x:Bind ViewModel.AppSettingsVM.VideoDiskCache, Mode=TwoWay}" />
+                    </controls:SettingsCard.Header>
+                </controls:SettingsCard>
+
                 <TextBlock x:Uid="Settings_ResetHeader" Margin="5,10,0,10" />
                 <Button x:Uid="Settings_ResetButton"
                         Click="ResetSettingsButton_Click"
