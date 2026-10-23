@@ -14,7 +14,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <TextBlock Text="收藏到"
+        <TextBlock x:Uid="Collect_SaveToCollection"
                    Style="{StaticResource BodyStrongTextBlockStyle}"
                    Margin="0,0,0,8" />
 
@@ -56,7 +56,7 @@
             </ScrollViewer>
 
             <TextBlock x:Name="StatusText"
-                       Text="正在读取收藏夹…"
+                       x:Uid="Collect_StatusText"
                        FontSize="13"
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                        Visibility="Collapsed" />
@@ -64,10 +64,10 @@
             <StackPanel x:Name="EmptyPanel"
                         Spacing="4"
                         Visibility="Collapsed">
-                <TextBlock Text="还没有收藏夹"
+                <TextBlock x:Uid="Collect_NoCollections"
                            FontSize="13"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock Text="去抖音网页版创建收藏夹后再回来"
+                <TextBlock x:Uid="Collect_NoCollectionsHint"
                            FontSize="12"
                            Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
             </StackPanel>
@@ -79,7 +79,7 @@
                            FontSize="13"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                            TextWrapping="Wrap" />
-                <HyperlinkButton Content="重试"
+                <HyperlinkButton x:Uid="Collect_Retry"
                                  Padding="0"
                                  Click="OnRetryClick" />
             </StackPanel>

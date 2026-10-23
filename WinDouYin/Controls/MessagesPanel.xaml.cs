@@ -36,6 +36,12 @@ public sealed partial class MessagesPanel : UserControl
     public MessagesPanel()
     {
         InitializeComponent();
+
+#if !HAS_UNO
+        // 表情面板不许跑出窗口外。与原来 XAML 上那枚 ShouldConstrainToRootBounds="True" 同值，
+        // 只是换了位置：Uno 没实现这枚属性（Uno0001），而 XAML 不能条件编译，所以只有 Windows 侧设它。
+        PickerFlyout.ShouldConstrainToRootBounds = true;
+#endif
     }
 
     public MessagesViewModel Messages { get; } = new();

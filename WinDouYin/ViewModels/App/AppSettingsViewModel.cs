@@ -90,6 +90,13 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial string QualityKey { get; set; } = string.Empty;
 
+    /// <summary>
+    /// 评论面板开合：null = 还没手动开/关过（按入口默认），true/false = 跨启动记住用户最后一次选择。
+    /// 只有用户亲手点的那两下（评论按钮 / 面板 ×）会写它，宿主同步与进场默认都不写。
+    /// </summary>
+    [ObservableProperty]
+    public partial bool? CommentsPaneOpen { get; set; }
+
     public void LoadFrom(AppSettings settings)
     {
         StartupPage = string.IsNullOrEmpty(settings.StartupPage) ? "Featured" : settings.StartupPage;
@@ -104,6 +111,7 @@ public partial class AppSettingsViewModel : ObservableObject
         DanmakuSpeed = Math.Clamp(settings.DanmakuSpeed, 0, 2);
         VideoDiskCache = settings.VideoDiskCache;
         QualityKey = settings.QualityKey ?? string.Empty;
+        CommentsPaneOpen = settings.CommentsPaneOpen;
     }
 
     public void SaveTo(AppSettings settings)
@@ -120,5 +128,6 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.DanmakuSpeed = DanmakuSpeed;
         settings.VideoDiskCache = VideoDiskCache;
         settings.QualityKey = QualityKey;
+        settings.CommentsPaneOpen = CommentsPaneOpen;
     }
 }

@@ -87,13 +87,13 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Name="CommentTitleText"
-                                       Text="评论"
+                                       x:Uid="MfStage_CommentTitleText"
                                        Style="{StaticResource SubtitleTextBlockStyle}"
                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                        VerticalAlignment="Center" />
                             <Button Grid.Column="1"
                                     Style="{StaticResource PanelBtnStyle}"
-                                    ToolTipService.ToolTip="收起评论"
+                                    x:Uid="MfStage_CollapseComments"
                                     Click="OnCommentCloseClick">
                                 <FontIcon FontSize="14" Glyph="&#xE711;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </Button>
@@ -122,7 +122,7 @@
                                                     <FontIcon Glyph="&#xE718;"
                                                               FontSize="10"
                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                    <TextBlock Text="置顶"
+                                                    <TextBlock x:Uid="MfStage_Pinned"
                                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                 </StackPanel>
@@ -216,9 +216,9 @@
                                                                     BorderThickness="0"
                                                                     Background="Transparent"
                                                                     HorizontalAlignment="Right"
-                                                                    ToolTipService.ToolTip="回复这条评论"
+                                                                    x:Uid="MfStage_ReplyToComment"
                                                                     Click="OnCommentReplyClick">
-                                                                <TextBlock Text="回复"
+                                                                <TextBlock x:Uid="MfStage_Reply"
                                                                            FontSize="12"
                                                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                                            VerticalAlignment="Center" />
@@ -230,7 +230,7 @@
                                                                     BorderThickness="0"
                                                                     Background="Transparent"
                                                                     HorizontalAlignment="Right"
-                                                                    ToolTipService.ToolTip="赞这条评论"
+                                                                    x:Uid="MfStage_LikeComment"
                                                                     Click="OnCommentLikeClick">
                                                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                                                     <FontIcon FontSize="12"
@@ -310,7 +310,7 @@
                                 <Button Grid.Column="1"
                                         Style="{StaticResource PanelBtnStyle}"
                                         Padding="4"
-                                        ToolTipService.ToolTip="取消回复"
+                                        x:Uid="MfStage_CancelReply"
                                         Click="OnCancelReplyClick">
                                     <FontIcon FontSize="12" Glyph="&#xE711;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </Button>
@@ -326,7 +326,7 @@
                                          MinHeight="34"
                                          MaxHeight="120"
                                          Padding="8,4,8,4"
-                                         PlaceholderText="发一条评论…"
+                                         x:Uid="MfStage_CommentInput"
                                          AcceptsReturn="False"
                                          IsSpellCheckEnabled="False"
                                          IsTextPredictionEnabled="False"
@@ -336,7 +336,7 @@
                             <Button x:Name="CommentEmojiButton"
                                     Grid.Column="1"
                                     VerticalAlignment="Bottom"
-                                    ToolTipService.ToolTip="表情"
+                                    x:Uid="MfStage_CommentEmojiButton"
                                     Height="33">
                                 <FontIcon FontSize="16" Glyph="&#xE76E;" />
                                 <Button.Flyout>
@@ -352,8 +352,7 @@
                                     Style="{StaticResource AccentButtonStyle}"
                                     MinWidth="0"
                                     VerticalAlignment="Bottom"
-                                    ToolTipService.ToolTip="发送评论"
-                                    Content="发送"
+                                    x:Uid="MfStage_CommentSendButton"
                                     Click="OnCommentSendClick" />
                             </Grid>
                         </Grid>
@@ -445,7 +444,7 @@
                 <Border.ContextFlyout>
                     <MenuFlyout x:Name="VideoContextMenu"
                                 Opening="OnVideoContextMenuOpening">
-                        <MenuFlyoutItem Text="视频信息…"
+                        <MenuFlyoutItem x:Uid="MfStage_VideoInfoMenu"
                                         Click="OnContextVideoInfoClick">
                             <MenuFlyoutItem.Icon>
                                 <FontIcon Glyph="&#xE946;" />
@@ -454,26 +453,26 @@
 
                         <MenuFlyoutSeparator />
 
-                        <MenuFlyoutItem Text="复制视频链接"
+                        <MenuFlyoutItem x:Uid="MfStage_CopyVideoLink"
                                         Click="OnContextCopyLinkClick">
                             <MenuFlyoutItem.Icon>
                                 <FontIcon Glyph="&#xE8C8;" />
                             </MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="在浏览器中打开"
+                        <MenuFlyoutItem x:Uid="MfStage_OpenInBrowser"
                                         Click="OnContextOpenBrowserClick">
                             <MenuFlyoutItem.Icon>
                                 <FontIcon Glyph="&#xE8A7;" />
                             </MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                         <MenuFlyoutItem x:Name="CtxSaveVideo"
-                                        Text="保存视频…"
+                                        x:Uid="MfStage_CtxSaveVideo"
                                         Click="OnContextSaveVideoClick">
                             <MenuFlyoutItem.Icon>
                                 <FontIcon Glyph="&#xE896;" />
                             </MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="系统分享…"
+                        <MenuFlyoutItem x:Uid="MfStage_SystemShare"
                                         Click="OnContextSystemShareClick">
                             <MenuFlyoutItem.Icon>
                                 <FontIcon Glyph="&#xE72D;" />
@@ -483,7 +482,7 @@
                         <MenuFlyoutSeparator />
 
                         <MenuFlyoutItem x:Name="CtxReload"
-                                        Text="重新加载视频"
+                                        x:Uid="MfStage_CtxReload"
                                         Click="OnContextReloadClick">
                             <MenuFlyoutItem.Icon>
                                 <FontIcon Glyph="&#xE72C;" />
@@ -538,7 +537,7 @@
                             Minimum="0"
                             Maximum="1"
                             Value="0"
-                            ToolTipService.ToolTip="进度" />
+                            x:Uid="MfStage_ProgressSlider" />
                     <!-- 图文进度：每张一段，点亮当前段。段本身就是点击热区（整格 24 高），
                          里面那根 4 高的条才是画出来的样子——4 高的东西点不着。 -->
                     <Grid x:Name="ImageProgressBar"
@@ -561,7 +560,7 @@
                         <!-- 播放/暂停 -->
                         <Button x:Name="PlayPauseButton"
                                 Style="{StaticResource PanelBtnStyle}"
-                                ToolTipService.ToolTip="播放/暂停"
+                                x:Uid="MfStage_PlayPauseButton"
                                 Click="OnPlayPauseClick">
                             <FontIcon x:Name="PlayPauseIcon"
                                       FontSize="16"
@@ -591,10 +590,10 @@
                                       BorderThickness="0"
                                       Padding="6,4"
                                       Foreground="#FFFFFFFF"
-                                      ToolTipService.ToolTip="弹幕开关"
+                                      x:Uid="MfStage_DanmakuToggle"
                                       Checked="OnDanmakuToggle"
                                       Unchecked="OnDanmakuToggle">
-                            <TextBlock Text="弹" FontSize="14" />
+                            <TextBlock x:Uid="MfStage_DanmakuGlyph" FontSize="14" />
                         </ToggleButton>
 
                         <!-- 弹幕输入：**RichEditBox 不是 TextBox**——只有它能把官方表情图当正文的一部分显示
@@ -610,13 +609,13 @@
                                      AcceptsReturn="False"
                                      IsSpellCheckEnabled="False"
                                      IsTextPredictionEnabled="False"
-                                     PlaceholderText="发一条友好的弹幕吧" />
+                                     x:Uid="MfStage_DanmakuInput" />
 
                         <!-- 表情：抖音官方那一套（码与正文里的 [微笑] 同源），点一个就往输入框里插一个 -->
                         <Button x:Name="EmojiButton"
                                 Style="{StaticResource PanelBtnStyle}"
                                 VerticalAlignment="Center"
-                                ToolTipService.ToolTip="表情">
+                                x:Uid="MfStage_EmojiButton">
                             <FontIcon FontSize="16" Glyph="&#xE76E;" Foreground="#CCFFFFFF" />
                             <Button.Flyout>
                                 <Flyout x:Name="EmojiFlyout" Placement="Top" Opened="OnEmojiFlyoutOpened">
@@ -632,16 +631,16 @@
                         <Button x:Name="DanmakuSendButton"
                                 Style="{StaticResource PanelBtnStyle}"
                                 VerticalAlignment="Center"
-                                ToolTipService.ToolTip="发送弹幕"
+                                x:Uid="MfStage_DanmakuSendButton"
                                 Click="OnDanmakuSend">
-                            <TextBlock Text="发送" FontSize="12" Foreground="#FE2C55" />
+                            <TextBlock x:Uid="MfStage_DanmakuSendText" FontSize="12" Foreground="#FE2C55" />
                         </Button>
 
                         <!-- 弹幕设置：点击弹出 Flyout -->
                         <Button x:Name="DanmakuSettingsButton"
                                 Style="{StaticResource PanelBtnStyle}"
                                 VerticalAlignment="Center"
-                                ToolTipService.ToolTip="弹幕设置">
+                                x:Uid="MfStage_DanmakuSettingsButton">
                             <!-- 弹幕列表：从下面那行"弹幕列表"点出来，弹在**这颗按钮正上方**（同一个锚点）。
                                  行样全在这（数据由 DanmakuListRows 喂，打开时铺一版快照）；
                                  右侧留 12px：滚动条是浮在内容上的，行有描边，不留就会压住行的右缘。 -->
@@ -695,14 +694,14 @@
                                     <StackPanel Width="320" Spacing="6">
                                         <!-- 标题行：左标题 + 右恢复默认 -->
                                         <Grid Margin="2,0,2,8">
-                                            <TextBlock Text="弹幕设置" Style="{ThemeResource TitleTextBlockStyle}" FontSize="18" VerticalAlignment="Center" />
+                                            <TextBlock x:Uid="MfStage_DanmakuSettings" Style="{ThemeResource TitleTextBlockStyle}" FontSize="18" VerticalAlignment="Center" />
                                             <Button x:Name="DanmakuResetButton"
                                                     Style="{ThemeResource SubtleButtonStyle}"
                                                     HorizontalAlignment="Right"
                                                     Click="OnDanmakuReset">
                                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                                     <FontIcon FontSize="14" Glyph="&#xE72C;" />
-                                                    <TextBlock Text="恢复默认" />
+                                                    <TextBlock x:Uid="MfStage_RestoreDefaults" />
                                                 </StackPanel>
                                             </Button>
                                         </Grid>
@@ -711,7 +710,7 @@
                                         <Border Style="{StaticResource SettingsCardStyle}">
                                             <StackPanel>
                                                 <Grid>
-                                                    <TextBlock Text="不透明度" Style="{ThemeResource BodyTextBlockStyle}" />
+                                                    <TextBlock x:Uid="MfStage_Opacity" Style="{ThemeResource BodyTextBlockStyle}" />
                                                     <TextBlock x:Name="DanmakuOpacityText"
                                                                Text="80%"
                                                                Style="{ThemeResource BodyTextBlockStyle}"
@@ -731,9 +730,9 @@
                                         <Border Style="{StaticResource SettingsCardStyle}">
                                             <StackPanel>
                                                 <Grid>
-                                                    <TextBlock Text="显示区域" Style="{ThemeResource BodyTextBlockStyle}" />
+                                                    <TextBlock x:Uid="MfStage_DisplayArea" Style="{ThemeResource BodyTextBlockStyle}" />
                                                     <TextBlock x:Name="DanmakuAreaText"
-                                                               Text="两行"
+                                                               x:Uid="MfStage_DanmakuAreaText"
                                                                Style="{ThemeResource BodyTextBlockStyle}"
                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                                HorizontalAlignment="Right" />
@@ -753,9 +752,9 @@
                                         <Border Style="{StaticResource SettingsCardStyle}">
                                             <StackPanel>
                                                 <Grid>
-                                                    <TextBlock Text="字体大小" Style="{ThemeResource BodyTextBlockStyle}" />
+                                                    <TextBlock x:Uid="MfStage_FontSize" Style="{ThemeResource BodyTextBlockStyle}" />
                                                     <TextBlock x:Name="DanmakuFontText"
-                                                               Text="适中"
+                                                               x:Uid="MfStage_DanmakuFontText"
                                                                Style="{ThemeResource BodyTextBlockStyle}"
                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                                HorizontalAlignment="Right" />
@@ -775,9 +774,9 @@
                                         <Border Style="{StaticResource SettingsCardStyle}">
                                             <StackPanel>
                                                 <Grid>
-                                                    <TextBlock Text="移动速度" Style="{ThemeResource BodyTextBlockStyle}" />
+                                                    <TextBlock x:Uid="MfStage_ScrollSpeed" Style="{ThemeResource BodyTextBlockStyle}" />
                                                     <TextBlock x:Name="DanmakuSpeedText"
-                                                               Text="适中"
+                                                               x:Uid="MfStage_DanmakuSpeedText"
                                                                Style="{ThemeResource BodyTextBlockStyle}"
                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                                HorizontalAlignment="Right" />
@@ -803,7 +802,7 @@
                                                 Click="OnDanmakuList">
                                             <Border Style="{StaticResource SettingsCardStyle}">
                                                 <Grid>
-                                                    <TextBlock Text="弹幕列表" Style="{ThemeResource BodyTextBlockStyle}" />
+                                                    <TextBlock x:Uid="MfStage_DanmakuList" Style="{ThemeResource BodyTextBlockStyle}" />
                                                     <FontIcon FontSize="14"
                                                               Glyph="&#xE76C;"
                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
@@ -822,8 +821,8 @@
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                         <!-- 连播 -->
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0"
-                                    ToolTipService.ToolTip="连播">
-                            <TextBlock Text="连播" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
+                                    x:Uid="MfStage_LoopToolTip">
+                            <TextBlock x:Uid="MfStage_LoopText" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
                             <ToggleSwitch x:Name="AutoPlayToggle"
                                           OnContent="" OffContent=""
                                           MinWidth="0"
@@ -832,8 +831,8 @@
 
                         <!-- 清屏 -->
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0"
-                                    ToolTipService.ToolTip="清屏">
-                            <TextBlock Text="清屏" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
+                                    x:Uid="MfStage_ClearToolTip">
+                            <TextBlock x:Uid="MfStage_ClearText" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
                             <ToggleSwitch x:Name="ClearScreenToggle"
                                           OnContent="" OffContent=""
                                           MinWidth="0"
@@ -845,7 +844,7 @@
 
                         <!-- 倍速：按钮上是当前档，点开是预设值（Flyout 里的单选菜单） -->
                         <Button x:Name="SpeedButton" Style="{StaticResource PanelBtnStyle}"
-                                ToolTipService.ToolTip="倍速">
+                                x:Uid="MfStage_SpeedButton">
                             <TextBlock x:Name="SpeedLabel" Text="1x" FontSize="12" Foreground="#CCFFFFFF" />
                             <Button.Flyout>
                                 <MenuFlyout Placement="Top">
@@ -863,7 +862,7 @@
                              没有的档置灰（由 Quality.Available 经转换器算出来），正在放的那一档那枚点由 SyncQualityMenu
                              从代码里摆——与倍速的 SyncSpeedFlyout 同一路（RadioMenuFlyoutItem 的点从绑定驱动时不渲染）。 -->
                         <Button x:Name="QualityButton" Style="{StaticResource PanelBtnStyle}"
-                                ToolTipService.ToolTip="清晰度">
+                                x:Uid="MfStage_QualityButton">
                             <TextBlock Text="{x:Bind Quality.CurrentLabel, Mode=OneWay}" FontSize="12" Foreground="#CCFFFFFF" />
                             <Button.Flyout>
                                 <MenuFlyout Placement="Top">
@@ -884,21 +883,21 @@
                         <!-- 稍后再看：加入抖音那边「稍后再看」（系统收藏夹）。接口侧见 IDouyinFeed.WatchLaterAddAsync——
                              今天这条路被 Argus 签名墙挡着，点下去会把服务端的原话弹在屏上。 -->
                         <Button x:Name="WatchLaterButton" Style="{StaticResource PanelBtnStyle}"
-                                ToolTipService.ToolTip="加入稍后再看"
+                                x:Uid="MfStage_WatchLaterButton"
                                 Click="OnWatchLaterClick">
                             <FontIcon x:Name="WatchLaterIcon" FontSize="16" Glyph="&#xF0B5;" Foreground="#CCFFFFFF" />
                         </Button>
 
                         <!-- 小窗：缩成 400×225 的置顶小窗钉在屏幕右下角，再点一次还原（见 ToggleMiniWindow） -->
                         <Button x:Name="PipButton" Style="{StaticResource PanelBtnStyle}"
-                                ToolTipService.ToolTip="小窗"
+                                x:Uid="MfStage_PipButton"
                                 Click="OnPipClick">
                             <FontIcon x:Name="PipIcon" FontSize="16" Glyph="&#xE78B;" Foreground="#CCFFFFFF" />
                         </Button>
 
                         <!-- 音量：鼠标停上去就亮出滑块条；点图标本身在"静音 / 上一次的音量"之间来回 -->
                         <Button x:Name="VolumeButton" Style="{StaticResource PanelBtnStyle}"
-                                ToolTipService.ToolTip="音量"
+                                x:Uid="MfStage_VolumeButton"
                                 Click="OnVolumeClick"
                                 PointerEntered="OnVolumePointerEntered"
                                 PointerExited="OnVolumePointerExited">
@@ -942,14 +941,14 @@
                         <!-- 程序内全屏：藏掉侧边栏与顶栏（窗口外壳配合，见 Chrome/ApplyImmersive），
                              左上角随之亮一颗关闭按钮；再点一次回来 -->
                         <Button x:Name="ImmersiveButton" Style="{StaticResource PanelBtnStyle}"
-                                ToolTipService.ToolTip="程序内全屏"
+                                x:Uid="MfStage_ImmersiveButton"
                                 Click="OnImmersiveClick">
                             <FontIcon x:Name="ImmersiveIcon" FontSize="16" Glyph="&#xEF20;" Foreground="#CCFFFFFF" />
                         </Button>
 
                         <!-- 全屏（真·全屏：AppWindow 换成 FullScreenPresenter） -->
                         <Button x:Name="FullscreenButton" Style="{StaticResource PanelBtnStyle}"
-                                ToolTipService.ToolTip="全屏"
+                                x:Uid="MfStage_FullscreenButton"
                                 Click="OnFullscreenClick">
                             <FontIcon FontSize="16" Glyph="&#xE740;" Foreground="#CCFFFFFF" />
                         </Button>
@@ -969,7 +968,7 @@
             <Button x:Name="AuthorAvatarButton"
                     Style="{StaticResource PanelBtnStyle}"
                     HorizontalAlignment="Center"
-                    ToolTipService.ToolTip="作者主页"
+                    x:Uid="MfStage_AuthorAvatarButton"
                     Click="OnAuthorClick">
                 <Ellipse x:Name="AuthorAvatar" Width="40" Height="40">
                     <Ellipse.Fill>
@@ -982,7 +981,7 @@
             <Button x:Name="LikeButton"
                     Style="{StaticResource PanelBtnStyle}"
                     HorizontalAlignment="Center"
-                    ToolTipService.ToolTip="点赞"
+                    x:Uid="MfStage_LikeButton"
                     Click="OnLikeClick">
                 <StackPanel>
                     <FontIcon x:Name="LikeGlyph" FontSize="28" Glyph="&#xEB51;" Foreground="#FFFFFFFF" HorizontalAlignment="Center" />
@@ -994,7 +993,7 @@
             <Button x:Name="CommentButton"
                     Style="{StaticResource PanelBtnStyle}"
                     HorizontalAlignment="Center"
-                    ToolTipService.ToolTip="评论"
+                    x:Uid="MfStage_CommentButton"
                     Click="OnCommentClick">
                 <StackPanel>
                     <FontIcon FontSize="28" Glyph="&#xE8BD;" Foreground="#FFFFFFFF" HorizontalAlignment="Center" />
@@ -1006,7 +1005,7 @@
             <Button x:Name="FavoriteButton"
                     Style="{StaticResource PanelBtnStyle}"
                     HorizontalAlignment="Center"
-                    ToolTipService.ToolTip="收藏（悬停选择收藏夹）"
+                    x:Uid="MfStage_FavoriteButton"
                     PointerEntered="OnFavoritePointerEntered"
                     PointerExited="OnFavoritePointerExited"
                     Click="OnFavoriteClick">
@@ -1020,7 +1019,7 @@
             <Button x:Name="RepostButton"
                     Style="{StaticResource PanelBtnStyle}"
                     HorizontalAlignment="Center"
-                    ToolTipService.ToolTip="分享"
+                    x:Uid="MfStage_RepostButton"
                     PointerEntered="OnRepostPointerEntered">
                 <Button.Flyout>
                     <Flyout x:Name="ShareFlyout"
@@ -1028,7 +1027,7 @@
                             Opening="OnShareFlyoutOpening">
                         <StackPanel Width="320"
                                     Spacing="4">
-                            <TextBlock Text="分享给朋友"
+                            <TextBlock x:Uid="MfStage_ShareWithFriends"
                                        Style="{StaticResource BodyStrongTextBlockStyle}"
                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                        Margin="4,0,4,4" />
@@ -1072,7 +1071,7 @@
                                               Width="16"
                                               Height="16"
                                               IsActive="False" />
-                                <TextBlock Text="正在读取朋友列表…"
+                                <TextBlock x:Uid="MfStage_LoadingFriends"
                                            Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                            VerticalAlignment="Center" />
@@ -1100,7 +1099,7 @@
                                     <FontIcon FontSize="16"
                                               Glyph="&#xE8C8;"
                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                    <TextBlock Text="复制链接"
+                                    <TextBlock x:Uid="MfStage_CopyLink"
                                                Style="{StaticResource BodyTextBlockStyle}" />
                                 </StackPanel>
                             </Button>
@@ -1115,7 +1114,7 @@
                                     <FontIcon FontSize="16"
                                               Glyph="&#xE72D;"
                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                    <TextBlock Text="系统分享…"
+                                    <TextBlock x:Uid="MfStage_SystemShare"
                                                Style="{StaticResource BodyTextBlockStyle}" />
                                 </StackPanel>
                             </Button>
@@ -1170,7 +1169,7 @@
                     HorizontalAlignment="Right"
                     VerticalAlignment="Top"
                     Margin="16"
-                    ToolTipService.ToolTip="关闭"
+                    x:Uid="MfStage_CloseToolTip"
                     Click="OnCommentImageViewerCloseClick">
                 <FontIcon FontSize="16" Glyph="&#xE711;" Foreground="#FFFFFFFF" />
             </Button>
@@ -1179,10 +1178,7 @@
         <!-- 视频信息：系统 ContentDialog 默认样式（遮罩、卡片、按钮排布都交给系统），内容按 WinUI 3 属性行排版。
              值由 OnContextVideoInfoClick 在弹出前填好；正文可选中复制。 -->
         <ContentDialog x:Name="VideoInfoDialog"
-                       Title="视频信息"
-                       PrimaryButtonText="复制链接"
-                       SecondaryButtonText="复制视频 ID"
-                       CloseButtonText="关闭"
+                       x:Uid="MfStage_VideoInfoDialog"
                        DefaultButton="Close">
             <ScrollViewer MaxHeight="420"
                           HorizontalScrollBarVisibility="Disabled"
@@ -1206,7 +1202,7 @@
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0"
-                               Text="标题"
+                               x:Uid="MfStage_InfoTitle"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
@@ -1219,7 +1215,7 @@
                                IsTextSelectionEnabled="True" />
 
                     <TextBlock Grid.Row="1"
-                               Text="作者"
+                               x:Uid="MfStage_InfoAuthorLabel"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
@@ -1231,10 +1227,10 @@
                                TextWrapping="Wrap"
                                IsTextSelectionEnabled="True"
                                Tapped="OnInfoAuthorTapped"
-                               ToolTipService.ToolTip="打开作者主页" />
+                               x:Uid="MfStage_InfoAuthorText" />
 
                     <TextBlock Grid.Row="2"
-                               Text="视频 ID"
+                               x:Uid="MfStage_InfoVideoId"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
@@ -1247,7 +1243,7 @@
                                IsTextSelectionEnabled="True" />
 
                     <TextBlock Grid.Row="3"
-                               Text="画面"
+                               x:Uid="MfStage_InfoVideoSize"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
@@ -1260,7 +1256,7 @@
                                IsTextSelectionEnabled="True" />
 
                     <TextBlock Grid.Row="4"
-                               Text="时长"
+                               x:Uid="MfStage_InfoDuration"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
@@ -1273,7 +1269,7 @@
                                IsTextSelectionEnabled="True" />
 
                     <TextBlock Grid.Row="5"
-                               Text="清晰度"
+                               x:Uid="MfStage_InfoQuality"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
@@ -1286,7 +1282,7 @@
                                IsTextSelectionEnabled="True" />
 
                     <TextBlock Grid.Row="6"
-                               Text="发布时间"
+                               x:Uid="MfStage_InfoPublishedAt"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
@@ -1299,7 +1295,7 @@
                                IsTextSelectionEnabled="True" />
 
                     <TextBlock Grid.Row="7"
-                               Text="数据"
+                               x:Uid="MfStage_InfoStats"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
@@ -1312,7 +1308,7 @@
                                IsTextSelectionEnabled="True" />
 
                     <TextBlock Grid.Row="8"
-                               Text="链接"
+                               x:Uid="MfStage_InfoLink"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />

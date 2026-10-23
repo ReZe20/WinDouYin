@@ -77,14 +77,12 @@
                     Spacing="8">
             <Button Style="{StaticResource StageArrowStyle}"
                     Click="OnPreviousClick"
-                    AutomationProperties.Name="上一条"
-                    ToolTipService.ToolTip="上一条">
+                    x:Uid="Friends_PreviousButton">
                 <FontIcon Glyph="&#xE70E;" FontSize="14" />
             </Button>
             <Button Style="{StaticResource StageArrowStyle}"
                     Click="OnNextClick"
-                    AutomationProperties.Name="下一条"
-                    ToolTipService.ToolTip="下一条">
+                    x:Uid="Friends_NextButton">
                 <FontIcon Glyph="&#xE70D;" FontSize="14" />
             </Button>
         </StackPanel>

@@ -79,6 +79,13 @@ public sealed partial class MainWindow : Window
         AppWindow.Resize(new SizeInt32(1560, 980));
 #endif
 
+#if !HAS_UNO
+        // 与 XAML 里原来那枚 ShouldConstrainToRootBounds="True" 逐字同值，只是换了个位置：
+        // Uno 没实现 FlyoutBase.ShouldConstrainToRootBounds（Uno0001 打在生成的 InitializeComponent 上），
+        // 而 XAML 不能条件编译，所以只有 Windows 侧设它，Linux 侧连调用都不出现。
+        SuggestFlyout.ShouldConstrainToRootBounds = true;
+#endif
+
         // 页脚「账号」用登录账号的头像做图标；登录/退出时由 LoginVM 的属性通知带过来
         _accountNavItem = FindNavItem("Account") as NavItem;
         SyncAccountAvatar();
@@ -856,7 +863,11 @@ public sealed partial class MainWindow : Window
                 MessagesSplit.IsPaneOpen = false;
                 if (!ContentFrame.Navigate(
                         typeof(SharedVideoPage),
-                        new SharedVideoArgs(VideoEntry.TakenDown(e.VideoId), e.ReviewArgs, e.Context)))
+                        new SharedVideoArgs(VideoEntry.TakenDown(e.VideoId), e.ReviewArgs, e.Context)
+                        {
+                            // 消息分享卡进门默认展开评论；用户手动关过一次后，这个默认会被记忆覆盖。
+                            OpenComments = true,
+                        }))
                 {
                     await ShowShareErrorAsync("主窗口没能导航到视频页");
                 }
@@ -873,7 +884,11 @@ public sealed partial class MainWindow : Window
             MessagesSplit.IsPaneOpen = false;
             if (!ContentFrame.Navigate(
                     typeof(SharedVideoPage),
-                    new SharedVideoArgs(VideoEntry.From(card!), e.ReviewArgs, e.Context)))
+                    new SharedVideoArgs(VideoEntry.From(card!), e.ReviewArgs, e.Context)
+                    {
+                        // 同上：分享卡默认展开，手动选择优先。
+                        OpenComments = true,
+                    }))
             {
                 await ShowShareErrorAsync("主窗口没能导航到视频页");
             }

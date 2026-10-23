@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="WinDouYin.Views.SettingsPlaybackPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:viewmodels="using:WinDouYin.ViewModels"
+    d:DataContext="{d:DesignInstance Type=viewmodels:SettingsViewModel}"
+    mc:Ignorable="d"
+    NavigationCacheMode="Required">
+
+    <!-- 设置的二级页：播放与缓存。页名与页签由 SettingsPage 外壳负责，这里只摆本组内容。
+         Required 让 Frame 缓存页面实例：切到别的页签再回来，滚动位置与控件状态都保留。 -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="25,10,25,0">
+
+            <!-- 二值开关按本页规范放 Header 槽，文案由 CheckBox 自己带；卡片只补描述。
+                 EE94 = 扫描/缓存字形。 -->
+            <controls:SettingsCard x:Uid="Settings_VideoCache" Margin="0,0,0,10">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xEE94;" />
+                </controls:SettingsCard.HeaderIcon>
+                <controls:SettingsCard.Header>
+                    <CheckBox x:Uid="Settings_VideoCacheToggle"
+                              IsChecked="{x:Bind ViewModel.AppSettingsVM.VideoDiskCache, Mode=TwoWay}" />
+                </controls:SettingsCard.Header>
+            </controls:SettingsCard>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

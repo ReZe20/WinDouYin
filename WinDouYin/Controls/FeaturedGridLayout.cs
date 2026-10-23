@@ -15,16 +15,22 @@ namespace WinDouYin.Controls;
 /// <item>列宽下限 310；列距 16、行距 24；内容宽 ≥962 三列、≥1288 四列、≥1614 五列；</item>
 /// <item>视口 ≥1536（内容宽约 1332）才起大卡：首卡宽 = 3 列 + 2 个列距，16:9；</item>
 /// <item>大卡右侧那一列先竖排两枚小卡（5 列时是右侧两列各两枚），再回到整行；</item>
-/// <item>小卡高 = 封面 16:9 + 信息块 72（标题两行 40 + 作者行 20 + 间距）。</item>
+/// <item>小卡高 = 封面 16:9（左右各内缩 4）+ 顶部内缩 4 + 信息块 82
+/// （上留白 8 + 标题两行 40 + 间距 4 + 作者行 20 + 下留白 10，与 XAML 里的 Height 对齐）。</item>
 /// </list>
-/// 大卡高度按 16:9 自己算，不硬凑 2×小卡 + 行距（实测两者只差 1~2px；差出来的那点留在右列底下）。
+/// 封面内缩 4 是 WinUI 卡片口径：卡外圆角 8、封面圆角 4，两圈同心（见 FeaturedPage.xaml）。
+/// 大卡高度按 16:9 自己算，不硬凑 2×小卡 + 行距（实测两者只差几像素；差出来的那点留在右列底下）。
 /// </summary>
 public sealed partial class FeaturedGridLayout : NonVirtualizingLayout
 {
     public const double MinItemWidth = 310;
     public const double ColumnGap = 16;
     public const double RowGap = 24;
-    public const double InfoHeight = 72;
+
+    /// <summary>封面距卡片外沿的内缩；外圆角 8 减它就是封面圆角 4。</summary>
+    public const double MediaInset = 4;
+
+    public const double InfoHeight = 82;
     public const double HeroMinWidth = 1332;
     public const int HeroColumnSpan = 3;
 
@@ -132,10 +138,12 @@ public sealed partial class FeaturedGridLayout : NonVirtualizingLayout
     {
         int columns = ColumnsFor(width);
         double cellWidth = Math.Max(1, (width - (columns - 1) * ColumnGap) / columns);
-        double cardHeight = cellWidth * 9.0 / 16.0 + InfoHeight;
+        double mediaWidth = Math.Max(1, cellWidth - 2 * MediaInset);
+        double cardHeight = mediaWidth * 9.0 / 16.0 + MediaInset + InfoHeight;
         bool hero = HeroFor(width);
         double heroWidth = HeroColumnSpan * cellWidth + (HeroColumnSpan - 1) * ColumnGap;
-        double heroHeight = heroWidth * 9.0 / 16.0;
+        double heroMediaWidth = Math.Max(1, heroWidth - 2 * MediaInset);
+        double heroHeight = heroMediaWidth * 9.0 / 16.0 + 2 * MediaInset;
         return (columns, cellWidth, cardHeight, heroWidth, heroHeight, hero);
     }
 

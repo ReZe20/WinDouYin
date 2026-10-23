@@ -10,7 +10,7 @@ using Windows.Media.Playback;
 namespace WinDouYin.Controls;
 
 /// <summary>
-/// 精选卡的静音预览（大卡自动播 + 小卡悬停播共用）。
+/// 精选卡的静音预览（大卡/小卡都在指针悬停时才播）。
 ///
 /// 取数不绕过应用那条链：<see cref="HttpRangeStream"/> 自备 UA/Referer、先 <c>PrimeAsync</c> 对质 CDN，
 /// 再 <see cref="MediaSource.CreateFromStream"/> 交给 MF——和舞台同一个口径。失败就安静停住（网格里不弹错）。
@@ -30,11 +30,14 @@ public sealed partial class FeaturedPreviewControl : UserControl
     {
         IsMuted = true,
         IsLoopingEnabled = true,
-        AutoPlay = true,
+
+        // 起播只由悬停那一发显式 Play；换源本身不许自己跑（大卡/小卡都取消自动播放）。
+        AutoPlay = false,
     };
 
     private int _version;
     private bool _loaded;
+    private bool _loading;
     private HttpRangeStream? _stream;
     private MediaSource? _media;
 
@@ -42,14 +45,17 @@ public sealed partial class FeaturedPreviewControl : UserControl
     {
         InitializeComponent();
         Video.SetMediaPlayer(_player);
+
+        // Element 自己的 Loaded/首次拿到尺寸都可能晚于外层控件：源先落下、呈现器后到，
+        // 悬停那一发就会停在首帧等下一次交互。这两条各补一拍。
+        Video.Loaded += (_, _) => EnsurePlaying();
+        Video.SizeChanged += (_, _) => EnsurePlaying();
+
         _player.PlaybackSession.PositionChanged += OnPositionChanged;
         Loaded += (_, _) =>
         {
             _loaded = true;
-            if (Source is { Length: > 0 } source)
-            {
-                Play(source);
-            }
+            EnsurePlaying();
         };
         Unloaded += (_, _) =>
         {
@@ -64,6 +70,43 @@ public sealed partial class FeaturedPreviewControl : UserControl
     {
         get => (string)GetValue(SourceProperty);
         set => SetValue(SourceProperty, value);
+    }
+
+    public static readonly DependencyProperty ShowProgressProperty = DependencyProperty.Register(
+        nameof(ShowProgress),
+        typeof(bool),
+        typeof(FeaturedPreviewControl),
+        new PropertyMetadata(true));
+
+    /// <summary>
+    /// 播起来之后摆不摆底部的时间与 2px 进度条。大卡悬停预览要（官方悬停态有进度）；
+    /// 精选浮层不用——它的封面下角被点赞/时长两枚角标占着，进度条再压上去就是两行字叠一张图。
+    /// </summary>
+    public bool ShowProgress
+    {
+        get => (bool)GetValue(ShowProgressProperty);
+        set => SetValue(ShowProgressProperty, value);
+    }
+
+    /// <summary>
+    /// 确保当前源在播。源先到、Element 后挂上时用它补一拍；
+    /// 已经出过画面就只是再喊一次 Play，不会重新装载。
+    /// 源为空时什么都不做——大卡/小卡都不在没有悬停时自动起播。
+    /// </summary>
+    private void EnsurePlaying()
+    {
+        if (!_loaded || _loading || Source is not { Length: > 0 } source)
+        {
+            return;
+        }
+
+        if (Video.Source is null || _player.Source is null)
+        {
+            Play(source);
+            return;
+        }
+
+        Video.MediaPlayer.Play();
     }
 
     private static void OnSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -89,11 +132,15 @@ public sealed partial class FeaturedPreviewControl : UserControl
     private async void Play(string url)
     {
         int version = ++_version;
+        _loading = true;
         StopCurrent();
-        TimeText.Visibility = Visibility.Visible;
-        Bar.Visibility = Visibility.Visible;
-        Bar.Value = 0;
-        TimeText.Text = string.Empty;
+        if (ShowProgress)
+        {
+            TimeText.Visibility = Visibility.Visible;
+            Bar.Visibility = Visibility.Visible;
+            Bar.Value = 0;
+            TimeText.Text = string.Empty;
+        }
 
         HttpRangeStream? stream = null;
         MediaSource? media = null;
@@ -117,8 +164,12 @@ public sealed partial class FeaturedPreviewControl : UserControl
 
             _stream = stream;
             _media = media;
-            _player.Source = media;
-            _player.Play();
+
+            // 源与播放都走 MediaPlayerElement 自己：只在底层 MediaPlayer 上设源，
+            // Element 不知道换了源，视频呈现要等一次指针/视觉状态事件才激活，
+            // 悬停那一发就会停在首帧。
+            Video.Source = media;
+            Video.MediaPlayer.Play();
         }
         catch (Exception ex)
         {
@@ -140,11 +191,20 @@ public sealed partial class FeaturedPreviewControl : UserControl
                 TimeText.Visibility = Visibility.Collapsed;
             }
         }
+        finally
+        {
+            // 只有还是当前这一发才清装载标记；被换源/停源顶掉时新的一发已经接过去了
+            if (version == _version)
+            {
+                _loading = false;
+            }
+        }
     }
 
     private void Stop()
     {
         _version++;
+        _loading = false;
         StopCurrent();
         Bar.Visibility = Visibility.Collapsed;
         TimeText.Visibility = Visibility.Collapsed;
@@ -155,7 +215,7 @@ public sealed partial class FeaturedPreviewControl : UserControl
         try
         {
             _player.Pause();
-            _player.Source = null;
+            Video.Source = null;   // 元素与底层 Player 保持同一份源
         }
         catch (Exception ex)
         {

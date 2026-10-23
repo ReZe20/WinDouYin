@@ -23,8 +23,11 @@ public sealed record SharedVideoArgs(
     {
     }
 
-    /// <summary>进门是否自动展开评论：消息分享卡默认展开；搜索结果进视频不展开。</summary>
-    public bool OpenComments { get; init; } = true;
+    /// <summary>
+    /// 入口默认是否展开评论：只有消息分享卡传 true，其余入口默认收起。
+    /// 用户手动开/关过之后以共享设置里的记忆为准，手动选择覆盖入口默认。
+    /// </summary>
+    public bool OpenComments { get; init; }
 }
 
 /// <summary>面板向宿主请求打开分享卡时携带的数据；Context 是当前会话里已加载的分享视频顺序。</summary>
@@ -171,6 +174,14 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         _frontStage.Resume();
         _backStage.Resume();
 
+        // 用户记忆/入口默认要求收起时，把缓存页上一次留下的展开状态也收掉；
+        // 要展开的那一路交给 TryOpenComments（等 DPs 落位后再开）。
+        if (!(SavedCommentsOpen() ?? args.OpenComments))
+        {
+            _frontStage.CloseCommentsPanel();
+            _backStage.CloseCommentsPanel();
+        }
+
         _ = PrepareBackAsync(1);
 
         // 等 DPs 落下去再开评论，否则 MfStageControl 还拿着空 ItemId。
@@ -197,13 +208,29 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
     private void TryOpenComments()
     {
-        if (_left || !Args.OpenComments || string.IsNullOrEmpty(_frontStage.ItemId))
+        if (_left || string.IsNullOrEmpty(_frontStage.ItemId))
         {
             return;
         }
 
-        _frontStage.OpenCommentsPanel();   // 来源评论已在 BindStage 里置顶
+        // 手动记忆优先于入口默认；没有记忆时才看消息分享卡那枚 true。
+        if (!(SavedCommentsOpen() ?? Args.OpenComments))
+        {
+            _frontStage.CloseCommentsPanel();
+            return;
+        }
+
+        // 已经开着就别再调 OpenCommentsPanel：那会按“账面不是这一条”重取第一页，
+        // 把 SwitchItem 刚发起的那一路顶掉。
+        if (!_frontStage.IsCommentsPaneOpen)
+        {
+            _frontStage.OpenCommentsPanel();   // 来源评论已在 BindStage 里置顶
+        }
     }
+
+    /// <summary>用户手动开/关过的评论面板状态；null = 还没选过（按入口默认）。</summary>
+    private static bool? SavedCommentsOpen() =>
+        (Application.Current as App)?.ViewModel.AppSettingsVM.CommentsPaneOpen;
 
     /// <summary>连播（Stage.Ended 只在开了连播时抛）和滚轮都走这里：在消息上下文里前后切。</summary>
     private async Task SwitchAsync(int direction)
@@ -240,7 +267,7 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
             }
 
             _index = target;
-            Args = new SharedVideoArgs(video, reference.ReviewArgs, _context);
+            Args = new SharedVideoArgs(video, reference.ReviewArgs, _context) { OpenComments = Args.OpenComments };
             sliding = StartSwitch(direction);
         }
         catch (Exception ex)

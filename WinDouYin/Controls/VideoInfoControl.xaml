@@ -37,7 +37,7 @@
                         BorderBrush="#33FFFFFF"
                         BorderThickness="1"
                         VerticalAlignment="Center">
-                    <TextBlock Text="图文"
+                    <TextBlock x:Uid="VideoInfo_ImagePost"
                                FontFamily="Microsoft YaHei"
                                FontSize="11"
                                LineHeight="14"
@@ -60,7 +60,7 @@
                             CornerRadius="4"
                             Background="Transparent"
                             BorderThickness="0"
-                            ToolTipService.ToolTip="上一张">
+                            x:Uid="VideoInfo_ImagePrevButton">
                         <FontIcon Glyph="&#xE76B;" FontSize="10" Foreground="#CCFFFFFF" />
                     </Button>
                     <Button x:Name="ImageNextButton"
@@ -73,7 +73,7 @@
                             CornerRadius="4"
                             Background="Transparent"
                             BorderThickness="0"
-                            ToolTipService.ToolTip="下一张">
+                            x:Uid="VideoInfo_ImageNextButton">
                         <FontIcon Glyph="&#xE76C;" FontSize="10" Foreground="#CCFFFFFF" />
                     </Button>
                 </StackPanel>

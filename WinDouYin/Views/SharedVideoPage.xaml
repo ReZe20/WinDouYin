@@ -43,7 +43,7 @@
                 <TextBlock FontSize="18"
                            TextAlignment="Center"
                            Foreground="White"
-                           Text="视频已下架或不存在" />
+                           x:Uid="SharedVideo_VideoUnavailable" />
                 <TextBlock FontSize="13"
                            Opacity="0.7"
                            TextAlignment="Center"
