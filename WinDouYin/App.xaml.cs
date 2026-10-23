@@ -170,6 +170,20 @@ namespace WinDouYin
                     return;
                 }
 
+#if HAS_UNO
+                // --playprobe=<url>：只开播放探针窗（见 WinDouYin.Uno\Platform\PlayProbeWindow.cs）。
+                // 公开仓里没有会话取不到 feed，Linux/macOS 的 libVLC 播放链没别的入口可验，这一支补上；
+                // WinUI 档不编译它（那一档有真 feed，不需要探针）。
+                string playUrl = PlayProbeWindow.UrlFromArgs(argv);
+                if (playUrl.Length > 0)
+                {
+                    _window = new PlayProbeWindow(playUrl);
+                    _window.Activate();
+                    Log("playprobe 窗口已开");
+                    return;
+                }
+#endif
+
                 _window = new MainWindow();
                 Log("MainWindow 已构造");
 

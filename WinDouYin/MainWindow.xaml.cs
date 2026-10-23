@@ -71,7 +71,13 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         App.Log("MW: XAML 已加载 · " + PackageStamp());
+#if HAS_UNO
+        // 同一发调用，只是 Uno 的投影里 SizeInt32 没有那个两参数构造子（结构体在、字段可写，实测只能走对象初始化器）。
+        // 尺寸值与 Windows 档一致，别在这儿发明第二套默认大小。
+        AppWindow.Resize(new SizeInt32 { Width = 1560, Height = 980 });
+#else
         AppWindow.Resize(new SizeInt32(1560, 980));
+#endif
 
         // 页脚「账号」用登录账号的头像做图标；登录/退出时由 LoginVM 的属性通知带过来
         _accountNavItem = FindNavItem("Account") as NavItem;
@@ -107,6 +113,12 @@ public sealed partial class MainWindow : Window
         AccountBadgeHost.MessagesRequested += OnMessagesRequested;
         MessagesLayer.ShareOpenRequested += OnShareOpenRequested;
         LoginOverlayPanel.DismissRequested += CloseLoginDialog;
+#if HAS_UNO
+        // Uno 6.7.135 的 ContentDialog 没 ShowAsync 之前不会自己藏起来（本机实测：启动帧上登录卡片
+        // 就是亮的，而 WinUI 3 同一份 XAML 是空的）。这里只给 Skia 档补这一刀，开合由下面
+        // OpenLoginDialogAsync 的成对赋值管；WinUI 档这两个赋值都不执行，行为逐字不变。
+        LoginDialog.Visibility = Visibility.Collapsed;
+#endif
 
         // 顶部搜索框的分工：输词走 AutoSuggestBox 原生下拉，空输入走自绘的三段弹层（SuggestFlyout）。
         // 原生那面只管建议列表本身，焦点/回车/上下键都是它的，我们只喂 ItemsSource。
@@ -932,6 +944,9 @@ public sealed partial class MainWindow : Window
         LoginOverlayPanel.Restart();
         try
         {
+#if HAS_UNO
+            LoginDialog.Visibility = Visibility.Visible;
+#endif
             await LoginDialog.ShowAsync();
         }
         catch (Exception ex)
@@ -944,6 +959,9 @@ public sealed partial class MainWindow : Window
             _loginDialogOpen = false;
             LoginOverlayPanel.Cancel();
             LoginOverlayPanel.EndAddAccount();
+#if HAS_UNO
+            LoginDialog.Visibility = Visibility.Collapsed;
+#endif
         }
     }
 
@@ -1334,11 +1352,22 @@ public sealed partial class MainWindow : Window
         Windows.Foundation.Rect bounds = element.TransformToVisual(null).TransformBounds(
             new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
 
+#if HAS_UNO
+        // 同一表达式，Uno 的 RectInt32 只有对象初始化器那一档（实测：无四参数构造子）
+        return new RectInt32
+        {
+            X = (int)Math.Round(bounds.X * scale),
+            Y = (int)Math.Round(bounds.Y * scale),
+            Width = (int)Math.Round(bounds.Width * scale),
+            Height = (int)Math.Round(bounds.Height * scale),
+        };
+#else
         return new RectInt32(
             (int)Math.Round(bounds.X * scale),
             (int)Math.Round(bounds.Y * scale),
             (int)Math.Round(bounds.Width * scale),
             (int)Math.Round(bounds.Height * scale));
+#endif
     }
 }
 

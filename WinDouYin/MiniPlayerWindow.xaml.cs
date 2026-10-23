@@ -122,12 +122,24 @@ public sealed partial class MiniPlayerWindow : Window
         // 客户区尺寸：用上次记住的（物理像素），钉在屏幕右下角（工作区内缩 16）
         int width = Math.Clamp(initialWidth, MinWindowWidth, 7680);
         int height = Math.Clamp(initialHeight, MinWindowHeight, 4320);
+#if HAS_UNO
+        window.ResizeClient(new SizeInt32 { Width = width, Height = height });
+#else
         window.ResizeClient(new SizeInt32(width, height));
+#endif
         RectInt32 work = DisplayArea.GetFromWindowId(window.Id, DisplayAreaFallback.Primary).WorkArea;
         const int Gap = 16;
+#if HAS_UNO
+        window.Move(new PointInt32
+        {
+            X = work.X + work.Width - window.Size.Width - Gap,
+            Y = work.Y + work.Height - window.Size.Height - Gap,
+        });
+#else
         window.Move(new PointInt32(
             work.X + work.Width - window.Size.Width - Gap,
             work.Y + work.Height - window.Size.Height - Gap));
+#endif
 
         // 播放状态变了就刷一次图标（事件从媒体线程来，转回 UI）
         _stateChanged = (_, _) => DispatcherQueue.TryEnqueue(Refresh);
@@ -399,11 +411,21 @@ public sealed partial class MiniPlayerWindow : Window
         Windows.Foundation.Rect bounds = element.TransformToVisual(null).TransformBounds(
             new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
 
+#if HAS_UNO
+        return new RectInt32
+        {
+            X = (int)Math.Round(bounds.X * scale),
+            Y = (int)Math.Round(bounds.Y * scale),
+            Width = (int)Math.Round(bounds.Width * scale),
+            Height = (int)Math.Round(bounds.Height * scale),
+        };
+#else
         return new RectInt32(
             (int)Math.Round(bounds.X * scale),
             (int)Math.Round(bounds.Y * scale),
             (int)Math.Round(bounds.Width * scale),
             (int)Math.Round(bounds.Height * scale));
+#endif
     }
 
     // ===== 尺寸：拖完记住 =====
@@ -457,7 +479,11 @@ public sealed partial class MiniPlayerWindow : Window
         _clamping = true;
         try
         {
+#if HAS_UNO
+            AppWindow.Resize(new SizeInt32 { Width = width, Height = height });
+#else
             AppWindow.Resize(new SizeInt32(width, height));
+#endif
         }
         finally
         {

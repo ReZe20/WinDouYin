@@ -961,6 +961,13 @@ public sealed partial class FollowingPage : Page
             }
         }
 
+#if HAS_UNO
+        // default! 而不是 null：Windows 档那边编译器能证明 T 一定是引用类型（where T : DependencyObject），
+        // Uno 的同一份投影里证不了，于是报 CS0403。T 是引用类型时 default(T) 就是 null，
+        // 调用侧全部走 `is { }` 这个排除 null 的模式匹配，语义一字不差。
+        return default!;
+#else
         return null;
+#endif
     }
 }
