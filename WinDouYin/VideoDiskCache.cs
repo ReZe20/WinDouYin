@@ -221,7 +221,7 @@ internal static class VideoDiskCache
     private static void WriterLoop()
     {
         // 整个线程进 background 模式：正常 IO 排队时系统先饿着它
-        SetThreadPriority(GetCurrentThread(), ThreadModeBackgroundBegin);
+        BeginBackgroundThread();
         try
         {
             while (true)
@@ -246,7 +246,7 @@ internal static class VideoDiskCache
         }
         finally
         {
-            SetThreadPriority(GetCurrentThread(), ThreadModeBackgroundEnd);
+            EndBackgroundThread();
         }
     }
 
@@ -554,6 +554,25 @@ internal static class VideoDiskCache
 
     // ===== 低 IO 优先级 =====
 
+#if HAS_UNO
+    // POSIX 侧没有这三发：SetThreadPriority(THREAD_MODE_BACKGROUND_*) 与
+    // SetFileInformationByHandle(FILE_IO_PRIORITY_HINT) 都是 NT 的线程/文件调度钩子。
+    // Linux 的等价物是 per-thread 的 nice + ioprio_set（要 syscall，且非特权只能往低调），
+    // macOS 干脆没有 IO 优先级 API，且它的调度层会把后台写盘自己排到 SMDiskIO 上。
+    // 移植档这一档先明确不降优先级：写盘仍在独立后台线程上，抢占播放的风险由
+    // Throttle(job.Length) 的节流兜住；要真做，请在写线程起手处 syscall，别动整进程。
+    private static void BeginBackgroundThread()
+    {
+    }
+
+    private static void EndBackgroundThread()
+    {
+    }
+
+    private static void TrySetLowIoPriority(SafeFileHandle handle)
+    {
+    }
+#else
     private const int FileIoPriorityHintInfoClass = 12;
 
     private const int IoPriorityHintVeryLow = 0;
@@ -580,6 +599,10 @@ internal static class VideoDiskCache
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetThreadPriority(IntPtr thread, int priority);
 
+    private static void BeginBackgroundThread() => SetThreadPriority(GetCurrentThread(), ThreadModeBackgroundBegin);
+
+    private static void EndBackgroundThread() => SetThreadPriority(GetCurrentThread(), ThreadModeBackgroundEnd);
+
     private static void TrySetLowIoPriority(SafeFileHandle handle)
     {
         try
@@ -592,6 +615,7 @@ internal static class VideoDiskCache
             // 挂不上就按默认优先级走，不影响缓存本身
         }
     }
+#endif
 }
 
 /// <summary>块索引：视频键 → 已落的块。数量最多 512，每几秒整份重写一次。</summary>

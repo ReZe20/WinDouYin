@@ -281,7 +281,8 @@ public sealed partial class UserProfilePage : Page
 
     /// <summary>
     /// 分享主页：优先走 Windows 系统分享面板（<see cref="Service.SystemShare"/> 绑窗口句柄）；
-    /// 拿不到窗口句柄就回退复制链接。链接是本页实测能直接开的
+    /// 拿不到窗口句柄就回退复制链接。Skia 档（Linux/macOS）没有分享面板，<see cref="Service.SystemShare"/>
+    /// 自己改成「复制链接进剪贴板 + 交给默认浏览器」，所以这里不需要额外的分支逻辑。链接是本页实测能直接开的
     /// <c>douyin.com/user/&lt;sec_uid&gt;</c>——视频那条 web_shorten 短链只对作品有效，不掺到这里。
     /// </summary>
     private void OnShareClick(object sender, RoutedEventArgs e)
@@ -295,9 +296,15 @@ public sealed partial class UserProfilePage : Page
 
         try
         {
+#if HAS_UNO
+            // Skia 档没有窗口句柄可取：Uno 的投影允许 ContentIslandEnvironment 为空，硬解引用既吃
+            // CS8602 也是白绕一次异常。SystemShare 在这一档本来就是「剪贴板 + 默认浏览器」，hwnd 只是签名占位。
+            IntPtr hwnd = IntPtr.Zero;
+#else
             Microsoft.UI.Windowing.AppWindow window = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(
                 XamlRoot.ContentIslandEnvironment.AppWindowId);
             IntPtr hwnd = Microsoft.UI.Win32Interop.GetWindowFromWindowId(window.Id);
+#endif
             Service.SystemShare.Show(hwnd, ViewModel.Nickname + " 的抖音主页", link, "抖音用户主页");
             return;
         }
