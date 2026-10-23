@@ -138,7 +138,7 @@
                         Margin="4,0,0,0"
                         VerticalAlignment="Center"
                         Visibility="{x:Bind BadgeVisibility}">
-                    <TextBlock Text="直播中"
+                    <TextBlock x:Uid="Following_Live"
                                FontSize="10"
                                TextWrapping="NoWrap"
                                HorizontalAlignment="Center"
@@ -180,13 +180,12 @@
 
                     <Button Style="{StaticResource FollowIconButtonStyle}"
                             Click="OnCollapseClick"
-                            AutomationProperties.Name="收起列表"
-                            ToolTipService.ToolTip="收起列表">
+                            x:Uid="Following_CollapseListButton">
                         <FontIcon Glyph="&#xE76B;" FontSize="14" />
                     </Button>
 
                     <TextBlock Grid.Column="1"
-                               Text="列表"
+                               x:Uid="Following_List"
                                FontSize="14"
                                FontWeight="SemiBold"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
@@ -194,8 +193,7 @@
 
                     <Button Grid.Column="2"
                             Style="{StaticResource FollowSortButtonStyle}"
-                            AutomationProperties.Name="排序"
-                            ToolTipService.ToolTip="排序">
+                            x:Uid="Following_SortButton">
                         <StackPanel Orientation="Horizontal" Spacing="4">
                             <TextBlock Text="{x:Bind ViewModel.SortLabel, Mode=OneWay}"
                                        FontSize="12"
@@ -207,16 +205,16 @@
                         <Button.Flyout>
                             <MenuFlyout>
                                 <RadioMenuFlyoutItem x:Name="SortCompositeItem"
-                                                     Text="综合排序"
+                                                     x:Uid="Following_SortCompositeItem"
                                                      GroupName="FollowSort"
                                                      IsChecked="True"
                                                      Click="OnSortCompositeClick" />
                                 <RadioMenuFlyoutItem x:Name="SortRecentItem"
-                                                     Text="最近关注"
+                                                     x:Uid="Following_SortRecentItem"
                                                      GroupName="FollowSort"
                                                      Click="OnSortRecentClick" />
                                 <RadioMenuFlyoutItem x:Name="SortEarliestItem"
-                                                     Text="最早关注"
+                                                     x:Uid="Following_SortEarliestItem"
                                                      GroupName="FollowSort"
                                                      Click="OnSortEarliestClick" />
                             </MenuFlyout>
@@ -229,7 +227,7 @@
                                 Height="36"
                                 Margin="12,0,12,8"
                                 QueryIcon="Find"
-                                PlaceholderText="搜索用户或抖音号"
+                                x:Uid="Following_FollowSearch"
                                 TextChanged="OnFollowSearchTextChanged" />
 
                 <Grid Grid.Row="2">
@@ -281,8 +279,7 @@
                         HorizontalAlignment="Center"
                         VerticalAlignment="Center"
                         Click="OnExpandClick"
-                        AutomationProperties.Name="展开列表"
-                        ToolTipService.ToolTip="展开列表">
+                        x:Uid="Following_ExpandListButton">
                     <FontIcon Glyph="&#xE700;" FontSize="14" />
                 </Button>
 
@@ -291,8 +288,7 @@
                         HorizontalAlignment="Center"
                         VerticalAlignment="Center"
                         Click="OnRailSearchClick"
-                        AutomationProperties.Name="搜索关注"
-                        ToolTipService.ToolTip="搜索">
+                        x:Uid="Following_SearchButton">
                     <FontIcon Glyph="&#xE721;" FontSize="14" />
                 </Button>
 
@@ -357,14 +353,12 @@
                         Spacing="8">
                 <Button Style="{StaticResource StageArrowStyle}"
                         Click="OnPreviousClick"
-                        AutomationProperties.Name="上一条"
-                        ToolTipService.ToolTip="上一条">
+                        x:Uid="Following_PreviousButton">
                     <FontIcon Glyph="&#xE70E;" FontSize="14" />
                 </Button>
                 <Button Style="{StaticResource StageArrowStyle}"
                         Click="OnNextClick"
-                        AutomationProperties.Name="下一条"
-                        ToolTipService.ToolTip="下一条">
+                        x:Uid="Following_NextButton">
                     <FontIcon Glyph="&#xE70D;" FontSize="14" />
                 </Button>
             </StackPanel>

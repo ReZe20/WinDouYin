@@ -992,6 +992,9 @@ public sealed partial class MfStageControl : UserControl
         _housekeep.Start();
         _watch.Start();
 
+        // 回场先把开合对到共享设置：在别的页面改过，这里也要跟上
+        ApplyCommentsPreference();
+
         // 离场时评论行已经清空：面板还开着就按当前条目重取第一页
         //（Bind 在 Suspend 期间先跑过的那一路已经在取，别重发）
         if (CommentSplit.IsPaneOpen && !_commentLoading)
@@ -4824,6 +4827,7 @@ public sealed partial class MfStageControl : UserControl
         _commentTotal = -1;
         ApplyCommentTotal();
         SetCommentStatus(string.Empty);
+        ApplyCommentsPreference();   // 用户手动开/关过就按记忆来；没选过就保持入口默认
         if (CommentSplit.IsPaneOpen)
         {
             _ = LoadCommentsAsync(reset: true);     // 面板开着就换这条的评论
@@ -5724,17 +5728,17 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>评论按钮：面板开着的就收起，没开的就展开并取第一页。</summary>
     private void OnCommentClick(object sender, RoutedEventArgs e)
     {
-        if (CommentSplit.IsPaneOpen)
-        {
-            SetCommentPanel(false);
-            return;
-        }
-
-        SetCommentPanel(true);
+        bool open = !CommentSplit.IsPaneOpen;
+        SetCommentPanel(open);
+        AppSettings().CommentsPaneOpen = open;   // 只有用户亲手点的这一下写进记忆
     }
 
-    /// <summary>面板右上角那颗 ×：收起。</summary>
-    private void OnCommentCloseClick(object sender, RoutedEventArgs e) => SetCommentPanel(false);
+    /// <summary>面板右上角那颗 ×：收起，并记住用户这次的选择。</summary>
+    private void OnCommentCloseClick(object sender, RoutedEventArgs e)
+    {
+        SetCommentPanel(false);
+        AppSettings().CommentsPaneOpen = false;
+    }
 
     /// <summary>评论面板是否展开（宿主处理滚轮时判断落点用）。</summary>
     public bool IsCommentsPaneOpen => CommentSplit.IsPaneOpen;
@@ -5906,6 +5910,24 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>宿主换页时把评论面板收起来（双舞台保持开合状态一致）。</summary>
     public void CloseCommentsPanel() => SetCommentPanel(false);
+
+    /// <summary>
+    /// 按共享设置恢复评论面板：null = 用户还没手动开/关过，保持入口默认；
+    /// true/false = 用户手动选过，换条/回场都照办。这里只改面板，不写回设置。
+    /// 直接改 <see cref="CommentSplit"/> 而不走 <see cref="SetCommentPanel"/>：Bind 发生在
+    /// Resume 之前（此时 <c>_tornDown=true</c>），SetCommentPanel 会被拆台守卫挡掉；
+    /// Rearm 随后会按"面板开着"补取当前条目的评论。
+    /// </summary>
+    private void ApplyCommentsPreference()
+    {
+        if (AppSettings().CommentsPaneOpen is not bool open || open == CommentSplit.IsPaneOpen)
+        {
+            return;
+        }
+
+        CommentSplit.IsPaneOpen = open;
+        CommentsPaneChanged?.Invoke(this, open);
+    }
 
     /// <summary>
     /// 面板开合。开＝每次都从顶上开始看；里面要是别的视频的评论（或一条没有），就先取第一页。

@@ -194,7 +194,7 @@
                                     Visibility="{x:Bind QuoteVisibility}"
                                     Tag="{x:Bind}"
                                     Click="OnQuoteClick"
-                                    AutomationProperties.Name="跳转到被回复的消息"
+                                    x:Uid="Messages_JumpToReply"
                                     ToolTipService.ToolTip="{x:Bind QuoteText}">
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
@@ -267,7 +267,7 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="消息"
+                    <TextBlock x:Uid="Messages_Title"
                                Style="{StaticResource SubtitleTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                VerticalAlignment="Center" />
@@ -275,7 +275,7 @@
                             Background="Transparent"
                             BorderThickness="0"
                             Padding="8"
-                            ToolTipService.ToolTip="收起消息"
+                            x:Uid="Messages_Collapse"
                             Click="OnPanelCloseClick">
                         <FontIcon FontSize="14"
                                   Glyph="&#xE711;"
@@ -344,7 +344,7 @@
                         <ProgressRing Width="28"
                                       Height="28"
                                       IsActive="True" />
-                        <TextBlock Text="正在读取消息…"
+                        <TextBlock x:Uid="Messages_LoadingMessages"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
 
@@ -388,8 +388,7 @@
                                 Padding="0"
                                 VerticalAlignment="Center"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                AutomationProperties.Name="返回消息列表"
-                                ToolTipService.ToolTip="返回消息列表"
+                                x:Uid="Messages_BackButton"
                                 Click="OnChatBackClick">
                             <FontIcon FontSize="14"
                                       Glyph="&#xE72B;" />
@@ -413,8 +412,7 @@
                                 Padding="0"
                                 VerticalAlignment="Center"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                AutomationProperties.Name="收起消息"
-                                ToolTipService.ToolTip="收起消息"
+                                x:Uid="Messages_Collapse"
                                 Click="OnPanelCloseClick">
                             <FontIcon FontSize="14"
                                       Glyph="&#xE711;" />
@@ -423,7 +421,7 @@
                 </Border>
 
                 <Button Grid.Row="1"
-                        Content="查看更早的消息"
+                        x:Uid="Messages_LoadEarlierMessages"
                         Style="{StaticResource SubtleButtonStyle}"
                         FontSize="12"
                         HorizontalAlignment="Center"
@@ -512,7 +510,7 @@
                         <ProgressRing Width="28"
                                       Height="28"
                                       IsActive="True" />
-                        <TextBlock Text="正在读取聊天记录…"
+                        <TextBlock x:Uid="Messages_LoadingChat"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
 
@@ -552,7 +550,7 @@
                                  FontSize="14"
                                  AcceptsReturn="True"
                                  TextWrapping="Wrap"
-                                 PlaceholderText="发送消息"
+                                 x:Uid="Messages_ChatInput"
                                  IsSpellCheckEnabled="False"
                                  IsTextPredictionEnabled="False"
                                  TextChanged="OnChatInputTextChanged"
@@ -560,12 +558,13 @@
                         <FlyoutBase.AttachedFlyout>
                             <!-- 表情面板走系统 Flyout：卡面、圆角、描边、阴影都由 FlyoutPresenter 出；
                                  Transient 让点外面收起，AllowFocusOnInteraction=False 让输入框不被抢焦点。
-                                 内容只定宽高，不再套第二层卡。 -->
+                                 内容只定宽高，不再套第二层卡。
+                                 ShouldConstrainToRootBounds 不在下面这枚 Flyout 上了：它挪进 MessagesPanel.xaml.cs
+                                 的 #if !HAS_UNO 分支——Uno 没实现这枚属性（Uno0001），XAML 又没法条件编译。 -->
                             <Flyout x:Name="PickerFlyout"
                                     Placement="Top"
                                     ShowMode="Transient"
                                     AllowFocusOnInteraction="False"
-                                    ShouldConstrainToRootBounds="True"
                                     Opened="OnPickerFlyoutOpened">
                                 <Grid Width="320"
                                       Height="300"
@@ -576,8 +575,8 @@
                                     </Grid.RowDefinitions>
                                     <SelectorBar x:Name="PickerTabs"
                                                  SelectionChanged="OnPickerTabChanged">
-                                        <SelectorBarItem x:Name="EmojiTab" Text="表情" IsSelected="True" Tapped="OnPickerTabItemTapped" />
-                                        <SelectorBarItem x:Name="StickerTab" Text="表情包" Tapped="OnPickerTabItemTapped" />
+                                        <SelectorBarItem x:Name="EmojiTab" x:Uid="Messages_EmojiTab" IsSelected="True" Tapped="OnPickerTabItemTapped" />
+                                        <SelectorBarItem x:Name="StickerTab" x:Uid="Messages_StickerTab" Tapped="OnPickerTabItemTapped" />
                                     </SelectorBar>
                                     <Grid Grid.Row="1">
                                         <ScrollViewer x:Name="EmojiPane"
@@ -598,10 +597,10 @@
 
                                             <SelectorBar x:Name="StickerTabs"
                                                          SelectionChanged="OnStickerTabChanged">
-                                                <SelectorBarItem x:Name="RecentStickerTab" Text="最近" Tapped="OnPickerTabItemTapped" />
-                                                <SelectorBarItem x:Name="FavoriteStickerTab" Text="收藏" Tapped="OnPickerTabItemTapped" />
-                                                <SelectorBarItem x:Name="TrendingStickerTab" Text="热门" IsSelected="True" Tapped="OnPickerTabItemTapped" />
-                                                <SelectorBarItem x:Name="SearchStickerTab" Text="搜索" Tapped="OnPickerTabItemTapped" />
+                                                <SelectorBarItem x:Name="RecentStickerTab" x:Uid="Messages_RecentStickerTab" Tapped="OnPickerTabItemTapped" />
+                                                <SelectorBarItem x:Name="FavoriteStickerTab" x:Uid="Messages_FavoriteStickerTab" Tapped="OnPickerTabItemTapped" />
+                                                <SelectorBarItem x:Name="TrendingStickerTab" x:Uid="Messages_TrendingStickerTab" IsSelected="True" Tapped="OnPickerTabItemTapped" />
+                                                <SelectorBarItem x:Name="SearchStickerTab" x:Uid="Messages_SearchStickerTab" Tapped="OnPickerTabItemTapped" />
                                             </SelectorBar>
 
                                             <Grid x:Name="StickerSearchRow"
@@ -616,10 +615,10 @@
                                                          Height="32"
                                                          Padding="10,0"
                                                          FontSize="13"
-                                                         PlaceholderText="搜表情包"
+                                                         x:Uid="Messages_StickerSearchBox"
                                                          KeyDown="OnStickerSearchKeyDown" />
                                                 <Button Grid.Column="1"
-                                                        Content="搜索"
+                                                        x:Uid="Messages_StickerSearch"
                                                         Height="32"
                                                         Padding="12,0"
                                                         Click="OnStickerSearchClick" />
@@ -691,7 +690,7 @@
                                             </Grid>
 
                                             <Button Grid.Row="3"
-                                                    Content="看更多"
+                                                    x:Uid="Messages_SeeMore"
                                                     HorizontalAlignment="Center"
                                                     Padding="10,2"
                                                     Click="OnStickerMoreClick"
@@ -725,21 +724,18 @@
                                 Height="32"
                                 Padding="0"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                AutomationProperties.Name="表情"
                                 Click="OnEmojiClick"
-                                ToolTipService.ToolTip="表情">
+                                x:Uid="Messages_EmojiButton">
                             <FontIcon FontSize="16"
                                       Glyph="&#xE76E;" />
                         </Button>
                         <Button x:Name="SendButton"
                                 Grid.Column="2"
-                                Content="发送"
+                                x:Uid="Messages_SendButton"
                                 Style="{StaticResource AccentButtonStyle}"
                                 Height="32"
                                 Padding="16,0"
                                 IsEnabled="False"
-                                AutomationProperties.Name="发送"
-                                ToolTipService.ToolTip="发送"
                                 Click="OnSendClick" />
                     </Grid>
 

@@ -31,6 +31,12 @@ public sealed partial class AccountBadge : UserControl
     {
         InitializeComponent();
 
+#if !HAS_UNO
+        // 与原来 XAML 上那枚 ShouldConstrainToRootBounds="True" 同值，只是换了位置：Uno 没实现这枚属性
+        // （Uno0001），而 XAML 不能条件编译，所以只有 Windows 侧设它。
+        AccountFlyout.ShouldConstrainToRootBounds = true;
+#endif
+
         // 菜单内容跟着登录态走：开的那一刻现算，省得为两种状态各养一套绑定
         AccountFlyout.Opening += (_, _) => SyncMenuState();
     }

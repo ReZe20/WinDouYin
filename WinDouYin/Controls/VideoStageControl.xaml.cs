@@ -1326,9 +1326,17 @@ public sealed partial class VideoStageControl : UserControl
             return;
         }
 
+#if HAS_UNO
+        // Uno 的 MediaPlaybackSession 没有 NaturalVideoWidth/NaturalVideoHeight（Uno0001），Linux 侧量不到
+        // 自然尺寸，就明说量不到：直接落到下面那条"退回铺满"分支，缩放交回 XAML 的 Stretch 口径
+        // （与 Platform\MfStageControl 那枚替身同一路子，不在 code-behind 里算宽高）。
+        double vw = 0;
+        double vh = 0;
+#else
         var session = channel.Player.PlaybackSession;
         double vw = session.NaturalVideoWidth;
         double vh = session.NaturalVideoHeight;
+#endif
         double availW = Root.ActualWidth - 60;
         double availH = Root.ActualHeight;
 

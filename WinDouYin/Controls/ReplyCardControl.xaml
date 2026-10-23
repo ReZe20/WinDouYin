@@ -117,9 +117,9 @@
                                 BorderThickness="0"
                                 Background="Transparent"
                                 HorizontalAlignment="Right"
-                                ToolTipService.ToolTip="回复这条"
+                                x:Uid="ReplyCard_ReplyTo"
                                 Click="OnReplyClick">
-                            <TextBlock Text="回复"
+                            <TextBlock x:Uid="ReplyCard_Reply"
                                        FontSize="12"
                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                        VerticalAlignment="Center" />
@@ -131,7 +131,7 @@
                                 BorderThickness="0"
                                 Background="Transparent"
                                 HorizontalAlignment="Right"
-                                ToolTipService.ToolTip="赞这条回复"
+                                x:Uid="ReplyCard_LikeReply"
                                 Click="OnLikeClick">
                             <StackPanel Orientation="Horizontal" Spacing="4">
                                 <FontIcon FontSize="12"

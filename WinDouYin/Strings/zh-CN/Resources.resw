@@ -59,7 +59,7 @@
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
   <data name="SearchBox.PlaceholderText" xml:space="preserve">
-    <value>搜索你感兴趣的内容</value>
+    <value>搜索感兴趣的内容</value>
   </data>
   <data name="Nav_Featured" xml:space="preserve">
     <value>精选</value>
@@ -112,20 +112,20 @@
   <data name="SettingsPage_Title.Text" xml:space="preserve">
     <value>设置</value>
   </data>
-  <data name="Settings_Program.Text" xml:space="preserve">
+  <data name="Settings_Program.Header" xml:space="preserve">
     <value>程序</value>
   </data>
   <data name="Settings_StartupPage.Header" xml:space="preserve">
     <value>启动页面</value>
   </data>
   <data name="Settings_StartupPage.Description" xml:space="preserve">
-    <value>应用启动时进入的页面，下次启动生效</value>
+    <value>应用启动时进入的页面，下次启动时生效。</value>
   </data>
-  <data name="Settings_Playback.Text" xml:space="preserve">
+  <data name="Settings_Playback.Header" xml:space="preserve">
     <value>播放与缓存</value>
   </data>
   <data name="Settings_VideoCache.Description" xml:space="preserve">
-    <value>把看过的视频分块留一份到本机，重新打开时起播更快；关掉后不再读写磁盘，已有缓存保留</value>
+    <value>将观看过的视频分块缓存到本机，重新打开时可更快开始播放；关闭后不再读写磁盘，已有缓存仍会保留。</value>
   </data>
   <data name="Settings_VideoCacheToggle.Content" xml:space="preserve">
     <value>视频磁盘缓存</value>
@@ -158,13 +158,13 @@
     <value>已登录</value>
   </data>
   <data name="LoginPanel_Reload.Content" xml:space="preserve">
-    <value>重新打开登录框</value>
+    <value>重新打开登录窗口</value>
   </data>
   <data name="LoginPanel_SignOut.Content" xml:space="preserve">
     <value>退出登录</value>
   </data>
   <data name="LoginWebView_Hint.Text" xml:space="preserve">
-    <value>正在打开官方登录框</value>
+    <value>正在打开官方登录窗口</value>
   </data>
   <data name="AccountFlyout_Messages.Content" xml:space="preserve">
     <value>消息</value>
@@ -177,5 +177,770 @@
   </data>
   <data name="AccountFlyout_SignOut.Content" xml:space="preserve">
     <value>退出登录</value>
+  </data>
+  <data name="MfStageUno_CommentTitleText.Text" xml:space="preserve">
+    <value>评论</value>
+  </data>
+  <data name="MfStageUno_CollapseComments.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>收起评论</value>
+  </data>
+  <data name="MfStageUno_CommentInput.PlaceholderText" xml:space="preserve">
+    <value>请输入评论内容</value>
+  </data>
+  <data name="MfStageUno_Emoji.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>表情</value>
+  </data>
+  <data name="MfStageUno_CommentSend.Content" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="MfStageUno_CommentSend.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>发送评论</value>
+  </data>
+  <data name="MfStageUno_VideoInfoMenu.Text" xml:space="preserve">
+    <value>视频信息…</value>
+  </data>
+  <data name="MfStageUno_CopyVideoLink.Text" xml:space="preserve">
+    <value>复制视频链接</value>
+  </data>
+  <data name="MfStageUno_OpenInBrowser.Text" xml:space="preserve">
+    <value>在浏览器中打开</value>
+  </data>
+  <data name="MfStageUno_SystemShare.Text" xml:space="preserve">
+    <value>使用系统分享…</value>
+  </data>
+  <data name="MfStageUno_CtxReload.Text" xml:space="preserve">
+    <value>重新加载视频</value>
+  </data>
+  <data name="MfStageUno_ProgressSlider.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>播放进度</value>
+  </data>
+  <data name="MfStageUno_PlayPauseButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>播放/暂停</value>
+  </data>
+  <data name="MfStageUno_DanmakuToggle.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>弹幕开关</value>
+  </data>
+  <data name="MfStageUno_DanmakuGlyph.Text" xml:space="preserve">
+    <value>弹</value>
+  </data>
+  <data name="MfStageUno_LoopToolTip.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>连播</value>
+  </data>
+  <data name="MfStageUno_LoopText.Text" xml:space="preserve">
+    <value>连播</value>
+  </data>
+  <data name="MfStageUno_SpeedButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>倍速</value>
+  </data>
+  <data name="MfStageUno_QualityButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>清晰度</value>
+  </data>
+  <data name="MfStageUno_VolumeButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>音量</value>
+  </data>
+  <data name="MfStageUno_AuthorAvatarButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>作者个人主页</value>
+  </data>
+  <data name="MfStageUno_LikeButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>点赞</value>
+  </data>
+  <data name="MfStageUno_CommentButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>评论</value>
+  </data>
+  <data name="MfStageUno_FavoriteButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>收藏</value>
+  </data>
+  <data name="MfStageUno_RepostButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>分享</value>
+  </data>
+  <data name="MfStageUno_VideoInfoDialog.Title" xml:space="preserve">
+    <value>视频信息</value>
+  </data>
+  <data name="MfStageUno_VideoInfoDialog.PrimaryButtonText" xml:space="preserve">
+    <value>复制链接</value>
+  </data>
+  <data name="MfStageUno_VideoInfoDialog.SecondaryButtonText" xml:space="preserve">
+    <value>复制视频 ID</value>
+  </data>
+  <data name="MfStageUno_VideoInfoDialog.CloseButtonText" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="MfStageUno_InfoTitle.Text" xml:space="preserve">
+    <value>标题</value>
+  </data>
+  <data name="MfStageUno_InfoAuthorLabel.Text" xml:space="preserve">
+    <value>作者</value>
+  </data>
+  <data name="MfStageUno_InfoAuthorText.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>打开作者个人主页</value>
+  </data>
+  <data name="MfStageUno_InfoVideoId.Text" xml:space="preserve">
+    <value>视频 ID</value>
+  </data>
+  <data name="MfStageUno_InfoVideoSize.Text" xml:space="preserve">
+    <value>画面</value>
+  </data>
+  <data name="MfStageUno_InfoDuration.Text" xml:space="preserve">
+    <value>时长</value>
+  </data>
+  <data name="MfStageUno_InfoQuality.Text" xml:space="preserve">
+    <value>清晰度</value>
+  </data>
+  <data name="MfStageUno_InfoPublishedAt.Text" xml:space="preserve">
+    <value>发布时间</value>
+  </data>
+  <data name="MfStageUno_InfoStats.Text" xml:space="preserve">
+    <value>数据</value>
+  </data>
+  <data name="MfStageUno_InfoLink.Text" xml:space="preserve">
+    <value>链接</value>
+  </data>
+  <data name="Collect_SaveToCollection.Text" xml:space="preserve">
+    <value>收藏至</value>
+  </data>
+  <data name="Collect_StatusText.Text" xml:space="preserve">
+    <value>正在加载收藏夹…</value>
+  </data>
+  <data name="Collect_NoCollections.Text" xml:space="preserve">
+    <value>暂无收藏夹</value>
+  </data>
+  <data name="Collect_NoCollectionsHint.Text" xml:space="preserve">
+    <value>请先在抖音网页版创建收藏夹</value>
+  </data>
+  <data name="Collect_Retry.Content" xml:space="preserve">
+    <value>重试</value>
+  </data>
+  <data name="Messages_JumpToReply.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>跳转到被回复的消息</value>
+  </data>
+  <data name="Messages_Title.Text" xml:space="preserve">
+    <value>消息</value>
+  </data>
+  <data name="Messages_Collapse.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>收起消息</value>
+  </data>
+  <data name="Messages_LoadingMessages.Text" xml:space="preserve">
+    <value>正在加载消息…</value>
+  </data>
+  <data name="Messages_BackButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>返回消息列表</value>
+  </data>
+  <data name="Messages_BackButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>返回消息列表</value>
+  </data>
+  <data name="Messages_Collapse.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>收起消息</value>
+  </data>
+  <data name="Messages_LoadEarlierMessages.Content" xml:space="preserve">
+    <value>查看更早的消息</value>
+  </data>
+  <data name="Messages_LoadingChat.Text" xml:space="preserve">
+    <value>正在加载聊天记录…</value>
+  </data>
+  <data name="Messages_ChatInput.PlaceholderText" xml:space="preserve">
+    <value>发送消息</value>
+  </data>
+  <data name="Messages_EmojiTab.Text" xml:space="preserve">
+    <value>表情</value>
+  </data>
+  <data name="Messages_StickerTab.Text" xml:space="preserve">
+    <value>表情包</value>
+  </data>
+  <data name="Messages_RecentStickerTab.Text" xml:space="preserve">
+    <value>最近</value>
+  </data>
+  <data name="Messages_FavoriteStickerTab.Text" xml:space="preserve">
+    <value>收藏</value>
+  </data>
+  <data name="Messages_TrendingStickerTab.Text" xml:space="preserve">
+    <value>热门</value>
+  </data>
+  <data name="Messages_SearchStickerTab.Text" xml:space="preserve">
+    <value>搜索</value>
+  </data>
+  <data name="Messages_StickerSearchBox.PlaceholderText" xml:space="preserve">
+    <value>搜索表情包</value>
+  </data>
+  <data name="Messages_StickerSearch.Content" xml:space="preserve">
+    <value>搜索</value>
+  </data>
+  <data name="Messages_SeeMore.Content" xml:space="preserve">
+    <value>查看更多</value>
+  </data>
+  <data name="Messages_EmojiButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>表情</value>
+  </data>
+  <data name="Messages_EmojiButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>表情</value>
+  </data>
+  <data name="Messages_SendButton.Content" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="Messages_SendButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="Messages_SendButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="MfStage_CommentTitleText.Text" xml:space="preserve">
+    <value>评论</value>
+  </data>
+  <data name="MfStage_CollapseComments.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>收起评论</value>
+  </data>
+  <data name="MfStage_Pinned.Text" xml:space="preserve">
+    <value>置顶</value>
+  </data>
+  <data name="MfStage_ReplyToComment.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>回复此评论</value>
+  </data>
+  <data name="MfStage_Reply.Text" xml:space="preserve">
+    <value>回复</value>
+  </data>
+  <data name="MfStage_LikeComment.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>点赞此评论</value>
+  </data>
+  <data name="MfStage_CancelReply.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>取消回复</value>
+  </data>
+  <data name="MfStage_CommentInput.PlaceholderText" xml:space="preserve">
+    <value>请输入评论…</value>
+  </data>
+  <data name="MfStage_CommentEmojiButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>表情</value>
+  </data>
+  <data name="MfStage_CommentSendButton.Content" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="MfStage_CommentSendButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>发送评论</value>
+  </data>
+  <data name="MfStage_VideoInfoMenu.Text" xml:space="preserve">
+    <value>视频信息…</value>
+  </data>
+  <data name="MfStage_CopyVideoLink.Text" xml:space="preserve">
+    <value>复制视频链接</value>
+  </data>
+  <data name="MfStage_OpenInBrowser.Text" xml:space="preserve">
+    <value>在浏览器中打开</value>
+  </data>
+  <data name="MfStage_CtxSaveVideo.Text" xml:space="preserve">
+    <value>保存视频…</value>
+  </data>
+  <data name="MfStage_SystemShare.Text" xml:space="preserve">
+    <value>使用系统分享…</value>
+  </data>
+  <data name="MfStage_CtxReload.Text" xml:space="preserve">
+    <value>重新加载视频</value>
+  </data>
+  <data name="MfStage_ProgressSlider.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>播放进度</value>
+  </data>
+  <data name="MfStage_PlayPauseButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>播放/暂停</value>
+  </data>
+  <data name="MfStage_DanmakuToggle.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>弹幕开关</value>
+  </data>
+  <data name="MfStage_DanmakuGlyph.Text" xml:space="preserve">
+    <value>弹</value>
+  </data>
+  <data name="MfStage_DanmakuInput.PlaceholderText" xml:space="preserve">
+    <value>请输入弹幕内容</value>
+  </data>
+  <data name="MfStage_EmojiButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>表情</value>
+  </data>
+  <data name="MfStage_DanmakuSendButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>发送弹幕</value>
+  </data>
+  <data name="MfStage_DanmakuSendText.Text" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="MfStage_DanmakuSettingsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>弹幕设置</value>
+  </data>
+  <data name="MfStage_DanmakuSettings.Text" xml:space="preserve">
+    <value>弹幕设置</value>
+  </data>
+  <data name="MfStage_RestoreDefaults.Text" xml:space="preserve">
+    <value>恢复默认设置</value>
+  </data>
+  <data name="MfStage_Opacity.Text" xml:space="preserve">
+    <value>不透明度</value>
+  </data>
+  <data name="MfStage_DisplayArea.Text" xml:space="preserve">
+    <value>显示区域</value>
+  </data>
+  <data name="MfStage_DanmakuAreaText.Text" xml:space="preserve">
+    <value>两行</value>
+  </data>
+  <data name="MfStage_FontSize.Text" xml:space="preserve">
+    <value>字体大小</value>
+  </data>
+  <data name="MfStage_DanmakuFontText.Text" xml:space="preserve">
+    <value>适中</value>
+  </data>
+  <data name="MfStage_ScrollSpeed.Text" xml:space="preserve">
+    <value>弹幕移动速度</value>
+  </data>
+  <data name="MfStage_DanmakuSpeedText.Text" xml:space="preserve">
+    <value>适中</value>
+  </data>
+  <data name="MfStage_DanmakuList.Text" xml:space="preserve">
+    <value>弹幕列表</value>
+  </data>
+  <data name="MfStage_LoopToolTip.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>连播</value>
+  </data>
+  <data name="MfStage_LoopText.Text" xml:space="preserve">
+    <value>连播</value>
+  </data>
+  <data name="MfStage_ClearToolTip.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>清屏</value>
+  </data>
+  <data name="MfStage_ClearText.Text" xml:space="preserve">
+    <value>清屏</value>
+  </data>
+  <data name="MfStage_SpeedButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>倍速</value>
+  </data>
+  <data name="MfStage_QualityButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>清晰度</value>
+  </data>
+  <data name="MfStage_WatchLaterButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>添加到稍后再看</value>
+  </data>
+  <data name="MfStage_PipButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>小窗</value>
+  </data>
+  <data name="MfStage_VolumeButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>音量</value>
+  </data>
+  <data name="MfStage_ImmersiveButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>应用内全屏</value>
+  </data>
+  <data name="MfStage_FullscreenButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>全屏</value>
+  </data>
+  <data name="MfStage_AuthorAvatarButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>作者个人主页</value>
+  </data>
+  <data name="MfStage_LikeButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>点赞</value>
+  </data>
+  <data name="MfStage_CommentButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>评论</value>
+  </data>
+  <data name="MfStage_FavoriteButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>收藏（悬停以选择收藏夹）</value>
+  </data>
+  <data name="MfStage_RepostButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>分享</value>
+  </data>
+  <data name="MfStage_ShareWithFriends.Text" xml:space="preserve">
+    <value>分享给朋友</value>
+  </data>
+  <data name="MfStage_LoadingFriends.Text" xml:space="preserve">
+    <value>正在加载朋友列表…</value>
+  </data>
+  <data name="MfStage_CopyLink.Text" xml:space="preserve">
+    <value>复制链接</value>
+  </data>
+  <data name="MfStage_CloseToolTip.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="MfStage_VideoInfoDialog.Title" xml:space="preserve">
+    <value>视频信息</value>
+  </data>
+  <data name="MfStage_VideoInfoDialog.PrimaryButtonText" xml:space="preserve">
+    <value>复制链接</value>
+  </data>
+  <data name="MfStage_VideoInfoDialog.SecondaryButtonText" xml:space="preserve">
+    <value>复制视频 ID</value>
+  </data>
+  <data name="MfStage_VideoInfoDialog.CloseButtonText" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="MfStage_InfoTitle.Text" xml:space="preserve">
+    <value>标题</value>
+  </data>
+  <data name="MfStage_InfoAuthorLabel.Text" xml:space="preserve">
+    <value>作者</value>
+  </data>
+  <data name="MfStage_InfoAuthorText.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>打开作者个人主页</value>
+  </data>
+  <data name="MfStage_InfoVideoId.Text" xml:space="preserve">
+    <value>视频 ID</value>
+  </data>
+  <data name="MfStage_InfoVideoSize.Text" xml:space="preserve">
+    <value>画面</value>
+  </data>
+  <data name="MfStage_InfoDuration.Text" xml:space="preserve">
+    <value>时长</value>
+  </data>
+  <data name="MfStage_InfoQuality.Text" xml:space="preserve">
+    <value>清晰度</value>
+  </data>
+  <data name="MfStage_InfoPublishedAt.Text" xml:space="preserve">
+    <value>发布时间</value>
+  </data>
+  <data name="MfStage_InfoStats.Text" xml:space="preserve">
+    <value>数据</value>
+  </data>
+  <data name="MfStage_InfoLink.Text" xml:space="preserve">
+    <value>链接</value>
+  </data>
+  <data name="ReplyCard_ReplyTo.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>回复此条</value>
+  </data>
+  <data name="ReplyCard_Reply.Text" xml:space="preserve">
+    <value>回复</value>
+  </data>
+  <data name="ReplyCard_LikeReply.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>点赞此回复</value>
+  </data>
+  <data name="VideoInfo_ImagePost.Text" xml:space="preserve">
+    <value>图文</value>
+  </data>
+  <data name="VideoInfo_ImagePrevButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>上一张</value>
+  </data>
+  <data name="VideoInfo_ImageNextButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>下一张</value>
+  </data>
+  <data name="VideoStage_DanmakuGlyph.Text" xml:space="preserve">
+    <value>弹</value>
+  </data>
+  <data name="VideoStage_DanmakuInput.PlaceholderText" xml:space="preserve">
+    <value>请输入弹幕内容</value>
+  </data>
+  <data name="VideoStage_DanmakuSendText.Text" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="VideoStage_DanmakuSettings.Text" xml:space="preserve">
+    <value>弹幕设置</value>
+  </data>
+  <data name="VideoStage_RestoreDefaults.Text" xml:space="preserve">
+    <value>恢复默认设置</value>
+  </data>
+  <data name="VideoStage_Opacity.Text" xml:space="preserve">
+    <value>不透明度</value>
+  </data>
+  <data name="VideoStage_DisplayArea.Text" xml:space="preserve">
+    <value>显示区域</value>
+  </data>
+  <data name="VideoStage_DanmakuAreaText.Text" xml:space="preserve">
+    <value>两行</value>
+  </data>
+  <data name="VideoStage_FontSize.Text" xml:space="preserve">
+    <value>字体大小</value>
+  </data>
+  <data name="VideoStage_DanmakuFontText.Text" xml:space="preserve">
+    <value>适中</value>
+  </data>
+  <data name="VideoStage_ScrollSpeed.Text" xml:space="preserve">
+    <value>弹幕移动速度</value>
+  </data>
+  <data name="VideoStage_DanmakuSpeedText.Text" xml:space="preserve">
+    <value>适中</value>
+  </data>
+  <data name="VideoStage_DanmakuList.Text" xml:space="preserve">
+    <value>弹幕列表</value>
+  </data>
+  <data name="VideoStage_Loop.Text" xml:space="preserve">
+    <value>连播</value>
+  </data>
+  <data name="VideoStage_ClearScreen.Text" xml:space="preserve">
+    <value>清屏</value>
+  </data>
+  <data name="VideoStage_Smart.Text" xml:space="preserve">
+    <value>智能</value>
+  </data>
+  <data name="VideoStage_SpeedLabel.Text" xml:space="preserve">
+    <value>倍速</value>
+  </data>
+  <data name="Main_AppTitle.Text" xml:space="preserve">
+    <value>WinDouYin</value>
+  </data>
+  <data name="Main_SearchSuggestions.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>搜索建议</value>
+  </data>
+  <data name="Main_SearchHistoryTitle.Text" xml:space="preserve">
+    <value>搜索历史</value>
+  </data>
+  <data name="Main_Clear.Text" xml:space="preserve">
+    <value>清空</value>
+  </data>
+  <data name="Main_SearchHistoryList.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>搜索历史</value>
+  </data>
+  <data name="Main_GuessYouLike.Text" xml:space="preserve">
+    <value>推荐搜索</value>
+  </data>
+  <data name="Main_Refresh.Text" xml:space="preserve">
+    <value>换一批</value>
+  </data>
+  <data name="Main_DouyinHot.Text" xml:space="preserve">
+    <value>抖音热点</value>
+  </data>
+  <data name="Mini_CloseButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>返回主窗口</value>
+  </data>
+  <data name="Mini_PlayPauseButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>播放/暂停</value>
+  </data>
+  <data name="Mini_ProgressSlider.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>播放进度</value>
+  </data>
+  <data name="Featured_CopyLink.Text" xml:space="preserve">
+    <value>复制链接</value>
+  </data>
+  <data name="Featured_OpenInBrowser.Text" xml:space="preserve">
+    <value>在浏览器中打开</value>
+  </data>
+  <data name="Featured_CopyWorkId.Text" xml:space="preserve">
+    <value>复制作品 ID</value>
+  </data>
+  <data name="Featured_YourFollows.Text" xml:space="preserve">
+    <value>关注的人</value>
+  </data>
+  <data name="Featured_MoreButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>更多操作</value>
+  </data>
+  <data name="Featured_MoreButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>更多操作</value>
+  </data>
+  <data name="Following_Live.Text" xml:space="preserve">
+    <value>直播中</value>
+  </data>
+  <data name="Following_CollapseListButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>收起列表</value>
+  </data>
+  <data name="Following_CollapseListButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>收起列表</value>
+  </data>
+  <data name="Following_List.Text" xml:space="preserve">
+    <value>列表</value>
+  </data>
+  <data name="Following_SortButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>排序</value>
+  </data>
+  <data name="Following_SortButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>排序</value>
+  </data>
+  <data name="Following_SortCompositeItem.Text" xml:space="preserve">
+    <value>综合排序</value>
+  </data>
+  <data name="Following_SortRecentItem.Text" xml:space="preserve">
+    <value>最近关注优先</value>
+  </data>
+  <data name="Following_SortEarliestItem.Text" xml:space="preserve">
+    <value>最早关注优先</value>
+  </data>
+  <data name="Following_FollowSearch.PlaceholderText" xml:space="preserve">
+    <value>搜索用户或抖音号</value>
+  </data>
+  <data name="Following_ExpandListButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>展开列表</value>
+  </data>
+  <data name="Following_ExpandListButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>展开列表</value>
+  </data>
+  <data name="Following_SearchButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>搜索</value>
+  </data>
+  <data name="Following_SearchButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>搜索关注的人</value>
+  </data>
+  <data name="Following_PreviousButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>上一条</value>
+  </data>
+  <data name="Following_PreviousButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>上一条</value>
+  </data>
+  <data name="Following_NextButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>下一条</value>
+  </data>
+  <data name="Following_NextButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>下一条</value>
+  </data>
+  <data name="Friends_PreviousButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>上一条</value>
+  </data>
+  <data name="Friends_PreviousButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>上一条</value>
+  </data>
+  <data name="Friends_NextButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>下一条</value>
+  </data>
+  <data name="Friends_NextButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>下一条</value>
+  </data>
+  <data name="Search_MultiColumn.Text" xml:space="preserve">
+    <value>多列</value>
+  </data>
+  <data name="Search_SingleColumn.Text" xml:space="preserve">
+    <value>单列</value>
+  </data>
+  <data name="Search_Filter.Text" xml:space="preserve">
+    <value>筛选</value>
+  </data>
+  <data name="Search_SortGroup.Header" xml:space="preserve">
+    <value>排序依据</value>
+  </data>
+  <data name="Search_TimeGroup.Header" xml:space="preserve">
+    <value>发布时间</value>
+  </data>
+  <data name="Search_General.Header" xml:space="preserve">
+    <value>综合</value>
+  </data>
+  <data name="Search_Videos.Header" xml:space="preserve">
+    <value>视频</value>
+  </data>
+  <data name="Search_Users.Header" xml:space="preserve">
+    <value>用户</value>
+  </data>
+  <data name="Search_ImagePost.Text" xml:space="preserve">
+    <value>图文</value>
+  </data>
+  <data name="SharedVideo_VideoUnavailable.Text" xml:space="preserve">
+    <value>视频已下架或不存在</value>
+  </data>
+  <data name="Profile_VerifiedBadge.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>官方认证</value>
+  </data>
+  <data name="Profile_LiveBadgeHint.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>直播中（应用暂不支持观看直播）</value>
+  </data>
+  <data name="Profile_LiveBadgeText.Text" xml:space="preserve">
+    <value>直播中</value>
+  </data>
+  <data name="Profile_FollowingStat.Text" xml:space="preserve">
+    <value>关注</value>
+  </data>
+  <data name="Profile_FollowersStat.Text" xml:space="preserve">
+    <value>粉丝</value>
+  </data>
+  <data name="Profile_LikesStat.Text" xml:space="preserve">
+    <value>获赞</value>
+  </data>
+  <data name="Profile_ShareButton.Content" xml:space="preserve">
+    <value>分享个人主页</value>
+  </data>
+  <data name="Profile_FollowButton.Content" xml:space="preserve">
+    <value>关注</value>
+  </data>
+  <data name="Profile_FollowingButton.Content" xml:space="preserve">
+    <value>已关注</value>
+  </data>
+  <data name="Profile_FollowingButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>再次点击取消关注</value>
+  </data>
+  <data name="Profile_HeatmapToggle.Text" xml:space="preserve">
+    <value>显示观看热力图</value>
+  </data>
+  <data name="Profile_HeatmapDescription.Text" xml:space="preserve">
+    <value>本机每日观看时长（按年统计）</value>
+  </data>
+  <data name="Profile_SelectYear.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>选择年份</value>
+  </data>
+  <data name="Profile_Less.Text" xml:space="preserve">
+    <value>较少</value>
+  </data>
+  <data name="Profile_More.Text" xml:space="preserve">
+    <value>较多</value>
+  </data>
+  <data name="Profile_RecommendTabItem.Text" xml:space="preserve">
+    <value>推荐</value>
+  </data>
+  <data name="Profile_LikesTabItem.Text" xml:space="preserve">
+    <value>喜欢</value>
+  </data>
+  <data name="Profile_FavoriteTabItem.Text" xml:space="preserve">
+    <value>收藏</value>
+  </data>
+  <data name="Profile_HistoryTabItem.Text" xml:space="preserve">
+    <value>观看历史</value>
+  </data>
+  <data name="Profile_PostsSectionItem.Text" xml:space="preserve">
+    <value>作品</value>
+  </data>
+  <data name="Profile_MixSectionItem.Text" xml:space="preserve">
+    <value>合集</value>
+  </data>
+  <data name="Profile_SeriesSectionItem.Text" xml:space="preserve">
+    <value>短剧</value>
+  </data>
+  <data name="Profile_FoldersSectionItem.Text" xml:space="preserve">
+    <value>收藏夹</value>
+  </data>
+  <data name="Profile_FavoriteVideosSectionItem.Text" xml:space="preserve">
+    <value>视频</value>
+  </data>
+  <data name="Profile_FavoriteMusicSectionItem.Text" xml:space="preserve">
+    <value>音乐</value>
+  </data>
+  <data name="Profile_FavoriteCompilationSectionItem.Text" xml:space="preserve">
+    <value>合集</value>
+  </data>
+  <data name="Profile_FavoritePlayletSectionItem.Text" xml:space="preserve">
+    <value>短剧</value>
+  </data>
+  <data name="Profile_BackToCollectionsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>返回收藏夹</value>
+  </data>
+  <data name="Profile_BackToCollectionsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>返回收藏夹</value>
+  </data>
+  <data name="Profile_CopyLink.Text" xml:space="preserve">
+    <value>复制链接</value>
+  </data>
+  <data name="Profile_OpenInBrowser.Text" xml:space="preserve">
+    <value>在浏览器中打开</value>
+  </data>
+  <data name="Profile_CopyWorkId.Text" xml:space="preserve">
+    <value>复制作品 ID</value>
+  </data>
+  <data name="Profile_Pinned.Text" xml:space="preserve">
+    <value>置顶</value>
+  </data>
+  <data name="Profile_ImagePost.Text" xml:space="preserve">
+    <value>图文</value>
+  </data>
+  <data name="Profile_LoginPrompt.Text" xml:space="preserve">
+    <value>登录后查看个人主页</value>
+  </data>
+  <data name="Profile_Login.Content" xml:space="preserve">
+    <value>登录</value>
+  </data>
+  <data name="Mini_Title" xml:space="preserve">
+    <value>小窗</value>
+  </data>
+  <data name="Mini_TitleWithAuthor" xml:space="preserve">
+    <value>小窗 · {0}</value>
+  </data>
+  <data name="Search_SortComposite" xml:space="preserve">
+    <value>综合排序</value>
+  </data>
+  <data name="Search_SortMostLiked" xml:space="preserve">
+    <value>最多点赞</value>
+  </data>
+  <data name="Search_SortNewest" xml:space="preserve">
+    <value>最新发布</value>
+  </data>
+  <data name="Search_TimeAny" xml:space="preserve">
+    <value>不限</value>
+  </data>
+  <data name="Search_TimeDay" xml:space="preserve">
+    <value>一天内</value>
+  </data>
+  <data name="Search_TimeWeek" xml:space="preserve">
+    <value>一周内</value>
+  </data>
+  <data name="Search_TimeHalfYear" xml:space="preserve">
+    <value>半年内</value>
   </data>
 </root>

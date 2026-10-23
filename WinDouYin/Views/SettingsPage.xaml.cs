@@ -1,40 +1,75 @@
 
-using WinDouYin.Contracts;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using WinDouYin.Service;
-using WinDouYin.ViewModels;
+using Microsoft.UI.Xaml.Media.Animation;
 
 namespace WinDouYin.Views;
 
+/// <summary>
+/// 设置页外壳：页名 + Pivot 选页 + 二级页宿主。
+/// PivotItem 只当表头（不挂内容），下方 Frame 按选中项打开对应的二级 Page；
+/// 二级页带 <c>NavigationCacheMode="Required"</c>，Frame 会保留实例，切页签不重建控件与滚动位置。
+/// </summary>
 public sealed partial class SettingsPage : Page
 {
-    public SettingsViewModel ViewModel { get; }
+    private static readonly Type[] Pages =
+    [
+        typeof(SettingsGeneralPage),
+        typeof(SettingsPlaybackPage),
+    ];
+
+    private bool _ready;
 
     public SettingsPage()
     {
-        // 设置页从不自己 new ConfigService：状态归 App 持有的共享单例
-        var app = Application.Current as App;
-        ViewModel = app?.ViewModel ?? new SettingsViewModel(new ConfigService());
         InitializeComponent();
-        DataContext = this;
+        Loaded += OnLoaded;
     }
 
-    private async void ResetSettingsButton_Click(object sender, RoutedEventArgs e)
+    private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        var dialog = new ContentDialog
+        if (Tabs.SelectedIndex < 0)
         {
-            Title = Strings.Get("Settings_ResetConfirm.Title"),
-            Content = Strings.Get("Settings_ResetConfirm.Content"),
-            PrimaryButtonText = Strings.Get("Settings_ResetConfirm.PrimaryButtonText"),
-            CloseButtonText = Strings.Get("Settings_ResetConfirm.CloseButtonText"),
-            DefaultButton = ContentDialogButton.Close,
-            XamlRoot = XamlRoot
-        };
-
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-        {
-            await ViewModel.ResetAllSettingsAsync();
+            Tabs.SelectedIndex = 0;
         }
+
+        // Pivot 初始化时也会报一次 SelectionChanged，那时二级页宿主还没准备好；
+        // 以 Loaded 这一拍补上首屏。页面被 Frame 缓存后再次 Loaded 时不再重开。
+        if (_ready)
+        {
+            return;
+        }
+
+        _ready = true;
+        ShowPage(Tabs.SelectedIndex);
+    }
+
+    private void OnTabSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_ready)
+        {
+            ShowPage(Tabs.SelectedIndex);
+        }
+    }
+
+    /// <summary>
+    /// 打开二级页。页签不是回退栈，导航完把 Frame 的 BackStack 清掉；
+    /// Required 页仍留在 Frame 的页缓存里，来回切不会重建。
+    /// </summary>
+    private void ShowPage(int index)
+    {
+        if (index < 0 || index >= Pages.Length)
+        {
+            return;
+        }
+
+        Type pageType = Pages[index];
+        if (PageHost.CurrentSourcePageType == pageType)
+        {
+            return;
+        }
+
+        PageHost.Navigate(pageType, null, new SuppressNavigationTransitionInfo());
+        PageHost.BackStack.Clear();
     }
 }

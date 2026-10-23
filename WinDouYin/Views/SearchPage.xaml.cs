@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -15,9 +16,22 @@ namespace WinDouYin.Views;
 /// </summary>
 public sealed partial class SearchPage : Page
 {
-    private static readonly string[] SortLabels = ["综合排序", "最多点赞", "最新发布"];
+    // ItemsSource 只吃 ObservableCollection（数组/只读列表会当场抛），
+    // 同一份集合也用来对 SelectedItem 反查值，避免两套标签漂移。
+    private static readonly ObservableCollection<string> SortLabels =
+    [
+        Strings.Get("Search_SortComposite"),
+        Strings.Get("Search_SortMostLiked"),
+        Strings.Get("Search_SortNewest"),
+    ];
     private static readonly int[] SortValues = [0, 1, 2];
-    private static readonly string[] TimeLabels = ["不限", "一天内", "一周内", "半年内"];
+    private static readonly ObservableCollection<string> TimeLabels =
+    [
+        Strings.Get("Search_TimeAny"),
+        Strings.Get("Search_TimeDay"),
+        Strings.Get("Search_TimeWeek"),
+        Strings.Get("Search_TimeHalfYear"),
+    ];
     private static readonly int[] TimeValues = [0, 1, 7, 180];
 
     private string _keyword = string.Empty;
@@ -26,6 +40,13 @@ public sealed partial class SearchPage : Page
     public SearchPage()
     {
         InitializeComponent();
+
+#if !HAS_UNO
+        // 筛选弹层允许跑出窗口外（这枚是唯一设 False 的，不是随手写的）。属性从 XAML 挪到代码只为躲开
+        // Uno 没实现的 FlyoutBase.ShouldConstrainToRootBounds（Uno0001）；值仍是 False，Windows 侧行为不变。
+        FilterFlyout.ShouldConstrainToRootBounds = false;
+#endif
+
         ViewModel.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(SearchViewModel.StatusText))
@@ -38,6 +59,11 @@ public sealed partial class SearchPage : Page
         // 用 lambda 挂，省得在 XAML 里对签名
         Tabs.SelectionChanged += (_, _) => SwitchTab(Tabs.SelectedIndex);
         FilterFlyout.Opening += (_, _) => SyncFilterSelection();
+
+        // 筛选选项走 resw（<x:String> 挂不了 x:Uid），ItemsSource 与 SortLabels/TimeLabels 同一份集合，
+        // OnFilterChanged 拿 SelectedItem 对标签仍然成立。
+        SortGroup.ItemsSource = SortLabels;
+        TimeGroup.ItemsSource = TimeLabels;
         SortGroup.SelectionChanged += (_, _) => OnFilterChanged();
         TimeGroup.SelectionChanged += (_, _) => OnFilterChanged();
     }
@@ -147,10 +173,19 @@ public sealed partial class SearchPage : Page
         chip.IsChecked = ViewModel.IsChipSelected(word);
     }
 
-    private static int ValueOf(string[] labels, int[] values, string? label)
+    private static int ValueOf(IReadOnlyList<string> labels, int[] values, string? label)
     {
-        int at = Array.IndexOf(labels, label);
-        return at < 0 ? values[0] : values[at];
+        if (label is not null)
+        {
+            for (int i = 0; i < labels.Count; i++)
+            {
+                if (string.Equals(labels[i], label, StringComparison.Ordinal))
+                {
+                    return values[i];
+                }
+            }
+        }
+        return values[0];
     }
 
     private static int IndexOfValue(int[] values, int value)

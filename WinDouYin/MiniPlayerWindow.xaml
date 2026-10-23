@@ -2,8 +2,7 @@
 <Window
     x:Class="WinDouYin.MiniPlayerWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="小窗">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!-- 小窗：无标题栏的一条视频 + 一条会自己隐藏的控制条。颜色一律写死，不吃系统主题，
          免得小窗跟主窗口两套观感。画面用的是主窗口那一页的 MediaPlayer（挂过来渲染），声音与进度都不重来。 -->
@@ -34,7 +33,7 @@
                     Padding="0"
                     Background="#66000000"
                     BorderThickness="0"
-                    ToolTipService.ToolTip="收回主窗口"
+                    x:Uid="Mini_CloseButton"
                     Click="OnCloseClick">
                 <FontIcon Glyph="&#xE711;" FontSize="12" Foreground="#FFFFFFFF" />
             </Button>
@@ -57,7 +56,7 @@
                         Background="Transparent"
                         BorderThickness="0"
                         Padding="6"
-                        ToolTipService.ToolTip="播放/暂停"
+                        x:Uid="Mini_PlayPauseButton"
                         Click="OnPlayPauseClick">
                     <FontIcon x:Name="PlayPauseIcon" FontSize="14" Glyph="&#xE769;" Foreground="#FFFFFFFF" />
                 </Button>
@@ -75,7 +74,7 @@
                         Maximum="1"
                         Value="0"
                         VerticalAlignment="Center"
-                        ToolTipService.ToolTip="进度" />
+                        x:Uid="Mini_ProgressSlider" />
             </StackPanel>
         </Border>
     </Grid>

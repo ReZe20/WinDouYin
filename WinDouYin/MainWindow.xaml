@@ -194,7 +194,9 @@
                              框看着偏左一截——微软商店实测框的中心正好压在窗口中线上。
                              但这一格**必须能缩**：写成固定 218 时，527 DIP 的窄窗里 218+右边 219 已经把可用宽吃光，
                              搜索框被挤成一条裁掉的缝。所以它是星号列 + MaxWidth，宽窗抵到 200 就停，窄窗跟着一起缩；
-                             框那格另设 MinWidth=160 兜住，缩也是先缩垫子。两侧 1 份只留呼吸位，框拿 3 份。 -->
+                             框那格另设 MinWidth=160 兜住，缩也是先缩垫子。两侧 1 份只留呼吸位，框拿 3 份。
+                             程序名就摆在这一格的左沿：列宽合同不动，搜索框中心不受影响；TitleBar.Content 整体排在
+                             PART_BackButton 之后，返回键进场时整块内容右移，名字跟着让位，不用另写触发器。 -->
                         <ColumnDefinition Width="*"
                                           MaxWidth="200" />
                         <ColumnDefinition Width="*" />
@@ -202,6 +204,19 @@
                                           MinWidth="160" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
+
+                    <!-- 程序名：装饰性文字，不抢命中（整条仍是拖动区）；窄窗由 TextTrimming 收尾。
+                         键在 resw 的 Main_AppTitle.Text，跟上一轮"XAML 不落明文"的口径一致。 -->
+                    <TextBlock x:Uid="Main_AppTitle"
+                               Grid.Column="0"
+                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                               VerticalAlignment="Center"
+                               HorizontalAlignment="Left"
+                               TextWrapping="NoWrap"
+                               TextTrimming="CharacterEllipsis"
+                               MaxLines="1"
+                               IsHitTestVisible="False"
+                               AutomationProperties.AccessibilityView="Raw" />
 
                     <AutoSuggestBox x:Name="TitleBarSearchBox"
                                     x:Uid="SearchBox"
@@ -215,8 +230,10 @@
                             <Flyout x:Name="SuggestFlyout"
                                     Placement="Bottom"
                                     ShowMode="Transient"
-                                    AllowFocusOnInteraction="False"
-                                    ShouldConstrainToRootBounds="True">
+                                    AllowFocusOnInteraction="False">
+                                <!-- ShouldConstrainToRootBounds="True" 不在这里了：它挪进 MainWindow.xaml.cs 的
+                                     #if !HAS_UNO 分支——Uno 没实现这枚属性（Uno0001 会打在生成的 InitializeComponent
+                                     上，把整页标成"带未实现 API"），而 XAML 没法条件编译。值仍是 True，Windows 侧照旧。 -->
                                 <!-- 宽度写死 422，不是随手定的：FlyoutPresenter 的模板把内容塞进它**自己那个** ScrollViewer
                                      （generic.xaml 实测：Horizontal{ScrollMode,ScrollBarVisibility} 都是 Auto），而 presenter
                                      自身 MaxWidth=FlyoutThemeMaxWidth 456、内容 Margin=FlyoutContentPadding 左右各 16、描边各 1
@@ -229,7 +246,7 @@
                                                   Padding="0,0,12,4"
                                                   HorizontalScrollMode="Disabled"
                                                   VerticalScrollBarVisibility="Auto"
-                                                  AutomationProperties.Name="搜索建议">
+                                                  x:Uid="Main_SearchSuggestions">
                                         <StackPanel>
 
                                             <!-- ── 空输入：搜索历史 / 猜你想搜 / 抖音热点，哪段没货哪段不摆 ── -->
@@ -243,7 +260,7 @@
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Text="搜索历史"
+                                                    <TextBlock x:Uid="Main_SearchHistoryTitle"
                                                                Style="{StaticResource SuggestHeaderStyle}" />
                                                     <HyperlinkButton Grid.Column="1"
                                                                      Margin="0,0,2,0"
@@ -254,7 +271,7 @@
                                                                      Click="OnSuggestHeaderClick">
                                                         <StackPanel Orientation="Horizontal" Spacing="4">
                                                             <FontIcon Glyph="&#xE74D;" FontSize="12" />
-                                                            <TextBlock Text="清空" FontSize="12" />
+                                                            <TextBlock x:Uid="Main_Clear" FontSize="12" />
                                                         </StackPanel>
                                                     </HyperlinkButton>
                                                 </Grid>
@@ -267,7 +284,7 @@
                                                               VerticalScrollBarVisibility="Auto">
                                                     <ItemsRepeater x:Name="HistoryList"
                                                                    Margin="12,0,12,2"
-                                                                   AutomationProperties.Name="搜索历史">
+                                                                   x:Uid="Main_SearchHistoryList">
                                                         <ItemsRepeater.Layout>
                                                             <LinedFlowLayout MinItemSpacing="8"
                                                                            LineSpacing="6"
@@ -297,7 +314,7 @@
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Text="猜你想搜"
+                                                    <TextBlock x:Uid="Main_GuessYouLike"
                                                                Style="{StaticResource SuggestHeaderStyle}" />
                                                     <HyperlinkButton Grid.Column="1"
                                                                      Margin="0,0,2,0"
@@ -308,7 +325,7 @@
                                                                      Click="OnSuggestHeaderClick">
                                                         <StackPanel Orientation="Horizontal" Spacing="4">
                                                             <FontIcon Glyph="&#xE72C;" FontSize="12" />
-                                                            <TextBlock Text="换一换" FontSize="12" />
+                                                            <TextBlock x:Uid="Main_Refresh" FontSize="12" />
                                                         </StackPanel>
                                                     </HyperlinkButton>
                                                 </Grid>
@@ -348,7 +365,7 @@
                                                 <Grid x:Name="HotHeader"
                                                       Margin="16,10,12,2"
                                                       Visibility="Collapsed">
-                                                    <TextBlock Text="抖音热点"
+                                                    <TextBlock x:Uid="Main_DouyinHot"
                                                                Style="{StaticResource SuggestHeaderStyle}" />
                                                 </Grid>
                                                 <ItemsRepeater x:Name="HotList"

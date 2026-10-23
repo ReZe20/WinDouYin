@@ -49,4 +49,10 @@ public class AppSettings
     /// 跟着一条条视频沿用；这条视频没有该档时自动降档（见 MfStageControl.PickQuality）。
     /// </summary>
     public string QualityKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 评论面板开合：null = 用户还没手动开/关过，按各入口的默认（消息分享卡展开、其余收起）；
+    /// true/false = 用户最后一次手动开/关，跨启动记住并覆盖入口默认。
+    /// </summary>
+    public bool? CommentsPaneOpen { get; set; }
 }

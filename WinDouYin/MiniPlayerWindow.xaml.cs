@@ -103,7 +103,9 @@ public sealed partial class MiniPlayerWindow : Window
         _returnToHost = returnToHost;
         _rememberSize = rememberSize;
 
-        Title = string.IsNullOrWhiteSpace(author) ? "小窗" : "小窗 · " + author;
+        Title = string.IsNullOrWhiteSpace(author)
+            ? Strings.Get("Mini_Title")
+            : string.Format(Strings.Get("Mini_TitleWithAuthor"), author);
         Video.SetMediaPlayer(player);
 
         AppWindow window = AppWindow;
