@@ -209,6 +209,20 @@ public sealed partial class MfStageControl : UserControl
         typeof(MfStageControl),
         new PropertyMetadata(null));
 
+    // 音频入口块：这条作品的 music_id 与封面（feed 报文 music.id_str / cover_*，原声帖封面是作者头像）。
+    // music_id 空说明这条没解出 BGM——整块不摆，不放假入口。
+    public static readonly DependencyProperty MusicIdProperty = DependencyProperty.Register(
+        nameof(MusicId),
+        typeof(string),
+        typeof(MfStageControl),
+        new PropertyMetadata(null, OnMusicTileChanged));
+
+    public static readonly DependencyProperty MusicCoverProperty = DependencyProperty.Register(
+        nameof(MusicCover),
+        typeof(string),
+        typeof(MfStageControl),
+        new PropertyMetadata(null, OnMusicTileChanged));
+
     // 音量：页面双向绑到共享设置 VM（改即防抖落盘），控件这边把它交给播放器
     public static readonly DependencyProperty VolumeProperty = DependencyProperty.Register(
         nameof(Volume),
@@ -910,7 +924,7 @@ public sealed partial class MfStageControl : UserControl
         // 图文帖的解码帧不小（一帖最多九张 WebP），离场时一并松掉；回场 Rearm 会按当前条目重新解码。
         _imagePostVersion++;
         CancelImageSlide();
-        _imageFrames = Array.Empty<SoftwareBitmapSource>();
+        _imageFrames = Array.Empty<ImageSource>();
         ImageStill.Source = null;
         ImageIncoming.Source = null;
         ImageGallery.Visibility = Visibility.Collapsed;
@@ -1071,6 +1085,20 @@ public sealed partial class MfStageControl : UserControl
         set => SetValue(MusicProperty, value);
     }
 
+    /// <summary>这条作品的 music_id（music.id_str）：音频入口块的钥匙，空 = 整块不摆。</summary>
+    public string? MusicId
+    {
+        get => (string?)GetValue(MusicIdProperty);
+        set => SetValue(MusicIdProperty, value);
+    }
+
+    /// <summary>音频入口块封面（cover_* 四档回退后的 URL；空 = 块里显示音符字形）。</summary>
+    public string? MusicCover
+    {
+        get => (string?)GetValue(MusicCoverProperty);
+        set => SetValue(MusicCoverProperty, value);
+    }
+
     /// <summary>信息区：预格式化的相对时间文本。</summary>
     public string? TimeText
     {
@@ -1197,6 +1225,9 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>点了作者头像：把 sec_uid 与昵称回抛给宿主页面去导航（宿主没有主页可开时也可以只更新提示）。</summary>
     public event EventHandler<AuthorOpenEventArgs>? AuthorOpenRequested;
 
+    /// <summary>点了音频入口块：把 music_id 回抛给宿主去开音乐页（控件自己不导航）。</summary>
+    public event EventHandler<MusicOpenEventArgs>? MusicOpenRequested;
+
     /// <summary>自动连播（持久化设置）。开关的勾与这个值永远一致，两条页面也不会各说各话。</summary>
     public bool AutoPlay
     {
@@ -1258,6 +1289,25 @@ public sealed partial class MfStageControl : UserControl
 
     private static void OnRailChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) => ((MfStageControl)d).RefreshRail();
 
+    /// <summary>音频入口块跟着 music_id/封面走：有 id 才摆，有封面放封面、没封面露音符字形。</summary>
+    private static void OnMusicTileChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var stage = (MfStageControl)d;
+        string id = stage.MusicId ?? string.Empty;
+        string cover = stage.MusicCover ?? string.Empty;
+        bool has = id.Length > 0;
+        stage.MusicTileButton.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+        if (!has)
+        {
+            return;
+        }
+
+        bool hasCover = cover.Length > 0;
+        stage.MusicTileImageFace.Visibility = hasCover ? Visibility.Visible : Visibility.Collapsed;
+        stage.MusicTileGlyphFace.Visibility = hasCover ? Visibility.Collapsed : Visibility.Visible;
+        stage.MusicTileBrush.ImageSource = hasCover ? new BitmapImage(new Uri(cover)) : null;
+    }
+
     private static void OnVolumeSettingChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) => ((MfStageControl)d).ApplyVolume();
 
     private void RefreshRail()
@@ -1293,7 +1343,7 @@ public sealed partial class MfStageControl : UserControl
     private async Task LoadAvatarAsync()
     {
         string url = Avatar ?? string.Empty;
-        SoftwareBitmapSource? source = url.Length > 0 ? await BlurCover.LoadAvatarAsync(url) : null;
+        ImageSource? source = url.Length > 0 ? await BlurCover.LoadAvatarAsync(url) : null;
         if (Avatar == url)
         {
             AuthorAvatarBrush.ImageSource = source;
@@ -1303,7 +1353,7 @@ public sealed partial class MfStageControl : UserControl
     private async Task SetCoverAsync(string url)
     {
         int version = ++_coverVersion;
-        SoftwareBitmapSource? bitmap = url.Length > 0 ? await BlurCover.LoadAsync(url) : null;
+        ImageSource? bitmap = url.Length > 0 ? await BlurCover.LoadAsync(url) : null;
         if (version == _coverVersion)
         {
             CoverImage.Source = bitmap;
@@ -1322,7 +1372,7 @@ public sealed partial class MfStageControl : UserControl
     /// 翻页：新图从侧面滑进来、旧图滑出去，落定后把新图落到主图上。
     /// 图怎么缩放由 XAML 的 Stretch 负责，这里只搬内容。
     /// </summary>
-    private void StartImageSlide(SoftwareBitmapSource next, int direction)
+    private void StartImageSlide(ImageSource next, int direction)
     {
         CancelImageSlide();
 
@@ -1563,7 +1613,7 @@ public sealed partial class MfStageControl : UserControl
     private int _imagePage;
 
     /// <summary>这一帖解出来的静态图（主图 Source 从这里取，实况尾帧渐显也用同一份）。</summary>
-    private IReadOnlyList<SoftwareBitmapSource> _imageFrames = Array.Empty<SoftwareBitmapSource>();
+    private IReadOnlyList<ImageSource> _imageFrames = Array.Empty<ImageSource>();
 
     private static readonly SolidColorBrush ImageProgressOn = new(Windows.UI.Color.FromArgb(255, 255, 255, 255));
     private static readonly SolidColorBrush ImageProgressOff = new(Windows.UI.Color.FromArgb(70, 255, 255, 255));
@@ -1769,7 +1819,7 @@ public sealed partial class MfStageControl : UserControl
         ApplyImageMusic();   // 图文帖的声轨：这条作品带的 BGM（Music 还没到齐也没关系，DP 到了会再叫一次）
 
         // 换一条图文：先把上一条的图和翻页动画清掉，别让上一帖停在第三张的状态带过来。
-        _imageFrames = Array.Empty<SoftwareBitmapSource>();
+        _imageFrames = Array.Empty<ImageSource>();
         CancelImageSlide();
         ImageStill.Source = null;
         ApplyImagePager(0, 0);
@@ -2001,7 +2051,7 @@ public sealed partial class MfStageControl : UserControl
     });
 
     /// <summary>当前图文页已解码好的静态图（渐显用）；还没解好就没有介质，直接回落硬切。</summary>
-    private SoftwareBitmapSource? CurrentImageFrame()
+    private ImageSource? CurrentImageFrame()
     {
         if (_imagePage < 0 || _imagePage >= _imageFrames.Count)
         {
@@ -5663,6 +5713,19 @@ public sealed partial class MfStageControl : UserControl
         AuthorOpenRequested?.Invoke(this, new AuthorOpenEventArgs(secUid, Author ?? string.Empty));
     }
 
+    /// <summary>点音频入口块：带得上 music_id 就回抛宿主开音乐页；这条没解出 BGM 就如实说（块本来也该是藏着的）。</summary>
+    private void OnMusicClick(object sender, RoutedEventArgs e)
+    {
+        string musicId = MusicId ?? string.Empty;
+        if (musicId.Length == 0)
+        {
+            Toast("这条没带上音乐 id，音频页开不了");
+            return;
+        }
+
+        MusicOpenRequested?.Invoke(this, new MusicOpenEventArgs(musicId));
+    }
+
     private void OnLikeClick(object sender, RoutedEventArgs e) => _ = ToggleLikeAsync();
 
     /// <summary>
@@ -7398,5 +7461,11 @@ public sealed partial class MfStageControl : UserControl
         public string SecUid { get; } = secUid;
 
         public string Nickname { get; } = nickname;
+    }
+
+    /// <summary>点音频入口块回抛给宿主：要开的音乐 music_id（标题/封面音乐页自己去取）。</summary>
+    public sealed class MusicOpenEventArgs(string musicId) : EventArgs
+    {
+        public string MusicId { get; } = musicId;
     }
 }

@@ -7,7 +7,11 @@ namespace WinDouYin.Contracts;
 public sealed record VideoCard(
     string Id, string Kind, string Desc, string Author, string Cover, string Play, string Stats, long CreateTime,
     string SecUid, string AuthorId, string Avatar, int Digg, int Comment, int Collect, int Share, int Width, int Height,
-    VideoQualitySet Qualities, string Music = "", bool Pinned = false, int DurationMs = 0, string FriendRecommender = "");
+    VideoQualitySet Qualities, string Music = "", bool Pinned = false, int DurationMs = 0, string FriendRecommender = "",
+    string MusicId = "", string MusicCover = "");
+
+/// <summary>一条音乐的详情（音乐页头部与播放器用）；时长单位线上不稳，界面以播放器实测为准。</summary>
+public sealed record MusicTrack(string Id, string Title, string Author, string Cover, string Audio, int DurationMs);
 
 /// <summary>一张视频分享卡（私信里发的那种），以及它的作者格。</summary>
 public sealed record ShareCard(
