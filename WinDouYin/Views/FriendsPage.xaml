@@ -13,29 +13,12 @@
     <!--
         朋友页（官方 douyin.com/friend，2026-10-21 实抓口径）：
         没有左栏，整页就是一条竖向视频舞台（视频 1372×885、底部 48 控制条），
-        右缘 68px 留给上下两条箭头；弹幕/作者信息/动作列/控制条都在标准 VideoPage 里。
+        舞台铺满到窗口右缘（原先右留 68px 给上下两条箭头，那两条 2026-10-24 按指令撤掉，缝同轮一起收）；
+        弹幕/作者信息/动作列/控制条都在标准 VideoPage 里。
         换台沿用推荐页那套：两页常驻、幕外预热、按滚轮方向对滑 250ms。
     -->
-    <Page.Resources>
-        <Style x:Key="StageArrowStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
-            <Setter Property="Width" Value="36" />
-            <Setter Property="Height" Value="40" />
-            <Setter Property="MinWidth" Value="0" />
-            <Setter Property="MinHeight" Value="0" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="CornerRadius" Value="8" />
-        </Style>
-    </Page.Resources>
-
     <Grid Background="Black">
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="68" />
-        </Grid.ColumnDefinitions>
-
-        <Grid x:Name="Host" Grid.Column="0" Background="Black">
+        <Grid x:Name="Host" Background="Black">
             <Grid.Clip>
                 <RectangleGeometry x:Name="HostClip" Rect="0,0,0,0" />
             </Grid.Clip>
@@ -70,21 +53,5 @@
                        IsHitTestVisible="False" />
         </Grid>
 
-        <!-- 官方右缘那两条箭头：视频区之外，不压右侧动作列 -->
-        <StackPanel Grid.Column="1"
-                    VerticalAlignment="Center"
-                    HorizontalAlignment="Center"
-                    Spacing="8">
-            <Button Style="{StaticResource StageArrowStyle}"
-                    Click="OnPreviousClick"
-                    x:Uid="Friends_PreviousButton">
-                <FontIcon Glyph="&#xE70E;" FontSize="14" />
-            </Button>
-            <Button Style="{StaticResource StageArrowStyle}"
-                    Click="OnNextClick"
-                    x:Uid="Friends_NextButton">
-                <FontIcon Glyph="&#xE70D;" FontSize="14" />
-            </Button>
-        </StackPanel>
     </Grid>
 </Page>

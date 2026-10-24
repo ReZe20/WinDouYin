@@ -175,8 +175,8 @@ public sealed partial class MainWindow : Window
             NoteResizeBurst();
 
             // 标题栏命中区续拍：纵向拖动时标题栏尺寸不变、AppTitleBar.SizeChanged 不来，得由这里续
-            _titlebarSettle.Stop();
-            _titlebarSettle.Start();
+            _titlebarSettle?.Stop();
+            _titlebarSettle?.Start();
         };
         _titlebarSettle = DispatcherQueue.CreateTimer();
         _titlebarSettle.Interval = TimeSpan.FromMilliseconds(120);
@@ -284,7 +284,8 @@ public sealed partial class MainWindow : Window
         NudgeDragRegions();
     }
 
-    private void OnTitleBarBackRequested(TitleBar sender, object args)
+    /// <summary>两档的影子控件共用这一个处理器：sender 只能收 object——Windows 档那枚事件是 TypedEventHandler&lt;TitleBar, object&gt;，Skia 档是 TypedEventHandler&lt;AppTitleBar, object&gt;，写具体类型就只吃得下一边。</summary>
+    private void OnTitleBarBackRequested(object sender, object args)
     {
         if (ContentFrame.CanGoBack)
         {

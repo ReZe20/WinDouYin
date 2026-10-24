@@ -1,5 +1,6 @@
 
 using WinDouYin.Contracts;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using System;
 using System.Collections.Generic;
@@ -17,14 +18,39 @@ namespace WinDouYin.Controls;
 /// WIC 的 WebP 解码来自可选组件；没装时会把图模板后缀换成 jpeg 让图床转码再解一次。
 /// </summary>
 /// <summary>解出来的一张图 + 它在原 entries 里的下标（实况地址要与图下标对齐）。</summary>
-internal sealed record DecodedImage(int Index, SoftwareBitmapSource Source);
+internal sealed record DecodedImage(int Index, ImageSource Source);
 
 internal static class ImagePostDecoder
 {
+#if !HAS_UNO
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
+#endif
 
     /// <summary>逐张解码；一张失败就跳过，别拖整组。下标带出去，别让后面的实况错位。</summary>
-    public static async Task<IReadOnlyList<DecodedImage>> DecodeAsync(IReadOnlyList<string> urls)
+    public static Task<IReadOnlyList<DecodedImage>> DecodeAsync(IReadOnlyList<string> urls)
+    {
+#if HAS_UNO
+        // Skia 档没有 WIC：BitmapDecoder 整族是当场抛的桩。Uno 自己的图片管线本来就能吃 http 地址与 WebP，
+        // 所以把地址直接交给 BitmapImage，解码与缓存都归框架——代价是不再"解完整组才铺"，坏图会留一个空位。
+        var quick = new List<DecodedImage>(urls.Count);
+        for (int i = 0; i < urls.Count; i++)
+        {
+            if (urls[i].Length == 0)
+            {
+                continue;
+            }
+
+            quick.Add(new DecodedImage(i, new BitmapImage(new Uri(urls[i]))));
+        }
+
+        return Task.FromResult<IReadOnlyList<DecodedImage>>(quick);
+#else
+        return DecodeCoreAsync(urls);
+#endif
+    }
+
+#if !HAS_UNO
+    private static async Task<IReadOnlyList<DecodedImage>> DecodeCoreAsync(IReadOnlyList<string> urls)
     {
         var result = new List<DecodedImage>(urls.Count);
         for (int i = 0; i < urls.Count; i++)
@@ -90,4 +116,5 @@ internal static class ImagePostDecoder
             ExifOrientationMode.IgnoreExifOrientation,
             ColorManagementMode.DoNotColorManage);
     }
+#endif
 }

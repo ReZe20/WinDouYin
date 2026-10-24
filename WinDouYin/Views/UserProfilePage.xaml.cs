@@ -1,9 +1,14 @@
+using System.ComponentModel;
 using System.Linq;
+using System.Collections.ObjectModel;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Navigation;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
 using WinDouYin.Contracts;
 using WinDouYin.ViewModels;
 
@@ -52,6 +57,21 @@ public sealed partial class UserProfilePage : Page
 
     public UserProfileViewModel ViewModel { get; } = new();
 
+    /// <summary>
+    /// 骨架屏的占位格子（模板不读内容，只用来撑出 8 格）：列数与卡宽不由这里管，
+    /// 四台替身各挂一套与真列表同参数的 UniformGridLayout，窗口多宽就排几列。
+    /// </summary>
+    public ObservableCollection<int> SkeletonSlots { get; } = [0, 1, 2, 3, 4, 5, 6, 7];
+
+    /// <summary>
+    /// 骨架屏呼吸一圈的墙钟（透明度 0.45→1→0.45），单腿是它的一半。
+    /// 1600 是为了跟精选页那枚骨架屏同拍（它 800ms 一腿、AutoReverse 回来也是 1600）。
+    /// </summary>
+    private const int SkeletonPulseCycleMs = 1600;
+
+    private Storyboard? _skeletonPulse;
+    private bool _skeletonActive;
+
     /// <summary>本人主页闸门里的「登录」：页面不自己弹面板，交给宿主（主窗口）开统一那张登录框。</summary>
     public event Action? LoginRequested;
 
@@ -75,6 +95,115 @@ public sealed partial class UserProfilePage : Page
         // 结论与那三步确定结果记在 XAML 上那段注释与仓库笔记里。
 
         // 热力图的底色全走 ThemeResource，换主题由系统自己重取，不必重建那一年几百个格子。
+
+        // 骨架屏的收放走 XAML 绑定，心跳却起停不了（VisualState 那套只吃 Control），
+        // 所以听一声 SkeletonVisibility 的通知，在代码里配一对 Begin/Stop。
+        ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(UserProfileViewModel.SkeletonVisibility)
+            or nameof(UserProfileViewModel.ProfileHeaderSkeletonVisibility))
+        {
+            UpdateSkeletonPulse();
+        }
+    }
+
+    /// <summary>替身层刚进树的那一刻补一次心跳：Begin 要打在已加载的元素上，早一步是哑的。</summary>
+    private void OnSkeletonHostLoaded(object sender, RoutedEventArgs e) => UpdateSkeletonPulse();
+
+    /// <summary>两层替身（列表与头部）共用一根心跳：任一层在亮就得转。</summary>
+    private bool SkeletonAnyVisible =>
+        ViewModel.SkeletonVisibility == Visibility.Visible
+        || ViewModel.ProfileHeaderSkeletonVisibility == Visibility.Visible;
+
+    private void UpdateSkeletonPulse()
+    {
+        if (SkeletonAnyVisible)
+        {
+            if (_skeletonActive)
+            {
+                // 空窗期里 NotifyEverything 一轮能发好几遍，重复 Begin 会把心跳一直顶回起点，
+                // 看着就像不呼吸；已经在跑就什么都不做。
+                return;
+            }
+
+            _skeletonActive = true;
+            BeginSkeletonPulse();
+        }
+        else
+        {
+            StopSkeletonPulse();
+        }
+    }
+
+    private void BeginSkeletonPulse()
+    {
+        _skeletonPulse ??= BuildSkeletonPulse();
+        _skeletonPulse.Begin();
+    }
+
+    /// <summary>
+    /// 呼吸的两层替身（列表 + 头部）共用一套参数、各打一层，见 <see cref="BuildFade"/>。
+    /// 起停由 <see cref="UpdateSkeletonPulse"/> 管，一圈 <see cref="SkeletonPulseCycleMs"/>ms。
+    /// </summary>
+    private Storyboard BuildSkeletonPulse()
+        => new() { Children = { BuildFade(SkeletonHost), BuildFade(HeaderSkeletonHost) } };
+
+    /// <summary>
+    /// 一层替身的呼吸：曲线走 WinUI 3 官方"现有元素 点到点"那条三次贝塞尔 (0.55,0.55,0,1)，
+    /// 透明度只在 0.45↔1 之间走，一圈 <see cref="SkeletonPulseCycleMs"/>ms（单腿一半），与精选页那枚骨架屏同拍。
+    /// 写成 0→半圈→整圈三段关键帧而不是 DoubleAnimation+AutoReverse：AutoReverse 在 Uno 没实现
+    /// （白多一条 Uno0001），显式回环也不依赖"倒放"这种系统没给的行为。
+    /// 一枚 KeySpline 只喂一条关键帧、一条 Timeline 只打一个目标——动画零件一次一用，
+    /// 共享实例第二发就抛 ArgumentException（Value does not fall within the expected range），
+    /// 与精选页 GrowTimeline 同一口径。
+    /// </summary>
+    private static DoubleAnimationUsingKeyFrames BuildFade(FrameworkElement target)
+    {
+        var fade = new DoubleAnimationUsingKeyFrames
+        {
+            Duration = TimeSpan.FromMilliseconds(SkeletonPulseCycleMs),
+            RepeatBehavior = RepeatBehavior.Forever,
+        };
+
+        fade.KeyFrames.Add(new SplineDoubleKeyFrame
+        {
+            KeyTime = KeyTime.FromTimeSpan(TimeSpan.Zero),
+            Value = 0.45,
+        });
+        fade.KeyFrames.Add(new SplineDoubleKeyFrame
+        {
+            KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(SkeletonPulseCycleMs / 2)),
+            Value = 1,
+            KeySpline = new KeySpline { ControlPoint1 = new Point(0.55, 0.55), ControlPoint2 = new Point(0, 1) },
+        });
+        fade.KeyFrames.Add(new SplineDoubleKeyFrame
+        {
+            KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(SkeletonPulseCycleMs)),
+            Value = 0.45,
+            KeySpline = new KeySpline { ControlPoint1 = new Point(0.55, 0.55), ControlPoint2 = new Point(0, 1) },
+        });
+
+        Storyboard.SetTarget(fade, target);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        return fade;
+    }
+
+    private void StopSkeletonPulse()
+    {
+        if (!_skeletonActive)
+        {
+            return;
+        }
+
+        _skeletonActive = false;
+        _skeletonPulse?.Stop();
+
+        // Stop 会把 HoldEnd 的属性撒回基准，两层各钉一次，收完不留半透明的那层
+        SkeletonHost.Opacity = 1;
+        HeaderSkeletonHost.Opacity = 1;
     }
 
     /// <summary>

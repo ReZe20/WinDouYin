@@ -22,29 +22,39 @@ internal static class BlurCover
     private const int MaxEntries = 24;
 
     private static readonly HttpClient Http = new();
-    private static readonly Dictionary<string, SoftwareBitmapSource> Cache = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, ImageSource> Cache = new(StringComparer.Ordinal);
     private static readonly Queue<string> CacheOrder = new();
 
-    /// <summary>模糊铺底封面。必须在 UI 线程调用（SoftwareBitmapSource 是 XAML 对象）；拿不到返回 null，铺底退化成黑。</summary>
-    public static Task<SoftwareBitmapSource?> LoadAsync(string url) => LoadCoreAsync(url, TargetWidth, blur: true);
+    /// <summary>模糊铺底封面。必须在 UI 线程调用（返回的是 XAML 的 ImageSource）；拿不到返回 null，铺底退化成黑。</summary>
+    public static Task<ImageSource?> LoadAsync(string url) => LoadCoreAsync(url, TargetWidth, blur: true);
 
-    /// <summary>作者头像：只缩小、不模糊。同样必须从 UI 线程调用。</summary>
-    public static Task<SoftwareBitmapSource?> LoadAvatarAsync(string url) => LoadCoreAsync(url, AvatarWidth, blur: false);
+    /// <summary>作者头像：Windows 档只缩小、不模糊。同样必须从 UI 线程调用。</summary>
+    public static Task<ImageSource?> LoadAvatarAsync(string url) => LoadCoreAsync(url, AvatarWidth, blur: false);
 
-    private static async Task<SoftwareBitmapSource?> LoadCoreAsync(string url, int width, bool blur)
+    private static async Task<ImageSource?> LoadCoreAsync(string url, int width, bool blur)
     {
         if (url.Length == 0)
         {
             return null;
         }
 
+        if (Cache.TryGetValue(url, out ImageSource? cached))
+        {
+            return cached;
+        }
+
+#if HAS_UNO
+        // Skia 档没有 WIC：BitmapDecoder.CreateAsync 与 SoftwareBitmapSource.SetBitmapAsync 都是当场抛的桩。
+        // 这条链的产物本来就只是"往画布上盖一张图"，所以直接把地址交给框架自己的图片管线；
+        // 代价是这一档不缩到 128/96、也不做盒式模糊（表现：铺底不糊、头像按原图排），取不到图照样是 null。
+        _ = width;
+        _ = blur;
+        var quick = new BitmapImage(new Uri(url));
+        Remember(url, quick);
+        return quick;
+#else
         try
         {
-            if (Cache.TryGetValue(url, out SoftwareBitmapSource? cached))
-            {
-                return cached;
-            }
-
             SoftwareBitmap? bitmap = await Task.Run(() => FetchAsync(url, width, blur));
             if (bitmap is null)
             {
@@ -69,8 +79,10 @@ internal static class BlurCover
             System.Diagnostics.Debug.WriteLine("[BlurCover] 加载失败：" + ex.Message + " | " + url);
             return null;
         }
+#endif
     }
 
+#if !HAS_UNO
     private static async Task<SoftwareBitmap?> FetchAsync(string url, int width, bool blur)
     {
         try
@@ -218,8 +230,9 @@ internal static class BlurCover
             }
         }
     }
+#endif
 
-    private static void Remember(string url, SoftwareBitmapSource source)
+    private static void Remember(string url, ImageSource source)
     {
         if (Cache.ContainsKey(url))
         {

@@ -357,7 +357,7 @@ public sealed partial class VideoStageControl : UserControl
     private async Task LoadAvatarAsync()
     {
         string url = Avatar ?? string.Empty;
-        SoftwareBitmapSource? source = url.Length > 0 ? await BlurCover.LoadAvatarAsync(url) : null;
+        ImageSource? source = url.Length > 0 ? await BlurCover.LoadAvatarAsync(url) : null;
         if (Avatar == url)
         {
             AuthorAvatarBrush.ImageSource = source;
@@ -483,6 +483,20 @@ public sealed partial class VideoStageControl : UserControl
         MediaSource media;
         string? tempPath = null;
         HttpRangeStream? stream = null;
+#if HAS_UNO
+        // Skia 档没有 MediaSource.CreateFromStream（当场抛的桩），Range 流这条整段不走：直接落临时文件再交
+        // CreateFromUri。播放本身是通的（libVLC 吃 file://，2026-10-22 实测出画），代价是起播要等整段下完。
+        try
+        {
+            tempPath = await HttpRangeStream.DownloadToTempFileAsync(url);
+            media = MediaSource.CreateFromUri(new Uri(tempPath));
+        }
+        catch (Exception fileFailure)
+        {
+            _ui.TryEnqueue(() => FailLoad(target, "skia: " + fileFailure.Message));
+            return;
+        }
+#else
         try
         {
             // 先走 Range：PrimeAsync 会同步确认 CDN 接受分段请求（/play/ 那条会先 302 到 weba 节点），
@@ -514,11 +528,12 @@ public sealed partial class VideoStageControl : UserControl
                 return;
             }
         }
+#endif
 
         if (version != _loadVersion)
         {
             // 已被后续装载取代，这条作废
-            media.Dispose();
+            MediaSources.Release(media);
             DeleteTempFile(tempPath);
             return;
         }
@@ -533,7 +548,7 @@ public sealed partial class VideoStageControl : UserControl
 
     private async Task SetCoverAsync(Channel target, string url, int version)
     {
-        SoftwareBitmapSource? source = url.Length > 0 ? await BlurCover.LoadAsync(url) : null;
+        ImageSource? source = url.Length > 0 ? await BlurCover.LoadAsync(url) : null;
         if (version != _loadVersion)
         {
             return;
@@ -1240,7 +1255,16 @@ public sealed partial class VideoStageControl : UserControl
 
     private void OnFullscreenClick(object sender, RoutedEventArgs e)
     {
+#if HAS_UNO
+        // Skia 档没有 Win32 句柄可问（Win32Interop.GetWindowIdFromWindow 是当场抛的桩），外壳窗口自己就是那枚 AppWindow
+        AppWindow? window = App.Shell?.AppWindow;
+        if (window is null)
+        {
+            return;
+        }
+#else
         AppWindow window = AppWindow.GetFromWindowId(Microsoft.UI.Win32Interop.GetWindowIdFromWindow(WindowNative.GetWindowHandle(this)));
+#endif
         if (window.Presenter.Kind == AppWindowPresenterKind.FullScreen)
         {
             // 切回时复用切走前那个 presenter 实例：新建一个会把标题栏延伸、Tall 高度这些既有设置丢掉
@@ -1413,7 +1437,7 @@ public sealed partial class VideoStageControl : UserControl
             MediaSource source = _corpses.Dequeue().Source;
             try
             {
-                source.Dispose();
+                MediaSources.Release(source);
             }
             catch (Exception ex)
             {

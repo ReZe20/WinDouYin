@@ -167,6 +167,16 @@ public sealed partial class FeaturedPreviewControl : UserControl
         MediaSource? media = null;
         try
         {
+#if HAS_UNO
+            // Skia 档没有 MediaSource.CreateFromStream（当场抛的桩）：悬停预览直接吃地址，libVLC 自己走 http，
+            // 这一档不做 Range 预热，也就没有"先取首块再交播放器"的那笔提前量。
+            media = MediaSource.CreateFromUri(new Uri(url));
+            if (version != _version)
+            {
+                MediaSources.Release(media);
+                return;
+            }
+#else
             stream = new HttpRangeStream(url);
             await stream.PrimeAsync();
             if (version != _version)
@@ -178,11 +188,11 @@ public sealed partial class FeaturedPreviewControl : UserControl
             media = MediaSource.CreateFromStream(stream.AsRandomAccessStream(), "video/mp4");
             if (version != _version)
             {
-                media.Dispose();
+                MediaSources.Release(media);
                 stream.Dispose();
                 return;
             }
-
+#endif
             _stream = stream;
             _media = media;
 
@@ -198,7 +208,7 @@ public sealed partial class FeaturedPreviewControl : UserControl
             MfLog.Write("app: 精选预览装载失败 " + ex.GetType().Name + " · " + ex.Message);
             try
             {
-                media?.Dispose();
+                MediaSources.Release(media);
                 stream?.Dispose();
             }
             catch
@@ -257,7 +267,7 @@ public sealed partial class FeaturedPreviewControl : UserControl
             await Task.Delay(3000).ConfigureAwait(false);
             try
             {
-                media?.Dispose();
+                MediaSources.Release(media);
             }
             catch (Exception ex)
             {

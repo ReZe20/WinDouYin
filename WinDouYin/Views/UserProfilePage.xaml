@@ -34,6 +34,143 @@
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
         </Style>
+
+        <!--
+            骨架屏按 WinUI 3 设计语言取值，全部走系统 token，不写死颜色、不拿 Opacity 凑深浅：
+            · 卡框 = CardBackgroundFillColorDefault + CardStrokeColorDefault 描边 1 + OverlayCornerRadius
+            · 封面块 = ControlFillColorSecondary——就是真卡那张封面位"图还没到"时用的同一枚填充，
+              所以骨架收掉、真卡上来时封面区不闪（圆角也取 ControlCornerRadius）
+            · 文字条 = TextFillColorDisabled（色阶里"停用/占位"那一档，深色 #5DFFFFFF、浅色由系统配），
+              高 12 对 Body 14、高 8 对 Caption 12，圆角同样取 ControlCornerRadius
+            形状逐张抄真卡：封面内缩 4、封面高 291/291/168/160、信息区 Padding 12 加 Spacing 6、
+            标题那格钉死 45（两行 22.5）、底下那行 20，排格子用与真列表同参数的 UniformGridLayout。
+            四种卡形（作品/合集/音乐/收藏夹）各一张模板，同一时刻只亮一张。
+        -->
+        <DataTemplate x:Key="ProfileSkeletonPostTemplate">
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{ThemeResource OverlayCornerRadius}">
+                <StackPanel>
+                    <Border Height="291"
+                            Margin="4,4,4,0"
+                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                            CornerRadius="{ThemeResource ControlCornerRadius}" />
+
+                    <StackPanel Padding="12" Spacing="6">
+                        <Grid Height="45" RowSpacing="0">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Border Height="12"
+                                    VerticalAlignment="Center"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    Background="{ThemeResource TextFillColorDisabledBrush}" />
+                            <Border Grid.Row="1"
+                                    Width="168"
+                                    Height="12"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Center"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    Background="{ThemeResource TextFillColorDisabledBrush}" />
+                        </Grid>
+
+                        <StackPanel Orientation="Horizontal"
+                                    Height="20"
+                                    Spacing="6">
+                            <Ellipse Width="14"
+                                     Height="14"
+                                     VerticalAlignment="Center"
+                                     Fill="{ThemeResource TextFillColorDisabledBrush}" />
+                            <Border Width="48"
+                                    Height="8"
+                                    VerticalAlignment="Center"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    Background="{ThemeResource TextFillColorDisabledBrush}" />
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="ProfileSkeletonMixTemplate">
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{ThemeResource OverlayCornerRadius}">
+                <StackPanel>
+                    <Border Height="291"
+                            Margin="4,4,4,0"
+                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                            CornerRadius="{ThemeResource ControlCornerRadius}" />
+
+                    <StackPanel Padding="12" Spacing="6">
+                        <Border Height="12"
+                                VerticalAlignment="Center"
+                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                Background="{ThemeResource TextFillColorDisabledBrush}" />
+                        <Border Width="88"
+                                Height="8"
+                                HorizontalAlignment="Left"
+                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                Background="{ThemeResource TextFillColorDisabledBrush}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="ProfileSkeletonMusicTemplate">
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{ThemeResource OverlayCornerRadius}">
+                <StackPanel>
+                    <Border Height="168"
+                            Margin="4,4,4,0"
+                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                            CornerRadius="{ThemeResource ControlCornerRadius}" />
+
+                    <StackPanel Padding="12" Spacing="6">
+                        <Border Height="12"
+                                VerticalAlignment="Center"
+                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                Background="{ThemeResource TextFillColorDisabledBrush}" />
+                        <Border Width="72"
+                                Height="8"
+                                HorizontalAlignment="Left"
+                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                Background="{ThemeResource TextFillColorDisabledBrush}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="ProfileSkeletonFolderTemplate">
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{ThemeResource OverlayCornerRadius}">
+                <StackPanel>
+                    <Border Height="160"
+                            Margin="4,4,4,0"
+                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                            CornerRadius="{ThemeResource ControlCornerRadius}" />
+
+                    <StackPanel Padding="12" Spacing="6">
+                        <Border Height="12"
+                                VerticalAlignment="Center"
+                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                Background="{ThemeResource TextFillColorDisabledBrush}" />
+                        <Border Width="64"
+                                Height="8"
+                                HorizontalAlignment="Left"
+                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                Background="{ThemeResource TextFillColorDisabledBrush}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
     </Page.Resources>
 
     <Grid>
@@ -74,13 +211,147 @@
                       ViewChanged="OnScrollChanged">
             <StackPanel Padding="24,0,24,32">
 
+                <!-- 头部的骨架屏：资料那一发在飞时占住这张卡的位置，形状逐件抄真卡——
+                     外框（CardBackgroundFillColorDefault + CardStrokeColorDefault 1 + OverlayCornerRadius）、
+                     横幅 160（就用真卡"没有封面"时那枚 ControlFillColorSecondary，收放之间不闪）、
+                     头像 104 外圈（CornerRadius 52、向上压 44 进横幅、Padding 3）里垫 96 圆、
+                     信息列 StackPanel Spacing 8：昵称那格给 24（Title 28）、抖音号/IP 那行 8、
+                     三数三组（数字 12 + 标签 8，组距 24）、简介两行 12，右侧操作两块 32 高。
+                     占位形状一律 TextFillColorDisabled（色阶里的停用档），不写颜色也不拿 Opacity 凑。
+                     与真卡互斥（见 ViewModel.ProfileCardVisibility），两层不同时出现。 -->
+                <Border x:Name="HeaderSkeletonHost"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{ThemeResource OverlayCornerRadius}"
+                        IsHitTestVisible="False"
+                        Visibility="{x:Bind ViewModel.ProfileHeaderSkeletonVisibility, Mode=OneWay}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <Border Height="160"
+                                Background="{ThemeResource ControlFillColorSecondaryBrush}" />
+
+                        <Grid Grid.Row="1" Padding="16" ColumnSpacing="20">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border Width="104"
+                                    Height="104"
+                                    Margin="0,-44,0,0"
+                                    VerticalAlignment="Top"
+                                    CornerRadius="52"
+                                    Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    Padding="3">
+                                <Ellipse Width="96"
+                                         Height="96"
+                                         Fill="{ThemeResource TextFillColorDisabledBrush}" />
+                            </Border>
+
+                            <StackPanel Grid.Column="1" Spacing="8">
+                                <Border Width="180"
+                                        Height="24"
+                                        HorizontalAlignment="Left"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                        Background="{ThemeResource TextFillColorDisabledBrush}" />
+
+                                <Border Width="140"
+                                        Height="8"
+                                        HorizontalAlignment="Left"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                        Background="{ThemeResource TextFillColorDisabledBrush}" />
+
+                                <StackPanel Orientation="Horizontal" Spacing="24">
+                                    <StackPanel Spacing="2">
+                                        <Border Width="40"
+                                                Height="12"
+                                                HorizontalAlignment="Left"
+                                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                Background="{ThemeResource TextFillColorDisabledBrush}" />
+                                        <Border Width="32"
+                                                Height="8"
+                                                HorizontalAlignment="Left"
+                                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                Background="{ThemeResource TextFillColorDisabledBrush}" />
+                                    </StackPanel>
+
+                                    <StackPanel Spacing="2">
+                                        <Border Width="40"
+                                                Height="12"
+                                                HorizontalAlignment="Left"
+                                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                Background="{ThemeResource TextFillColorDisabledBrush}" />
+                                        <Border Width="32"
+                                                Height="8"
+                                                HorizontalAlignment="Left"
+                                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                Background="{ThemeResource TextFillColorDisabledBrush}" />
+                                    </StackPanel>
+
+                                    <StackPanel Spacing="2">
+                                        <Border Width="48"
+                                                Height="12"
+                                                HorizontalAlignment="Left"
+                                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                Background="{ThemeResource TextFillColorDisabledBrush}" />
+                                        <Border Width="24"
+                                                Height="8"
+                                                HorizontalAlignment="Left"
+                                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                Background="{ThemeResource TextFillColorDisabledBrush}" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <Border Width="260"
+                                        Height="12"
+                                        HorizontalAlignment="Left"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                        Background="{ThemeResource TextFillColorDisabledBrush}" />
+                                <Border Width="160"
+                                        Height="12"
+                                        HorizontalAlignment="Left"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                        Background="{ThemeResource TextFillColorDisabledBrush}" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="2"
+                                        Orientation="Horizontal"
+                                        Spacing="8"
+                                        VerticalAlignment="Top">
+                                <Border Width="88"
+                                        Height="32"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                        Background="{ThemeResource TextFillColorDisabledBrush}" />
+                                <Border Width="72"
+                                        Height="32"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                        Background="{ThemeResource TextFillColorDisabledBrush}" />
+                            </StackPanel>
+                        </Grid>
+                    </Grid>
+                </Border>
+
                 <!-- 资料卡：封面横幅 + 头像（压进横幅 44px）+ 昵称/认证/直播标 + 三数 + 抖音号/IP/地区 + 简介 + 操作，
                      第三行是本人的「使用热力图」段（只本人页亮，2026-10-21 口述直接塞进卡里，不再另起一张卡）。
-                     圆角交给 OverlayCornerRadius；文字都在主题底色上，不再依赖封面颜色。 -->
+                     圆角交给 OverlayCornerRadius；文字都在主题底色上，不再依赖封面颜色。
+                     资料在飞的那段由上面那张替身顶着，真卡当场收（互斥，两层不会同时出现）。 -->
                 <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1"
-                        CornerRadius="{ThemeResource OverlayCornerRadius}">
+                        CornerRadius="{ThemeResource OverlayCornerRadius}"
+                        Visibility="{x:Bind ViewModel.ProfileCardVisibility, Mode=OneWay}">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -585,11 +856,16 @@
                     </Grid>
                 </Border>
 
-                <!-- 一级页签：作品（带计数）/ 推荐 / 喜欢；本人页再多两枚只读自己账号的档 -->
+                <!-- 一级页签：作品（带计数）/ 推荐 / 喜欢；本人页再多两枚只读自己账号的档。
+                     首枚必须写 IsSelected：SelectorBar 自己不给"默认选中"，一条都不标时 SelectedItem 是 null，
+                     于是首页进来整条没有下划线，点一下才亮（设置页与消息面板那两条都是这么标的）。
+                     初始化那发 SelectionChanged 不会多打请求——SelectTabAsync 对着同值早退。 -->
                 <SelectorBar x:Name="TabsBar"
                              Margin="0,4,0,0"
                              SelectionChanged="OnTabChanged">
-                    <SelectorBarItem x:Name="WorksTabItem" Text="{x:Bind ViewModel.WorksHeaderLine, Mode=OneWay}" />
+                    <SelectorBarItem x:Name="WorksTabItem"
+                                     Text="{x:Bind ViewModel.WorksHeaderLine, Mode=OneWay}"
+                                     IsSelected="True" />
                     <SelectorBarItem x:Name="RecommendTabItem" x:Uid="Profile_RecommendTabItem" />
                     <SelectorBarItem x:Name="LikesTabItem" x:Uid="Profile_LikesTabItem" />
                     <!-- 只有自己的页面摆：collects/* 与 history/read 读的都是本账号，他人主页没有这两档 -->
@@ -601,30 +877,79 @@
                                      Visibility="{x:Bind ViewModel.SelfOnlyTabVisibility, Mode=OneWay}" />
                 </SelectorBar>
 
-                <!-- 二级页签只在「作品」下出现；合集/短剧按资料的 is_mix_user / is_series_user 决定摆不摆 -->
-                <SelectorBar x:Name="SectionsBar"
-                             Visibility="{x:Bind ViewModel.IsWorksTab, Mode=OneWay}"
-                             SelectionChanged="OnSectionChanged">
-                    <SelectorBarItem x:Name="PostsSectionItem" x:Uid="Profile_PostsSectionItem" />
-                    <SelectorBarItem x:Name="MixSectionItem"
-                                      x:Uid="Profile_MixSectionItem"
-                                      Visibility="{x:Bind ViewModel.MixSectionVisibility, Mode=OneWay}" />
-                    <SelectorBarItem x:Name="SeriesSectionItem"
-                                     x:Uid="Profile_SeriesSectionItem"
-                                     Visibility="{x:Bind ViewModel.SeriesSectionVisibility, Mode=OneWay}" />
-                </SelectorBar>
+                <!-- 二级页签只在「作品」下出现；合集/短剧按资料的 is_mix_user / is_series_user 决定摆不摆。
+                     层级用排版表达（2026-10-24 拍板 D2）：整行左移 24、字阶降一档到 12、
+                     前面垫一枚灰的「作品 ›」把父档名带进来——两条仍是系统 SelectorBar，
+                     指示条照旧由控件自己画（改它就等于自绘，那条规矩不动）。
+                     显隐挂在整行上：前缀标签要跟条一起收，所以条自己不再管 Visibility。 -->
+                <Grid Margin="24,0,0,0"
+                      ColumnSpacing="8"
+                      Visibility="{x:Bind ViewModel.IsWorksTab, Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock x:Uid="Profile_SectionsParentPrefix"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                               VerticalAlignment="Center" />
+
+                    <SelectorBar Grid.Column="1"
+                                 x:Name="SectionsBar"
+                                 SelectionChanged="OnSectionChanged">
+                        <SelectorBarItem x:Name="PostsSectionItem"
+                                         x:Uid="Profile_PostsSectionItem"
+                                         FontSize="12"
+                                         IsSelected="True" />
+                        <SelectorBarItem x:Name="MixSectionItem"
+                                         x:Uid="Profile_MixSectionItem"
+                                         FontSize="12"
+                                         Visibility="{x:Bind ViewModel.MixSectionVisibility, Mode=OneWay}" />
+                        <SelectorBarItem x:Name="SeriesSectionItem"
+                                         x:Uid="Profile_SeriesSectionItem"
+                                         FontSize="12"
+                                         Visibility="{x:Bind ViewModel.SeriesSectionVisibility, Mode=OneWay}" />
+                    </SelectorBar>
+                </Grid>
 
                 <!-- 收藏下的二级页签：官方五档全摆，端点都实测过
-                     （collects/list、aweme/listcollection、music/listcollection、mix/listcollection、series/collections）。 -->
-                <SelectorBar x:Name="FavoriteSectionsBar"
-                             Visibility="{x:Bind ViewModel.FavoriteSectionsVisibility, Mode=OneWay}"
-                             SelectionChanged="OnFavoriteSectionChanged">
-                    <SelectorBarItem x:Name="FoldersSectionItem" x:Uid="Profile_FoldersSectionItem" />
-                    <SelectorBarItem x:Name="FavoriteVideosSectionItem" x:Uid="Profile_FavoriteVideosSectionItem" />
-                    <SelectorBarItem x:Name="FavoriteMusicSectionItem" x:Uid="Profile_FavoriteMusicSectionItem" />
-                    <SelectorBarItem x:Name="FavoriteCompilationSectionItem" x:Uid="Profile_FavoriteCompilationSectionItem" />
-                    <SelectorBarItem x:Name="FavoritePlayletSectionItem" x:Uid="Profile_FavoritePlayletSectionItem" />
-                </SelectorBar>
+                     （collects/list、aweme/listcollection、music/listcollection、mix/listcollection、series/collections）。
+                     与「作品」那一条同一套分层口径：左移 24、字阶 12、前缀垫「收藏 ›」。 -->
+                <Grid Margin="24,0,0,0"
+                      ColumnSpacing="8"
+                      Visibility="{x:Bind ViewModel.FavoriteSectionsVisibility, Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock x:Uid="Profile_FavoriteSectionsParentPrefix"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                               VerticalAlignment="Center" />
+
+                    <SelectorBar Grid.Column="1"
+                                 x:Name="FavoriteSectionsBar"
+                                 SelectionChanged="OnFavoriteSectionChanged">
+                        <SelectorBarItem x:Name="FoldersSectionItem"
+                                         x:Uid="Profile_FoldersSectionItem"
+                                         FontSize="12"
+                                         IsSelected="True" />
+                        <SelectorBarItem x:Name="FavoriteVideosSectionItem"
+                                         x:Uid="Profile_FavoriteVideosSectionItem"
+                                         FontSize="12" />
+                        <SelectorBarItem x:Name="FavoriteMusicSectionItem"
+                                         x:Uid="Profile_FavoriteMusicSectionItem"
+                                         FontSize="12" />
+                        <SelectorBarItem x:Name="FavoriteCompilationSectionItem"
+                                         x:Uid="Profile_FavoriteCompilationSectionItem"
+                                         FontSize="12" />
+                        <SelectorBarItem x:Name="FavoritePlayletSectionItem"
+                                         x:Uid="Profile_FavoritePlayletSectionItem"
+                                         FontSize="12" />
+                    </SelectorBar>
+                </Grid>
 
                 <!-- 点开某个收藏夹后的夹头：返回 + 夹名 + 条数（照官方夹内页那一行） -->
                 <Grid Margin="0,8,0,0"
@@ -988,6 +1313,59 @@
                                Margin="0,60"
                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                Visibility="{x:Bind ViewModel.LikesNoticeVisibility, Mode=OneWay}" />
+
+                    <!-- 骨架层：盖在这四张真列表同一块区域上（这时真列表本来就空），
+                         第一页一到（含取回空档与出错）整层收，心跳由代码起停（SkeletonPulse）。
+                         替身层整体只做一件事：把"卡位已经在那、内容还在路上"说清楚，
+                         所以它不参与命中测试，也不摆任何动作（没有按钮、没有角标）。 -->
+                    <Grid x:Name="SkeletonHost"
+                          Loaded="OnSkeletonHostLoaded"
+                          Visibility="{x:Bind ViewModel.SkeletonVisibility, Mode=OneWay}"
+                          IsHitTestVisible="False">
+                        <ItemsRepeater ItemsSource="{x:Bind SkeletonSlots}"
+                                       ItemTemplate="{StaticResource ProfileSkeletonPostTemplate}"
+                                       Visibility="{x:Bind ViewModel.SkeletonPostVisibility, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <UniformGridLayout MinItemWidth="218"
+                                                   MinColumnSpacing="12"
+                                                   MinRowSpacing="16"
+                                                   ItemsStretch="Fill" />
+                            </ItemsRepeater.Layout>
+                        </ItemsRepeater>
+
+                        <ItemsRepeater ItemsSource="{x:Bind SkeletonSlots}"
+                                       ItemTemplate="{StaticResource ProfileSkeletonMixTemplate}"
+                                       Visibility="{x:Bind ViewModel.SkeletonMixVisibility, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <UniformGridLayout MinItemWidth="218"
+                                                   MinColumnSpacing="12"
+                                                   MinRowSpacing="16"
+                                                   ItemsStretch="Fill" />
+                            </ItemsRepeater.Layout>
+                        </ItemsRepeater>
+
+                        <ItemsRepeater ItemsSource="{x:Bind SkeletonSlots}"
+                                       ItemTemplate="{StaticResource ProfileSkeletonMusicTemplate}"
+                                       Visibility="{x:Bind ViewModel.SkeletonMusicVisibility, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <UniformGridLayout MinItemWidth="168"
+                                                   MinColumnSpacing="12"
+                                                   MinRowSpacing="16"
+                                                   ItemsStretch="Fill" />
+                            </ItemsRepeater.Layout>
+                        </ItemsRepeater>
+
+                        <ItemsRepeater ItemsSource="{x:Bind SkeletonSlots}"
+                                       ItemTemplate="{StaticResource ProfileSkeletonFolderTemplate}"
+                                       Visibility="{x:Bind ViewModel.SkeletonFolderVisibility, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <UniformGridLayout MinItemWidth="240"
+                                                   MinColumnSpacing="12"
+                                                   MinRowSpacing="16"
+                                                   ItemsStretch="Fill" />
+                            </ItemsRepeater.Layout>
+                        </ItemsRepeater>
+                    </Grid>
                 </Grid>
 
                 <!-- 状态：空态、上限说明、错误都走这一行（不抢列表首屏的居中位） -->

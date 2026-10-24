@@ -41,6 +41,9 @@ public sealed partial class MessagesPanel : UserControl
         // 表情面板不许跑出窗口外。与原来 XAML 上那枚 ShouldConstrainToRootBounds="True" 同值，
         // 只是换了位置：Uno 没实现这枚属性（Uno0001），而 XAML 不能条件编译，所以只有 Windows 侧设它。
         PickerFlyout.ShouldConstrainToRootBounds = true;
+
+        // 同一条道理：TextBox.IsTextPredictionEnabled 在 Uno 也是 Uno0001，只有 Windows 侧需要关掉输入预测。
+        ChatInput.IsTextPredictionEnabled = false;
 #endif
     }
 
@@ -443,7 +446,7 @@ public sealed partial class MessagesPanel : UserControl
 
     /// <summary>
     /// 插一个官方表情（真图片 + 透明标签）。图先转 PNG——RichEditBox.InsertImage 不认图床给的 webp
-    /// （见 <see cref="EmojiImage"/>）。
+    /// （见 <see cref="EmojiImage"/>）。Skia 档的输入框是纯文本，只能把官方码原样插进去。
     /// </summary>
     private async Task InsertEmojiAsync(EmojiItem emoji)
     {
@@ -453,6 +456,15 @@ public sealed partial class MessagesPanel : UserControl
             return;
         }
 
+#if HAS_UNO
+        _ = index;
+        int caret = ChatInput.SelectionStart;
+        ChatInput.Text = ChatInput.Text.Insert(caret, emoji.Code);
+        ChatInput.SelectionStart = caret + emoji.Code.Length;
+        ChatInput.Focus(FocusState.Programmatic);
+        UpdateSendState();
+        return;
+#else
         byte[]? png = await EmojiImage.LoadPngAsync(emoji.ImageUrl);
         if (png is null)
         {
@@ -484,11 +496,15 @@ public sealed partial class MessagesPanel : UserControl
         {
             SetPickerStatus("这个表情插不进去：" + ex.Message);
         }
+#endif
     }
 
-    /// <summary>取输入框正文：标签字符还原成 [码]，图片占位符与段落符丢掉。</summary>
-    private static string ChatBoxText(RichEditBox box)
+    /// <summary>取输入框正文：标签字符还原成 [码]，图片占位符与段落符丢掉。Skia 档本来就是纯文本码。</summary>
+    private static string ChatBoxText(ChatInputBox box)
     {
+#if HAS_UNO
+        return box.Text;
+#else
         box.Document.GetText(TextGetOptions.None, out string raw);
         var text = new System.Text.StringBuilder();
         foreach (char c in raw)
@@ -510,6 +526,7 @@ public sealed partial class MessagesPanel : UserControl
         }
 
         return text.ToString();
+#endif
     }
 
     private void OnChatInputTextChanged(object sender, RoutedEventArgs e) => UpdateSendState();
@@ -582,13 +599,21 @@ public sealed partial class MessagesPanel : UserControl
 
     private void ClearInput()
     {
+#if HAS_UNO
+        ChatInput.Text = string.Empty;
+#else
         ChatInput.Document.SetText(TextSetOptions.None, string.Empty);
+#endif
         UpdateSendState();
     }
 
     private void UpdateSendState()
     {
+#if HAS_UNO
+        string raw = ChatInput.Text;
+#else
         ChatInput.Document.GetText(TextGetOptions.None, out string raw);
+#endif
         bool hasContent = raw.Replace("\r", string.Empty).Replace("\n", string.Empty).Length > 0;
         SendButton.IsEnabled = !_sending && hasContent;
     }

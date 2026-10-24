@@ -15,6 +15,12 @@ namespace WinDouYin
     {
         private Window? _window;
 
+        /// <summary>
+        /// 当前那枚外壳窗口。Skia 档没有 Win32 句柄可问（<c>Win32Interop.GetWindowIdFromWindow</c> 当场抛），
+        /// 全屏这路只能直接从外壳窗口要 <c>AppWindow</c>。
+        /// </summary>
+        public static Window? Shell => ((App)Application.Current)._window;
+
         private static readonly string StartupLogPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin", "startup.log");
 
