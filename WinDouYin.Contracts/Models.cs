@@ -13,6 +13,9 @@ public sealed record VideoCard(
 /// <summary>一条音乐的详情（音乐页头部与播放器用）；时长单位线上不稳，界面以播放器实测为准。</summary>
 public sealed record MusicTrack(string Id, string Title, string Author, string Cover, string Audio, int DurationMs);
 
+/// <summary>这条音乐下的作品列表：music/aweme 的分页形状（cursor 是条数偏移）。</summary>
+public sealed record MusicAwemePage(IReadOnlyList<VideoCard> Items, int NextCursor, bool HasMore);
+
 /// <summary>一张视频分享卡（私信里发的那种），以及它的作者格。</summary>
 public sealed record ShareCard(
     string Id, string Title, string Cover, int Width, int Height, string AuthorId, string AuthorAvatar);
