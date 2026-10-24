@@ -6,12 +6,64 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
-    NavigationCacheMode="Required">
+    Loaded="OnPageLoaded"
+    Unloaded="OnPageUnloaded">
 
+    <!--
+        直播页外壳：顶格 SelectorBar（官方直播首页的 9 个一级分类）+ 下面一枚子 Frame。
+        页头不再摆主标题；每个分类一页（LiveFeedPage），切分类按方向走 SlideNavigationTransitionInfo。
+        二级页的账（行、分页、滚动）在 LiveViewModel 上，页面缓存只是"实例留不留"，
+        缓存开关 CacheShellPage / CacheSectionPages 也挂在 LiveViewModel 上（MVVM 接口）。
+    -->
     <Grid>
-        <!-- 占位标题：用于验证导航切换，后续按口述替换 -->
-        <TextBlock x:Uid="LivePage_Title"
-                   HorizontalAlignment="Center"
-                   VerticalAlignment="Center" />
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 分类条顶格；取数环与刷新靠右，与选中分类同一行 -->
+        <Grid Grid.Row="0"
+              Margin="24,0,24,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <ScrollViewer Grid.Column="0"
+                          HorizontalScrollMode="Enabled"
+                          HorizontalScrollBarVisibility="Hidden"
+                          VerticalScrollMode="Disabled"
+                          VerticalScrollBarVisibility="Disabled">
+                <SelectorBar x:Name="SectionBar"
+                             SelectionChanged="OnSectionChanged" />
+            </ScrollViewer>
+
+            <ProgressRing Grid.Column="1"
+                          Width="20"
+                          Height="20"
+                          Margin="12,0,0,0"
+                          VerticalAlignment="Center"
+                          IsActive="True"
+                          Visibility="{x:Bind ViewModel.BusyVisibility, Mode=OneWay}" />
+
+            <Button Grid.Column="2"
+                    x:Uid="Live_Refresh"
+                    Width="32"
+                    Height="32"
+                    Margin="8,0,0,0"
+                    Padding="0"
+                    Style="{StaticResource SubtleButtonStyle}"
+                    VerticalAlignment="Center"
+                    IsEnabled="{x:Bind ViewModel.RefreshEnabled, Mode=OneWay}"
+                    Click="OnRefreshClick">
+                <FontIcon FontSize="14" Glyph="&#xE72C;" />
+            </Button>
+        </Grid>
+
+        <!-- 二级页宿主：页面是否缓存由 LiveViewModel.SectionCacheMode 决定；策略变了整枚 Frame 重建 -->
+        <Grid x:Name="SectionHostContainer" Grid.Row="1">
+            <Frame x:Name="SectionHost" />
+        </Grid>
     </Grid>
 </Page>
