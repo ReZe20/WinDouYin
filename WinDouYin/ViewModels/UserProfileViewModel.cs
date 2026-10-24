@@ -384,6 +384,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     private UserProfileSection _section = UserProfileSection.Posts;
     private IReadOnlyList<string> _months = [];
     private bool _loading;
+    private bool _profileInFlight;
     private bool _selfMode;
     private bool _selfLoginRequired;
     private string _status = string.Empty;
@@ -794,6 +795,53 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     public bool IsLoading => _loading;
 
     public Visibility LoadingVisibility => _loading ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>
+    /// 骨架屏的总闸：这一档本该摆卡、第一页却还没落地（资料先于卡在飞、或卡那发在路上），
+    /// 列表区一片空白的那段用替身格子垫着。判据与 <see cref="EmptyHintText"/> 是一对——
+    /// <c>state.Loaded</c> 一到就收（取回空档、出错都算"到过了"，剩下的话由那行空态接着说），
+    /// 所以骨架屏只占"还没拿"那一段，不会把"没有"演成一直在等。
+    /// </summary>
+    private bool SkeletonPending => NeedsFetch && !_selfLoginRequired && ShowsCards && !CurrentState.Loaded && CurrentRowCount == 0;
+
+    /// <summary>当下该摆的那张列表有几行：四种卡形各一本账，判空要按当下那张的账面来。</summary>
+    private int CurrentRowCount => MusicViewVisibility == Visibility.Visible
+        ? CurrentState.Musics.Count
+        : MixViewVisibility == Visibility.Visible
+            ? CurrentState.Mixes.Count
+            : FolderGridVisibility == Visibility.Visible
+                ? _folders.Count
+                : CurrentState.Posts.Count;
+
+    /// <summary>骨架层整体在不在（四种卡形共用一层，心跳因此只起停一次）。</summary>
+    public Visibility SkeletonVisibility => SkeletonPending ? Visibility.Visible : Visibility.Collapsed;
+
+    // 下面四档各对应列表里那一张真卡的形状，同一时刻只可能亮一档（判据直接抄真列表的互斥闸门）。
+    public Visibility SkeletonPostVisibility =>
+        SkeletonPending && PostsViewVisibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility SkeletonMixVisibility =>
+        SkeletonPending && MixViewVisibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility SkeletonMusicVisibility =>
+        SkeletonPending && MusicViewVisibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility SkeletonFolderVisibility =>
+        SkeletonPending && FolderGridVisibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>
+    /// 头部那一段空窗：资料那一发在飞、手上还什么都没有（本人页被登录闸挡着时不算在取）。
+    /// 只看"在飞"不看"取到没取到"——出错时 <c>_profile</c> 仍是 null，但发已经落地，
+    /// 替身当场收，剩下的由 <c>_status</c> 那行说，不会把"没读回来"演成一直在等。
+    /// 缓存命中时 <c>_profile</c》已有值，替身来不及上屏（与列表骨架同一口径）。
+    /// </summary>
+    private bool ProfilePending => _profileInFlight && _profile is null && !_selfLoginRequired;
+
+    /// <summary>头部的骨架屏替身层在不在。</summary>
+    public Visibility ProfileHeaderSkeletonVisibility => ProfilePending ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>真资料卡与替身互斥：替身亮着时真卡收起，免得「正在读取主页…」那行与灰块同时出现。</summary>
+    public Visibility ProfileCardVisibility => ProfilePending ? Visibility.Collapsed : Visibility.Visible;
 
     public string StatusText => _status;
 
@@ -1305,6 +1353,10 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     {
         UserProfile? profile = null;
         string error = string.Empty;
+        // 头部骨架屏的"在飞"窗口只圈资料这一发：成败都收（见 ProfilePending），
+        // 后面取列表那段归列表那层的骨架屏管，两层各说各的空窗。
+        _profileInFlight = true;
+        NotifyProfilePending();
         try
         {
             profile = await Task.Run(() => Douyin.Feed.UserProfileOtherAsync(_secUid, CancellationToken.None));
@@ -1312,6 +1364,11 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         catch (Exception ex)
         {
             error = ex.Message;
+        }
+        finally
+        {
+            _profileInFlight = false;
+            NotifyProfilePending();
         }
 
         if (gen != _gen)
@@ -1709,6 +1766,13 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
 
     private void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
+    /// <summary>头部替身与真卡是互斥的一对，在飞起停各发这两个通知就够，不用为它们起整轮通知。</summary>
+    private void NotifyProfilePending()
+    {
+        Notify(nameof(ProfileHeaderSkeletonVisibility));
+        Notify(nameof(ProfileCardVisibility));
+    }
+
     /// <summary>要通知的属性名一次算好，免得每回翻页都去反射一遍。</summary>
     private static readonly string[] Names =
     [
@@ -1733,6 +1797,9 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         nameof(Posts), nameof(Mixes), nameof(Musics), nameof(CollectFolders),
         nameof(HasMore), nameof(IsLoading), nameof(LoadingVisibility), nameof(StatusText), nameof(Months),
         nameof(EmptyHintText), nameof(EmptyHintVisibility),
+        nameof(SkeletonVisibility), nameof(SkeletonPostVisibility), nameof(SkeletonMixVisibility),
+        nameof(SkeletonMusicVisibility), nameof(SkeletonFolderVisibility),
+        nameof(ProfileHeaderSkeletonVisibility), nameof(ProfileCardVisibility),
         nameof(IsSelfProfile), nameof(HeatmapVisibility), nameof(PageTitle), nameof(PageTitleVisibility),
         nameof(SelfLoginGateVisibility), nameof(SelfProfileBodyVisibility),
     ];

@@ -93,7 +93,7 @@ public sealed partial class LoginViewModel : ObservableObject
                 string url = current.AvatarUrl;
                 await RunOnUiAsync(async () =>
                 {
-                    SoftwareBitmapSource? source = await BlurCover.LoadAvatarAsync(url);
+                    ImageSource? source = await BlurCover.LoadAvatarAsync(url);
                     if (source is not null)
                     {
                         Avatar = source;
@@ -278,7 +278,7 @@ public sealed partial class LoginViewModel : ObservableObject
                 string url = self.AvatarUrl;
                 await RunOnUiAsync(async () =>
                 {
-                    SoftwareBitmapSource? source = await BlurCover.LoadAvatarAsync(url);
+                    ImageSource? source = await BlurCover.LoadAvatarAsync(url);
                     if (source is not null)
                     {
                         Avatar = source;
@@ -311,7 +311,7 @@ public sealed partial class LoginViewModel : ObservableObject
             string url = current.AvatarUrl;
             await RunOnUiAsync(async () =>
             {
-                SoftwareBitmapSource? source = await BlurCover.LoadAvatarAsync(url);
+                ImageSource? source = await BlurCover.LoadAvatarAsync(url);
                 if (source is not null)
                 {
                     Avatar = source;
@@ -333,7 +333,7 @@ public sealed partial class LoginViewModel : ObservableObject
 
             await RunOnUiAsync(async () =>
             {
-                SoftwareBitmapSource? source = await BlurCover.LoadAvatarAsync(row.AvatarUrl);
+                ImageSource? source = await BlurCover.LoadAvatarAsync(row.AvatarUrl);
                 if (source is not null && row.Avatar is null)
                 {
                     row.Avatar = source;
@@ -344,7 +344,7 @@ public sealed partial class LoginViewModel : ObservableObject
 
     private void RaiseAccountChanged() => AccountChanged?.Invoke();
 
-    /// <summary>SoftwareBitmapSource 只能在 UI 线程构造，所以整段要挪过去等。</summary>
+    /// <summary>BlurCover 给的图源只能在 UI 线程构造（Windows 是 SoftwareBitmapSource、Skia 是 BitmapImage），所以整段要挪过去等。</summary>
     private Task RunOnUiAsync(Func<Task> action)
     {
         if (_ui is null || _ui.HasThreadAccess)

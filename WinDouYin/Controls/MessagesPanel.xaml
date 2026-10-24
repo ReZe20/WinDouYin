@@ -540,10 +540,11 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <!-- 输入框交回系统 RichEditBox：卡底、描边、悬停与焦点态都用控件自带的；
-                         高度不写死：随输入折行自动长高，到 MaxHeight 后内部滚动，清空后缩回一行；
-                         表情仍是真图插进去，发送时由透明标签字符还原成码。 -->
-                    <RichEditBox x:Name="ChatInput"
+                    <!-- 输入框交回影子控件 ChatInputBox：Windows 档就是系统 RichEditBox（卡底、描边、悬停与焦点态
+                         都用控件自带的，表情是真图插进来），Skia 档换成 TextBox——Uno 的 RichEditBox.Document
+                         取值当场抛、TextChanged 是空转。高度都不写死：随输入折行自动长高，到 MaxHeight 后内部滚动，
+                         清空后缩回一行。 -->
+                    <controls:ChatInputBox x:Name="ChatInput"
                                  MinHeight="40"
                                  MaxHeight="120"
                                  Padding="10,8,6,8"
@@ -552,7 +553,6 @@
                                  TextWrapping="Wrap"
                                  x:Uid="Messages_ChatInput"
                                  IsSpellCheckEnabled="False"
-                                 IsTextPredictionEnabled="False"
                                  TextChanged="OnChatInputTextChanged"
                                  KeyDown="OnChatInputKeyDown">
                         <FlyoutBase.AttachedFlyout>
@@ -709,7 +709,7 @@
                                 </Grid>
                             </Flyout>
                         </FlyoutBase.AttachedFlyout>
-                    </RichEditBox>
+                    </controls:ChatInputBox>
 
                     <!-- 命令行：表情在左；发送是主操作，用带文字的 Accent 按钮放在右。 -->
                     <Grid Grid.Row="1">

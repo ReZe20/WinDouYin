@@ -125,11 +125,19 @@ public sealed partial class MiniPlayerWindow : Window
         int width = Math.Clamp(initialWidth, MinWindowWidth, 7680);
         int height = Math.Clamp(initialHeight, MinWindowHeight, 4320);
 #if HAS_UNO
-        window.ResizeClient(new SizeInt32 { Width = width, Height = height });
+        // Skia 档没有 ResizeClient（只有记日志的空转桩），只能用整窗尺寸这一档：账里带上装饰的边框
+        window.Resize(new SizeInt32 { Width = width, Height = height });
 #else
         window.ResizeClient(new SizeInt32(width, height));
 #endif
+#if HAS_UNO
+        // DisplayArea.GetFromWindowId 在 Skia 档当场抛：拿屏幕原始像素当工作区，少的只是任务栏那一条，
+        // 下面的内缩 16 本来就留了余量。
+        var screen = Windows.Graphics.Display.DisplayInformation.GetForCurrentView();
+        RectInt32 work = new() { X = 0, Y = 0, Width = (int)screen.ScreenWidthInRawPixels, Height = (int)screen.ScreenHeightInRawPixels };
+#else
         RectInt32 work = DisplayArea.GetFromWindowId(window.Id, DisplayAreaFallback.Primary).WorkArea;
+#endif
         const int Gap = 16;
 #if HAS_UNO
         window.Move(new PointInt32
@@ -278,7 +286,7 @@ public sealed partial class MiniPlayerWindow : Window
 
             try
             {
-                media?.Dispose();
+                MediaSources.Release(media);
             }
             catch (Exception ex)
             {

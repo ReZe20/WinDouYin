@@ -11,7 +11,10 @@ namespace WinDouYin.Controls;
 /// 而抖音图床对这批表情一律回 <c>image/webp</c>（试过 Accept、x-image-process、加后缀，都不给换格式）。
 /// 本机装了 Microsoft.WebpImageExtension（1.2.31，实测），所以 BitmapDecoder 能解 webp，就在本地转一道 PNG。
 /// 一次运行一份缓存：同一个表情反复插也不重复下载/转码。
+/// 这条链整个是 WIC 的（BitmapDecoder / BitmapEncoder / DataReader 在 Skia 档都是抛桩），而 Skia 档的
+/// 输入框不插图（见 <see cref="ChatInputBox"/>）、替身舞台也没引用它，所以那一档不编这枚类。
 /// </summary>
+#if !HAS_UNO
 internal static class EmojiImage
 {
     private static readonly HttpClient Http = new();
@@ -68,3 +71,4 @@ internal static class EmojiImage
         }
     }
 }
+#endif

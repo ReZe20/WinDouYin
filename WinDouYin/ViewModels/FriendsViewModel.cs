@@ -7,11 +7,13 @@ namespace WinDouYin.ViewModels;
 
 /// <summary>
 /// 「朋友」页的账面：官方 <c>/friend</c> 只吃一条 <c>familiar/feed</c> 的竖向流。
-/// App 吃 <b>level=1「朋友推荐」</b>：每条带 `friend_recommend_info.label_user_list`，推荐人已经由
-/// <see cref="VideoCard.FriendRecommender"/> 摊平，页面在底部信息区显示「朋友 刘鼎业 推荐」。
-/// 首页 6 条；回包 cursor 是这一发的时间戳，回传只会拿到同一批，续页用
-/// <c>cursor=0&amp;pull_type=2</c> 换一批，按 id 去重，直到没有新条为止。
-/// （level=2 是互关好友作品，没有推荐人字段，备用。）
+/// App 吃 <b>level=2「互关好友自己的作品」</b>（2026-10-24 由用户拍板从 level=1 换过来——
+/// level=1 是「朋友推荐」，作者常常就是他关注的人，整条看着像关注列表）。
+/// 翻页口径跟着 level 换：首页 <c>cursor=0&amp;pull_type=0</c>，**续页把回包 cursor 原样回传 + pull_type=2**
+/// 一路往旧翻（实测 9 → 10 → 7 条），不再用 level=1 那套"固定 cursor=0 换一批"；
+/// 按 id 去重仍然留着（同一批偶尔重叠）。
+/// level=2 的条目没有 `friend_recommend_info.label_user_list`，所以信息区那行「朋友 X 推荐」在这一档恒空——
+/// 那行本来就是数据驱动（空串即 Collapsed），不用另加开关。
 /// </summary>
 public sealed partial class FriendsViewModel : INotifyPropertyChanged
 {
@@ -20,6 +22,7 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
     private readonly List<VideoItem> _videos = [];
     private readonly HashSet<string> _videoIds = new(StringComparer.Ordinal);
     private int _index = -1;
+    private long _cursor;
     private int _generation;
     private bool _more = true;
     private bool _busy;
@@ -144,6 +147,7 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
         _videos.Clear();
         _videoIds.Clear();
         _index = -1;
+        _cursor = 0;
         _more = true;
         _busy = false;
         Current = null;
@@ -243,8 +247,9 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
         _busy = true;
         try
         {
-            // level=1 的续页固定 cursor=0 + pull=2“换一批”；回包 cursor 是这一发的时间戳，回传只会重复同一批。
-            FamiliarFeedPage page = await Douyin.Feed.FamiliarFeedAsync(0, 2, ct);
+            // level=2 的续页：把上一页回包的 cursor 原样回传 + pull_type=2，一路往旧翻。
+            // （level=1 才是"固定 cursor=0 换一批"——那一档回包 cursor 是本发的时间戳，回传只重复同一批。）
+            FamiliarFeedPage page = await Douyin.Feed.FamiliarFeedAsync(_cursor, 2, ct);
             if (gen != _generation)
             {
                 return;
@@ -294,6 +299,8 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
             _videos.Add(ItemOf(card));
         }
 
+        // level=2 的续页游标就是回包 cursor（一路往旧翻），必须记下来原样回传
+        _cursor = page.NextCursor;
         UpdateNext();
     }
 

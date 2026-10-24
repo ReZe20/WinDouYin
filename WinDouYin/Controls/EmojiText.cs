@@ -98,8 +98,14 @@ public static class EmojiText
         }
     }
 
-    private static InlineUIContainer EmojiInline(string url, string code)
+    private static Inline EmojiInline(string url, string code)
     {
+#if HAS_UNO
+        // Uno 的 InlineUIContainer 是空壳：Child 写进去是空转、读出来当场抛（元数据实测）。
+        // 缺项比假项好——这一档先把码原样排进正文，行内表情图留给后面用 Skia 直接画文本图的那一轮。
+        _ = url;
+        return new Run { Text = code };
+#else
         var image = new Image
         {
             Width = EmojiInlineSize,
@@ -109,5 +115,6 @@ public static class EmojiText
         };
         ToolTipService.SetToolTip(image, code);
         return new InlineUIContainer { Child = image };
+#endif
     }
 }

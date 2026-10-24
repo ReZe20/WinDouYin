@@ -18,7 +18,6 @@ public static class AppPages
         new("Ai", "Nav_Ai", typeof(AiPage)),
         new("Following", "Nav_Following", typeof(FollowingPage)),
         new("Friends", "Nav_Friends", typeof(FriendsPage)),
-        new("Me", "Nav_Me", typeof(MePage)),
         new("Live", "Nav_Live", typeof(LivePage)),
         // 本人主页：不只换页名，进去还要先补自己的 sec_uid，导航时按 SelfProfile 走 OpenSelf
         new("Account", "Nav_Account", typeof(UserProfilePage), SelfProfile: true),
