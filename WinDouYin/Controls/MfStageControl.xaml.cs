@@ -910,7 +910,7 @@ public sealed partial class MfStageControl : UserControl
         // 图文帖的解码帧不小（一帖最多九张 WebP），离场时一并松掉；回场 Rearm 会按当前条目重新解码。
         _imagePostVersion++;
         CancelImageSlide();
-        _imageFrames = Array.Empty<SoftwareBitmapSource>();
+        _imageFrames = Array.Empty<ImageSource>();
         ImageStill.Source = null;
         ImageIncoming.Source = null;
         ImageGallery.Visibility = Visibility.Collapsed;
@@ -1322,7 +1322,7 @@ public sealed partial class MfStageControl : UserControl
     /// 翻页：新图从侧面滑进来、旧图滑出去，落定后把新图落到主图上。
     /// 图怎么缩放由 XAML 的 Stretch 负责，这里只搬内容。
     /// </summary>
-    private void StartImageSlide(SoftwareBitmapSource next, int direction)
+    private void StartImageSlide(ImageSource next, int direction)
     {
         CancelImageSlide();
 
@@ -1563,7 +1563,7 @@ public sealed partial class MfStageControl : UserControl
     private int _imagePage;
 
     /// <summary>这一帖解出来的静态图（主图 Source 从这里取，实况尾帧渐显也用同一份）。</summary>
-    private IReadOnlyList<SoftwareBitmapSource> _imageFrames = Array.Empty<SoftwareBitmapSource>();
+    private IReadOnlyList<ImageSource> _imageFrames = Array.Empty<ImageSource>();
 
     private static readonly SolidColorBrush ImageProgressOn = new(Windows.UI.Color.FromArgb(255, 255, 255, 255));
     private static readonly SolidColorBrush ImageProgressOff = new(Windows.UI.Color.FromArgb(70, 255, 255, 255));
@@ -1769,7 +1769,7 @@ public sealed partial class MfStageControl : UserControl
         ApplyImageMusic();   // 图文帖的声轨：这条作品带的 BGM（Music 还没到齐也没关系，DP 到了会再叫一次）
 
         // 换一条图文：先把上一条的图和翻页动画清掉，别让上一帖停在第三张的状态带过来。
-        _imageFrames = Array.Empty<SoftwareBitmapSource>();
+        _imageFrames = Array.Empty<ImageSource>();
         CancelImageSlide();
         ImageStill.Source = null;
         ApplyImagePager(0, 0);
@@ -2001,7 +2001,7 @@ public sealed partial class MfStageControl : UserControl
     });
 
     /// <summary>当前图文页已解码好的静态图（渐显用）；还没解好就没有介质，直接回落硬切。</summary>
-    private SoftwareBitmapSource? CurrentImageFrame()
+    private ImageSource? CurrentImageFrame()
     {
         if (_imagePage < 0 || _imagePage >= _imageFrames.Count)
         {

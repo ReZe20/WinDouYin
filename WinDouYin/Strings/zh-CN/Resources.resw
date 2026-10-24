@@ -955,4 +955,88 @@
   <data name="Search_TimeHalfYear" xml:space="preserve">
     <value>半年内</value>
   </data>
+  <data name="Live_SectionAll" xml:space="preserve">
+    <value>全部</value>
+  </data>
+  <data name="Live_SectionChat" xml:space="preserve">
+    <value>聊天</value>
+  </data>
+  <data name="Live_SectionMusic" xml:space="preserve">
+    <value>音乐</value>
+  </data>
+  <data name="Live_SectionGame" xml:space="preserve">
+    <value>游戏</value>
+  </data>
+  <data name="Live_SectionAnime" xml:space="preserve">
+    <value>二次元</value>
+  </data>
+  <data name="Live_SectionDance" xml:space="preserve">
+    <value>舞蹈</value>
+  </data>
+  <data name="Live_SectionCulture" xml:space="preserve">
+    <value>文化</value>
+  </data>
+  <data name="Live_SectionLife" xml:space="preserve">
+    <value>生活</value>
+  </data>
+  <data name="Live_SectionSports" xml:space="preserve">
+    <value>运动</value>
+  </data>
+  <data name="Live_Refresh.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>刷新直播列表</value>
+  </data>
+  <data name="Live_Refresh.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>刷新直播列表</value>
+  </data>
+  <data name="Live_Badge.Text" xml:space="preserve">
+    <value>直播中</value>
+  </data>
+  <data name="Live_Retry.Content" xml:space="preserve">
+    <value>重试</value>
+  </data>
+  <data name="Live_LoadingMore.Text" xml:space="preserve">
+    <value>正在加载更多直播</value>
+  </data>
+  <data name="Live_Reconnect.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>重新连接</value>
+  </data>
+  <data name="Live_Reconnect.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>重新连接</value>
+  </data>
+  <data name="Live_Untitled" xml:space="preserve">
+    <value>直播</value>
+  </data>
+  <data name="Live_LoadFailed" xml:space="preserve">
+    <value>直播列表没能取回来，检查一下网络</value>
+  </data>
+  <data name="Live_MoreFailed" xml:space="preserve">
+    <value>下一页没能取回来，滑到底再试一次</value>
+  </data>
+  <data name="Live_Empty" xml:space="preserve">
+    <value>暂时没有主播在播，稍后再来看看</value>
+  </data>
+  <data name="Live_EndOfList" xml:space="preserve">
+    <value>没有更多直播了</value>
+  </data>
+  <data name="Live_ViewerCount" xml:space="preserve">
+    <value>{0} 人在看</value>
+  </data>
+  <data name="Live_Ended" xml:space="preserve">
+    <value>直播已结束</value>
+  </data>
+  <data name="Live_EndedDetail" xml:space="preserve">
+    <value>主播可能刚下播，过一会儿再来看看</value>
+  </data>
+  <data name="Live_Unavailable" xml:space="preserve">
+    <value>这场直播暂时看不了</value>
+  </data>
+  <data name="Live_UnavailableDetail" xml:space="preserve">
+    <value>取不到可播放的直播流，晚点再试一次</value>
+  </data>
+  <data name="Live_Mute" xml:space="preserve">
+    <value>静音</value>
+  </data>
+  <data name="Live_Unmute" xml:space="preserve">
+    <value>取消静音</value>
+  </data>
 </root>

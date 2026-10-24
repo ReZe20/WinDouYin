@@ -431,7 +431,8 @@ public sealed partial class FollowingPage : Page
     {
         base.OnPointerWheelChanged(e);
 
-        if (e.GetCurrentPoint(this).Position.X < SidebarColumn.ActualWidth)
+        double sidebarWidth = FollowSplit.IsPaneOpen ? FollowSplit.OpenPaneLength : FollowSplit.CompactPaneLength;
+        if (e.GetCurrentPoint(this).Position.X < sidebarWidth)
         {
             return;
         }
@@ -870,14 +871,14 @@ public sealed partial class FollowingPage : Page
     {
         Sidebar.Visibility = Visibility.Collapsed;
         CollapsedRail.Visibility = Visibility.Visible;
-        SidebarColumn.Width = new GridLength(72);
+        FollowSplit.IsPaneOpen = false;
     }
 
     private void OnExpandClick(object sender, RoutedEventArgs e)
     {
         CollapsedRail.Visibility = Visibility.Collapsed;
         Sidebar.Visibility = Visibility.Visible;
-        SidebarColumn.Width = new GridLength(208);
+        FollowSplit.IsPaneOpen = true;
         FollowSearch.Focus(FocusState.Programmatic);
     }
 
