@@ -3,73 +3,539 @@
     x:Class="WinDouYin.Views.MusicDetailPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:WinDouYin.ViewModels"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    NavigationCacheMode="Required"
     mc:Ignorable="d">
 
-    <!-- 音乐页：从视频页右下角的音频入口块进来。头部=封面+曲名/作者，下面播放条与复制链接。
-         返回归标题栏那颗 BackButton（与其他二级页同规矩）；二次进页同一实例时 OnNavigatedTo 续播。 -->
-    <ScrollViewer>
-        <Grid Padding="32,24"
-              RowSpacing="24"
-              MaxWidth="760"
-              HorizontalAlignment="Left">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
+    <!-- 卡框样式与账号页作品网格同一张（UserProfilePage.ProfileCardButtonStyle 原样抄）：Padding/MinSize 清零、
+         内容拉伸、CardBackgroundFill+CardStroke+OverlayCornerRadius。 -->
+    <Page.Resources>
+        <Style x:Key="MusicWorkCardButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
+        </Style>
+        <SolidColorBrush x:Key="MusicMediaBadgeBrush" Color="#B3000000" />
+        <SolidColorBrush x:Key="MusicMediaBadgeTextBrush" Color="White" />
 
-            <!-- 头部：封面 + 曲名/作者。系统主题的卡底与描边，不手写配色。 -->
-            <StackPanel Orientation="Horizontal" Spacing="20">
-                <Border Width="96"
-                        Height="96"
-                        CornerRadius="12"
+        <!--
+            悬停满 1 秒浮起的详情卡，形状整套照抄精选页的 FeaturedGrowCardTemplate（取值逐项对齐）：
+            两层底 crossfade（GrowRestFill / GrowHighlight）+ 实心垫层 PageBackdropBrush；
+            GrowCover 内缩与卡面同一档（4,4,4,0、高 291 与固态卡同数），第一帧逐像素压在卡面上；
+            GrowVideoHost 占位由页面把唯一那一枚预览控件注进来（替身用同一张模板，写进来就是换一次卡
+            多起一枚播放器），关闭/换卡收源，替身那一秒演的是封面；
+            GrowImageBadge / GrowDurationBadge / GrowLikeBadge 打开时淡出、收起时淡回（淡出后视频起播，卡面是干净的）；
+            GrowTitle 第一帧按卡面那 45 收着、展开按实测高撑开；GrowExtra（卡面上没有的计数行）
+            第一帧收成 0、由代码从 0 撑到实测值——盒子涨到哪儿字就露到哪儿，透明度全程不动。
+            x:Name 不是给代码当字段用的（模板名字域里拿不到），是给动画与换卡交接按名字找元素。
+        -->
+        <DataTemplate x:Key="MusicGrowCardTemplate" x:DataType="vm:MusicWorkRow">
+            <Grid>
+                <Border Background="{ThemeResource PageBackdropBrush}"
+                        CornerRadius="{ThemeResource OverlayCornerRadius}" />
+
+                <Border x:Name="GrowRestFill"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1">
-                    <Image Source="{x:Bind ViewModel.CoverImage, Mode=OneWay}" Stretch="UniformToFill" />
-                </Border>
-                <StackPanel VerticalAlignment="Center" Spacing="6">
-                    <TextBlock Text="{x:Bind ViewModel.TitleText, Mode=OneWay}"
-                               Style="{StaticResource SubtitleTextBlockStyle}"
+                        BorderThickness="1"
+                        CornerRadius="{ThemeResource OverlayCornerRadius}"
+                        Opacity="0"
+                        IsHitTestVisible="False" />
+
+                <Border x:Name="GrowHighlight"
+                        Background="{ThemeResource ButtonBackgroundPointerOver}"
+                        BorderBrush="{ThemeResource ButtonBorderBrushPointerOver}"
+                        BorderThickness="1"
+                        CornerRadius="{ThemeResource OverlayCornerRadius}"
+                        IsHitTestVisible="False" />
+
+                <Grid Margin="1">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <Border x:Name="GrowCover"
+                            Grid.Row="0"
+                            Height="291"
+                            Margin="4,4,4,0"
+                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                            CornerRadius="{ThemeResource ControlCornerRadius}">
+                        <Grid>
+                            <Image Source="{x:Bind Cover, Mode=OneWay}"
+                                   Stretch="UniformToFill"
+                                   AutomationProperties.Name="{x:Bind Title, Mode=OneWay}" />
+
+                            <ContentPresenter x:Name="GrowVideoHost"
+                                              IsHitTestVisible="False" />
+
+                            <!-- 点赞角标与卡面同一份取值同一处摆放（封面左下），第一帧才真叫重合 -->
+                            <StackPanel x:Name="GrowLikeBadge"
+                                        Orientation="Horizontal"
+                                        HorizontalAlignment="Left"
+                                        VerticalAlignment="Bottom"
+                                        Margin="8,0,0,8"
+                                        IsHitTestVisible="False">
+                                <FontIcon Width="20"
+                                          Height="20"
+                                          FontSize="14"
+                                          Glyph="&#xEB51;"
+                                          Foreground="White"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                                <TextBlock Text="{x:Bind LikeText, Mode=OneWay}"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="White"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+
+                            <!-- 两枚角标与卡面同一份取值同一处摆放，第一帧才真叫重合 -->
+                            <Border x:Name="GrowImageBadge"
+                                    Height="20"
+                                    Padding="6,0"
+                                    Margin="0,8,8,0"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Top"
+                                    Background="{StaticResource MusicMediaBadgeBrush}"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    IsHitTestVisible="False"
+                                    Visibility="{x:Bind ImageBadgeVisibility, Mode=OneWay}">
+                                <TextBlock x:Uid="Profile_ImagePost"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{StaticResource MusicMediaBadgeTextBrush}"
+                                           VerticalAlignment="Center" />
+                            </Border>
+
+                            <Border x:Name="GrowDurationBadge"
+                                    Height="20"
+                                    Padding="6,0"
+                                    Margin="0,0,8,8"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Bottom"
+                                    Background="{StaticResource MusicMediaBadgeBrush}"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    IsHitTestVisible="False"
+                                    Visibility="{x:Bind DurationVisibility, Mode=OneWay}">
+                                <TextBlock Text="{x:Bind DurationText, Mode=OneWay}"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{StaticResource MusicMediaBadgeTextBrush}"
+                                           VerticalAlignment="Center" />
+                            </Border>
+
+                            <!-- 浮层里唯一吃指针的媒体层：可拖的播放进度（与精选页同款）。第一帧收着，
+                                 真有进度才露出来；点/拖只定位，不冒到浮层那枚"点卡进播放页"。 -->
+                            <Grid x:Name="GrowSeekHost"
+                                  Height="14"
+                                  VerticalAlignment="Bottom"
+                                  Background="Transparent"
+                                  Visibility="Collapsed"
+                                  PointerPressed="OnGrowSeekPressed"
+                                  PointerMoved="OnGrowSeekMoved"
+                                  PointerReleased="OnGrowSeekReleased"
+                                  PointerCaptureLost="OnGrowSeekCaptureLost"
+                                  Tapped="OnGrowSeekTapped">
+                                <ProgressBar x:Name="GrowSeekBar"
+                                             Height="2"
+                                             VerticalAlignment="Bottom"
+                                             Minimum="0"
+                                             Maximum="1"
+                                             Background="{ThemeResource ControlStrongStrokeColorDefaultBrush}"
+                                             Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+                                             IsHitTestVisible="False" />
+                            </Grid>
+
+                            <Border x:Name="GrowSeekTip"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Bottom"
+                                    Margin="0,0,0,20"
+                                    Padding="6,2"
+                                    Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    Visibility="Collapsed"
+                                    IsHitTestVisible="False">
+                                <Border.RenderTransform>
+                                    <TranslateTransform />
+                                </Border.RenderTransform>
+                                <TextBlock x:Name="GrowSeekTipText"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                            </Border>
+                        </Grid>
+                    </Border>
+
+                    <!-- 信息块：不用 StackPanel.Spacing——那 6px 连收成 0 的 GrowExtra 也算一次间距，
+                         第一帧盒子会差 6px 对不上卡面；改逐行 Margin="0,4,0,0"。
+                         GrowAuthor：头像顶左、名字跟着头像，与固态卡作者行同一档（20 圆 + 8 间距）。 -->
+                    <StackPanel Grid.Row="1"
+                                Margin="12,8,12,10">
+                        <TextBlock x:Name="GrowTitle"
+                                   Text="{x:Bind Title, Mode=OneWay}"
+                                   Style="{StaticResource BodyTextBlockStyle}"
+                                   TextWrapping="Wrap"
+                                   TextTrimming="CharacterEllipsis" />
+
+                        <Grid x:Name="GrowAuthor"
+                              Margin="0,4,0,0"
+                              ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Ellipse Width="20"
+                                     Height="20"
+                                     VerticalAlignment="Center">
+                                <Ellipse.Fill>
+                                    <ImageBrush ImageSource="{x:Bind Avatar, Mode=OneWay}" Stretch="UniformToFill" />
+                                </Ellipse.Fill>
+                            </Ellipse>
+
+                            <TextBlock Grid.Column="1"
+                                       Text="{x:Bind Author, Mode=OneWay}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextTrimming="CharacterEllipsis"
+                                       MaxLines="1"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+
+                        <!-- 卡面上没有的那一行包在 GrowExtra 里，高度由代码从 0 撑到实测值 -->
+                        <StackPanel x:Name="GrowExtra">
+                            <StackPanel Orientation="Horizontal"
+                                        Spacing="16"
+                                        Margin="0,6,0,0">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon FontSize="12"
+                                              Glyph="&#xEB51;"
+                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                              VerticalAlignment="Center" />
+                                    <TextBlock Text="{x:Bind LikeText, Mode=OneWay}"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon FontSize="12"
+                                              Glyph="&#xE8BD;"
+                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                              VerticalAlignment="Center" />
+                                    <TextBlock Text="{x:Bind CommentText, Mode=OneWay}"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon FontSize="12"
+                                              Glyph="&#xE734;"
+                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                              VerticalAlignment="Center" />
+                                    <TextBlock Text="{x:Bind CollectText, Mode=OneWay}"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon FontSize="12"
+                                              Glyph="&#xE72D;"
+                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                              VerticalAlignment="Center" />
+                                    <TextBlock Text="{x:Bind ShareText, Mode=OneWay}"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </DataTemplate>
+    </Page.Resources>
+
+    <!-- 音乐页：从视频页右下角的音频入口块进来。头部=封面+曲名/作者+播放条（760 窄栏），
+         下半屏=这条音乐下的作品（music/aweme），多列网格照账号页作品档同参数
+         （UniformGridLayout MinItemWidth 218 · 列距 12 · 行距 16 · ItemsStretch Fill）。
+         滚动续拉走 WorksScroll 的 ViewChanged（页面在用户前面先拉）；悬停展开卡画在 GrowHost——
+         Canvas 不裁子元素、又排在 ScrollViewer 之后，盖得住邻卡、不被视口切掉。
+         返回归标题栏那颗 BackButton（与其他二级页同规矩）；二次进页同一实例时 OnNavigatedTo 续播。 -->
+    <Grid x:Name="PreviewHost">
+        <ScrollViewer x:Name="WorksScroll"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      ViewChanged="OnWorksScrollChanged">
+            <StackPanel Padding="32,24,32,32" Spacing="24">
+
+                <Grid MaxWidth="760"
+                      HorizontalAlignment="Left"
+                      RowSpacing="24">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- 头部：封面 + 曲名/作者。系统主题的卡底与描边，不手写配色。 -->
+                    <StackPanel Orientation="Horizontal" Spacing="20">
+                        <Border Width="96"
+                                Height="96"
+                                CornerRadius="12"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1">
+                            <Image Source="{x:Bind ViewModel.CoverImage, Mode=OneWay}" Stretch="UniformToFill" />
+                        </Border>
+                        <StackPanel VerticalAlignment="Center" Spacing="6">
+                            <TextBlock Text="{x:Bind ViewModel.TitleText, Mode=OneWay}"
+                                       Style="{StaticResource SubtitleTextBlockStyle}"
+                                       TextWrapping="Wrap"
+                                       MaxWidth="440" />
+                            <TextBlock Text="{x:Bind ViewModel.AuthorText, Mode=OneWay}"
+                                       Visibility="{x:Bind ViewModel.AuthorVisibility, Mode=OneWay}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="1" Spacing="16">
+                        <!-- 播放条：播放/暂停 + 进度（松手才 seek，不逐格打流） + 时间 -->
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <!-- 面板钮三件套（透明底/无边框/内缩 8）就地内联：PanelBtnStyle 是舞台控件
+                                 Resources 里的钥匙，页面解析 StaticResource 够不着它，摆上去就是
+                                 XamlParseException "Cannot find a Resource"（第一发 F5 实测）。 -->
+                            <Button x:Name="PlayButton"
+                                    x:Uid="MusicDetail_PlayButton"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Padding="8"
+                                    Click="OnPlayClick">
+                                <FontIcon x:Name="PlayGlyph" FontSize="24" Glyph="&#xE768;" />
+                            </Button>
+                            <Slider x:Name="ProgressSlider"
+                                    Width="360"
+                                    Minimum="0"
+                                    Maximum="100"
+                                    IsThumbToolTipEnabled="False"
+                                    VerticalAlignment="Center"
+                                    ValueChanged="OnProgressValueChanged"
+                                    PointerPressed="OnProgressPointerPressed"
+                                    PointerReleased="OnProgressPointerReleased"
+                                    PointerCaptureLost="OnProgressPointerReleased" />
+                            <TextBlock x:Name="TimeText"
+                                       VerticalAlignment="Center"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+
+                        <Button x:Uid="MusicDetail_CopyButton" Click="OnCopyClick" />
+                        <TextBlock x:Name="StatusText"
+                                   Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- 下半屏：这条音乐下的作品。多列网格逐格抄账号页作品档（UserProfilePage 1008 起）：
+                     ItemsRepeater 直通整页宽（不设 MaxWidth——套了帽子列数就钉死，账号页原版没有这顶），
+                     UniformGridLayout 按宽自适应列数（MinItemWidth 218 下限 · 列距 12 · 行距 16 · Fill 拉满）。
+                     竖封面 291（≈3:4，卡内缩 4）、标题格钉两行 45、作者行头像+名字；点卡进播放页
+                     （SharedVideoPage，带整份列表当上下文，能左右翻）。 -->
+                <Grid RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock x:Uid="MusicDetail_WorksHeader"
+                               Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+                    <TextBlock Grid.Row="1"
+                               x:Uid="MusicDetail_WorksEmpty"
+                               Visibility="{x:Bind ViewModel.WorksEmptyVisibility, Mode=OneWay}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                    <ItemsRepeater Grid.Row="2"
+                                   ItemsSource="{x:Bind ViewModel.Works, Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <UniformGridLayout MinItemWidth="218"
+                                               MinColumnSpacing="12"
+                                               MinRowSpacing="16"
+                                               ItemsStretch="Fill" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="vm:MusicWorkRow">
+                                <!-- 模板根本身不放大：悬停满 1 秒后浮起的是 GrowHost 里那枚详情卡。
+                                     Background 必须是 Transparent 而不是留空：PointerEntered/Exited 是
+                                     直接事件、不吃冒泡，没背景的 Grid 不可命中，整条悬停都不会触发。
+                                     Tag="{x:Bind}" 挂的是这一行的数据对象，元素→行从任意后代往上找它。
+                                     CardFace：浮卡起来时只有它被收透明（根一起收会退出命中测试，
+                                     悬停链当场断）。 -->
+                                <Grid Background="Transparent"
+                                      Tag="{x:Bind}"
+                                      PointerEntered="OnCardPointerEntered"
+                                      PointerExited="OnCardPointerExited">
+                                    <Button x:Name="CardFace"
+                                            Style="{StaticResource MusicWorkCardButtonStyle}"
+                                            Tag="{x:Bind}"
+                                            Click="OnWorkClick"
+                                            AutomationProperties.Name="{x:Bind Title}">
+                                        <StackPanel>
+                                            <!-- 封面收在卡内 4px：卡外圆角 8、里层 4，同心；卡面与描边在四周露出一圈 -->
+                                            <Border Height="291"
+                                                    Margin="4,4,4,0"
+                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                    CornerRadius="{ThemeResource ControlCornerRadius}">
+                                                <Grid>
+                                                    <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
+
+                                                    <!-- 点赞放封面左下（照精选页小卡那枚：白字形 + 白数字） -->
+                                                    <StackPanel Orientation="Horizontal"
+                                                                HorizontalAlignment="Left"
+                                                                VerticalAlignment="Bottom"
+                                                                Margin="8,0,0,8"
+                                                                IsHitTestVisible="False">
+                                                        <FontIcon Width="20"
+                                                                  Height="20"
+                                                                  FontSize="14"
+                                                                  Glyph="&#xEB51;"
+                                                                  Foreground="White"
+                                                                  HorizontalAlignment="Center"
+                                                                  VerticalAlignment="Center" />
+                                                        <TextBlock Text="{x:Bind LikeText}"
+                                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                                   Foreground="White"
+                                                                   VerticalAlignment="Center" />
+                                                    </StackPanel>
+
+                                                    <!-- 图文帖标放右上 -->
+                                                    <Border Height="20"
+                                                            Padding="6,0"
+                                                            Margin="0,8,8,0"
+                                                            HorizontalAlignment="Right"
+                                                            VerticalAlignment="Top"
+                                                            Background="{StaticResource MusicMediaBadgeBrush}"
+                                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                            Visibility="{x:Bind ImageBadgeVisibility}">
+                                                        <TextBlock x:Uid="Profile_ImagePost"
+                                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                                   Foreground="{StaticResource MusicMediaBadgeTextBrush}"
+                                                                   VerticalAlignment="Center" />
+                                                    </Border>
+
+                                                    <!-- 右下时长（video.duration 毫秒）；图文帖没有这一项 -->
+                                                    <Border Height="20"
+                                                            Padding="6,0"
+                                                            Margin="0,0,8,8"
+                                                            HorizontalAlignment="Right"
+                                                            VerticalAlignment="Bottom"
+                                                            Background="{StaticResource MusicMediaBadgeBrush}"
+                                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                            Visibility="{x:Bind DurationVisibility}">
+                                                        <TextBlock Text="{x:Bind DurationText}"
+                                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                                   Foreground="{StaticResource MusicMediaBadgeTextBrush}"
+                                                                   VerticalAlignment="Center" />
+                                                    </Border>
+                                                </Grid>
+                                            </Border>
+
+                                            <!-- 信息区 87 = 8 + 45（标题两行）+ 4 + 20（头像行）+ 10，与浮层 GrowExtra 收成 0 时同账 -->
+                                            <StackPanel Padding="12,8,12,10">
+                                                <!-- 标题格钉死两行（45）：UniformGridLayout 的统一格高按实测那一刻算，
+                                                     晚到的文案会把底行裁半截——钉住之后每张卡想要的宽高与内容无关。 -->
+                                                <TextBlock Text="{x:Bind Title}"
+                                                           Height="45"
+                                                           Style="{StaticResource BodyTextBlockStyle}"
+                                                           MaxLines="2"
+                                                           TextWrapping="Wrap"
+                                                           TextTrimming="CharacterEllipsis" />
+
+                                                <!-- 作者行：头像顶左、名字跟着头像（照精选页 GrowAuthor 同一档：
+                                                     20 圆 + 8 间距；行高不钉死，4px 上边距跟头像一起算） -->
+                                                <Grid Margin="0,4,0,0"
+                                                      ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <Ellipse Width="20"
+                                                             Height="20"
+                                                             VerticalAlignment="Center">
+                                                        <Ellipse.Fill>
+                                                            <ImageBrush ImageSource="{x:Bind Avatar}" Stretch="UniformToFill" />
+                                                        </Ellipse.Fill>
+                                                    </Ellipse>
+
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{x:Bind Author}"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               MaxLines="1"
+                                                               VerticalAlignment="Center" />
+                                                </Grid>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+
+                    <TextBlock Grid.Row="3"
+                               Margin="0,4,0,0"
+                               Text="{x:Bind ViewModel.WorksStatusText, Mode=OneWay}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                TextWrapping="Wrap"
-                               MaxWidth="440" />
-                    <TextBlock Text="{x:Bind ViewModel.AuthorText, Mode=OneWay}"
-                               Visibility="{x:Bind ViewModel.AuthorVisibility, Mode=OneWay}"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                </StackPanel>
+                               Visibility="{x:Bind ViewModel.WorksStatusVisibility, Mode=OneWay}" />
+                </Grid>
             </StackPanel>
+        </ScrollViewer>
 
-            <StackPanel Grid.Row="1" Spacing="16">
-                <!-- 播放条：播放/暂停 + 进度（松手才 seek，不逐格打流） + 时间 -->
-                <StackPanel Orientation="Horizontal" Spacing="12">
-                    <Button x:Name="PlayButton"
-                            x:Uid="MusicDetail_PlayButton"
-                            Style="{StaticResource PanelBtnStyle}"
-                            Click="OnPlayClick">
-                        <FontIcon x:Name="PlayGlyph" FontSize="24" Glyph="&#xE768;" />
-                    </Button>
-                    <Slider x:Name="ProgressSlider"
-                            Width="360"
-                            Minimum="0"
-                            Maximum="100"
-                            IsThumbToolTipEnabled="False"
-                            VerticalAlignment="Center"
-                            ValueChanged="OnProgressValueChanged"
-                            PointerPressed="OnProgressPointerPressed"
-                            PointerReleased="OnProgressPointerReleased"
-                            PointerCaptureLost="OnProgressPointerReleased" />
-                    <TextBlock x:Name="TimeText"
-                               VerticalAlignment="Center"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                </StackPanel>
+        <!--
+            悬停满 1 秒浮起的详情卡（微软商店那套，与精选页同一形状）。宽与 Content 由代码按被悬停
+            的那张卡现给（ShowGrowCard），卡片长什么样在 Page.Resources 的 MusicGrowCardTemplate。
+            滚轮要单独接（OnGrowFloatWheel）：浮层画在列表之外，滚轮事件冒泡不到 ScrollViewer，
+            不接的话浮着一张卡就滚不动这一页。
+        -->
+        <Canvas x:Name="GrowHost" Visibility="Collapsed">
+            <!-- 替身：换卡时旧的那一枚浮层被搬到这一枚上继续演收缩（交接在 RetireIntoGhost）。
+                 排在 GrowFloat 之前 → 新的那张盖在替身上面；不吃命中测试 → 收缩这一秒指针照样落到底下的卡。 -->
+            <ContentPresenter x:Name="GrowGhost"
+                              Visibility="Collapsed"
+                              ContentTemplate="{StaticResource MusicGrowCardTemplate}"
+                              HorizontalContentAlignment="Stretch"
+                              RenderTransformOrigin="0.5,0.5"
+                              IsHitTestVisible="False">
+                <ContentPresenter.RenderTransform>
+                    <ScaleTransform />
+                </ContentPresenter.RenderTransform>
+            </ContentPresenter>
 
-                <Button x:Uid="MusicDetail_CopyButton" Click="OnCopyClick" />
-                <TextBlock x:Name="StatusText"
-                           Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                           TextWrapping="Wrap" />
-            </StackPanel>
-        </Grid>
-    </ScrollViewer>
+            <ContentPresenter x:Name="GrowFloat"
+                              Width="218"
+                              ContentTemplate="{StaticResource MusicGrowCardTemplate}"
+                              HorizontalContentAlignment="Stretch"
+                              RenderTransformOrigin="0.5,0.5"
+                              PointerWheelChanged="OnGrowFloatWheel"
+                              PointerExited="OnGrowCardPointerExited"
+                              Tapped="OnGrowCardTapped">
+                <ContentPresenter.RenderTransform>
+                    <ScaleTransform />
+                </ContentPresenter.RenderTransform>
+            </ContentPresenter>
+        </Canvas>
+    </Grid>
 </Page>

@@ -6,9 +6,13 @@ using Windows.Foundation;
 namespace WinDouYin.Controls;
 
 /// <summary>
-/// 顶栏的影子控件。Windows 档就是系统 <see cref="TitleBar"/> 本身：命中区、拖拽区、模板里那颗 PART_BackButton 全归它。
-/// Uno 的 Skia 档只有形状没有肉——类型整体被标未实现、<c>BackRequested</c> 的挂摘是记日志的空转桩（运行时程序集元数据实测），
-/// 返回键永远不会响。所以那一档改成自己拼一条三列 Grid：内容照样占中间星号列、右栏照样贴右、返回键照样能点。
+/// 顶栏的影子控件，只有 Skia 档在用。Windows 档直接摆系统 <see cref="TitleBar"/>
+/// ——这枚类只在 Uno 头里编：托管子类顶在共享 XAML 里那发，主工程启动第一帧就
+/// 裸抛 E_NOTIMPL（0x80004001、无托管栈），搜历史胶囊那枚 <c>TagsFlowLayout</c>
+/// 是同一类死法，所以 Windows 档一律用系统类型（见 MainWindow.xaml 那处）。
+/// Uno 的 Skia 档只有形状没有肉——类型整体被标未实现、<c>BackRequested</c> 的挂摘是记日志的空转桩
+/// （运行时程序集元数据实测），返回键永远不会响。所以那一档改成自己拼一条三列 Grid：
+/// 内容照样占中间星号列、右栏照样贴右、返回键照样能点。
 /// </summary>
 #if HAS_UNO
 public class AppTitleBar : Grid
@@ -107,9 +111,5 @@ public class AppTitleBar : Grid
             }
         }
     }
-}
-#else
-public class AppTitleBar : TitleBar
-{
 }
 #endif

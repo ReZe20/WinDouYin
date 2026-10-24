@@ -1,3 +1,4 @@
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using System.Net.Http;
 using System.Runtime.InteropServices.WindowsRuntime;
