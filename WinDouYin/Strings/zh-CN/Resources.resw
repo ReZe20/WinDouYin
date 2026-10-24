@@ -112,7 +112,7 @@
   <data name="SettingsPage_Title.Text" xml:space="preserve">
     <value>设置</value>
   </data>
-  <data name="Settings_Program.Header" xml:space="preserve">
+  <data name="Settings_Program.Text" xml:space="preserve">
     <value>程序</value>
   </data>
   <data name="Settings_StartupPage.Header" xml:space="preserve">
@@ -121,7 +121,7 @@
   <data name="Settings_StartupPage.Description" xml:space="preserve">
     <value>应用启动时进入的页面，下次启动时生效。</value>
   </data>
-  <data name="Settings_Playback.Header" xml:space="preserve">
+  <data name="Settings_Playback.Text" xml:space="preserve">
     <value>播放与缓存</value>
   </data>
   <data name="Settings_VideoCache.Description" xml:space="preserve">
@@ -610,6 +610,12 @@
   <data name="VideoInfo_ImageNextButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>下一张</value>
   </data>
+  <data name="VideoInfo_DescExpand" xml:space="preserve">
+    <value>展开标题</value>
+  </data>
+  <data name="VideoInfo_DescCollapse" xml:space="preserve">
+    <value>收起标题</value>
+  </data>
   <data name="VideoStage_DanmakuGlyph.Text" xml:space="preserve">
     <value>弹</value>
   </data>
@@ -706,11 +712,17 @@
   <data name="Featured_YourFollows.Text" xml:space="preserve">
     <value>关注的人</value>
   </data>
-  <data name="Featured_MoreButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
-    <value>更多操作</value>
+  <data name="Featured_CategoryScrollBack.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>向左滚动分类</value>
   </data>
-  <data name="Featured_MoreButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
-    <value>更多操作</value>
+  <data name="Featured_CategoryScrollBack.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>向左滚动分类</value>
+  </data>
+  <data name="Featured_CategoryScrollForward.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>向右滚动分类</value>
+  </data>
+  <data name="Featured_CategoryScrollForward.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>向右滚动分类</value>
   </data>
   <data name="Following_Live.Text" xml:space="preserve">
     <value>直播中</value>

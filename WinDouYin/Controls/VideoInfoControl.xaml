@@ -93,13 +93,40 @@
                        Margin="0,3,0,0"
                        TextWrapping="Wrap"
                        IsHitTestVisible="False" />
-            <TextBlock x:Name="DescBlock"
-                       FontFamily="Microsoft YaHei"
-                       FontSize="14"
-                       LineHeight="22.4"
-                       Margin="0,4,0,0"
-                       TextWrapping="Wrap"
-                       IsHitTestVisible="False" />
+            <!--
+                标题默认收三行：超出时末尾出省略号。右边那 26（键 22 + 4 间隙）只在真溢出时才由
+                code-behind 让出来（SyncDescTrim）：没裁的标题一行宽都不少，折行与没有这枚键时一样。
+                展开/收起与按钮的文案见 VideoInfoControl.xaml.cs 的 ApplyDescMode。
+            -->
+            <Grid>
+                <TextBlock x:Name="DescBlock"
+                           FontFamily="Microsoft YaHei"
+                           FontSize="14"
+                           LineHeight="22.4"
+                           Margin="0,4,0,0"
+                           TextWrapping="Wrap"
+                           MaxLines="3"
+                           TextTrimming="CharacterEllipsis"
+                           IsHitTestVisible="False" />
+
+                <Button x:Name="DescExpandButton"
+                        Style="{StaticResource SubtleButtonStyle}"
+                        Width="22"
+                        Height="22"
+                        MinWidth="0"
+                        MinHeight="0"
+                        Padding="0"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Bottom"
+                        Foreground="#CCFFFFFF"
+                        Visibility="Collapsed"
+                        Click="OnDescExpandClick">
+                    <FontIcon x:Name="DescExpandGlyph"
+                              Glyph="&#xE70D;"
+                              FontSize="10"
+                              Foreground="#CCFFFFFF" />
+                </Button>
+            </Grid>
         </StackPanel>
     </Grid>
 </UserControl>

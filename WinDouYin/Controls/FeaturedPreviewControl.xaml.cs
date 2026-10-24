@@ -72,6 +72,26 @@ public sealed partial class FeaturedPreviewControl : UserControl
         set => SetValue(SourceProperty, value);
     }
 
+    /// <summary>播放位置（0..1）变化，已在 UI 线程。浮层模板里那条可拖的进度标尺靠它走——
+    /// 标尺不在本控件里（浮层要单独吃指针、别的不吃），所以只把数往外给。</summary>
+    public event EventHandler<double>? ProgressChanged;
+
+    /// <summary>按比例定位预览的播放位置（浮层拖进度标尺用）。时长还没量到就不动。</summary>
+    public void Seek(double ratio)
+    {
+        MediaPlaybackSession session = _player.PlaybackSession;
+        double total = session.NaturalDuration.TotalSeconds;
+        if (!(total > 0))
+        {
+            return;
+        }
+
+        session.Position = TimeSpan.FromSeconds(Math.Clamp(ratio, 0, 1) * total);
+    }
+
+    /// <summary>预览的自然时长（秒）；还没量到就是 0。浮层拖动提示按它把比例换算成时长。</summary>
+    public double DurationSeconds => _player.PlaybackSession.NaturalDuration.TotalSeconds;
+
     public static readonly DependencyProperty ShowProgressProperty = DependencyProperty.Register(
         nameof(ShowProgress),
         typeof(bool),
@@ -80,7 +100,8 @@ public sealed partial class FeaturedPreviewControl : UserControl
 
     /// <summary>
     /// 播起来之后摆不摆底部的时间与 2px 进度条。大卡悬停预览要（官方悬停态有进度）；
-    /// 精选浮层不用——它的封面下角被点赞/时长两枚角标占着，进度条再压上去就是两行字叠一张图。
+    /// 精选浮层不用——它的封面下角被点赞/时长两枚角标占着，时间那行压上去就是两行字叠一张图。
+    /// 浮层要的是可拖的进度（见页面模板 GrowSeekHost），不走这一支。
     /// </summary>
     public bool ShowProgress
     {
@@ -268,13 +289,14 @@ public sealed partial class FeaturedPreviewControl : UserControl
 
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
-            if (Bar.Visibility != Visibility.Visible)
+            if (Bar.Visibility == Visibility.Visible)
             {
-                return;
+                Bar.Value = ratio;
+                TimeText.Text = text;
             }
 
-            Bar.Value = ratio;
-            TimeText.Text = text;
+            // 浮层那条标尺也靠这一拍更新（它的 2px 条在页面模板里，不归本控件摆）
+            ProgressChanged?.Invoke(this, ratio);
         });
     }
 
