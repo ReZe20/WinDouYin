@@ -14,9 +14,9 @@ namespace WinDouYin.Views;
 
 /// <summary>
 /// 朋友页的宿主：没有左栏，整页就是标准 VideoPage 的竖向舞台。
-/// 两页常驻、幕外预热、按滚轮方向对滑 250ms；右缘 68px 放上下两条箭头。
-/// 数据只吃 <c>familiar/feed</c> 的 <b>level=1（朋友推荐）</b>：首页 pull=0，续批 cursor=0 + pull=2，按 id 去重；
-/// 每条带出的推荐人由信息区在作者/时间下面显示「朋友 XXX 推荐」。
+/// 两页常驻、幕外预热、按滚轮方向对滑 250ms；舞台铺满到窗口右缘（右缘那条 68px 缝连同上下两条箭头 2026-10-24 一起撤了）。
+/// 数据只吃 <c>familiar/feed</c> 的 <b>level=2（互关好友自己的作品）</b>：首页 pull=0，续页把回包 cursor 原样回传 + pull=2 往旧翻，按 id 去重；
+/// 这一档没有推荐人字段，所以信息区不再有「朋友 XXX 推荐」那一行（level=1 才有，那行本身空串即收起）。
 /// </summary>
 public sealed partial class FriendsPage : Page
 {
@@ -57,6 +57,10 @@ public sealed partial class FriendsPage : Page
         InitializeComponent();
         _front = PageA;
         _back = PageB;
+#if HAS_UNO
+        // Skia 档的 Control.OnPointerWheelChanged 是空实现，重写永远不会被调，只能挂路由事件
+        PointerWheelChanged += OnWheel;
+#endif
         ParkBack(1);
         SetStageClip(false);
 
@@ -88,6 +92,8 @@ public sealed partial class FriendsPage : Page
         PageB.CommentsPaneChanged += OnCommentsPaneChanged;
         PageA.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
         PageB.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
+        PageA.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
+        PageB.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
     }
 
     public FriendsViewModel ViewModel { get; } = new();
@@ -409,9 +415,18 @@ public sealed partial class FriendsPage : Page
     /// 页面级收滚轮（和推荐页同一条）：整个舞台 + 右侧箭头缝都算换台区；
     /// 播放器自己截走的那几发由 <see cref="OnFrontWheelRolled"/> 补进来。
     /// </summary>
+#if !HAS_UNO
     protected override void OnPointerWheelChanged(PointerRoutedEventArgs e)
     {
         base.OnPointerWheelChanged(e);
+        HandleWheel(e);
+    }
+#else
+    private void OnWheel(object sender, RoutedEventArgs e) => HandleWheel((PointerRoutedEventArgs)e);
+#endif
+
+    private void HandleWheel(PointerRoutedEventArgs e)
+    {
         e.Handled = true;
         RollWheel(e.GetCurrentPoint(this).Properties.MouseWheelDelta);
     }
@@ -819,27 +834,5 @@ public sealed partial class FriendsPage : Page
                 MfLog.Write("app: 历史写抛了 " + ex.GetType().Name + " · " + ex.Message);
             }
         });
-    }
-
-    private async void OnNextClick(object sender, RoutedEventArgs e)
-    {
-        if (_board is not null || _front.IsSwitching)
-        {
-            return;
-        }
-
-        _direction = 1;
-        await ViewModel.MoveNextAsync();
-    }
-
-    private void OnPreviousClick(object sender, RoutedEventArgs e)
-    {
-        if (_board is not null || _front.IsSwitching)
-        {
-            return;
-        }
-
-        _direction = -1;
-        ViewModel.MovePrevious();
     }
 }
