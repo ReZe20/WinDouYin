@@ -42,15 +42,18 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 页头：页名；正在取时右边转一圈（翻页也走同一颗）。返回归左栏那颗 NavigationView BackButton，
-             本人主页是根页面、回访栈是空的，那颗自然不出现——原来靠 BackVisibility 分的那一档不用在这儿做了。 -->
-        <Grid Grid.Row="0" Margin="24,16,24,12" ColumnSpacing="12">
+        <!-- 本人「账号」页不再摆页头主标题（左栏入口已经写着「账号」）；他人主页仍标「个人主页」。
+             正在取时右边转一圈；MinHeight 撑住这一行，环出现/消失时内容不跳。
+             返回归左栏那颗 NavigationView BackButton，本人主页是根页面、回退栈是空的，
+             那颗自然不出现——原来靠 BackVisibility 分的那一档不用在这儿做了。 -->
+        <Grid Grid.Row="0" MinHeight="20" Margin="24,16,24,12" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
             <TextBlock Text="{x:Bind ViewModel.PageTitle, Mode=OneWay}"
+                       Visibility="{x:Bind ViewModel.PageTitleVisibility, Mode=OneWay}"
                        Style="{StaticResource SubtitleTextBlockStyle}"
                        VerticalAlignment="Center"
                        TextTrimming="CharacterEllipsis" />
@@ -58,6 +61,7 @@
             <ProgressRing Grid.Column="1"
                           Width="20"
                           Height="20"
+                          VerticalAlignment="Center"
                           IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}"
                           Visibility="{x:Bind ViewModel.LoadingVisibility, Mode=OneWay}" />
         </Grid>

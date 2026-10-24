@@ -4,27 +4,16 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <!-- 网格里的静音预览：画面 + 底部渐隐 + 时间 + 2px 进度条。
+    <!-- 网格里的静音预览：画面 + 时间 + 2px 进度条。
          没有播放器控件条（官方悬停态那排按钮在这里会抢走指针、把预览打断），
          点卡片进播放页看正片——预览只负责"这卡是活的"。
-         圆角跟封面内圈对齐；渐隐、白字、半透明白进度槽都是媒体覆盖层，固定不随主题翻。 -->
+         圆角跟封面内圈对齐；白字、半透明白进度槽都是媒体覆盖层，固定不随主题翻。 -->
     <Border Background="Transparent"
             CornerRadius="{ThemeResource ControlCornerRadius}">
         <Grid>
             <MediaPlayerElement x:Name="Video"
                                 AreTransportControlsEnabled="False"
                                 Stretch="UniformToFill" />
-
-            <Border Height="56"
-                    VerticalAlignment="Bottom"
-                    IsHitTestVisible="False">
-                <Border.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Offset="0" Color="#00000000" />
-                        <GradientStop Offset="1" Color="#8C000000" />
-                    </LinearGradientBrush>
-                </Border.Background>
-            </Border>
 
             <TextBlock x:Name="TimeText"
                        Margin="16,0,0,10"

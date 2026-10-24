@@ -2,6 +2,7 @@
 using WinDouYin.Contracts;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
@@ -35,8 +36,21 @@ public sealed partial class VideoInfoControl : UserControl
     // 图文切换两颗 22px 按钮 + 2px 间距 + 6px 左距（见 XAML）
     private const double ImageNavWidth = 52;
 
+    // 标题收起档：与 XAML 里的 MaxLines 同一个数（正文 14 / 行高 22.4）
+    private const int DescCollapsedMaxLines = 3;
+
+    // 展开键 22 + 4 间隙：只在标题真被裁时才从行宽里让出来
+    private const double DescKeyGutter = 26;
+
+    // 标题与上面那行（朋友推荐/作者行）的间距，与 XAML 里的 Margin 顶边一致
+    private const double DescTopMargin = 4;
+
     private static readonly FontFamily YaHei = new("Microsoft YaHei");
     private static TextBlock? _probe;
+
+    private bool _descExpanded;
+    private bool _descOverflows;
+    private string _descSeen = string.Empty;
 
     public static readonly DependencyProperty AuthorProperty = DependencyProperty.Register(
         nameof(Author),
@@ -86,6 +100,13 @@ public sealed partial class VideoInfoControl : UserControl
         AuthorLine.Foreground = NameBrush;
         TimeLine.Foreground = DimBrush;
         FriendLine.Foreground = DimBrush;
+
+        // 收着的时候才关心"裁没裁"：溢出与否决定那枚展开键露不露
+        DescBlock.IsTextTrimmedChanged += OnDescTextTrimmedChanged;
+
+        // 预载的舞台可能先设数据、后进树：进树那一拍再确认一次（事件在那条路上不一定翻值）
+        Loaded += (_, _) => SyncDescTrim();
+        ApplyDescMode();
     }
 
     /// <summary>作者昵称，不含 @。</summary>
@@ -144,6 +165,89 @@ public sealed partial class VideoInfoControl : UserControl
 
     private void OnImageNextClick(object sender, RoutedEventArgs e) => ImageStepRequested?.Invoke(this, 1);
 
+    /// <summary>标题那枚展开/收起键：只在右下角换箭头与文案，文字本身原地长高/收回。</summary>
+    private void OnDescExpandClick(object sender, RoutedEventArgs e)
+    {
+        _descExpanded = !_descExpanded;
+        ApplyDescMode();
+    }
+
+    /// <summary>
+    /// 收起态排版完才知道这条要不要省略号：真被裁了才露展开键。
+    /// 展开态不裁（这个值会翻成 false），此时别拿它把收起键收掉。
+    /// </summary>
+    private void OnDescTextTrimmedChanged(TextBlock sender, IsTextTrimmedChangedEventArgs args)
+    {
+        if (_descExpanded)
+        {
+            return;
+        }
+
+        ApplyDescTrim(sender.IsTextTrimmed);
+    }
+
+    /// <summary>
+    /// 收起态先按原行宽排一次：不裁就一行宽都不让（标题折行与没有这枚键时一模一样）；
+    /// 真裁了才把右边 <see cref="DescKeyGutter"/> 让出来，省略号跟着挪到键的前面。
+    /// 新标题/换台走这里；尺寸晚到的那一拍由 <see cref="OnDescTextTrimmedChanged"/> 补。
+    /// </summary>
+    private void SyncDescTrim()
+    {
+        if (_descExpanded)
+        {
+            return;
+        }
+
+        if (DescBlock.Margin.Right > 0)
+        {
+            DescBlock.Margin = new Thickness(0, DescTopMargin, 0, 0);
+        }
+
+        DescBlock.UpdateLayout();
+        ApplyDescTrim(DescBlock.IsTextTrimmed);
+    }
+
+    private void ApplyDescTrim(bool trimmed)
+    {
+        if (trimmed && DescBlock.Margin.Right < DescKeyGutter)
+        {
+            DescBlock.Margin = new Thickness(0, DescTopMargin, DescKeyGutter, 0);
+        }
+        else if (!trimmed && DescBlock.Margin.Right > 0)
+        {
+            DescBlock.Margin = new Thickness(0, DescTopMargin, 0, 0);
+        }
+
+        _descOverflows = trimmed;
+        DescExpandButton.Visibility = trimmed ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 标题两档：收起 = 三行 + 省略号 + 下箭头（只溢出才露键）；展开 = 不限行 + 上箭头。
+    /// 键摆在右下角：收起时正好接在省略号后面；展开时跟着信息区底边（这块本来就贴底往上长）。
+    /// </summary>
+    private void ApplyDescMode()
+    {
+        if (_descExpanded)
+        {
+            DescBlock.MaxLines = 0;
+            DescBlock.TextTrimming = TextTrimming.None;
+            DescExpandGlyph.Glyph = "\uE70E";
+            DescExpandButton.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            DescBlock.MaxLines = DescCollapsedMaxLines;
+            DescBlock.TextTrimming = TextTrimming.CharacterEllipsis;
+            DescExpandGlyph.Glyph = "\uE70D";
+            DescExpandButton.Visibility = _descOverflows ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        string label = Strings.Get(_descExpanded ? "VideoInfo_DescCollapse" : "VideoInfo_DescExpand");
+        ToolTipService.SetToolTip(DescExpandButton, label);
+        AutomationProperties.SetName(DescExpandButton, label);
+    }
+
     private static void OnDataChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) => ((VideoInfoControl)d).Refresh();
 
     private void Refresh()
@@ -185,6 +289,18 @@ public sealed partial class VideoInfoControl : UserControl
         FriendLine.Visibility = friend.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         string desc = Desc ?? string.Empty;
+        bool descChanged = !string.Equals(desc, _descSeen, StringComparison.Ordinal);
+
+        // 换了一条视频（标题变了）就回到收起态：展开是这一条的阅读动作，不带给下一条
+        if (descChanged)
+        {
+            _descSeen = desc;
+            _descExpanded = false;
+            _descOverflows = false;
+            DescBlock.Margin = new Thickness(0, DescTopMargin, 0, 0);   // 行宽先还原，裁没裁等排完再判（SyncDescTrim）
+            ApplyDescMode();
+        }
+
         DescBlock.Inlines.Clear();
         if (desc.Length > 0)
         {
@@ -192,6 +308,11 @@ public sealed partial class VideoInfoControl : UserControl
         }
 
         DescBlock.Visibility = desc.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        if (descChanged && desc.Length > 0)
+        {
+            SyncDescTrim();
+        }
     }
 
     /// <summary>

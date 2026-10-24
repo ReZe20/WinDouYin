@@ -17,8 +17,6 @@ public sealed record FeaturedCategory(string Label, string Tag);
 public sealed class FeaturedRow : INotifyPropertyChanged
 {
     private bool _isHero;
-    private bool _hovered;
-    private bool _menuOpen;
 
     public FeaturedRow(FeaturedCard item)
     {
@@ -79,47 +77,12 @@ public sealed class FeaturedRow : INotifyPropertyChanged
             Raise(nameof(HeroVisibility));
             Raise(nameof(SmallVisibility));
             Raise(nameof(DurationVisibility));
-            Raise(nameof(MoreVisibility));
-        }
-    }
-
-    /// <summary>指针停在卡上：官方那枚 ⋮ 才浮出来。</summary>
-    public bool Hovered
-    {
-        get => _hovered;
-        set
-        {
-            if (_hovered == value)
-            {
-                return;
-            }
-
-            _hovered = value;
-            Raise(nameof(MoreVisibility));
-        }
-    }
-
-    /// <summary>⋮ 的菜单开着：这期间指针离开卡片也不能把按钮收掉（收掉锚点，菜单会跟着关）。</summary>
-    public bool MenuOpen
-    {
-        get => _menuOpen;
-        set
-        {
-            if (_menuOpen == value)
-            {
-                return;
-            }
-
-            _menuOpen = value;
-            Raise(nameof(MoreVisibility));
         }
     }
 
     public Visibility HeroVisibility => IsHero ? Visibility.Visible : Visibility.Collapsed;
 
     public Visibility SmallVisibility => IsHero ? Visibility.Collapsed : Visibility.Visible;
-
-    public Visibility MoreVisibility => (Hovered || MenuOpen) && !IsHero ? Visibility.Visible : Visibility.Collapsed;
 
     private void Raise([CallerMemberName] string name = "") =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
@@ -248,6 +211,9 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
     public IReadOnlyList<FeaturedCategory> Categories => CategoryTable;
 
     public FeaturedCategory? Current { get; private set; }
+
+    /// <summary>账号代次：换号时加一。内容页拿它判"自己这一发是不是旧号的"（旧页不许往新账写滚动）。</summary>
+    public int Epoch => _epoch;
 
     public string StatusText
     {
@@ -829,9 +795,6 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
         _items.Clear();
         foreach (FeaturedRow row in state.Rows)
         {
-            // 缓存里的行可能停在悬停态：换回来时指针早就不在卡上了
-            row.Hovered = false;
-            row.MenuOpen = false;
             _items.Add(row);
         }
 

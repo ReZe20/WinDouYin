@@ -11,10 +11,11 @@
     <!--
         设置页现在是两级结构：
         · 一级：页名（设置）；
-        · 二级：Pivot 选页 + 下方 Frame 打开具体二级页。
-        PivotItem 只当表头用、不挂内容；二级页是真正的 Page（NavigationCacheMode=Required），
+        · 二级：SelectorBar 选页 + 下方 Frame 打开具体二级页。
+        SelectorBarItem 只当表头用、不挂内容；二级页是真正的 Page（NavigationCacheMode=Required），
         由 Frame 缓存实例，切页签回来时控件与滚动位置都还在。
-        Pivot 是这一版先试用的选页件；以后想换 SelectorBar，只需要动这一层，二级页不用改。
+        Frame 的转场按方向走 SlideNavigationTransitionInfo（FromRight/FromLeft），
+        与系统 SelectorBar 示例同一口径；首屏用无转场。
     -->
     <Grid>
         <Grid.RowDefinitions>
@@ -29,22 +30,16 @@
                    VerticalAlignment="Bottom"
                    Margin="30,0,0,6" />
 
-        <!-- 系统 Pivot 页签默认字号 24，对设置页太大，压到 16；左侧与内容 25 对齐 -->
-        <Pivot x:Name="Tabs"
-               Grid.Row="1"
-               Margin="25,0,25,0"
-               SelectedIndex="0"
-               SelectionChanged="OnTabSelectionChanged">
-            <Pivot.Resources>
-                <x:Double x:Key="PivotHeaderItemFontSize">16</x:Double>
-                <Thickness x:Key="PivotHeaderItemMargin">0,0,24,0</Thickness>
-            </Pivot.Resources>
+        <!-- 左侧与内容 25 对齐；表头字阶/间距交给系统 SelectorBar -->
+        <SelectorBar x:Name="Tabs"
+                     Grid.Row="1"
+                     Margin="25,0,25,0"
+                     SelectionChanged="OnTabSelectionChanged">
+            <SelectorBarItem x:Uid="Settings_Program" IsSelected="True" />
+            <SelectorBarItem x:Uid="Settings_Playback" />
+        </SelectorBar>
 
-            <PivotItem x:Uid="Settings_Program" />
-            <PivotItem x:Uid="Settings_Playback" />
-        </Pivot>
-
-        <!-- 二级页宿主：页类型由 Pivot 选择，Required 缓存实例 -->
+        <!-- 二级页宿主：页类型由 SelectorBar 选择，Required 缓存实例 -->
         <Frame x:Name="PageHost" Grid.Row="2" />
     </Grid>
 </Page>

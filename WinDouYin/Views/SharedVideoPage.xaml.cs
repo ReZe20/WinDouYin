@@ -75,6 +75,9 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
     /// <summary>预热代次：换台/离开时 +1，作废还在取详情的幕外装载。</summary>
     private int _prepareVersion;
 
+    /// <summary>历史链上的上一条：pre_item_id 照本次来访的浏览顺序串。</summary>
+    private string _historyPrevId = "";
+
     public SharedVideoPage()
     {
         InitializeComponent();
@@ -170,6 +173,7 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         BindStage(_backStage, VideoEntry.Empty, null, standby: true);
         ((TranslateTransform)_frontStage.RenderTransform).Y = 0;
         ParkBack(1);
+        ReportHistory(args.Video);
 
         _frontStage.Resume();
         _backStage.Resume();
@@ -232,6 +236,34 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
     private static bool? SavedCommentsOpen() =>
         (Application.Current as App)?.ViewModel.AppSettingsVM.CommentsPaneOpen;
 
+    /// <summary>
+    /// 浏览即发：轮到一条就往 history/write 记一发（pre_item_id 照本次来访的浏览顺序串）。
+    /// 与推荐页 <see cref="ForYouPage"/> 同一套：只认"罐里有会话 + 服务端没说没登录"，
+    /// 写失败不打扰界面（历史是背景账），留一行日志。
+    /// </summary>
+    private void ReportHistory(VideoEntry video)
+    {
+        string pre = _historyPrevId;
+        _historyPrevId = video.Id;
+        if (video.Id.Length == 0 || video.AuthorId.Length == 0
+            || !Douyin.Feed.IsLoggedIn || Douyin.Feed.LoginVerified == false)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Douyin.Feed.HistoryWriteAsync(video.Id, video.AuthorId, pre, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                MfLog.Write("app: 历史写抛了 " + ex.GetType().Name + " · " + ex.Message);
+            }
+        });
+    }
+
     /// <summary>连播（Stage.Ended 只在开了连播时抛）和滚轮都走这里：在消息上下文里前后切。</summary>
     private async Task SwitchAsync(int direction)
     {
@@ -268,6 +300,7 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
             _index = target;
             Args = new SharedVideoArgs(video, reference.ReviewArgs, _context) { OpenComments = Args.OpenComments };
+            ReportHistory(video);
             sliding = StartSwitch(direction);
         }
         catch (Exception ex)

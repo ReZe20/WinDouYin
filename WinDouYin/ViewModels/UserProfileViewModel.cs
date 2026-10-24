@@ -474,6 +474,9 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     /// <summary>本人主页的页名：底部入口叫「账号」，就不在页头再写一遍「个人主页」。</summary>
     public string PageTitle => _selfMode ? "账号" : "个人主页";
 
+    /// <summary>本人「账号」页不再摆页头主标题（左栏入口已经写着「账号」）；他人主页仍标「个人主页」。</summary>
+    public Visibility PageTitleVisibility => _selfMode ? Visibility.Collapsed : Visibility.Visible;
+
     /// <summary>
     /// 本人主页但还没登录：资料取不回来，页面给一块居中的登录提示，别让头部停在「正在读取主页…」。
     /// 他人主页永远不亮这块。
@@ -1730,7 +1733,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         nameof(Posts), nameof(Mixes), nameof(Musics), nameof(CollectFolders),
         nameof(HasMore), nameof(IsLoading), nameof(LoadingVisibility), nameof(StatusText), nameof(Months),
         nameof(EmptyHintText), nameof(EmptyHintVisibility),
-        nameof(IsSelfProfile), nameof(HeatmapVisibility), nameof(PageTitle),
+        nameof(IsSelfProfile), nameof(HeatmapVisibility), nameof(PageTitle), nameof(PageTitleVisibility),
         nameof(SelfLoginGateVisibility), nameof(SelfProfileBodyVisibility),
     ];
 }
