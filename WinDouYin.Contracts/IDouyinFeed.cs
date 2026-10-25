@@ -59,6 +59,16 @@ public interface IDouyinFeed
     /// <summary>按网页端 web_rid 进房，拿最新的 HLS 地址与房间信息。</summary>
     Task<LiveRoomResult> LiveRoomEnterAsync(string webRid, CancellationToken ct = default);
 
+    // ── AI 抖音（so-landing 的 SSE）────────────────────────────────
+    /// <summary>空态推荐问题（官方 aisearch/start）。拿不到就回空表，页面用自带那组兜底。</summary>
+    Task<IReadOnlyList<AiPrompt>> AiPromptsAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// 发一问、按到达顺序吐流（正文增量 / 视频卡 / 追问 / 结束）。
+    /// 身份只靠罐里 .douyin.com 那组会话 cookie，不挂 a_bogus。
+    /// </summary>
+    IAsyncEnumerable<AiStreamEvent> AiAskAsync(AiAsk ask, CancellationToken ct = default);
+
     // ── 点赞 / 收藏 / 历史 ─────────────────────────────────────────
     Task<(bool Ok, bool Liked, string Note)> LikeAsync(string awemeId, bool like, CancellationToken ct, bool flush = true);
 

@@ -11,7 +11,8 @@ namespace WinDouYin.Controls;
 
 /// <summary>
 /// 模糊封面铺底：拉封面图 → 缩到 128 宽 → 三趟盒式模糊（近似高斯）→ SoftwareBitmapSource。
-/// 同一条取图+解码管线也服务作者头像（<see cref="LoadAvatarAsync"/>，缩到 96 宽、不模糊）。
+/// 同一条取图+解码管线也服务作者头像（<see cref="LoadAvatarAsync"/>，缩到 96 宽、不模糊）
+/// 与列表缩略图（<see cref="LoadThumbAsync"/>，320 宽、不模糊）。
 /// WinUI 3 没有内置模糊特效（Microsoft.WinUI.xml 里既没有 BlurEffect 也没有 CompositionEffectBrush），
 /// Win2D 又不在依赖里，所以走这套 CPU 方案：128 宽的图铺满上千像素的舞台，本身就是重糊，盒式模糊只是再抹掉残余细节。
 /// </summary>
@@ -19,18 +20,31 @@ internal static class BlurCover
 {
     private const int TargetWidth = 128;
     private const int AvatarWidth = 96;
+    private const int ThumbWidth = 320;
     private const int BlurRadius = 6;
-    private const int MaxEntries = 24;
+    private const int MaxEntries = 32;
 
     private static readonly HttpClient Http = new();
+
+    /// <summary>
+    /// 缓存按 ImageSource 存，不按 SoftwareBitmapSource：Windows 档产的是 SoftwareBitmapSource，
+    /// Skia 档没有 WIC、只能交给框架的图片管线（BitmapImage），两头都要能进同一本账。
+    /// 取到的一侧只管往 Image.Source / ImageBrush.ImageSource 上盖，没人再要回具体类型。
+    /// </summary>
     private static readonly Dictionary<string, ImageSource> Cache = new(StringComparer.Ordinal);
     private static readonly Queue<string> CacheOrder = new();
 
-    /// <summary>模糊铺底封面。必须在 UI 线程调用（返回的是 XAML 的 ImageSource）；拿不到返回 null，铺底退化成黑。</summary>
+    /// <summary>模糊铺底封面。必须在 UI 线程调用；拿不到返回 null，铺底退化成黑。</summary>
     public static Task<ImageSource?> LoadAsync(string url) => LoadCoreAsync(url, TargetWidth, blur: true);
 
     /// <summary>作者头像：Windows 档只缩小、不模糊。同样必须从 UI 线程调用。</summary>
     public static Task<ImageSource?> LoadAvatarAsync(string url) => LoadCoreAsync(url, AvatarWidth, blur: false);
+
+    /// <summary>
+    /// 列表缩略图（AI 回答里的视频卡）：320 宽、不模糊。与铺底封面同一个 URL 时不能共用缓存条目，
+    /// 否则缩略图会拿到那张 128 宽的糊图——缓存键带宽度与模糊档。
+    /// </summary>
+    public static Task<ImageSource?> LoadThumbAsync(string url) => LoadCoreAsync(url, ThumbWidth, blur: false);
 
     private static async Task<ImageSource?> LoadCoreAsync(string url, int width, bool blur)
     {
@@ -39,7 +53,8 @@ internal static class BlurCover
             return null;
         }
 
-        if (Cache.TryGetValue(url, out ImageSource? cached))
+        string key = KeyOf(url, width, blur);
+        if (Cache.TryGetValue(key, out ImageSource? cached))
         {
             return cached;
         }
@@ -51,7 +66,7 @@ internal static class BlurCover
         _ = width;
         _ = blur;
         var quick = new BitmapImage(new Uri(url));
-        Remember(url, quick);
+        Remember(key, quick);
         return quick;
 #else
         try
@@ -71,7 +86,7 @@ internal static class BlurCover
             // 再被裹成 0xC000027B 存根异常带走进程——而"重新挂上"恰恰只发生在缓存命中那一侧（往回切），
             // 首次挂载（往前切）时位图还在 SetBitmapAsync 刚上传的当口，所以表现为往回切必崩、往前切不崩。
             // 128 宽的位图约 110KB，跟着下面的缓存活到被淘汰为止。
-            Remember(url, source);
+            Remember(key, source);
             return source;
         }
         catch (Exception ex)
@@ -232,6 +247,9 @@ internal static class BlurCover
         }
     }
 #endif
+
+    private static string KeyOf(string url, int width, bool blur) =>
+        url + "\u0001" + width + (blur ? "b" : "n");
 
     private static void Remember(string url, ImageSource source)
     {
