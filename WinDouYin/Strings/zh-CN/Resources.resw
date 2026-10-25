@@ -1039,9 +1039,6 @@
   <data name="Live_Unmute" xml:space="preserve">
     <value>取消静音</value>
   </data>
-  <data name="Ai_Greeting.Text" xml:space="preserve">
-    <value>你好，欢迎使用AI抖音</value>
-  </data>
   <data name="Ai_ComposerInput.PlaceholderText" xml:space="preserve">
     <value>问AI、找答案</value>
   </data>
@@ -1099,10 +1096,142 @@
   <data name="MusicDetail_CopyButton.Content" xml:space="preserve">
     <value>复制音频链接</value>
   </data>
-  <data name="MusicDetail_WorksHeader.Text" xml:space="preserve">
-    <value>这条音乐下的作品</value>
+  <data name="Ai_NewChat.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>开始新的对话</value>
   </data>
-  <data name="MusicDetail_WorksEmpty.Text" xml:space="preserve">
-    <value>还没有作品用上这首音乐</value>
+  <data name="Ai_Greeting.Text" xml:space="preserve">
+    <value>今天想了解点什么？</value>
+  </data>
+  <data name="Ai_GreetingHint.Text" xml:space="preserve">
+    <value>问一句，AI 抖音会翻遍相关视频，再把答案和出处一起给你。</value>
+  </data>
+  <data name="Ai_LoginHint.Text" xml:space="preserve">
+    <value>还没登录抖音。登录后 AI 才能用你的账号去翻视频。</value>
+  </data>
+  <data name="Ai_LoginButton.Content" xml:space="preserve">
+    <value>登录</value>
+  </data>
+  <data name="Ai_PromptsHeader.Text" xml:space="preserve">
+    <value>试试这些</value>
+  </data>
+  <data name="Ai_FallbackTopic1" xml:space="preserve">
+    <value>发现好内容</value>
+  </data>
+  <data name="Ai_FallbackQuestion1" xml:space="preserve">
+    <value>最近大家都在看什么？</value>
+  </data>
+  <data name="Ai_FallbackTopic2" xml:space="preserve">
+    <value>生活建议</value>
+  </data>
+  <data name="Ai_FallbackQuestion2" xml:space="preserve">
+    <value>推荐几部适合通勤听的播客</value>
+  </data>
+  <data name="Ai_FallbackTopic3" xml:space="preserve">
+    <value>涨知识</value>
+  </data>
+  <data name="Ai_FallbackQuestion3" xml:space="preserve">
+    <value>用三分钟讲清楚一个冷知识</value>
+  </data>
+  <data name="Ai_FallbackTopic4" xml:space="preserve">
+    <value>帮我决定</value>
+  </data>
+  <data name="Ai_FallbackQuestion4" xml:space="preserve">
+    <value>周末在家能做什么好吃的？</value>
+  </data>
+  <data name="Ai_Composer.PlaceholderText" xml:space="preserve">
+    <value>问点什么…</value>
+  </data>
+  <data name="Ai_Composer.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>输入你的问题</value>
+  </data>
+  <data name="Ai_Send.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="Ai_Send.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>发送（Enter）</value>
+  </data>
+  <data name="Ai_Stop.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>停止生成</value>
+  </data>
+  <data name="Ai_Stop.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>停止生成</value>
+  </data>
+  <data name="Ai_DeepThinkButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>深度思考</value>
+  </data>
+  <data name="Ai_DeepThinkButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>多花一点时间，给出更完整的推理</value>
+  </data>
+  <data name="Ai_ComposerHint.Text" xml:space="preserve">
+    <value>Enter 发送 · Shift+Enter 换行</value>
+  </data>
+  <data name="Ai_AssistantName.Text" xml:space="preserve">
+    <value>AI 抖音</value>
+  </data>
+  <data name="Ai_DeepThinkTag.Text" xml:space="preserve">
+    <value>深度思考</value>
+  </data>
+  <data name="Ai_Thinking.Text" xml:space="preserve">
+    <value>正在翻抖音…</value>
+  </data>
+  <data name="Ai_Failed" xml:space="preserve">
+    <value>没能答上来</value>
+  </data>
+  <data name="Ai_Stopped" xml:space="preserve">
+    <value>已停止生成</value>
+  </data>
+  <data name="Ai_EmptyAnswer" xml:space="preserve">
+    <value>这一问没有取到回答，换个问法再试试</value>
+  </data>
+  <data name="Ai_Retry.Content" xml:space="preserve">
+    <value>重新问一次</value>
+  </data>
+  <data name="Ai_VideosHeader.Text" xml:space="preserve">
+    <value>相关视频</value>
+  </data>
+  <data name="Ai_SuggestionsHeader.Text" xml:space="preserve">
+    <value>你可能还想问</value>
+  </data>
+  <data name="Ai_VideoUntitled" xml:space="preserve">
+    <value>抖音视频</value>
+  </data>
+  <data name="Ai_ScrollLatest.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>回到最新</value>
+  </data>
+  <data name="Ai_ScrollLatest.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>回到最新</value>
+  </data>
+  <data name="Ai_NoticeVideoTitle" xml:space="preserve">
+    <value>视频没能打开</value>
+  </data>
+  <data name="Ai_NoticeVideoMessage" xml:space="preserve">
+    <value>取不到这条视频的详情，稍后再试一次。</value>
+  </data>
+  <data name="Ai_PaneToggle.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>显示或隐藏历史对话</value>
+  </data>
+  <data name="Ai_PaneToggle.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>历史对话</value>
+  </data>
+  <data name="Ai_PaneNewChat.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>新建对话</value>
+  </data>
+  <data name="Ai_PaneNewChatText.Text" xml:space="preserve">
+    <value>新建对话</value>
+  </data>
+  <data name="Ai_HistoryHeader.Text" xml:space="preserve">
+    <value>历史对话</value>
+  </data>
+  <data name="Ai_HistoryEmpty.Text" xml:space="preserve">
+    <value>还没有历史对话</value>
+  </data>
+  <data name="Ai_HistoryToday" xml:space="preserve">
+    <value>今天</value>
+  </data>
+  <data name="Ai_HistoryYesterday" xml:space="preserve">
+    <value>昨天</value>
+  </data>
+  <data name="Ai_HistoryDateFormat" xml:space="preserve">
+    <value>M月d日</value>
   </data>
 </root>

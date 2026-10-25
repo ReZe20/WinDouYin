@@ -88,18 +88,18 @@ public sealed partial class FeaturedFeedPage : Page
 
     /// <summary>"更多信息"那一块把盒子撑开的时长（收缩时同档落回去）。撑开过程中里面的字被面板包着，
     /// 涨出来一行露出一行，不做淡入。</summary>
-    private const int GrowExtraOpenMilliseconds = 420;
+    private const int GrowExtraOpenMilliseconds = HoverGrowKit.ExtraOpenMilliseconds;
 
     /// <summary>封面两枚角标（点赞/时长）淡出与淡回的时长：与"更多信息"撑开同一拍。要改手感就改这个数。</summary>
-    private const int GrowBadgeFadeMilliseconds = 420;
+    private const int GrowBadgeFadeMilliseconds = HoverGrowKit.BadgeFadeMilliseconds;
 
     /// <summary>标准鼠标滚轮一格 = delta 120（与舞台页换台用的同一口径）。</summary>
-    private const int WheelNotch = 120;
+    private const int WheelNotch = HoverGrowKit.WheelNotch;
 
     /// <summary>在浮层上滚一格推多少像素。这一发没法照抄列表自己的手感（ScrollViewer 那套按系统行高算，
     /// 不对外给），先按一格 120px 落；手感要调就改这个数。而且只有这一格走它 —— 收掉浮层之后
     /// GrowHost 关掉命中测试，后面的滚轮就落回列表自己了。</summary>
-    private const double GrowWheelPixelsPerNotch = 120;
+    private const double GrowWheelPixelsPerNotch = HoverGrowKit.WheelPixelsPerNotch;
 
     /// <summary>卡面标题那格固定 40 高（小卡信息区 82 = 8 + 40 + 4 + 20 + 10）。浮层第一帧要压在同一个数上，
     /// 展开时放开到整条标题的实际高度（不限行，长标题也要完整露出来）。</summary>
@@ -1817,58 +1817,20 @@ public sealed partial class FeaturedFeedPage : Page
     }
 
     /// <summary>
-    /// 布局属性（Height 这一类）用的补间：必须开 <see cref="DoubleAnimation.EnableDependentAnimation"/>，
-    /// 否则这一发根本不动（MainWindow 的 AnimateDependent 同一口径）。
-    /// 样条关键帧吃不下布局属性，曲线只能在 <see cref="EasingFunction"/> 家族里挑，
-    /// 取 CubicEase 的 EaseOut 近似规范那条"点到点"（起点近线性、结尾强减速）。
+    /// 布局属性（Height 这一类）用的补间，以及 Fluent motion 那两条三次贝塞尔：
+    /// 口径都在 <see cref="HoverGrowKit"/>，本页只留名字（AI 抖音页的浮卡走同一份，两页不许把曲线抄成两本账）。
     /// </summary>
-    private static Timeline DependentTimeline(double from, double to, int milliseconds, int delayMilliseconds)
-        => new DoubleAnimation
-        {
-            From = from,
-            To = to,
-            Duration = TimeSpan.FromMilliseconds(milliseconds),
-            BeginTime = TimeSpan.FromMilliseconds(delayMilliseconds),
-            EnableDependentAnimation = true,
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-        };
+    private static Timeline DependentTimeline(double from, double to, int milliseconds, int delayMilliseconds) =>
+        HoverGrowKit.Dependent(from, to, milliseconds, delayMilliseconds);
+
+    private static Timeline GrowTimeline(double from, double to, int milliseconds, int delayMilliseconds, bool entering) =>
+        HoverGrowKit.Timeline(from, to, milliseconds, delayMilliseconds, entering);
 
     /// <summary>
-    /// Fluent motion 规范那两条三次贝塞尔，用 <see cref="SplineDoubleKeyFrame.KeySpline"/> 落进 Storyboard：
-    /// 展开 = "现有元素点到点" cubic-bezier(0.55,0.55,0,1)，收起 = "直接退出" cubic-bezier(0,0,0,1)。
-    /// <see cref="DoubleAnimation"/> 的 EasingFunction 家族里没有这两条，只有样条关键帧吃得下
-    /// （FollowingPage 的拖拽跟手用的也是这一张）。每条动画各造一份，关键帧对象不共享。
-    /// </summary>
-    private static Timeline GrowTimeline(double from, double to, int milliseconds, int delayMilliseconds, bool entering)
-    {
-        var board = new DoubleAnimationUsingKeyFrames
-        {
-            Duration = TimeSpan.FromMilliseconds(milliseconds),
-            BeginTime = TimeSpan.FromMilliseconds(delayMilliseconds),
-        };
-
-        board.KeyFrames.Add(new SplineDoubleKeyFrame
-        {
-            KeyTime = KeyTime.FromTimeSpan(TimeSpan.Zero),
-            Value = from,
-        });
-        board.KeyFrames.Add(new SplineDoubleKeyFrame
-        {
-            KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(milliseconds)),
-            Value = to,
-            KeySpline = entering
-                ? new KeySpline { ControlPoint1 = new Point(0.55, 0.55), ControlPoint2 = new Point(0, 1) }
-                : new KeySpline { ControlPoint1 = new Point(0, 0), ControlPoint2 = new Point(0, 1) },
-        });
-
-        return board;
-    }
-
-    /// <summary>
-    /// 把缩放原点按"整页塞不塞得下"偏一偏：多出来那一圈往有空间的那侧长，位置一动不动。
-    /// 区间容得下理想值（封面中心）就一点都不偏 —— 绝大多数卡片走的是这一条，观感与原来一致。
-    /// 两头都不够（卡片本来就快占满一页）时保持理想值：宁可被窗口切掉一点，也不动第一帧。
-    /// 可用区间一律夹在 0..1 内 —— 原点跑到元素外面，整张就会跟着平移，等于把老毛病换个方向再犯一遍。
+    /// 把缩放原点按"整页塞不塞得下"偏一偏（算法在 <see cref="HoverGrowKit.BiasOrigin"/>）：
+    /// 多出来那一圈往有空间的那侧长，位置一动不动。区间容得下理想值（封面中心）就一点都不偏 ——
+    /// 绝大多数卡片走的是这一条，观感与原来一致。两头都不够（卡片本来就快占满一页）时保持理想值：
+    /// 宁可被窗口切掉一点，也不动第一帧。
     /// </summary>
     private Point BiasOrigin(Point ideal, Rect slot, double width, double height)
     {
@@ -1888,43 +1850,13 @@ public sealed partial class FeaturedFeedPage : Page
             page = new Rect(0, 0, PreviewHost.ActualWidth, PreviewHost.ActualHeight);
         }
 
-        return new Point(
-            BiasAxis(ideal.X, slot.X, slot.X + width, page.X, page.X + page.Width, width * (GrowCardScale - 1)),
-            BiasAxis(ideal.Y, slot.Y, slot.Y + height, page.Y, page.Y + page.Height, height * (GrowCardScale - 1)));
+        return HoverGrowKit.BiasOrigin(ideal, slot, width, height, page, GrowCardScale);
     }
 
-    /// <summary>单轴的原点区间：往负方向最多吃掉"这一侧还剩多少页"，往正方向同理（都是按放大多出来那圈分的账）。</summary>
-    private static double BiasAxis(double ideal, double from, double to, double pageFrom, double pageTo, double extra)
-    {
-        if (extra <= 0)
-        {
-            return ideal;
-        }
-
-        double max = Math.Clamp((from - pageFrom) / extra, 0, 1);
-        double min = Math.Clamp(1 - (pageTo - to) / extra, 0, 1);
-        if (min > max)
-        {
-            return ideal;
-        }
-
-        return Math.Clamp(ideal, min, max);
-    }
-
-    /// <summary>缩放原点 = 封面那一格的中心（横向居中、纵向取封面中心）。这样展开时封面钉在原地，
-    /// 只有下面与两侧长出去；拿不到封面（模板没实例化）就退回整张的中心。</summary>
-    private Point CoverCenterOrigin(double floatHeight)
-    {
-        if (floatHeight <= 0 || FindByName(GrowFloat, "GrowCover") is not FrameworkElement cover
-            || cover.ActualHeight <= 0)
-        {
-            return new Point(0.5, 0.5);
-        }
-
-        Rect box = cover.TransformToVisual(GrowFloat)
-            .TransformBounds(new Rect(0, 0, cover.ActualWidth, cover.ActualHeight));
-        return new Point(0.5, Math.Clamp((box.Y + box.Height / 2) / floatHeight, 0, 1));
-    }
+    /// <summary>缩放原点 = 封面那一格的中心（算法在 <see cref="HoverGrowKit.CoverCenterOrigin"/>）：
+    /// 这样展开时封面钉在原地，只有下面与两侧长出去；拿不到封面（模板没实例化）就退回整张的中心。</summary>
+    private Point CoverCenterOrigin(double floatHeight) =>
+        HoverGrowKit.CoverCenterOrigin(GrowFloat, FindByName(GrowFloat, "GrowCover"), floatHeight);
 
     private void OnCardClick(object sender, RoutedEventArgs e)
     {
@@ -1975,23 +1907,8 @@ public sealed partial class FeaturedFeedPage : Page
         Clipboard.SetContent(package);
     }
 
-    private static FrameworkElement? FindByName(DependencyObject root, string name)
-    {
-        int count = VisualTreeHelper.GetChildrenCount(root);
-        for (int i = 0; i < count; i++)
-        {
-            DependencyObject child = VisualTreeHelper.GetChild(root, i);
-            if (child is FrameworkElement element && element.Name == name)
-            {
-                return element;
-            }
-
-            if (FindByName(child, name) is { } nested)
-            {
-                return nested;
-            }
-        }
-
-        return null;
-    }
+    /// <summary>按 x:Name 在子树里找一件浮卡部件（两层底、撑开那几截、视频占位都靠名字拿）。
+    /// 实现共用 <see cref="HoverGrowKit.FindByName"/>：AI 抖音页那枚浮卡走的是同一套找法。</summary>
+    private static FrameworkElement? FindByName(DependencyObject root, string name) =>
+        HoverGrowKit.FindByName(root, name);
 }
