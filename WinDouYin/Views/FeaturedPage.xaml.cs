@@ -228,6 +228,19 @@ public sealed partial class FeaturedPage : Page
 
     private void SaveScroll(string tag, double offset) => _scrollOffsets[tag] = offset;
 
+    /// <summary>刷新钮：内容页在就让它重取当前分类第一页，不在就按当前分类重开一页。</summary>
+    private async void OnRefreshClick(object sender, RoutedEventArgs e)
+    {
+        if (FeedHost.Content is FeaturedFeedPage page)
+        {
+            await page.RefreshAsync();
+        }
+        else
+        {
+            NavigateTo(_selectedIndex < 0 ? 0 : _selectedIndex, animate: false);
+        }
+    }
+
     /// <summary>进播放页：内容页在子 Frame 里拿不到主窗口那枚 Frame，由外壳代劳。
     /// 上下文用内容页自己那份 Rows（转场里 ViewModel.Items 可能已经是新分类的）。</summary>
     private void OpenVideo(FeaturedRow row, IReadOnlyList<FeaturedRow> rows)

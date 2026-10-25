@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Navigation;
 using WinDouYin.Contracts;
@@ -18,7 +19,7 @@ public sealed partial class LivePage : Page
 {
     private Frame _sectionHost;
     private bool _building;
-    private bool _loaded;
+    private int _selectedIndex = -1;
 
     public LivePage()
     {
@@ -41,8 +42,6 @@ public sealed partial class LivePage : Page
 
     private void OnPageLoaded(object sender, RoutedEventArgs e)
     {
-        _loaded = true;
-
         // 壳页在缓存里来回挂载：事件订阅做幂等
         ViewModel.RoomOpenRequested -= OnRoomOpenRequested;
         ViewModel.RoomOpenRequested += OnRoomOpenRequested;
@@ -51,11 +50,11 @@ public sealed partial class LivePage : Page
 
         SyncSelected();
         EnsureContent();
+        UpdateSectionScrollButtons();
     }
 
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
-        _loaded = false;
         ViewModel.RoomOpenRequested -= OnRoomOpenRequested;
         ViewModel.CachePolicyChanged -= OnCachePolicyChanged;
     }
@@ -109,6 +108,8 @@ public sealed partial class LivePage : Page
         {
             _building = false;
         }
+
+        BringSelectedSectionIntoView();
     }
 
     /// <summary>首次进场/缓存回场：子 Frame 没有内容就把当前分类铺上去（不带转场）。</summary>
@@ -134,6 +135,12 @@ public sealed partial class LivePage : Page
         }
 
         LiveSection section = ViewModel.Find(tag);
+        int index = IndexOf(section);
+        if (index < 0 || index == _selectedIndex)
+        {
+            return;
+        }
+
         if (_sectionHost.Content is LiveFeedPage current
             && string.Equals(current.State.Section.Tag, section.Tag, StringComparison.Ordinal))
         {
@@ -141,9 +148,13 @@ public sealed partial class LivePage : Page
             return;
         }
 
-        int direction = IndexOf(section) >= IndexOf(ViewModel.Find(ViewModel.SelectedTag)) ? 1 : -1;
+        // 与精选页同一口径：点页签一律走滑动转场，往右翻 FromRight、往左翻 FromLeft；
+        // 首屏/换号重铺才用 Suppress（见 EnsureContent / OnCachePolicyChanged）。
+        int direction = index > _selectedIndex ? 1 : -1;
         ViewModel.Select(section);
-        NavigateSection(section, animate: _loaded, direction);
+        NavigateSection(section, animate: true, direction);
+        BringSelectedSectionIntoView();
+        UpdateSectionScrollButtons();
     }
 
     private int IndexOf(LiveSection section)
@@ -170,6 +181,7 @@ public sealed partial class LivePage : Page
             }
             : new SuppressNavigationTransitionInfo();
 
+        _selectedIndex = IndexOf(section);
         _sectionHost.Navigate(typeof(LiveFeedPage), new LiveFeedArgs(section), transition);
         _sectionHost.BackStack.Clear();
     }
@@ -206,5 +218,82 @@ public sealed partial class LivePage : Page
 
         ViewModel.Select(section);
         NavigateSection(section, animate: false, direction: 1);
+    }
+
+    /// <summary>
+    /// 分类条窄窗口会溢出（SelectorBar 自己不会重排）：两枚滚动钮只在真放不下时出现，
+    /// 滚到哪头就禁用哪头。判溢出时把钮本身占的宽加回去 —— 否则钮一出现，视口变窄，
+    /// 明明够宽也会一直留着钮。
+    /// </summary>
+    private void UpdateSectionScrollButtons()
+    {
+        double buttonSpace =
+            (SectionScrollBack.Visibility == Visibility.Visible ? 36 : 0)
+            + (SectionScrollForward.Visibility == Visibility.Visible ? 36 : 0);
+
+        if (SectionScroll.ExtentWidth <= SectionScroll.ViewportWidth + buttonSpace + 0.5)
+        {
+            SectionScrollBack.Visibility = Visibility.Collapsed;
+            SectionScrollForward.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        SectionScrollBack.Visibility = Visibility.Visible;
+        SectionScrollForward.Visibility = Visibility.Visible;
+
+        double max = SectionScroll.ScrollableWidth;
+        SectionScrollBack.IsEnabled = SectionScroll.HorizontalOffset > 0.5;
+        SectionScrollForward.IsEnabled = SectionScroll.HorizontalOffset < max - 0.5;
+    }
+
+    private void OnSectionScrollChanged(object sender, ScrollViewerViewChangedEventArgs e) =>
+        UpdateSectionScrollButtons();
+
+    private void OnSectionScrollSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateSectionScrollButtons();
+
+        // 窗口一变，选中的那枚可能被裁到视口外：拉回来（已经完整可见时 StartBringIntoView 不动）。
+        // 这一发不用动画，连续拖窗口尺寸时不跟着一跳一跳。
+        BringSelectedSectionIntoView(animate: false);
+    }
+
+    private void OnSectionScrollBack(object sender, RoutedEventArgs e) =>
+        ScrollSectionsBy(-SectionScroll.ViewportWidth * 0.66);
+
+    private void OnSectionScrollForward(object sender, RoutedEventArgs e) =>
+        ScrollSectionsBy(SectionScroll.ViewportWidth * 0.66);
+
+    /// <summary>分类条上的滚轮横着滚（一格 = delta 像素，与精选页同一口径）；滚不动就不吃事件。</summary>
+    private void OnSectionWheel(object sender, PointerRoutedEventArgs e)
+    {
+        if (SectionScroll.ScrollableWidth <= 0.5)
+        {
+            return;
+        }
+
+        int delta = e.GetCurrentPoint(SectionScroll).Properties.MouseWheelDelta;
+        if (delta == 0)
+        {
+            return;
+        }
+
+        ScrollSectionsBy(-delta);
+        e.Handled = true;
+    }
+
+    private void ScrollSectionsBy(double pixels)
+    {
+        double target = Math.Clamp(SectionScroll.HorizontalOffset + pixels, 0, SectionScroll.ScrollableWidth);
+        SectionScroll.ChangeView(target, null, null, disableAnimation: false);
+    }
+
+    /// <summary>键盘换分类或换号重铺到别处时，把选中那枚滚回可见区。</summary>
+    private void BringSelectedSectionIntoView(bool animate = true)
+    {
+        if (SectionBar.SelectedItem is UIElement item)
+        {
+            item.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = animate });
+        }
     }
 }

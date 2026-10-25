@@ -20,7 +20,7 @@ public sealed record MusicDetailArgs(string MusicId, string Cover = "");
 /// <summary>
 /// 音乐页：封面/曲名/作者 + 播放（裸 MediaPlayer，音频没有画面可挂）+ 复制音频链接。
 /// 下半屏是这条音乐下的作品网格：进页三波逐步预载、滚动到离底 600px 就续拉（页面走在用户前面）；
-/// 悬停满 1 秒浮起的详情卡整套照抄精选页（FeaturedFeedPage），取值逐项对齐。
+/// 悬停满 0.5 秒浮起的详情卡整套照抄精选页（FeaturedFeedPage），取值逐项对齐。
 /// 数据走 <see cref="MusicDetailViewModel"/>（music/detail）；音频地址是静态 CDN，拿来即放。
 /// </summary>
 public sealed partial class MusicDetailPage : Page
@@ -34,19 +34,19 @@ public sealed partial class MusicDetailPage : Page
     public MusicDetailViewModel ViewModel { get; } = new();
 
     // ===== 悬停展开卡（与精选页同一套，形状照 FeaturedGrowCardTemplate）=====
-    // 悬停口径：满 1 秒浮详情卡（扫过去的一排不该每张都弹）；已经浮着一张时滑到邻卡只等 0.3 秒就换，
+    // 悬停口径：满 0.5 秒浮详情卡（扫过去的一排不该每张都弹）；已经浮着一张时滑到邻卡只等 0.1 秒就换，
     // 旧的那一枚连同它当下的缩放搬到 GrowGhost 上继续收缩完 —— 浮卡只有 GrowFloat 一枚。
     // 展开/收起只走缩放（1.0↔1.16，原点在封面中心），位置永远取格子：第一帧必须与固态卡逐像素重合。
     // 展开到位比卡面多的那两截（标题超出 45 的部分、卡面上没有的计数行）各自包在 GrowTitle / GrowExtra
     // 里，第一帧按 45 与 0 收着；随后撑到实测高度，透明度全程不动。
     private const double GrowCardScale = 1.16;
     private const double GrowCardRestScale = 1.0;
-    private const int HoverGrowDelayMilliseconds = 1000;
+    private const int HoverGrowDelayMilliseconds = 500;
 
-    /// <summary>已经浮着一张时滑到邻卡：再等这 0.3 秒就换新的那张。要调"连滑换卡"的手感就改这个数。</summary>
-    private const int HoverGrowSwitchDelayMilliseconds = 300;
+    /// <summary>已经浮着一张时滑到邻卡：再等这 0.1 秒就换新的那张。要调"连滑换卡"的手感就改这个数。</summary>
+    private const int HoverGrowSwitchDelayMilliseconds = 100;
 
-    private const int HoverGrowMilliseconds = 1000;
+    private const int HoverGrowMilliseconds = 800;
     private const int HoverCollapseMilliseconds = 1000;
 
     /// <summary>撑开那两截的时长（收缩时同档落回去）。涨出来一行露出一行，不做淡入。</summary>
@@ -388,7 +388,7 @@ public sealed partial class MusicDetailPage : Page
             return;
         }
 
-        // 进来时浮层是不是已经展开着（或正在收起）—— 决定这次等待是 0.3 秒还是满 1 秒
+        // 进来时浮层是不是已经展开着（或正在收起）—— 决定这次等待是 0.1 秒还是满 0.5 秒
         FrameworkElement? lastGrowCard = _growCard ?? _growClosingCard;
         bool wasGrown = (_growShowing || _growClosing) && !ReferenceEquals(lastGrowCard, root);
 
