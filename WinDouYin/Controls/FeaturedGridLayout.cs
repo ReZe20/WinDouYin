@@ -147,7 +147,8 @@ public sealed partial class FeaturedGridLayout : NonVirtualizingLayout
         return (columns, cellWidth, cardHeight, heroWidth, heroHeight, hero);
     }
 
-    private static double HeightFor(int count, double width)
+    /// <summary>给定格数与内容宽，这套布局要占的高度。骨架屏按视口补格数时用它，免得按整行加、多出一截滚动条。</summary>
+    public static double HeightFor(int count, double width)
     {
         if (count <= 0)
         {

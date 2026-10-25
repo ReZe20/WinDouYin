@@ -540,11 +540,13 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <!-- 输入框交回影子控件 ChatInputBox：Windows 档就是系统 RichEditBox（卡底、描边、悬停与焦点态
-                         都用控件自带的，表情是真图插进来），Skia 档换成 TextBox——Uno 的 RichEditBox.Document
-                         取值当场抛、TextChanged 是空转。高度都不写死：随输入折行自动长高，到 MaxHeight 后内部滚动，
-                         清空后缩回一行。 -->
-                    <controls:ChatInputBox x:Name="ChatInput"
+                    <!-- 输入框用系统 RichEditBox（卡底、描边、悬停与焦点态都用控件自带的，表情是真图插进来）。
+                         曾经的影子类 ChatInputBox 顶在这里 Windows 档进聊天视图首用就裸抛"不支持此接口"
+                         （0x80004001 QI 失败，与 TitleBar/Layout 两发同族）。Skia 档仍要 TextBox 替身，
+                         那份在 Uno 头自己的副本 Platform\MessagesPanel.xaml（照 MfStageControl 替身先例，
+                         改这格要两份成对搬）。高度都不写死：随输入折行自动长高，到 MaxHeight 后内部滚动，
+                         清空后缩回。 -->
+                    <RichEditBox x:Name="ChatInput"
                                  MinHeight="40"
                                  MaxHeight="120"
                                  Padding="10,8,6,8"
@@ -709,7 +711,7 @@
                                 </Grid>
                             </Flyout>
                         </FlyoutBase.AttachedFlyout>
-                    </controls:ChatInputBox>
+                    </RichEditBox>
 
                     <!-- 命令行：表情在左；发送是主操作，用带文字的 Accent 按钮放在右。 -->
                     <Grid Grid.Row="1">

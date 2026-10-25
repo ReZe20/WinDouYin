@@ -500,7 +500,11 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>取输入框正文：标签字符还原成 [码]，图片占位符与段落符丢掉。Skia 档本来就是纯文本码。</summary>
+#if HAS_UNO
     private static string ChatBoxText(ChatInputBox box)
+#else
+    private static string ChatBoxText(RichEditBox box)
+#endif
     {
 #if HAS_UNO
         return box.Text;

@@ -86,6 +86,15 @@ public sealed partial class MainWindow : Window
         SuggestFlyout.ShouldConstrainToRootBounds = true;
 #endif
 
+        // 搜索历史胶囊的换行布局按档各给一枚（同上一条的理由：XAML 不能条件编译，而这枚布局要在
+        // Windows 档用系统的、Uno 档用自算的）。数值与原来写在 XAML 里的逐字一致：
+        // ItemsJustification=Start、ItemsStretch=None 本来就是文档默认值，这里不用写。
+#if HAS_UNO
+        HistoryList.Layout = new TagsFlowLayout();
+#else
+        HistoryList.Layout = new LinedFlowLayout { MinItemSpacing = 8, LineSpacing = 6 };
+#endif
+
         // 页脚「账号」用登录账号的头像做图标；登录/退出时由 LoginVM 的属性通知带过来
         _accountNavItem = FindNavItem("Account") as NavItem;
         SyncAccountAvatar();

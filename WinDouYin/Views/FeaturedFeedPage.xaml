@@ -614,26 +614,29 @@
                                                                          Background="{ThemeResource ControlStrongStrokeColorDefaultBrush}"
                                                                          Foreground="{ThemeResource AccentFillColorDefaultBrush}"
                                                                          IsHitTestVisible="False" />
-
-                                                            <Border x:Name="HeroSeekTip"
-                                                                    HorizontalAlignment="Left"
-                                                                    VerticalAlignment="Bottom"
-                                                                    Margin="0,0,0,20"
-                                                                    Padding="6,2"
-                                                                    Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
-                                                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                                                    BorderThickness="1"
-                                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                                    Visibility="Collapsed"
-                                                                    IsHitTestVisible="False">
-                                                                <Border.RenderTransform>
-                                                                    <TranslateTransform />
-                                                                </Border.RenderTransform>
-                                                                <TextBlock x:Name="HeroSeekTipText"
-                                                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                                            </Border>
                                                         </Grid>
+
+                                                        <!-- 拖动时跟着指针走的时长提示。必须摆在 HeroSeekHost 这枚 14px 高的命中区
+                                                             外面（与浮层 GrowSeekTip 同一写法）：它要向上探出 20px，装在命中区里
+                                                             会被布局裁掉，看着就是"这条进度条没有 tooltip"。 -->
+                                                        <Border x:Name="HeroSeekTip"
+                                                                HorizontalAlignment="Left"
+                                                                VerticalAlignment="Bottom"
+                                                                Margin="0,0,0,20"
+                                                                Padding="6,2"
+                                                                Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                                                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                                Visibility="Collapsed"
+                                                                IsHitTestVisible="False">
+                                                            <Border.RenderTransform>
+                                                                <TranslateTransform />
+                                                            </Border.RenderTransform>
+                                                            <TextBlock x:Name="HeroSeekTipText"
+                                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                        </Border>
                                                     </Grid>
                                                 </controls:AspectRatioPanel>
                                             </Border>

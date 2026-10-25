@@ -75,17 +75,16 @@ public sealed partial class FeaturedFeedPage : Page
     /// 淡出后视频起播，卡面是干净的。淡的时候浮层是实心的、又比卡面大，全程把固态卡整个盖住，
     /// 淡的这份不会挨着一份看得见的"真的那份"，不会有错位双份。
     /// </summary>
-    /// <summary>展开/收起的数值口径全在 <see cref="HoverGrowKit"/>：这两页不许各自抄一份曲线。</summary>
-    private const double GrowCardScale = HoverGrowKit.CardScale;
-    private const double GrowCardRestScale = HoverGrowKit.CardRestScale;
-    private const int HoverGrowDelayMilliseconds = HoverGrowKit.HoverDelayMilliseconds;
+    private const double GrowCardScale = 1.16;
+    private const double GrowCardRestScale = 1.0;
+    private const int HoverGrowDelayMilliseconds = 500;
 
-    /// <summary>已经浮着一张时滑到邻卡：再等这 0.3 秒就换新的那张（首次唤出仍是 <see cref="HoverGrowDelayMilliseconds"/>）。
+    /// <summary>已经浮着一张时滑到邻卡：再等这 0.1 秒就换新的那张（首次唤出仍是 <see cref="HoverGrowDelayMilliseconds"/>）。
     /// 要调"连滑换卡"的手感就改这个数。</summary>
-    private const int HoverGrowSwitchDelayMilliseconds = HoverGrowKit.HoverSwitchDelayMilliseconds;
+    private const int HoverGrowSwitchDelayMilliseconds = 100;
 
-    private const int HoverGrowMilliseconds = HoverGrowKit.GrowMilliseconds;
-    private const int HoverCollapseMilliseconds = HoverGrowKit.CollapseMilliseconds;
+    private const int HoverGrowMilliseconds = 800;
+    private const int HoverCollapseMilliseconds = 1000;
 
     /// <summary>"更多信息"那一块把盒子撑开的时长（收缩时同档落回去）。撑开过程中里面的字被面板包着，
     /// 涨出来一行露出一行，不做淡入。</summary>
@@ -176,7 +175,7 @@ public sealed partial class FeaturedFeedPage : Page
     {
         InitializeComponent();
 
-        // 悬停计时器：首次满 1 秒才放大，已经浮着一张时滑到邻卡只等 0.3 秒（进每张卡时重设，
+        // 悬停计时器：首次满 0.5 秒才放大，已经浮着一张时滑到邻卡只等 0.1 秒（进每张卡时重设，
         // 同一枚计时器服务整页：同时只可能有一张卡在等）
         _hoverGrowTimer = DispatcherQueue.CreateTimer();
         _hoverGrowTimer.Interval = TimeSpan.FromMilliseconds(HoverGrowDelayMilliseconds);
@@ -269,6 +268,23 @@ public sealed partial class FeaturedFeedPage : Page
     /// <summary>外壳缓存回场时补一次滚动位置（窗口重排后 ScrollViewer 自己不一定还停在原处）。</summary>
     public void RestoreScrollFrom(double offset) => RestoreScroll(offset);
 
+    /// <summary>壳页那颗刷新按钮：重取当前分类第一页（旧内容留到新页落地再换），落地后回到顶端。</summary>
+    public async Task RefreshAsync()
+    {
+        if (_category is null)
+        {
+            return;
+        }
+
+        await ViewModel.RefreshAsync(_category);
+
+        if (_args is { } args && args.Epoch == ViewModel.Epoch)
+        {
+            FeedScroll.ChangeView(null, 0, null, disableAnimation: true);
+            args.SaveScroll(args.Category.Tag, 0);
+        }
+    }
+
     private void OnFeedLoaded(object sender, RoutedEventArgs e)
     {
         _loaded = true;
@@ -309,9 +325,10 @@ public sealed partial class FeaturedFeedPage : Page
         bool show = Rows.Count == 0 && _switching;
         SkeletonRepeater.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
 
-        if (show && _loaded)
+        if (show)
         {
-            if (!_skeletonActive)
+            QueueSkeletonFit();
+            if (_loaded && !_skeletonActive)
             {
                 _skeletonActive = true;
                 BeginSkeletonPulse();
@@ -320,6 +337,58 @@ public sealed partial class FeaturedFeedPage : Page
         else
         {
             StopSkeletonPulse();
+        }
+    }
+
+    /// <summary>
+    /// 骨架屏铺满视口：列数与真网格同一套账（<see cref="FeaturedGridLayout.ColumnsFor"/>），
+    /// 从 8 格起按 <see cref="FeaturedGridLayout.HeightFor"/> 一格一格加到够高 ——
+    /// 不按整行加，免得骨架比视口多出一截、加载时先冒一条滚动条。窗口变化/骨架亮起时都重算。
+    /// </summary>
+    private void QueueSkeletonFit() =>
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, FitSkeletonSlots);
+
+    private void FitSkeletonSlots()
+    {
+        if (!_loaded || SkeletonRepeater.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        double width = FeaturedRepeater.ActualWidth;
+        if (width <= 0)
+        {
+            width = FeedScroll.ViewportWidth > 48 ? FeedScroll.ViewportWidth - 48 : FeedScroll.ActualWidth - 48;
+        }
+
+        double viewport = FeedScroll.ViewportHeight > 0 ? FeedScroll.ViewportHeight : FeedScroll.ActualHeight;
+        if (width <= 0 || viewport <= 0)
+        {
+            return;
+        }
+
+        int columns = FeaturedGridLayout.ColumnsFor(width);
+        int count = Math.Max(8, columns * 2);
+        double bottomPadding = FeedScroll.Padding.Bottom;
+        while (count < 60 && FeaturedGridLayout.HeightFor(count, width) + bottomPadding < viewport)
+        {
+            count++;
+        }
+
+        SetSkeletonSlotCount(count);
+    }
+
+    private void SetSkeletonSlotCount(int count)
+    {
+        count = Math.Max(1, count);
+        while (SkeletonSlots.Count < count)
+        {
+            SkeletonSlots.Add(SkeletonSlots.Count);
+        }
+
+        while (SkeletonSlots.Count > count)
+        {
+            SkeletonSlots.RemoveAt(SkeletonSlots.Count - 1);
         }
     }
 
@@ -447,6 +516,7 @@ public sealed partial class FeaturedFeedPage : Page
         // 窗口一动，浮着的详情卡就找不到北了（它是按被悬停那张卡的格子摆的）
         HideGrowCard();
         UpdateHeroMode();
+        QueueSkeletonFit();
     }
 
     /// <summary>按内容宽切大卡/统一网格。只在 Current 就是本页分类时改账 —— 转场里的旧页不许改新页的。</summary>
@@ -669,7 +739,9 @@ public sealed partial class FeaturedFeedPage : Page
 
     private void UpdateHeroSeekTip(FrameworkElement strip, double x, double ratio, double width)
     {
-        if (FindByName(strip, "HeroSeekTip") is not Border tip
+        // 提示与命中区是兄弟（14px 的命中区装不下这枚向上探出的气泡），从命中区的父级找
+        if (VisualTreeHelper.GetParent(strip) is not DependencyObject parent
+            || FindByName(parent, "HeroSeekTip") is not Border tip
             || FindByName(tip, "HeroSeekTipText") is not TextBlock text)
         {
             return;
@@ -694,7 +766,8 @@ public sealed partial class FeaturedFeedPage : Page
 
     private void HideHeroSeekTip(FrameworkElement strip)
     {
-        if (FindByName(strip, "HeroSeekTip") is { } tip)
+        if (VisualTreeHelper.GetParent(strip) is DependencyObject parent
+            && FindByName(parent, "HeroSeekTip") is { } tip)
         {
             tip.Visibility = Visibility.Collapsed;
         }
@@ -747,8 +820,8 @@ public sealed partial class FeaturedFeedPage : Page
             return;
         }
 
-        // 进来时浮层是不是已经展开着（或正在收起）—— 决定这次等待是 0.3 秒还是满 1 秒
-        // （ClearHoveredCard 会把它收掉，所以先记下；同一张卡不算换卡，仍按这 1 秒来）
+        // 进来时浮层是不是已经展开着（或正在收起）—— 决定这次等待是 0.1 秒还是满 0.5 秒
+        // （ClearHoveredCard 会把它收掉，所以先记下；同一张卡不算换卡，仍按这 0.5 秒来）
         FrameworkElement? lastGrowCard = _growCard ?? _growClosingCard;
         bool wasGrown = (_growShowing || _growClosing) && !ReferenceEquals(lastGrowCard, root);
 
@@ -785,8 +858,8 @@ public sealed partial class FeaturedFeedPage : Page
             return;
         }
 
-        // 已经浮着一张时滑到邻卡：不用再等满 1 秒（那是"从没浮过"的耐心），但也不当场弹 —— 等 0.3 秒。
-        // 从没浮过就照旧满 1 秒才浮（扫过去的一排不该每张都弹）。
+        // 已经浮着一张时滑到邻卡：不用再等满 0.5 秒（那是"从没浮过"的耐心），但也不当场弹 —— 等 0.1 秒。
+        // 从没浮过就照旧满 0.5 秒才浮（扫过去的一排不该每张都弹）。
         _hoverGrowCard = root;
         _hoverGrowTimer.Stop();
         _hoverGrowTimer.Interval = TimeSpan.FromMilliseconds(

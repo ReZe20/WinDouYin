@@ -183,6 +183,9 @@ public sealed class StubFeed : IDouyinFeed
     public Task<MusicTrack> MusicDetailAsync(string musicId, CancellationToken ct) =>
         Task.FromResult(new MusicTrack(string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, 0));
 
+    public Task<MusicAwemePage> MusicAwemesAsync(string musicId, int cursor, CancellationToken ct) =>
+        Task.FromResult(new MusicAwemePage([], cursor, false));
+
     public Task<MixDetail> MixDetailAsync(string mixId, CancellationToken ct) =>
         Task.FromResult(new MixDetail(
             string.Empty, string.Empty, string.Empty, string.Empty, 0, 0, 0, 0, string.Empty, string.Empty, string.Empty));
