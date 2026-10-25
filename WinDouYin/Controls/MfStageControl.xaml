@@ -1126,8 +1126,17 @@
                     <TextBlock x:Name="RepostCount" Text="0" FontSize="11" Foreground="#FFFFFFFF" HorizontalAlignment="Center" />
                 </StackPanel>
             </Button>
+        </StackPanel>
 
-            <!-- 音频入口：这条作品带的 BGM（圆角方形里放音乐封面；原声帖的封面实测是作者头像）。
+        <!-- 音频入口：独立贴舞台右下角（不进右排流——塞进 RightRail 等于把那五枚整体抬高 60px；
+             这是底对齐的竖排，加一枚就往上涨）。进不了右排的流量、只能悬在角上：
+             底部控制面板上浮时正好压住这一角，所以面板一出就淡出并停用（ShowPanel/TryHidePanel）。 -->
+        <StackPanel x:Name="MusicTileHost"
+                    Width="60"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Bottom"
+                    Margin="0,0,0,16">
+            <!-- 这条作品带的 BGM（圆角方形里放音乐封面；原声帖的封面实测是作者头像）。
                  music_id 没解出来整块不摆；有封面放封面、没封面露音符字形。点开进音乐页。 -->
             <Button x:Name="MusicTileButton"
                     Style="{StaticResource PanelBtnStyle}"
