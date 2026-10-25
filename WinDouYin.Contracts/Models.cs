@@ -153,6 +153,26 @@ public sealed record FollowFeedPage(
 public sealed record FamiliarFeedPage(
     IReadOnlyList<VideoCard> Videos, long NextCursor, bool HasMore, int StatusCode, string Note);
 
+/// <summary>
+/// 热门直播里的一间直播间。WebRid 是网页端进房键；HlsUrl 是可直接交给 MediaPlayer 的拉流地址。
+/// 热门流条目服务端给 status=0（不是"下播"），解析时归一成 2；单房间 enter 的 4 才是已结束。
+/// </summary>
+public sealed record LiveRoom(
+    string WebRid, string RoomId, string Title,
+    string OwnerUid, string OwnerSecUid, string OwnerName, string OwnerAvatar,
+    int UserCount, string Cover, string HlsUrl, int Status)
+{
+    /// <summary>能起播的判据：在播（status=2）且拿到了 HLS 地址。</summary>
+    public bool IsPlayable => Status == 2 && HlsUrl.Length > 0;
+}
+
+/// <summary>一页热门直播。NextMaxTime 原样带回下一发；HasMore 只在服务端说还有时置真。</summary>
+public sealed record LiveFeedPage(
+    IReadOnlyList<LiveRoom> Items, bool HasMore, long NextMaxTime, int StatusCode, string Note);
+
+/// <summary>单房间进房结果。Room 为空时 <see cref="Note"/> 说明是下播还是被挡。</summary>
+public sealed record LiveRoomResult(LiveRoom? Room, int StatusCode, string Note);
+
 /// <summary>私信的一个会话。<see cref="Ticket"/> 与 <see cref="LastSortUs"/> 是发下一条与拉历史要带的东西。</summary>
 public sealed record ImConversation(
     string Id, long ShortId, int Type, string Title, string AvatarUrl, string Preview,

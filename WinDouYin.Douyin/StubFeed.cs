@@ -64,6 +64,16 @@ public sealed class StubFeed : IDouyinFeed
     public Task<FamiliarFeedPage> FamiliarFeedAsync(long cursor, int pullType, CancellationToken ct = default) =>
         Task.FromResult(new FamiliarFeedPage([], 0, false, 0, Msg));
 
+    public Task<LiveFeedPage> LiveFeedAsync(long maxTime, CancellationToken ct = default) =>
+        Task.FromResult(new LiveFeedPage([], false, 0, 0, Msg));
+
+    public Task<LiveFeedPage> LiveCategoryFeedAsync(
+        string partition, int partitionType, long offset, int count = 15, CancellationToken ct = default) =>
+        Task.FromResult(new LiveFeedPage([], false, offset, 0, Msg));
+
+    public Task<LiveRoomResult> LiveRoomEnterAsync(string webRid, CancellationToken ct = default) =>
+        Task.FromResult(new LiveRoomResult(null, 0, Msg));
+
     // ── 点赞 / 收藏 / 历史 ─────────────────────────────────────────
     public Task<(bool Ok, bool Liked, string Note)> LikeAsync(string awemeId, bool like, CancellationToken ct, bool flush = true) =>
         Task.FromResult((false, false, Msg));
