@@ -14,7 +14,7 @@ namespace WinDouYin.Controls;
 /// 对齐与拉伸只有 Start/None 这一种行为（共享 XAML 里写的也正是这一种）。
 /// </summary>
 #if HAS_UNO
-public class TagsFlowLayout : VirtualizingLayout
+public partial class TagsFlowLayout : VirtualizingLayout
 {
     private readonly List<Rect> _slots = new();
 
@@ -73,7 +73,7 @@ public class TagsFlowLayout : VirtualizingLayout
     }
 }
 #else
-public class TagsFlowLayout : LinedFlowLayout
+public partial class TagsFlowLayout : LinedFlowLayout
 {
 }
 #endif

@@ -1,0 +1,271 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="WinDouYin.Views.LiveRoomPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    Background="Black"
+    NavigationCacheMode="Disabled"
+    Loaded="OnPageLoaded"
+    Unloaded="OnPageUnloaded">
+
+    <!--
+        直播观看页：只做"看"的那一半——拉流、起播、退出释放，外加一枚 LIVE 标、
+        作者/标题与在线人数；聊天、礼物、关注这些交互一概不做。
+        舞台与 VideoPage 同一种做法：整页黑底、MediaPlayerElement 按 Uniform 铺满，
+        窗口怎么变都由 Stretch 接住；离场 Pause + Source=null 把流放掉。
+        起播前的空窗摆骨架屏：顶部 LIVE 标、底部作者行与两枚圆形按钮的占位，
+        透明度呼吸 0.55↔1 / 800ms（与精选页、直播宫格逐字同拍）。
+    -->
+    <Page.Resources>
+        <SolidColorBrush x:Key="LiveMediaBadgeBrush" Color="#B3000000" />
+
+        <!-- 媒体叠层上的按钮：固定半透明深底 + 白图标，不随主题翻（浅色主题下浅底白图标会糊掉）。 -->
+        <Style x:Key="LiveOverlayButtonStyle"
+               TargetType="Button"
+               BasedOn="{StaticResource DefaultButtonStyle}">
+            <Setter Property="Width" Value="40" />
+            <Setter Property="Height" Value="40" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="20" />
+            <Setter Property="Background" Value="#66000000" />
+            <Setter Property="BorderBrush" Value="#33FFFFFF" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="White" />
+        </Style>
+
+        <LinearGradientBrush x:Key="LiveTopFadeBrush"
+                             StartPoint="0,0"
+                             EndPoint="0,1">
+            <GradientStop Offset="0" Color="#A6000000" />
+            <GradientStop Offset="1" Color="#00000000" />
+        </LinearGradientBrush>
+
+        <LinearGradientBrush x:Key="LiveBottomFadeBrush"
+                             StartPoint="0,0"
+                             EndPoint="0,1">
+            <GradientStop Offset="0" Color="#00000000" />
+            <GradientStop Offset="0.55" Color="#99000000" />
+            <GradientStop Offset="1" Color="#E6000000" />
+        </LinearGradientBrush>
+    </Page.Resources>
+
+    <Grid x:Name="Root" Background="Black">
+        <!-- 起播前/断流后的底图：封面压暗垫在黑底上，不至于只剩一片纯黑 -->
+        <Image Source="{x:Bind Cover, Mode=OneWay}"
+               Stretch="UniformToFill"
+               Opacity="0.32"
+               IsHitTestVisible="False" />
+
+        <MediaPlayerElement x:Name="Player"
+                            AreTransportControlsEnabled="False"
+                            Stretch="Uniform"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch" />
+
+        <!-- 顶部：LIVE 标 + 在线人数（压在画面上，媒体叠层固定深底白字） -->
+        <Border Height="120"
+                VerticalAlignment="Top"
+                Background="{StaticResource LiveTopFadeBrush}"
+                IsHitTestVisible="False"
+                Visibility="{x:Bind ChromeVisibility, Mode=OneWay}">
+            <StackPanel Margin="20,16,20,0"
+                        Orientation="Horizontal"
+                        Spacing="8"
+                        VerticalAlignment="Top">
+                <Border Padding="8,3"
+                        Background="{ThemeResource SystemFillColorCriticalBrush}"
+                        CornerRadius="{ThemeResource ControlCornerRadius}">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <Ellipse Width="6"
+                                 Height="6"
+                                 Fill="White"
+                                 VerticalAlignment="Center" />
+                        <TextBlock x:Uid="Live_Badge"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="White"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+
+                <Border Padding="8,3"
+                        Background="{StaticResource LiveMediaBadgeBrush}"
+                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                        Visibility="{x:Bind ViewerVisibility, Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <FontIcon FontSize="12"
+                                  Glyph="&#xE7B3;"
+                                  Foreground="White"
+                                  VerticalAlignment="Center" />
+                        <TextBlock Text="{x:Bind ViewerLine, Mode=OneWay}"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="White"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- 底部：作者 + 标题，右侧静音与重连 -->
+        <Border Height="200"
+                VerticalAlignment="Bottom"
+                Background="{StaticResource LiveBottomFadeBrush}"
+                Visibility="{x:Bind ChromeVisibility, Mode=OneWay}">
+            <Grid Margin="20,0,20,20"
+                  VerticalAlignment="Bottom"
+                  ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Border Width="48"
+                        Height="48"
+                        VerticalAlignment="Center"
+                        Background="#66000000"
+                        BorderBrush="#66FFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="24">
+                    <Ellipse Margin="1">
+                        <Ellipse.Fill>
+                            <ImageBrush ImageSource="{x:Bind Avatar, Mode=OneWay}" Stretch="UniformToFill" />
+                        </Ellipse.Fill>
+                    </Ellipse>
+                </Border>
+
+                <StackPanel Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Spacing="4">
+                    <TextBlock Text="{x:Bind OwnerName, Mode=OneWay}"
+                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                               Foreground="White"
+                               MaxLines="1"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind TitleText, Mode=OneWay}"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="#D9FFFFFF"
+                               MaxLines="2"
+                               TextWrapping="Wrap"
+                               TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="2"
+                            Orientation="Horizontal"
+                            Spacing="8"
+                            VerticalAlignment="Bottom">
+                    <Button Style="{StaticResource LiveOverlayButtonStyle}"
+                            AutomationProperties.Name="{x:Bind MuteTooltip, Mode=OneWay}"
+                            ToolTipService.ToolTip="{x:Bind MuteTooltip, Mode=OneWay}"
+                            Click="OnMuteClick">
+                        <FontIcon FontSize="16"
+                                  Glyph="{x:Bind MuteGlyph, Mode=OneWay}"
+                                  Foreground="White" />
+                    </Button>
+
+                    <Button x:Uid="Live_Reconnect"
+                            Style="{StaticResource LiveOverlayButtonStyle}"
+                            Click="OnReconnectClick">
+                        <FontIcon FontSize="16"
+                                  Glyph="&#xE72C;"
+                                  Foreground="White" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 骨架屏：与观看页同构的占位（LIVE 标 / 底部作者行 / 右侧按钮），呼吸与项目同拍 -->
+        <Grid x:Name="SkeletonLayer"
+              Background="#E6000000"
+              IsHitTestVisible="False"
+              Visibility="{x:Bind SkeletonVisibility, Mode=OneWay}">
+            <Grid x:Name="SkeletonContent">
+                <Border Width="96"
+                        Height="26"
+                        Margin="20,16,0,0"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Top"
+                        Background="{ThemeResource TextFillColorTertiaryBrush}"
+                        CornerRadius="4"
+                        Opacity="0.4" />
+
+                <Grid Margin="20,0,20,20"
+                      VerticalAlignment="Bottom"
+                      ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Ellipse Width="48"
+                             Height="48"
+                             VerticalAlignment="Center"
+                             Opacity="0.45"
+                             Fill="{ThemeResource TextFillColorTertiaryBrush}" />
+
+                    <StackPanel Grid.Column="1"
+                                VerticalAlignment="Center"
+                                Spacing="8">
+                        <Border Width="132"
+                                Height="14"
+                                HorizontalAlignment="Left"
+                                Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                CornerRadius="4"
+                                Opacity="0.55" />
+                        <Border Width="248"
+                                Height="11"
+                                HorizontalAlignment="Left"
+                                Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                CornerRadius="4"
+                                Opacity="0.4" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2"
+                                Orientation="Horizontal"
+                                Spacing="8"
+                                VerticalAlignment="Bottom">
+                        <Ellipse Width="40"
+                                 Height="40"
+                                 Opacity="0.35"
+                                 Fill="{ThemeResource TextFillColorTertiaryBrush}" />
+                        <Ellipse Width="40"
+                                 Height="40"
+                                 Opacity="0.35"
+                                 Fill="{ThemeResource TextFillColorTertiaryBrush}" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Grid>
+
+        <!-- 已结束/看不了：盖一层暗底，中间一句说明与重试 -->
+        <Grid Background="#CC000000"
+              Visibility="{x:Bind MessageVisibility, Mode=OneWay}">
+            <StackPanel MaxWidth="400"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Spacing="12">
+                <FontIcon FontSize="44"
+                          Glyph="&#xE8F2;"
+                          Foreground="#80FFFFFF"
+                          HorizontalAlignment="Center" />
+                <TextBlock Text="{x:Bind MessageTitle, Mode=OneWay}"
+                           FontSize="20"
+                           Foreground="White"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap" />
+                <TextBlock Text="{x:Bind MessageDetail, Mode=OneWay}"
+                           Style="{StaticResource BodyTextBlockStyle}"
+                           Foreground="#B3FFFFFF"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap" />
+                <Button x:Uid="Live_Retry"
+                        HorizontalAlignment="Center"
+                        Style="{StaticResource AccentButtonStyle}"
+                        Click="OnRetryClick" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Page>

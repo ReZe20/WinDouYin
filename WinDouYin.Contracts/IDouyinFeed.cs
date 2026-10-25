@@ -46,6 +46,19 @@ public interface IDouyinFeed
 
     Task<FamiliarFeedPage> FamiliarFeedAsync(long cursor, int pullType, CancellationToken ct = default);
 
+    /// <summary>官方热门直播流（匿名即可，靠 live.douyin.com 自举的 ttwid）。maxTime=0 取首页。</summary>
+    Task<LiveFeedPage> LiveFeedAsync(long maxTime, CancellationToken ct = default);
+
+    /// <summary>
+    /// 直播首页的分类流（全部/聊天/音乐/…）：partition 是不带类型前缀的 id（103），
+    /// partitionType=4 是一级分类；续页把上一回的 NextMaxTime 当 offset 传回来。
+    /// </summary>
+    Task<LiveFeedPage> LiveCategoryFeedAsync(
+        string partition, int partitionType, long offset, int count = 15, CancellationToken ct = default);
+
+    /// <summary>按网页端 web_rid 进房，拿最新的 HLS 地址与房间信息。</summary>
+    Task<LiveRoomResult> LiveRoomEnterAsync(string webRid, CancellationToken ct = default);
+
     // ── 点赞 / 收藏 / 历史 ─────────────────────────────────────────
     Task<(bool Ok, bool Liked, string Note)> LikeAsync(string awemeId, bool like, CancellationToken ct, bool flush = true);
 
