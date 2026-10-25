@@ -13,9 +13,10 @@ using WinDouYin.ViewModels;
 namespace WinDouYin.Views;
 
 /// <summary>
-/// 关注页的宿主：左栏列表 + 两页轮换的全屏视频舞台。
+/// 关注页的宿主：一枚 `CompactInline` 档的 SplitView 包住两页轮换的全屏视频舞台。
 /// 舞台换台沿用推荐页那套（两页常驻、幕外预热、按滚轮方向对滑 250ms）；
-/// 官方关注页的列表是 208px 固定栏，收起后换成 72px 头像条。
+/// 左栏走 SplitView.Pane：打开 208 整列表、收起只剩窄条（`FollowRailWidth`），都是挤压内容、不遮盖视频。
+/// 层级上这枚 SplitView 在 VideoPage 之上、窗口那枚消息 SplitView 之内（消息面板仍压过整页）。
 /// </summary>
 public sealed partial class FollowingPage : Page
 {
@@ -57,6 +58,10 @@ public sealed partial class FollowingPage : Page
         InitializeComponent();
         _front = PageA;
         _back = PageB;
+#if HAS_UNO
+        // Skia 档的 Control.OnPointerWheelChanged 是空实现，重写永远不会被调，只能挂路由事件
+        PointerWheelChanged += OnWheel;
+#endif
         ParkBack(1);
         SetStageClip(false);
 
@@ -91,6 +96,8 @@ public sealed partial class FollowingPage : Page
         PageB.CommentsPaneChanged += OnCommentsPaneChanged;
         PageA.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
         PageB.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
+        PageA.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
+        PageB.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
         UserList.Loaded += OnUserListLoaded;
         RailList.Loaded += OnRailListLoaded;
     }
@@ -423,16 +430,27 @@ public sealed partial class FollowingPage : Page
     private double Offset() => (Host.ActualHeight > 0 ? Host.ActualHeight : 640) + CardGap;
 
     /// <summary>
-    /// 页面级滚轮（和推荐页同一条）：舞台与右侧箭头缝都算换台区；
-    /// 指针落在左栏（含收起后的头像条）上时不接，让列表自己的 ScrollViewer 照常滚。
+    /// 页面级滚轮（和推荐页同一条）：舞台整条都算换台区；
+    /// 指针落在左栏（SplitView 的 Pane，含收起后的头像条）上时不接，让列表自己的 ScrollViewer 照常滚。
     /// 播放器自己截走的那几发由 <see cref="OnFrontWheelRolled"/> 补进来。
     /// </summary>
+#if !HAS_UNO
     protected override void OnPointerWheelChanged(PointerRoutedEventArgs e)
     {
         base.OnPointerWheelChanged(e);
+        HandleWheel(e);
+    }
+#else
+    private void OnWheel(object sender, RoutedEventArgs e) => HandleWheel((PointerRoutedEventArgs)e);
+#endif
 
         double sidebarWidth = FollowSplit.IsPaneOpen ? FollowSplit.OpenPaneLength : FollowSplit.CompactPaneLength;
         if (e.GetCurrentPoint(this).Position.X < sidebarWidth)
+    private void HandleWheel(PointerRoutedEventArgs e)
+    {
+        // 栏当下占多宽由 SplitView 自己那两个数给（208 / FollowRailWidth），不另立账。
+        double paneWidth = FollowSplit.IsPaneOpen ? FollowSplit.OpenPaneLength : FollowSplit.CompactPaneLength;
+        if (e.GetCurrentPoint(this).Position.X < paneWidth)
         {
             return;
         }
@@ -845,28 +863,9 @@ public sealed partial class FollowingPage : Page
         });
     }
 
-    private async void OnNextClick(object sender, RoutedEventArgs e)
-    {
-        if (_board is not null || _front.IsSwitching)
-        {
-            return;
-        }
-
-        _direction = 1;
-        await ViewModel.MoveNextAsync();
-    }
-
-    private void OnPreviousClick(object sender, RoutedEventArgs e)
-    {
-        if (_board is not null || _front.IsSwitching)
-        {
-            return;
-        }
-
-        _direction = -1;
-        ViewModel.MovePrevious();
-    }
-
+    // 两层内容都住在同一枚 Pane 里（PaneRoot 恒按 208 布局，收起态由模板裁到 72），
+    // 所以换层就在开关栏这一下里做；先换层再动 IsPaneOpen，收缩那 350ms 里露出来的是
+    // 同色的 PaneBackground，不是一道空白。
     private void OnCollapseClick(object sender, RoutedEventArgs e)
     {
         Sidebar.Visibility = Visibility.Collapsed;

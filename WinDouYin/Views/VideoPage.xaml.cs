@@ -124,4 +124,12 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
 
     private void OnAuthorOpen(object sender, Controls.MfStageControl.AuthorOpenEventArgs e) =>
         AuthorOpenRequested?.Invoke(this, e);
+
+    /// <summary>
+    /// 点了音频入口块（舞台回抛的）。同作者头像：本页手里没有 Frame，原样上抛给宿主去开音乐页。
+    /// </summary>
+    public event EventHandler<Controls.MfStageControl.MusicOpenEventArgs>? MusicOpenRequested;
+
+    private void OnMusicOpen(object sender, Controls.MfStageControl.MusicOpenEventArgs e) =>
+        MusicOpenRequested?.Invoke(this, e);
 }

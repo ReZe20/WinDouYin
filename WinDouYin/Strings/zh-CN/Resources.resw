@@ -76,9 +76,6 @@
   <data name="Nav_Friends" xml:space="preserve">
     <value>朋友</value>
   </data>
-  <data name="Nav_Me" xml:space="preserve">
-    <value>我的</value>
-  </data>
   <data name="Nav_Live" xml:space="preserve">
     <value>直播</value>
   </data>
@@ -99,9 +96,6 @@
   </data>
   <data name="FriendsPage_Title.Text" xml:space="preserve">
     <value>朋友</value>
-  </data>
-  <data name="MePage_Title.Text" xml:space="preserve">
-    <value>我的</value>
   </data>
   <data name="LivePage_Title.Text" xml:space="preserve">
     <value>直播</value>
@@ -766,30 +760,6 @@
   <data name="Following_SearchButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>搜索关注的人</value>
   </data>
-  <data name="Following_PreviousButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
-    <value>上一条</value>
-  </data>
-  <data name="Following_PreviousButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
-    <value>上一条</value>
-  </data>
-  <data name="Following_NextButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
-    <value>下一条</value>
-  </data>
-  <data name="Following_NextButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
-    <value>下一条</value>
-  </data>
-  <data name="Friends_PreviousButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
-    <value>上一条</value>
-  </data>
-  <data name="Friends_PreviousButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
-    <value>上一条</value>
-  </data>
-  <data name="Friends_NextButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
-    <value>下一条</value>
-  </data>
-  <data name="Friends_NextButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
-    <value>下一条</value>
-  </data>
   <data name="Search_MultiColumn.Text" xml:space="preserve">
     <value>多列</value>
   </data>
@@ -876,6 +846,12 @@
   </data>
   <data name="Profile_HistoryTabItem.Text" xml:space="preserve">
     <value>观看历史</value>
+  </data>
+  <data name="Profile_SectionsParentPrefix.Text" xml:space="preserve">
+    <value>作品 ›</value>
+  </data>
+  <data name="Profile_FavoriteSectionsParentPrefix.Text" xml:space="preserve">
+    <value>收藏 ›</value>
   </data>
   <data name="Profile_PostsSectionItem.Text" xml:space="preserve">
     <value>作品</value>
@@ -1038,5 +1014,64 @@
   </data>
   <data name="Live_Unmute" xml:space="preserve">
     <value>取消静音</value>
+  <data name="Ai_Greeting.Text" xml:space="preserve">
+    <value>你好，欢迎使用AI抖音</value>
+  </data>
+  <data name="Ai_ComposerInput.PlaceholderText" xml:space="preserve">
+    <value>问AI、找答案</value>
+  </data>
+  <data name="Ai_NewChat.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>新对话</value>
+  </data>
+  <data name="Ai_NewChatText.Text" xml:space="preserve">
+    <value>新对话</value>
+  </data>
+  <data name="Ai_DeepThinkText.Text" xml:space="preserve">
+    <value>深度思考</value>
+  </data>
+  <data name="Ai_ImageButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>添加图片</value>
+  </data>
+  <data name="Ai_ImageButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve">
+    <value>AI 对话尚未接通，不能附图</value>
+  </data>
+  <data name="Ai_SendButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="Ai_SendButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve">
+    <value>AI 对话尚未接通</value>
+  </data>
+  <data name="Ai_CardSearchLabel.Text" xml:space="preserve">
+    <value>帮我搜信息</value>
+  </data>
+  <data name="Ai_CardSearchQuestion.Text" xml:space="preserve">
+    <value>哪些兼职的风险比较高</value>
+  </data>
+  <data name="Ai_CardDecideLabel.Text" xml:space="preserve">
+    <value>帮我做决策</value>
+  </data>
+  <data name="Ai_CardDecideQuestion.Text" xml:space="preserve">
+    <value>毕业后在家工作还是去大城市</value>
+  </data>
+  <data name="Ai_CardMethodLabel.Text" xml:space="preserve">
+    <value>帮我找方法</value>
+  </data>
+  <data name="Ai_CardMethodQuestion.Text" xml:space="preserve">
+    <value>不会代码怎么进入AI行业工作</value>
+  </data>
+  <data name="Ai_CardCreateLabel.Text" xml:space="preserve">
+    <value>帮我来创作</value>
+  </data>
+  <data name="Ai_CardCreateQuestion.Text" xml:space="preserve">
+    <value>帮我生成5个热度高的自媒体选题</value>
+  </data>
+  <data name="MfStage_MusicTileButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>查看这条视频的音乐</value>
+  </data>
+  <data name="MusicDetail_PlayButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>播放 / 暂停</value>
+  </data>
+  <data name="MusicDetail_CopyButton.Text" xml:space="preserve">
+    <value>复制音频链接</value>
   </data>
 </root>
