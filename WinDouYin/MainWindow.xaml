@@ -155,13 +155,13 @@
              返回键就是模板里那颗 PART_BackButton：AnimatedIcon 版 E72B、宽 TitleBarBackButtonWidth=40、
              悬停/按下/禁用态全归系统，不自己画；它要不要进场由 MainWindow.TitleBarBackButtonEnabled 管
              （诊断期先收着，见那边注释），NavigationView 栏顶那颗继续永久收着，免得两头各一颗。 -->
-        <controls:AppTitleBar x:Name="AppTitleBar"
+        <TitleBar x:Name="AppTitleBar"
                   Height="48"
                   AutoRefreshDragRegions="False"
                   IsBackButtonVisible="False"
                   IsPaneToggleButtonVisible="False"
                   BackRequested="OnTitleBarBackRequested">
-            <controls:AppTitleBar.Resources>
+            <TitleBar.Resources>
                 <!-- 模板根写死 Height={ThemeResource TitleBarCompactHeight}，本包实测那条量尺是 32；
                      而顶栏按官方 Tall 档（AppWindow.TitleBar.PreferredHeightOption）是 48。
                      覆盖这一条系统量尺就能落到 48，模板本体一行不动。 -->
@@ -169,9 +169,9 @@
                 <!-- Content 那个 ContentPresenter 默认 Center：只按内容想要的宽度排版、拉不满中间那一列。
                      改 Stretch 让它先把可用宽交下来，下面那层星号列的收缩合同才有得算。 -->
                 <ui:HorizontalAlignment x:Key="TitleBarContentHorizontalAlignment">Stretch</ui:HorizontalAlignment>
-            </controls:AppTitleBar.Resources>
+            </TitleBar.Resources>
 
-            <controls:AppTitleBar.Content>
+            <TitleBar.Content>
                 <!-- 合同是"左垫（星号列封顶 200）+ 1:1:3:1"，窗口变宽框跟着拉、变窄先缩垫子再谈框
                      （下面那格注释记了左垫的来路和为什么不能写死）。
                      最早这版是三列等分星号，中间永远只拿可用宽的 1/3——窗口 1200 那档框就停在 330 左右，
@@ -282,15 +282,12 @@
                                                               Padding="0,0,12,0"
                                                               HorizontalScrollMode="Disabled"
                                                               VerticalScrollBarVisibility="Auto">
+                                                    <!-- 换行布局这里不摆：把托管影子布局摆进 XAML 再写它继承来的属性，
+                                                         当场炸 XamlParseException（0x802B000A · Failed to assign to
+                                                         property ItemsRepeater.Layout），改由 MainWindow.xaml.cs 按档各给一枚。 -->
                                                     <ItemsRepeater x:Name="HistoryList"
                                                                    Margin="12,0,12,2"
                                                                    x:Uid="Main_SearchHistoryList">
-                                                        <ItemsRepeater.Layout>
-                                                            <controls:TagsFlowLayout MinItemSpacing="8"
-                                                                           LineSpacing="6"
-                                                                           ItemsJustification="Start"
-                                                                           ItemsStretch="None" />
-                                                        </ItemsRepeater.Layout>
                                                         <ItemsRepeater.ItemTemplate>
                                                             <DataTemplate x:DataType="vm:SearchSuggestion">
                                                                 <Button Style="{StaticResource SuggestChipStyle}"
@@ -379,7 +376,7 @@
                         </FlyoutBase.AttachedFlyout>
                     </AutoSuggestBox>
                 </Grid>
-            </controls:AppTitleBar.Content>
+            </TitleBar.Content>
 
             <!-- 右上角账号格：未登录是 E710+圆框，登录后换真头像，点开就是账号菜单。
                  做成独立控件而不是就地写 x:Bind——Window 里的绑定生成类要把根当 FrameworkElement 找转换器，
@@ -388,13 +385,13 @@
                  系统那三颗按钮的位置**控件自己已经留好了**（模板第 11 列 RightPaddingColumn 运行时按 AppWindow 的
                  inset 折算成 DIP 占位），所以这里一道 margin 都不要——手搓顶栏时代补的那道 184 已经销账，
                  实测账目见 MainWindow.SetRegionsForCustomTitleBar 上方注释。 -->
-            <controls:AppTitleBar.RightHeader>
+            <TitleBar.RightHeader>
                 <controls:AccountBadge x:Name="AccountBadgeHost"
                                        VerticalAlignment="Center"
                                        HorizontalAlignment="Right"
                                        Margin="0,0,0,0"/>
-            </controls:AppTitleBar.RightHeader>
-        </controls:AppTitleBar>
+            </TitleBar.RightHeader>
+        </TitleBar>
 
         <!-- 外层 Grid 是缩放骤发的"冻结框"：拖拽期间把内容钉在旧尺寸、只更新这一层的缩放变换，
              NavigationView 里整棵树（两页乒乓、视频面、信息区）就不再逐帧重排重渲——浏览器式的拖拽观感。

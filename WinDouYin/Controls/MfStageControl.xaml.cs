@@ -3452,6 +3452,26 @@ public sealed partial class MfStageControl : UserControl
         _panelBoard = board;
         board.Begin();
         _panelVisible = true;
+        ShowMusicTile(show: false);   // 面板正好压住右下角那枚音频块
+    }
+
+    /// <summary>音频入口让位：底部控制面板上浮时它那一角被压住，淡出并停用；面板收起再淡回。</summary>
+    private void ShowMusicTile(bool show)
+    {
+        MusicTileButton.IsEnabled = show;
+
+        var fade = new DoubleAnimation
+        {
+            From = show ? 0 : 1,
+            To = show ? 1 : 0,
+            Duration = TimeSpan.FromMilliseconds(show ? 300 : 200),
+        };
+        Storyboard.SetTarget(fade, MusicTileHost);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+
+        var board = new Storyboard();
+        board.Children.Add(fade);
+        board.Begin();
     }
 
     private void TryHidePanel()
@@ -3490,6 +3510,7 @@ public sealed partial class MfStageControl : UserControl
         _panelBoard = board;
         board.Begin();
         _panelVisible = false;
+        ShowMusicTile(show: true);
     }
 
     /// <summary>
@@ -5479,6 +5500,7 @@ public sealed partial class MfStageControl : UserControl
         _cleared = ((ToggleSwitch)sender).IsOn;
         Info.Visibility = _cleared ? Visibility.Collapsed : Visibility.Visible;
         RightRail.Visibility = _cleared ? Visibility.Collapsed : Visibility.Visible;
+        MusicTileHost.Visibility = _cleared ? Visibility.Collapsed : Visibility.Visible;
         if (_cleared)
         {
             TryHidePanel();

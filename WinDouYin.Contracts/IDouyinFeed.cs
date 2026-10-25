@@ -137,6 +137,9 @@ public interface IDouyinFeed
     /// <summary>一条音乐的详情（标题/作者/封面/音频地址）；取不到回全空串，调用方按空判。</summary>
     Task<MusicTrack> MusicDetailAsync(string musicId, CancellationToken ct);
 
+    /// <summary>这条音乐下的作品列表（music/aweme）；首页 cursor=0，后续回包带下一发 cursor。</summary>
+    Task<MusicAwemePage> MusicAwemesAsync(string musicId, int cursor, CancellationToken ct);
+
     Task<MixDetail> MixDetailAsync(string mixId, CancellationToken ct);
 
     Task<MixEpisodePage> MixEpisodesAsync(string mixId, long cursor, int count, CancellationToken ct);

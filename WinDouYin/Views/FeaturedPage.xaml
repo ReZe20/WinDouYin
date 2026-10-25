@@ -25,13 +25,14 @@
         <!-- 分类条顶格，取数那一圈与它同一行（靠右、纵向居中）。
              页名取消后不再留空行，这一行的高度由 SelectorBar 自己给，环出现/消失都不会让页签条跳。
              窗口窄了分类条会溢出（SelectorBar 自己不会重排）：条装在横向 ScrollViewer 里，
-             两边各一枚滚动钮，只有真溢出时才出现；滚轮在条上也能滚。 -->
+             两边各一枚滚动钮，只有真溢出时才出现；滚轮在条上也能滚。刷新钮与直播页同一颗。 -->
         <Grid Grid.Row="0"
               Margin="24,0,24,12"
               PointerWheelChanged="OnCategoryWheel">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
@@ -83,6 +84,19 @@
                           VerticalAlignment="Center"
                           IsActive="True"
                           Visibility="{x:Bind ViewModel.BusyVisibility, Mode=OneWay}" />
+
+            <Button Grid.Column="4"
+                    x:Uid="Featured_Refresh"
+                    Width="32"
+                    Height="32"
+                    Margin="8,0,0,0"
+                    Padding="0"
+                    Style="{StaticResource SubtleButtonStyle}"
+                    VerticalAlignment="Center"
+                    IsEnabled="{x:Bind ViewModel.RefreshEnabled, Mode=OneWay}"
+                    Click="OnRefreshClick">
+                <FontIcon FontSize="14" Glyph="&#xE72C;" />
+            </Button>
         </Grid>
 
         <!-- 分类内容宿主：每次切分类换一页（页面不缓存），转场由 Frame 自己演 -->

@@ -13,6 +13,9 @@ public sealed record VideoCard(
 /// <summary>一条音乐的详情（音乐页头部与播放器用）；时长单位线上不稳，界面以播放器实测为准。</summary>
 public sealed record MusicTrack(string Id, string Title, string Author, string Cover, string Audio, int DurationMs);
 
+/// <summary>这条音乐下的作品列表：music/aweme 的分页形状（cursor 是条数偏移）。</summary>
+public sealed record MusicAwemePage(IReadOnlyList<VideoCard> Items, int NextCursor, bool HasMore);
+
 /// <summary>一张视频分享卡（私信里发的那种），以及它的作者格。</summary>
 public sealed record ShareCard(
     string Id, string Title, string Cover, int Width, int Height, string AuthorId, string AuthorAvatar);
@@ -157,7 +160,8 @@ public sealed record FamiliarFeedPage(
 public sealed record LiveRoom(
     string WebRid, string RoomId, string Title,
     string OwnerUid, string OwnerSecUid, string OwnerName, string OwnerAvatar,
-    int UserCount, string Cover, string HlsUrl, int Status)
+    int UserCount, string Cover, string HlsUrl, int Status,
+    string PreviewHlsUrl = "")
 {
     /// <summary>能起播的判据：在播（status=2）且拿到了 HLS 地址。</summary>
     public bool IsPlayable => Status == 2 && HlsUrl.Length > 0;

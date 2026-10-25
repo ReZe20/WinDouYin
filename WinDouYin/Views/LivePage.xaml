@@ -21,25 +21,60 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 分类条顶格；取数环与刷新靠右，与选中分类同一行 -->
+        <!-- 分类条顶格；取数环与刷新靠右，与选中分类同一行。
+             窗口窄了分类条会溢出（SelectorBar 自己不会重排）：条装在横向 ScrollViewer 里，
+             两边各一枚滚动钮，只有真溢出时才出现；滚轮在条上也能滚。 -->
         <Grid Grid.Row="0"
-              Margin="24,0,24,12">
+              Margin="24,0,24,12"
+              PointerWheelChanged="OnSectionWheel">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <ScrollViewer Grid.Column="0"
+            <Button x:Name="SectionScrollBack"
+                    x:Uid="Live_SectionScrollBack"
+                    Width="32"
+                    Height="32"
+                    Margin="0,0,4,0"
+                    Padding="0"
+                    Style="{StaticResource SubtleButtonStyle}"
+                    VerticalAlignment="Center"
+                    Visibility="Collapsed"
+                    Click="OnSectionScrollBack">
+                <FontIcon FontSize="12" Glyph="&#xE76B;" />
+            </Button>
+
+            <ScrollViewer x:Name="SectionScroll"
+                          Grid.Column="1"
                           HorizontalScrollMode="Enabled"
                           HorizontalScrollBarVisibility="Hidden"
                           VerticalScrollMode="Disabled"
-                          VerticalScrollBarVisibility="Disabled">
+                          VerticalScrollBarVisibility="Disabled"
+                          ViewChanged="OnSectionScrollChanged"
+                          SizeChanged="OnSectionScrollSizeChanged">
                 <SelectorBar x:Name="SectionBar"
                              SelectionChanged="OnSectionChanged" />
             </ScrollViewer>
 
-            <ProgressRing Grid.Column="1"
+            <Button x:Name="SectionScrollForward"
+                    x:Uid="Live_SectionScrollForward"
+                    Grid.Column="2"
+                    Width="32"
+                    Height="32"
+                    Margin="4,0,0,0"
+                    Padding="0"
+                    Style="{StaticResource SubtleButtonStyle}"
+                    VerticalAlignment="Center"
+                    Visibility="Collapsed"
+                    Click="OnSectionScrollForward">
+                <FontIcon FontSize="12" Glyph="&#xE76C;" />
+            </Button>
+
+            <ProgressRing Grid.Column="3"
                           Width="20"
                           Height="20"
                           Margin="12,0,0,0"
@@ -47,7 +82,7 @@
                           IsActive="True"
                           Visibility="{x:Bind ViewModel.BusyVisibility, Mode=OneWay}" />
 
-            <Button Grid.Column="2"
+            <Button Grid.Column="4"
                     x:Uid="Live_Refresh"
                     Width="32"
                     Height="32"
