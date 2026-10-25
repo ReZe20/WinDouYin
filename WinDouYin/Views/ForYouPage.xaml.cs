@@ -55,6 +55,9 @@ public sealed partial class ForYouPage : Page
         InitializeComponent();
         _front = PageA;
         _back = PageB;
+#if HAS_UNO
+        PointerWheelChanged += OnWheel;
+#endif
 
         // 幕外那条一开始就摆到台下（不用 Collapsed：让播放表面保持活着，预热才有地方落）
         ParkBack(1);
@@ -93,6 +96,8 @@ public sealed partial class ForYouPage : Page
         // 这儿只负责把导航发出去（两页轮流上场，所以两边都挂）。
         PageA.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
         PageB.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
+        PageA.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
+        PageB.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
     }
 
     /// <summary>推荐条目摊平给标准舞台页。</summary>
@@ -480,10 +485,24 @@ public sealed partial class ForYouPage : Page
     /// 平滑滚轮一次惯性会连发几十个事件，攒满一格才换一条，否则会瞬间跳过十几条。
     /// 上一次换台没落地就再滚，动效会被一路打断，看着反而更糟。
     /// </summary>
+#if !HAS_UNO
     protected override void OnPointerWheelChanged(PointerRoutedEventArgs e)
     {
         base.OnPointerWheelChanged(e);
+        HandleWheel(e);
+    }
+#endif
 
+    /// <summary>
+    /// Skia 档的 <c>Control.OnPointerWheelChanged</c> 是空实现（Uno 只留一条空壳虚方法、永远不会回调），
+    /// 所以那一档改成挂路由事件；两条路进的都是同一个 HandleWheel，攒格与冷却只有一份。
+    /// </summary>
+#if HAS_UNO
+    private void OnWheel(object sender, RoutedEventArgs e) => HandleWheel((PointerRoutedEventArgs)e);
+#endif
+
+    private void HandleWheel(PointerRoutedEventArgs e)
+    {
         e.Handled = true;
         RollWheel(e.GetCurrentPoint(this).Properties.MouseWheelDelta);
     }

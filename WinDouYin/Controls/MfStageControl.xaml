@@ -1126,6 +1126,34 @@
                     <TextBlock x:Name="RepostCount" Text="0" FontSize="11" Foreground="#FFFFFFFF" HorizontalAlignment="Center" />
                 </StackPanel>
             </Button>
+
+            <!-- 音频入口：这条作品带的 BGM（圆角方形里放音乐封面；原声帖的封面实测是作者头像）。
+                 music_id 没解出来整块不摆；有封面放封面、没封面露音符字形。点开进音乐页。 -->
+            <Button x:Name="MusicTileButton"
+                    Style="{StaticResource PanelBtnStyle}"
+                    HorizontalAlignment="Center"
+                    x:Uid="MfStage_MusicTileButton"
+                    Visibility="Collapsed"
+                    Click="OnMusicClick">
+                <Grid Width="40" Height="40">
+                    <Border x:Name="MusicTileImageFace"
+                            CornerRadius="10"
+                            BorderThickness="1"
+                            BorderBrush="#59FFFFFF"
+                            Visibility="Collapsed">
+                        <Border.Background>
+                            <ImageBrush x:Name="MusicTileBrush" Stretch="UniformToFill" />
+                        </Border.Background>
+                    </Border>
+                    <Border x:Name="MusicTileGlyphFace"
+                            CornerRadius="10"
+                            BorderThickness="1"
+                            BorderBrush="#59FFFFFF"
+                            Background="#3F000000">
+                        <FontIcon FontSize="18" Glyph="&#xEC4F;" Foreground="#FFFFFFFF" HorizontalAlignment="Center" />
+                    </Border>
+                </Grid>
+            </Button>
         </StackPanel>
 
         <!-- 一句话提示（加入稍后再看的结果、小窗切换）：2.5 秒后自己消失，不吃鼠标 -->

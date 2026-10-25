@@ -83,6 +83,10 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         InitializeComponent();
         _frontStage = StageA;
         _backStage = StageB;
+#if HAS_UNO
+        // Skia 档的 Control.OnPointerWheelChanged 是空实现，重写永远不会被调，只能挂路由事件
+        PointerWheelChanged += OnWheel;
+#endif
 
         // 幕外那页一开始就摆到台下（不用 Collapsed：让播放表面保持活着，预热才有地方落）
         ParkBack(1);
@@ -96,6 +100,8 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         // 点作者头像 → 用本页的 Frame 开用户主页（两页轮流上场，所以两边都挂）
         StageA.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
         StageB.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
+        StageA.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
+        StageB.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
 
         Host.SizeChanged += (_, _) =>
         {
@@ -530,10 +536,18 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
     }
 
     /// <summary>滚轮在视频区上下翻消息上下文里的分享视频；右侧评论面板上的滚轮留给评论列表。</summary>
+#if !HAS_UNO
     protected override void OnPointerWheelChanged(PointerRoutedEventArgs e)
     {
         base.OnPointerWheelChanged(e);
+        HandleWheel(e);
+    }
+#else
+    private void OnWheel(object sender, RoutedEventArgs e) => HandleWheel((PointerRoutedEventArgs)e);
+#endif
 
+    private void HandleWheel(PointerRoutedEventArgs e)
+    {
         var point = e.GetCurrentPoint(_frontStage);
         if (_frontStage.IsCommentsPaneOpen
             && point.Position.X >= _frontStage.ActualWidth - _frontStage.CommentsPaneWidth)
