@@ -74,6 +74,18 @@ public sealed class StubFeed : IDouyinFeed
     public Task<LiveRoomResult> LiveRoomEnterAsync(string webRid, CancellationToken ct = default) =>
         Task.FromResult(new LiveRoomResult(null, 0, Msg));
 
+    // ── AI 抖音 ────────────────────────────────────────────────────
+    public Task<IReadOnlyList<AiPrompt>> AiPromptsAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<AiPrompt>>([]);
+
+    public async IAsyncEnumerable<AiStreamEvent> AiAskAsync(
+        AiAsk ask,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    {
+        await Task.CompletedTask;
+        yield return new AiStreamEvent(AiEventKind.Failed, Msg);
+    }
+
     // ── 点赞 / 收藏 / 历史 ─────────────────────────────────────────
     public Task<(bool Ok, bool Liked, string Note)> LikeAsync(string awemeId, bool like, CancellationToken ct, bool flush = true) =>
         Task.FromResult((false, false, Msg));
