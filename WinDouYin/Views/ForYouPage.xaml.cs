@@ -104,7 +104,8 @@ public sealed partial class ForYouPage : Page
     private static VideoEntry ToEntry(VideoItem item) => new(
         item.Id, item.PlayUrl, item.CoverUrl, item.Width, item.Height,
         item.Author, item.Desc, item.Avatar, RelativeTime.Format(item.CreateTime),
-        item.Digg, item.Comment, item.Collect, item.Share, item.Qualities, item.Music);
+        item.Digg, item.Comment, item.Collect, item.Share, item.Qualities, item.Music,
+        MusicId: item.MusicId, MusicCover: item.MusicCover);
 
     private static bool IsShowing(VideoPage page, VideoItem item) =>
         string.Equals(page.ItemId, item.Id, StringComparison.Ordinal);
