@@ -160,7 +160,8 @@ public sealed record FamiliarFeedPage(
 public sealed record LiveRoom(
     string WebRid, string RoomId, string Title,
     string OwnerUid, string OwnerSecUid, string OwnerName, string OwnerAvatar,
-    int UserCount, string Cover, string HlsUrl, int Status)
+    int UserCount, string Cover, string HlsUrl, int Status,
+    string PreviewHlsUrl = "")
 {
     /// <summary>能起播的判据：在播（status=2）且拿到了 HLS 地址。</summary>
     public bool IsPlayable => Status == 2 && HlsUrl.Length > 0;

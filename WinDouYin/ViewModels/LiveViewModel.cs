@@ -33,8 +33,23 @@ public sealed class LiveRoomRow
 
     public string ViewerText => CountText.FormatCn(Room.UserCount);
 
+    /// <summary>浮层信息行用的一整句「x 人在看」；0 人不摆这一行（与封面角标同一判据）。</summary>
+    public string ViewerLine =>
+        Room.UserCount > 0
+            ? string.Format(Strings.Get("Live_ViewerCount"), ViewerText)
+            : string.Empty;
+
     public Visibility ViewerVisibility =>
         Room.UserCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>浮层信息行里的房间号；没有 web_rid 就不摆这一行。</summary>
+    public string RoomLine =>
+        Room.WebRid.Length > 0
+            ? string.Format(Strings.Get("Live_RoomId"), Room.WebRid)
+            : string.Empty;
+
+    public Visibility RoomLineVisibility =>
+        Room.WebRid.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 }
 
 /// <summary>
@@ -293,8 +308,11 @@ public sealed class LiveSectionState : INotifyPropertyChanged
 /// 直播页的壳账面：9 个一级分类、当前选中的分类、各分类的二级账，以及两枚缓存开关。
 ///
 /// 缓存开关是给 MVVM 用的接口（预留给设置项/诊断）：
-/// · <see cref="CacheShellPage"/> 决定直播壳页本身是否进主 Frame 的页缓存；
-/// · <see cref="CacheSectionPages"/> 决定二级分类页是否进子 Frame 的页缓存。
+/// · <see cref="CacheShellPage"/> 决定直播壳页本身是否进主 Frame 的页缓存（默认开）；
+/// · <see cref="CacheSectionPages"/> 决定二级分类页是否进子 Frame 的页缓存（默认关）。
+///   Frame 的页缓存按**页面类型**复用，9 个分类共用同一个 <c>LiveFeedPage</c> 类型：开着 Required
+///   就等于所有分类共用同一枚页面实例，切分类只是原地换内容，没有两枚页面可演 SlideNavigationTransition
+///   （与精选页 Disabled 的口径对不上）。关掉只重建 UI，行与滚动仍按分类记在下面这本账里。
 /// 两者都映射成标准 <see cref="NavigationCacheMode"/>，页面构造时照抄；改开关时抛
 /// <see cref="CachePolicyChanged"/>，壳据此重建/重挂子 Frame。
 ///
@@ -307,7 +325,7 @@ public sealed class LiveViewModel : INotifyPropertyChanged
 
     private LiveSectionState _current;
     private bool _cacheShellPage = true;
-    private bool _cacheSectionPages = true;
+    private bool _cacheSectionPages;
     private string _selectedTag = "all";
 
     private LiveViewModel()

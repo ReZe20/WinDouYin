@@ -182,6 +182,12 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
         /// <summary>这一发是空页，外层 LoadMore 收尾后自动再要一页。</summary>
         public bool SkipNext { get; set; }
 
+        /// <summary>刷新代次：刷新时加一，在飞的首发/续页结果晚到就作废（不许再写这一本账）。</summary>
+        public int Generation { get; set; }
+
+        /// <summary>这一分类正在被壳页刷新：刷新期间不接续页。</summary>
+        public bool Refreshing { get; set; }
+
         public string Note { get; set; } = string.Empty;
     }
 
@@ -192,10 +198,12 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
     private CategoryState? _shown;
     private int _epoch;
     private int _switchVersion;
+    private int _refreshVersion;
     private string _accountUid = string.Empty;
     private bool _heroMode;
     private bool _prefetching;
     private bool _pageVisible;
+    private bool _refreshing;
     private FeaturedCategory? _prefetchQueued;
     private string _statusText = string.Empty;
     private Visibility _statusVisibility = Visibility.Collapsed;
@@ -230,8 +238,21 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
     public Visibility BusyVisibility
     {
         get => _busyVisibility;
-        private set => Set(ref _busyVisibility, value, nameof(BusyVisibility));
+        private set
+        {
+            if (_busyVisibility == value)
+            {
+                return;
+            }
+
+            _busyVisibility = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(BusyVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RefreshEnabled)));
+        }
     }
+
+    /// <summary>壳页那颗刷新钮：重取第一页或其它取数在跑时禁用，防重入。</summary>
+    public bool RefreshEnabled => !_refreshing && _busyVisibility == Visibility.Collapsed;
 
     public bool HasHero => _heroMode && _items.Count > 0;
 
@@ -272,6 +293,7 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
 
             return state.Completed && state.HasMore
                 && state.FirstTask is null && state.MoreTask is null
+                && !state.Refreshing
                 && state.RetryAfter <= DateTimeOffset.UtcNow
                 && state.Rows.Count < MaxItems;
         }
@@ -341,6 +363,104 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// 壳页那颗刷新按钮：重取当前分类第一页，旧内容留到新页落地再换（失败也留着旧页并给提示）。
+    /// 在飞的首发/续页用 <see cref="CategoryState.Generation"/> 作废，晚到的结果不许再写这一本账。
+    /// </summary>
+    public async Task RefreshAsync(FeaturedCategory category)
+    {
+        if (_refreshing)
+        {
+            return;
+        }
+
+        CategoryState state = StateOf(category.Tag);
+        int epoch = _epoch;
+        int generation = ++state.Generation;
+        int refreshVersion = ++_refreshVersion;
+        _switchVersion++;   // 在飞的 SelectAsync 收尾时别再铺一次
+        Current = category;
+
+        // 刷新没成时要还回去的那份账：旧行留着，末页指针与"还能往下翻"也一起留着
+        bool hadCache = state.Rows.Count > 0;
+        int previousIndex = state.RefreshIndex;
+        bool previousCompleted = state.Completed;
+        bool previousHasMore = state.HasMore;
+
+        state.Refreshing = true;
+        state.Completed = false;
+        state.HasMore = true;
+        state.RefreshIndex = 0;
+        state.RetryAfter = default;
+        state.EmptySkip = 0;
+        state.SkipNext = false;
+        state.FirstTask = null;   // 旧发由 Generation 挡住，引用让给新发
+        state.MoreTask = null;
+        state.MoreLoading = false;
+        state.Note = string.Empty;
+
+        Set(ref _refreshing, true, nameof(RefreshEnabled));
+        try
+        {
+            Task? task = null;
+            try
+            {
+                task = EnsureFirstAsync(state);
+            }
+            catch (Exception ex)
+            {
+                state.Note = "精选没取到：" + ex.Message;
+            }
+
+            if (task is not null)
+            {
+                state.SelectWaiters++;   // 让 LoadFirstAsync 的收尾别自己 Show，这里统一铺一次
+                try
+                {
+                    await task;
+                }
+                catch (Exception ex)
+                {
+                    if (epoch == _epoch && generation == state.Generation && state.Note.Length == 0)
+                    {
+                        state.Note = "精选没取到：" + ex.Message;
+                    }
+                }
+                finally
+                {
+                    state.SelectWaiters--;
+                }
+            }
+
+            // 刷新没成（旧行还在、Completed 没被新页置真）：把刷新前那份缓存的末页指针还回去，
+            // 别让一次失败的刷新把"还能往下翻"也一起拿走。
+            if (hadCache && !state.Completed && generation == state.Generation)
+            {
+                state.RefreshIndex = previousIndex;
+                state.Completed = previousCompleted;
+                state.HasMore = previousHasMore;
+            }
+
+            // 期间切走分类的（IsActive 不成立）不许把旧分类的行铺回来
+            if (epoch == _epoch && generation == state.Generation && IsActive(state))
+            {
+                Show(state);
+            }
+        }
+        finally
+        {
+            if (generation == state.Generation)
+            {
+                state.Refreshing = false;
+            }
+
+            if (refreshVersion == _refreshVersion)
+            {
+                Set(ref _refreshing, false, nameof(RefreshEnabled));
+            }
+        }
+    }
+
     /// <summary>滚到底：取下一页。同一时间只放一发；切走了也照常写进缓存，只是不碰当前界面。</summary>
     public async Task LoadMoreAsync()
     {
@@ -356,6 +476,7 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
         }
 
         int epoch = _epoch;
+        int generation = state.Generation;
         int index = state.RefreshIndex + 1;
         state.MoreLoading = true;
         BusyVisibility = Visibility.Visible;
@@ -367,7 +488,7 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
         }
         finally
         {
-            if (epoch == _epoch)
+            if (epoch == _epoch && generation == state.Generation)
             {
                 state.MoreLoading = false;
                 state.MoreTask = null;
@@ -444,6 +565,8 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
         StatusText = string.Empty;
         StatusVisibility = Visibility.Collapsed;
         BusyVisibility = Visibility.Collapsed;
+        _refreshVersion++;   // 旧号的刷新收尾不许再把按钮解禁
+        Set(ref _refreshing, false, nameof(RefreshEnabled));
         ItemsChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -613,17 +736,16 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
     private async Task LoadFirstAsync(CategoryState state)
     {
         int epoch = _epoch;
+        int generation = state.Generation;
         CancellationToken ct = _accountCts.Token;
         try
         {
             FeaturedFeedPage page = await Douyin.Feed.FeaturedFeedAsync(state.Tag, 1, ct);
-            if (epoch != _epoch)
+            if (epoch != _epoch || generation != state.Generation)
             {
-                return;   // 已经切号
+                return;   // 已经切号/被刷新取代
             }
 
-            state.Rows.Clear();
-            state.Ids.Clear();
             state.RetryAfter = default;
             state.EmptySkip = 0;
             state.SkipNext = false;
@@ -631,6 +753,7 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
             {
                 // 被挡/空包：整页不记账，下次切回来还会重试。别把半页当"已完成"——
                 // 那样 CanLoadMore 永远为 false，只能看到残缺的第一页。
+                // 旧行留着：刷新失败时页面上仍是上一次的内容（账本自己的约定）。
                 state.RefreshIndex = 0;
                 state.HasMore = true;
                 state.Completed = false;
@@ -638,6 +761,8 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
             }
             else
             {
+                state.Rows.Clear();
+                state.Ids.Clear();
                 state.HasMore = true;   // 上一次失败可能把 has_more 写成 false，重试成功要以新回包为准
                 foreach (FeaturedCard item in page.Items)
                 {
@@ -660,14 +785,14 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            if (epoch == _epoch)
+            if (epoch == _epoch && generation == state.Generation)
             {
                 state.Note = "精选没取到：" + ex.Message;
             }
         }
         finally
         {
-            if (epoch == _epoch)
+            if (epoch == _epoch && generation == state.Generation)
             {
                 state.FirstTask = null;
 
@@ -683,11 +808,12 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
 
     private async Task LoadMoreCoreAsync(CategoryState state, int index, int epoch)
     {
+        int generation = state.Generation;
         CancellationToken ct = _accountCts.Token;
         try
         {
             FeaturedFeedPage page = await Douyin.Feed.FeaturedFeedAsync(state.Tag, index, ct);
-            if (epoch != _epoch)
+            if (epoch != _epoch || generation != state.Generation)
             {
                 return;
             }
@@ -766,7 +892,7 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            if (epoch == _epoch)
+            if (epoch == _epoch && generation == state.Generation)
             {
                 state.RetryAfter = DateTimeOffset.UtcNow.AddSeconds(5);
                 state.Note = "精选没取到：" + ex.Message;
