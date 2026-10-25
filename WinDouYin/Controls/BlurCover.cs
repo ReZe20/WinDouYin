@@ -22,23 +22,23 @@ internal static class BlurCover
     private const int MaxEntries = 24;
 
     private static readonly HttpClient Http = new();
-    private static readonly Dictionary<string, ImageSource> Cache = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, SoftwareBitmapSource> Cache = new(StringComparer.Ordinal);
     private static readonly Queue<string> CacheOrder = new();
 
-    /// <summary>模糊铺底封面。必须在 UI 线程调用（返回的是 XAML 的 ImageSource）；拿不到返回 null，铺底退化成黑。</summary>
-    public static Task<ImageSource?> LoadAsync(string url) => LoadCoreAsync(url, TargetWidth, blur: true);
+    /// <summary>模糊铺底封面。必须在 UI 线程调用；拿不到返回 null，铺底退化成黑。</summary>
+    public static Task<SoftwareBitmapSource?> LoadAsync(string url) => LoadCoreAsync(url, TargetWidth, blur: true);
 
     /// <summary>作者头像：Windows 档只缩小、不模糊。同样必须从 UI 线程调用。</summary>
-    public static Task<ImageSource?> LoadAvatarAsync(string url) => LoadCoreAsync(url, AvatarWidth, blur: false);
+    public static Task<SoftwareBitmapSource?> LoadAvatarAsync(string url) => LoadCoreAsync(url, AvatarWidth, blur: false);
 
-    private static async Task<ImageSource?> LoadCoreAsync(string url, int width, bool blur)
+    private static async Task<SoftwareBitmapSource?> LoadCoreAsync(string url, int width, bool blur)
     {
         if (url.Length == 0)
         {
             return null;
         }
 
-        if (Cache.TryGetValue(url, out ImageSource? cached))
+        if (Cache.TryGetValue(url, out SoftwareBitmapSource? cached))
         {
             return cached;
         }
@@ -232,7 +232,7 @@ internal static class BlurCover
     }
 #endif
 
-    private static void Remember(string url, ImageSource source)
+    private static void Remember(string url, SoftwareBitmapSource source)
     {
         if (Cache.ContainsKey(url))
         {

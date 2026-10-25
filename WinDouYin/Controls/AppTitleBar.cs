@@ -11,7 +11,7 @@ namespace WinDouYin.Controls;
 /// 返回键永远不会响。所以那一档改成自己拼一条三列 Grid：内容照样占中间星号列、右栏照样贴右、返回键照样能点。
 /// </summary>
 #if HAS_UNO
-public class AppTitleBar : Grid
+public partial class AppTitleBar : Grid
 {
     private readonly Button _backButton = new()
     {
@@ -109,7 +109,7 @@ public class AppTitleBar : Grid
     }
 }
 #else
-public class AppTitleBar : TitleBar
+public partial class AppTitleBar : TitleBar
 {
 }
 #endif
