@@ -100,6 +100,13 @@ public sealed partial class MainWindow : Window
                 page.LoginRequested += OnLoginRequested;
             }
 
+            // AI 页空态里那枚「登录」同理：页面只喊，宿主开同一张面板
+            if (e.Content is AiPage aiPage)
+            {
+                aiPage.LoginRequested -= OnLoginRequested;
+                aiPage.LoginRequested += OnLoginRequested;
+            }
+
             SyncTitleBarBack();
         };
 

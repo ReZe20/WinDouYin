@@ -3,154 +3,427 @@
     x:Class="WinDouYin.Views.AiPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:contracts="using:WinDouYin.Contracts"
+    xmlns:conv="using:WinDouYin.Converters"
+    xmlns:views="using:WinDouYin.Views"
+    xmlns:vm="using:WinDouYin.ViewModels"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
-    NavigationCacheMode="Required">
+    NavigationCacheMode="Required"
+    Loaded="OnPageLoaded"
+    Unloaded="OnPageUnloaded">
 
     <!--
-        AI 页 = douyin.com/aisearch 落地页的 WinUI 3 重绘。取值口径：登录后用 tools/NetProbe（WebView2 + CDP）
-        抓到的官方 DOM 与 CSS（tools/AiProbe/ai-layout.json 是逐元素的计算样式），尺寸一律按官方 CSS 的 DIP 用：
-          · 内容列 max-width 800、居中；标题 30/500 居中、下边距 24；
-          · 输入框 高 126、圆角 16、底 rgb(37,38,50)、描边 1px 34% 白、内缩 20/22/24/22，
-            放大镜 16 + 8 间距 + 输入 16/26，下面一排高 40（深度思考胶囊 86×32 起、图片钮 32、分隔线、发送钮 40 圆角 12）；
-          · 四张推荐卡两列、卡间距 16、高 100、圆角 16、描边 1px 16% 白、内缩 24，
-            标签 14/20 半透白、问题 16/22 半粗（emoji 22 宽、右间距 4）。
-        三条边界：
-          · 官方素材不入库——「新对话」那一圈官方是 PNG 渐变描边（new-chat-bg.png），这里用 LinearGradientBrush 复现；
-          · AI 对话链路没接（没有取数端点），所以发送与图片按官方空态摆成禁用，不接假动作；
-            「新对话」在官方落地页也是 disabled（opacity .5），这里给它一件真能做的事：清空输入与深度思考；
-          · 卡片文案是截图那一批（官方每次刷新都换一批随机问题），点一张把问题填进输入框，不自动提交。
+        AI 抖音页。链路是官方那三条（start 取推荐问题、SSE 一问一发、回答里挂视频卡与追问），
+        界面不照抄官网的深色落地页，按 WinUI 3 的对话页重排：
+          · 左侧 SplitView 历史栏：新建对话 + 本机历史对话（切回来接着问还是同一段服务端会话）；
+          · 不设页头 row：展开侧栏与新对话两枚钮浮在内容区顶上，正文从按钮下面开始；
+          · 空态：问候 + 一行说明 + 未登录提示 + 官方推荐问题两列卡片；
+          · 对话态：一问一格（AiTurnView），回答走系统卡片，视频卡横排、追问竖排；
+          · 输入区常驻底部：Enter 发送、Shift+Enter 换行，回答中发送钮换成停止钮。
+        颜色一律用系统主题刷（卡片/描边/强调色），明暗与高对比自动跟随，不再钉官方那套 #161823。
+        页面缓存 Required：去播放页再回来，对话与原位都还在；账全在 AiViewModel.Shared。
     -->
     <Page.Resources>
-        <!-- 推荐卡：官方描边 16% 白、圆角 16、内缩 24、高 100；悬停只换系统那层轻底（官方 hover 也是 8% 白）。 -->
-        <Style x:Key="AiCardStyle" TargetType="Button">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="{ThemeResource AiLineBrush}" />
+        <conv:BoolToVisibilityConverter x:Key="BoolToVis" />
+        <Style x:Key="AiPromptCardStyle" TargetType="Button">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="16" />
-            <Setter Property="Padding" Value="24" />
-            <Setter Property="MinHeight" Value="100" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="16,14" />
             <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="86" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="VerticalContentAlignment" Value="Top" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
-        <!-- 卡上的分类标签（帮我搜信息…）：官方 14/20、50% 白 → 系统次要文字色（60%）。 -->
-        <Style x:Key="AiCardTopicStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="14" />
-            <Setter Property="LineHeight" Value="20" />
-            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+        <Style x:Key="AiPromptTopicStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
             <Setter Property="TextWrapping" Value="NoWrap" />
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
         </Style>
-        <!-- 卡上的问题（两行封顶）：官方 16/22 半粗；截图那版是宋体，所以显式点衬线族，缺族时自动回落。 -->
-        <Style x:Key="AiCardQuestionStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="16" />
+        <Style x:Key="AiPromptQuestionStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="15" />
             <Setter Property="LineHeight" Value="22" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="FontFamily" Value="Noto Serif SC" />
-            <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
             <Setter Property="TextWrapping" Value="Wrap" />
             <Setter Property="MaxLines" Value="2" />
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-            <Setter Property="VerticalAlignment" Value="Top" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+        </Style>
+        <Style x:Key="AiCaptionStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Style>
+        <!--
+            历史行：钮本身不留内缩（Padding=0），内缩交给内容那一层，选中底色才铺得满整行；
+            当前正在看的那行由模板里的强调色胶囊 + 一层选中底色标出来（WinUI 3 导航选中档）。
+        -->
+        <Style x:Key="AiHistoryItemStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style x:Key="AiHistoryTitleStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="LineHeight" Value="18" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="MaxLines" Value="2" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
         </Style>
     </Page.Resources>
 
-    <Grid Background="{ThemeResource AiBackdropBrush}">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
+    <!--
+        侧栏用 SplitView：历史列表与对话区各自滚；窄窗关掉侧栏，对话区拿回整宽。
+        PaneBackground 也必须是透明——SplitView 自己会在 Pane 根上铺一层主题底色，
+        只把里面的 Border 改透明，侧栏仍然是一块灰板。
+        页头 row 已经删掉：内容区顶上浮着展开钮与新对话，正文自己让出那一截。
+    -->
+    <SplitView x:Name="AiSplit"
+           DisplayMode="Inline"
+           IsPaneOpen="True"
+           OpenPaneLength="276"
+           CompactPaneLength="0"
+           PaneBackground="Transparent">
+        <SplitView.Pane>
+            <!--
+                侧栏与对话区同一块布：PaneBackground 和外层 Border 都不填色，
+                页面底色一路透上来，只靠留白分区，不再是一张浮在上面的卡片。
+            -->
+            <Border Margin="12,4,6,16"
+                    Padding="10"
+                    Background="Transparent"
+                    BorderThickness="0">
+                <Grid RowSpacing="10">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
 
-        <!-- 新对话：官方在左侧栏顶，本程序没有那枚侧栏，就按截图摆在内容区左上角。 -->
-        <Button x:Name="NewChatButton"
-                x:Uid="Ai_NewChat"
-                Grid.Row="0"
-                Margin="24,16,0,0"
-                HorizontalAlignment="Left"
-                VerticalAlignment="Top"
-                Height="40"
-                Padding="12,8"
-                Background="Transparent"
-                BorderBrush="{ThemeResource AiNewChatLineBrush}"
-                BorderThickness="1"
-                CornerRadius="10"
-                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                Click="OnNewChatClick">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-                <FontIcon Glyph="&#xE8BD;"
-                          FontSize="16"
-                          VerticalAlignment="Center"
-                          Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                <TextBlock x:Uid="Ai_NewChatText"
-                           FontSize="14"
-                           FontWeight="SemiBold"
-                           VerticalAlignment="Center" />
-            </StackPanel>
-        </Button>
+                    <!--
+                        官方侧栏顶格也是这枚「新建对话」。样式走系统默认档（不覆写底色/描边/圆角）：
+                        之前把 SubtleFillColorSecondary 钉成常态底色，那是系统的悬停档，
+                        静止时看着就像一张被选中的灰板，而且悬停/按下再没有反馈。
+                    -->
+                    <Button x:Name="PaneNewChatButton"
+                            x:Uid="Ai_PaneNewChat"
+                            Height="36"
+                            Padding="12,0"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            VerticalAlignment="Center"
+                            Click="OnNewChatClick">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE710;" FontSize="14" />
+                            <TextBlock x:Uid="Ai_PaneNewChatText" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
 
-        <!-- 内容列：官方 entrance 是 max-width 800 居中；窗口矮了在这条里竖滚。 -->
-        <ScrollViewer Grid.Row="1"
-                      Padding="24,0,24,24"
-                      HorizontalScrollMode="Disabled"
-                      HorizontalScrollBarVisibility="Disabled"
-                      VerticalScrollBarVisibility="Auto"
-                      VerticalContentAlignment="Center">
-            <StackPanel MaxWidth="800" HorizontalAlignment="Center">
-                <TextBlock x:Uid="Ai_Greeting"
-                           Margin="0,0,0,34"
-                           HorizontalAlignment="Center"
-                           FontFamily="Noto Serif SC"
-                           FontSize="30"
-                           FontWeight="SemiBold"
-                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                           TextAlignment="Center" />
+                    <TextBlock x:Uid="Ai_HistoryHeader"
+                               Grid.Row="1"
+                               Margin="4,4,0,0"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
 
-                <!-- 输入框：外层这枚 Border 就是官方 inputContainer（底/描边/圆角全在那条规则上）。 -->
-                <Border x:Name="ComposerBorder"
-                        MinHeight="126"
-                        Padding="22,20,22,24"
-                        Background="{ThemeResource AiSurfaceBrush}"
-                        BorderBrush="{ThemeResource AiLineStrongBrush}"
+                    <Grid Grid.Row="2">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl ItemsSource="{x:Bind ViewModel.History, Mode=OneWay}"
+                                          Visibility="{x:Bind ViewModel.HistoryVisibility, Mode=OneWay}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:AiConversation">
+                                        <Button Style="{StaticResource AiHistoryItemStyle}"
+                                                AutomationProperties.Name="{x:Bind Title}"
+                                                ToolTipService.ToolTip="{x:Bind Title}"
+                                                Click="OnHistoryClick">
+                                            <Grid>
+                                                <Border CornerRadius="8"
+                                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                        Visibility="{x:Bind IsActive, Converter={StaticResource BoolToVis}, Mode=OneWay}" />
+                                                <Border Width="3"
+                                                        Height="14"
+                                                        Margin="4,0,0,0"
+                                                        HorizontalAlignment="Left"
+                                                        VerticalAlignment="Center"
+                                                        CornerRadius="2"
+                                                        Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                        Visibility="{x:Bind IsActive, Converter={StaticResource BoolToVis}, Mode=OneWay}" />
+                                                <StackPanel Margin="10,8" Spacing="3">
+                                                    <TextBlock Text="{x:Bind Title}"
+                                                               Style="{StaticResource AiHistoryTitleStyle}" />
+                                                    <TextBlock Text="{x:Bind DateText, Mode=OneWay}"
+                                                               FontSize="11"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+
+                        <TextBlock x:Uid="Ai_HistoryEmpty"
+                                   Margin="0,20,0,0"
+                                   HorizontalAlignment="Center"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   FontSize="12"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   Visibility="{x:Bind ViewModel.HistoryEmptyVisibility, Mode=OneWay}" />
+                    </Grid>
+                </Grid>
+            </Border>
+        </SplitView.Pane>
+
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- 内容区：空态与对话态互斥（同一份 Visibility 由 ViewModel 抬） -->
+            <Grid x:Name="ContentHost" Grid.Row="0">
+                <!--
+                    侧栏与对话区之间那条线。两边底色都收成透明了，不划这一道就分不出块；
+                    挂在内容区左沿（正好是 SplitView 的接缝），侧栏收起时跟着收起，
+                    免得页面左缘白剩一条竖线。
+                -->
+                <Border x:Name="PaneDivider"
+                        Width="1"
+                        Margin="0,12,0,12"
+                        HorizontalAlignment="Left"
+                        Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                <ScrollViewer x:Name="EmptyScroll"
+                              Padding="24,56,24,24"
+                              VerticalContentAlignment="Center"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Visibility="{x:Bind ViewModel.EmptyVisibility, Mode=OneWay}">
+                    <StackPanel MaxWidth="760" HorizontalAlignment="Center" Spacing="0">
+                        <TextBlock x:Uid="Ai_Greeting"
+                                   FontSize="28"
+                                   LineHeight="38"
+                                   FontWeight="SemiBold"
+                                   TextWrapping="Wrap"
+                                   TextAlignment="Center"
+                                   HorizontalAlignment="Center"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        <TextBlock x:Uid="Ai_GreetingHint"
+                                   Margin="0,10,0,0"
+                                   MaxWidth="560"
+                                   FontSize="14"
+                                   LineHeight="21"
+                                   TextWrapping="Wrap"
+                                   TextAlignment="Center"
+                                   HorizontalAlignment="Center"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                        <!-- 未登录提示：不挡着先逛，但要说明 AI 的结果为什么可能空手 -->
+                        <Border Margin="0,22,0,0"
+                                Padding="14,12"
+                                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Visibility="{x:Bind ViewModel.LoginHintVisibility, Mode=OneWay}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Uid="Ai_LoginHint"
+                                           FontSize="13"
+                                           LineHeight="19"
+                                           TextWrapping="Wrap"
+                                           VerticalAlignment="Center"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <Button x:Uid="Ai_LoginButton"
+                                        Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        Click="OnLoginClick" />
+                            </Grid>
+                        </Border>
+
+                        <TextBlock x:Uid="Ai_PromptsHeader"
+                                   Margin="0,28,0,12"
+                                   Style="{StaticResource AiCaptionStyle}" />
+
+                        <ItemsRepeater x:Name="PromptRepeater"
+                                       ItemsSource="{x:Bind ViewModel.Prompts, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <UniformGridLayout MinItemWidth="300"
+                                                   MinItemHeight="86"
+                                                   MinColumnSpacing="12"
+                                                   MinRowSpacing="12"
+                                                   ItemsStretch="Fill"
+                                                   ItemsJustification="Start" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="contracts:AiPrompt">
+                                    <Button Style="{StaticResource AiPromptCardStyle}"
+                                            Tag="{x:Bind Question}"
+                                            Click="OnPromptClick">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Spacing="5" VerticalAlignment="Center">
+                                                <TextBlock Text="{x:Bind Topic}" Style="{StaticResource AiPromptTopicStyle}" />
+                                                <TextBlock Text="{x:Bind Question}" Style="{StaticResource AiPromptQuestionStyle}" />
+                                            </StackPanel>
+                                            <FontIcon Grid.Column="1"
+                                                      Glyph="&#xE76C;"
+                                                      FontSize="12"
+                                                      VerticalAlignment="Center"
+                                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Grid>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <ScrollViewer x:Name="ChatScroll"
+                              Padding="24,56,24,8"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              ViewChanged="OnChatViewChanged"
+                              SizeChanged="OnChatScrollSizeChanged"
+                              PointerWheelChanged="OnChatPointerWheel"
+                              Visibility="{x:Bind ViewModel.ChatVisibility, Mode=OneWay}">
+                    <!-- 宽度由代码按视口夹在 860：对话一开始就是满宽，不会等第一段字到了才从一小块撑开 -->
+                    <StackPanel x:Name="ChatColumn" HorizontalAlignment="Center">
+                        <ItemsControl ItemsSource="{x:Bind ViewModel.Turns, Mode=OneWay}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <views:AiTurnView />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Border Height="16" />
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- 用户往上翻的时候不抢滚动；想回最新自己点 -->
+                <Button x:Name="ScrollLatestButton"
+                        x:Uid="Ai_ScrollLatest"
+                        Width="32"
+                        Height="32"
+                        Margin="0,0,24,12"
+                        Padding="0"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Bottom"
+                        Visibility="Collapsed"
+                        Style="{StaticResource SubtleButtonStyle}"
+                        Click="OnScrollLatestClick">
+                    <FontIcon Glyph="&#xE70D;" FontSize="12" />
+                </Button>
+
+                <!--
+                    顶部浮钮：展开侧栏靠左、新对话靠右。两枚都不占行，正文从 56 的顶空下面开始；
+                    侧栏收起时展开钮自然落到页面左上。空白处不填色，滚轮照样落到下面那层。
+                -->
+                <Grid Margin="16,12,24,0"
+                      VerticalAlignment="Top"
+                      ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Button x:Name="PaneToggleButton"
+                            x:Uid="Ai_PaneToggle"
+                            Width="32"
+                            Height="32"
+                            Padding="0"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Top"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Click="OnPaneToggleClick">
+                        <FontIcon Glyph="&#xE700;" FontSize="14" />
+                    </Button>
+
+                    <Button x:Name="NewChatButton"
+                            x:Uid="Ai_NewChat"
+                            Grid.Column="1"
+                            VerticalAlignment="Top"
+                            IsEnabled="{x:Bind ViewModel.HasConversation, Mode=OneWay}"
+                            Click="OnNewChatClick">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE710;" FontSize="14" />
+                            <TextBlock x:Uid="Ai_NewChatText" FontSize="13" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+
+                <!--
+                    悬停浮卡的画布：与 ChatScroll 同层、排在最后，所以它既不被滚动视口裁掉，
+                    也压在对话与顶上一切之上（与精选页 GrowHost 同一口径）。
+                    收起时整层 Collapsed 且不吃命中测试，指针照常落回底下的卡。
+                    浮卡本体由 AiTurnView 现造、AiPage.Grow.cs 摆位与放动画。
+                -->
+                <Canvas x:Name="GrowHost"
+                        Visibility="Collapsed"
+                        IsHitTestVisible="False" />
+            </Grid>
+
+            <!-- 输入区：常驻底部。上方 InfoBar 只报"页面级"的错（视频没打开），单问的错在那一格里说。 -->
+            <StackPanel Grid.Row="1"
+                        MaxWidth="860"
+                        Padding="24,0,24,16"
+                        HorizontalAlignment="Stretch"
+                        Spacing="8">
+                <InfoBar x:Name="NoticeBar"
+                         IsOpen="False"
+                         IsClosable="True"
+                         Severity="Error" />
+                <Border Padding="14,12,12,10"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1"
                         CornerRadius="16">
-                    <Grid RowSpacing="13">
+                    <Grid RowSpacing="6">
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <FontIcon Grid.Column="0"
-                                      Glyph="&#xE721;"
-                                      FontSize="16"
-                                      Margin="0,5,0,0"
-                                      VerticalAlignment="Top"
-                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <TextBox x:Name="ComposerInput"
-                                     x:Uid="Ai_ComposerInput"
-                                     Grid.Column="1"
-                                     MaxHeight="120"
-                                     MinHeight="26"
-                                     Padding="0"
-                                     VerticalAlignment="Top"
-                                     VerticalContentAlignment="Top"
-                                     AcceptsReturn="True"
-                                     Background="Transparent"
-                                     BorderThickness="0"
-                                     FontSize="16"
-                                     TextWrapping="Wrap"
-                                     ScrollViewer.VerticalScrollBarVisibility="Auto" />
-                        </Grid>
+                        <TextBox x:Name="Composer"
+                                 x:Uid="Ai_Composer"
+                                 MinHeight="40"
+                                 MaxHeight="160"
+                                 Padding="2,6,2,0"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 FontSize="15"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 TextChanged="OnComposerTextChanged"
+                                 KeyDown="OnComposerKeyDown"
+                                 VerticalContentAlignment="Top"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto">
+                            <!-- 外层 composer 自己就是焦点可见的那一圈；不要系统那条蓝色下划线 -->
+                            <TextBox.Resources>
+                                <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
+                            </TextBox.Resources>
+                        </TextBox>
 
-                        <!-- 下面那一排：左胶囊、右三件套（图片 / 分隔线 / 发送），高 40。 -->
-                        <Grid Grid.Row="1" Height="40">
+                        <Grid Grid.Row="1" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -158,191 +431,62 @@
                             </Grid.ColumnDefinitions>
 
                             <ToggleButton x:Name="DeepThinkToggle"
+                                          x:Uid="Ai_DeepThinkButton"
                                           Grid.Column="0"
-                                          MinWidth="86"
-                                          Height="40"
-                                          Padding="8,6"
+                                          MinWidth="0"
+                                          MinHeight="28"
+                                          Padding="10,4"
                                           VerticalAlignment="Center"
-                                          Background="{ThemeResource AiFillBrush}"
+                                          Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                                           BorderThickness="0"
-                                          CornerRadius="12"
-                                          Foreground="{ThemeResource TextFillColorPrimaryBrush}">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE99A;"
-                                              FontSize="16"
-                                              VerticalAlignment="Center"
-                                              Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                    <TextBlock x:Uid="Ai_DeepThinkText"
-                                               FontSize="14"
-                                               VerticalAlignment="Center" />
-                                </StackPanel>
+                                          CornerRadius="8"
+                                          Checked="OnDeepThinkChanged"
+                                          Unchecked="OnDeepThinkChanged">
+                                <TextBlock x:Uid="Ai_DeepThinkText"
+                                           FontSize="12"
+                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                             </ToggleButton>
+
+                            <TextBlock x:Uid="Ai_ComposerHint"
+                                       Grid.Column="1"
+                                       Margin="12,0"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Center"
+                                       FontSize="11"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
 
                             <StackPanel Grid.Column="2"
                                         Orientation="Horizontal"
-                                        Spacing="4"
+                                        Spacing="8"
                                         VerticalAlignment="Center">
-                                <!-- 图片与发送：AI 链路没接，按官方空态摆着，两颗都是禁用的（官方发送键空输入时也是 34% 白字形）。 -->
-                                <Button x:Name="ImageButton"
-                                        x:Uid="Ai_ImageButton"
-                                        Width="32"
-                                        Height="32"
+                                <Button x:Name="StopButton"
+                                        x:Uid="Ai_Stop"
+                                        Width="36"
+                                        Height="36"
                                         Padding="0"
-                                        VerticalAlignment="Center"
-                                        Background="Transparent"
-                                        BorderThickness="0"
-                                        CornerRadius="8"
-                                        IsEnabled="False">
-                                    <FontIcon Glyph="&#xE8B9;"
-                                              FontSize="18"
-                                              Foreground="{ThemeResource TextFillColorDisabledBrush}" />
+                                        CornerRadius="18"
+                                        Click="OnStopClick"
+                                        Visibility="{x:Bind ViewModel.StopVisibility, Mode=OneWay}">
+                                    <FontIcon Glyph="&#xE71A;" FontSize="12" />
                                 </Button>
-                                <Border Width="1"
-                                        Height="20"
-                                        Margin="8,0"
-                                        VerticalAlignment="Center"
-                                        Background="{ThemeResource AiLineBrush}" />
                                 <Button x:Name="SendButton"
-                                        x:Uid="Ai_SendButton"
-                                        Width="40"
-                                        Height="40"
+                                        x:Uid="Ai_Send"
+                                        Width="36"
+                                        Height="36"
                                         Padding="0"
-                                        VerticalAlignment="Center"
-                                        Background="{ThemeResource AiFillBrush}"
-                                        BorderThickness="0"
-                                        CornerRadius="12"
-                                        IsEnabled="False">
-                                    <FontIcon Glyph="&#xE74A;"
-                                              FontSize="20"
-                                              Foreground="{ThemeResource TextFillColorDisabledBrush}" />
+                                        CornerRadius="18"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        IsEnabled="{x:Bind ViewModel.CanSend, Mode=OneWay}"
+                                        Visibility="{x:Bind ViewModel.SendVisibility, Mode=OneWay}"
+                                        Click="OnSendClick">
+                                    <FontIcon Glyph="&#xE724;" FontSize="14" />
                                 </Button>
                             </StackPanel>
                         </Grid>
                     </Grid>
                 </Border>
-
-                <!-- 四张推荐卡：官方两列、卡间距 16；窄到一行放不下时问题自己折行，卡跟着长高。 -->
-                <Grid Margin="0,28,0,0"
-                      ColumnSpacing="16"
-                      RowSpacing="16">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <Button x:Name="CardSearch"
-                            Grid.Row="0"
-                            Grid.Column="0"
-                            Style="{StaticResource AiCardStyle}"
-                            Tag="QuestionSearch"
-                            Click="OnRecommendClick">
-                        <StackPanel>
-                            <TextBlock x:Uid="Ai_CardSearchLabel" Style="{StaticResource AiCardTopicStyle}" />
-                            <Grid Margin="0,8,0,0" ColumnSpacing="4">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0"
-                                           Text="❓"
-                                           FontSize="16"
-                                           Width="22"
-                                           VerticalAlignment="Top"
-                                           AutomationProperties.AccessibilityView="Raw" />
-                                <TextBlock x:Name="QuestionSearch"
-                                           x:Uid="Ai_CardSearchQuestion"
-                                           Grid.Column="1"
-                                           Style="{StaticResource AiCardQuestionStyle}" />
-                            </Grid>
-                        </StackPanel>
-                    </Button>
-
-                    <Button x:Name="CardDecide"
-                            Grid.Row="0"
-                            Grid.Column="1"
-                            Style="{StaticResource AiCardStyle}"
-                            Tag="QuestionDecide"
-                            Click="OnRecommendClick">
-                        <StackPanel>
-                            <TextBlock x:Uid="Ai_CardDecideLabel" Style="{StaticResource AiCardTopicStyle}" />
-                            <Grid Margin="0,8,0,0" ColumnSpacing="4">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0"
-                                           Text="🏙️"
-                                           FontSize="16"
-                                           Width="22"
-                                           VerticalAlignment="Top"
-                                           AutomationProperties.AccessibilityView="Raw" />
-                                <TextBlock x:Name="QuestionDecide"
-                                           x:Uid="Ai_CardDecideQuestion"
-                                           Grid.Column="1"
-                                           Style="{StaticResource AiCardQuestionStyle}" />
-                            </Grid>
-                        </StackPanel>
-                    </Button>
-
-                    <Button x:Name="CardMethod"
-                            Grid.Row="1"
-                            Grid.Column="0"
-                            Style="{StaticResource AiCardStyle}"
-                            Tag="QuestionMethod"
-                            Click="OnRecommendClick">
-                        <StackPanel>
-                            <TextBlock x:Uid="Ai_CardMethodLabel" Style="{StaticResource AiCardTopicStyle}" />
-                            <Grid Margin="0,8,0,0" ColumnSpacing="4">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0"
-                                           Text="❓"
-                                           FontSize="16"
-                                           Width="22"
-                                           VerticalAlignment="Top"
-                                           AutomationProperties.AccessibilityView="Raw" />
-                                <TextBlock x:Name="QuestionMethod"
-                                           x:Uid="Ai_CardMethodQuestion"
-                                           Grid.Column="1"
-                                           Style="{StaticResource AiCardQuestionStyle}" />
-                            </Grid>
-                        </StackPanel>
-                    </Button>
-
-                    <Button x:Name="CardCreate"
-                            Grid.Row="1"
-                            Grid.Column="1"
-                            Style="{StaticResource AiCardStyle}"
-                            Tag="QuestionCreate"
-                            Click="OnRecommendClick">
-                        <StackPanel>
-                            <TextBlock x:Uid="Ai_CardCreateLabel" Style="{StaticResource AiCardTopicStyle}" />
-                            <Grid Margin="0,8,0,0" ColumnSpacing="4">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0"
-                                           Text="🧮"
-                                           FontSize="16"
-                                           Width="22"
-                                           VerticalAlignment="Top"
-                                           AutomationProperties.AccessibilityView="Raw" />
-                                <TextBlock x:Name="QuestionCreate"
-                                           x:Uid="Ai_CardCreateQuestion"
-                                           Grid.Column="1"
-                                           Style="{StaticResource AiCardQuestionStyle}" />
-                            </Grid>
-                        </StackPanel>
-                    </Button>
-                </Grid>
             </StackPanel>
-        </ScrollViewer>
-    </Grid>
+        </Grid>
+    </SplitView>
 </Page>

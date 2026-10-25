@@ -15,44 +15,15 @@
                  才能和卡面严丝合缝；SolidBackgroundFillColorBase（#202020）不是这一页背后的颜色。
                  深色 = 黑窗口 + 30% #3A3A3A ≈ #111111（实测卡面 #1D1D1D = #111 + 5% 白反推）；
                  浅色 = 白窗口 + 80% 白 ≈ 白。页面若哪天自己铺了背景，这支要跟着改。 -->
-            <!-- AI 页（douyin.com/aisearch）那套表面的实测值，来自登录后抓到的官方 CSS：
-                 页底 #161823（滚动条轨道同色）、输入框底 rgb(37,38,50)、描边 34% 白、
-                 卡片描边 16% 白（官方变量 color-line-l2）、胶囊/发送底 8% 白（color-secondary-default）。
-                 文字色不在这儿：官方 t1/t3 就是系统的 TextFillColorPrimary（89%）/Secondary（60%）。 -->
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Default">
                     <SolidColorBrush x:Key="PageBackdropBrush" Color="#FF111111" />
-                    <SolidColorBrush x:Key="AiBackdropBrush" Color="#FF161823" />
-                    <SolidColorBrush x:Key="AiSurfaceBrush" Color="#FF252632" />
-                    <SolidColorBrush x:Key="AiLineStrongBrush" Color="#57FFFFFF" />
-                    <SolidColorBrush x:Key="AiLineBrush" Color="#29FFFFFF" />
-                    <SolidColorBrush x:Key="AiFillBrush" Color="#14F2F2F4" />
-                    <!-- 「新对话」那一圈：官方是素材图 new-chat-bg.png（青→蓝渐变描边），素材不入库，用渐变复现 -->
-                    <LinearGradientBrush x:Key="AiNewChatLineBrush" StartPoint="0,1" EndPoint="1,0">
-                        <GradientStop Offset="0" Color="#CC1FA8BC" />
-                        <GradientStop Offset="1" Color="#CC2E6BC4" />
-                    </LinearGradientBrush>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="PageBackdropBrush" Color="#FFFFFFFF" />
-                    <SolidColorBrush x:Key="AiBackdropBrush" Color="#FFFFFFFF" />
-                    <SolidColorBrush x:Key="AiSurfaceBrush" Color="#FFF4F5F7" />
-                    <SolidColorBrush x:Key="AiLineStrongBrush" Color="#33000000" />
-                    <SolidColorBrush x:Key="AiLineBrush" Color="#33000000" />
-                    <SolidColorBrush x:Key="AiFillBrush" Color="#0D000000" />
-                    <LinearGradientBrush x:Key="AiNewChatLineBrush" StartPoint="0,1" EndPoint="1,0">
-                        <GradientStop Offset="0" Color="#CC12808F" />
-                        <GradientStop Offset="1" Color="#CC2456A0" />
-                    </LinearGradientBrush>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="PageBackdropBrush" Color="{ThemeResource SystemColorWindowColor}" />
-                    <SolidColorBrush x:Key="AiBackdropBrush" Color="{ThemeResource SystemColorWindowColor}" />
-                    <SolidColorBrush x:Key="AiSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
-                    <SolidColorBrush x:Key="AiLineStrongBrush" Color="{ThemeResource SystemColorWindowText}" />
-                    <SolidColorBrush x:Key="AiLineBrush" Color="{ThemeResource SystemColorWindowText}" />
-                    <SolidColorBrush x:Key="AiFillBrush" Color="{ThemeResource SystemColorWindowColor}" />
-                    <SolidColorBrush x:Key="AiNewChatLineBrush" Color="{ThemeResource SystemColorWindowText}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
             <!-- 评论卡（一级评论与回复共用）：WinUI 3 卡片底色 + 描边，明暗主题自动跟随系统 -->
