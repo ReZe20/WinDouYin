@@ -444,8 +444,6 @@ public sealed partial class FollowingPage : Page
     private void OnWheel(object sender, RoutedEventArgs e) => HandleWheel((PointerRoutedEventArgs)e);
 #endif
 
-        double sidebarWidth = FollowSplit.IsPaneOpen ? FollowSplit.OpenPaneLength : FollowSplit.CompactPaneLength;
-        if (e.GetCurrentPoint(this).Position.X < sidebarWidth)
     private void HandleWheel(PointerRoutedEventArgs e)
     {
         // 栏当下占多宽由 SplitView 自己那两个数给（208 / FollowRailWidth），不另立账。

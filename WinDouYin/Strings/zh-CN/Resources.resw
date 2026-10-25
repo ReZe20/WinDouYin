@@ -1014,8 +1014,6 @@
   </data>
   <data name="Live_Unmute" xml:space="preserve">
     <value>取消静音</value>
-  <data name="Ai_Greeting.Text" xml:space="preserve">
-    <value>你好，欢迎使用AI抖音</value>
   </data>
   <data name="Ai_ComposerInput.PlaceholderText" xml:space="preserve">
     <value>问AI、找答案</value>
@@ -1074,14 +1072,8 @@
   <data name="MusicDetail_CopyButton.Text" xml:space="preserve">
     <value>复制音频链接</value>
   </data>
-  <data name="Ai_NewChat.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
-    <value>新对话</value>
-  </data>
   <data name="Ai_NewChat.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>开始新的对话</value>
-  </data>
-  <data name="Ai_NewChatText.Text" xml:space="preserve">
-    <value>新对话</value>
   </data>
   <data name="Ai_Greeting.Text" xml:space="preserve">
     <value>今天想了解点什么？</value>
@@ -1139,9 +1131,6 @@
   </data>
   <data name="Ai_Stop.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>停止生成</value>
-  </data>
-  <data name="Ai_DeepThinkText.Text" xml:space="preserve">
-    <value>深度思考</value>
   </data>
   <data name="Ai_DeepThinkButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>深度思考</value>
