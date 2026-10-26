@@ -4,6 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:contracts="using:WinDouYin.Contracts"
+    xmlns:controls="using:WinDouYin.Controls"
     xmlns:conv="using:WinDouYin.Converters"
     xmlns:views="using:WinDouYin.Views"
     xmlns:vm="using:WinDouYin.ViewModels"
@@ -12,7 +13,8 @@
     mc:Ignorable="d"
     NavigationCacheMode="Required"
     Loaded="OnPageLoaded"
-    Unloaded="OnPageUnloaded">
+    Unloaded="OnPageUnloaded"
+    PreviewKeyDown="OnPagePreviewKeyDown">
 
     <!--
         AI 抖音页。链路是官方那三条（start 取推荐问题、SSE 一问一发、回答里挂视频卡与追问），
@@ -73,6 +75,11 @@
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Stretch" />
         </Style>
+        <!--
+            历史标题。正文由 controls:HighlightText.Marked 摆进 TextBlock.Inlines（搜索命中要切成
+            "前 / 命中 / 后"三段，三段得在同一条折行与同一个两行省略号里排——拆成三枚 TextBlock 各折各的行，
+            裁出来是散的）。没在搜时就是一枚纯 Run，跟原来一模一样。
+        -->
         <Style x:Key="AiHistoryTitleStyle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="13" />
             <Setter Property="LineHeight" Value="18" />
@@ -108,8 +115,20 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
+
+                    <!--
+                        搜历史：边打字边筛侧栏（与关注页左栏同一枚系统控件、同一个口径），
+                        命中的那截在原位加粗上强调色——列表不重开一格、不弹下拉，摆的还是那几行。
+                    -->
+                    <AutoSuggestBox x:Name="HistorySearch"
+                                    x:Uid="Ai_HistorySearch"
+                                    Grid.Row="0"
+                                    Height="36"
+                                    QueryIcon="Find"
+                                    TextChanged="OnHistorySearchChanged" />
 
                     <!--
                         官方侧栏顶格也是这枚「新建对话」。样式走系统默认档（不覆写底色/描边/圆角）：
@@ -118,6 +137,7 @@
                     -->
                     <Button x:Name="PaneNewChatButton"
                             x:Uid="Ai_PaneNewChat"
+                            Grid.Row="1"
                             Height="36"
                             Padding="12,0"
                             HorizontalAlignment="Stretch"
@@ -131,22 +151,29 @@
                     </Button>
 
                     <TextBlock x:Uid="Ai_HistoryHeader"
-                               Grid.Row="1"
+                               Grid.Row="2"
                                Margin="4,4,0,0"
                                FontSize="12"
                                FontWeight="SemiBold"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
 
-                    <Grid Grid.Row="2">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                    <Grid Grid.Row="3">
+                        <!--
+                            右边让出 14：WinUI 3 那枚自动收起的竖滚动条就是 14 宽，它是**盖在内容上**的，
+                            不让这一截，浮出来的那条就压在行与选中底色右边。
+                            ScrollViewer 的 Padding 会落到 ScrollContentPresenter 的 Margin 上（不是自己裁），
+                            所以内容真的往里缩，滚动条仍贴栏边。
+                        -->
+                        <ScrollViewer Padding="0,0,14,0"
+                                      VerticalScrollBarVisibility="Auto"
                                       HorizontalScrollBarVisibility="Disabled">
-                            <ItemsControl ItemsSource="{x:Bind ViewModel.History, Mode=OneWay}"
+                            <ItemsControl ItemsSource="{x:Bind ViewModel.Shown, Mode=OneWay}"
                                           Visibility="{x:Bind ViewModel.HistoryVisibility, Mode=OneWay}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:AiConversation">
                                         <Button Style="{StaticResource AiHistoryItemStyle}"
-                                                AutomationProperties.Name="{x:Bind Title}"
-                                                ToolTipService.ToolTip="{x:Bind Title}"
+                                                AutomationProperties.Name="{x:Bind Title, Mode=OneWay}"
+                                                ToolTipService.ToolTip="{x:Bind Title, Mode=OneWay}"
                                                 Click="OnHistoryClick">
                                             <Grid>
                                                 <Border CornerRadius="8"
@@ -160,13 +187,61 @@
                                                         CornerRadius="2"
                                                         Background="{ThemeResource AccentFillColorDefaultBrush}"
                                                         Visibility="{x:Bind IsActive, Converter={StaticResource BoolToVis}, Mode=OneWay}" />
-                                                <StackPanel Margin="10,8" Spacing="3">
-                                                    <TextBlock Text="{x:Bind Title}"
-                                                               Style="{StaticResource AiHistoryTitleStyle}" />
-                                                    <TextBlock Text="{x:Bind DateText, Mode=OneWay}"
-                                                               FontSize="11"
-                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                </StackPanel>
+                                                <Grid Margin="10,8" ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Spacing="3">
+                                                        <!--
+                                                            标题要 OneWay：新建的那一行是先挂进列表、后落下第一问的。
+                                                            正文不再直接摆 Title，交出去的是「原文 + 当下词」那一段
+                                                            (TitleMarked)，切分与高亮由 HighlightText 那一头算；
+                                                            没在搜时它排起来就跟原来的 TextBlock 一模一样。
+                                                        -->
+                                                        <TextBlock controls:HighlightText.Marked="{x:Bind TitleMarked, Mode=OneWay}"
+                                                                   Style="{StaticResource AiHistoryTitleStyle}" />
+                                                        <TextBlock Text="{x:Bind DateText, Mode=OneWay}"
+                                                                   FontSize="11"
+                                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                   Visibility="{x:Bind DateVisibility, Mode=OneWay}" />
+
+                                                        <!--
+                                                            搜着、且命中的位置在内容里（回答正文/后面几问/视频卡标题与作者）：
+                                                            这一排摆的是命中那一段带上下文的话，时间让位。
+                                                            只在标题命中时不摆（第一问就是标题，再摘一遍是重复），时间照旧。
+                                                        -->
+                                                        <TextBlock controls:HighlightText.Marked="{x:Bind SnippetMarked, Mode=OneWay}"
+                                                                   FontSize="12"
+                                                                   LineHeight="16"
+                                                                   TextWrapping="Wrap"
+                                                                   MaxLines="2"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                   Visibility="{x:Bind SnippetVisibility, Mode=OneWay}" />
+                                                    </StackPanel>
+
+                                                    <!--
+                                                        右端两枚状态：这一段在答 → 14px 转环（与回答抬头那枚同尺寸）；
+                                                        答完了但人不在这一段 → 一枚强调色圆点，点开就清。
+                                                        没用 InfoBadge：Uno 6.7 里它只有特性表桩（没实现），
+                                                        共享页面引它等于给 Linux/macOS 档埋雷（第 63 条同一口径）。
+                                                    -->
+                                                    <ProgressRing x:Uid="Ai_HistoryRunning"
+                                                                  Grid.Column="1"
+                                                                  Width="14"
+                                                                  Height="14"
+                                                                  VerticalAlignment="Center"
+                                                                  IsActive="{x:Bind IsRunning, Mode=OneWay}"
+                                                                  Visibility="{x:Bind RunningVisibility, Mode=OneWay}" />
+                                                    <Ellipse x:Uid="Ai_HistoryDone"
+                                                             Grid.Column="1"
+                                                             Width="8"
+                                                             Height="8"
+                                                             VerticalAlignment="Center"
+                                                             Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                                                             Visibility="{x:Bind NewResultVisibility, Mode=OneWay}" />
+                                                </Grid>
                                             </Grid>
                                         </Button>
                                     </DataTemplate>
@@ -182,6 +257,16 @@
                                    FontSize="12"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                    Visibility="{x:Bind ViewModel.HistoryEmptyVisibility, Mode=OneWay}" />
+
+                        <!-- 搜到空手说的是另一件事：历史在，只是这一个词没命中（那句"还没有历史"不能替它说话） -->
+                        <TextBlock x:Uid="Ai_HistoryNoMatch"
+                                   Margin="0,20,0,0"
+                                   HorizontalAlignment="Center"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   FontSize="12"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   Visibility="{x:Bind ViewModel.SearchEmptyVisibility, Mode=OneWay}" />
                     </Grid>
                 </Grid>
             </Border>
@@ -193,19 +278,23 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
+            <!--
+                侧栏与对话区之间那条线。两边底色都收成透明了，不划这一道就分不出块；
+                挂在内容区左沿（正好是 SplitView 的接缝），侧栏收起时跟着收起，
+                免得页面左缘白剩一条竖线。
+                必须跨两行（RowSpan=2）装在 SplitView 的内容根上：装在内容区那一格里，
+                底下输入框那一行就没有线，看着是断在半路；上边仍留 12 与侧栏顶沿对齐，下边直接到底。
+            -->
+            <Border x:Name="PaneDivider"
+                    Grid.Row="0"
+                    Grid.RowSpan="2"
+                    Width="1"
+                    Margin="0,12,0,0"
+                    HorizontalAlignment="Left"
+                    Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
             <!-- 内容区：空态与对话态互斥（同一份 Visibility 由 ViewModel 抬） -->
             <Grid x:Name="ContentHost" Grid.Row="0">
-                <!--
-                    侧栏与对话区之间那条线。两边底色都收成透明了，不划这一道就分不出块；
-                    挂在内容区左沿（正好是 SplitView 的接缝），侧栏收起时跟着收起，
-                    免得页面左缘白剩一条竖线。
-                -->
-                <Border x:Name="PaneDivider"
-                        Width="1"
-                        Margin="0,12,0,12"
-                        HorizontalAlignment="Left"
-                        Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
-
                 <ScrollViewer x:Name="EmptyScroll"
                               Padding="24,56,24,24"
                               VerticalContentAlignment="Center"
@@ -308,7 +397,7 @@
                               Visibility="{x:Bind ViewModel.ChatVisibility, Mode=OneWay}">
                     <!-- 宽度由代码按视口夹在 860：对话一开始就是满宽，不会等第一段字到了才从一小块撑开 -->
                     <StackPanel x:Name="ChatColumn" HorizontalAlignment="Center">
-                        <ItemsControl ItemsSource="{x:Bind ViewModel.Turns, Mode=OneWay}">
+                        <ItemsControl x:Name="TurnsList" ItemsSource="{x:Bind ViewModel.Turns, Mode=OneWay}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <views:AiTurnView />
@@ -369,6 +458,73 @@
                             <TextBlock x:Uid="Ai_NewChatText" FontSize="13" />
                         </StackPanel>
                     </Button>
+
+                    <!--
+                        Ctrl+F 查找条：右上角浮着，落在「新对话」下面那一格（不抢那枚钮的位置）。
+                        件与色全走系统档——默认 TextBox、SubtleButtonStyle 的图标钮、CardStroke 描边、
+                        ControlCornerRadius、SolidBackgroundFillColorSecondary 底，明暗与高对比自己跟；
+                        不写死颜色、不手写 Opacity。三枚钮都摆图标 + AutomationProperties.Name + ToolTip
+                        （没有处理器的钮不摆，这里每一枚都真做事）。
+                    -->
+                    <Border x:Name="FindBar"
+                            Grid.Column="1"
+                            Margin="0,44,0,0"
+                            Padding="4"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                            Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                            <TextBox x:Name="FindBox"
+                                     x:Uid="Ai_FindBox"
+                                     Width="200"
+                                     MinWidth="0"
+                                     VerticalAlignment="Center"
+                                     TextChanged="OnFindTextChanged"
+                                     PreviewKeyDown="OnFindBoxKeyDown" />
+
+                            <Button x:Name="FindPreviousButton"
+                                    x:Uid="Ai_FindPrevious"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    Click="OnFindPreviousClick">
+                                <FontIcon Glyph="&#xE70E;" FontSize="14" />
+                            </Button>
+
+                            <Button x:Name="FindNextButton"
+                                    x:Uid="Ai_FindNext"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    Click="OnFindNextClick">
+                                <FontIcon Glyph="&#xE70D;" FontSize="14" />
+                            </Button>
+
+                            <TextBlock x:Name="FindCount"
+                                       MinWidth="46"
+                                       Margin="4,0"
+                                       TextAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       FontSize="12"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                            <Button x:Name="FindCloseButton"
+                                    x:Uid="Ai_FindClose"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    Click="OnFindCloseClick">
+                                <FontIcon Glyph="&#xE711;" FontSize="14" />
+                            </Button>
+                        </StackPanel>
+                    </Border>
                 </Grid>
 
                 <!--
@@ -403,6 +559,13 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
+                        <!--
+                            Enter 这一手必须挂在 **PreviewKeyDown**，不是 KeyDown：这枚输入框 AcceptsReturn=True，
+                            多行框自己把 Enter 当"换行"吃掉（控件的类处理器排在同一元素实例处理器前面，
+                            轮到 KeyDown 时事件早被标成 Handled，我们那句根本不执行）。
+                            预览那一手在类处理之前，标 Handled 才拦得住换行、也才腾得出发这一发。
+                            对照：评论区那枚是 AcceptsReturn=False 的单行 RichEditBox，Enter 没别的含义，挂 KeyDown 才成立。
+                        -->
                         <TextBox x:Name="Composer"
                                  x:Uid="Ai_Composer"
                                  MinHeight="40"
@@ -414,7 +577,7 @@
                                  AcceptsReturn="True"
                                  TextWrapping="Wrap"
                                  TextChanged="OnComposerTextChanged"
-                                 KeyDown="OnComposerKeyDown"
+                                 PreviewKeyDown="OnComposerPreviewKeyDown"
                                  VerticalContentAlignment="Top"
                                  ScrollViewer.VerticalScrollBarVisibility="Auto">
                             <!-- 外层 composer 自己就是焦点可见的那一圈；不要系统那条蓝色下划线 -->
@@ -447,14 +610,21 @@
                                            Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                             </ToggleButton>
 
-                            <TextBlock x:Uid="Ai_ComposerHint"
-                                       Grid.Column="1"
-                                       Margin="12,0"
-                                       HorizontalAlignment="Right"
-                                       VerticalAlignment="Center"
-                                       FontSize="11"
-                                       TextTrimming="CharacterEllipsis"
-                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <!--
+                                回车键怎么用，交给用户挑（选中项跨启动记住，见 AppSettings.AiEnterSends）：
+                                Enter 发送 → Shift+Enter 换行；Enter 换行 → Ctrl+Enter 发送。
+                                初始化那一拍不算用户表态（代码里有关闸）。
+                                这一枚**什么都不覆写**：字号、内缩、最小宽度全走系统默认档（点名要求），
+                                只留摆放（落在中间那列、贴右、垂直居中）。
+                            -->
+                            <ComboBox x:Name="EnterModeBox"
+                                      Grid.Column="1"
+                                      HorizontalAlignment="Right"
+                                      VerticalAlignment="Center"
+                                      SelectionChanged="OnEnterModeChanged">
+                                <ComboBoxItem x:Uid="Ai_EnterSend" />
+                                <ComboBoxItem x:Uid="Ai_EnterNewline" />
+                            </ComboBox>
 
                             <StackPanel Grid.Column="2"
                                         Orientation="Horizontal"

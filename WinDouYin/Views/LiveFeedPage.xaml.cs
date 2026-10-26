@@ -57,6 +57,15 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
     /// <summary>标准鼠标滚轮一格 = delta 120。</summary>
     private const int WheelNotch = 120;
 
+    /// <summary>
+    /// 浮层挪进窗口时离窗口四边留多少：**取 0 = 只在卡片真的被切掉时才动**（没被切的卡由
+    /// <see cref="BiasOrigin"/> 把放大那一圈收在页内，平移正好是 0）。想让它离边留一点白，把这个数改大就行。
+    /// </summary>
+    private const double GrowEdgeInset = 0;
+
+    /// <summary>这一发展开到位后，浮层要沿 X/Y 各挪多少才整张进窗口（卡片被列表某条边切掉时非 0）。</summary>
+    private Point _growShift;
+
     /// <summary>在浮层上滚一格推多少像素。只有浮层亮着这一格走它 —— 收掉之后 GrowHost 关命中测试，
     /// 后面的滚轮就落回列表自己。</summary>
     private const double GrowWheelPixelsPerNotch = 120;
@@ -530,11 +539,21 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
 
         // 先把缩放摆回"还没弹出来"再显示，免得露一帧上一发的终态。
         // 整层的透明度不参与动画（浮层必须是实心的），多出来的那一截只长高度。
-        if (GrowFloat.RenderTransform is ScaleTransform rest)
+        if (HoverGrowKit.ScaleOf(GrowFloat) is { } rest)
         {
             rest.ScaleX = GrowCardRestScale;
             rest.ScaleY = GrowCardRestScale;
         }
+
+        // 平移也归零：上一发被列表切掉才挪进窗口的，这一发的第一帧仍要贴在自己那张卡面上
+        if (HoverGrowKit.ShiftOf(GrowFloat) is { } restShift)
+        {
+            restShift.X = 0;
+            restShift.Y = 0;
+        }
+
+        // 展开那一路不裁：浮层要能盖到列表之外（这正是平移换来的能力）。裁只在收回那一路装上去。
+        GrowFloat.Clip = null;
 
         GrowHost.Visibility = Visibility.Visible;
         GrowFloat.UpdateLayout();
@@ -604,6 +623,14 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
         Canvas.SetLeft(GrowFloat, slot.X);
         Canvas.SetTop(GrowFloat, slot.Y);
 
+        // 第一帧仍压在卡面上；卡片被列表某条边切掉一截时，展开到位会有一截露到窗口外，
+        // 这里把"要挪多少"记下来，由展开动画顺带把整张浮层挪进窗口（收起再挪回卡面）。
+        _growShift = HoverGrowKit.SlideShift(slot, width, height, origin, GrowPageBounds(), GrowCardScale, GrowEdgeInset);
+        if (Math.Abs(_growShift.X) > 0.5 || Math.Abs(_growShift.Y) > 0.5)
+        {
+            MfLog.Write($"app: 直播浮层被切补位 格子={slot.X:F0},{slot.Y:F0} 满高={height:F0} 平移={_growShift.X:F0},{_growShift.Y:F0}");
+        }
+
         // 第一帧：把多出来那一截收回去 —— 盒子正好等于卡面。随后由 AnimateGrowFloat 撑到 Full。
         foreach (var part in _growOpenParts)
         {
@@ -633,12 +660,18 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
     /// </summary>
     private void RetireIntoGhost()
     {
-        if (GrowFloat.RenderTransform is not ScaleTransform live)
+        if (HoverGrowKit.ScaleOf(GrowFloat) is not { } live)
         {
             return;
         }
 
         double currentScale = live.ScaleX;
+
+        // 平移的当下值同样要在 Stop 之前读 —— 一停手就撒回这一发动画起点的基准值，读到的是"开始挪在哪"，
+        // 不是"挪到一半在哪"。
+        Point currentShift = HoverGrowKit.ShiftOf(GrowFloat) is { } liveShift
+            ? new Point(liveShift.X, liveShift.Y)
+            : default;
 
         // 按名字交接：撑到一半的那一截与两层底，此刻的值都是动画值，必须在 Stop 之前读完
         var openHandoff = GrowOpenNames
@@ -668,13 +701,21 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
         Canvas.SetTop(GrowGhost, Canvas.GetTop(GrowFloat));
         GrowGhost.RenderTransformOrigin = GrowFloat.RenderTransformOrigin;
         _ghostCard = _growCard ?? _growClosingCard;   // 替身跟着这张卡走（滚动时补位置用）
-        if (GrowGhost.RenderTransform is not ScaleTransform ghost)
+        if (HoverGrowKit.ScaleOf(GrowGhost) is not { } ghost)
         {
-            return;
+            return;   // 模板根上带着缩放，走不到这条
         }
 
         ghost.ScaleX = currentScale;
         ghost.ScaleY = currentScale;
+
+        // 平移也照当下接过：替身从同一个位置接着演，收缩结束落回卡面那一格
+        TranslateTransform? ghostShift = HoverGrowKit.ShiftOf(GrowGhost);
+        if (ghostShift is not null)
+        {
+            ghostShift.X = currentShift.X;
+            ghostShift.Y = currentShift.Y;
+        }
         GrowGhost.Visibility = Visibility.Visible;
         GrowGhost.UpdateLayout();
 
@@ -727,6 +768,10 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
             }
         }
 
+        // 替身也要渐裁：交接的那些高度都钉完了，先排一次再量当下这一格（量早了会把起点算小，裁口一上来就露）
+        GrowGhost.UpdateLayout();
+        TranslateTransform? ghostClip = ArmRetractClip(GrowGhost, _ghostCard);
+
         int version = ++_ghostVersion;
         var board = new Storyboard();
 
@@ -737,6 +782,41 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
             Storyboard.SetTarget(timeline, ghost);
             Storyboard.SetTargetProperty(timeline, property);
             board.Children.Add(timeline);
+        }
+
+        // 替身那一发也带渐裁：与浮层本体同一口径，收缩到位就只剩卡面露得出的那一块
+        if (ghostClip is not null)
+        {
+            foreach ((string axis, double from) in new[] { ("X", ghostClip.X), ("Y", ghostClip.Y) })
+            {
+                if (Math.Abs(from) <= 0.5)
+                {
+                    continue;
+                }
+
+                Timeline cut = GrowTimeline(from, 0, HoverCollapseMilliseconds, 0, entering: false);
+                Storyboard.SetTarget(cut, ghostClip);
+                Storyboard.SetTargetProperty(cut, axis);
+                board.Children.Add(cut);
+            }
+        }
+
+        // 平移那一路跟着收缩一起落回 0（与缩放同一条曲线、同一个时长）：卡片是被切掉才挪进来的，
+        // 收回去的终点还是它自己那一格
+        if (ghostShift is not null)
+        {
+            foreach ((string axis, double from) in new[] { ("X", currentShift.X), ("Y", currentShift.Y) })
+            {
+                if (Math.Abs(from) <= 0.5)
+                {
+                    continue;
+                }
+
+                Timeline slide = GrowTimeline(from, 0, HoverCollapseMilliseconds, 0, entering: false);
+                Storyboard.SetTarget(slide, ghostShift);
+                Storyboard.SetTargetProperty(slide, axis);
+                board.Children.Add(slide);
+            }
         }
 
         AddGrowRetract(board, ghostOpenParts);
@@ -768,6 +848,13 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
             ghost.ScaleX = GrowCardRestScale;
             ghost.ScaleY = GrowCardRestScale;
 
+            // 平移钉回 0：替身落在卡面那一格；下一发交接若不带平移，基准值也是干净的
+            if (ghostShift is not null)
+            {
+                ghostShift.X = 0;
+                ghostShift.Y = 0;
+            }
+
             foreach (var part in ghostOpenParts)
             {
                 part.Element.Height = part.Closed;   // 钉在收回后的位置，下次撒手不闪回
@@ -789,6 +876,7 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
                 overlay.Element.Opacity = 1;
             }
 
+            GrowGhost.Clip = null;   // 裁框摘掉：下一次交接重用时别把上一张的切口压在下一张上
             GrowGhost.Visibility = Visibility.Collapsed;
             CollapseGrowHostWhenIdle();
         };
@@ -818,6 +906,24 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
         PlaceGrowOverlay(GrowGhost, _ghostCard);
     }
 
+    /// <summary>
+    /// 给收回那一路装"渐裁"：把浮层落回卡面时该被列表切到的那一块装成 Clip，返回要演回 0 的那枚平移。
+    /// 撤层那一帧浮层的可见区要与底下那张固态卡逐像素一致，否则被切掉的那一块会"少一下"。
+    /// 卡没被切、或同一根轴两头都被切（一枚刚性平移演不出两条边各自的量），就返回 null 退回不裁。
+    /// </summary>
+    private TranslateTransform? ArmRetractClip(ContentPresenter presenter, FrameworkElement? card)
+    {
+        if (card is null || card.ActualWidth <= 0 || card.ActualHeight <= 0)
+        {
+            presenter.Clip = null;
+            return null;
+        }
+
+        Rect slot = new(Canvas.GetLeft(presenter), Canvas.GetTop(presenter), card.ActualWidth, card.ActualHeight);
+        return HoverGrowKit.RetractClip(
+            presenter, slot, HoverGrowKit.ListViewport(card, PreviewHost), presenter.ActualWidth, presenter.ActualHeight);
+    }
+
     private void PlaceGrowOverlay(ContentPresenter presenter, FrameworkElement? card)
     {
         // 卡片已经不在树上（换批、换分类把元素收走了）就别再量它：TransformToVisual 会抛
@@ -830,6 +936,18 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
             .TransformBounds(new Rect(0, 0, card.ActualWidth, card.ActualHeight));
         Canvas.SetLeft(presenter, slot.X);
         Canvas.SetTop(presenter, slot.Y);
+
+        // 浮层还停着（没有动画在跑）时，卡片滚进/滚出视口会改变"要不要挪"：
+        // 按新格子重算一次平移，别让它停在上一发的偏置上。收缩/展开那一路交给动画，不去抢。
+        if (ReferenceEquals(presenter, GrowFloat) && _growBoard is null &&
+            GrowFloat.ActualHeight > 0 && HoverGrowKit.ShiftOf(GrowFloat) is { } shift)
+        {
+            _growShift = HoverGrowKit.SlideShift(
+                slot, GrowFloat.ActualWidth, GrowFloat.ActualHeight, GrowFloat.RenderTransformOrigin,
+                GrowPageBounds(), GrowCardScale, GrowEdgeInset);
+            shift.X = _growShift.X;
+            shift.Y = _growShift.Y;
+        }
     }
 
     /// <summary>换号这种"整页瞬态作废"的场合：替身直接切掉，不等它演完收缩。</summary>
@@ -839,11 +957,18 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
         _ghostBoard?.Stop();
         _ghostBoard = null;
         _ghostCard = null;
+        GrowGhost.Clip = null;
         GrowGhost.Visibility = Visibility.Collapsed;
-        if (GrowGhost.RenderTransform is ScaleTransform scale)
+        if (HoverGrowKit.ScaleOf(GrowGhost) is { } scale)
         {
             scale.ScaleX = GrowCardRestScale;
             scale.ScaleY = GrowCardRestScale;
+        }
+
+        if (HoverGrowKit.ShiftOf(GrowGhost) is { } shift)
+        {
+            shift.X = 0;
+            shift.Y = 0;
         }
     }
 
@@ -927,7 +1052,7 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
     /// </summary>
     private void AnimateGrowFloat(bool show)
     {
-        if (GrowFloat.RenderTransform is not ScaleTransform scale)
+        if (HoverGrowKit.ScaleOf(GrowFloat) is not { } scale)
         {
             if (!show)
             {
@@ -939,6 +1064,11 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
 
         // 动画进行中读到的是动画当前值，正好当收缩的起点；读完再停上一发
         double currentScale = scale.ScaleX;
+
+        // 平移那一路：展开时从卡面（0,0）挪到"整张进窗口"的位置，收起时挪回卡面
+        TranslateTransform? shift = HoverGrowKit.ShiftOf(GrowFloat);
+        double shiftNowX = shift?.X ?? 0;
+        double shiftNowY = shift?.Y ?? 0;
         var currentOpen = _growOpenParts
             .Select(part => (part.Element, Height: part.Element.Height))
             .ToList();
@@ -980,10 +1110,18 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
         double fromScale = show ? GrowCardRestScale : currentScale;
         double toScale = show ? GrowCardScale : GrowCardRestScale;
         int ms = show ? HoverGrowMilliseconds : HoverCollapseMilliseconds;
+        double toShiftX = show ? _growShift.X : 0;
+        double toShiftY = show ? _growShift.Y : 0;
 
         // 动画把值写在属性之上，基准值先钉在起点，停掉动画时才不会闪回
         scale.ScaleX = fromScale;
         scale.ScaleY = fromScale;
+
+        if (shift is not null)
+        {
+            shift.X = shiftNowX;
+            shift.Y = shiftNowY;
+        }
 
         var board = new Storyboard();
 
@@ -996,6 +1134,43 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
         Storyboard.SetTarget(scaleY, scale);
         Storyboard.SetTargetProperty(scaleY, "ScaleY");
         board.Children.Add(scaleY);
+
+        // 卡片被列表某条边切掉时，浮层边展开边挪进窗口 —— 与缩放同一条曲线、同一个时长；
+        // 收起走反向，落回卡面那一格。变换属性是独立动画，不走 EnableDependentAnimation。
+        if (shift is not null)
+        {
+            foreach ((string axis, double from, double to) in
+                     new[] { ("X", shiftNowX, toShiftX), ("Y", shiftNowY, toShiftY) })
+            {
+                if (Math.Abs(to - from) <= 0.5)
+                {
+                    continue;
+                }
+
+                Timeline slide = GrowTimeline(from, to, ms, 0, show);
+                Storyboard.SetTarget(slide, shift);
+                Storyboard.SetTargetProperty(slide, axis);
+                board.Children.Add(slide);
+            }
+        }
+
+        // 收回那一路把"渐裁"装上并演回 0（与缩放同时长同曲线）：浮层一路落回卡面，被列表切掉那一截也一路被裁掉
+        TranslateTransform? clip = show ? null : ArmRetractClip(GrowFloat, _growClosingCard ?? _growCard);
+        if (clip is not null)
+        {
+            foreach ((string axis, double from) in new[] { ("X", clip.X), ("Y", clip.Y) })
+            {
+                if (Math.Abs(from) <= 0.5)
+                {
+                    continue;
+                }
+
+                Timeline cut = GrowTimeline(from, 0, ms, 0, show);
+                Storyboard.SetTarget(cut, clip);
+                Storyboard.SetTargetProperty(cut, axis);
+                board.Children.Add(cut);
+            }
+        }
 
         if (show)
         {
@@ -1072,6 +1247,13 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
                     {
                         highlightFill.Opacity = 1;
                     }
+
+                    // 平移钉在展开到位的那一格：HoldEnd 撒手之后位置不变
+                    if (shift is not null)
+                    {
+                        shift.X = toShiftX;
+                        shift.Y = toShiftY;
+                    }
                 }
 
                 return;
@@ -1107,6 +1289,16 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
             {
                 highlightFill.Opacity = 0;
             }
+
+            // 平移钉回 0：收完之后浮层的基准位置就是卡面那一格
+            if (shift is not null)
+            {
+                shift.X = 0;
+                shift.Y = 0;
+            }
+
+            // 裁框摘掉：这一枚 ContentPresenter 会被下一张卡复用，留着就是把上一张的切口压在下一张上
+            GrowFloat.Clip = null;
 
             _growBoard = null;
             _growClosing = false;
@@ -1237,49 +1429,19 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
     }
 
     /// <summary>
-    /// 把缩放原点按"整页塞不塞得下"偏一偏：多出来那一圈往有空间的那侧长，位置一动不动。
-    /// 区间容得下理想值（封面中心）就一点都不偏；两头都不够时保持理想值，宁可被窗口切掉一点。
+    /// 把缩放原点按"整页塞不塞得下"偏一偏（算法在 <see cref="HoverGrowKit.BiasOrigin"/>）：
+    /// 多出来那一圈往有空间的那侧长，位置一动不动。两头都不够时保持理想值，宁可被窗口切掉一点。
     /// </summary>
-    private Point BiasOrigin(Point ideal, Rect slot, double width, double height)
-    {
-        Rect page = new(0, 0, PreviewHost.ActualWidth, PreviewHost.ActualHeight);
-        return new Point(
-            BiasAxis(ideal.X, slot.X, slot.X + width, page.X, page.X + page.Width, width * (GrowCardScale - 1)),
-            BiasAxis(ideal.Y, slot.Y, slot.Y + height, page.Y, page.Y + page.Height, height * (GrowCardScale - 1)));
-    }
+    private Point BiasOrigin(Point ideal, Rect slot, double width, double height) =>
+        HoverGrowKit.BiasOrigin(ideal, slot, width, height, GrowPageBounds(), GrowCardScale);
 
-    /// <summary>单轴的原点区间：往负方向最多吃掉"这一侧还剩多少页"，往正方向同理。</summary>
-    private static double BiasAxis(double ideal, double from, double to, double pageFrom, double pageTo, double extra)
-    {
-        if (extra <= 0)
-        {
-            return ideal;
-        }
+    /// <summary>浮层的参照边界 = 本页这块内容区（宫格与浮层宿主同一坐标系，宫格之外没有第二层可盖）。</summary>
+    private Rect GrowPageBounds() => new(0, 0, PreviewHost.ActualWidth, PreviewHost.ActualHeight);
 
-        double max = Math.Clamp((from - pageFrom) / extra, 0, 1);
-        double min = Math.Clamp(1 - (pageTo - to) / extra, 0, 1);
-        if (min > max)
-        {
-            return ideal;
-        }
-
-        return Math.Clamp(ideal, min, max);
-    }
-
-    /// <summary>缩放原点 = 封面那一格的中心（横向居中、纵向取封面中心）。
+    /// <summary>缩放原点 = 封面那一格的中心（横向居中、纵向取封面中心，算法在 <see cref="HoverGrowKit.CoverCenterOrigin"/>）。
     /// 拿不到封面（模板没实例化）就退回整张的中心。</summary>
-    private Point CoverCenterOrigin(double floatHeight)
-    {
-        if (floatHeight <= 0 || FindByName(GrowFloat, "GrowCover") is not FrameworkElement cover
-            || cover.ActualHeight <= 0)
-        {
-            return new Point(0.5, 0.5);
-        }
-
-        Rect box = cover.TransformToVisual(GrowFloat)
-            .TransformBounds(new Rect(0, 0, cover.ActualWidth, cover.ActualHeight));
-        return new Point(0.5, Math.Clamp((box.Y + box.Height / 2) / floatHeight, 0, 1));
-    }
+    private Point CoverCenterOrigin(double floatHeight) =>
+        HoverGrowKit.CoverCenterOrigin(GrowFloat, FindByName(GrowFloat, "GrowCover"), floatHeight);
 
     /// <summary>停掉会自己跑的那几样：悬停等待、浮层与替身、直播预览、骨架呼吸。</summary>
     private void StopPageTransients()

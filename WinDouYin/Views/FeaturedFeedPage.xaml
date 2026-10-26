@@ -763,8 +763,17 @@
                                   HorizontalContentAlignment="Stretch"
                                   RenderTransformOrigin="0.5,0.5"
                                   IsHitTestVisible="False">
+                    <!--
+                        先缩放再平移（TransformGroup 的子项按顺序作用，原点对整组生效）：
+                        缩放原点仍是封面中心；平移那一路只在"卡片被列表顶/底切掉一截"时用 ——
+                        展开到位后整张浮层按 Y 挪进窗口，展开与收起都跟着这条动。
+                        Canvas.Left/Top 永远是卡片格子，滚动补位只动它，两本账互不干扰。
+                    -->
                     <ContentPresenter.RenderTransform>
-                        <ScaleTransform />
+                        <TransformGroup>
+                            <ScaleTransform />
+                            <TranslateTransform />
+                        </TransformGroup>
                     </ContentPresenter.RenderTransform>
                 </ContentPresenter>
 
@@ -777,7 +786,10 @@
                                   PointerExited="OnGrowCardPointerExited"
                                   Tapped="OnGrowCardTapped">
                     <ContentPresenter.RenderTransform>
-                        <ScaleTransform />
+                        <TransformGroup>
+                            <ScaleTransform />
+                            <TranslateTransform />
+                        </TransformGroup>
                     </ContentPresenter.RenderTransform>
                 </ContentPresenter>
             </Canvas>

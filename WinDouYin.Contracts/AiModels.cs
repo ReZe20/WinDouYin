@@ -42,6 +42,30 @@ public enum AiEventKind
     Failed,
 }
 
+/// <summary>
+/// 历史里的一问一答（<c>/douyin/select/v1/ai/history/</c> 回的一轮，够界面原样重建一格）。
+/// <c>SearchId</c> 是这一轮的 search_id，续问时当 <see cref="AiAsk.PreSearchId"/> 用；
+/// <c>AskedAtMs</c> 是服务端记的发问时刻（毫秒），侧栏的日期按它排，不按"什么时候拉的回包"。
+/// </summary>
+public sealed record AiHistoryRound(
+    string ConversationId,
+    int Rank,
+    string Query,
+    long AskedAtMs,
+    string SearchId,
+    string Answer,
+    IReadOnlyList<AiVideoCard> Videos,
+    IReadOnlyList<string> Suggestions);
+
+/// <summary>
+/// 历史的一页。<c>OldestTs</c> 是这页里最早一问的时刻，拿它当游标续上一页——
+/// 服务端只回比 <c>message_ts</c> 更早的轮次，所以它天然严格往前推。
+/// </summary>
+public sealed record AiHistoryPage(
+    IReadOnlyList<AiHistoryRound> Rounds,
+    bool HasMore,
+    long OldestTs);
+
 /// <summary>流式回答里的一格。Text 为空串以外的字段都是可选的，按 Kind 取。</summary>
 public sealed record AiStreamEvent(
     AiEventKind Kind,

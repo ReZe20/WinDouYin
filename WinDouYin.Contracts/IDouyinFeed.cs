@@ -69,6 +69,13 @@ public interface IDouyinFeed
     /// </summary>
     IAsyncEnumerable<AiStreamEvent> AiAskAsync(AiAsk ask, CancellationToken ct = default);
 
+    /// <summary>
+    /// 账号的 AI 历史，一页若干轮问答（问题气泡 + 整段答案一起回，不用另请详情）。
+    /// <c>messageTs</c> 传上一页的 <see cref="AiHistoryPage.OldestTs"/> 就续更早的一页，首屏传当下毫秒。
+    /// 身份同样只靠 .douyin.com 那组会话 cookie；拿不到就回空页。
+    /// </summary>
+    Task<AiHistoryPage> AiHistoryAsync(long messageTs, int pageSize, CancellationToken ct = default);
+
     // ── 点赞 / 收藏 / 历史 ─────────────────────────────────────────
     Task<(bool Ok, bool Liked, string Note)> LikeAsync(string awemeId, bool like, CancellationToken ct, bool flush = true);
 

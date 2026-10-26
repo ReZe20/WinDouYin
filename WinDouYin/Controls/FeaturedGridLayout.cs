@@ -147,6 +147,18 @@ public sealed partial class FeaturedGridLayout : NonVirtualizingLayout
         return (columns, cellWidth, cardHeight, heroWidth, heroHeight, hero);
     }
 
+    /// <summary>一行格子占多高（小卡卡高 + 行距）。浮卡要按"视口里能看到几行"分配标题行数时，用这一把尺子。</summary>
+    public static double RowPitch(double width)
+    {
+        if (width <= 0)
+        {
+            return 0;
+        }
+
+        (_, _, double cardHeight, _, _, _) = Metrics(width);
+        return cardHeight + RowGap;
+    }
+
     /// <summary>给定格数与内容宽，这套布局要占的高度。骨架屏按视口补格数时用它，免得按整行加、多出一截滚动条。</summary>
     public static double HeightFor(int count, double width)
     {

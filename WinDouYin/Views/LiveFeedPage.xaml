@@ -536,8 +536,13 @@
                               HorizontalContentAlignment="Stretch"
                               RenderTransformOrigin="0.5,0.5"
                               IsHitTestVisible="False">
+                <!-- 先缩放再平移（子项按顺序作用，原点对整组生效）：平移那一路只在"卡片被列表某条边切掉"时用，
+                     展开到位后整张浮层按 X/Y 挪进窗口，收起回 0。Canvas.Left/Top 永远等于卡片格子。 -->
                 <ContentPresenter.RenderTransform>
-                    <ScaleTransform />
+                    <TransformGroup>
+                        <ScaleTransform />
+                        <TranslateTransform />
+                    </TransformGroup>
                 </ContentPresenter.RenderTransform>
             </ContentPresenter>
 
@@ -550,7 +555,10 @@
                               PointerExited="OnGrowCardPointerExited"
                               Tapped="OnGrowCardTapped">
                 <ContentPresenter.RenderTransform>
-                    <ScaleTransform />
+                    <TransformGroup>
+                        <ScaleTransform />
+                        <TranslateTransform />
+                    </TransformGroup>
                 </ContentPresenter.RenderTransform>
             </ContentPresenter>
         </Canvas>

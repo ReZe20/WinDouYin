@@ -86,23 +86,95 @@
             <Setter Property="HorizontalContentAlignment" Value="Left" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
+        <!--
+            进场两拍，一条 Storyboard、错开起步（与系统 AddDelete/Entrance 转场那套"逐条错拍"同一做法）：
+            · 第 1 拍 = 用户问出去的那枚气泡，从下往上抬 EnterRisePixels 落到原位（0 → 300ms）；
+            · 第 2 拍 = AI 回答那一列（抬头 + 骨架 + 正文），先在下面压 200ms，再抬进来（200 → 500ms）。
+              原先是整格一起抬，AI 那条搭着用户消息进来，看着就是"没动画、紧随其后"。
+              压这 200ms 写成中间那枚同值关键帧，而不是 BeginTime —— BeginTime 之前属性还是基准值 0，
+              到点会先往下跳 24px 再演，等于多一下抖动。
+            曲线 = Windows 缓动表里的 Decelerate 一对 cubic-bezier(0,0,0.21,1)：起步最快、慢慢停住，
+            正是"新内容顶进来落定"该有的形状（点到点 0.55,0.55,0,1 起步是慢的，24px 距离下像没动）。
+            三个可调量：EnterRisePixels=24（两拍共用）、那口延迟=中间关键帧的 0:0:0.2、每拍时长=0.3。
+            同一条 Storyboard 里两条动画各打各的元素 —— 同一属性挂两条会抛 COMException。
+        -->
+        <x:Double x:Key="EnterRisePixels">24</x:Double>
+        <Storyboard x:Name="TurnEnterBoard">
+            <DoubleAnimationUsingKeyFrames Duration="0:0:0.3"
+                                           Storyboard.TargetName="QuestionEnterShift"
+                                           Storyboard.TargetProperty="Y">
+                <SplineDoubleKeyFrame KeyTime="0:0:0" Value="{StaticResource EnterRisePixels}" />
+                <SplineDoubleKeyFrame KeyTime="0:0:0.3" Value="0">
+                    <SplineDoubleKeyFrame.KeySpline>
+                        <KeySpline ControlPoint1="0,0" ControlPoint2="0.21,1" />
+                    </SplineDoubleKeyFrame.KeySpline>
+                </SplineDoubleKeyFrame>
+            </DoubleAnimationUsingKeyFrames>
+
+            <DoubleAnimationUsingKeyFrames Duration="0:0:0.5"
+                                           Storyboard.TargetName="AnswerEnterShift"
+                                           Storyboard.TargetProperty="Y">
+                <SplineDoubleKeyFrame KeyTime="0:0:0" Value="{StaticResource EnterRisePixels}" />
+                <SplineDoubleKeyFrame KeyTime="0:0:0.2" Value="{StaticResource EnterRisePixels}" />
+                <SplineDoubleKeyFrame KeyTime="0:0:0.5" Value="0">
+                    <SplineDoubleKeyFrame.KeySpline>
+                        <KeySpline ControlPoint1="0,0" ControlPoint2="0.21,1" />
+                    </SplineDoubleKeyFrame.KeySpline>
+                </SplineDoubleKeyFrame>
+            </DoubleAnimationUsingKeyFrames>
+        </Storyboard>
     </UserControl.Resources>
 
     <StackPanel Margin="0,0,0,28" Spacing="12">
-        <!-- 用户这一问：强调色气泡，右下角收口，与回答区分 -->
-        <Border x:Name="QuestionBubble"
-                MaxWidth="600"
-                Padding="14,10"
-                HorizontalAlignment="Right"
-                Background="{ThemeResource AccentFillColorSecondaryBrush}"
-                CornerRadius="14,14,4,14">
-            <TextBlock x:Name="QuestionText"
-                       FontSize="14"
-                       LineHeight="20"
-                       TextWrapping="Wrap"
-                       IsTextSelectionEnabled="True"
-                       Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
-        </Border>
+
+        <!--
+            用户那一问：抬头（昵称 + 头像）+ 右下角收口的强调色气泡。
+            抬头与回答那侧的「AI 抖音」抬头同一形状、同一尺寸（26×26），一左一右对称；
+            数据取登录态那份现成的（LoginVM 启动就预取，切号会重发通知，见 xaml.cs 的 ApplySelfIdentity）。
+            进场第 1 拍打在这一整块上（抬头不单独抬，不然气泡落定了抬头还在后面追）。
+        -->
+        <StackPanel x:Name="QuestionSide" HorizontalAlignment="Right" Spacing="6">
+            <StackPanel.RenderTransform>
+                <TranslateTransform x:Name="QuestionEnterShift" />
+            </StackPanel.RenderTransform>
+
+            <Grid x:Name="QuestionHead" HorizontalAlignment="Right" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="QuestionName"
+                           Grid.Column="0"
+                           MaxWidth="180"
+                           FontSize="13"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Ellipse x:Name="QuestionAvatar"
+                         Grid.Column="1"
+                         Width="26"
+                         Height="26"
+                         VerticalAlignment="Center">
+                    <Ellipse.Fill>
+                        <ImageBrush x:Name="QuestionAvatarFill" Stretch="UniformToFill" />
+                    </Ellipse.Fill>
+                </Ellipse>
+            </Grid>
+
+            <Border x:Name="QuestionBubble"
+                    MaxWidth="600"
+                    Padding="14,10"
+                    Background="{ThemeResource AccentFillColorSecondaryBrush}"
+                    CornerRadius="14,14,4,14">
+                <TextBlock x:Name="QuestionText"
+                           FontSize="14"
+                           LineHeight="20"
+                           TextWrapping="Wrap"
+                           IsTextSelectionEnabled="True"
+                           Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+            </Border>
+        </StackPanel>
 
         <Grid ColumnSpacing="10">
             <Grid.ColumnDefinitions>
@@ -124,7 +196,11 @@
                            Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
             </Border>
 
-            <StackPanel Grid.Column="1" Spacing="8">
+            <!-- AI 回答那一整列：进场第 2 拍打在这枚上（抬头 + 骨架 + 正文一起跟进来，不是只抬正文） -->
+            <StackPanel x:Name="AnswerColumn" Grid.Column="1" Spacing="8">
+                <StackPanel.RenderTransform>
+                    <TranslateTransform x:Name="AnswerEnterShift" />
+                </StackPanel.RenderTransform>
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <TextBlock x:Uid="Ai_AssistantName"
                                FontSize="13"
@@ -169,7 +245,7 @@
                             <Border Height="11" Margin="0,0,180,0" Opacity="0.3" Background="{ThemeResource ControlStrongFillColorDefaultBrush}" CornerRadius="5.5" />
                         </StackPanel>
 
-                        <!-- 正文由 AiTurnView.Markdown.cs 按 markdown-lite 逐块铺 -->
+                        <!-- 正文由 AiTurnView.Markdown.cs 按 markdown-lite 逐块铺（进场打在 AnswerColumn 那一列上，不在这里） -->
                         <StackPanel x:Name="AnswerHost" />
 
                         <Grid x:Name="StatusRow"
