@@ -188,6 +188,14 @@ public interface IDouyinFeed
 
     Task<(bool Ok, long ServerId, string Note)> ImSendShareAsync(ImConversation conversation, ShareCard card, CancellationToken ct);
 
+    /// <summary>
+    /// 发一张图片消息（写）：先把字节直传到抖音的图床换资源号，再走和文本同一条发送链。
+    /// 支持 png/jpg/jpeg/webp/gif（gif 按动图形状发）。失败时 Note 给判决话术，
+    /// Content 是真正上线的那段正文 JSON（界面回显自己那条要用，省一次历史往返）。
+    /// </summary>
+    Task<(bool Ok, long ServerId, string Note, string Content)> ImSendImageAsync(
+        ImConversation conversation, byte[] data, string fileName, CancellationToken ct);
+
     Task<IReadOnlyList<ImSticker>> ImStickersAsync(bool force, CancellationToken ct);
 
     Task<IReadOnlyList<ImSticker>> ImFavoriteStickersAsync(bool force, CancellationToken ct);
@@ -206,6 +214,9 @@ public interface IDouyinFeed
     string ImTextContent(string text);
 
     string ImStickerContent(ImSticker sticker);
+
+    /// <summary>没接渲染的消息类型给一句人话摘要（[图片]/[语音]/[聊天记录]…），界面兜底用。</summary>
+    string ImTypeLabel(int type);
 
     // ── 会话与账号（登录交接、切号、落盘、预取）────────────────────
     string CurrentAccountUid { get; }

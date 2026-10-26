@@ -531,10 +531,15 @@
                         Height="1"
                         Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
-                <Grid Grid.Row="4"
+                <Grid x:Name="ComposerHost"
+                      Grid.Row="4"
+                      AllowDrop="True"
+                      DragOver="OnComposerDragOver"
+                      Drop="OnComposerDrop"
                       Padding="12,8,12,12"
                       RowSpacing="8">
                     <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
@@ -556,6 +561,7 @@
                                  x:Uid="Messages_ChatInput"
                                  IsSpellCheckEnabled="False"
                                  TextChanged="OnChatInputTextChanged"
+                                 PreviewKeyDown="OnChatInputPreviewKeyDown"
                                  KeyDown="OnChatInputKeyDown">
                         <FlyoutBase.AttachedFlyout>
                             <!-- 表情面板走系统 Flyout：卡面、圆角、描边、阴影都由 FlyoutPresenter 出；
@@ -713,24 +719,86 @@
                         </FlyoutBase.AttachedFlyout>
                     </RichEditBox>
 
-                    <!-- 命令行：表情在左；发送是主操作，用带文字的 Accent 按钮放在右。 -->
-                    <Grid Grid.Row="1">
+                    <!-- 待发图片：选了/粘了/拖进来的图先在这儿停一眼，能撤能发。
+                         卡面用系统卡片底 + 卡片描边（不是状态色当常态底色）。 -->
+                    <Border x:Name="PendingImageCard"
+                            Grid.Row="1"
+                            Padding="8"
+                            CornerRadius="8"
+                            BorderThickness="1"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            Visibility="Collapsed">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Width="48"
+                                    Height="48"
+                                    CornerRadius="6">
+                                <Image x:Name="PendingImageThumb"
+                                       Stretch="UniformToFill" />
+                            </Border>
+                            <StackPanel Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        Spacing="2">
+                                <TextBlock x:Name="PendingImageName"
+                                           Style="{StaticResource BodyTextBlockStyle}"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="PendingImageSize"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <Button x:Name="RemoveImageButton"
+                                    Grid.Column="2"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    VerticalAlignment="Center"
+                                    x:Uid="Messages_RemoveImageButton"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Click="OnRemoveImageClick">
+                                <FontIcon FontSize="14"
+                                          Glyph="&#xE711;" />
+                            </Button>
+                        </Grid>
+                    </Border>
+
+                    <!-- 命令行：表情与图片在左；发送是主操作，用带文字的 Accent 按钮放在右。 -->
+                    <Grid Grid.Row="2">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <Button x:Name="EmojiButton"
-                                Style="{StaticResource SubtleButtonStyle}"
-                                Width="32"
-                                Height="32"
-                                Padding="0"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                Click="OnEmojiClick"
-                                x:Uid="Messages_EmojiButton">
-                            <FontIcon FontSize="16"
-                                      Glyph="&#xE76E;" />
-                        </Button>
+                        <StackPanel Orientation="Horizontal"
+                                    Spacing="4">
+                            <Button x:Name="EmojiButton"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Click="OnEmojiClick"
+                                    x:Uid="Messages_EmojiButton">
+                                <FontIcon FontSize="16"
+                                          Glyph="&#xE76E;" />
+                            </Button>
+                            <Button x:Name="ImageButton"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Click="OnImageClick"
+                                    x:Uid="Messages_ImageButton">
+                                <FontIcon FontSize="16"
+                                          Glyph="&#xEB9F;" />
+                            </Button>
+                        </StackPanel>
                         <Button x:Name="SendButton"
                                 Grid.Column="2"
                                 x:Uid="Messages_SendButton"
@@ -741,7 +809,7 @@
                                 Click="OnSendClick" />
                     </Grid>
 
-                    <TextBlock Grid.Row="2"
+                    <TextBlock Grid.Row="3"
                                Text="{x:Bind Messages.SendStatus, Mode=OneWay}"
                                Visibility="{x:Bind Messages.SendStatusVisibility, Mode=OneWay}"
                                TextWrapping="Wrap"
