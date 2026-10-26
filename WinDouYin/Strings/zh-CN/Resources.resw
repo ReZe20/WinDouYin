@@ -367,6 +367,18 @@
   <data name="Messages_EmojiButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>表情</value>
   </data>
+  <data name="Messages_ImageButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>图片</value>
+  </data>
+  <data name="Messages_ImageButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>发送图片</value>
+  </data>
+  <data name="Messages_RemoveImageButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>移除这张图片</value>
+  </data>
+  <data name="Messages_RemoveImageButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>移除图片</value>
+  </data>
   <data name="Messages_SendButton.Content" xml:space="preserve">
     <value>发送</value>
   </data>

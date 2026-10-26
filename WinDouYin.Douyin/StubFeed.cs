@@ -241,6 +241,10 @@ public sealed class StubFeed : IDouyinFeed
     public Task<(bool Ok, long ServerId, string Note)> ImSendShareAsync(ImConversation conversation, ShareCard card, CancellationToken ct) =>
         Task.FromResult((false, 0L, Msg));
 
+    public Task<(bool Ok, long ServerId, string Note, string Content)> ImSendImageAsync(
+        ImConversation conversation, byte[] data, string fileName, CancellationToken ct) =>
+        Task.FromResult((false, 0L, Msg, string.Empty));
+
     public Task<IReadOnlyList<ImSticker>> ImStickersAsync(bool force, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<ImSticker>>([]);
 
@@ -263,6 +267,8 @@ public sealed class StubFeed : IDouyinFeed
     public string ImTextContent(string text) => text;
 
     public string ImStickerContent(ImSticker sticker) => string.Empty;
+
+    public string ImTypeLabel(int type) => "[消息]";
 
     // ── 会话与账号 ─────────────────────────────────────────────────
     public Task RestoreSessionAsync() => Task.CompletedTask;

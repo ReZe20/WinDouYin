@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.UI.Xaml;
@@ -74,9 +75,11 @@ public sealed class ChatMessageRow
 {
     /// <param name="showSenderName">这一条要不要出头像与名字：换人或隔了 5 分钟以上才出。</param>
     /// <param name="quoteSender">被引用那条的昵称兜底（f18 里 nickname 缺失时由调用方按 uid 认）。</param>
+    /// <param name="localPhoto">自己刚发出去那张图的本地解码结果：发送回执里不带可解码的地址，
+    /// 先拿本地这份画，免得气泡显示成「[图片]」；下次读历史会被服务端的地址替掉。</param>
     public ChatMessageRow(
         ImMessage message, ImConversation conversation,
-        ImContact? sender = null, bool showSenderName = true, string quoteSender = "")
+        ImContact? sender = null, bool showSenderName = true, string quoteSender = "", ImageSource? localPhoto = null)
     {
         IsMine = message.IsMine;
         IsSystem = message.MessageType is 1 or 1001;
@@ -125,7 +128,7 @@ public sealed class ChatMessageRow
             : string.Empty;
         QuoteVisibility = QuoteText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        Parse(message);
+        Parse(message, localPhoto);
     }
 
     public bool IsMine { get; }
@@ -222,7 +225,7 @@ public sealed class ChatMessageRow
     internal static long TimeOf(ImMessage message) =>
         message.TimeMs > 0 ? message.TimeMs : message.SortUs / 1000;
 
-    private void Parse(ImMessage message)
+    private void Parse(ImMessage message, ImageSource? localPhoto)
     {
         if (message.Content.Length == 0)
         {
@@ -232,7 +235,7 @@ public sealed class ChatMessageRow
                 8 or 77 => "[分享]",
                 105 => "[视频]",
                 27 => "[图片]",
-                _ => "[消息]",
+                _ => Douyin.Feed.ImTypeLabel(message.MessageType),
             });
             return;
         }
@@ -255,7 +258,8 @@ public sealed class ChatMessageRow
                     }
                     return;
                 case 27:
-                    PhotoImage = MessageRow.ImageOf(PhotoUrl(root));
+                    // 服务端历史里的图片带签名地址，能直接画；自己刚发出去那条回执里没有，退回本地那张。
+                    PhotoImage = MessageRow.ImageOf(PhotoUrl(root)) ?? localPhoto;
                     if (PhotoImage is not null)
                     {
                         PhotoVisibility = Visibility.Visible;
@@ -310,12 +314,18 @@ public sealed class ChatMessageRow
                     // 图文分享卡：正文 images[].url_list[]
                     break;
 
+                case 136:
+                    // 合并转发（网页枚举叫 SHARE_MERGE）：正文是 list_content[]，拼成一行摘要；
+                    // 展开成完整会话要另一条按 server id 取详情的链，没接。
+                    ShowPlain(MergeText(root));
+                    return;
+
                 case 1 or 1001:
                     ShowPlain(Regex.Replace(Str(root, "tips"), @"\{\{\d+\}\}", string.Empty).Trim());
                     return;
 
                 default:
-                    ShowPlain("[暂不支持的消息]");
+                    ShowPlain(FallbackText(root, message.MessageType));
                     return;
             }
 
@@ -336,6 +346,63 @@ public sealed class ChatMessageRow
     {
         Text = text;
         TextVisibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 没单独接渲染的类型别写死"暂不支持"：正文里通常还有一句能看的话（text / tips / 标题…），
+    /// 一句都没有才退回类型人话名。取数层那张表只给名字，不代表这里画得出内容。
+    /// </summary>
+    private string FallbackText(JsonElement root, int type)
+    {
+        foreach (string key in new[] { "text", "tips", "content_title", "aweme_title", "desc", "title", "content" })
+        {
+            string value = Str(root, key);
+            if (value.Length > 0)
+            {
+                return value.Length > 300 ? value[..300] + "…" : value;
+            }
+        }
+
+        return Douyin.Feed.ImTypeLabel(type);
+    }
+
+    /// <summary>合并转发：把 list_content 的前几条拼成一行（[聊天记录] 甲: … · 乙: …（共 N 条））。</summary>
+    private static string MergeText(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("list_content", out JsonElement list)
+            || list.ValueKind != JsonValueKind.Array
+            || list.GetArrayLength() == 0)
+        {
+            return "[聊天记录]";
+        }
+
+        var lines = new List<string>();
+        foreach (JsonElement item in list.EnumerateArray())
+        {
+            if (lines.Count >= 3)
+            {
+                break;
+            }
+
+            string text = Str(item, "text");
+            if (text.Length == 0)
+            {
+                continue;
+            }
+
+            string nick = Str(item, "nick_name");
+            lines.Add(nick.Length > 0 ? nick + ": " + text : text);
+        }
+
+        if (lines.Count == 0)
+        {
+            return "[聊天记录]";
+        }
+
+        int total = list.GetArrayLength();
+        string head = "[聊天记录] " + string.Join(" · ", lines);
+        return total > lines.Count ? head + $"（共 {total} 条）" : head;
     }
 
     private static string FormatTime(long ms)
@@ -526,6 +593,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 {
     private readonly List<ImMessage> _chatMessages = [];
     private readonly Dictionary<string, ImContact> _chatUsers = new(StringComparer.Ordinal);
+
+    /// <summary>自己刚发出去的图片，本地解出来的那一份（按 server id 记）：回执不带可解码地址，重读历史后清掉。</summary>
+    private readonly Dictionary<long, ImageSource> _localPhotos = new();
 
     private bool _isLoading;
     private string _status = string.Empty;
@@ -834,6 +904,64 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         {
             _sending = false;
             NotifyChatState();
+        }
+    }
+
+    /// <summary>
+    /// 发一张图片（本地字节先直传换资源号，再走同一条发送链）。
+    /// 成功就把自己那条贴回聊天窗，输入侧的待发图由界面清。
+    /// </summary>
+    public async Task<bool> SendImageAsync(byte[] data, string fileName)
+    {
+        if (_chat is null || _sending || data.Length == 0)
+        {
+            return false;
+        }
+
+        _sending = true;
+        _sendStatus = string.Empty;
+        NotifyChatState();
+        try
+        {
+            (bool ok, long serverId, string note, string content) =
+                await Douyin.Feed.ImSendImageAsync(_chat, data, fileName, CancellationToken.None);
+            if (!ok)
+            {
+                _sendStatus = note;
+                return false;
+            }
+
+            AppendOwn(content, 27, serverId, await DecodeLocalPhotoAsync(data));
+            TouchPreview("[图片]");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _sendStatus = "图片发不出去：" + ex.Message;
+            return false;
+        }
+        finally
+        {
+            _sending = false;
+            NotifyChatState();
+        }
+    }
+
+    /// <summary>把刚发出去那张图的本地字节解成一张图：发送回执里没有可解码的地址，气泡先画这一份。</summary>
+    private static async Task<ImageSource?> DecodeLocalPhotoAsync(byte[] data)
+    {
+        try
+        {
+            using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            await stream.WriteAsync(data.AsBuffer());
+            stream.Seek(0);
+            var bitmap = new BitmapImage();
+            await bitmap.SetSourceAsync(stream);
+            return bitmap;
+        }
+        catch (Exception)
+        {
+            return null;   // 解不动就退回「[图片]」那行字，不影响已经发出去的消息
         }
     }
 
@@ -1335,9 +1463,22 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         Notify(nameof(SendStatusVisibility));
     }
 
+    /// <summary>给发送行留一句话（选图/粘图这类界面侧失败也用同一处显示，不另起提示）。</summary>
+    public void NoteSendStatus(string note) => SetSendNote(note);
+
     private void RebuildChatRows()
     {
         ChatRows.Clear();
+        if (_localPhotos.Count > 0)
+        {
+            // 换会话或重读历史之后，本地那一份就没用了：只还赖在列表里的那几条留着。
+            HashSet<long> alive = _chatMessages.Select(static m => m.ServerId).ToHashSet();
+            foreach (long stale in _localPhotos.Keys.Where(id => !alive.Contains(id)).ToList())
+            {
+                _localPhotos.Remove(stale);
+            }
+        }
+
         if (_chat is null)
         {
             return;
@@ -1375,17 +1516,23 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 }
             }
 
-            ChatRows.Add(new ChatMessageRow(message, _chat, sender, showSender, quoteSender));
+            ChatRows.Add(new ChatMessageRow(message, _chat, sender, showSender, quoteSender,
+                _localPhotos.TryGetValue(message.ServerId, out ImageSource? ownPhoto) ? ownPhoto : null));
             previous = time;
             previousSender = message.SenderUid;
         }
     }
 
-    private void AppendOwn(string content, int messageType, long serverId)
+    private void AppendOwn(string content, int messageType, long serverId, ImageSource? localPhoto = null)
     {
         if (_chat is null)
         {
             return;
+        }
+
+        if (localPhoto is not null)
+        {
+            _localPhotos[serverId] = localPhoto;
         }
 
         long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();

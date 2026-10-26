@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Input;
 using Microsoft.UI.Text;
@@ -533,7 +534,110 @@ public sealed partial class MessagesPanel : UserControl
 #endif
     }
 
-    private void OnChatInputTextChanged(object sender, RoutedEventArgs e) => UpdateSendState();
+    private void OnChatInputTextChanged(object sender, RoutedEventArgs e)
+    {
+        UpdateSendState();
+    }
+
+    /// <summary>
+    /// Ctrl+V 带图时：RichEditBox 的粘贴是它内部那套 Win32 加速键做的，XAML 里 Handled 拦不住
+    /// （实测吞不掉：截图照样嵌进文档，输入框里凭空多出一张大图）。所以改成「让它粘，粘完按原样贴回去」：
+    /// 按下这一刻先记下框里的正文，图取去待发条，等粘贴落地再把正文写回去——SetText 是整篇替换，
+    /// 那张嵌进来的图（在正文里表现为一串段落符，实测 420×260 的截图占 550 个 \r）跟着一起没了。
+    /// Skia 档不掺和：那边的输入框是纯文本影子控件，图本来就嵌不进去。
+    /// </summary>
+    private void OnChatInputPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+#if !HAS_UNO
+        if (e.Key != VirtualKey.V
+            || !InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down))
+        {
+            return;
+        }
+
+        if (!ClipboardCarriesImage())
+        {
+            return;   // 纯文字，照旧交给控件自己粘
+        }
+
+        ChatInput.Document.GetText(TextGetOptions.None, out _docBeforePaste);
+        _pasteUndoPending = true;
+        _ = TakeClipboardAsync();
+#endif
+    }
+
+#if !HAS_UNO
+    private static bool ClipboardCarriesImage()
+    {
+        try
+        {
+            IReadOnlyList<string> formats = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent().AvailableFormats;
+            return formats.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap)
+                || formats.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems);
+        }
+        catch (Exception)
+        {
+            return false;   // 判不出来就按纯文字走，别把正常粘贴吃了
+        }
+    }
+
+    /// <summary>把剪贴板那张图取到待发条上；控件自己粘进文档的那一份由 UndoPastedImage 贴回去。</summary>
+    private async Task TakeClipboardAsync()
+    {
+        string pasted = await ClipboardTextAsync();
+        await TryStageFromClipboardAsync();
+        for (int tick = 0; tick < 12 && _pasteUndoPending; tick++)
+        {
+            await Task.Delay(120);
+            UndoPastedImage(pasted);
+        }
+
+        _pasteUndoPending = false;
+    }
+
+    private static async Task<string> ClipboardTextAsync()
+    {
+        try
+        {
+            return await Windows.ApplicationModel.DataTransfer.Clipboard.GetContent().GetTextAsync() ?? string.Empty;
+        }
+        catch (Exception)
+        {
+            return string.Empty;
+        }
+    }
+
+    /// <summary>
+    /// 粘贴落地了就把文档整篇换成「按下那一刻的正文 + 剪贴板里的文字」。
+    /// 没落地（正文还和记下的一样）就什么都不做，等下一轮；代价是框里已插的官方表情图会退成
+    /// 看不见的标签字符——发送正文照旧带 [码]，只是这一轮里看不见图。
+    /// </summary>
+    private void UndoPastedImage(string pastedText)
+    {
+        if (!_pasteUndoPending)
+        {
+            return;
+        }
+
+        try
+        {
+            ChatInput.Document.GetText(TextGetOptions.None, out string now);
+            if (now == _docBeforePaste || now == _docBeforePaste + pastedText)
+            {
+                return;
+            }
+
+            ChatInput.Document.SetText(TextSetOptions.None, _docBeforePaste + pastedText);
+            _pasteUndoPending = false;
+            UpdateSendState();
+        }
+        catch (Exception ex)
+        {
+            _pasteUndoPending = false;
+            Messages.NoteSendStatus("抹掉输入框里那张图失败：" + ex.Message);
+        }
+    }
+#endif
 
     private async void OnChatInputKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -562,18 +666,38 @@ public sealed partial class MessagesPanel : UserControl
         }
 
         string text = ChatBoxText(ChatInput).Trim();
-        if (text.Length == 0)
+        bool hasImage = _pendingBytes is not null;
+        if (text.Length == 0 && !hasImage)
         {
             return;
         }
 
         _sending = true;
         UpdateSendState();
-        bool ok = await Messages.SendTextAsync(text);
+        bool ok = true;
+        if (text.Length > 0)
+        {
+            ok = await Messages.SendTextAsync(text);
+            if (ok)
+            {
+                ClearInput();
+                PickerFlyout.Hide();
+            }
+        }
+
+        // 图片是单独一条消息：文本先发、发成功了才接着发图，免得一次失败把两条都糊在屏上。
+        if (ok && _pendingBytes is { } bytes)
+        {
+            string name = _pendingName;
+            ok = await Messages.SendImageAsync(bytes, name);
+            if (ok)
+            {
+                ClearPendingImage();
+            }
+        }
+
         if (ok)
         {
-            ClearInput();
-            PickerFlyout.Hide();
             ScrollChatToEnd();
         }
 
@@ -619,7 +743,228 @@ public sealed partial class MessagesPanel : UserControl
         ChatInput.Document.GetText(TextGetOptions.None, out string raw);
 #endif
         bool hasContent = raw.Replace("\r", string.Empty).Replace("\n", string.Empty).Length > 0;
-        SendButton.IsEnabled = !_sending && hasContent;
+        SendButton.IsEnabled = !_sending && (hasContent || _pendingBytes is not null);
+    }
+
+    // ── 发图：选 / 粘 / 拖三条入口都汇到待发条上，发送时单独走一条图片消息 ──────
+
+    private byte[]? _pendingBytes;
+    private string _pendingName = string.Empty;
+
+#if !HAS_UNO
+    /// <summary>这一次 Ctrl+V 的剪贴板带图，等粘贴落地后把正文贴回去（见 UndoPastedImage）；记下的是按下那一刻的正文。</summary>
+    private bool _pasteUndoPending;
+
+    private string _docBeforePaste = string.Empty;
+#endif
+
+    /// <summary>官网私信只收这四种（webp/bmp 先转成 png 再发，转不动就明说）。</summary>
+    private static readonly string[] NativeImageExt = [".jpg", ".jpeg", ".png", ".gif"];
+
+    private static bool IsImageName(string name) =>
+        NativeImageExt.Any(e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase))
+        || name.EndsWith(".webp", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase);
+
+    private async void OnImageClick(object sender, RoutedEventArgs e)
+    {
+        if (_pendingBytes is not null)
+        {
+            Messages.NoteSendStatus("已经有一张图在等发送，先发出去或点掉再选。");
+            return;
+        }
+
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker { SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.PicturesLibrary };
+#if !HAS_UNO
+            // WinUI 3 桌面：不把自己所在窗口的 hwnd 递给选择器，PickSingleFileAsync 直接抛 COMException。
+            WinRT.Interop.InitializeWithWindow.Initialize(picker,
+                Microsoft.UI.Win32Interop.GetWindowFromWindowId(XamlRoot.ContentIslandEnvironment.AppWindowId));
+#endif
+            foreach (string ext in NativeImageExt)
+            {
+                picker.FileTypeFilter.Add(ext);
+            }
+
+            picker.FileTypeFilter.Add(".webp");
+            picker.FileTypeFilter.Add(".bmp");
+            Windows.Storage.StorageFile? file = await picker.PickSingleFileAsync();
+            if (file is null)
+            {
+                return;
+            }
+
+            await StageImageAsync(await ReadFileBytesAsync(file), file.Name);
+        }
+        catch (Exception ex)
+        {
+            Messages.NoteSendStatus("选图失败：" + ex.Message);
+        }
+    }
+
+    private void OnRemoveImageClick(object sender, RoutedEventArgs e) => ClearPendingImage();
+
+    private void OnComposerDragOver(object sender, DragEventArgs e)
+    {
+        Windows.ApplicationModel.DataTransfer.DataPackageOperation ok = _pendingBytes is null
+            && e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems)
+            ? Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy
+            : Windows.ApplicationModel.DataTransfer.DataPackageOperation.None;
+        e.AcceptedOperation = ok;
+    }
+
+    private async void OnComposerDrop(object sender, DragEventArgs e)
+    {
+        try
+        {
+            IReadOnlyList<Windows.Storage.IStorageItem> items = await e.DataView.GetStorageItemsAsync();
+            foreach (Windows.Storage.IStorageItem item in items)
+            {
+                if (item is Windows.Storage.StorageFile file && IsImageName(file.Name))
+                {
+                    await StageImageAsync(await ReadFileBytesAsync(file), file.Name);
+                    return;
+                }
+            }
+
+            Messages.NoteSendStatus("拖进来的不是能发的图片（收 jpg / png / gif / webp / bmp）。");
+        }
+        catch (Exception ex)
+        {
+            Messages.NoteSendStatus("拖放失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>Ctrl+V：剪贴板里是图片文件就先取文件，是位图（截图）就转成 png 再上待发条。</summary>
+    private async Task<bool> TryStageFromClipboardAsync()
+    {
+        try
+        {
+            Windows.ApplicationModel.DataTransfer.DataPackageView view = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
+            if (view.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+            {
+                IReadOnlyList<Windows.Storage.IStorageItem> items = await view.GetStorageItemsAsync();
+                foreach (Windows.Storage.IStorageItem item in items)
+                {
+                    if (item is Windows.Storage.StorageFile file && IsImageName(file.Name))
+                    {
+                        await StageImageAsync(await ReadFileBytesAsync(file), file.Name);
+                        return true;
+                    }
+                }
+            }
+
+            if (view.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap))
+            {
+                Windows.Storage.Streams.RandomAccessStreamReference reference = await view.GetBitmapAsync();
+                using Windows.Storage.Streams.IRandomAccessStream raw = await reference.OpenReadAsync();
+                byte[] png = await ToPngBytesAsync(await ReadStreamBytesAsync(raw));
+                string stamp = DateTimeOffset.Now.ToString("HHmmss");
+                await StageImageAsync(png, $"剪贴板图片 {stamp}.png");
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            // Skia 档没有 WIC（BitmapDecoder 整族是抛桩），粘图在那一档只能明说。
+            Messages.NoteSendStatus("粘图没成功：" + ex.Message);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static async Task<byte[]> ReadFileBytesAsync(Windows.Storage.StorageFile file)
+    {
+        Windows.Storage.Streams.IBuffer buffer = await Windows.Storage.FileIO.ReadBufferAsync(file);
+        return buffer.ToArray();
+    }
+
+    /// <summary>把任意能解码的图统一转成 PNG（截图在剪贴板里常是 bmp，抖音私信不收）。</summary>
+    private static async Task<byte[]> ToPngBytesAsync(byte[] data)
+    {
+        using var source = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+        await source.WriteAsync(data.AsBuffer());
+        source.Seek(0);
+        Windows.Graphics.Imaging.BitmapDecoder decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(source);
+        using Windows.Graphics.Imaging.SoftwareBitmap bitmap = await decoder.GetSoftwareBitmapAsync();
+        using var output = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+        Windows.Graphics.Imaging.BitmapEncoder encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(
+            Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, output);
+        encoder.SetSoftwareBitmap(bitmap);
+        await encoder.FlushAsync();
+        output.Seek(0);
+        return await ReadStreamBytesAsync(output);
+    }
+
+    private static async Task<byte[]> ReadStreamBytesAsync(Windows.Storage.Streams.IRandomAccessStream stream)
+    {
+        using var reader = new Windows.Storage.Streams.DataReader(stream.GetInputStreamAt(0));
+        await reader.LoadAsync((uint)stream.Size);
+        byte[] bytes = new byte[stream.Size];
+        reader.ReadBytes(bytes);
+        return bytes;
+    }
+
+    /// <summary>把一张图挂到待发条上：不合规直接说，转码在这一步一并做完。</summary>
+    private async Task StageImageAsync(byte[] data, string name)
+    {
+        if (data.Length == 0)
+        {
+            Messages.NoteSendStatus("这张图是空的。");
+            return;
+        }
+
+        if (data.Length > 20 * 1024 * 1024)
+        {
+            Messages.NoteSendStatus("图片超过 20MB，抖音私信发不了。");
+            return;
+        }
+
+        if (!NativeImageExt.Any(e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                data = await ToPngBytesAsync(data);
+                name = Path.GetFileNameWithoutExtension(name) + ".png";
+            }
+            catch (Exception ex)
+            {
+                Messages.NoteSendStatus("这种格式转不成 png，换 jpg / png / gif 再发：" + ex.Message);
+                return;
+            }
+        }
+
+        _pendingBytes = data;
+        _pendingName = name;
+        PendingImageName.Text = name;
+        PendingImageSize.Text = $"{data.Length / 1024:N0} KB · 点发送发出";
+        try
+        {
+            var thumb = new BitmapImage();
+            using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            await stream.WriteAsync(data.AsBuffer());
+            stream.Seek(0);
+            await thumb.SetSourceAsync(stream);
+            PendingImageThumb.Source = thumb;
+        }
+        catch
+        {
+            PendingImageThumb.Source = null;   // 缩略图解不了也不拦着发，名字与大小照样列全
+        }
+
+        PendingImageCard.Visibility = Visibility.Visible;
+        UpdateSendState();
+    }
+
+    private void ClearPendingImage()
+    {
+        _pendingBytes = null;
+        _pendingName = string.Empty;
+        PendingImageThumb.Source = null;
+        PendingImageCard.Visibility = Visibility.Collapsed;
+        UpdateSendState();
     }
 
     private void ScrollChatToEnd()
