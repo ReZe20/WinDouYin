@@ -23,7 +23,13 @@ internal static class CountText
     /// 与 <see cref="Format"/> 分开是有意的——搜索位官方用「万」但项目里那处仍是 w（第五十四轮记的未改项），
     /// 谁要切中文档改调用点就行，别把这枚方法改回 w。
     /// </summary>
-    public static string FormatCn(int count)
+    public static string FormatCn(int count) => FormatCn((long)count);
+
+    /// <summary>
+    /// long 档：短剧的 <c>play_vv</c> 实测 2057492471（2026-10-26），再涨就过 int 上限，
+    /// 用 int 收会把一枚计数顶成负数。万/亿口径与上面那枚完全一致。
+    /// </summary>
+    public static string FormatCn(long count)
     {
         if (count < 10_000)
         {
