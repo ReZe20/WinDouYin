@@ -86,6 +86,9 @@ public sealed class StubFeed : IDouyinFeed
         yield return new AiStreamEvent(AiEventKind.Failed, Msg);
     }
 
+    public Task<AiHistoryPage> AiHistoryAsync(long messageTs, int pageSize, CancellationToken ct = default) =>
+        Task.FromResult(new AiHistoryPage([], false, 0));
+
     // ── 点赞 / 收藏 / 历史 ─────────────────────────────────────────
     public Task<(bool Ok, bool Liked, string Note)> LikeAsync(string awemeId, bool like, CancellationToken ct, bool flush = true) =>
         Task.FromResult((false, false, Msg));

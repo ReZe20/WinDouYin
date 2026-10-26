@@ -55,4 +55,10 @@ public class AppSettings
     /// true/false = 用户最后一次手动开/关，跨启动记住并覆盖入口默认。
     /// </summary>
     public bool? CommentsPaneOpen { get; set; }
+
+    /// <summary>
+    /// AI 抖音输入框里回车怎么用：true = Enter 发送、Shift+Enter 换行（默认，聊天软件那一套）；
+    /// false = Enter 换行、Ctrl+Enter 发送（要写多行问题的人用）。界面上那枚下拉直接改它，跨启动记住。
+    /// </summary>
+    public bool AiEnterSends { get; set; } = true;
 }

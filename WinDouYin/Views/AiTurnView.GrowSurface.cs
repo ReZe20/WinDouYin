@@ -30,6 +30,10 @@ public sealed partial class AiTurnView
     /// <summary>封面格量不到尺寸时的兜底（与 <see cref="BuildVideoCard"/> 里那枚固定值同一档）。</summary>
     private const double FallbackCoverWidth = 184;
 
+    /// <summary>浮卡标题最多摊到五行（2026-10-26 钉的数），再长就省略号收口。
+    /// 页面上"整条标题铺开要多高"是现量这块的 DesiredSize，限行一钉，展开那截的高度、整张盒子与平移量跟着一起收。</summary>
+    private const int GrowTitleMaxLines = 5;
+
     /// <summary>
     /// 造一枚浮卡，返回它的根。<paramref name="card"/> 是被悬停的那枚固态卡：浮层的宽度按它的封面现量，
     /// 标题那一截收多高、铺多开由页面按 <c>AiCardTitle</c> 与 <c>GrowTitle</c> 现量（见 AiPage.Grow.cs）。
@@ -40,10 +44,19 @@ public sealed partial class AiTurnView
             ? w
             : FallbackCoverWidth;
 
+        // 先缩放再平移（子项按顺序作用，原点对整组生效）：平移那一路只在"这张卡被内容区某条边切掉"时用，
+        // 展开到位后整张浮层按 X/Y 挪进可见区，收起回 0（Canvas.Left/Top 永远等于卡面格子）。
         var root = new Grid
         {
             Width = coverWidth + GrowChromeWidth,
-            RenderTransform = new ScaleTransform { ScaleX = 1, ScaleY = 1 },
+            RenderTransform = new TransformGroup
+            {
+                Children =
+                {
+                    new ScaleTransform { ScaleX = 1, ScaleY = 1 },
+                    new TranslateTransform(),
+                },
+            },
             RenderTransformOrigin = new Point(0.5, 0.5),
             Visibility = Visibility.Collapsed,
         };
@@ -177,16 +190,23 @@ public sealed partial class AiTurnView
         var title = new TextBlock
         {
             Name = "GrowTitle",
-            Text = video.Title,
             FontSize = 13,
             LineHeight = 18,
             TextWrapping = TextWrapping.Wrap,
+            MaxLines = GrowTitleMaxLines,
+            TextTrimming = TextTrimming.CharacterEllipsis,
             IsTextSelectionEnabled = true,
             Foreground = Res("TextFillColorPrimaryBrush"),
             Margin = new Thickness(0, 8, 0, 0),
             Width = coverWidth,
             VerticalAlignment = VerticalAlignment.Top,
         };
+
+        // 与卡面那一排涂的是同一处：浮层是从卡面长出来的，两边字色对不上会露馅。
+        // 卡面造的时候记下了"这一截标题从第几处起数"，这里把当下的序号换算到这一截里
+        ReadMark();
+        int active = _videoTitleStart.TryGetValue(video, out int start) ? _markActive - start : -1;
+        HighlightText.PaintOne(title, video.Title, _markWord, active);
         stack.Children.Add(title);
         stack.Children.Add(BuildCardMeta(video));
 

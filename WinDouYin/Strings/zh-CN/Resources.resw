@@ -1162,8 +1162,17 @@
   <data name="Ai_DeepThinkButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>多花一点时间，给出更完整的推理</value>
   </data>
-  <data name="Ai_ComposerHint.Text" xml:space="preserve">
-    <value>Enter 发送 · Shift+Enter 换行</value>
+  <data name="Ai_EnterSend.Content" xml:space="preserve">
+    <value>Enter 发送</value>
+  </data>
+  <data name="Ai_EnterNewline.Content" xml:space="preserve">
+    <value>Enter 换行</value>
+  </data>
+  <data name="Ai_SendTipEnter" xml:space="preserve">
+    <value>发送（Enter）</value>
+  </data>
+  <data name="Ai_SendTipCtrl" xml:space="preserve">
+    <value>发送（Ctrl+Enter）</value>
   </data>
   <data name="Ai_AssistantName.Text" xml:space="preserve">
     <value>AI 抖音</value>
@@ -1219,11 +1228,47 @@
   <data name="Ai_PaneNewChatText.Text" xml:space="preserve">
     <value>新建对话</value>
   </data>
+  <data name="Ai_HistorySearch.PlaceholderText" xml:space="preserve">
+    <value>搜索历史对话</value>
+  </data>
   <data name="Ai_HistoryHeader.Text" xml:space="preserve">
     <value>历史对话</value>
   </data>
   <data name="Ai_HistoryEmpty.Text" xml:space="preserve">
     <value>还没有历史对话</value>
+  </data>
+  <data name="Ai_HistoryNoMatch.Text" xml:space="preserve">
+    <value>没有匹配的历史对话</value>
+  </data>
+  <data name="Ai_FindBox.PlaceholderText" xml:space="preserve">
+    <value>查找</value>
+  </data>
+  <data name="Ai_FindPrevious.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>上一处</value>
+  </data>
+  <data name="Ai_FindPrevious.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>上一处（Shift+Enter）</value>
+  </data>
+  <data name="Ai_FindNext.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>下一处</value>
+  </data>
+  <data name="Ai_FindNext.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>下一处（Enter）</value>
+  </data>
+  <data name="Ai_FindClose.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>关闭查找</value>
+  </data>
+  <data name="Ai_FindClose.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>关闭查找（Esc）</value>
+  </data>
+  <data name="Ai_FindNone" xml:space="preserve">
+    <value>无匹配</value>
+  </data>
+  <data name="Ai_HistoryRunning.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>正在回答</value>
+  </data>
+  <data name="Ai_HistoryDone.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>有新结果</value>
   </data>
   <data name="Ai_HistoryToday" xml:space="preserve">
     <value>今天</value>

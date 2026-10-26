@@ -4,6 +4,8 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
 using WinDouYin.Contracts;
 using WinDouYin.ViewModels;
 using Windows.UI.Core;
@@ -28,11 +30,54 @@ public sealed partial class AiPage : Page
     private bool _hooked;
     private bool _openingVideo;
 
+    /// <summary>这一发切会话是"从搜索落点进来的"：要跳命中的那一格，别再滚到底。</summary>
+    private bool _jumpPending;
+
+    /// <summary>当下要跳过去的那一格；null=没有欠着的跳转。</summary>
+    private AiTurn? _jumpTurn;
+
+    /// <summary>跳转要量的那枚块（真正涂色的那枚 TextBlock）。null=量整格。</summary>
+    private FrameworkElement? _jumpHost;
+
+    /// <summary>落点还差几发没补（每发跟着 150ms 那台滚动定时器走，见 <see cref="ApplyJumpTurn"/>）。</summary>
+    private int _jumpTicks;
+
+    /// <summary>落点最多补这么多发（10 × 150ms = 1.5 秒）：正文铺字与补图都在往里长，一发的量不够。</summary>
+    private const int JumpSettleTicks = 10;
+
+    /// <summary>落点那一格离视口上沿留的空白（0 就正好贴顶，看着像被切了一线）。</summary>
+    private const double JumpTopGap = 16;
+
+    /// <summary>当下这段对话里"处"的这一串：每一处 = 哪一格视图 + 这一格里的第几处，按文档顺序摊平。
+    /// 处数是从每一格的渲染端要来的（它能涂几处才算几处），所以"第 3/12 处"那个分母不会和屏幕上对不上。</summary>
+    private readonly List<(AiTurnView View, int Local)> _findCells = [];
+
+    /// <summary>当下站在第几处（-1=没有）。</summary>
+    private int _findIndex = -1;
+
+    /// <summary>查找条开着而对话换了/长了：记一笔，等下一拍（150ms）统一重数一次，不在每次集合变动里重铺。</summary>
+    private bool _findDirty;
+
+    /// <summary>侧栏命中跳进来那一发欠着的"重数一遍并把涂色摆到那一处"。整段刚换过去时，
+    /// 那一批视图还没 attach 上（<c>Loaded</c> 在布局之后才发），当场数会数出个空——跟着 150ms 那台定时器补几拍。</summary>
+    private AiTurn? _pendingHit;
+
+    /// <summary>那一处最多补这么多拍（8 × 150ms）：位就位了就不再补，别一直重铺整段。</summary>
+    private const int HitSettleTicks = 8;
+
+    private int _hitTicks;
+
+    /// <summary>把查找框的字对齐成侧栏那个词时，别再触发一次重建（程序改写收的是同一个 TextChanged）。</summary>
+    private bool _findSyncing;
+
     /// <summary>上一次 ViewChanged 看到的偏移。只拿它区分"内容长高了"和"视图被挪了"。</summary>
     private double _lastOffset;
 
     /// <summary>这次 ViewChanged 是我们自己那发 ChangeView 引起的，不算用户表态。</summary>
     private bool _programmaticScroll;
+
+    /// <summary>下拉那枚选择是不是用户点的（初始化摆位时会补发一次 SelectionChanged，不能当表态）。</summary>
+    private bool _enterModeReady;
 
     public AiPage()
     {
@@ -52,6 +97,7 @@ public sealed partial class AiPage : Page
             ViewModel.VideoOpenRequested += OnVideoOpenRequested;
             ViewModel.Turns.CollectionChanged += OnTurnsChanged;
             ViewModel.PropertyChanged += OnViewModelChanged;
+            ViewModel.TurnJumpRequested += OnTurnJumpRequested;
 
             _login = ((App)Application.Current).ViewModel.LoginVM;
             _login.AccountChanged += OnAccountChanged;
@@ -59,7 +105,9 @@ public sealed partial class AiPage : Page
 
         ViewModel.RefreshLoginHint();
         _ = ViewModel.EnsurePromptsAsync();
+        _ = ViewModel.EnsureHistoryAsync();
         DeepThinkToggle.IsChecked = ViewModel.DeepThink;
+        ApplyEnterMode();
 
         _scrollTimer ??= CreateScrollTimer();
         _scrollTimer.Start();
@@ -125,7 +173,41 @@ public sealed partial class AiPage : Page
         timer.IsRepeating = true;
         timer.Tick += (_, _) =>
         {
-            if (!_hooked || !_stickToBottom || !ViewModel.HasConversation ||
+            if (!_hooked)
+            {
+                return;
+            }
+
+            // 查找条欠着的那一次重数（对话刚换/刚长，处数不能拿旧的）
+            if (_findDirty)
+            {
+                _findDirty = false;
+                RebuildFind(keepIndex: true);
+            }
+
+            // 侧栏命中欠着的那一处：视图就位了就数出来并只涂那一处，没就位下一拍再试
+            if (_pendingHit is { } hit)
+            {
+                if (PaintHit(hit) || --_hitTicks <= 0)
+                {
+                    _pendingHit = null;
+                }
+            }
+
+            // 搜索落点那一发：先补落点（这一拍正是"正文刚铺完一块"的那些拍），再管跟底
+            if (_jumpTurn is not null)
+            {
+                if (--_jumpTicks <= 0)
+                {
+                    _jumpTurn = null;
+                }
+                else
+                {
+                    ApplyJumpTurn();
+                }
+            }
+
+            if (!_stickToBottom || !ViewModel.HasConversation ||
                 ChatScroll.Visibility != Visibility.Visible)
             {
                 return;
@@ -188,6 +270,7 @@ public sealed partial class AiPage : Page
             _lastOffset = offset;
             // 阈值取得比一格滚轮（约 50px）还小：往上滚一格就该撒手，别等用户跟流抢那半屏
             _stickToBottom = ChatScroll.ScrollableHeight - offset <= 12;
+            _jumpTurn = null;   // 用户自己动了视图，欠着的落点就别再补了
         }
 
         // 浮层与替身都不在滚动面里：对话一动就补一次位，并把当前那一枚收掉（锚卡已经不在原位了）
@@ -241,6 +324,12 @@ public sealed partial class AiPage : Page
             CutGrow();
         }
 
+        // 查找条开着而对话换了/多了一问：词还在，处数与那一串"处"得重数——但不在集合变动里重铺，交给下一拍
+        if (FindBar.Visibility == Visibility.Visible)
+        {
+            _findDirty = true;
+        }
+
         UpdateScrollLatest();
     }
 
@@ -256,18 +345,24 @@ public sealed partial class AiPage : Page
 
     private async void OnSendClick(object sender, RoutedEventArgs e) => await SendDraftAsync();
 
-    private async void OnComposerKeyDown(object sender, KeyRoutedEventArgs e)
+    /// <summary>
+    /// Enter 这一手归谁（挂在 PreviewKeyDown，理由写在 XAML 那枚输入框上）：
+    /// 「Enter 发送」档 → 裸 Enter 发、Shift+Enter 换行；「Enter 换行」档 → 裸 Enter 换行、Ctrl+Enter 发。
+    /// 该发的那一拍才标 Handled——不发的那一路整个交回给输入框，换行由它自己插。
+    /// </summary>
+    private async void OnComposerPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key != VirtualKey.Enter)
         {
             return;
         }
 
-        // 中文输入法用回车选候选时也会走到这里；Shift+Enter 明确是换行，发送只认裸回车
-        bool shift = InputKeyboardSource
-            .GetKeyStateForCurrentThread(VirtualKey.Shift)
-            .HasFlag(CoreVirtualKeyStates.Down);
-        if (shift)
+        // 中文输入法用回车选候选时也会走到这里；两档语义里"裸 Enter"归谁，看用户挑的那枚下拉。
+        // 换行都让给 TextBox 自己（AcceptsReturn=True），所以只有该发的那一档才吃下这一拍。
+        bool send = Settings().AiEnterSends
+            ? !IsDown(VirtualKey.Shift)          // Enter 发送档：Shift+Enter 换行
+            : IsDown(VirtualKey.Control);        // Enter 换行档：Ctrl+Enter 发送
+        if (!send)
         {
             return;
         }
@@ -275,6 +370,39 @@ public sealed partial class AiPage : Page
         e.Handled = true;
         await SendDraftAsync();
     }
+
+    private static bool IsDown(VirtualKey key) =>
+        InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
+
+    /// <summary>设置里那份共享账（AI 回车语义住在里面，跟其它设置一样由设置页那套防抖落盘）。</summary>
+    private static AppSettingsViewModel Settings() => ((App)Application.Current).ViewModel.AppSettingsVM;
+
+    /// <summary>
+    /// 进页时把下拉摆到记住的那一档。<b>先关闸再选</b>：SelectedIndex 一落会补发一次 SelectionChanged，
+    /// 不关闸就等于每次进这页都替用户"改"了一次设置。
+    /// </summary>
+    private void ApplyEnterMode()
+    {
+        _enterModeReady = false;
+        EnterModeBox.SelectedIndex = Settings().AiEnterSends ? 0 : 1;
+        _enterModeReady = true;
+        PaintSendTip();
+    }
+
+    private void OnEnterModeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_enterModeReady)
+        {
+            Settings().AiEnterSends = EnterModeBox.SelectedIndex == 0;
+        }
+
+        PaintSendTip();
+    }
+
+    /// <summary>发送钮的 tooltip 跟着这档走：说"发送（Enter）"却要点 Ctrl+Enter，是骗人。</summary>
+    private void PaintSendTip() =>
+        ToolTipService.SetToolTip(
+            SendButton, Strings.Get(Settings().AiEnterSends ? "Ai_SendTipEnter" : "Ai_SendTipCtrl"));
 
     private async Task SendDraftAsync()
     {
@@ -325,10 +453,348 @@ public sealed partial class AiPage : Page
         }
 
         ViewModel.OpenHistory(conversation);
-        _stickToBottom = true;
-        ScrollToBottom();
+        if (_jumpPending)
+        {
+            // 从搜索落点进来的：排队里已经有 JumpToTurn 那一发，这里再滚一次会把落点盖掉
+            _jumpPending = false;
+        }
+        else
+        {
+            _stickToBottom = true;
+            ScrollToBottom();
+        }
+
         DispatcherQueue.TryEnqueue(UpdateChatColumnWidth);
         Composer.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>
+    /// 搜索点进来那一发：账那边递来命中的那一格。这里先把查找框的字对齐成那个词（两处词不是一个，
+    /// 下一处/上一处就会数一套涂一套），再把落点记下来——涂色那一处不能当场数：
+    /// 整段刚换过去时那批视图还没 attach 上，得跟着 150ms 那台定时器补几拍（见 <see cref="PaintHit"/>）。
+    /// </summary>
+    private void OnTurnJumpRequested(object? sender, AiTurn turn)
+    {
+        _jumpPending = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            SyncFindBox();
+            _pendingHit = turn;
+            _hitTicks = HitSettleTicks;
+            ScrollToTurn(turn);
+        });
+    }
+
+    /// <summary>把命中那一格里的<b>第一处</b>涂出来（不是每一处一起亮）。返回有没有数到视图。</summary>
+    private bool PaintHit(AiTurn turn)
+    {
+        if (!FindCells())
+        {
+            return false;
+        }
+
+        int at = _findCells.FindIndex(cell => ReferenceEquals(cell.View.Turn, turn));
+        if (at < 0)
+        {
+            // 那一格里没有可涂的命中（比如只搜到作者那一行——作者不参与涂色）：不涂，滚动照旧
+            FindCount.Text = string.Empty;
+            return true;
+        }
+
+        GoToFind(at);
+        return true;
+    }
+
+    /// <summary>侧栏命中跳进来时把查找框的字改成那个词。带闸门：改写会补发一次 TextChanged，
+    /// 那一发会把人甩回第一处，正好把"站到命中的那一处"盖掉。</summary>
+    private void SyncFindBox()
+    {
+        string word = ViewModel.HighlightWord;
+        if (string.Equals(FindBox.Text, word, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _findSyncing = true;
+        FindBox.Text = word;
+        _findSyncing = false;
+    }
+
+    /// <summary>把某一格摆进视口，并欠下"内容还在长，接着补几发"（补法见 <see cref="ApplyJumpTurn"/>）。
+    /// <paramref name="anchor"/> 是真正涂色的那枚 TextBlock（有就量它，没有量整格）。</summary>
+    private void ScrollToTurn(AiTurn turn, FrameworkElement? anchor = null)
+    {
+        _jumpTurn = turn;
+        _jumpHost = anchor;
+        _jumpTicks = JumpSettleTicks;
+        TurnsList.UpdateLayout();
+        ApplyJumpTurn();
+    }
+
+    /// <summary>把这一段的每一格按当下的词重涂（ItemsControl 的容器是 ContentPresenter，
+    /// 它的 Content 是数据那一格，视图在容器底下——所以得从视觉树里收）。</summary>
+    private void RefreshMarks()
+    {
+        var views = new List<AiTurnView>();
+        CollectTemplateChildren(ChatColumn, views, 0);
+        foreach (AiTurnView view in views)
+        {
+            view.RefreshMarks();
+        }
+    }
+
+    /// <summary>
+    /// 把命中那一截摆进视口。
+    /// <b>锚的是涂色那枚 TextBlock，不是整格</b>：命中常在长回答的半腰里，按整格上沿跳，
+    /// 人到了那一格、字还在视口外面（"只跳到对话泡"就是这么来的）。替身可能已被重铺换掉
+    /// （Inlines 一刷就是新的一枚），不在树上了就退回整格。
+    /// <b>已经在视口里就不动</b>：要的是"搜到的内容看得见"，不是"每次都顶到上沿"。
+    /// <b>落点要连着补几发</b>：正文是 attach 之后按 70ms 合批才铺的，头一发量到的还是"没铺字"的高度，
+    /// 跳过去自然停在错的地方（"要点两下才跳对"就是这么来的），而铺的每一拍都在把下面的格子往下挪。
+    /// 补的节拍挂在 150ms 那台滚动定时器上（正是"刚铺完一块"的那些拍），落点对上了就不再补，
+    /// 用户自己动了视图也不再补。
+    /// <b>量的参照是 <c>ChatScroll.Content</c>，也就是被滚的那层本体（ChatColumn）</b>：
+    /// ScrollViewer 是 ContentControl，它的 Content 就是我们塞进去的那个 StackPanel，不是模板里那层
+    /// ScrollContentPresenter。所以这一手的 Y 已经是"内容坐标"（与滚到哪无关），
+    /// 再叠一次 VerticalOffset 等于把它算两遍——target 直接爆到 ScrollableHeight 之外，被夹到底，
+    /// 看着就是"跳了，但停在原地"。判可见的那一发才相对 ScrollViewer 本体量（那才是视口坐标）。
+    /// </summary>
+    private void ApplyJumpTurn()
+    {
+        if (_jumpTurn is not { } turn ||
+            TurnsList.ContainerFromItem(turn) is not FrameworkElement node ||
+            ChatScroll.Content is not FrameworkElement content)
+        {
+            return;
+        }
+
+        _stickToBottom = false;
+        FrameworkElement anchor = _jumpHost is { } host && host.Parent is not null ? host : node;
+
+        // 已整个在视口里就不动（带半像素容差）
+        Rect boxInView = anchor.TransformToVisual(ChatScroll)
+            .TransformBounds(new Rect(0, 0, anchor.ActualWidth, anchor.ActualHeight));
+        if (boxInView.Y >= -0.5 && boxInView.Y + boxInView.Height <= ChatScroll.ViewportHeight + 0.5)
+        {
+            _jumpTicks = 0;
+            return;
+        }
+
+        Rect box = anchor.TransformToVisual(content)
+            .TransformBounds(new Rect(0, 0, anchor.ActualWidth, anchor.ActualHeight));
+        double target = Math.Max(0, box.Y - JumpTopGap);
+        if (Math.Abs(target - ChatScroll.VerticalOffset) < 0.5)
+        {
+            _jumpTicks = 0;   // 已经落在点上，欠的那几发不用补了
+            return;
+        }
+
+        // 不走动画：动画会连着发好几发 ViewChanged，补的那几发会跟它抢
+        _programmaticScroll = true;
+        ChatScroll.ChangeView(null, target, null, disableAnimation: true);
+        _lastOffset = ChatScroll.VerticalOffset;
+    }
+
+    /// <summary>从一棵子树里收齐模板里那块视图（命中即停在那一层往下不再走：一格套不進另一格）。
+    /// 深度封到 4：容器的子树就是模板本身，再深已是别人的地盘。</summary>
+    private static void CollectTemplateChildren<T>(DependencyObject root, List<T> into, int depth)
+        where T : FrameworkElement
+    {
+        if (depth > 4)
+        {
+            return;
+        }
+
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is T hit)
+            {
+                into.Add(hit);
+            }
+            else
+            {
+                CollectTemplateChildren(child, into, depth + 1);
+            }
+        }
+    }
+
+    /// <summary>Ctrl+F 开条、Esc 关条。整页都收得到：在输入框里按也一样，那一下的意思就是"我要找"。</summary>
+    private void OnPagePreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.F && IsDown(VirtualKey.Control))
+        {
+            e.Handled = true;
+            OpenFind();
+            return;
+        }
+
+        if (e.Key == VirtualKey.Escape && FindBar.Visibility == Visibility.Visible)
+        {
+            e.Handled = true;
+            CloseFind();
+        }
+    }
+
+    private void OpenFind()
+    {
+        FindBar.Visibility = Visibility.Visible;
+        FindBox.Focus(FocusState.Programmatic);
+        FindBox.SelectAll();
+        RebuildFind(keepIndex: true);
+    }
+
+    private void CloseFind()
+    {
+        FindBar.Visibility = Visibility.Collapsed;
+        _findCells.Clear();
+        _findIndex = -1;
+        FindCount.Text = string.Empty;
+        if (ViewModel.SetHighlightWord(string.Empty))
+        {
+            RefreshMarks();
+        }
+    }
+
+    private void OnFindTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_findSyncing)
+        {
+            return;
+        }
+
+        RebuildFind(keepIndex: false);
+    }
+
+    /// <summary>查找框里：Enter 下一处、Shift+Enter 上一处、Esc 关。
+    /// 挂 PreviewKeyDown 才收得到 Enter（输入框自己会先吃这一手，第 95 条同一口径）。</summary>
+    private void OnFindBoxKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case VirtualKey.Enter when _findCells.Count > 0:
+                e.Handled = true;
+                GoToFind(IsDown(VirtualKey.Shift) ? _findIndex - 1 : _findIndex + 1);
+                break;
+
+            case VirtualKey.Escape when FindBar.Visibility == Visibility.Visible:
+                e.Handled = true;
+                CloseFind();
+                break;
+        }
+    }
+
+    private void OnFindPreviousClick(object sender, RoutedEventArgs e) => GoToFind(_findIndex - 1);
+
+    private void OnFindNextClick(object sender, RoutedEventArgs e) => GoToFind(_findIndex + 1);
+
+    private void OnFindCloseClick(object sender, RoutedEventArgs e) => CloseFind();
+
+    /// <summary>
+    /// 按当下这个词把整段对话重数一遍：处数是每一格渲染端实际认出来的（数与涂同一双手），
+    /// 上一处/下一处就在摊平的这一串里绕圈走。站到哪一处由 <see cref="GoToFind"/> 定，
+    /// 那里只重铺两格——上一处收色、这一处上色，不再整段一起亮。
+    /// </summary>
+    /// <param name="keepIndex">词没变、只是对话换了或长了一问的那一次重数（走 <c>_findDirty</c> 那一手）：
+    /// 站在第几处就还站第几处，别把人甩回第一处；换词那一路才从第一处开始。</param>
+    private void RebuildFind(bool keepIndex)
+    {
+        string word = FindBox.Text.Trim();
+        int previous = _findIndex;
+        _findCells.Clear();
+        _findIndex = -1;
+
+        bool wordChanged = ViewModel.SetHighlightWord(word);
+        if (word.Length == 0)
+        {
+            FindCount.Text = string.Empty;
+            if (wordChanged)
+            {
+                RefreshMarks();
+            }
+
+            return;
+        }
+
+        if (!FindCells())
+        {
+            FindCount.Text = string.Empty;
+            return;
+        }
+
+        if (_findCells.Count == 0)
+        {
+            FindCount.Text = Strings.Get("Ai_FindNone");
+            return;
+        }
+
+        GoToFind(keepIndex && previous >= 0 && previous < _findCells.Count ? previous : 0);
+    }
+
+    /// <summary>
+    /// 把每一格按当下的词重铺一遍、把数出来的处数摊平。这一刻涂色那一处还没定（<c>MarkTurn</c> 空），
+    /// 所以是"只数不涂"；页面随后挑一处上色。
+    /// 返回有没有视图就位：整段刚换过去时那批 <c>AiTurnView</c> 还没 attach（<c>Loaded</c> 在布局之后才发），
+    /// 当场数会数出个空——那一路欠着下一拍再数，别把"没就位"当成"没命中"。
+    /// </summary>
+    private bool FindCells()
+    {
+        _findCells.Clear();
+        TurnsList.UpdateLayout();
+
+        var views = new List<AiTurnView>();
+        CollectTemplateChildren(ChatColumn, views, 0);
+        bool realized = false;
+        foreach (AiTurnView view in views)
+        {
+            if (view.Turn is not { } turn)
+            {
+                continue;
+            }
+
+            realized = true;
+            int hits = view.RefreshMarks();
+            for (int local = 0; local < hits; local++)
+            {
+                _findCells.Add((view, local));
+            }
+        }
+
+        return realized;
+    }
+
+    /// <summary>走到第 index 处：越界就绕圈（末尾再点下一处回到第一处，跟系统查找那套一样）。
+    /// <b>只重铺两格</b>——上一处那一格收色、这一处那一格上色；要的就是"搜到哪，哪里亮"。</summary>
+    private void GoToFind(int index)
+    {
+        if (_findCells.Count == 0)
+        {
+            return;
+        }
+
+        int count = _findCells.Count;
+        int next = ((index % count) + count) % count;
+        int previous = _findIndex;
+        (AiTurnView view, int local) = _findCells[next];
+
+        _findIndex = next;
+        ViewModel.SetMark(view.Turn, local);
+        FindCount.Text = $"{next + 1}/{count}";
+
+        if (previous >= 0 && previous < count)
+        {
+            AiTurnView leaving = _findCells[previous].View;
+            if (!ReferenceEquals(leaving, view))
+            {
+                leaving.RefreshMarks();
+            }
+        }
+
+        view.RefreshMarks();
+        if (view.Turn is { } target)
+        {
+            ScrollToTurn(target, view.MarkHost);
+        }
     }
 
     private void OnStopClick(object sender, RoutedEventArgs e) => ViewModel.Stop();
@@ -351,10 +817,18 @@ public sealed partial class AiPage : Page
     private void OnLoginClick(object sender, RoutedEventArgs e) => LoginRequested?.Invoke();
 
     /// <summary>换号/退出：上一号的对话不该挂在新号名下，推荐问题也按新 cookie 重取。</summary>
+    /// <summary>侧栏搜索：词交给 ViewModel，由它重摆 <see cref="AiViewModel.Shown"/>——历史那份账（排序、
+    /// 在跑的流、"有新结果"）不参与筛选，筛的时候只动摆出来的这一份。</summary>
+    private void OnHistorySearchChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        ViewModel.Search = sender.Text;
+    }
+
     private void OnAccountChanged()
     {
         ViewModel.ResetForAccount();
         Composer.Text = string.Empty;
+        HistorySearch.Text = string.Empty;   // 上一号的筛词留着，新号的历史看着就像"一条没有"
     }
 
     /// <summary>

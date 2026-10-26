@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Windows.Foundation;
@@ -126,6 +127,49 @@ internal static class HoverGrowKit
             BiasAxis(ideal.Y, slot.Y, slot.Y + height, page.Y, page.Y + page.Height, slackY));
     }
 
+    /// <summary>
+    /// 展开到位后浮层要挪多少才整张进 <paramref name="page"/>：X 正数往右（左边被切）、负数往左；
+    /// Y 正数往下（顶部被切）、负数往上（底部被切）。缩放原点偏置只能让它"少长一点"，
+    /// 挪不动已经露在页外的那一截 —— 那种情况只能平移（卡片被列表顶/底/左/右切掉时就是这一档）。
+    /// 两头都塞不下（浮层比页还大）时保左上：标题与作者在上半、首列贴左，切右下损失最小。
+    /// <paramref name="inset"/> 是离页边留的像素，取 0 就是"只在真被切时才动"。
+    /// </summary>
+    public static Point SlideShift(
+        Rect slot, double width, double height, Point origin, Rect page, double scale, double inset)
+    {
+        if (page.Width <= 0 || page.Height <= 0 || width <= 0 || height <= 0)
+        {
+            return default;
+        }
+
+        double visualLeft = slot.X - origin.X * width * (scale - 1);
+        double visualTop = slot.Y - origin.Y * height * (scale - 1);
+        double visualRight = visualLeft + width * scale;
+        double visualBottom = visualTop + height * scale;
+
+        double needRight = page.Left + inset - visualLeft;
+        double needLeft = visualRight - (page.Right - inset);
+        double needDown = page.Top + inset - visualTop;
+        double needUp = visualBottom - (page.Bottom - inset);
+
+        double dx = needRight > 0 ? needRight : (needLeft > 0 ? -needLeft : 0);
+        double dy = needDown > 0 ? needDown : (needUp > 0 ? -needUp : 0);
+        return new Point(dx, dy);
+    }
+
+    /// <summary>浮层/替身那枚缩放：模板根上是一个 TransformGroup（先缩放、再平移），这里取缩放那一段。
+    /// 老模板只挂了一枚裸 ScaleTransform 时照样取得回来（取不到平移就只缩放，不会崩）。</summary>
+    public static ScaleTransform? ScaleOf(FrameworkElement presenter) =>
+        presenter.RenderTransform is TransformGroup group
+            ? group.Children.OfType<ScaleTransform>().FirstOrDefault()
+            : presenter.RenderTransform as ScaleTransform;
+
+    /// <summary>浮层/替身那枚平移：卡片被列表某条边切掉时用它把整张浮层挪进窗口，平时是 0。</summary>
+    public static TranslateTransform? ShiftOf(FrameworkElement presenter) =>
+        presenter.RenderTransform is TransformGroup group
+            ? group.Children.OfType<TranslateTransform>().FirstOrDefault()
+            : null;
+
     /// <summary>单轴的原点区间：往负方向最多吃掉"这一侧还剩多少页"，往正方向同理（都是按放大多出来那圈分的账）。</summary>
     public static double BiasAxis(double ideal, double from, double to, double pageFrom, double pageTo, double extra)
     {
@@ -156,5 +200,106 @@ internal static class HoverGrowKit
         Rect box = cover.TransformToVisual(host)
             .TransformBounds(new Rect(0, 0, cover.ActualWidth, cover.ActualHeight));
         return new Point(0.5, Math.Clamp((box.Y + box.Height / 2) / floatHeight, 0, 1));
+    }
+
+    /// <summary>
+    /// 浮层"该被裁成哪一格" = 锚卡上层所有滚动器可见框的交集（换算到 <paramref name="host"/> 坐标）。
+    /// 口径照模板量：ScrollViewer 的 Padding 是落成 ScrollContentPresenter 的 <c>Margin</c> 的（在主题字典里可查），
+    /// 真把卡片切掉的是内缩 Padding 之后那一格，不是 ScrollViewer 的整框 —— 差这一圈，浮层末尾那一裁就压不在卡的切口上。
+    /// 横滚带也算进来：AI 那一排视频卡的左右切来自它自己那条横向 ScrollViewer，纵向切来自对话视口，两头的账不在同一枚上。
+    /// 找不到任何滚动器就退回 <paramref name="host"/> 整框（等于不裁）。
+    /// </summary>
+    public static Rect ListViewport(FrameworkElement? card, FrameworkElement host)
+    {
+        Rect all = new(0, 0, host.ActualWidth, host.ActualHeight);
+        Rect box = all;
+        bool any = false;
+
+        for (DependencyObject? node = card is null ? null : VisualTreeHelper.GetParent(card);
+             node is not null && !ReferenceEquals(node, host);
+             node = VisualTreeHelper.GetParent(node))
+        {
+            if (node is not ScrollViewer scroll || scroll.ActualWidth <= 0 || scroll.ActualHeight <= 0)
+            {
+                continue;
+            }
+
+            Thickness pad = scroll.Padding;
+            double w = Math.Max(0, scroll.ActualWidth - pad.Left - pad.Right);
+            double h = Math.Max(0, scroll.ActualHeight - pad.Top - pad.Bottom);
+            if (w <= 0 || h <= 0)
+            {
+                continue;
+            }
+
+            box = Intersect(box, scroll.TransformToVisual(host)
+                .TransformBounds(new Rect(pad.Left, pad.Top, w, h)));
+            any = true;
+        }
+
+        return any ? box : all;
+    }
+
+    /// <summary>
+    /// 给收回那一路装一枚"渐裁"矩形（挂在浮层自己身上，坐标是浮层的<b>本地</b>坐标）。
+    /// 起点 = 整枚罩住浮层当下那一格（一点不裁：展开那一秒浮层照样能盖到列表之外，这是平移换来的能力）；
+    /// 终点 = 列表可见框切到卡面的那一块，与底下那张固态卡的可见区逐像素重合 —— 撤层那一帧不再"少一块"，
+    /// 反向的展开第一帧也不再"多一块"（展开时 Clip 是摘掉的，起点这枚矩形本身就覆盖整张）。
+    /// 矩形只能整体平移（一枚 <see cref="TranslateTransform"/>），所以每根轴只治一条边；
+    /// 同一根轴两头都被切（视口比浮层还小）就退回不裁，宁留那一帧跳也不演一半。
+    /// 返回值是要演回 0 的那枚平移；不需要裁时返回 null，同时把上一发残留的 Clip 摘掉。
+    /// </summary>
+    public static TranslateTransform? RetractClip(
+        FrameworkElement presenter, Rect slot, Rect viewport, double width, double height)
+    {
+        const double big = 100000;
+
+        bool cutLeft = slot.Left < viewport.Left - 0.5;
+        bool cutRight = slot.Right > viewport.Right + 0.5;
+        bool cutTop = slot.Top < viewport.Top - 0.5;
+        bool cutBottom = slot.Bottom > viewport.Bottom + 0.5;
+
+        if (viewport.Width <= 0 || viewport.Height <= 0 || width <= 0 || height <= 0 ||
+            (cutLeft && cutRight) || (cutTop && cutBottom))
+        {
+            presenter.Clip = null;
+            return null;
+        }
+
+        if (!cutLeft && !cutRight && !cutTop && !cutBottom)
+        {
+            presenter.Clip = null;
+            return null;   // 卡压根没被切：浮层终点本来就与卡一致
+        }
+
+        double left = cutLeft ? viewport.Left - slot.X : -big;
+        double right = cutRight ? viewport.Right - slot.X : big;
+        double top = cutTop ? viewport.Top - slot.Y : -big;
+        double bottom = cutBottom ? viewport.Bottom - slot.Y : big;
+
+        // 起点：把要切的那条边推回浮层自己的边沿上（本地 0 或 width/height），非切侧那两条本来就巨框，跟着挪也还巨框
+        var slide = new TranslateTransform
+        {
+            X = cutLeft ? -left : (cutRight ? width - right : 0),
+            Y = cutTop ? -top : (cutBottom ? height - bottom : 0),
+        };
+
+        presenter.Clip = new RectangleGeometry
+        {
+            Rect = new Rect(left, top, right - left, bottom - top),
+            Transform = slide,
+        };
+        return slide;
+    }
+
+    /// <summary>两矩形的交（Windows.Foundation.Rect 自己没有这一手）。</summary>
+    public static Rect Intersect(Rect a, Rect b)
+    {
+        double left = Math.Max(a.Left, b.Left);
+        double top = Math.Max(a.Top, b.Top);
+        double right = Math.Min(a.Right, b.Right);
+        double bottom = Math.Min(a.Bottom, b.Bottom);
+
+        return right > left && bottom > top ? new Rect(left, top, right - left, bottom - top) : default;
     }
 }

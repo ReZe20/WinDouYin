@@ -4,12 +4,14 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
+using WinDouYin.Controls;
 
 namespace WinDouYin.Views;
 
 /// <summary>
 /// 回答正文的 markdown-lite 渲染。只认 AI 回答里真会出现的这几样：
-/// 标题（#）、无序/有序列表、引用、分隔线、代码块，以及行内的 **粗体**、`代码`、[文字](链接)。
+/// 一句话结论（整行 {{…}}）、标题（#）、无序/有序列表、引用、分隔线、代码块，
+/// 以及行内的 **粗体**、`代码`、[文字](链接)。
 /// 不认识的记号原样留下——流式到一半的 ** 或 ` 就按普通字符显示，等闭合了下一铺再变样式。
 /// 每块都是独立 TextBlock（可选中复制），不拼成一整段，标题/列表的间距才有地方下。
 /// </summary>
@@ -60,6 +62,13 @@ public sealed partial class AiTurnView
                 }
 
                 AddCodeBlock(string.Join("\n", code));
+                continue;
+            }
+
+            if (TryConclusion(trimmed, out string conclusion))
+            {
+                FlushParagraph();
+                AddConclusion(conclusion);
                 continue;
             }
 
@@ -204,8 +213,12 @@ public sealed partial class AiTurnView
     /// 行内：**粗体**、`代码`、[文字](绝对链接)，以及回答里真会出现的 &lt;mark&gt; 高亮与 &lt;br&gt;。
     /// 其余 HTML 标签一律剥掉只留字（实测官方回答会夹 &lt;mark&gt;，原样显示会难看）；
     /// 找不到配对的记号就当普通字符继续攒，流式半截的正文因此不会整段消失。
+    /// 攒出来的那一段纯文本里还要涂色：<b>只涂这一格里被搜到的那"一处"</b>——
+    /// 命中序号按文档顺序在这一铺里一路数过去（<c>_markCursor</c>），数到第 <c>_markActive</c> 处才上色，
+    /// 与问题那一排、视频卡标题共用同一份序号，页面才知道整段对话一共几处、当下第几处。
+    /// 涂法与 &lt;mark&gt; 同一档：加粗 + 强调色文字刷。
     /// </summary>
-    private static void AddInlines(TextBlock block, string text)
+    private void AddInlines(TextBlock block, string text)
     {
         int i = 0;
         bool marked = false;
@@ -221,18 +234,57 @@ public sealed partial class AiTurnView
             }
         }
 
-        void FlushLiteral()
+        // 纯文本那一截：先数一共几处、第几处的下标在哪，只有该涂那一处时才把它切成三枚 Run。
+        // 没轮到这一截就整截一枚普通 Run（一个字符的词把千把字切成千枚 Run 那种事不会再发生）。
+        void AddLiteral()
         {
             if (literal.Length == 0)
             {
                 return;
             }
 
-            var run = new Run { Text = literal.ToString() };
-            Style(run);
-            block.Inlines.Add(run);
+            string plain = literal.ToString();
             literal.Clear();
+
+            (int hits, int position) = _markWord.Length == 0
+                ? (0, -1)
+                : HighlightText.Locate(plain, _markWord, _markActive - _markCursor);
+
+            _markCursor += hits;
+            if (position < 0)
+            {
+                var only = new Run { Text = plain };
+                Style(only);
+                block.Inlines.Add(only);
+                return;
+            }
+
+            if (position > 0)
+            {
+                var before = new Run { Text = plain[..position] };
+                Style(before);
+                block.Inlines.Add(before);
+            }
+
+            block.Inlines.Add(new Run
+            {
+                Text = plain.Substring(position, _markWord.Length),
+                FontWeight = FontWeights.SemiBold,
+                Foreground = accent,
+            });
+
+            _markHost = block;   // 该涂的那处落在这枚块上：页面跳转量它，不量整格
+
+            int after = position + _markWord.Length;
+            if (after < plain.Length)
+            {
+                var rest = new Run { Text = plain[after..] };
+                Style(rest);
+                block.Inlines.Add(rest);
+            }
         }
+
+        void FlushLiteral() => AddLiteral();
 
         while (i < text.Length)
         {
@@ -272,6 +324,27 @@ public sealed partial class AiTurnView
                         i = end + 1;
                         continue;
                     }
+                }
+            }
+
+            // 行内兜底：整行只有一枚 {{词}} 的那种由 TryConclusion 提成抬头块（见 AddConclusion），
+            // 走到这里的是"词夹在句子里"的那一路——本仓没这条规则时它整串原样上屏，
+            // 屏幕上那个 "{有}" 就是这么来的（原文是 {{有}}）。
+            if (text.AsSpan(i).StartsWith("{{", StringComparison.Ordinal))
+            {
+                int end = text.IndexOf("}}", i + 2, StringComparison.Ordinal);
+                if (end > i + 2)
+                {
+                    FlushLiteral();
+                    var run = new Run
+                    {
+                        Text = text[(i + 2)..end],
+                        FontWeight = FontWeights.SemiBold,
+                    };
+                    Style(run);
+                    block.Inlines.Add(run);
+                    i = end + 2;
+                    continue;
                 }
             }
 
@@ -341,6 +414,35 @@ public sealed partial class AiTurnView
         }
 
         FlushLiteral();
+    }
+
+    /// <summary>整行只有 <c>{{…}}</c> 的那一行（一句话结论）。行尾带空格也算这一路，先裁掉再看。</summary>
+    private static bool TryConclusion(string trimmed, out string text)
+    {
+        string line = trimmed.TrimEnd();
+        text = line.StartsWith("{{", StringComparison.Ordinal) && line.EndsWith("}}", StringComparison.Ordinal) &&
+            line.Length > 4 && line.IndexOf("{{", 2, StringComparison.Ordinal) < 0
+                ? line[2..^2].Trim()
+                : string.Empty;
+        return text.Length > 0;
+    }
+
+    /// <summary>
+    /// 一句话结论那一行。服务端记号是 <c>{{…}}</c>，实测三例（<c>{{有}}</c> / <c>{{会}}</c> /
+    /// <c>{{尚未修复}}</c>）都在答案最前、独占一行，后面紧跟换行——它是"先给结论"那一枚抬头，
+    /// 不是行内加粗。照官方那枚的档：比正文大一档、再粗一号，底下空一截再接正文。
+    /// （量的口径：两张截图里各取"有"与正文首字的墨迹高，官方 21:19≈1.11，我们正文 14 → 16；
+    /// 官方那行到正文首行的行距约是两个正文行距，落在这里就是 24 行高 + 12 下边距。）
+    /// </summary>
+    private void AddConclusion(string text)
+    {
+        TextBlock block = NewBodyBlock();
+        block.FontSize = 16;
+        block.LineHeight = 24;
+        block.FontWeight = FontWeights.Bold;
+        block.Margin = new Thickness(0, 0, 0, 12);
+        AddInlines(block, text);
+        AnswerHost.Children.Add(block);
     }
 
     private static bool TryHeading(string trimmed, out int level, out string text)

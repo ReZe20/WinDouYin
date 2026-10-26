@@ -97,6 +97,10 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool? CommentsPaneOpen { get; set; }
 
+    /// <summary>AI 输入框的回车语义：true = Enter 发送（Shift+Enter 换行），false = Enter 换行（Ctrl+Enter 发送）。</summary>
+    [ObservableProperty]
+    public partial bool AiEnterSends { get; set; }
+
     public void LoadFrom(AppSettings settings)
     {
         StartupPage = string.IsNullOrEmpty(settings.StartupPage) ? "Featured" : settings.StartupPage;
@@ -112,6 +116,7 @@ public partial class AppSettingsViewModel : ObservableObject
         VideoDiskCache = settings.VideoDiskCache;
         QualityKey = settings.QualityKey ?? string.Empty;
         CommentsPaneOpen = settings.CommentsPaneOpen;
+        AiEnterSends = settings.AiEnterSends;
     }
 
     public void SaveTo(AppSettings settings)
@@ -129,5 +134,6 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.VideoDiskCache = VideoDiskCache;
         settings.QualityKey = QualityKey;
         settings.CommentsPaneOpen = CommentsPaneOpen;
+        settings.AiEnterSends = AiEnterSends;
     }
 }

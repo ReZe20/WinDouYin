@@ -36,6 +36,15 @@ public sealed partial class AiPage
     private int _growVersion;
     private int _ghostVersion;
 
+    /// <summary>
+    /// 浮层挪进可见区时离四边留多少：**取 0 = 只在卡片真的被切掉时才动**（没被切的卡由
+    /// <see cref="HoverGrowKit.BiasOrigin"/> 把放大那一圈收在页内，平移正好是 0）。想留白就改大这个数。
+    /// </summary>
+    private const double GrowEdgeInset = 0;
+
+    /// <summary>浮层的参照边界 = 对话这一块内容区（浮层画在它之上、跟着它补位）。</summary>
+    private Rect GrowPageBounds() => new(0, 0, ContentHost.ActualWidth, ContentHost.ActualHeight);
+
     /// <summary>挂上浮卡这条链：换页回来要重挂，所以先减再加（不然一次 Loaded 一份订阅）。</summary>
     private void HookGrow()
     {
@@ -206,12 +215,19 @@ public sealed partial class AiPage
             slot,
             width,
             height,
-            new Rect(0, 0, ContentHost.ActualWidth, ContentHost.ActualHeight),
+            GrowPageBounds(),
             HoverGrowKit.CardScale);
 
         // 位置永远取格子（第一帧逐像素压在卡面上）；塞不下那一圈时不动位，改让原点偏到有空间的那侧
         Canvas.SetLeft(root, slot.X);
         Canvas.SetTop(root, slot.Y);
+
+        // 原点是"少长一点"，挪不动已经露到可见区外的那一截：锚卡被列表某条边切掉时，
+        // 这里记下"整张进可见区要挪多少"，由展开动画顺带把浮层挪进去（收起再挪回卡面）。第一帧仍是 0。
+        parts.TargetShift = HoverGrowKit.SlideShift(
+            slot, width, height, root.RenderTransformOrigin, GrowPageBounds(), HoverGrowKit.CardScale, GrowEdgeInset);
+        parts.Shift.X = 0;
+        parts.Shift.Y = 0;
 
         // 展开到位的高度量完了，把第一帧收回去，随后由 AnimateGrow 撑开
         parts.Title.Height = parts.ClosedTitle;
@@ -439,6 +455,10 @@ public sealed partial class AiPage
         double restNow = parts.RestFill.Opacity;
         double highlightNow = parts.HighlightFill.Opacity;
 
+        // 平移的当下值也必须在 Stop 之前读：一停手就撒回这一发动画起点的基准值，替身会跳一下
+        double shiftNowX = parts.Shift.X;
+        double shiftNowY = parts.Shift.Y;
+
         _growBoard?.Stop();
         _growBoard = null;
 
@@ -462,6 +482,8 @@ public sealed partial class AiPage
         parts.StartTitle = titleNow;
         parts.StartRest = restNow;
         parts.StartHighlight = highlightNow;
+        parts.StartShiftX = shiftNowX;
+        parts.StartShiftY = shiftNowY;
         _growParts = null;
         _growShowing = false;
         GrowHost.IsHitTestVisible = false;
@@ -476,12 +498,23 @@ public sealed partial class AiPage
             return;
         }
 
+        // 起点值必须在 Stop 之前一次读完：一停手 HoldEnd 撒手，读到的只是这一发动画起点的基准值
+        //（缩放 1.0、标题收回位），收缩于是打成 1.0→1.0 —— 看着就是整张不往回收、愣一秒才消失。
+        double scaleNow = parts.Scale.ScaleX;
+        double titleNow = parts.Title.Height;
+        double restNow = parts.RestFill.Opacity;
+        double highlightNow = parts.HighlightFill.Opacity;
+        double shiftNowX = parts.Shift.X;
+        double shiftNowY = parts.Shift.Y;
+
         _growBoard?.Stop();
         _growBoard = null;
-        parts.StartScale = parts.Scale.ScaleX;
-        parts.StartTitle = parts.Title.Height;
-        parts.StartRest = parts.RestFill.Opacity;
-        parts.StartHighlight = parts.HighlightFill.Opacity;
+        parts.StartScale = scaleNow;
+        parts.StartTitle = titleNow;
+        parts.StartRest = restNow;
+        parts.StartHighlight = highlightNow;
+        parts.StartShiftX = shiftNowX;
+        parts.StartShiftY = shiftNowY;
         parts.VideoHost.Content = null;
         parts.SeekHost.Visibility = Visibility.Collapsed;
         HideSeekTip(parts);
@@ -522,6 +555,22 @@ public sealed partial class AiPage
             board.Children.Add(open);
         }
 
+        // 锚卡被内容区某条边切掉时，边展开边把整张挪进可见区 —— 与缩放同一条曲线、同一个时长，
+        // 第一帧仍是 0（贴着卡面）。变换属性是独立动画，不用 EnableDependentAnimation。
+        foreach ((string axis, double from, double to) in
+                 new[] { ("X", 0.0, parts.TargetShift.X), ("Y", 0.0, parts.TargetShift.Y) })
+        {
+            if (Math.Abs(to - from) <= 0.5)
+            {
+                continue;
+            }
+
+            Timeline slide = HoverGrowKit.Timeline(from, to, HoverGrowKit.GrowMilliseconds, 0, entering: true);
+            Storyboard.SetTarget(slide, parts.Shift);
+            Storyboard.SetTargetProperty(slide, axis);
+            board.Children.Add(slide);
+        }
+
         board.Completed += (_, _) =>
         {
             if (version != _growVersion || !ReferenceEquals(_growParts, parts))
@@ -533,6 +582,15 @@ public sealed partial class AiPage
             parts.Title.Height = parts.FullTitle;
             parts.RestFill.Opacity = 0;
             parts.HighlightFill.Opacity = 1;
+
+            // 缩放基准值也钉到展开到位的那个数：动画值写在基准之上，现在写不动画面，但 HoldEnd 早晚要撒手，
+            // 基准还停在 1.0 的话，任何一次 Stop（换卡、切页、滚动收手）都会让整张先跳回卡面大小。
+            parts.Scale.ScaleX = HoverGrowKit.CardScale;
+            parts.Scale.ScaleY = HoverGrowKit.CardScale;
+
+            // 平移钉在展开到位的那一格：HoldEnd 撒手之后位置不变，收缩也从这里起算
+            parts.Shift.X = parts.TargetShift.X;
+            parts.Shift.Y = parts.TargetShift.Y;
         };
 
         _growBoard = board;
@@ -549,11 +607,15 @@ public sealed partial class AiPage
         double fromTitle = double.IsNaN(parts.StartTitle) ? parts.Title.Height : parts.StartTitle;
         double fromRest = parts.StartRest;
         double fromHighlight = parts.StartHighlight;
+        double fromShiftX = double.IsNaN(parts.StartShiftX) ? parts.Shift.X : parts.StartShiftX;
+        double fromShiftY = double.IsNaN(parts.StartShiftY) ? parts.Shift.Y : parts.StartShiftY;
         int version = ghost ? ++_ghostVersion : ++_growVersion;
         var board = new Storyboard();
 
         parts.Scale.ScaleX = fromScale;
         parts.Scale.ScaleY = fromScale;
+        parts.Shift.X = fromShiftX;
+        parts.Shift.Y = fromShiftY;
 
         foreach (string property in new[] { "ScaleX", "ScaleY" })
         {
@@ -564,6 +626,21 @@ public sealed partial class AiPage
             board.Children.Add(timeline);
         }
 
+        // 挪进来那一截跟着收缩一起回到卡面那一格（与缩放同一条曲线、同一个时长）
+        foreach ((string axis, double from) in new[] { ("X", fromShiftX), ("Y", fromShiftY) })
+        {
+            if (Math.Abs(from) <= 0.5)
+            {
+                continue;
+            }
+
+            Timeline slide = HoverGrowKit.Timeline(
+                from, 0, HoverGrowKit.CollapseMilliseconds, 0, entering: false);
+            Storyboard.SetTarget(slide, parts.Shift);
+            Storyboard.SetTargetProperty(slide, axis);
+            board.Children.Add(slide);
+        }
+
         if (!double.IsNaN(fromTitle) && fromTitle > parts.ClosedTitle)
         {
             Timeline close = HoverGrowKit.Dependent(
@@ -571,6 +648,25 @@ public sealed partial class AiPage
             Storyboard.SetTarget(close, parts.Title);
             Storyboard.SetTargetProperty(close, "Height");
             board.Children.Add(close);
+        }
+
+        // 收回那一路的渐裁：与缩放同时长同曲线，落回卡面那一路把被列表切掉的那一截一并裁掉
+        TranslateTransform? clip = ArmRetractClip(parts);
+        if (clip is not null)
+        {
+            foreach ((string axis, double from) in new[] { ("X", clip.X), ("Y", clip.Y) })
+            {
+                if (Math.Abs(from) <= 0.5)
+                {
+                    continue;
+                }
+
+                Timeline cut = HoverGrowKit.Timeline(
+                    from, 0, HoverGrowKit.CollapseMilliseconds, 0, entering: false);
+                Storyboard.SetTarget(cut, clip);
+                Storyboard.SetTargetProperty(cut, axis);
+                board.Children.Add(cut);
+            }
         }
 
         Timeline highlight = HoverGrowKit.Timeline(
@@ -629,6 +725,26 @@ public sealed partial class AiPage
         {
             card.Opacity = 1;
         }
+    }
+
+    /// <summary>
+    /// 给收回那一路装"渐裁"：浮层落回卡面时该被切掉的那一块装成 Clip（浮层本地坐标），返回要演回 0 的平移。
+    /// 撤层那一帧浮层的可见区要与底下那张固态卡逐像素一致，否则被切掉的那一块会"少一下"。
+    /// AI 这页的切来自两处：横向是那一排视频卡自己的横滚带、纵向是对话视口，所以视口取锚卡所有上层滚动器的交集。
+    /// 展开那一路不装（浮层要能盖到列表之外）。
+    /// </summary>
+    private TranslateTransform? ArmRetractClip(GrowParts parts)
+    {
+        if (parts.Anchor is not { } card || card.ActualWidth <= 0 || card.ActualHeight <= 0 ||
+            VisualTreeHelper.GetParent(parts.Root) is null)
+        {
+            parts.Root.Clip = null;
+            return null;
+        }
+
+        Rect slot = new(Canvas.GetLeft(parts.Root), Canvas.GetTop(parts.Root), card.ActualWidth, card.ActualHeight);
+        return HoverGrowKit.RetractClip(
+            parts.Root, slot, HoverGrowKit.ListViewport(card, ContentHost), parts.Root.ActualWidth, parts.Root.ActualHeight);
     }
 
     private void RemoveParts(GrowParts parts)
@@ -730,6 +846,9 @@ public sealed partial class AiPage
     {
         public required Grid Root { get; init; }
         public required ScaleTransform Scale { get; init; }
+
+        /// <summary>整张浮层的平移（模板根 TransformGroup 的第二段）：锚卡被内容区某条边切掉时才非 0。</summary>
+        public required TranslateTransform Shift { get; init; }
         public required FrameworkElement Cover { get; init; }
         public required TextBlock Title { get; init; }
         public required ContentPresenter VideoHost { get; init; }
@@ -747,16 +866,24 @@ public sealed partial class AiPage
         public double ClosedTitle { get; set; }
         public double FullTitle { get; set; }
 
+        /// <summary>展开到位后整张要挪进可见区的量（第一帧是 0，卡片没被切到时也是 0）。</summary>
+        public Point TargetShift { get; set; }
+
         /// <summary>交接/收起那几项的起点：读的是被停掉那一发的当下值（缩放的 NaN = 没读过，退回属性现值）。</summary>
         public double StartScale { get; set; } = double.NaN;
         public double StartTitle { get; set; } = double.NaN;
         public double StartRest { get; set; }
         public double StartHighlight { get; set; } = 1;
 
+        /// <summary>收缩/交接那一拍的平移起点（NaN = 没读过，直接拿属性现值）。</summary>
+        public double StartShiftX { get; set; } = double.NaN;
+        public double StartShiftY { get; set; } = double.NaN;
+
         public static GrowParts? From(DependencyObject root)
         {
             if (root is not Grid grid ||
-                grid.RenderTransform is not ScaleTransform scale ||
+                HoverGrowKit.ScaleOf(grid) is not { } scale ||
+                HoverGrowKit.ShiftOf(grid) is not { } shift ||
                 HoverGrowKit.FindByName(grid, "GrowCover") is not { } cover ||
                 HoverGrowKit.FindByName(grid, "GrowTitle") is not TextBlock title ||
                 HoverGrowKit.FindByName(grid, "GrowVideoHost") is not ContentPresenter host ||
@@ -774,6 +901,7 @@ public sealed partial class AiPage
             {
                 Root = grid,
                 Scale = scale,
+                Shift = shift,
                 Cover = cover,
                 Title = title,
                 VideoHost = host,
