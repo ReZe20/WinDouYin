@@ -100,6 +100,28 @@ public sealed record MixEpisode(VideoCard Card, int Number);
 /// <summary>合集逐集一页。</summary>
 public sealed record MixEpisodePage(IReadOnlyList<MixEpisode> Items, long Cursor, bool HasMore);
 
+/// <summary>
+/// 短剧页那张海报卡（官方 <c>series/card/feed</c> 的一枚 <c>series</c>）。
+/// 一卡一部剧：<see cref="AwemeId"/> 是第一集的 aweme_id（实测与 <c>series/aweme</c> 首页首条同值），
+/// <see cref="ShareUrl"/> 是「这部剧」的短链（iesdouyin 的 playlet 分享页）。
+/// 播放数/收藏数用 long：<c>play_vv</c> 实测破 20 亿，int 装不下。
+/// </summary>
+public sealed record PlayletCard(
+    string SeriesId, string AwemeId, string Name, string Desc, string Cover,
+    string Author, string AuthorAvatar, string AuthorSecUid,
+    string StatusText, string TagText, long PlayCount, long CollectCount, int TotalEpisode,
+    bool IsCharge, string ShareUrl, long UpdateTime);
+
+/// <summary>短剧一页（瀑布流或热榜共用这个形状；热榜没有卡级 aweme_id，那栏给空串）。</summary>
+public sealed record PlayletFeedPage(
+    IReadOnlyList<PlayletCard> Items, long Offset, bool HasMore, int StatusCode, string Note);
+
+/// <summary>短剧的一集：卡片 + 集序号 +「第 N 集」文案。</summary>
+public sealed record PlayletEpisode(VideoCard Card, int Number, string NumberText);
+
+/// <summary>短剧逐集一页。<see cref="Cursor"/> 是下一发的集序号，不是时间戳。</summary>
+public sealed record PlayletEpisodePage(IReadOnlyList<PlayletEpisode> Items, long Cursor, bool HasMore);
+
 /// <summary>「喜欢 → 音乐」一条。</summary>
 public sealed record MusicCard(string Id, string Title, string Author, string Cover);
 
