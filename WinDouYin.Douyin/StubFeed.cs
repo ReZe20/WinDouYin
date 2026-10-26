@@ -196,6 +196,16 @@ public sealed class StubFeed : IDouyinFeed
     public Task<MixEpisodePage> MixEpisodesAsync(string mixId, long cursor, int count, CancellationToken ct) =>
         Task.FromResult(new MixEpisodePage([], 0, false));
 
+    // ── 短剧 ──────────────────────────────────────────────────────
+    public Task<PlayletFeedPage> PlayletFeedAsync(string contentType, long offset, CancellationToken ct) =>
+        Task.FromResult(new PlayletFeedPage([], 0, false, -1, Msg));
+
+    public Task<PlayletFeedPage> PlayletHotAsync(CancellationToken ct) =>
+        Task.FromResult(new PlayletFeedPage([], 0, false, -1, Msg));
+
+    public Task<PlayletEpisodePage> PlayletEpisodesAsync(string seriesId, long cursor, int count, CancellationToken ct) =>
+        Task.FromResult(new PlayletEpisodePage([], 0, false));
+
     public Task<UserPostPage> UserFavoritesAsync(string secUserId, long maxCursor, int count, CancellationToken ct) =>
         Task.FromResult(new UserPostPage([], 0, false));
 

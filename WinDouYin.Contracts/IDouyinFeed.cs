@@ -151,6 +151,17 @@ public interface IDouyinFeed
 
     Task<MixEpisodePage> MixEpisodesAsync(string mixId, long cursor, int count, CancellationToken ct);
 
+    // ── 短剧（官方 /series 页） ────────────────────────────────────
+    /// <summary>短剧瀑布流一页。<paramref name="contentType"/> 传空串就是「推荐」；
+    /// 续页的 <paramref name="offset"/> 用上一页回包那枚，别按 count 自加。</summary>
+    Task<PlayletFeedPage> PlayletFeedAsync(string contentType, long offset, CancellationToken ct);
+
+    /// <summary>短剧「热榜」（<c>series/hot/list</c>，一发取全，条目没有卡级 aweme_id）。</summary>
+    Task<PlayletFeedPage> PlayletHotAsync(CancellationToken ct);
+
+    /// <summary>某部短剧的逐集一页（<c>series/aweme</c>，<c>cursor</c> 是集序号，<c>pull_type</c> 固定 2）。</summary>
+    Task<PlayletEpisodePage> PlayletEpisodesAsync(string seriesId, long cursor, int count, CancellationToken ct);
+
     Task<UserPostPage> UserFavoritesAsync(string secUserId, long maxCursor, int count, CancellationToken ct);
 
     // ── 搜索 ──────────────────────────────────────────────────────
