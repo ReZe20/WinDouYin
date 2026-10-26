@@ -1,0 +1,578 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="WinDouYin.Views.SeriesFeedPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:controls="using:WinDouYin.Controls"
+    xmlns:vm="using:WinDouYin.ViewModels"
+    mc:Ignorable="d"
+    NavigationCacheMode="Disabled"
+    Loaded="OnPageLoaded"
+    Unloaded="OnPageUnloaded">
+
+    <!--
+        短剧页的一个分类（二级页）：一分类一份账（SeriesCategoryState），页面只是账面的一面镜像。
+        缓存写死 Disabled：21 枚分类共用这一个页面类型，Required 会让 Frame 按类型复用同一枚实例，
+        切分类就没有 SlideNavigationTransition 可演（直播页那条实测结论，与精选页同一口径）。
+        版面：竖版海报宫格（SeriesGridLayout，封面 2:3、列距 16、行距 24、信息块 82，与精选页同档），
+        卡=系统卡片（CardBackground/CardStroke + OverlayCornerRadius），封面内缩 4，外 8 内 4 两圈同心。
+        骨架屏与真卡同一个布局，格数按视口现算（FitSkeletonSlots），整层透明度呼吸 0.55↔1 / 800ms——
+        这拍心跳与精选/直播/音乐那三页是同一个数。
+        悬停满 0.5 秒浮详情卡（形状与节奏照精选页）：缩放 1.0↔1.16、原点在封面中心、位置永远取格子；
+        卡面上没有的那块（简介/收藏/观看提示）包在 GrowExtra 里，第一帧收成 0 再撑到实测高度，
+        封面上那几枚叠层同时淡出；浮层封面里那枚 FeaturedPreviewControl 播第一集（地址悬停时才取）；
+        换卡由 GrowGhost 替身演收缩，浮层上的滚轮手动转给列表，ViewChanged 里按锚卡补位。
+    -->
+    <Page.Resources>
+        <Style x:Key="SeriesCardStyle"
+               TargetType="Button"
+               BasedOn="{StaticResource DefaultButtonStyle}">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
+        </Style>
+
+        <!-- 压在封面上的小标：固定深底白字，不随主题翻（浅色主题下白底白字会看不见），与精选页同一档。 -->
+        <SolidColorBrush x:Key="SeriesMediaBadgeBrush" Color="#B3000000" />
+
+        <!-- 封面底部渐隐：集数角标压在海报下沿，固定黑，不跟主题。 -->
+        <LinearGradientBrush x:Key="SeriesCoverFadeBrush"
+                             StartPoint="0,0"
+                             EndPoint="0,1">
+            <GradientStop Offset="0" Color="#00000000" />
+            <GradientStop Offset="1" Color="#CC000000" />
+        </LinearGradientBrush>
+
+        <DataTemplate x:Key="SeriesCardTemplate" x:DataType="vm:SeriesRow">
+            <!--
+                悬停根：PointerEntered/PointerExited 是直接事件、不吃冒泡，父级要有背景才进命中测试链，
+                所以这一层必须是 Transparent 而不是留空。Tag 挂整行数据：元素→行不再靠另记账。
+                CardFace 是浮卡起来时唯一被收透明的那一层 —— 根一起收会当场退出命中测试，悬停链断掉。
+            -->
+            <Grid Background="Transparent"
+                  Tag="{x:Bind}"
+                  PointerEntered="OnCardPointerEntered"
+                  PointerExited="OnCardPointerExited">
+                <Button x:Name="CardFace"
+                        Style="{StaticResource SeriesCardStyle}"
+                        Tag="{x:Bind}"
+                        Click="OnCardClick"
+                        AutomationProperties.Name="{x:Bind Name}">
+                    <Button.ContextFlyout>
+                        <!-- 右键只放对象操作：这部剧的链接、在浏览器打开、剧集 ID。
+                             Tag 挂 series_id（与精选页那三行同口径：Flyout 里 x:Bind 只给得出值类型，整对象给不出） -->
+                        <MenuFlyout>
+                            <MenuFlyoutItem x:Uid="Series_CopyLink"
+                                            Tag="{x:Bind SeriesId}"
+                                            Click="OnCopySeriesLink" />
+                            <MenuFlyoutItem x:Uid="Series_OpenInBrowser"
+                                            Tag="{x:Bind SeriesId}"
+                                            Click="OnOpenSeriesInBrowser" />
+                            <MenuFlyoutItem x:Uid="Series_CopySeriesId"
+                                            Tag="{x:Bind SeriesId}"
+                                            Click="OnCopySeriesId" />
+                        </MenuFlyout>
+                    </Button.ContextFlyout>
+
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="82" />
+                        </Grid.RowDefinitions>
+
+                        <!-- 海报：4px 内缩把卡面与描边留在四周 -->
+                        <Border x:Name="CardCover"
+                                Grid.Row="0"
+                                Margin="4,4,4,0"
+                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                CornerRadius="{ThemeResource ControlCornerRadius}">
+                            <Grid>
+                                <Image Source="{x:Bind Cover}"
+                                       Stretch="UniformToFill"
+                                       AutomationProperties.Name="{x:Bind Name}" />
+
+                                <Border Height="104"
+                                        VerticalAlignment="Bottom"
+                                        IsHitTestVisible="False"
+                                        Background="{StaticResource SeriesCoverFadeBrush}" />
+
+                                <!-- 左上：播放数（实测卡面那个数就是 stats.play_vv，不是收藏） -->
+                                <Border Margin="10,10,0,0"
+                                        Padding="7,3"
+                                        HorizontalAlignment="Left"
+                                        VerticalAlignment="Top"
+                                        Background="{StaticResource SeriesMediaBadgeBrush}"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                        IsHitTestVisible="False">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <FontIcon FontSize="11"
+                                                  Glyph="&#xE768;"
+                                                  Foreground="White"
+                                                  VerticalAlignment="Center" />
+                                        <TextBlock Text="{x:Bind PlayText}"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="White"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- 右上：付费剧标记（实测热榜那些免费短剧这枚是 0，就不摆） -->
+                                <Border Margin="0,10,10,0"
+                                        Padding="7,3"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Top"
+                                        Background="{StaticResource SeriesMediaBadgeBrush}"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                        IsHitTestVisible="False"
+                                        Visibility="{x:Bind ChargeVisibility}">
+                                    <TextBlock x:Uid="Series_ChargeText"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="White"
+                                               VerticalAlignment="Center" />
+                                </Border>
+
+                                <!-- 右下：集数（服务端原话「68集全」，不自拼） -->
+                                <Border Margin="0,0,10,10"
+                                        Padding="7,3"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Bottom"
+                                        Background="{StaticResource SeriesMediaBadgeBrush}"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                        IsHitTestVisible="False"
+                                        Visibility="{x:Bind EpisodeVisibility}">
+                                    <TextBlock Text="{x:Bind EpisodeText}"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="White"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <!-- 信息块：剧名两行 + 分类·作者（82 = 上 8 + 标题 40 + 距 4 + 副行 20 + 下 10） -->
+                        <StackPanel Grid.Row="1"
+                                    Margin="12,8,12,10"
+                                    Spacing="4">
+                            <TextBlock Text="{x:Bind Name}"
+                                       Height="40"
+                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                       MaxLines="2"
+                                       TextWrapping="Wrap"
+                                       TextTrimming="CharacterEllipsis" />
+
+                            <Grid Height="20" ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <Border Grid.Column="0"
+                                        Padding="5,1"
+                                        VerticalAlignment="Center"
+                                        Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                        CornerRadius="3"
+                                        Visibility="{x:Bind TagVisibility}">
+                                    <TextBlock Text="{x:Bind TagText}"
+                                               FontSize="11"
+                                               Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                </Border>
+
+                                <TextBlock Grid.Column="2"
+                                           Text="{x:Bind AuthorLine}"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           MaxLines="1"
+                                           TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center"
+                                           Visibility="{x:Bind AuthorVisibility}" />
+                            </Grid>
+                        </StackPanel>
+                    </Grid>
+                </Button>
+            </Grid>
+        </DataTemplate>
+
+        <!--
+            悬停满 0.5 秒浮起的详情卡（形状/节奏照精选页 FeaturedGrowCardTemplate）：
+            两层底 crossfade（GrowRestFill / GrowHighlight）+ 实心垫层 PageBackdropBrush；
+            GrowCover 的内缩与卡面同一档，高度由代码按固态卡封面实测值钉住，第一帧逐像素压在卡面上；
+            GrowInfo 固定 82（与卡面信息块同高），GrowExtra 第一帧高度 0、随后撑到实测值；
+            浮层打开时封面上那三枚叠层（渐隐/播放数/集数）一起淡出，海报面让给预览视频，信息由 GrowExtra 给；
+            GrowVideoHost 由页面把唯一那一枚 FeaturedPreviewControl 注进来（替身同一张模板），
+            关闭/换卡收源，替身那一秒演的是封面。
+            x:Name 不是给代码当字段用的（模板名字域拿不到），是给动画与换卡交接按名字找元素。
+        -->
+        <DataTemplate x:Key="SeriesGrowCardTemplate" x:DataType="vm:SeriesRow">
+            <Grid>
+                <Border Background="{ThemeResource PageBackdropBrush}"
+                        CornerRadius="{ThemeResource OverlayCornerRadius}" />
+
+                <Border x:Name="GrowRestFill"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{ThemeResource OverlayCornerRadius}"
+                        Opacity="0"
+                        IsHitTestVisible="False" />
+
+                <Border x:Name="GrowHighlight"
+                        Background="{ThemeResource ButtonBackgroundPointerOver}"
+                        BorderBrush="{ThemeResource ButtonBorderBrushPointerOver}"
+                        BorderThickness="1"
+                        CornerRadius="{ThemeResource OverlayCornerRadius}"
+                        IsHitTestVisible="False" />
+
+                <Grid Margin="1">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- GrowCover：默认高 336 只是设计期垫值（海报 2:3），ShowGrowCard 会按固态卡封面实测高改写。 -->
+                    <Border x:Name="GrowCover"
+                            Grid.Row="0"
+                            Height="336"
+                            Margin="4,4,4,0"
+                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                            CornerRadius="{ThemeResource ControlCornerRadius}">
+                        <Grid>
+                            <Image Source="{x:Bind Cover, Mode=OneWay}"
+                                   Stretch="UniformToFill"
+                                   AutomationProperties.Name="{x:Bind Name, Mode=OneWay}" />
+
+                            <!-- 第一集的预览落这一格：不吃命中测试，滚轮/移出/点进播放页全归浮层自己。 -->
+                            <ContentPresenter x:Name="GrowVideoHost"
+                                              Canvas.ZIndex="1"
+                                              HorizontalContentAlignment="Stretch"
+                                              VerticalContentAlignment="Stretch"
+                                              IsHitTestVisible="False" />
+
+                            <!-- 封面叠层（渐隐 / 播放数 / 集数）与固态卡同一份取值、同一处摆放，
+                                 第一帧才真叫重合；浮层打开时这三枚一起淡出，视频面保持干净。 -->
+                            <Border x:Name="GrowCoverFade"
+                                    Height="104"
+                                    Canvas.ZIndex="2"
+                                    VerticalAlignment="Bottom"
+                                    IsHitTestVisible="False"
+                                    Background="{StaticResource SeriesCoverFadeBrush}" />
+
+                            <Border x:Name="GrowPlayBadge"
+                                    Margin="10,10,0,0"
+                                    Canvas.ZIndex="2"
+                                    Padding="7,3"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Top"
+                                    Background="{StaticResource SeriesMediaBadgeBrush}"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    IsHitTestVisible="False">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon FontSize="11"
+                                              Glyph="&#xE768;"
+                                              Foreground="White"
+                                              VerticalAlignment="Center" />
+                                    <TextBlock Text="{x:Bind PlayText, Mode=OneWay}"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="White"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border x:Name="GrowEpisodeBadge"
+                                    Margin="0,0,10,10"
+                                    Canvas.ZIndex="2"
+                                    Padding="7,3"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Bottom"
+                                    Background="{StaticResource SeriesMediaBadgeBrush}"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    IsHitTestVisible="False"
+                                    Visibility="{x:Bind EpisodeVisibility, Mode=OneWay}">
+                                <TextBlock Text="{x:Bind EpisodeText, Mode=OneWay}"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="White"
+                                           VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                    </Border>
+
+                    <!-- 信息块：高度与卡面那 82 同账（标题 40 + 距 4 + 副行 20 + 上 8 + 下 10），第一帧才不错位。 -->
+                    <StackPanel x:Name="GrowInfo"
+                                Grid.Row="1"
+                                Height="82"
+                                Margin="12,8,12,10"
+                                Spacing="4">
+                        <TextBlock Text="{x:Bind Name, Mode=OneWay}"
+                                   Height="40"
+                                   Style="{StaticResource BodyStrongTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                   MaxLines="2"
+                                   TextWrapping="Wrap"
+                                   TextTrimming="CharacterEllipsis" />
+
+                        <Grid Height="20" ColumnSpacing="6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0"
+                                    Padding="5,1"
+                                    VerticalAlignment="Center"
+                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                    CornerRadius="3"
+                                    Visibility="{x:Bind TagVisibility, Mode=OneWay}">
+                                <TextBlock Text="{x:Bind TagText, Mode=OneWay}"
+                                           FontSize="11"
+                                           Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                            </Border>
+
+                            <TextBlock Grid.Column="2"
+                                       Text="{x:Bind AuthorLine, Mode=OneWay}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       MaxLines="1"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center"
+                                       Visibility="{x:Bind AuthorVisibility, Mode=OneWay}" />
+                        </Grid>
+                    </StackPanel>
+
+                    <!--
+                        卡面上没有的那块包在 GrowExtra 里，高度由代码从 0 撑到实测值：
+                        剧情简介（三行封顶）、收藏数、付费说明与「观看完整短剧」那一行提示。
+                        第一帧这块占 0，浮层盒子正好等于固态卡；盒子涨到哪儿字就露到哪儿，透明度全程不动。
+                    -->
+                    <StackPanel x:Name="GrowExtra"
+                                Grid.Row="2"
+                                Margin="12,0,12,0">
+                        <TextBlock Text="{x:Bind Desc, Mode=OneWay}"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap"
+                                   MaxLines="2"
+                                   TextTrimming="CharacterEllipsis" />
+
+                        <Grid Margin="0,6,0,0"
+                              ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- 收藏数：只有非零才摆（实测推荐位那些爆款才带这个数） -->
+                            <StackPanel Orientation="Horizontal"
+                                        Spacing="5"
+                                        VerticalAlignment="Center"
+                                        Visibility="{x:Bind CollectVisibility, Mode=OneWay}">
+                                <FontIcon FontSize="12"
+                                          Glyph="&#xE734;"
+                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                          VerticalAlignment="Center" />
+                                <TextBlock Text="{x:Bind CollectText, Mode=OneWay}"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+
+                            <!-- 观看提示：整张浮层都能点，这行只是把去处写出来（强调色与链接同一档） -->
+                            <StackPanel Grid.Column="2"
+                                        Orientation="Horizontal"
+                                        Spacing="4"
+                                        VerticalAlignment="Center">
+                                <TextBlock x:Uid="Series_EnterDrama"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                           VerticalAlignment="Center" />
+                                <FontIcon FontSize="12"
+                                          Glyph="&#xE72A;"
+                                          Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                          VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- 撑开后的底边留白：与上面那行是否出现无关，盒子始终收在 10px 上 -->
+                        <Border Height="10" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </DataTemplate>
+
+        <!-- 骨架屏的一张卡：外框/海报内缩/信息行与真卡同一账，数据一到整层收掉 -->
+        <DataTemplate x:Key="SeriesSkeletonCardTemplate">
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{ThemeResource OverlayCornerRadius}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="82" />
+                    </Grid.RowDefinitions>
+
+                    <Border Grid.Row="0"
+                            Margin="4,4,4,0"
+                            Background="{ThemeResource TextFillColorTertiaryBrush}"
+                            Opacity="0.24"
+                            CornerRadius="{ThemeResource ControlCornerRadius}">
+                        <Grid>
+                            <StackPanel Margin="12,0,12,12"
+                                        VerticalAlignment="Bottom"
+                                        Spacing="8">
+                                <Border Height="12"
+                                        CornerRadius="4"
+                                        Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                        Opacity="0.5" />
+                                <Border Width="150"
+                                        Height="12"
+                                        HorizontalAlignment="Left"
+                                        CornerRadius="4"
+                                        Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                        Opacity="0.5" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <StackPanel Grid.Row="1"
+                                Margin="12,8,12,10"
+                                Spacing="8">
+                        <Border Height="12"
+                                CornerRadius="4"
+                                Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                Opacity="0.5" />
+                        <Border Width="112"
+                                Height="10"
+                                HorizontalAlignment="Left"
+                                CornerRadius="4"
+                                Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                Opacity="0.5" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </Page.Resources>
+
+    <!-- 悬停浮层画在 ScrollViewer 之外：Canvas 不裁子元素，盖得住邻卡、不被视口切掉。 -->
+    <Grid x:Name="PreviewHost">
+        <ScrollViewer x:Name="FeedScroll"
+                      Padding="24,4,24,24"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      ViewChanged="OnFeedScrollChanged"
+                      SizeChanged="OnFeedSizeChanged">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- 海报宫格：列数按一枚最窄 200 均分，卡高由列宽反推（海报 2:3 + 信息块 82） -->
+                <ItemsRepeater x:Name="SeriesRepeater"
+                               Grid.Row="0"
+                               ItemsSource="{x:Bind State.Rows, Mode=OneWay}"
+                               ItemTemplate="{StaticResource SeriesCardTemplate}">
+                    <ItemsRepeater.Layout>
+                        <controls:SeriesGridLayout />
+                    </ItemsRepeater.Layout>
+                </ItemsRepeater>
+
+                <!-- 首屏/刷新的骨架屏：与真宫格同一块区域、同一个布局。
+                     开合与精选页同一口径——由代码摆（UpdateSkeleton），不吃绑定：
+                     绑定挂在嵌套路径上，实测在「这一页第一次进来」那一发不刷新，空窗期就只剩一片白。
+                     格数由 FitSkeletonSlots 按视口列数×行数现算（用 SeriesGridLayout.HeightFor 反推），不固定枚数。 -->
+                <ItemsRepeater x:Name="SkeletonRepeater"
+                               Grid.Row="0"
+                               Visibility="Collapsed"
+                               IsHitTestVisible="False"
+                               ItemsSource="{x:Bind SkeletonSlots}"
+                               ItemTemplate="{StaticResource SeriesSkeletonCardTemplate}">
+                    <ItemsRepeater.Layout>
+                        <controls:SeriesGridLayout />
+                    </ItemsRepeater.Layout>
+                </ItemsRepeater>
+
+                <!-- 空态/错误态/开剧集那句提示：文案 + 重试 -->
+                <StackPanel Grid.Row="1"
+                            Margin="0,32,0,0"
+                            HorizontalAlignment="Center"
+                            Spacing="12"
+                            Visibility="{x:Bind State.StatusVisibility, Mode=OneWay}">
+                    <TextBlock MaxWidth="420"
+                               HorizontalAlignment="Center"
+                               Text="{x:Bind State.StatusText, Mode=OneWay}"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap" />
+                    <Button x:Uid="Series_Retry"
+                            HorizontalAlignment="Center"
+                            Style="{StaticResource AccentButtonStyle}"
+                            Visibility="{x:Bind State.RetryVisibility, Mode=OneWay}"
+                            Click="OnRetryClick" />
+                </StackPanel>
+
+                <StackPanel Grid.Row="2"
+                            Margin="0,20,0,0"
+                            HorizontalAlignment="Center"
+                            Orientation="Horizontal"
+                            Spacing="8"
+                            Visibility="{x:Bind State.MoreVisibility, Mode=OneWay}">
+                    <ProgressRing Width="16"
+                                  Height="16"
+                                  VerticalAlignment="Center"
+                                  IsActive="True" />
+                    <TextBlock x:Uid="Series_LoadingMore"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+
+        <!--
+            悬停浮起的详情卡（微软商店那套，与精选页同一形状）。宽与 Content 由代码按被悬停
+            的那张卡现给（ShowGrowCard），卡片长什么样在 Page.Resources 的 SeriesGrowCardTemplate。
+            滚轮要单独接（OnGrowFloatWheel）：浮层画在列表之外，滚轮冒泡不到 ScrollViewer，
+            不接的话浮着一张卡就滚不动这一页。
+        -->
+        <Canvas x:Name="GrowHost" Visibility="Collapsed">
+            <!-- 替身：换卡时旧的那一枚浮层被搬到这一枚上继续演收缩（交接在 RetireIntoGhost）。
+                 排在 GrowFloat 之前 → 新的那张盖在替身上面；不吃命中测试 → 收缩这一秒指针照样落到底下的卡。 -->
+            <ContentPresenter x:Name="GrowGhost"
+                              Visibility="Collapsed"
+                              ContentTemplate="{StaticResource SeriesGrowCardTemplate}"
+                              HorizontalContentAlignment="Stretch"
+                              RenderTransformOrigin="0.5,0.5"
+                              IsHitTestVisible="False">
+                <ContentPresenter.RenderTransform>
+                    <ScaleTransform />
+                </ContentPresenter.RenderTransform>
+            </ContentPresenter>
+
+            <ContentPresenter x:Name="GrowFloat"
+                              Width="200"
+                              ContentTemplate="{StaticResource SeriesGrowCardTemplate}"
+                              HorizontalContentAlignment="Stretch"
+                              RenderTransformOrigin="0.5,0.5"
+                              PointerWheelChanged="OnGrowFloatWheel"
+                              PointerExited="OnGrowCardPointerExited"
+                              Tapped="OnGrowCardTapped">
+                <ContentPresenter.RenderTransform>
+                    <ScaleTransform />
+                </ContentPresenter.RenderTransform>
+            </ContentPresenter>
+        </Canvas>
+    </Grid>
+</Page>
