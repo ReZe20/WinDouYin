@@ -1021,6 +1021,69 @@
   <data name="Live_EnterRoom.Text" xml:space="preserve">
     <value>点击进入直播间</value>
   </data>
+  <data name="Nav_Series" xml:space="preserve">
+    <value>短剧</value>
+  </data>
+  <data name="Series_CopyLink.Text" xml:space="preserve">
+    <value>复制短剧链接</value>
+  </data>
+  <data name="Series_OpenInBrowser.Text" xml:space="preserve">
+    <value>在浏览器中打开</value>
+  </data>
+  <data name="Series_CopySeriesId.Text" xml:space="preserve">
+    <value>复制剧集 ID</value>
+  </data>
+  <data name="Series_ChargeText.Text" xml:space="preserve">
+    <value>付费</value>
+  </data>
+  <data name="Series_EnterDrama.Text" xml:space="preserve">
+    <value>观看完整短剧</value>
+  </data>
+  <data name="Series_Retry.Content" xml:space="preserve">
+    <value>重试</value>
+  </data>
+  <data name="Series_LoadingMore.Text" xml:space="preserve">
+    <value>正在加载更多短剧</value>
+  </data>
+  <data name="Series_LoadFailed" xml:space="preserve">
+    <value>短剧列表没能取回来，检查一下网络</value>
+  </data>
+  <data name="Series_MoreFailed" xml:space="preserve">
+    <value>下一页没能取回来，滑到底再试一次</value>
+  </data>
+  <data name="Series_Empty" xml:space="preserve">
+    <value>暂时没有短剧，稍后再来看看</value>
+  </data>
+  <data name="Series_EndOfList" xml:space="preserve">
+    <value>没有更多短剧了</value>
+  </data>
+  <data name="Series_Opening" xml:space="preserve">
+    <value>正在读取这部剧的集数…</value>
+  </data>
+  <data name="Series_OpenEmpty" xml:space="preserve">
+    <value>这部剧没有取到内容</value>
+  </data>
+  <data name="Series_OpenFailed" xml:space="preserve">
+    <value>这部剧没打开</value>
+  </data>
+  <data name="Series_CategoryScrollBack.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>向左滚动分类</value>
+  </data>
+  <data name="Series_CategoryScrollBack.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>向左滚动分类</value>
+  </data>
+  <data name="Series_CategoryScrollForward.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>向右滚动分类</value>
+  </data>
+  <data name="Series_CategoryScrollForward.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>向右滚动分类</value>
+  </data>
+  <data name="Series_Refresh.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>刷新短剧内容</value>
+  </data>
+  <data name="Series_Refresh.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>刷新短剧内容</value>
+  </data>
   <data name="Live_Ended" xml:space="preserve">
     <value>直播已结束</value>
   </data>
