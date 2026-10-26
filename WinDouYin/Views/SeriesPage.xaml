@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="WinDouYin.Views.SeriesPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    NavigationCacheMode="Required"
+    Unloaded="OnPageUnloaded">
+
+    <!--
+        短剧页外壳：顶格 21 枚分类的 SelectorBar（取数环 + 刷新钮与它同一行）+ 分类内容 Frame。
+        写法照精选页 FeaturedPage：一个分类一页（SeriesFeedPage），切分类按索引方向走
+        SlideNavigationTransitionInfo（向后 FromRight、向前 FromLeft），首屏与登录态刷新不带动画；
+        账（行 / 翻页指针 / 滚动位置）不在页面里，在 SeriesViewModel 的分类账上，重建不丢。
+        分类条不自己重排，窗口窄了溢出：装在横向 ScrollViewer 里，两边各一枚滚动钮，只在真放不下时出现，
+        滚轮在条上也能横滚。返回键归左栏那颗 NavigationView BackButton，子 Frame 的 BackStack 每次导航后清掉。
+    -->
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0"
+              Margin="24,0,24,12"
+              PointerWheelChanged="OnCategoryWheel">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Button x:Name="CategoryScrollBack"
+                    x:Uid="Series_CategoryScrollBack"
+                    Width="32"
+                    Height="32"
+                    Margin="0,0,4,0"
+                    Padding="0"
+                    Style="{StaticResource SubtleButtonStyle}"
+                    VerticalAlignment="Center"
+                    Visibility="Collapsed"
+                    Click="OnCategoryScrollBack">
+                <FontIcon FontSize="12" Glyph="&#xE76B;" />
+            </Button>
+
+            <!-- 21 枚分类：官方顺序与 content_type 在 SeriesViewModel.CategoryTable，代码里灌进来 -->
+            <ScrollViewer x:Name="CategoryScroll"
+                          Grid.Column="1"
+                          HorizontalScrollMode="Enabled"
+                          HorizontalScrollBarVisibility="Hidden"
+                          VerticalScrollMode="Disabled"
+                          VerticalScrollBarVisibility="Disabled"
+                          ViewChanged="OnCategoryScrollChanged"
+                          SizeChanged="OnCategoryScrollSizeChanged">
+                <SelectorBar x:Name="CategoryBar"
+                             SelectionChanged="OnCategoryChanged" />
+            </ScrollViewer>
+
+            <Button x:Name="CategoryScrollForward"
+                    x:Uid="Series_CategoryScrollForward"
+                    Grid.Column="2"
+                    Width="32"
+                    Height="32"
+                    Margin="4,0,0,0"
+                    Padding="0"
+                    Style="{StaticResource SubtleButtonStyle}"
+                    VerticalAlignment="Center"
+                    Visibility="Collapsed"
+                    Click="OnCategoryScrollForward">
+                <FontIcon FontSize="12" Glyph="&#xE76C;" />
+            </Button>
+
+            <ProgressRing Grid.Column="3"
+                          Width="20"
+                          Height="20"
+                          Margin="12,0,0,0"
+                          VerticalAlignment="Center"
+                          IsActive="True"
+                          Visibility="{x:Bind ViewModel.BusyVisibility, Mode=OneWay}" />
+
+            <Button Grid.Column="4"
+                    x:Uid="Series_Refresh"
+                    Width="32"
+                    Height="32"
+                    Margin="8,0,0,0"
+                    Padding="0"
+                    Style="{StaticResource SubtleButtonStyle}"
+                    VerticalAlignment="Center"
+                    IsEnabled="{x:Bind ViewModel.RefreshEnabled, Mode=OneWay}"
+                    Click="OnRefreshClick">
+                <FontIcon FontSize="14" Glyph="&#xE72C;" />
+            </Button>
+        </Grid>
+
+        <!-- 分类内容宿主：每次切分类换一页（页面不缓存），转场由 Frame 自己演 -->
+        <Frame x:Name="FeedHost" Grid.Row="1" />
+    </Grid>
+</Page>

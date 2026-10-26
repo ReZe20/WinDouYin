@@ -468,6 +468,7 @@
                 <local:NavItem TextKey="Nav_Following" Glyph="&#xE8FA;" Tag="Following" />
                 <local:NavItem TextKey="Nav_Friends" Glyph="&#xE716;" Tag="Friends" />
                 <local:NavItem TextKey="Nav_Live" Glyph="&#xE7F4;" Tag="Live" />
+                <local:NavItem TextKey="Nav_Series" Glyph="&#xE71B;" Tag="Series" />
             </NavigationView.MenuItems>
 
             <NavigationView.FooterMenuItems>
