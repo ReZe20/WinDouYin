@@ -18,7 +18,14 @@ public sealed record MusicAwemePage(IReadOnlyList<VideoCard> Items, int NextCurs
 
 /// <summary>一张视频分享卡（私信里发的那种），以及它的作者格。</summary>
 public sealed record ShareCard(
-    string Id, string Title, string Cover, int Width, int Height, string AuthorId, string AuthorAvatar);
+    string Id, string Title, string Cover, int Width, int Height, string AuthorId, string AuthorAvatar,
+    CommentShare? Comment = null);
+
+/// <summary>
+/// 要分享的**那一条评论**：带上它，分享卡就发成官方的 105（评论卡：评论原文在上、视频卡在下）。
+/// <see cref="ImageUrl"/> 是评论带图时那张图的地址（没有就空，纯文字评论卡）。
+/// </summary>
+public sealed record CommentShare(string Cid, string Text, string Author, string ImageUrl);
 
 /// <summary>"直接打开这条"的结果：拿得到的播放地址 + 头几条评论 + 一句话说明。</summary>
 public sealed record OpenResult(string Id, string Desc, string Play, string Stats, IReadOnlyList<string> Comments, string Note);
@@ -219,11 +226,22 @@ public sealed record ImContact(string Uid, string SecUid, string Nickname, strin
     public string DisplayName => RemarkName.Length > 0 ? RemarkName : Nickname.Length > 0 ? Nickname : "抖音用户";
 }
 
-/// <summary>表情包资源。发送用静图（<see cref="Url"/>），<see cref="Animated"/> 只用来标"官方那份是动图"。</summary>
+/// <summary>
+/// 表情包资源。私信发送用静图（<see cref="Url"/>），<see cref="Animated"/> 只用来标"官方那份是动图"。
+/// 后面四枚是**评论发表情包**才用得上的（网页版 comment/publish 的 sticker_* 那组就认这些）：
+/// <see cref="AnimateUri"/> = <c>animate_url.uri</c>（评论正文里的 sticker_uri 取它，不是静图那枚）、
+/// <see cref="StickerType"/> = <c>sticker_type</c>、<see cref="AnimateFormat"/> = <c>animate_type</c>
+/// （sticker_format）、<see cref="AuthorSecUid"/> = <c>author.sec_uid</c>。
+/// 私信那几条链不读这四枚，取不到就留空/零，不影响发送。
+/// </summary>
 public sealed record ImSticker(
-    string Id, string DisplayName, string Uri, IReadOnlyList<string> UrlList, int Width, int Height, bool Animated)
+    string Id, string DisplayName, string Uri, IReadOnlyList<string> UrlList, int Width, int Height, bool Animated,
+    string AnimateUri = "", int StickerType = 0, string AnimateFormat = "", string AuthorSecUid = "")
 {
     public string Url => UrlList.Count > 0 ? UrlList[0] : string.Empty;
+
+    /// <summary>评论正文的 sticker_uri：动图 uri 优先（照网页版），没有就退回静图那枚。</summary>
+    public string CommentUri => AnimateUri.Length > 0 ? AnimateUri : Uri;
 }
 
 /// <summary>一页表情搜索结果（热门/收藏只有首页，不影响）。</summary>

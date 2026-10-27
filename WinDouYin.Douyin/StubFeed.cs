@@ -117,18 +117,23 @@ public sealed class StubFeed : IDouyinFeed
         Task.FromResult((false, Msg));
 
     // ── 评论与弹幕 ─────────────────────────────────────────────────
-    public Task<CommentPage> CommentsAsync(string awemeId, long cursor, int count, CancellationToken ct) =>
+    public Task<CommentPage> CommentsAsync(string awemeId, long cursor, int count, CancellationToken ct, string insertIds = "") =>
         Task.FromResult(new CommentPage([], 0, false, 0));
 
     public Task<ReplyPage> CommentRepliesAsync(string awemeId, string commentId, long cursor, int count, CancellationToken ct) =>
         Task.FromResult(new ReplyPage([], 0, false, 0, Ok: false));
 
-    public Task<(bool Ok, string Note)> CommentDiggAsync(string awemeId, string cid, bool like, CancellationToken ct) =>
+    public Task<(bool Ok, string Note)> CommentDiggAsync(string awemeId, string cid, CommentVote vote, int level, CancellationToken ct) =>
         Task.FromResult((false, Msg));
 
     public Task<(bool Ok, string Cid, string Note)> CommentPublishAsync(
-        string awemeId, string text, CancellationToken ct, string replyId = "", string replyToId = "") =>
+        string awemeId, string text, CancellationToken ct, string replyId = "", string replyToId = "",
+        CommentDraftImage? image = null, ImSticker? sticker = null) =>
         Task.FromResult((false, string.Empty, Msg));
+
+    public Task<(CommentDraftImage? Image, string Note)> CommentUploadImageAsync(
+        byte[] data, string fileName, CancellationToken ct) =>
+        Task.FromResult(((CommentDraftImage?)null, Msg));
 
     public Task<(bool Ok, string Note)> CommentDeleteAsync(string awemeId, string cid, CancellationToken ct) =>
         Task.FromResult((false, Msg));
