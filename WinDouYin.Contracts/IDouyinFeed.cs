@@ -99,14 +99,38 @@ public interface IDouyinFeed
     Task<(bool Ok, string Note)> HistoryWriteAsync(string awemeId, string authorId, string preItemId, CancellationToken ct);
 
     // ── 评论与弹幕 ─────────────────────────────────────────────────
-    Task<CommentPage> CommentsAsync(string awemeId, long cursor, int count, CancellationToken ct);
+    /// <summary>
+    /// 评论列表。<paramref name="insertIds"/> 是网页版发完评论自己带的那枚 cid（逗号分隔可为空）：
+    /// 服务端把它排回第一页——刚发的图/贴纸评论在综合排序里常翻不到，界面发完带图那一发要靠它重取。
+    /// </summary>
+    Task<CommentPage> CommentsAsync(string awemeId, long cursor, int count, CancellationToken ct, string insertIds = "");
 
     Task<ReplyPage> CommentRepliesAsync(string awemeId, string commentId, long cursor, int count, CancellationToken ct);
 
-    Task<(bool Ok, string Note)> CommentDiggAsync(string awemeId, string cid, bool like, CancellationToken ct);
+    /// <summary>
+    /// 评论/回复的赞与踩（写）。官方 <c>comment/digg</c> 的形状（2026-10-27 逐字读前端）：**参数全在 query**、
+    /// body 是空对象；<paramref name="vote"/> 决定 digg_type 四态，<paramref name="level"/> 只能取
+    /// <see cref="CommentVoteLevel"/> 的 1（一级）与 3（回复）——按字面传 2 服务端回 0 但不动账。
+    /// </summary>
+    Task<(bool Ok, string Note)> CommentDiggAsync(string awemeId, string cid, CommentVote vote, int level, CancellationToken ct);
 
+    /// <summary>
+    /// 发评论（写）。<paramref name="image"/> 是**直传换回来的资源号**（见 <see cref="CommentUploadImageAsync"/>），
+    /// <paramref name="sticker"/> 是表情包面板选中那枚；两者都不带就是纯文字评论。
+    /// 网页版的口径是"一条评论最多带一张图"（image_uri_list 就一枚），表情包与文字也不能同发时的判据由界面把关，
+    /// 取数层只管把带的东西照形状塞进 body。
+    /// </summary>
     Task<(bool Ok, string Cid, string Note)> CommentPublishAsync(
-        string awemeId, string text, CancellationToken ct, string replyId = "", string replyToId = "");
+        string awemeId, string text, CancellationToken ct, string replyId = "", string replyToId = "",
+        CommentDraftImage? image = null, ImSticker? sticker = null);
+
+    /// <summary>
+    /// 评论发图的第一步：把本地那张图直传上去，换回 <see cref="CommentDraftImage"/>（读+传，不往抖音发任何东西）。
+    /// 链是 ImageX 三跳（取凭证 → ApplyImageUpload → TOS 直传 → CommitImageUpload），
+    /// 形状与私信那条同构但网关不同，细节见 <c>NativeFeed.CommentUpload.cs</c>。
+    /// 失败回 null，<c>Note</c> 给判决话术（不含凭证）。
+    /// </summary>
+    Task<(CommentDraftImage? Image, string Note)> CommentUploadImageAsync(byte[] data, string fileName, CancellationToken ct);
 
     Task<(bool Ok, string Note)> CommentDeleteAsync(string awemeId, string cid, CancellationToken ct);
 

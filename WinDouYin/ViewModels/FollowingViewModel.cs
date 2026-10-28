@@ -19,6 +19,7 @@ public sealed class FollowUserRow
         Uid = user.Uid;
         SecUid = user.SecUid;
         Nickname = user.Nickname.Length > 0 ? user.Nickname : "抖音用户";
+        Handle = user.Handle;
         Avatar = user.Avatar.Length > 0 ? new BitmapImage(new Uri(user.Avatar)) : null;
         IsLive = false;
         StatusText = string.Empty;
@@ -29,6 +30,7 @@ public sealed class FollowUserRow
         Uid = live.Uid;
         SecUid = live.SecUid;
         Nickname = live.Nickname;
+        Handle = string.Empty;      // 直播房卡不带回抖音号，搜索时这一行只按昵称命中
         Avatar = live.Avatar.Length > 0 ? new BitmapImage(new Uri(live.Avatar)) : null;
         IsLive = true;
         StatusText = live.Title;
@@ -39,6 +41,9 @@ public sealed class FollowUserRow
     public string SecUid { get; }
 
     public string Nickname { get; }
+
+    /// <summary>抖音号（服务端 <c>unique_id</c>，没有就退 <c>short_id</c>）；搜索框那句「或抖音号」靠它兑现。</summary>
+    public string Handle { get; }
 
     public ImageSource? Avatar { get; }
 
@@ -603,15 +608,20 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
         Raise(nameof(Next));
     }
 
+    /// <summary>搜索框那句「搜索用户或抖音号」：昵称、抖音号任一含关键字就算命中。</summary>
+    private static bool Matches(FollowUserRow row, string query) =>
+        row.Nickname.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        row.Handle.Contains(query, StringComparison.OrdinalIgnoreCase);
+
     private void RebuildList()
     {
         string query = _search;
         List<FollowUserRow> lives = query.Length == 0
             ? [.. _allLives]
-            : [.. _allLives.Where(r => r.Nickname.Contains(query, StringComparison.OrdinalIgnoreCase))];
+            : [.. _allLives.Where(r => Matches(r, query))];
         List<FollowUserRow> follows = query.Length == 0
             ? [.. _allFollows]
-            : [.. _allFollows.Where(r => r.Nickname.Contains(query, StringComparison.OrdinalIgnoreCase))];
+            : [.. _allFollows.Where(r => Matches(r, query))];
 
         ListItems.Clear();
         RailItems.Clear();

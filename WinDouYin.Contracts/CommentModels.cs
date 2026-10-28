@@ -13,13 +13,48 @@ public sealed record CommentImageItem(string Url, string ThumbUrl, int Width, in
 public sealed record CommentStickerItem(string Url, int Width, int Height);
 
 /// <summary>
+/// 评论的赞/踩动作。官方 <c>comment/digg</c> 的 <c>digg_type</c> 就这四态（2026-10-27 逐字读前端调用点：
+/// 1 赞 / 2 取消赞 / 3 踩 / 4 取消踩），赞与踩互斥——踩上去会把赞顶掉，反过来也一样。
+/// </summary>
+public enum CommentVote
+{
+    /// <summary>点赞（digg_type=1）。</summary>
+    Like,
+
+    /// <summary>取消点赞（digg_type=2）。</summary>
+    Unlike,
+
+    /// <summary>点踩（digg_type=3）。</summary>
+    Dislike,
+
+    /// <summary>取消点踩（digg_type=4）。</summary>
+    Undislike,
+}
+
+/// <summary>
+/// 动作要报给接口的层级：一级评论传 1、二级回复传 3。官方那行是 <c>level: 1===b ? 1 : 3</c>——
+/// 界面里回复组件的 level 标的是 2，进接口却换成 3。**按字面传 2 服务端照样回 status_code=0，但不动账**（2026-10-27 踩过）。
+/// </summary>
+public static class CommentVoteLevel
+{
+    /// <summary>一级评论那一层。</summary>
+    public const int FirstLevel = 1;
+
+    /// <summary>回复那一层（官方传 3）。</summary>
+    public const int ReplyLevel = 3;
+}
+
+/// <summary>
 /// 一条一级评论。<see cref="CreateTime"/> 是 unix 秒，相对时间由界面自己格式化（别在这儿拼字）。
 /// 带图或带表情包的评论正文可能**是空串**，所以判"这条有没有内容"不能只看 <see cref="Text"/>。
+/// <see cref="Status"/> 是官方那条评论状态（1 正常）；分享门控照官方：<c>![5,1].includes(status)</c>
+/// 之外的（如 5 已删）提示"此评论不支持分享"。报文没带时按 1。
 /// </summary>
 public sealed record CommentItem(
     string Id, string Author, string Text, int Digg, int CreateTime,
     string Avatar = "", int ReplyTotal = 0,
-    IReadOnlyList<CommentImageItem>? Images = null, CommentStickerItem? Sticker = null, bool Liked = false);
+    IReadOnlyList<CommentImageItem>? Images = null, CommentStickerItem? Sticker = null,
+    bool Liked = false, bool Buried = false, int Status = 1, string AuthorUid = "");
 
 /// <summary>
 /// 一页评论。<see cref="Cursor"/> 是下一页要传回的游标；
@@ -34,7 +69,17 @@ public sealed record CommentPage(IReadOnlyList<CommentItem> Items, long Cursor, 
 public sealed record ReplyItem(
     string Id, string Author, string Text, int Digg, int CreateTime,
     string Avatar = "", string ReplyToId = "", int Level = 0,
-    IReadOnlyList<CommentImageItem>? Images = null, CommentStickerItem? Sticker = null, bool Liked = false);
+    IReadOnlyList<CommentImageItem>? Images = null, CommentStickerItem? Sticker = null,
+    bool Liked = false, bool Buried = false, int Status = 1, string AuthorUid = "");
+
+/// <summary>
+/// 评论要带的那张图——不是文件，是**直传完换回来的资源号**。
+/// 网页版把 <c>uploadResult</c> 的 <c>Uri/ImageWidth/ImageHeight/ImageFormat</c> 四枚原样塞进
+/// <c>comment/publish</c> 的 body（键名 image_uri_list / image_widths / image_heights / image_formats），
+/// 所以这里也必须四枚齐带：<see cref="Uri"/> 是 ImageX 上的资源号（形如 <c>tos-cn-i-xxx/abc~tplv-yyy</c>，
+/// 不是能直接打开的 URL），<see cref="Format"/> 是服务端认的格式名（jpeg/png/webp/gif）。
+/// </summary>
+public sealed record CommentDraftImage(string Uri, int Width, int Height, string Format);
 
 /// <summary>一页回复。<see cref="Ok"/>=false 表示这一发没拿到正经内容（空体或网络失败），不等于"没有回复"。</summary>
 public sealed record ReplyPage(IReadOnlyList<ReplyItem> Items, long Cursor, bool HasMore, int Total, bool Ok = true);
