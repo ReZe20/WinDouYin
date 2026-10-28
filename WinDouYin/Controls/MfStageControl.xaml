@@ -18,9 +18,10 @@
         <conv:DanmakuLikeGlyphConverter x:Key="DanmakuLikeGlyphConverter" />
         <conv:DanmakuLikeBrushConverter x:Key="DanmakuLikeBrushConverter" />
 
-        <!-- 评论/回复那颗心：赞过是实心 + 系统强调色（评论面板不掺抖音红） -->
+        <!-- 评论/回复那颗心与那颗倒拇指：选中是实心 + 系统强调色（评论面板不掺抖音红） -->
         <conv:CommentLikeGlyphConverter x:Key="CommentLikeGlyphConverter" />
         <conv:CommentLikeBrushConverter x:Key="CommentLikeBrushConverter" />
+        <conv:CommentDislikeGlyphConverter x:Key="CommentDislikeGlyphConverter" />
         <conv:BoolToVisibilityConverter x:Key="BoolToVisibility" />
 
         <!-- 清晰度下拉框那五行：亮/灰由"这条视频有没有这一档"转出来（选中的是哪一行走绑定，不经转换器） -->
@@ -198,50 +199,95 @@
                                                                    Height="{x:Bind StickerHeight}"
                                                                    Stretch="Uniform" />
                                                         </Button>
-                                                        <!-- 尾注：时间在左，回复/点赞按钮在右（心 + 赞数；赞过是实心 + 系统强调色） -->
+                                                        <!-- 尾注：时间在左；回复 / 赞 / 踩 / 分享 一簇在右。
+                                                             赞照官方是心+数，踩照官方不显数；分享照官方只给"发给好友"。
+                                                             赞踩的本地镜像在 VM（互斥翻状态、计数只跟赞走），写失败由宿主翻回去。 -->
                                                         <Grid ColumnSpacing="8">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="*" />
-                                                                <ColumnDefinition Width="Auto" />
                                                                 <ColumnDefinition Width="Auto" />
                                                             </Grid.ColumnDefinitions>
                                                             <TextBlock Text="{x:Bind Meta}"
                                                                        Style="{StaticResource CaptionTextBlockStyle}"
                                                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                                        VerticalAlignment="Center" />
-                                                            <Button Grid.Column="1"
-                                                                    Padding="4,1"
-                                                                    MinHeight="0"
-                                                                    MinWidth="0"
-                                                                    BorderThickness="0"
-                                                                    Background="Transparent"
-                                                                    HorizontalAlignment="Right"
-                                                                    x:Uid="MfStage_ReplyToComment"
-                                                                    Click="OnCommentReplyClick">
-                                                                <TextBlock x:Uid="MfStage_Reply"
-                                                                           FontSize="12"
-                                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                                           VerticalAlignment="Center" />
-                                                            </Button>
-                                                            <Button Grid.Column="2"
-                                                                    Padding="4,1"
-                                                                    MinHeight="0"
-                                                                    MinWidth="0"
-                                                                    BorderThickness="0"
-                                                                    Background="Transparent"
-                                                                    HorizontalAlignment="Right"
-                                                                    x:Uid="MfStage_LikeComment"
-                                                                    Click="OnCommentLikeClick">
-                                                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                                                    <FontIcon FontSize="12"
-                                                                              Glyph="{x:Bind Liked, Mode=OneWay, Converter={StaticResource CommentLikeGlyphConverter}}"
-                                                                              Foreground="{x:Bind Liked, Mode=OneWay, Converter={StaticResource CommentLikeBrushConverter}}" />
-                                                                    <TextBlock Text="{x:Bind LikeLabel, Mode=OneWay}"
+                                                            <StackPanel Grid.Column="1"
+                                                                        Orientation="Horizontal"
+                                                                        Spacing="2">
+                                                                <Button Padding="4,1"
+                                                                        MinHeight="0"
+                                                                        MinWidth="0"
+                                                                        BorderThickness="0"
+                                                                        Background="Transparent"
+                                                                        x:Uid="MfStage_ReplyToComment"
+                                                                        Click="OnCommentReplyClick">
+                                                                    <TextBlock x:Uid="MfStage_Reply"
                                                                                FontSize="12"
                                                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                                                VerticalAlignment="Center" />
-                                                                </StackPanel>
-                                                            </Button>
+                                                                </Button>
+                                                                <Button Padding="4,1"
+                                                                        MinHeight="0"
+                                                                        MinWidth="0"
+                                                                        BorderThickness="0"
+                                                                        Background="Transparent"
+                                                                        x:Uid="MfStage_LikeComment"
+                                                                        Click="OnCommentLikeClick">
+                                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                        <FontIcon FontSize="12"
+                                                                                  Glyph="{x:Bind Liked, Mode=OneWay, Converter={StaticResource CommentLikeGlyphConverter}}"
+                                                                                  Foreground="{x:Bind Liked, Mode=OneWay, Converter={StaticResource CommentLikeBrushConverter}}" />
+                                                                        <TextBlock Text="{x:Bind LikeLabel, Mode=OneWay}"
+                                                                                   FontSize="12"
+                                                                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                                   VerticalAlignment="Center" />
+                                                                    </StackPanel>
+                                                                </Button>
+                                                                <!-- 踩：一颗倒拇指，踩上翻实心+强调色（与心同一套颜色规则） -->
+                                                                <Button Padding="4,1"
+                                                                        MinHeight="0"
+                                                                        MinWidth="0"
+                                                                        BorderThickness="0"
+                                                                        Background="Transparent"
+                                                                        x:Uid="MfStage_BuryComment"
+                                                                        Click="OnCommentBuryClick">
+                                                                    <FontIcon FontSize="12"
+                                                                              Glyph="{x:Bind Buried, Mode=OneWay, Converter={StaticResource CommentDislikeGlyphConverter}}"
+                                                                              Foreground="{x:Bind Buried, Mode=OneWay, Converter={StaticResource CommentLikeBrushConverter}}" />
+                                                                </Button>
+                                                                <!-- 分享：官方评论分享只有"发给好友"，这里发应用内会话的评论卡 -->
+                                                                <Button Padding="4,1"
+                                                                        MinHeight="0"
+                                                                        MinWidth="0"
+                                                                        BorderThickness="0"
+                                                                        Background="Transparent"
+                                                                        x:Uid="MfStage_ShareComment"
+                                                                        Click="OnCommentShareClick">
+                                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                        <FontIcon FontSize="12"
+                                                                                  Glyph="&#xE72D;"
+                                                                                  Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                                        <TextBlock x:Uid="MfStage_Share"
+                                                                                   FontSize="12"
+                                                                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                                   VerticalAlignment="Center" />
+                                                                    </StackPanel>
+                                                                </Button>
+                                                                <!-- 删除：官方只给自己的评论挂这一枚，别人的删不了，
+                                                                     所以按行上的 Mine 决定露不露（见 DeleteVisibility）。 -->
+                                                                <Button Padding="4,1"
+                                                                        MinHeight="0"
+                                                                        MinWidth="0"
+                                                                        BorderThickness="0"
+                                                                        Background="Transparent"
+                                                                        Visibility="{x:Bind DeleteVisibility, Mode=OneWay}"
+                                                                        x:Uid="MfStage_DeleteCommentButton"
+                                                                        Click="OnCommentDeleteClick">
+                                                                    <FontIcon FontSize="12"
+                                                                              Glyph="&#xE74D;"
+                                                                              Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                                </Button>
+                                                            </StackPanel>
                                                         </Grid>
                                                     </StackPanel>
                                                 </Grid>
@@ -252,7 +298,8 @@
                                                               Visibility="{x:Bind RepliesVisibility, Mode=OneWay}">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate x:DataType="vm:CommentReplyRowViewModel">
-                                                            <controls:ReplyCardControl ImageTapped="OnCommentImageTapped" />
+                                                            <controls:ReplyCardControl ImageTapped="OnCommentImageTapped"
+                                                                                       ShareTapped="OnReplyShareTapped" />
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>
                                                 </ItemsControl>
@@ -296,6 +343,7 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <!-- 回复目标提示：点了某条评论/回复的"回复"后出现，点取消回到发一级评论。 -->
                             <Grid x:Name="CommentReplyToPanel" Grid.Row="0" ColumnSpacing="8" Visibility="Collapsed">
@@ -315,12 +363,60 @@
                                     <FontIcon FontSize="12" Glyph="&#xE711;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </Button>
                             </Grid>
-                            <Grid Grid.Row="1" ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
+                            <!-- 待发那张图（照私信那枚卡面）：三条入口（图片钮 / Ctrl+V / 拖进来）都汇到这里，
+                                 点发送才直传 + 发评论；带表情包时这枚换成表情包的缩略与名字。 -->
+                            <Border x:Name="CommentPendingCard"
+                                    Grid.Row="1"
+                                    Padding="8"
+                                    CornerRadius="8"
+                                    BorderThickness="1"
+                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    Visibility="Collapsed">
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="48"
+                                            Height="48"
+                                            CornerRadius="6">
+                                        <Image x:Name="CommentPendingThumb"
+                                               Stretch="UniformToFill" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1"
+                                                VerticalAlignment="Center"
+                                                Spacing="2">
+                                        <TextBlock x:Name="CommentPendingName"
+                                                   Style="{StaticResource BodyTextBlockStyle}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock x:Name="CommentPendingSize"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <Button x:Name="CommentPendingRemove"
+                                            Grid.Column="2"
+                                            Style="{StaticResource PanelBtnStyle}"
+                                            Padding="4"
+                                            VerticalAlignment="Center"
+                                            x:Uid="MfStage_CommentPendingRemove"
+                                            Click="OnCommentPendingRemoveClick">
+                                        <FontIcon FontSize="12" Glyph="&#xE711;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </Button>
+                                </Grid>
+                            </Border>
+                            <!-- 输入区两行制（2026-10-27 定的排布）：输入独占一行横向铺满、随折行长高；
+                                 工具钮另起一行——左边 32×32 淡色图标簇（表情/表情包/图片/分享），「发送」在右下。
+                                 与私信面板那一排同一套钮形，两个面板视觉统一。 -->
+                            <Grid x:Name="CommentComposerRow" Grid.Row="2" RowSpacing="6"
+                                  AllowDrop="True"
+                                  DragOver="OnCommentComposerDragOver"
+                                  Drop="OnCommentComposerDrop">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
                             <!-- 高度不写死：随输入折行自动长高，到 MaxHeight 后内部滚动；清空后自己缩回一行。 -->
                             <RichEditBox x:Name="CommentInput"
                                          MinHeight="34"
@@ -328,16 +424,29 @@
                                          Padding="8,4,8,4"
                                          x:Uid="MfStage_CommentInput"
                                          AcceptsReturn="False"
+                                         AllowDrop="True"
                                          IsSpellCheckEnabled="False"
                                          IsTextPredictionEnabled="False"
+                                         DragOver="OnCommentInputDragOver"
+                                         Drop="OnCommentInputDrop"
+                                         PreviewKeyDown="OnCommentInputPreviewKeyDown"
+                                         TextChanged="OnCommentInputTextChanged"
                                          KeyDown="OnCommentInputKeyDown" />
-                            <!-- 表情：与弹幕共用官方那一套表，点一个插进光标处。
-                                 不改 Button 样式：就用 WinUI 3 默认按钮的受击框、悬停与焦点视觉。 -->
+                            <Grid Grid.Row="1" ColumnSpacing="4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                            <!-- 表情：与弹幕共用官方那一套表，点一个插进光标处。 -->
                             <Button x:Name="CommentEmojiButton"
-                                    Grid.Column="1"
-                                    VerticalAlignment="Bottom"
-                                    x:Uid="MfStage_CommentEmojiButton"
-                                    Height="33">
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    x:Uid="MfStage_CommentEmojiButton">
                                 <FontIcon FontSize="16" Glyph="&#xE76E;" />
                                 <Button.Flyout>
                                     <Flyout x:Name="CommentEmojiFlyout" Placement="Top" Opened="OnCommentEmojiFlyoutOpened">
@@ -347,13 +456,126 @@
                                     </Flyout>
                                 </Button.Flyout>
                             </Button>
-                            <Button x:Name="CommentSendButton"
-                                    Grid.Column="2"
-                                    Style="{StaticResource AccentButtonStyle}"
-                                    MinWidth="0"
-                                    VerticalAlignment="Bottom"
-                                    x:Uid="MfStage_CommentSendButton"
-                                    Click="OnCommentSendClick" />
+                            <!-- 表情包：整枚贴纸与正文同发（一条评论 = 文字 + 一枚贴纸）。
+                                 四页照私信那套：最近 / 收藏 / 热门 / 搜索——官方就是同一条资源链。 -->
+                            <Button x:Name="CommentStickerButton"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    x:Uid="MfStage_CommentStickerButton">
+                                <FontIcon FontSize="16" Glyph="&#xECA5;" />
+                                <Button.Flyout>
+                                    <Flyout x:Name="CommentStickerFlyout" Placement="Top" Opened="OnCommentStickerFlyoutOpened">
+                                        <Grid Width="320" RowSpacing="6">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="236" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <SelectorBar x:Name="CommentStickerTabs"
+                                                         Grid.Row="0"
+                                                         SelectionChanged="OnCommentStickerTabChanged">
+                                                <SelectorBarItem x:Name="CommentRecentStickerTab"
+                                                                 x:Uid="MfStage_CommentRecentStickerTab"
+                                                                 Tapped="OnCommentPickerTabTapped" />
+                                                <SelectorBarItem x:Name="CommentFavoriteStickerTab"
+                                                                 x:Uid="MfStage_CommentFavoriteStickerTab"
+                                                                 Tapped="OnCommentPickerTabTapped" />
+                                                <SelectorBarItem x:Name="CommentTrendingStickerTab"
+                                                                 x:Uid="MfStage_CommentTrendingStickerTab"
+                                                                 IsSelected="True"
+                                                                 Tapped="OnCommentPickerTabTapped" />
+                                                <SelectorBarItem x:Name="CommentSearchStickerTab"
+                                                                 x:Uid="MfStage_CommentSearchStickerTab"
+                                                                 Tapped="OnCommentPickerTabTapped" />
+                                            </SelectorBar>
+                                            <Grid x:Name="CommentStickerSearchRow" Grid.Row="1" ColumnSpacing="6" Visibility="Collapsed">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBox x:Name="CommentStickerSearchBox"
+                                                         x:Uid="MfStage_CommentStickerSearchBox"
+                                                         KeyDown="OnCommentStickerSearchKeyDown" />
+                                                <Button Grid.Column="1"
+                                                        Style="{StaticResource PanelBtnStyle}"
+                                                        x:Uid="MfStage_CommentStickerSearch"
+                                                        Click="OnCommentStickerSearchClick" />
+                                            </Grid>
+                                            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
+                                                <ItemsRepeater x:Name="CommentStickerList" ItemsSource="{x:Bind CommentStickerItems}">
+                                                    <ItemsRepeater.Layout>
+                                                        <UniformGridLayout MinItemWidth="68"
+                                                                           MinItemHeight="72"
+                                                                           MinRowSpacing="4"
+                                                                           MinColumnSpacing="4"
+                                                                           ItemsStretch="Fill"
+                                                                           MaximumRowsOrColumns="6" />
+                                                    </ItemsRepeater.Layout>
+                                                    <ItemsRepeater.ItemTemplate>
+                                                        <DataTemplate x:DataType="vm:StickerItem">
+                                                            <Button Padding="2"
+                                                                    Background="Transparent"
+                                                                    BorderThickness="0"
+                                                                    HorizontalContentAlignment="Center"
+                                                                    Tag="{x:Bind Id}"
+                                                                    ToolTipService.ToolTip="{x:Bind DisplayName}"
+                                                                    Click="OnCommentStickerClick">
+                                                                <Image Width="56"
+                                                                       Height="56"
+                                                                       Stretch="UniformToFill"
+                                                                       Source="{x:Bind Image, Mode=OneWay}" />
+                                                            </Button>
+                                                        </DataTemplate>
+                                                    </ItemsRepeater.ItemTemplate>
+                                                </ItemsRepeater>
+                                            </ScrollViewer>
+                                            <TextBlock x:Name="CommentStickerStatus"
+                                                       Grid.Row="3"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Visibility="Collapsed" />
+                                        </Grid>
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+                            <!-- 图片：开文件选择器（Ctrl+V 与拖进来走同一条待发条）。一条最多一张，再选顶掉上一张。 -->
+                            <Button x:Name="CommentImageButton"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    x:Uid="MfStage_CommentImageButton"
+                                    Click="OnCommentImagePickClick">
+                                <FontIcon FontSize="16" Glyph="&#xEB9F;" />
+                            </Button>
+                            <!-- 分享这条视频：复用右排那枚分享浮层（会话列表/复制链接/系统分享同一套）。 -->
+                            <Button x:Name="CommentShareVideoButton"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    x:Uid="MfStage_CommentShareVideoButton"
+                                    Click="OnCommentShareVideoClick">
+                                <FontIcon FontSize="16" Glyph="&#xE72D;" />
+                            </Button>
+                                </StackPanel>
+                                <Button x:Name="CommentSendButton"
+                                        Grid.Column="2"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        MinWidth="0"
+                                        Height="32"
+                                        Padding="16,0"
+                                        VerticalAlignment="Bottom"
+                                        x:Uid="MfStage_CommentSendButton"
+                                        Click="OnCommentSendClick" />
+                            </Grid>
                             </Grid>
                         </Grid>
                     </Grid>
@@ -1024,10 +1246,12 @@
                 <Button.Flyout>
                     <Flyout x:Name="ShareFlyout"
                             Placement="Top"
-                            Opening="OnShareFlyoutOpening">
+                            Opening="OnShareFlyoutOpening"
+                            Closed="OnShareFlyoutClosed">
                         <StackPanel Width="320"
                                     Spacing="4">
-                            <TextBlock x:Uid="MfStage_ShareWithFriends"
+                            <TextBlock x:Name="ShareFlyoutHeader"
+                                       x:Uid="MfStage_ShareWithFriends"
                                        Style="{StaticResource BodyStrongTextBlockStyle}"
                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                        Margin="4,0,4,4" />
@@ -1087,8 +1311,10 @@
                                     Margin="0,4"
                                     Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
-                            <!-- 命令行用系统按钮的悬停态，整行可点；不做并排等宽按钮 -->
-                            <Button HorizontalAlignment="Stretch"
+                            <!-- 命令行用系统按钮的悬停态，整行可点；不做并排等宽按钮。
+                                 这两行只属于视频分享：评论分享照官方 hideShareContent 关掉链接区。 -->
+                            <Button x:Name="ShareCopyRow"
+                                    HorizontalAlignment="Stretch"
                                     HorizontalContentAlignment="Left"
                                     Background="Transparent"
                                     BorderThickness="0"
@@ -1103,7 +1329,8 @@
                                                Style="{StaticResource BodyTextBlockStyle}" />
                                 </StackPanel>
                             </Button>
-                            <Button HorizontalAlignment="Stretch"
+                            <Button x:Name="ShareSystemRow"
+                                    HorizontalAlignment="Stretch"
                                     HorizontalContentAlignment="Left"
                                     Background="Transparent"
                                     BorderThickness="0"

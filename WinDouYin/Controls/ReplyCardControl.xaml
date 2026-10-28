@@ -8,9 +8,10 @@
     xmlns:vm="using:WinDouYin.ViewModels">
 
     <UserControl.Resources>
-        <!-- 回复那颗心：字形与颜色都由"赞没赞过"转出来（与一级评论同一套转换器） -->
+        <!-- 回复那颗心与那颗倒拇指：字形与颜色都由"赞/踩没踩过"转出来（与一级评论同一套规则） -->
         <conv:CommentLikeGlyphConverter x:Key="CommentLikeGlyphConverter" />
         <conv:CommentLikeBrushConverter x:Key="CommentLikeBrushConverter" />
+        <conv:CommentDislikeGlyphConverter x:Key="CommentDislikeGlyphConverter" />
     </UserControl.Resources>
 
     <!-- 回复卡：自己的内容 + 展开后嵌在卡内的子回复卡；父卡天然把子卡包在里面。
@@ -99,50 +100,92 @@
                                Height="{x:Bind Row.StickerHeight}"
                                Stretch="Uniform" />
                     </Button>
-                    <!-- 尾注：时间在左，回复/点赞按钮在右 -->
+                    <!-- 尾注：时间在左；回复 / 赞 / 踩 / 分享 一簇在右（与一级评论同一套） -->
                     <Grid ColumnSpacing="6">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="{x:Bind Row.Meta}"
                                    Style="{StaticResource CaptionTextBlockStyle}"
                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                    VerticalAlignment="Center" />
-                        <Button Grid.Column="1"
-                                Padding="4,1"
-                                MinHeight="0"
-                                MinWidth="0"
-                                BorderThickness="0"
-                                Background="Transparent"
-                                HorizontalAlignment="Right"
-                                x:Uid="ReplyCard_ReplyTo"
-                                Click="OnReplyClick">
-                            <TextBlock x:Uid="ReplyCard_Reply"
-                                       FontSize="12"
-                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                       VerticalAlignment="Center" />
-                        </Button>
-                        <Button Grid.Column="2"
-                                Padding="4,1"
-                                MinHeight="0"
-                                MinWidth="0"
-                                BorderThickness="0"
-                                Background="Transparent"
-                                HorizontalAlignment="Right"
-                                x:Uid="ReplyCard_LikeReply"
-                                Click="OnLikeClick">
-                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                <FontIcon FontSize="12"
-                                          Glyph="{x:Bind Row.Liked, Mode=OneWay, Converter={StaticResource CommentLikeGlyphConverter}}"
-                                          Foreground="{x:Bind Row.Liked, Mode=OneWay, Converter={StaticResource CommentLikeBrushConverter}}" />
-                                <TextBlock Text="{x:Bind Row.LikeLabel, Mode=OneWay}"
+                        <StackPanel Grid.Column="1"
+                                    Orientation="Horizontal"
+                                    Spacing="2">
+                            <Button Padding="4,1"
+                                    MinHeight="0"
+                                    MinWidth="0"
+                                    BorderThickness="0"
+                                    Background="Transparent"
+                                    x:Uid="ReplyCard_ReplyTo"
+                                    Click="OnReplyClick">
+                                <TextBlock x:Uid="ReplyCard_Reply"
                                            FontSize="12"
                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                            VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
+                            </Button>
+                            <Button Padding="4,1"
+                                    MinHeight="0"
+                                    MinWidth="0"
+                                    BorderThickness="0"
+                                    Background="Transparent"
+                                    x:Uid="ReplyCard_LikeReply"
+                                    Click="OnLikeClick">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon FontSize="12"
+                                              Glyph="{x:Bind Row.Liked, Mode=OneWay, Converter={StaticResource CommentLikeGlyphConverter}}"
+                                              Foreground="{x:Bind Row.Liked, Mode=OneWay, Converter={StaticResource CommentLikeBrushConverter}}" />
+                                    <TextBlock Text="{x:Bind Row.LikeLabel, Mode=OneWay}"
+                                               FontSize="12"
+                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <!-- 踩：官方没有踩数，就一颗倒拇指；踩上翻实心+强调色 -->
+                            <Button Padding="4,1"
+                                    MinHeight="0"
+                                    MinWidth="0"
+                                    BorderThickness="0"
+                                    Background="Transparent"
+                                    x:Uid="ReplyCard_BuryReply"
+                                    Click="OnBuryClick">
+                                <FontIcon FontSize="12"
+                                          Glyph="{x:Bind Row.Buried, Mode=OneWay, Converter={StaticResource CommentDislikeGlyphConverter}}"
+                                          Foreground="{x:Bind Row.Buried, Mode=OneWay, Converter={StaticResource CommentLikeBrushConverter}}" />
+                            </Button>
+                            <!-- 分享：官方评论区只有"发给好友"（链接区被关掉），这里也只发应用内会话 -->
+                            <Button Padding="4,1"
+                                    MinHeight="0"
+                                    MinWidth="0"
+                                    BorderThickness="0"
+                                    Background="Transparent"
+                                    x:Uid="ReplyCard_ShareReply"
+                                    Click="OnShareClick">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon FontSize="12"
+                                              Glyph="&#xE72D;"
+                                              Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                    <TextBlock x:Uid="ReplyCard_Share"
+                                               FontSize="12"
+                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <!-- 删除：只有本人那条回复才露（DeleteVisibility 由行的 Mine 定） -->
+                            <Button Padding="4,1"
+                                    MinHeight="0"
+                                    MinWidth="0"
+                                    BorderThickness="0"
+                                    Background="Transparent"
+                                    Visibility="{x:Bind Row.DeleteVisibility, Mode=OneWay}"
+                                    x:Uid="ReplyCard_DeleteReply"
+                                    Click="OnDeleteClick">
+                                <FontIcon FontSize="12"
+                                          Glyph="&#xE74D;"
+                                          Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                            </Button>
+                        </StackPanel>
                     </Grid>
                     <!-- 链接字用系统强调色（HyperlinkButton 默认就是 AccentTextFillColorPrimaryBrush） -->
                     <HyperlinkButton Content="{x:Bind Row.ExpandLabel}"
@@ -159,7 +202,8 @@
             <ItemsControl ItemsSource="{x:Bind Row.Children}" Margin="-10,0,-10,0">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:CommentReplyRowViewModel">
-                        <controls:ReplyCardControl ImageTapped="OnChildImageTapped" />
+                        <controls:ReplyCardControl ImageTapped="OnChildImageTapped"
+                                                   ShareTapped="OnChildShareTapped" />
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>

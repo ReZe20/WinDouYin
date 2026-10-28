@@ -21,10 +21,14 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
     private string _expandLabel;
     private int _digg;
     private bool _liked;
+    private bool _buried;
+    private int _status = 1;
     private bool _pinned;
+    private bool _mine;
 
     public CommentRowViewModel(string author, string text, string meta, string id = "", string avatarUrl = "", int replyTotal = 0,
-        IReadOnlyList<CommentImageItem>? images = null, CommentStickerItem? sticker = null, int digg = 0, bool liked = false)
+        IReadOnlyList<CommentImageItem>? images = null, CommentStickerItem? sticker = null, int digg = 0, bool liked = false,
+        bool buried = false, int status = 1, bool mine = false)
     {
         Id = id;
         Author = author;
@@ -38,6 +42,9 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
         Sticker = CommentStickerViewModel.From(sticker);
         _digg = digg;
         _liked = liked;
+        _buried = buried;
+        _status = status;
+        _mine = mine;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -112,22 +119,93 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
     /// <summary>当前会话赞过没有（列表接口的 <c>user_digged</c>）：心形空心/实心由它定。</summary>
     public bool Liked => _liked;
 
+    /// <summary>当前会话踩没踩过（<c>user_buried</c>）。与赞互斥——官方那发就是两个状态一起算的。</summary>
+    public bool Buried => _buried;
+
+    /// <summary>官方评论状态（1 正常；分享门控照官方 <c>![5,1].includes(status)</c>）。报文没带时按 1。</summary>
+    public int Status => _status;
+
+    /// <summary>这条是不是当前登录号自己发的——官方也只给自己的评论挂"删除"，别人的删不了。</summary>
+    public bool Mine => _mine;
+
+    /// <summary>删除那颗钮：只在本人那条评论上露出来。</summary>
+    public Visibility DeleteVisibility => _mine ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>
+    /// 赞/踩的本地镜像，逐字照官方调用点那三行：<c>userDigged</c>/<c>userBuried</c> 互斥地翻，
+    /// 计数只跟赞走（踩不加数，把赞顶掉时才 -1）。写接口失败由调用方拿 <see cref="VoteState"/> 翻回去。
+    /// </summary>
+    public void ApplyVote(Contracts.CommentVote vote)
+    {
+        switch (vote)
+        {
+            case Contracts.CommentVote.Like:
+                if (_liked)
+                {
+                    return;
+                }
+
+                _liked = true;
+                _digg++;
+                _buried = false;      // 踩着的再点赞：官方直接把 userBuried 顶成 false
+                break;
+            case Contracts.CommentVote.Unlike:
+                if (!_liked)
+                {
+                    return;
+                }
+
+                _liked = false;
+                _digg = Math.Max(0, _digg - 1);
+                break;
+            case Contracts.CommentVote.Dislike:
+                if (_buried)
+                {
+                    return;
+                }
+
+                if (_liked)
+                {
+                    _liked = false;
+                    _digg = Math.Max(0, _digg - 1);     // 官方：踩只会把挂着的赞顶掉，自己不加分
+                }
+
+                _buried = true;
+                break;
+            default:
+                if (!_buried)
+                {
+                    return;
+                }
+
+                _buried = false;
+                break;
+        }
+
+        Notify(nameof(Liked));
+        Notify(nameof(Buried));
+        Notify(nameof(LikeLabel));
+    }
+
+    /// <summary>发写之前的状态快照。</summary>
+    public (bool Liked, bool Buried, int Digg) VoteState() => (_liked, _buried, _digg);
+
+    /// <summary>写接口没成：把三个状态原样翻回去。</summary>
+    public void RestoreVote((bool Liked, bool Buried, int Digg) state)
+    {
+        _liked = state.Liked;
+        _buried = state.Buried;
+        _digg = state.Digg;
+        Notify(nameof(Liked));
+        Notify(nameof(Buried));
+        Notify(nameof(LikeLabel));
+    }
+
     /// <summary>
     /// 点赞状态与计数一起改：点亮 +1、取消 -1（不低于 0）。
     /// 界面先乐观更新，写接口失败再原地翻回来。
     /// </summary>
-    public void ApplyLike(bool liked)
-    {
-        if (_liked == liked)
-        {
-            return;
-        }
-
-        _liked = liked;
-        _digg = Math.Max(0, _digg + (liked ? 1 : -1));
-        Notify(nameof(Liked));
-        Notify(nameof(LikeLabel));
-    }
+    public void ApplyLike(bool liked) => ApplyVote(liked ? Contracts.CommentVote.Like : Contracts.CommentVote.Unlike);
 
     /// <summary>这条一级评论下面一共有多少条回复（报文里的 <c>reply_comment_total</c>）。</summary>
     public int ReplyTotal { get; private set; }
@@ -144,6 +222,27 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// 删掉一条回复后对账：总数扣回去，**平铺缓存里那枚也一起摘掉**——不然整楼收起再展开时
+    /// 会照 ReplyItems 重铺，把刚删掉的那条又铺回来（服务端已经没有了）。
+    /// </summary>
+    public void ForgetReply(string cid)
+    {
+        ReplyItems.RemoveAll(r => string.Equals(r.Id, cid, StringComparison.Ordinal));
+        ReplyVoteState.Remove(cid);
+        if (ReplyTotal > 0)
+        {
+            ReplyTotal--;
+        }
+
+        Notify(nameof(ExpandVisibility));
+        if (!_expanded)
+        {
+            _expandLabel = ReplyTotal > 0 ? $"展开{ReplyTotal}条回复" : string.Empty;
+            Notify(nameof(ExpandLabel));
+        }
+    }
+
     /// <summary>展开后取回来的直接回复；更深的回复挂在各自的 <see cref="CommentReplyRowViewModel.Children"/> 里。</summary>
     public ObservableCollection<CommentReplyRowViewModel> Replies { get; } = [];
 
@@ -154,11 +253,11 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
     internal HashSet<string> ExpandedReplyIds { get; } = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// 回复那颗心的本地状态（cid → 赞没赞过 + 当时赞数）：回复树每次重铺都会按原始
-    /// <see cref="ReplyItem"/> 重建 VM，这里把用户点过的状态压上去，免得"展开/收起"一下心又空了。
+    /// 回复那两颗心/拇指的本地状态（cid → 赞态、踩态、当时赞数）：回复树每次重铺都会按原始
+    /// <see cref="ReplyItem"/> 重建 VM，这里把用户点过的状态压上去，免得"展开/收起"一下又空了。
     /// 服务端读回（换视频重开面板）时以接口为准。
     /// </summary>
-    internal Dictionary<string, (bool Liked, int Digg)> ReplyLikeState { get; } = new(StringComparer.Ordinal);
+    internal Dictionary<string, (bool Liked, bool Buried, int Digg)> ReplyVoteState { get; } = new(StringComparer.Ordinal);
 
     /// <summary>回复列表的续页游标（接口回的是 offset）。</summary>
     public long ReplyCursor { get; set; }
@@ -258,18 +357,26 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
 {
     private int _digg;
     private bool _liked;
+    private bool _buried;
+    private int _status = 1;
+    private readonly bool _mine;
 
     public CommentReplyRowViewModel(string author, string text, string meta, string id, CommentRowViewModel owner,
         string avatarUrl = "", string replyTo = "", bool hasChildren = false, bool isExpanded = false,
         Action<CommentReplyRowViewModel>? toggle = null, IReadOnlyList<CommentImageItem>? images = null,
         CommentStickerItem? sticker = null, Action<CommentReplyRowViewModel>? like = null, int digg = 0, bool liked = false,
-        Action<CommentReplyRowViewModel>? reply = null)
+        bool buried = false, Action<CommentReplyRowViewModel>? reply = null, Action<CommentReplyRowViewModel>? share = null,
+        Action<CommentReplyRowViewModel>? bury = null, int status = 1,
+        bool mine = false, Action<CommentReplyRowViewModel>? delete = null)
     {
         Id = id;
         Owner = owner;
         Toggle = toggle;
         Like = like;
+        Bury = bury;
         Reply = reply;
+        Share = share;
+        Delete = delete;
         Author = author;
         Text = text;
         Meta = meta;
@@ -283,6 +390,9 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
         Sticker = CommentStickerViewModel.From(sticker);
         _digg = digg;
         _liked = liked;
+        _buried = buried;
+        _status = status;
+        _mine = mine;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -299,8 +409,20 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
     /// <summary>点这颗心：宿主拿这条回复的 cid 去发评论点赞写请求。</summary>
     internal Action<CommentReplyRowViewModel>? Like { get; }
 
+    /// <summary>点这颗倒拇指：宿主发 digg_type=3/4（踩与赞互斥，官方同一端点）。</summary>
+    internal Action<CommentReplyRowViewModel>? Bury { get; }
+
+    /// <summary>点"分享"：宿主开分享面板，把这条回复发成一张评论卡。</summary>
+    internal Action<CommentReplyRowViewModel>? Share { get; }
+
     /// <summary>点"回复"：宿主切到"回复 @这条"的输入状态。</summary>
     internal Action<CommentReplyRowViewModel>? Reply { get; }
+
+    /// <summary>点"删除"：宿主二次确认后发 comment/delete（只有本人这条才露这颗钮）。</summary>
+    internal Action<CommentReplyRowViewModel>? Delete { get; }
+
+    /// <summary>删除那颗钮：只在本人那条回复上露出来。</summary>
+    public Visibility DeleteVisibility => _mine ? Visibility.Visible : Visibility.Collapsed;
 
     public string Author { get; set; }
 
@@ -346,20 +468,82 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
     /// <summary>当前会话赞过没有（<c>user_digged</c>）。</summary>
     public bool Liked => _liked;
 
+    /// <summary>当前会话踩没踩过（<c>user_buried</c>）；与赞互斥。</summary>
+    public bool Buried => _buried;
+
+    /// <summary>官方评论状态（1 正常；分享门控照官方）。报文没带时按 1。</summary>
+    public int Status => _status;
+
     /// <summary>当前显示用的赞数（重铺时写回本地状态）。</summary>
     internal int DiggValue => _digg;
 
     /// <summary>点赞状态与计数一起改（乐观更新/失败回滚都走这里）。</summary>
-    public void ApplyLike(bool liked)
+    public void ApplyLike(bool liked) => ApplyVote(liked ? Contracts.CommentVote.Like : Contracts.CommentVote.Unlike);
+
+    /// <summary>赞/踩的本地镜像，与一级评论那套同一份算法（互斥翻状态、计数只跟赞走）。</summary>
+    public void ApplyVote(Contracts.CommentVote vote)
     {
-        if (_liked == liked)
+        switch (vote)
         {
-            return;
+            case Contracts.CommentVote.Like:
+                if (_liked)
+                {
+                    return;
+                }
+
+                _liked = true;
+                _digg++;
+                _buried = false;
+                break;
+            case Contracts.CommentVote.Unlike:
+                if (!_liked)
+                {
+                    return;
+                }
+
+                _liked = false;
+                _digg = Math.Max(0, _digg - 1);
+                break;
+            case Contracts.CommentVote.Dislike:
+                if (_buried)
+                {
+                    return;
+                }
+
+                if (_liked)
+                {
+                    _liked = false;
+                    _digg = Math.Max(0, _digg - 1);
+                }
+
+                _buried = true;
+                break;
+            default:
+                if (!_buried)
+                {
+                    return;
+                }
+
+                _buried = false;
+                break;
         }
 
-        _liked = liked;
-        _digg = Math.Max(0, _digg + (liked ? 1 : -1));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Liked)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Buried)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LikeLabel)));
+    }
+
+    /// <summary>发写之前的状态快照。</summary>
+    internal (bool Liked, bool Buried, int Digg) VoteState() => (_liked, _buried, _digg);
+
+    /// <summary>写接口没成：原样翻回去。</summary>
+    internal void RestoreVote((bool Liked, bool Buried, int Digg) state)
+    {
+        _liked = state.Liked;
+        _buried = state.Buried;
+        _digg = state.Digg;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Liked)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Buried)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LikeLabel)));
     }
 

@@ -1,6 +1,7 @@
 ﻿using System.Collections.ObjectModel;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
@@ -14,6 +15,7 @@ using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Foundation;
 using Windows.Graphics;
+using Windows.Graphics.Imaging;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.Storage.Pickers;
@@ -933,6 +935,7 @@ public sealed partial class MfStageControl : UserControl
         // 回场 Rearm 时面板还开着就按当前条目重取（见 Rearm）。
         _commentGen++;
         _commentLoading = false;
+        _deleteArmedCid = string.Empty;     // 列表一清，上过弦的那条就不存在了，别把弦留给下一条
         CommentRows.Clear();
         _pinnedFallbackRow = null;
         _commentFor = string.Empty;
@@ -3478,6 +3481,14 @@ public sealed partial class MfStageControl : UserControl
     {
         // 鼠标在面板内拖动进度条时不隐藏
         if (_scrubbing || !_panelVisible)
+        {
+            return;
+        }
+
+        // 弹幕输入框正在编辑时也不隐藏（2026-10-28 修"输入文字后输入框看不见"）：
+        // 面板一淡出，那格输入框跟着没了，用户看到的是"我打的字凭空消失"。
+        // 有焦点、或框里还有字，就把它留在屏上；发完弹幕（清空那格）下一轮指针移动自然收回。
+        if (DanmakuInput.FocusState != FocusState.Unfocused || DanmakuText().Trim().Length > 0)
         {
             return;
         }
@@ -6076,8 +6087,9 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>
     /// 取评论：reset=true 取第一页（行先清掉），false 顺着 <c>_commentCursor</c> 续页。
     /// 游标没往前走的应答当作"到底了"（防同一页取起来没完）；尾部那行字如实写这一页的结果。
+    /// <c>insertIds</c> 只在发完带图/带贴纸那一发后带（服务端把刚发的排回第一页；不带就常掉在综合排序窗外）。
     /// </summary>
-    private async Task LoadCommentsAsync(bool reset)
+    private async Task LoadCommentsAsync(bool reset, string insertIds = "")
     {
         string id = ItemId ?? string.Empty;
         if (_tornDown || id.Length == 0 || (!reset && _commentLoading))
@@ -6106,7 +6118,7 @@ public sealed partial class MfStageControl : UserControl
             Task<IReadOnlyList<EmojiItem>> emojiTask = EnsureEmojiAsync();
             // 签名与 JSON 解析都是同步 CPU 活；从 UI 直接 await 会一路续在 UI 线程上，整发放线程池。
             CommentPage page = await Task.Run(
-                () => Douyin.Feed.CommentsAsync(id, asked, 20, CancellationToken.None));
+                () => Douyin.Feed.CommentsAsync(id, asked, 20, CancellationToken.None, reset ? insertIds : string.Empty));
             if (_tornDown || gen != _commentGen || !string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
             {
                 return;
@@ -6117,6 +6129,13 @@ public sealed partial class MfStageControl : UserControl
 
             foreach (CommentItem c in page.Items)
             {
+                // 服务端不记这族动作（见 API-MAP），读回来的赞态一律以本机账为准；本机没记过才用服务端的
+                (bool liked, bool buried, int digg) = (c.Liked, c.Buried, c.Digg);
+                if (CommentVoteStore.TryGet(Douyin.Feed.MyUid, id, c.Id, out CommentVoteRecord local))
+                {
+                    (liked, buried, digg) = (local.Liked, local.Buried, local.Digg);
+                }
+
                 CommentRows.Add(new ViewModels.CommentRowViewModel(
                     c.Author.Length > 0 ? c.Author : "抖音用户",
                     c.Text,
@@ -6126,8 +6145,11 @@ public sealed partial class MfStageControl : UserControl
                     c.ReplyTotal,
                     c.Images,
                     c.Sticker,
-                    c.Digg,
-                    c.Liked));
+                    digg,
+                    liked,
+                    buried,
+                    c.Status,
+                    CommentIsMine(c.AuthorUid)));
             }
 
             _commentFor = id;
@@ -6285,13 +6307,21 @@ public sealed partial class MfStageControl : UserControl
                 replyTo = "回复 @" + parent.Author;
             }
 
-            // 重铺前先看本地点过的状态（用户赞过的回复不能因为展开/收起又变回空心）
+            // 重铺前先看本地点过的状态（赞过的回复不能因为展开/收起又变回空心；踩同理）
             bool likedState = r.Liked;
+            bool buriedState = r.Buried;
             int diggState = r.Digg;
-            if (row.ReplyLikeState.TryGetValue(r.Id, out (bool Liked, int Digg) saved))
+            if (row.ReplyVoteState.TryGetValue(r.Id, out (bool Liked, bool Buried, int Digg) saved))
             {
                 likedState = saved.Liked;
+                buriedState = saved.Buried;
                 diggState = saved.Digg;
+            }
+            else if (CommentVoteStore.TryGet(
+                Douyin.Feed.MyUid, ItemId ?? string.Empty, r.Id, out CommentVoteRecord localReply))
+            {
+                // 本会话没点过，但那本跨刷新的本机账记着：服务端不记这族动作，只能信自己
+                (likedState, buriedState, diggState) = (localReply.Liked, localReply.Buried, localReply.Digg);
             }
 
             var vm = new ViewModels.CommentReplyRowViewModel(
@@ -6310,7 +6340,13 @@ public sealed partial class MfStageControl : UserControl
                 LikeReplyRow,
                 diggState,
                 likedState,
-                ReplyToRow);
+                buriedState,
+                ReplyToRow,
+                null,
+                BuryReplyRow,
+                r.Status,
+                mine: CommentIsMine(r.AuthorUid),
+                delete: DeleteReplyRow);
             target.Add(vm);
 
             if (hasChildren)
@@ -6413,27 +6449,47 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>
     /// 一级评论那颗心：先本地翻转（乐观更新），写接口失败再翻回来。
-    /// 评论点赞**立刻生效**（不需要视频点赞那种"刷子"），见 <see cref="NativeFeed.CommentDiggAsync"/>。
+    /// 官方 digg_type 是四态（1 赞 / 2 取消赞 / 3 踩 / 4 取消踩），这里按当前状态决定发哪一枚。
     /// </summary>
-    private async void OnCommentLikeClick(object sender, RoutedEventArgs e)
+    private void OnCommentLikeClick(object sender, RoutedEventArgs e)
     {
         if (_tornDown || (sender as FrameworkElement)?.DataContext is not ViewModels.CommentRowViewModel row)
         {
             return;
         }
 
-        string id = ItemId ?? string.Empty;
-        if (id.Length == 0 || row.Id.Length == 0 || !_commentLikeBusy.Add(row.Id))
+        _ = SendCommentVoteAsync(row, row.Liked ? CommentVote.Unlike : CommentVote.Like);
+    }
+
+    /// <summary>一级评论那颗倒拇指：与赞互斥（踩上去官方会把挂着的赞顶掉，本地镜像跟着算）。</summary>
+    private void OnCommentBuryClick(object sender, RoutedEventArgs e)
+    {
+        if (_tornDown || (sender as FrameworkElement)?.DataContext is not ViewModels.CommentRowViewModel row)
         {
             return;
         }
 
-        bool like = !row.Liked;
-        row.ApplyLike(like);
+        _ = SendCommentVoteAsync(row, row.Buried ? CommentVote.Undislike : CommentVote.Dislike);
+    }
+
+    /// <summary>
+    /// 评论动作那一发（写）：形状 2026-10-27 改回官方口径——参数全在 query、body 空，
+    /// 一级评论 <c>level=1</c>（旧写法把参数塞 body，服务端回 0 却不动账，赞谁都落不了）。
+    /// </summary>
+    private async Task SendCommentVoteAsync(ViewModels.CommentRowViewModel row, CommentVote vote)
+    {
+        string id = ItemId ?? string.Empty;
+        if (_tornDown || id.Length == 0 || row.Id.Length == 0 || !_commentLikeBusy.Add(row.Id))
+        {
+            return;
+        }
+
+        (bool Liked, bool Buried, int Digg) before = row.VoteState();
+        row.ApplyVote(vote);
         try
         {
-            (bool ok, string note) = await Task.Run(
-                () => Douyin.Feed.CommentDiggAsync(id, row.Id, like, CancellationToken.None));
+            (bool ok, string note) = await Task.Run(() => Douyin.Feed.CommentDiggAsync(
+                id, row.Id, vote, CommentVoteLevel.FirstLevel, CancellationToken.None));
             if (_tornDown)
             {
                 return;
@@ -6441,15 +6497,22 @@ public sealed partial class MfStageControl : UserControl
 
             if (!ok)
             {
-                row.ApplyLike(!like);
+                row.RestoreVote(before);
                 Toast(note);
+            }
+            else
+            {
+                // 服务端这族写一律不落账（官方网页也一样，见 API-MAP），所以本机自己记住：
+                // 下次重取列表时按这本账覆盖，用户点过的赞不会一刷新就没。
+                (bool nowLiked, bool nowBuried, int nowDigg) = row.VoteState();
+                CommentVoteStore.Remember(Douyin.Feed.MyUid, id, row.Id, nowLiked, nowBuried, nowDigg);
             }
         }
         catch (Exception ex)
         {
-            row.ApplyLike(!like);
-            MfLog.Write("app: 评论点赞抛了 " + ex.GetType().Name + " · " + ex.Message);
-            Toast("点赞没发出去（网络？）");
+            row.RestoreVote(before);
+            MfLog.Write("app: 评论动作抛了 " + ex.GetType().Name + " · " + ex.Message);
+            Toast(VoteFailedNote(vote));
         }
         finally
         {
@@ -6457,22 +6520,71 @@ public sealed partial class MfStageControl : UserControl
         }
     }
 
-    /// <summary>回复那颗心：与一级同一条写链（comment/digg 对任意 cid 都认），失败同样原地翻回来。</summary>
-    private async void LikeReplyRow(ViewModels.CommentReplyRowViewModel reply)
+    /// <summary>动作没成时给人说的话（赞与踩分开，别都写成"点赞"）。</summary>
+    private static string VoteFailedNote(CommentVote vote) =>
+        vote is CommentVote.Dislike or CommentVote.Undislike ? "点踩没发出去（网络？）" : "点赞没发出去（网络？）";
+
+    /// <summary>这条评论是不是当前登录号自己发的。报文没带回作者 uid 时一律按"不是"——宁可少露一颗钮。</summary>
+    private bool CommentIsMine(string authorUid) =>
+        authorUid.Length > 0 && string.Equals(authorUid, Douyin.Feed.MyUid, StringComparison.Ordinal);
+
+    /// <summary>一级评论行上的"删除"（模板里按 <c>Mine</c> 决定露不露）。</summary>
+    private void OnCommentDeleteClick(object sender, RoutedEventArgs e)
+    {
+        MfLog.Write("app: 点了评论行的删除");
+        if (_tornDown || (sender as FrameworkElement)?.DataContext is not ViewModels.CommentRowViewModel row)
+        {
+            MfLog.Write("app: 删评论钮没接上行（torn=" + _tornDown + " 上下文=" + (sender as FrameworkElement)?.DataContext?.GetType().Name + "）");
+            return;
+        }
+
+        _ = DeleteCommentAsync(row.Id, null);
+    }
+
+    /// <summary>回复卡上的"删除"（ReplyCardControl 把节点抛上来）。</summary>
+    private void DeleteReplyRow(ViewModels.CommentReplyRowViewModel reply) => _ = DeleteCommentAsync(reply.Id, reply);
+
+    private string _deleteArmedCid = string.Empty;
+    private DateTimeOffset _deleteArmedAt = DateTimeOffset.MinValue;
+
+    /// <summary>
+    /// 删除的二次确认——"同一条按两下"。第一下只上弦（并如实提示），10 秒内再按同一条才真删；
+    /// 中途按到别条，弦就挪到那一条上（旧那条自动作废）。为什么不用 ContentDialog：见
+    /// <see cref="DeleteCommentAsync"/> 里那段实测记录。
+    /// </summary>
+    private bool TakeDeleteArmed(string cid)
+    {
+        bool armed = string.Equals(_deleteArmedCid, cid, StringComparison.Ordinal)
+            && DateTimeOffset.Now - _deleteArmedAt < TimeSpan.FromSeconds(10);
+        _deleteArmedCid = armed ? string.Empty : cid;
+        _deleteArmedAt = DateTimeOffset.Now;
+        return armed;
+    }
+
+    /// <summary>
+    /// 删一条评论/回复（写）。删了不可撤，所以先二次确认；删成就地摘掉那一行、把总数扣回去，
+    /// 并把本机赞踩账上那行一起抹掉；没删成那一行留着，说清楚服务端怎么回的。
+    /// </summary>
+    private async Task DeleteCommentAsync(string cid, ViewModels.CommentReplyRowViewModel? reply)
     {
         string id = ItemId ?? string.Empty;
-        if (_tornDown || id.Length == 0 || reply.Id.Length == 0 || !_commentLikeBusy.Add(reply.Id))
+        if (_tornDown || id.Length == 0 || cid.Length == 0)
         {
             return;
         }
 
-        bool like = !reply.Liked;
-        reply.ApplyLike(like);
-        reply.Owner.ReplyLikeState[reply.Id] = (reply.Liked, reply.DiggValue);
+        // 二次确认做成"同一条按两下"，不用 ContentDialog：本窗口的登录面板是 ContentDialog，
+        // ShowAsync 在里头顶着，第二个 ShowAsync 只会排进那条看不见的队（2026-10-28 实测——
+        // 确认框从没露过面，await 既不返回也不抛，日志停在"点了删除"那一行）。
+        if (!TakeDeleteArmed(cid))
+        {
+            Toast("再点一次这枚删除，这条就真的删掉了（10 秒内有效）");
+            return;
+        }
+
         try
         {
-            (bool ok, string note) = await Task.Run(
-                () => Douyin.Feed.CommentDiggAsync(id, reply.Id, like, CancellationToken.None));
+            (bool ok, string note) = await Task.Run(() => Douyin.Feed.CommentDeleteAsync(id, cid, CancellationToken.None));
             if (_tornDown)
             {
                 return;
@@ -6480,17 +6592,111 @@ public sealed partial class MfStageControl : UserControl
 
             if (!ok)
             {
-                reply.ApplyLike(!like);
-                reply.Owner.ReplyLikeState[reply.Id] = (reply.Liked, reply.DiggValue);
+                Toast(note.Length > 0 ? note : "这条没删掉");
+                return;
+            }
+
+            if (reply is null)
+            {
+                for (int i = 0; i < CommentRows.Count; i++)
+                {
+                    if (string.Equals(CommentRows[i].Id, cid, StringComparison.Ordinal))
+                    {
+                        CommentRows.RemoveAt(i);
+                        break;
+                    }
+                }
+
+                // 只有删一级评论才动那个"评论（N）"的总数；删回复动的是那栋楼自己的回复数（ForgetReply 里扣）
+                _commentTotal = _commentTotal > 0 ? _commentTotal - 1 : 0;
+                ApplyCommentTotal();
+            }
+            else
+            {
+                RemoveReplyNode(reply.Owner.Replies, reply);
+                reply.Owner.ForgetReply(cid);
+            }
+
+            CommentVoteStore.Forget(Douyin.Feed.MyUid, id, cid);
+            Toast("这条删掉了");
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 删评论抛了 " + ex.GetType().Name + " · " + ex.Message);
+            Toast("删评论没成：" + ex.Message);
+        }
+    }
+
+    /// <summary>在回复树里找到那个节点、从它挂着的集合上摘掉（回复可以嵌到第三层）。</summary>
+    private static bool RemoveReplyNode(
+        ObservableCollection<ViewModels.CommentReplyRowViewModel> pool,
+        ViewModels.CommentReplyRowViewModel node)
+    {
+        for (int i = 0; i < pool.Count; i++)
+        {
+            if (ReferenceEquals(pool[i], node))
+            {
+                pool.RemoveAt(i);
+                return true;
+            }
+
+            if (RemoveReplyNode(pool[i].Children, node))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>回复那颗心：与一级同一条写链，只是 level 换 3（官方对回复传的就是 3）。</summary>
+    private void LikeReplyRow(ViewModels.CommentReplyRowViewModel reply) =>
+        _ = SendReplyVoteAsync(reply, reply.Liked ? CommentVote.Unlike : CommentVote.Like);
+
+    /// <summary>回复那颗倒拇指。</summary>
+    private void BuryReplyRow(ViewModels.CommentReplyRowViewModel reply) =>
+        _ = SendReplyVoteAsync(reply, reply.Buried ? CommentVote.Undislike : CommentVote.Dislike);
+
+    /// <summary>回复的动作发出去并把本地状态压进所属一级评论的缓存（重铺回复树时按它还原）。</summary>
+    private async Task SendReplyVoteAsync(ViewModels.CommentReplyRowViewModel reply, CommentVote vote)
+    {
+        string id = ItemId ?? string.Empty;
+        if (_tornDown || id.Length == 0 || reply.Id.Length == 0 || !_commentLikeBusy.Add(reply.Id))
+        {
+            return;
+        }
+
+        (bool Liked, bool Buried, int Digg) before = reply.VoteState();
+        reply.ApplyVote(vote);
+        reply.Owner.ReplyVoteState[reply.Id] = (reply.Liked, reply.Buried, reply.DiggValue);
+        try
+        {
+            (bool ok, string note) = await Task.Run(() => Douyin.Feed.CommentDiggAsync(
+                id, reply.Id, vote, CommentVoteLevel.ReplyLevel, CancellationToken.None));
+            if (_tornDown)
+            {
+                return;
+            }
+
+            if (!ok)
+            {
+                reply.RestoreVote(before);
+                reply.Owner.ReplyVoteState[reply.Id] = (reply.Liked, reply.Buried, reply.DiggValue);
                 Toast(note);
+            }
+            else
+            {
+                // 与一级评论同一本账：服务端不落，本机记住，重取回复树时按它覆盖回来。
+                CommentVoteStore.Remember(
+                    Douyin.Feed.MyUid, id, reply.Id, reply.Liked, reply.Buried, reply.DiggValue);
             }
         }
         catch (Exception ex)
         {
-            reply.ApplyLike(!like);
-            reply.Owner.ReplyLikeState[reply.Id] = (reply.Liked, reply.DiggValue);
-            MfLog.Write("app: 回复点赞抛了 " + ex.GetType().Name + " · " + ex.Message);
-            Toast("点赞没发出去（网络？）");
+            reply.RestoreVote(before);
+            reply.Owner.ReplyVoteState[reply.Id] = (reply.Liked, reply.Buried, reply.DiggValue);
+            MfLog.Write("app: 回复动作抛了 " + ex.GetType().Name + " · " + ex.Message);
+            Toast(VoteFailedNote(vote));
         }
         finally
         {
@@ -6594,6 +6800,12 @@ public sealed partial class MfStageControl : UserControl
         CommentImageViewerImage.Source = null;
     }
 
+    /// <summary>
+    /// 正文一变就扫一遍有没有内联图元（拖到框上、粘富文本都可能带进来）。逐字敲键盘那一趟
+    /// 只是读一次文本查一个字符，不贵；自己 SetText 引起的那一回由 _sweepingInlineImages 挡住。
+    /// </summary>
+    private void OnCommentInputTextChanged(object sender, RoutedEventArgs e) => _ = SweepInlineImagesAsync();
+
     /// <summary>Enter 直接发：单行输入框里 Enter 没有别的含义。</summary>
     private void OnCommentInputKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -6618,13 +6830,18 @@ public sealed partial class MfStageControl : UserControl
 
         string id = ItemId ?? string.Empty;
         string text = CommentBoxText().Trim();
+
+        // 待发的那枚（图或表情包）：三条入口都把它放到 CommentPendingCard 上，发送这一拍才取走。
+        byte[]? pendingBytes = _commentPendingBytes;
+        ImSticker? pendingSticker = _commentPendingSticker;
+
         if (id.Length == 0)
         {
             Toast("这条还没拿到 id，评论发不了");
             return;
         }
 
-        if (text.Length == 0)
+        if (text.Length == 0 && pendingBytes is null && pendingSticker is null)
         {
             return;
         }
@@ -6648,8 +6865,30 @@ public sealed partial class MfStageControl : UserControl
         CommentSendButton.IsEnabled = false;
         try
         {
+            // 带图先走 ImageX 三跳换资源号（这一发不往账号上落东西，纯传图）。
+            // 传不上去不再只弹一句就走（2026-10-28）：先自己退一档重编码再撞一次（太大/格式不对吃这一招），
+            // 仍不成就把出路摆出来——话说明白并把「只发文字」上弦，10 秒内再点一次发送就只发文字。
+            CommentDraftImage? draft = null;
+            if (pendingBytes is not null)
+            {
+                SetCommentStatus("图片上传中…");
+                (draft, string unote) = await UploadCommentImageWithFallbackAsync(pendingBytes, _commentPendingName);
+                if (draft is null)
+                {
+                    SetCommentStatus(string.Empty);
+                    if (!AskImageUploadFailed(unote, text.Length > 0))
+                    {
+                        return;     // 先不发：图和字都原地留着
+                    }
+
+                    draft = null;   // 只发文字：这一发不带资源号，正文照发（成功后照旧清待发条）
+                }
+            }
+
+            // 正文照输入框里打的字带（网页版也是把框里的内容原样发），贴纸/图只是往同一发里追加那组参数。
             (bool ok, string cid, string note) = await Task.Run(
-                () => Douyin.Feed.CommentPublishAsync(id, text, CancellationToken.None, replyId, replyToId));
+                () => Douyin.Feed.CommentPublishAsync(id, text,
+                    CancellationToken.None, replyId, replyToId, draft, pendingSticker));
             if (_tornDown)
             {
                 return;
@@ -6658,14 +6897,27 @@ public sealed partial class MfStageControl : UserControl
             if (ok)
             {
                 CommentInput.Document.SetText(TextSetOptions.None, string.Empty);
-                InsertCommentLocally(text, cid);
-                _commentFor = id;
-                if (_commentTotal >= 0)
+                ClearCommentPending();
+                if (draft is not null || pendingSticker is not null)
                 {
-                    _commentTotal++;
-                    ApplyCommentTotal();
+                    // 带图/带贴纸这条不本地插：评论列表回来的那枚地址才是画得出来的图，
+                    // 直接重取第一页与服务端对账（网页版发完也是重取列表）。
+                    // cid 要塞进 insert_ids——综合排序只给到前 200 条，刚发那枚不带它就翻不到（2026-10-27 活会话实录：
+                    // 图片评论掉在第 10 页、表情包评论根本不在窗内，带上 insert_ids 才回到第一页）。
+                    _commentCursor = 0;
+                    await LoadCommentsAsync(true, cid);
+                }
+                else
+                {
+                    InsertCommentLocally(text, cid);
+                    if (_commentTotal >= 0)
+                    {
+                        _commentTotal++;
+                        ApplyCommentTotal();
+                    }
                 }
 
+                _commentFor = id;
                 SetCommentStatus(string.Empty);
             }
 
@@ -6681,13 +6933,15 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>
     /// 发成功后本地先插一条：一级评论插到列表头；回复插到对应一级评论的 Replies 头（未展开则展开）。
     /// 这样用户点了"回复"后立刻能在目标楼层看到自己刚发的那条。
+    /// ⚠ 两档都必须把回执里的 <paramref name="cid"/> 带进行对象的 <c>Id</c>：那颗心与"回复"都按 cid 发写请求，
+    /// 空 id 的行点上去直接 return——这就是"自己刚发的评论点不动赞"的根因（2026-10-27）。
     /// </summary>
     private void InsertCommentLocally(string text, string cid)
     {
-        string meta = "刚发的" + (cid.Length > 0 ? " · " + cid : string.Empty);
+        string meta = "刚发的";
         if (_replyRootRow is null)
         {
-            CommentRows.Insert(0, new ViewModels.CommentRowViewModel("我", text, meta));
+            CommentRows.Insert(0, new ViewModels.CommentRowViewModel("我", text, meta, id: cid, mine: true));
             return;
         }
 
@@ -6708,7 +6962,11 @@ public sealed partial class MfStageControl : UserControl
             like: LikeReplyRow,
             digg: 0,
             liked: false,
-            reply: ReplyToRow);
+            buried: false,
+            reply: ReplyToRow,
+            bury: BuryReplyRow,
+            mine: true,
+            delete: DeleteReplyRow);
 
         root.IncrementReplyTotal();
         if (!root.IsExpanded)
@@ -6718,6 +6976,732 @@ public sealed partial class MfStageControl : UserControl
 
         root.Replies.Insert(0, vm);
         ClearReplyTarget();
+    }
+
+    // ── 评论带图 / 带表情包（2026-10-27）──────────────────────────────────
+    // 三条发图入口照私信那一套走：命令钮开选择器、Ctrl+V、拖进来——都汇到输入框上方那枚待发图卡。
+    // 表情包用的是同一组官方资源链（最近 / 收藏 / 热门 / 搜索——私信面板那四页就是这条链），点一枚也落进那枚卡。
+    // 形状侧：图先走 ImageX 三跳换回资源号（见 NativeFeed.CommentUpload.cs），正文按网页版拼 image_* 四枚；
+    // 表情包不传任何东西，正文拼 sticker_* 七枚，且带贴纸时 text 留空（网页版亦然）。
+    // 网页版一条评论只带一张图，这里跟着它走：已经有一枚待发时，再选就顶掉它。
+
+    private static readonly string[] CommentImageExt = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"];
+
+    private byte[]? _commentPendingBytes;
+    private string _commentPendingName = string.Empty;
+    private ImSticker? _commentPendingSticker;
+    private string _commentStickerTab = "trending";
+    private string _commentStickerKeyword = string.Empty;
+    private bool _commentStickerLoading;
+    private bool _commentStickerTried;
+
+    /// <summary>表情包面板那一格的数据源（x:Bind 到 CommentStickerList）。</summary>
+    public ObservableCollection<ViewModels.StickerItem> CommentStickerItems { get; } = [];
+
+    private static bool CommentIsImageName(string name) =>
+        CommentImageExt.Any(ext => name.EndsWith(ext, StringComparison.OrdinalIgnoreCase));
+
+    private async void OnCommentImagePickClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
+            // WinUI 3 桌面：不把本窗口的 hwnd 递给选择器，PickSingleFileAsync 直接抛 COMException。
+            InitializeWithWindow.Initialize(picker,
+                Microsoft.UI.Win32Interop.GetWindowFromWindowId(XamlRoot.ContentIslandEnvironment.AppWindowId));
+            foreach (string ext in CommentImageExt)
+            {
+                picker.FileTypeFilter.Add(ext);
+            }
+
+            Windows.Storage.StorageFile? file = await picker.PickSingleFileAsync();
+            if (file is null)
+            {
+                return;
+            }
+
+            await StageCommentImageAsync(await CommentReadFileBytesAsync(file), file.Name);
+        }
+        catch (Exception ex)
+        {
+            Toast("选图失败：" + ex.Message);
+        }
+    }
+
+    private void OnCommentPendingRemoveClick(object sender, RoutedEventArgs e) => ClearCommentPending();
+
+    private void OnCommentComposerDragOver(object sender, DragEventArgs e)
+    {
+        e.AcceptedOperation = CommentDropAccepts(e.DataView)
+            ? Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy
+            : Windows.ApplicationModel.DataTransfer.DataPackageOperation.None;
+    }
+
+    private async void OnCommentComposerDrop(object sender, DragEventArgs e)
+        => await StageFromDataViewAsync(e.DataView);
+
+    /// <summary>
+    /// 输入框自己也要接拖放：RichEditBox 默认会把拖进来的图片文件**吃进正文**当内联图，
+    /// 而官方一条评论最多一张外挂图、正文里根本不该有图。这里先它一步把图拦到待发条上。
+    /// </summary>
+    private void OnCommentInputDragOver(object sender, DragEventArgs e)
+    {
+        OnCommentComposerDragOver(sender, e);
+        e.Handled = true;
+    }
+
+    private async void OnCommentInputDrop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        await StageFromDataViewAsync(e.DataView);
+    }
+
+    /// <summary>这堆数据里有没有能直接发的图片文件（按文件名后缀判，与待发条同一口径）。</summary>
+    private bool CommentDropAccepts(Windows.ApplicationModel.DataTransfer.DataPackageView view)
+    {
+        try
+        {
+            return _commentPendingBytes is null
+                && view.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems)
+                && view.Properties.TryGetValue("FileName", out object? name)
+                && name is string text && CommentIsImageName(text);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private async Task StageFromDataViewAsync(Windows.ApplicationModel.DataTransfer.DataPackageView view)
+    {
+        try
+        {
+            if (!view.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+            {
+                Toast("拖进来的不是能发的图片（收 jpg / png / gif / webp / bmp）");
+                return;
+            }
+
+            IReadOnlyList<Windows.Storage.IStorageItem> items = await view.GetStorageItemsAsync();
+            foreach (Windows.Storage.IStorageItem item in items)
+            {
+                if (item is Windows.Storage.StorageFile file && CommentIsImageName(file.Name))
+                {
+                    await StageCommentImageAsync(await CommentReadFileBytesAsync(file), file.Name);
+                    return;
+                }
+            }
+
+            Toast("拖进来的不是能发的图片（收 jpg / png / gif / webp / bmp）");
+        }
+        catch (Exception ex)
+        {
+            Toast("拖放失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>Ctrl+V：剪贴板里是图片就先上待发条，纯文字仍交给输入框自己粘（照私信那格的判法）。</summary>
+    private void OnCommentInputPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != Windows.System.VirtualKey.V
+            || !Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
+                .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+        {
+            return;
+        }
+
+        if (!CommentClipboardCarriesImage())
+        {
+            return;
+        }
+
+        e.Handled = true;
+        _ = StageFromClipboardAsync();
+    }
+
+    private static bool CommentClipboardCarriesImage()
+    {
+        try
+        {
+            Windows.ApplicationModel.DataTransfer.DataPackageView view =
+                Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
+
+            // 只按格式与文件名提示判，不在 UI 线程上等异步取项（私信那格也是这个口径）。
+            if (view.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap))
+            {
+                return true;
+            }
+
+            return view.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems)
+                && view.Properties.TryGetValue("FileName", out object? name)
+                && name is string text && CommentIsImageName(text);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private bool _sweepingInlineImages;
+
+    /// <summary>
+    /// 内联图兜底（2026-10-28）。先记一句踩过的坑：WinUI 3 这份 <c>ITextRange</c> **没有** <c>GetSpecial</c>
+    /// （实测元数据里没有这枚，UWP 才有），所以"已经被吃进正文的图元"取不回本体。
+    /// 于是这一路改成两件事——**别让它进正文**，以及**进来了绝不带着它发**：
+    ///   · 拖图到框上：框自己的 Drop 先接住，走发图钮那条外挂图通道（<see cref="OnCommentInputDrop"/>）；
+    ///   · 粘富文本带图：先抠剪贴板 HTML 里那枚 img，拿到字节就同样外挂（<see cref="StageClipboardHtmlImageAsync"/>）；
+    ///   · 还漏进来（Word 那种只给 RTF 图的）：把正文里的对象占位符 U+FFFC 扫掉并如实说一句。
+    /// </summary>
+    private async Task SweepInlineImagesAsync()
+    {
+        if (_tornDown || _sweepingInlineImages)
+        {
+            return;
+        }
+
+        _sweepingInlineImages = true;
+        try
+        {
+            CommentInput.Document.GetText(TextGetOptions.None, out string raw);
+            if (raw.Length == 0 || raw.IndexOf('\uFFFC') < 0)
+            {
+                return;     // 正文里没有对象占位符——绝大多数这一拍就走
+            }
+
+            // 图元已经进来了。先趁剪贴板还热着，从那段 HTML 里把图捞出来挂上待发条——
+            // 这一步成了就是用户要的"框里检测到图 → 转成外挂图"。
+            bool staged = await StageClipboardHtmlImageAsync();
+
+            // 只剔占位符，其余原样写回；RichEditBox 末尾总挂一个段落符，写回前剪掉
+            CommentInput.Document.SetText(
+                TextSetOptions.None, raw.Replace("\uFFFC", string.Empty).TrimEnd('\r', '\n'));
+
+            Toast(staged
+                ? "输入框里的图已挪到待发图（官方一条最多一张）"
+                : "输入框里那张图不能直接发，已从正文里去掉——发图请用旁边那枚图片钮");
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 扫输入框里的图元没成功 " + ex.GetType().Name + " · " + ex.Message);
+        }
+        finally
+        {
+            _sweepingInlineImages = false;
+        }
+    }
+
+    /// <summary>
+    /// 从剪贴板那段 HTML 里把图抠出来挂上待发条：data: 就地解 base64，file: 读本地文件，
+    /// http(s) 走 <see cref="EmojiImage"/> 那条现成的"下载并转 PNG"链（浏览器"复制图片"给的就是这种）。
+    /// 成则回 true；抠不到、下不动一律回 false，让调用方只把占位符剔掉。
+    /// </summary>
+    private async Task<bool> StageClipboardHtmlImageAsync()
+    {
+        try
+        {
+            string html = await Windows.ApplicationModel.DataTransfer.Clipboard.GetContent().GetHtmlFormatAsync();
+            string src = CommentFirstImageSrc(html);
+            if (src.Length == 0)
+            {
+                return false;
+            }
+
+            byte[]? bytes = null;
+            if (src.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            {
+                int comma = src.IndexOf(',');
+                if (comma > 0 && src[..comma].Contains("base64", StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        bytes = Convert.FromBase64String(src[(comma + 1)..]);
+                    }
+                    catch (FormatException)
+                    {
+                        bytes = null;
+                    }
+                }
+            }
+            else if (src.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+                && Uri.TryCreate(src, UriKind.Absolute, out Uri? fileUri) && fileUri.IsFile
+                && File.Exists(fileUri.LocalPath))
+            {
+                bytes = await File.ReadAllBytesAsync(fileUri.LocalPath);
+            }
+            else if (src.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                bytes = await EmojiImage.LoadPngAsync(src);
+            }
+
+            if (bytes is null || bytes.Length == 0)
+            {
+                return false;
+            }
+
+            await StageCommentImageAsync(bytes, $"粘贴的图 {DateTimeOffset.Now:HHmmss}.png");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 从剪贴板 HTML 取图没成功 " + ex.GetType().Name + " · " + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>抠剪贴板 HTML 里第一枚 img 的 src；那种 1x1 追踪点不当图算。</summary>
+    private static string CommentFirstImageSrc(string html)
+    {
+        foreach (Match m in Regex.Matches(html, "<img[^>]*?src\\s*=\\s*[\"']?([^\"'\\s>]+)", RegexOptions.IgnoreCase))
+        {
+            string src = m.Groups[1].Value.Trim();
+            if (src.Length > 0 && !src.StartsWith("data:image/gif", StringComparison.OrdinalIgnoreCase))
+            {
+                return src;
+            }
+        }
+
+        return string.Empty;
+    }
+
+    private async Task StageFromClipboardAsync()
+    {
+        try
+        {
+            Windows.ApplicationModel.DataTransfer.DataPackageView view =
+                Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
+
+            if (view.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+            {
+                IReadOnlyList<Windows.Storage.IStorageItem> items = await view.GetStorageItemsAsync();
+                foreach (Windows.Storage.IStorageItem item in items)
+                {
+                    if (item is Windows.Storage.StorageFile file && CommentIsImageName(file.Name))
+                    {
+                        await StageCommentImageAsync(await CommentReadFileBytesAsync(file), file.Name);
+                        return;
+                    }
+                }
+            }
+
+            if (view.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap))
+            {
+                using Windows.Storage.Streams.IRandomAccessStream raw =
+                    await (await view.GetBitmapAsync()).OpenReadAsync();
+                byte[] bytes = await CommentReadBytesAsync(raw);
+                await StageCommentImageAsync(bytes, $"剪贴板图片 {DateTimeOffset.Now:HHmmss}.jpg");
+                return;
+            }
+
+            Toast("剪贴板里没有能发的图");
+        }
+        catch (Exception ex)
+        {
+            Toast("粘图没成功：" + ex.Message);
+        }
+    }
+
+    /// <summary>把一张图摆进输入框上方那枚待发卡（图先解成缩略，解不了也不拦着发）。</summary>
+    private async Task StageCommentImageAsync(byte[] data, string name)
+    {
+        if (data.Length == 0)
+        {
+            Toast("这张图是空的");
+            return;
+        }
+
+        _textOnlyArmed = false;     // 换了一张图，上一张留下的"只发文字"弦就作废
+        // 兜底（2026-10-28 补全）：超大图与剪贴板位图（进来是 BMP 字节）先本地重编码成 JPEG 再上，
+        // 而不是弹一句"发不了"就完事——bmp 这一枚 comment/publish 不认，截图直接粘必然发不出去。
+        bool bitmapFromClipboard = data.Length > 1 && data[0] == (byte)'B' && data[1] == (byte)'M';
+        if (data.Length > CommentImageSoftMaxBytes || bitmapFromClipboard)
+        {
+            (byte[] shrunk, uint edge) = await CommentShrinkAsync(data);
+            if (shrunk.Length < data.Length)
+            {
+                MfLog.Write($"app: 评论图重编码 {data.Length / 1024}KB → {shrunk.Length / 1024}KB"
+                    + $"（最长边 {edge} · {name}）");
+                data = shrunk;
+                name = Path.GetFileNameWithoutExtension(name) + ".jpg";
+                bitmapFromClipboard = false;
+            }
+        }
+
+        if (data.Length > CommentImageHardMaxBytes)
+        {
+            // 阶梯全走完还是压不进硬上限（多半是压根解不开的图）：如实说清楚差多少，别让人以为按了没反应
+            Toast($"图片太大（{data.Length / 1024 / 1024}MB，上限 {CommentImageHardMaxBytes / 1024 / 1024}MB），"
+                + (bitmapFromClipboard ? "这种剪贴板位图本机也解不动" : "本机压不动它") + "，换一张试试");
+            return;
+        }
+
+        if (_commentPendingBytes is not null || _commentPendingSticker is not null)
+        {
+            // 官方一条最多一枚，这里也不堆：换图就说换成这张，别让人以为两张都在发
+            Toast("已经有一枚待发的图，换成这张了");
+        }
+
+        _commentPendingSticker = null;
+        _commentPendingBytes = data;
+        _commentPendingName = name;
+        CommentPendingName.Text = name;
+        CommentPendingSize.Text = $"{data.Length / 1024:N0} KB · 点发送发出";
+        CommentPendingThumb.Source = await CommentDecodeToLocalAsync(data);
+        CommentPendingCard.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>评论图的硬上限：官方那口也没给更大的余地，20MB 以上一律先试重编码再拒。</summary>
+    private const long CommentImageHardMaxBytes = 20 * 1024 * 1024;
+
+    /// <summary>
+    /// 软目标：官方没写数字，实测几 MB 以内一次直传很稳，所以超过这个数就先往下压，
+    /// 而不是等到 20MB 那条硬线才动手——真撞上"服务端嫌大"的往往就是三五 MB 的长截图。
+    /// </summary>
+    private const long CommentImageSoftMaxBytes = 3 * 1024 * 1024;
+
+    /// <summary>重编码阶梯：一档压不到软目标就退一档，最后一档 720 足够看清聊天里的一张图。</summary>
+    private static readonly uint[] CommentImageEdgeLadder = [2048, 1600, 1200, 900, 720];
+
+    /// <summary>重编码后允许的最长边（超过就等比缩）：截图/照片 2048 足够看清，字节数能掉一个量级。</summary>
+    private const uint CommentImageMaxEdge = 2048;
+
+    /// <summary>
+    /// 沿阶梯往下压，压进 <see cref="CommentImageSoftMaxBytes"/> 就收手；一路都压不动就回最小的那枚
+    /// （调用方自己拿硬上限判该不该拒）。解不开图时原样退回，字节数不变。
+    /// </summary>
+    private static async Task<(byte[] Data, uint Edge)> CommentShrinkAsync(byte[] data)
+    {
+        byte[] best = data;
+        uint bestEdge = 0;
+        foreach (uint edge in CommentImageEdgeLadder)
+        {
+            byte[]? shot = await CommentReencodeJpegAsync(data, edge);
+            if (shot is null || shot.Length == 0)
+            {
+                break;      // 解不开/编不出：再退档也没意义
+            }
+
+            if (shot.Length < best.Length)
+            {
+                (best, bestEdge) = (shot, edge);
+            }
+
+            if (best.Length <= CommentImageSoftMaxBytes)
+            {
+                return (best, edge);
+            }
+        }
+
+        return (best, bestEdge);
+    }
+
+    /// <summary>
+    /// 传图这一发带一档自愈：第一次没上去就把图退到最长边 1200 重编码再撞一次，
+    /// 压不动（或压完反而更大）就不白撞第二回。两次都不成才回 null，话术里把两回的判决都写上。
+    /// </summary>
+    private async Task<(CommentDraftImage? Draft, string Note)> UploadCommentImageWithFallbackAsync(
+        byte[] data, string name)
+    {
+        (CommentDraftImage? draft, string note) = await Douyin.Feed.CommentUploadImageAsync(
+            data, name, CancellationToken.None);
+        if (draft is not null)
+        {
+            return (draft, note);
+        }
+
+        byte[]? smaller = await CommentReencodeJpegAsync(data, 1200);
+        if (smaller is null || smaller.Length == 0 || smaller.Length >= data.Length)
+        {
+            return (null, note);
+        }
+
+        MfLog.Write($"app: 评论图第一发没上去（{ShortenNote(note)}）· 压到 {smaller.Length / 1024}KB 再试");
+        SetCommentStatus("图片压小后重传…");
+        (CommentDraftImage? retry, string retryNote) = await Douyin.Feed.CommentUploadImageAsync(
+            smaller, Path.GetFileNameWithoutExtension(name) + ".jpg", CancellationToken.None);
+        return retry is not null
+            ? (retry, retryNote)
+            : (null, $"{note}；压到 {smaller.Length / 1024}KB 仍没上去：{retryNote}");
+    }
+
+    private bool _textOnlyArmed;
+    private DateTimeOffset _textOnlyArmedAt = DateTimeOffset.MinValue;
+
+    /// <summary>
+    /// 图传不上去时给人的一条出路（不用 ContentDialog，理由见 <see cref="DeleteCommentAsync"/> 里那段实测）。
+    /// 有正文：第一下只把话说明白并把"只发文字"上弦，10 秒内再点一次发送就真只发文字；
+    /// 没正文（纯图那一式）发了就是空评论，所以只把该怎么办说清楚。回 true 表示这一次只发文字。
+    /// </summary>
+    private bool AskImageUploadFailed(string note, bool hasText)
+    {
+        if (!hasText)
+        {
+            _textOnlyArmed = false;
+            Toast("图片没传上去（" + ShortenNote(note) + "）。这条只有图，先不发——点待发条上的 × 换一张，或等网络稳一点再点发送。");
+            return false;
+        }
+
+        bool armed = _textOnlyArmed && DateTimeOffset.Now - _textOnlyArmedAt < TimeSpan.FromSeconds(10);
+        _textOnlyArmed = !armed;
+        _textOnlyArmedAt = DateTimeOffset.Now;
+        if (!armed)
+        {
+            Toast("图片没传上去（" + ShortenNote(note) + "）——10 秒内再点一次发送，就只把文字发出去");
+        }
+
+        return armed;
+    }
+
+    /// <summary>判决话术有时整段是服务端原文，塞进 Toast/对话框前剪短，别把界面撑破。</summary>
+    private static string ShortenNote(string note)
+    {
+        string one = note.ReplaceLineEndings(" ").Trim();
+        return one.Length <= 90 ? one : one[..90] + "…";
+    }
+
+    /// <summary>
+    /// 把任意能解开的图重编码成 JPEG（必要时等比缩到 <paramref name="maxEdge"/>）。
+    /// 解不开/编不出回 null——调用方自己决定是"用原字节"还是"如实拒"。
+    /// GIF 不走这条路（重编码会把动画编没），只在超大时才被叫到。
+    /// </summary>
+    private static async Task<byte[]?> CommentReencodeJpegAsync(byte[] data, uint maxEdge = CommentImageMaxEdge)
+    {
+        try
+        {
+            using InMemoryRandomAccessStream src = new();
+            await src.WriteAsync(data.AsBuffer());
+            src.Seek(0);
+            BitmapDecoder dec = await BitmapDecoder.CreateAsync(src);
+
+            uint w = dec.PixelWidth;
+            uint h = dec.PixelHeight;
+            if (w == 0 || h == 0)
+            {
+                return null;
+            }
+
+            double scale = Math.Min(1d, (double)maxEdge / Math.Max(w, h));
+            uint nw = Math.Max(1u, (uint)Math.Round(w * scale));
+            uint nh = Math.Max(1u, (uint)Math.Round(h * scale));
+
+            byte[] pixels = await CommentGetPixelsAsync(dec, nw, nh);
+            using InMemoryRandomAccessStream dst = new();
+            BitmapEncoder enc = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, dst);
+            enc.SetPixelData(BitmapPixelFormat.Rgba8, BitmapAlphaMode.Ignore, nw, nh, 96, 96, pixels);
+            await enc.FlushAsync();
+
+            dst.Seek(0);
+            return await CommentReadBytesAsync(dst);
+        }
+        catch (Exception ex)
+        {
+            // 解码器抛的多半是这张图本身解不动（损坏/格式没带解码扩展），如实记一笔
+            MfLog.Write("app: 评论图重编码失败 " + ex.GetType().Name + " · " + ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 取解码后的像素。走 <c>GetPixelDataAsync</c>（老库的 <c>SoftwareBitmap</c> 转换在 WinUI 3 这版上不稳，
+    /// 且 RGBA/BGRA 会跟着平台字节序变，这里固定要 Rgba8）。
+    /// </summary>
+    private static async Task<byte[]> CommentGetPixelsAsync(BitmapDecoder dec, uint width, uint height)
+    {
+        BitmapTransform transform = new()
+        {
+            ScaledWidth = width,
+            ScaledHeight = height,
+            InterpolationMode = BitmapInterpolationMode.Fant,
+        };
+        PixelDataProvider provider = await dec.GetPixelDataAsync(
+            BitmapPixelFormat.Rgba8, BitmapAlphaMode.Ignore, transform,
+            ExifOrientationMode.RespectExifOrientation, ColorManagementMode.DoNotColorManage);
+        return provider.DetachPixelData();
+    }
+
+    /// <summary>把一枚表情包摆进同一枚待发卡（网页版带贴纸就没有正文，这里也不带文字）。</summary>
+    private void StageCommentSticker(ViewModels.StickerItem item)
+    {
+        _commentPendingBytes = null;
+        _commentPendingName = string.Empty;
+        _commentPendingSticker = item.Sticker;
+        CommentPendingName.Text = item.DisplayName;
+        CommentPendingSize.Text = "表情包 · 点发送发出";
+        CommentPendingThumb.Source = item.Image;
+        CommentPendingCard.Visibility = Visibility.Visible;
+        CommentStickerFlyout.Hide();
+    }
+
+    private void ClearCommentPending()
+    {
+        _commentPendingBytes = null;
+        _commentPendingName = string.Empty;
+        _commentPendingSticker = null;
+        CommentPendingThumb.Source = null;
+        CommentPendingCard.Visibility = Visibility.Collapsed;
+    }
+
+    private static async Task<byte[]> CommentReadFileBytesAsync(Windows.Storage.StorageFile file)
+    {
+        Windows.Storage.Streams.IBuffer buffer = await Windows.Storage.FileIO.ReadBufferAsync(file);
+        return buffer.ToArray();
+    }
+
+    private static async Task<byte[]> CommentReadBytesAsync(Windows.Storage.Streams.IRandomAccessStream stream)
+    {
+        using var reader = new Windows.Storage.Streams.DataReader(stream.GetInputStreamAt(0));
+        await reader.LoadAsync((uint)stream.Size);
+        byte[] bytes = new byte[stream.Size];
+        reader.ReadBytes(bytes);
+        return bytes;
+    }
+
+    private static async Task<ImageSource?> CommentDecodeToLocalAsync(byte[] data)
+    {
+        try
+        {
+            using var ms = new InMemoryRandomAccessStream();
+            await ms.WriteAsync(data.AsBuffer());
+            ms.Seek(0);
+            var bmp = new BitmapImage();
+            await bmp.SetSourceAsync(ms);
+            return bmp;
+        }
+        catch
+        {
+            return null;   // 解不了也不拦着发，名字与大小照样列全
+        }
+    }
+
+    // 表情包面板：四页照私信那一套，同一组官方资源链；搜索那页才显搜索行。
+    private async void OnCommentStickerFlyoutOpened(object? sender, object e)
+    {
+        if (_commentStickerTried)
+        {
+            return;
+        }
+
+        _commentStickerTried = true;
+        await LoadCommentStickersAsync();
+    }
+
+    private void OnCommentPickerTabTapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (sender is SelectorBarItem item && !item.IsSelected)
+        {
+            item.IsSelected = true;
+        }
+    }
+
+    private void OnCommentStickerTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        string tab = ReferenceEquals(sender.SelectedItem, CommentSearchStickerTab) ? "search"
+            : ReferenceEquals(sender.SelectedItem, CommentRecentStickerTab) ? "recent"
+            : ReferenceEquals(sender.SelectedItem, CommentFavoriteStickerTab) ? "favorite"
+            : "trending";
+        if (tab == _commentStickerTab)
+        {
+            return;
+        }
+
+        _commentStickerTab = tab;
+        CommentStickerSearchRow.Visibility = tab == "search" ? Visibility.Visible : Visibility.Collapsed;
+        if (tab == "search" && _commentStickerKeyword.Length == 0)
+        {
+            SetCommentStickerStatus("搜一个表情包关键词");
+            return;
+        }
+
+        _ = LoadCommentStickersAsync();
+    }
+
+    private void OnCommentStickerSearchClick(object sender, RoutedEventArgs e) => _ = CommentStickerSearchAsync();
+
+    private void OnCommentStickerSearchKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Enter)
+        {
+            e.Handled = true;
+            _ = CommentStickerSearchAsync();
+        }
+    }
+
+    private Task CommentStickerSearchAsync()
+    {
+        _commentStickerKeyword = (CommentStickerSearchBox?.Text ?? string.Empty).Trim();
+        if (_commentStickerKeyword.Length == 0)
+        {
+            SetCommentStickerStatus("先写个关键词");
+            return Task.CompletedTask;
+        }
+
+        return LoadCommentStickersAsync();
+    }
+
+    private async Task LoadCommentStickersAsync()
+    {
+        if (_commentStickerLoading || _tornDown)
+        {
+            return;
+        }
+
+        if (NoAccount)
+        {
+            SetCommentStickerStatus("登录之后才能发表情包");
+            return;
+        }
+
+        _commentStickerLoading = true;
+        SetCommentStickerStatus("表情包加载中…");
+        try
+        {
+            IReadOnlyList<ImSticker> got = _commentStickerTab switch
+            {
+                "recent" => await Douyin.Feed.ImRecentStickersAsync(CancellationToken.None),
+                "favorite" => await Douyin.Feed.ImFavoriteStickersAsync(false, CancellationToken.None),
+                "search" => (await Douyin.Feed.ImSearchStickersAsync(_commentStickerKeyword, 0, string.Empty, CancellationToken.None)).Items,
+                _ => await Douyin.Feed.ImStickersAsync(false, CancellationToken.None),
+            };
+            if (_tornDown)
+            {
+                return;
+            }
+
+            CommentStickerItems.Clear();
+            foreach (ImSticker s in got)
+            {
+                CommentStickerItems.Add(new ViewModels.StickerItem(s, Douyin.Feed.IsImStickerFavorite(s.Id)));
+            }
+
+            SetCommentStickerStatus(CommentStickerItems.Count == 0 ? "这一页还没有表情包" : string.Empty);
+        }
+        catch (Exception ex)
+        {
+            SetCommentStickerStatus("表情包没加载出来：" + ex.GetType().Name);
+        }
+        finally
+        {
+            _commentStickerLoading = false;
+        }
+    }
+
+    private void OnCommentStickerClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string id })
+        {
+            return;
+        }
+
+        ViewModels.StickerItem? hit = CommentStickerItems.FirstOrDefault(s => s.Id == id);
+        if (hit is not null)
+        {
+            StageCommentSticker(hit);
+        }
+    }
+
+    private void SetCommentStickerStatus(string text)
+    {
+        CommentStickerStatus.Text = text;
+        CommentStickerStatus.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>
@@ -7053,6 +8037,15 @@ public sealed partial class MfStageControl : UserControl
     private DateTimeOffset _shareTargetsAt;
     private string _shareTargetsError = string.Empty;
 
+    /// <summary>
+    /// 非空 = 这次开分享面板是"分享这条评论"（只给会话列表，链接区照官方 hideShareContent 关掉）。
+    /// 点会话发出评论卡（message_type=105），发完或面板关掉就清空。
+    /// </summary>
+    private CommentShare? _pendingCommentShare;
+
+    /// <summary>分享浮层标题在视频模式下的那份默认字（第一次开面板时从 XAML 的 x:Uid 结果里取走存着）。</summary>
+    private string _shareHeaderDefault = string.Empty;
+
     /// <summary>悬停就先把会话列表拉上（NativeFeed 里还有 2 分钟缓存），点开面板不再干等。</summary>
     private void OnRepostPointerEntered(object sender, PointerRoutedEventArgs e)
     {
@@ -7071,6 +8064,19 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        // 两种面板同一枚浮层：带评论 = 评论分享（照官方 hideShareContent 关链接区），否则 = 视频分享。
+        // 标题的默认字取自 XAML 那份 x:Uid（不重查资源：那枚键在 PRI 里是 "…​.Text"，
+        // 用裸键名查会抛 0x80073B17 找不到 NamedResource，整个 Opening 一炸，面板就是"点了没反应"）。
+        bool commentMode = _pendingCommentShare is not null;
+        if (_shareHeaderDefault.Length == 0)
+        {
+            _shareHeaderDefault = ShareFlyoutHeader.Text;
+        }
+
+        ShareFlyoutHeader.Text = commentMode ? "把这条评论发给好友" : _shareHeaderDefault;
+        ShareCopyRow.Visibility = commentMode ? Visibility.Collapsed : Visibility.Visible;
+        ShareSystemRow.Visibility = commentMode ? Visibility.Collapsed : Visibility.Visible;
+
         ShareTargetList.ItemsSource = null;
         ShareTargetList.Visibility = Visibility.Collapsed;
         ShareTargetStatus.Text = string.Empty;
@@ -7079,7 +8085,7 @@ public sealed partial class MfStageControl : UserControl
 
         if (!Douyin.Feed.IsLoggedIn)
         {
-            ShareTargetStatus.Text = "登录后可以把视频分享给朋友";
+            ShareTargetStatus.Text = commentMode ? "登录后可以把这条评论发给朋友" : "登录后可以把视频分享给朋友";
             return;
         }
 
@@ -7141,7 +8147,10 @@ public sealed partial class MfStageControl : UserControl
         }
     }
 
-    /// <summary>点会话发一张视频分享卡（message_type=8，形状照官网分享实录）。</summary>
+    /// <summary>
+    /// 点会话发一张卡：带评论 = 评论卡（message_type=105，正文形状照接收侧实录拼），否则 = 视频卡（8）。
+    /// 两族的发送链是同一条 message/send，差别只在 card 上有没有 Comment。
+    /// </summary>
     private async void OnShareTargetClick(object sender, ItemClickEventArgs e)
     {
         if (_tornDown || e.ClickedItem is not ViewModels.ShareTargetRow row)
@@ -7150,7 +8159,9 @@ public sealed partial class MfStageControl : UserControl
         }
 
         ShareFlyout.Hide();
-        if (!TryShareLink(out _))
+        CommentShare? comment = _pendingCommentShare;
+        _pendingCommentShare = null;
+        if (!TryShareLink(out _) && comment is null)
         {
             return;
         }
@@ -7162,7 +8173,8 @@ public sealed partial class MfStageControl : UserControl
             VideoWidth,
             VideoHeight,
             AuthorId ?? string.Empty,
-            Avatar ?? string.Empty);
+            Avatar ?? string.Empty,
+            comment);
         Toast("正在分享给 " + row.Name + "…");
         try
         {
@@ -7173,7 +8185,7 @@ public sealed partial class MfStageControl : UserControl
                 return;
             }
 
-            Toast(ok ? "已分享给 " + row.Name : "分享失败：" + note);
+            Toast(ok ? "已分享给 " + row.Name + ShareNoteTail(note) : "分享失败：" + note);
         }
         catch (Exception ex)
         {
@@ -7182,6 +8194,73 @@ public sealed partial class MfStageControl : UserControl
                 Toast("分享失败：" + ex.Message);
             }
         }
+    }
+
+    /// <summary>面板关掉没发：评论模式退出，下次打开回到视频分享。</summary>
+    private void OnShareFlyoutClosed(object? sender, object e) => _pendingCommentShare = null;
+
+    /// <summary>
+    /// 分享成功那声里要不要补一句形状上的交代：<see cref="Douyin.Feed"/> 正常发出去只回"发出去（id=…）"，
+    /// 这句不必上屏；评论卡被平台拒、改发文本那一类才会带回人话，得让用户看见到底发出去的是个什么。
+    /// </summary>
+    private static string ShareNoteTail(string note) =>
+        note.Length == 0 || note.StartsWith("发出去", StringComparison.Ordinal) ? string.Empty : " · " + note;
+
+    /// <summary>
+    /// 评论行/回复卡上的"分享"：照官方网页的门控——<c>status</c> 不在 {1, 5} 里就提示"此评论不支持分享"
+    /// （官方 chunk 里的原判式是 <c>![5,1].includes(status)</c>）。
+    /// 过了门控就切到评论模式开分享浮层，锚在点下去那枚按钮边上。
+    /// </summary>
+    private void OnCommentShareClick(object sender, RoutedEventArgs e)
+    {
+        if (_tornDown || (sender as FrameworkElement)?.DataContext is not ViewModels.CommentRowViewModel row)
+        {
+            return;
+        }
+
+        if (!CommentShareable(row.Status))
+        {
+            Toast("此评论不支持分享");
+            return;
+        }
+
+        _pendingCommentShare = new CommentShare(
+            row.Id, row.Text, row.Author, row.SingleImageUrl.Length > 0 ? row.SingleImageUrl : row.StickerUrl);
+        ShareFlyout.ShowAt((FrameworkElement)sender);
+    }
+
+    /// <summary>回复卡的"分享"（卡片把整张卡与锚点一起抛上来）：与一级评论同一套门控与面板。</summary>
+    private void OnReplyShareTapped(object? sender, ViewModels.CommentReplyRowViewModel reply)
+    {
+        if (_tornDown || sender is not FrameworkElement anchor)
+        {
+            return;
+        }
+
+        if (!CommentShareable(reply.Status))
+        {
+            Toast("此评论不支持分享");
+            return;
+        }
+
+        _pendingCommentShare = new CommentShare(
+            reply.Id, reply.Text, reply.Author, reply.SingleImageUrl.Length > 0 ? reply.SingleImageUrl : reply.StickerUrl);
+        ShareFlyout.ShowAt(anchor);
+    }
+
+    /// <summary>官方那道门：status ∈ {1, 5} 才能分享，其余一律"此评论不支持分享"。</summary>
+    private static bool CommentShareable(int status) => status is 1 or 5;
+
+    /// <summary>评论面板工具簇里的"分享"：分享的是这条视频（复用右排那枚浮层）。</summary>
+    private void OnCommentShareVideoClick(object sender, RoutedEventArgs e)
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        _pendingCommentShare = null;
+        ShareFlyout.ShowAt(CommentShareVideoButton);
     }
 
     private void OnShareCopyClick(object sender, RoutedEventArgs e)
