@@ -11,7 +11,7 @@ using WinDouYin.Service;
 
 namespace WinDouYin.Views;
 
-public sealed record SharedReviewArgs(string Text, string Author, string CommentId, IReadOnlyList<ImageSource> Images, IReadOnlyList<ImageSource> Stickers, string ImageUrl = "");
+public sealed record SharedReviewArgs(string Text, string Author, string CommentId, string ImageUrl = "");
 
 /// <summary>消息上下文里的一条分享视频：详情页的上一/下一列表按它走（ReviewArgs 只对 105 评论分享卡非空）。</summary>
 public sealed record SharedVideoRef(string VideoId, SharedReviewArgs? ReviewArgs);

@@ -101,6 +101,18 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool AiEnterSends { get; set; }
 
+    /// <summary>表情弹层最后停在哪个一级页签："Emoji" / "Sticker"。只有用户亲手点页签那一下才写。</summary>
+    [ObservableProperty]
+    public partial string PickerTab { get; set; } = "Emoji";
+
+    /// <summary>表情包最后停在哪个二级页签：Recent / Favorite / Trending / Search。同上，只由页签点击写。</summary>
+    [ObservableProperty]
+    public partial string StickerPane { get; set; } = "Trending";
+
+    /// <summary>表情弹层内容区高度，由拖顶部白条写；读回来时只挡脏值，可用空间那一道夹在面板那头。</summary>
+    [ObservableProperty]
+    public partial double PickerHeight { get; set; } = 300;
+
     public void LoadFrom(AppSettings settings)
     {
         StartupPage = string.IsNullOrEmpty(settings.StartupPage) ? "Featured" : settings.StartupPage;
@@ -117,6 +129,15 @@ public partial class AppSettingsViewModel : ObservableObject
         QualityKey = settings.QualityKey ?? string.Empty;
         CommentsPaneOpen = settings.CommentsPaneOpen;
         AiEnterSends = settings.AiEnterSends;
+        PickerTab = settings.PickerTab == "Sticker" ? "Sticker" : "Emoji";
+        StickerPane = settings.StickerPane switch
+        {
+            "Recent" or "Favorite" or "Search" => settings.StickerPane,
+            _ => "Trending",
+        };
+        PickerHeight = double.IsFinite(settings.PickerHeight)
+            ? Math.Clamp(settings.PickerHeight, AppSettings.PickerMinHeight, AppSettings.PickerMaxHeight)
+            : 300;
     }
 
     public void SaveTo(AppSettings settings)
@@ -135,5 +156,8 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.QualityKey = QualityKey;
         settings.CommentsPaneOpen = CommentsPaneOpen;
         settings.AiEnterSends = AiEnterSends;
+        settings.PickerTab = PickerTab;
+        settings.StickerPane = StickerPane;
+        settings.PickerHeight = PickerHeight;
     }
 }

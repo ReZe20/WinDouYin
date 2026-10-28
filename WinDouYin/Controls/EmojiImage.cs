@@ -43,23 +43,31 @@ internal static class EmojiImage
             response.EnsureSuccessStatusCode();
             byte[] webp = await response.Content.ReadAsByteArrayAsync();
 
-            using var source = new InMemoryRandomAccessStream();
-            await source.WriteAsync(webp.AsBuffer());
-            source.Seek(0);
+            // webp→PNG 这一整段是 WIC 的解码 + 重编码（软件路径，纯 CPU）。调用方 await 回来的是 UI 线程的
+            // 同步上下文，不另起一线程的话这枚表情的转码就整段压在 UI 那一拍上。
+            // 流与解码器都是线程自由的（不是 DependencyObject），只有回写 Cache 留在调用方那一拍：
+            // Cache 是普通 Dictionary，多线程同时转两枚不同表情就会撞。
+            byte[] png = await Task.Run(async () =>
+            {
+                using var source = new InMemoryRandomAccessStream();
+                await source.WriteAsync(webp.AsBuffer());
+                source.Seek(0);
 
-            BitmapDecoder decoder = await BitmapDecoder.CreateAsync(source);
-            using SoftwareBitmap bitmap = await decoder.GetSoftwareBitmapAsync();
+                BitmapDecoder decoder = await BitmapDecoder.CreateAsync(source);
+                using SoftwareBitmap bitmap = await decoder.GetSoftwareBitmapAsync();
 
-            using var output = new InMemoryRandomAccessStream();
-            BitmapEncoder encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
-            encoder.SetSoftwareBitmap(bitmap);
-            await encoder.FlushAsync();
-            output.Seek(0);
+                using var output = new InMemoryRandomAccessStream();
+                BitmapEncoder encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
+                encoder.SetSoftwareBitmap(bitmap);
+                await encoder.FlushAsync();
+                output.Seek(0);
 
-            using var reader = new DataReader(output.GetInputStreamAt(0));
-            await reader.LoadAsync((uint)output.Size);
-            byte[] png = new byte[output.Size];
-            reader.ReadBytes(png);
+                using var reader = new DataReader(output.GetInputStreamAt(0));
+                await reader.LoadAsync((uint)output.Size);
+                var bytes = new byte[output.Size];
+                reader.ReadBytes(bytes);
+                return bytes;
+            });
 
             Cache[url] = png;
             return png;

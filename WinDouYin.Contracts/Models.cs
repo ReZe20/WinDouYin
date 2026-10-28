@@ -209,13 +209,17 @@ public sealed record ImConversation(
     long LastTimeMs, long LastSortUs, string Ticket, int Unread, string PeerUid, string PeerSecUid);
 
 /// <summary>一条私信。<see cref="Content"/> 是原始内容串（类型不同形状不同，由界面/摘要映射去解）；
-/// Refer* 是引用回复那几格，<see cref="ReferServerId"/>/<see cref="ReferSortUs"/> 用来点引用跳回原位。</summary>
+/// Refer* 是引用回复那几格，<see cref="ReferServerId"/>/<see cref="ReferSortUs"/> 用来点引用跳回原位。
+/// 撤回：原消息自己带 <see cref="Recalled"/>（正文已被服务端换成 "Recall Content Hided"）；
+/// 随后那条 type=40001 的提示带 <see cref="RecallTargetServerId"/> 指向原消息，
+/// <see cref="RecallUid"/> 是撤回操作人。</summary>
 public sealed record ImMessage(
     string ConversationId, long ServerId, int Type, int MessageType, string SenderUid, string SenderSecUid,
     string Content, long TimeMs, long SortUs, long Seq, string ClientMessageId, bool IsMine,
     int ReferType = 0, string ReferText = "", string ReferSenderUid = "",
     string ReferSenderSecUid = "", string ReferSenderName = "",
-    long ReferServerId = 0, long ReferSortUs = 0);
+    long ReferServerId = 0, long ReferSortUs = 0,
+    bool Recalled = false, long RecallTargetServerId = 0, string RecallUid = "");
 
 /// <summary>一页历史消息 + 下一页游标（这一页最老那条的排序时间）。</summary>
 public sealed record ImMessagePage(IReadOnlyList<ImMessage> Items, long MinSortUs, bool HasMore);

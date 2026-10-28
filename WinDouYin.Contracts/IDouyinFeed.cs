@@ -199,6 +199,27 @@ public interface IDouyinFeed
 
     Task<IReadOnlyList<string>> SugAsync(string keyword, CancellationToken ct);
 
+    // ── 私信推送（frontier-im WebSocket） ─────────────────────────
+    /// <summary>长连接是否在线。在线时界面可以把轮询降成慢速兜底。</summary>
+    bool ImPushConnected { get; }
+
+    /// <summary>
+    /// 推送来的一条新消息。**在后台线程上抬**——界面收到后要自己切回 UI 线程再动集合。
+    /// </summary>
+    event Action<ImMessage>? ImMessagePushed;
+
+    /// <summary>长连通断变化。**在后台线程上抬**。</summary>
+    event Action? ImPushStateChanged;
+
+    /// <summary>开长连接；登录后调，重复调只确保在跑。</summary>
+    Task StartImPushAsync(CancellationToken ct = default);
+
+    /// <summary>收长连接（退出登录/切号/面板关闭）。</summary>
+    void StopImPush();
+
+    /// <summary>把一条消息按会话列表的摘要口径做成一行字（[表情]/[图片]/[分享]…）。</summary>
+    string ImPreview(ImMessage message);
+
     // ── 私信 ──────────────────────────────────────────────────────
     Task<IReadOnlyList<ImConversation>> ImConversationsAsync(bool force, CancellationToken ct);
 

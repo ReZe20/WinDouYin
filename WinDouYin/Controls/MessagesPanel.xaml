@@ -34,6 +34,18 @@
             <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
         </Style>
 
+        <!-- 展开原文后右边那颗收起钮：24×24 的 Subtle 图标钮，悬停/按下/焦点都交系统。 -->
+        <Style x:Key="ChatRecallCloseStyle"
+               TargetType="Button"
+               BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="Padding" Value="4" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+        </Style>
+
         <!-- 正文卡片：系统卡底 + 1px 描边 + 圆角，把文字与引用框在一起，贴在发言者那一侧。 -->
         <Style x:Key="ChatBodyCardStyle" TargetType="Border">
             <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
@@ -76,12 +88,31 @@
                                Visibility="{x:Bind MineHeaderVisibility}"
                                Style="{StaticResource BodyStrongTextBlockStyle}"
                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                    <Image Visibility="{x:Bind StickerVisibility}"
-                           Source="{x:Bind StickerImage}"
-                           MaxWidth="140"
-                           MaxHeight="140"
-                           HorizontalAlignment="{x:Bind AttachmentAlign}"
-                           Stretch="Uniform" />
+                    <!-- 图片尺寸提前钉死（NaN=上游没给宽高，退回 Auto 由控件自己量）：
+                         行高在第一次布局就定了，图片解码完不会再撑高列表。
+                         外面这层 Border 只干两件事：给右键一块能命中的面（AnimatedSticker 自己没底色，
+                         命中测试进不来——与"无 Background 的 Grid 不可命中"同族），以及挂这枚 ContextFlyout。
+                         菜单里那一枚按 id 摆：正文没带 image_id、地址又在本机清单里对不上的行，收藏不了，
+                         就不摆假项（空盒子由 ContextRequested 顶掉）。 -->
+                    <Border Visibility="{x:Bind StickerVisibility}"
+                            Background="Transparent"
+                            Tag="{x:Bind}"
+                            ContextRequested="OnChatStickerContextRequested"
+                            HorizontalAlignment="{x:Bind AttachmentAlign}">
+                        <Border.ContextFlyout>
+                            <MenuFlyout>
+                                <MenuFlyoutItem Text="{x:Bind StickerFavoriteText, Mode=OneWay}"
+                                                Visibility="{x:Bind StickerCollectVisibility, Mode=OneWay}"
+                                                Tag="{x:Bind}"
+                                                Click="OnChatStickerFavoriteClick" />
+                            </MenuFlyout>
+                        </Border.ContextFlyout>
+                        <controls:AnimatedSticker Url="{x:Bind StickerUrl}"
+                                                  Width="{x:Bind StickerWidth}"
+                                                  Height="{x:Bind StickerHeight}"
+                                                  MaxWidth="140"
+                                                  MaxHeight="140" />
+                    </Border>
                     <Border Visibility="{x:Bind PhotoVisibility}"
                             HorizontalAlignment="{x:Bind AttachmentAlign}"
                             Padding="2"
@@ -91,6 +122,8 @@
                             CornerRadius="{ThemeResource OverlayCornerRadius}">
                         <Border CornerRadius="{ThemeResource ControlCornerRadius}">
                             <Image Source="{x:Bind PhotoImage}"
+                                   Width="{x:Bind PhotoWidth}"
+                                   Height="{x:Bind PhotoHeight}"
                                    MaxWidth="232"
                                    MaxHeight="300"
                                    Stretch="Uniform" />
@@ -112,38 +145,18 @@
                                 <TextBlock Text="{x:Bind ReviewText}"
                                            TextWrapping="Wrap"
                                            Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                <ItemsControl ItemsSource="{x:Bind ReviewImages}">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <StackPanel Orientation="Horizontal" Spacing="4" />
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="ImageSource">
-                                            <Border CornerRadius="{ThemeResource ControlCornerRadius}">
-                                                <Image Source="{Binding}"
-                                                       MaxWidth="100"
-                                                       MaxHeight="100"
-                                                       Stretch="Uniform" />
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                                <ItemsControl ItemsSource="{x:Bind ReviewStickers}">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <StackPanel Orientation="Horizontal" Spacing="4" />
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="ImageSource">
-                                            <Image Source="{Binding}"
-                                                   MaxWidth="80"
-                                                   MaxHeight="80"
-                                                   Stretch="Uniform" />
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                                <!-- 评论配图最多一张（报文里 comment_url 只给一组 url_list），所以直接摆一枚 Image。
+                                     原先那是 ItemsControl：把数组/IReadOnlyList 交上 ItemsSource 会被投影层拒掉
+                                     （第 56 条那族，实测崩在列表布局里、报 InvalidCastException 0x80004002），
+                                     模板里的反射 {Binding} 在 Native AOT 下也是废的。表情条恒空，一并撤掉。 -->
+                                <Border Visibility="{x:Bind ReviewImageVisibility}"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                        HorizontalAlignment="Left">
+                                    <Image Source="{x:Bind ReviewImage}"
+                                           MaxWidth="100"
+                                           MaxHeight="100"
+                                           Stretch="Uniform" />
+                                </Border>
                             </StackPanel>
                             <Border Height="1"
                                     Background="{ThemeResource DividerStrokeColorDefaultBrush}"
@@ -215,12 +228,59 @@
                             </Button>
                         </StackPanel>
                     </Border>
+                    <!-- 撤回提示：平时是一行可点的小字「名称 已撤销」（悬停/焦点交系统 Subtle 按钮）；
+                         点开后原文按普通消息卡摆出来，右边跟一颗关闭按钮收回小字。 -->
+                    <Button Visibility="{x:Bind RecallVisibility}"
+                            Style="{StaticResource ChatQuoteStyle}"
+                            HorizontalAlignment="{x:Bind AttachmentAlign}"
+                            Tag="{x:Bind}"
+                            Click="OnRecallClick"
+                            ToolTipService.ToolTip="{x:Bind RecallHint}">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="{x:Bind Text}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       TextWrapping="Wrap"
+                                       TextAlignment="Left"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="{x:Bind RecallHint}"
+                                       Visibility="{x:Bind RecallHintVisibility}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                        </StackPanel>
+                    </Button>
+                    <StackPanel Orientation="Horizontal"
+                                Spacing="6"
+                                HorizontalAlignment="{x:Bind AttachmentAlign}"
+                                Visibility="{x:Bind RecallBubbleVisibility}">
+                        <Border Style="{StaticResource ChatBodyCardStyle}">
+                            <RichTextBlock controls:EmojiText.Text="{x:Bind RecallOriginalText}"
+                                           TextWrapping="Wrap"
+                                           IsTextSelectionEnabled="True"
+                                           FontSize="14"
+                                           LineHeight="20"
+                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        </Border>
+                        <Button Style="{StaticResource ChatRecallCloseStyle}"
+                                VerticalAlignment="Center"
+                                Tag="{x:Bind}"
+                                Click="OnRecallClick"
+                                ToolTipService.ToolTip="收起原文">
+                            <FontIcon Glyph="&#xE711;" FontSize="12" />
+                        </Button>
+                    </StackPanel>
                     <!-- 时间统一一行放在消息下面，跟着自己/对方贴边。 -->
                     <TextBlock Text="{x:Bind TimeText}"
                                Visibility="{x:Bind TimeVisibility}"
                                HorizontalAlignment="{x:Bind AttachmentAlign}"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    <!-- 发送中：占时间那一行的位置（自己那条贴右），回执到了换回时间。 -->
+                    <ProgressRing Width="12"
+                                  Height="12"
+                                  IsActive="True"
+                                  HorizontalAlignment="{x:Bind AttachmentAlign}"
+                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                  Visibility="{x:Bind SendingVisibility}" />
                 </StackPanel>
                 <PersonPicture Grid.Column="2"
                                Width="32"
@@ -271,25 +331,33 @@
                                Style="{StaticResource SubtitleTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                VerticalAlignment="Center" />
+                    <!-- 这颗原先是"默认按钮 + 自造透明底 + 去边框 + Padding 8"：圆角只剩控件默认那 4 个点，
+                         而且整块比聊天窗右上角那颗（Subtle 32×32）宽一截，两颗关闭钮摆在一个面板里不是一套东西。
+                         现在照那颗逐元素对齐：Subtle 底、32×32、Padding 归零、颜色挂在钮上。 -->
                     <Button Grid.Column="1"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            Padding="8"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Width="32"
+                            Height="32"
+                            Padding="0"
+                            VerticalAlignment="Center"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             x:Uid="Messages_Collapse"
                             Click="OnPanelCloseClick">
                         <FontIcon FontSize="14"
-                                  Glyph="&#xE711;"
-                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                  Glyph="&#xE711;" />
                     </Button>
                 </Grid>
 
                 <Grid Grid.Row="1">
+                    <!-- 列表右端一律让出 16 给滚动条：WinUI 3 那根条是**浮在内容上**的（包内 generic.xaml 实测
+                         ScrollBarSize=16，枚举里没有"占位"那一档，系统设置关掉自动隐藏也只是让它常驻，照样浮）。
+                         不让就是行尾的时间/未读点被它压住。下面聊天窗、表情与表情包两格同一口径。 -->
                     <ListView x:Name="ConversationList"
                               ItemsSource="{x:Bind Messages.Rows}"
                               SelectionMode="None"
                               IsItemClickEnabled="True"
                               ItemClick="OnConversationClick"
-                              Padding="0">
+                              Padding="0,0,16,0">
                         <ListView.ItemContainerStyle>
                             <Style TargetType="ListViewItem">
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -435,7 +503,14 @@
                               ItemsSource="{x:Bind Messages.ChatRows}"
                               ItemTemplateSelector="{StaticResource ChatTemplateSelector}"
                               SelectionMode="None"
-                              Padding="12,2,12,8">
+                              Padding="12,2,16,8">
+                        <!-- 虚拟化：走默认那面 ItemsStackPanel（此前这里塞的是普通 StackPanel＝整块铺开）。
+                             账在两处：一是贴纸——不虚拟化时 50 行全常驻，11 枚动画表情包即使滚出视野也一直在逐帧解码；
+                             虚拟化之后离屏容器被回收，AnimatedSticker 的 Unloaded 自然停表。
+                             二是当初撤虚拟化的理由（进会话要贴底、估算范围会冲过内容尾留一截滚不完的空白）——
+                             那截空白是"手动 ChangeView 到估算的 ScrollableHeight"造出来的，不来自虚拟化本身；
+                             现在落点一律交回 ScrollIntoView(最新一条)，由面板自己去寻那一行并对齐，不会过冲。
+                             估算准不准取决于行高，所以图片/表情包仍按报文宽高提前钉死尺寸。 -->
                         <!-- 会话行不可点、也不出悬停/按下底色：这两档底色原本靠把 ListViewItemBackgroundPointerOver/Pressed
                              收成 Transparent 得来，现在模板里没有那面会读它们的 ListViewItemPresenter（见下面的 ItemContainerStyle），
                              这两枚覆盖成了死键，一并撤掉。选中态本来就不会出现（SelectionMode=None）。 -->
@@ -457,7 +532,12 @@
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="ListViewItem">
-                                            <Grid>
+                                            <Grid x:Name="SendRoot">
+                                                <!-- 发出去那条的进场位移打在模板根的 TranslateTransform 上：不进布局，
+                                                     样条关键帧吃得下，也不用开 EnableDependentAnimation。 -->
+                                                <Grid.RenderTransform>
+                                                    <TranslateTransform x:Name="SendMotion" />
+                                                </Grid.RenderTransform>
                                                 <VisualStateManager.VisualStateGroups>
                                                     <VisualStateGroup x:Name="ChatFlashStates">
                                                         <VisualState x:Name="Normal" />
@@ -474,6 +554,37 @@
                                                                     <LinearDoubleKeyFrame Value="1" KeyTime="0:0:0.180" />
                                                                     <LinearDoubleKeyFrame Value="1" KeyTime="0:0:1.280" />
                                                                     <LinearDoubleKeyFrame Value="0" KeyTime="0:0:1.980" />
+                                                                </DoubleAnimationUsingKeyFrames>
+                                                            </Storyboard>
+                                                        </VisualState>
+                                                    </VisualStateGroup>
+                                                    <!-- 自己发出去的那条：从视口下沿浮上来 12px + 淡入，code-behind 只递
+                                                         GoToState(item, "SendIn")（先落 SendRest 才重播得出来）。
+                                                         曲线取本仓 Fluent 口径的"点到点" cubic-bezier(0.55,0.55,0,1)；
+                                                         淡入 167ms 比位移 250ms 短，落位时字已经实了。 -->
+                                                    <VisualStateGroup x:Name="ChatSendStates">
+                                                        <VisualState x:Name="SendRest" />
+                                                        <VisualState x:Name="SendIn">
+                                                            <Storyboard>
+                                                                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="SendMotion"
+                                                                                               Storyboard.TargetProperty="Y"
+                                                                                               Duration="0:0:0.250">
+                                                                    <SplineDoubleKeyFrame KeyTime="0:0:0" Value="12" />
+                                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.250" Value="0">
+                                                                        <SplineDoubleKeyFrame.KeySpline>
+                                                                            <KeySpline ControlPoint1="0.55,0.55" ControlPoint2="0,1" />
+                                                                        </SplineDoubleKeyFrame.KeySpline>
+                                                                    </SplineDoubleKeyFrame>
+                                                                </DoubleAnimationUsingKeyFrames>
+                                                                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="SendRoot"
+                                                                                               Storyboard.TargetProperty="Opacity"
+                                                                                               Duration="0:0:0.167">
+                                                                    <SplineDoubleKeyFrame KeyTime="0:0:0" Value="0" />
+                                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.167" Value="1">
+                                                                        <SplineDoubleKeyFrame.KeySpline>
+                                                                            <KeySpline ControlPoint1="0.55,0.55" ControlPoint2="0,1" />
+                                                                        </SplineDoubleKeyFrame.KeySpline>
+                                                                    </SplineDoubleKeyFrame>
                                                                 </DoubleAnimationUsingKeyFrames>
                                                             </Storyboard>
                                                         </VisualState>
@@ -536,8 +647,8 @@
                       AllowDrop="True"
                       DragOver="OnComposerDragOver"
                       Drop="OnComposerDrop"
-                      Padding="12,8,12,12"
-                      RowSpacing="8">
+                      Padding="12,6,12,8"
+                      RowSpacing="6">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
@@ -552,9 +663,9 @@
                          改这格要两份成对搬）。高度都不写死：随输入折行自动长高，到 MaxHeight 后内部滚动，
                          清空后缩回。 -->
                     <RichEditBox x:Name="ChatInput"
-                                 MinHeight="40"
+                                 MinHeight="32"
                                  MaxHeight="120"
-                                 Padding="10,8,6,8"
+                                 Padding="10,5,6,5"
                                  FontSize="14"
                                  AcceptsReturn="True"
                                  TextWrapping="Wrap"
@@ -565,31 +676,113 @@
                                  KeyDown="OnChatInputKeyDown">
                         <FlyoutBase.AttachedFlyout>
                             <!-- 表情面板走系统 Flyout：卡面、圆角、描边、阴影都由 FlyoutPresenter 出；
-                                 Transient 让点外面收起，AllowFocusOnInteraction=False 让输入框不被抢焦点。
-                                 内容只定宽高，不再套第二层卡。
+                                 Transient 让点外面收起。内容只定宽高，不再套第二层卡。
+                                 AllowFocusOnInteraction 现在是 True：顶部那枚常驻搜索框要能点进去打字，
+                                 开着这一档点弹层就会把焦点从主输入框拿走——所以 Closed 里把焦点还给 ChatInput
+                                 （选完表情接着打字的观照旧）。
                                  ShouldConstrainToRootBounds 不在下面这枚 Flyout 上了：它挪进 MessagesPanel.xaml.cs
                                  的 #if !HAS_UNO 分支——Uno 没实现这枚属性（Uno0001），XAML 又没法条件编译。 -->
                             <Flyout x:Name="PickerFlyout"
                                     Placement="Top"
                                     ShowMode="Transient"
-                                    AllowFocusOnInteraction="False"
-                                    Opened="OnPickerFlyoutOpened">
-                                <Grid Width="320"
-                                      Height="300"
+                                    AllowFocusOnInteraction="True"
+                                    Opened="OnPickerFlyoutOpened"
+                                    Closed="OnPickerFlyoutClosed">
+                                <!-- 顶部那条白条＝整块面板的高度把手：按住上下拖改高度，松手写进 AppSettings.PickerHeight。
+                                     高度只夹常量上下限（AppSettings.PickerMinHeight/PickerMaxHeight，上限是固定值）；
+                                     窗口很矮时超出边界那一截由系统裁（ShouldConstrainToRootBounds）。
+                                     PickerHost 的 Height 由代码给＝记的内容高度＋把手那三行（白条 14 + 搜索框 32 + 三道间距 4）
+                                     ＝内容 +58；XAML 上这个 358 只是"没拖过"时的默认样子（300 内容 + 58）。 -->
+                                <Grid x:Name="PickerHost"
+                                      Width="320"
+                                      Height="358"
                                       RowSpacing="4">
+                                    <Grid.Resources>
+                                        <!-- 两枚 SelectorBar 与上方的空隙：系统口径是 SelectorBar Padding=0,4
+                                             加每枚 SelectorBarItem Padding=12,10,12,7（上 10 下 7，7 是给选中条留的），
+                                             叠起来这一格顶部白占 14px。这里把条自身内边距归零、枚的上边距收到 4，
+                                             下边距照系统留着，别把选中条顶歪。 -->
+                                        <Style TargetType="SelectorBarItem">
+                                            <Setter Property="Padding" Value="12,4,12,7" />
+                                        </Style>
+                                    </Grid.Resources>
+                                    <!-- 改名弹层：整块面板只有这一份实例，挂在 PickerHost 上只是给 XAML 一个落点。
+                                         真显示时按 ShowAt(用户右键的那枚卡) 定位——所以它永远贴着那张卡，
+                                         再加上卡面那张图摆在框里，"在给哪一枚起名"一眼对得上（原先那发 ContentDialog
+                                         居中盖在整页上，与卡没有任何视觉关系）。
+                                         只由用户手点那条链打开，见 MessagesPanel.xaml.cs 的 OnStickerRenameClick。 -->
+                                    <FlyoutBase.AttachedFlyout>
+                                        <Flyout x:Name="RenameFlyout"
+                                                Placement="Top"
+                                                AllowFocusOnInteraction="True">
+                                            <StackPanel Width="220" Spacing="8">
+                                                <TextBlock x:Uid="Messages_RenameTitle"
+                                                           Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                <Image x:Name="RenamePreview"
+                                                       Height="58"
+                                                       Stretch="Uniform"
+                                                       HorizontalAlignment="Center" />
+                                                <TextBox x:Name="RenameBox"
+                                                         x:Uid="Messages_RenameBox"
+                                                         KeyDown="OnRenameBoxKeyDown" />
+                                                <StackPanel Orientation="Horizontal"
+                                                            Spacing="8"
+                                                            HorizontalAlignment="Right">
+                                                    <Button x:Uid="Messages_RenameSave"
+                                                            Style="{StaticResource AccentButtonStyle}"
+                                                            Click="OnRenameSaveClick" />
+                                                    <Button x:Uid="Messages_RenameCancel"
+                                                            Click="OnRenameCancelClick" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Flyout>
+                                    </FlyoutBase.AttachedFlyout>
                                     <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="*" />
                                     </Grid.RowDefinitions>
+                                    <Border x:Name="PickerResizeBar"
+                                            Height="14"
+                                            Background="Transparent"
+                                            PointerPressed="OnPickerBarPressed"
+                                            PointerMoved="OnPickerBarMoved"
+                                            PointerReleased="OnPickerBarReleased"
+                                            PointerCaptureLost="OnPickerBarCaptureLost">
+                                        <Border Width="36"
+                                                Height="4"
+                                                VerticalAlignment="Center"
+                                                CornerRadius="2"
+                                                Background="{ThemeResource TextFillColorDisabledBrush}" />
+                                    </Border>
+                                    <!-- 常驻搜索框：挂在弹层最上面（白条把手下面、一级页签上面），四个页签都看得见。
+                                         防抖打在框上（停手 150ms 算提交一次，回车＝不等防抖立刻提交），
+                                         提交按当下那一格分流：「表情」＝本地滤整张表（不走网络）；
+                                         「表情包」＝切到搜索那一格发那一发。
+                                         最近/收藏/热门那三格不吃这个词，照旧各自显示自己的列表。
+                                         原先这枚框长在搜索页签里面，而且因为 Flyout 关着 AllowFocusOnInteraction
+                                         根本打不进字——现在那两件事一起解决了。 -->
+                                    <!-- 高与内边距都不写死：上一版钉 Height=28 + Padding=10,0，可系统那枚 TextBox 的
+                                         MinHeight 就是 32（TextControlThemeMinHeight），28 被顶回去、上下内边距却是 0，
+                                         字就贴在框子上沿，而右边那颗清除钮是垂直居中的——两者错位就是这么来的。
+                                         现在交给系统：32 高 + TextControlThemePadding(10,5,6,6)，字与钮同一条中线。 -->
+                                    <TextBox x:Name="PickerSearchBox"
+                                             Grid.Row="1"
+                                             x:Uid="Messages_PickerSearchBox"
+                                             TextChanged="OnPickerSearchTextChanged"
+                                             KeyDown="OnPickerSearchKeyDown" />
                                     <SelectorBar x:Name="PickerTabs"
+                                                 Grid.Row="2"
+                                                 Padding="0"
                                                  SelectionChanged="OnPickerTabChanged">
                                         <SelectorBarItem x:Name="EmojiTab" x:Uid="Messages_EmojiTab" IsSelected="True" Tapped="OnPickerTabItemTapped" />
                                         <SelectorBarItem x:Name="StickerTab" x:Uid="Messages_StickerTab" Tapped="OnPickerTabItemTapped" />
                                     </SelectorBar>
-                                    <Grid Grid.Row="1">
+                                    <Grid Grid.Row="3">
                                         <ScrollViewer x:Name="EmojiPane"
                                                       VerticalScrollBarVisibility="Auto"
-                                                      Padding="0,0,8,0">
+                                                      Padding="0,0,16,0">
                                             <StackPanel x:Name="EmojiHost" />
                                         </ScrollViewer>
 
@@ -598,12 +791,12 @@
                                               RowSpacing="4">
                                             <Grid.RowDefinitions>
                                                 <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="Auto" />
                                                 <RowDefinition Height="*" />
                                                 <RowDefinition Height="Auto" />
                                             </Grid.RowDefinitions>
 
                                             <SelectorBar x:Name="StickerTabs"
+                                                         Padding="0"
                                                          SelectionChanged="OnStickerTabChanged">
                                                 <SelectorBarItem x:Name="RecentStickerTab" x:Uid="Messages_RecentStickerTab" Tapped="OnPickerTabItemTapped" />
                                                 <SelectorBarItem x:Name="FavoriteStickerTab" x:Uid="Messages_FavoriteStickerTab" Tapped="OnPickerTabItemTapped" />
@@ -611,30 +804,9 @@
                                                 <SelectorBarItem x:Name="SearchStickerTab" x:Uid="Messages_SearchStickerTab" Tapped="OnPickerTabItemTapped" />
                                             </SelectorBar>
 
-                                            <Grid x:Name="StickerSearchRow"
-                                                  Grid.Row="1"
-                                                  ColumnSpacing="6"
-                                                  Visibility="{x:Bind Messages.StickerSearchVisibility, Mode=OneWay}">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBox x:Name="StickerSearchBox"
-                                                         Height="32"
-                                                         Padding="10,0"
-                                                         FontSize="13"
-                                                         x:Uid="Messages_StickerSearchBox"
-                                                         KeyDown="OnStickerSearchKeyDown" />
-                                                <Button Grid.Column="1"
-                                                        x:Uid="Messages_StickerSearch"
-                                                        Height="32"
-                                                        Padding="12,0"
-                                                        Click="OnStickerSearchClick" />
-                                            </Grid>
-
-                                            <Grid Grid.Row="2">
+                                            <Grid Grid.Row="1">
                                                 <ScrollViewer VerticalScrollBarVisibility="Auto"
-                                                              Padding="0,0,8,0">
+                                                              Padding="0,0,16,0">
                                                     <ItemsRepeater ItemsSource="{x:Bind Messages.StickerItems}">
                                                         <ItemsRepeater.Layout>
                                                             <UniformGridLayout MinItemWidth="72"
@@ -651,13 +823,17 @@
                                                                         Background="Transparent"
                                                                         BorderThickness="0"
                                                                         HorizontalContentAlignment="Center"
-                                                                        ToolTipService.ToolTip="{x:Bind DisplayName}"
+                                                                        ToolTipService.ToolTip="{x:Bind DisplayName, Mode=OneWay}"
+                                                                        Loaded="OnStickerTileLoaded"
                                                                         Click="OnStickerClick">
                                                                     <Button.ContextFlyout>
                                                                         <MenuFlyout>
                                                                             <MenuFlyoutItem Text="{x:Bind FavoriteText, Mode=OneWay}"
                                                                                             Tag="{x:Bind Id}"
                                                                                             Click="OnStickerFavoriteClick" />
+                                                                            <MenuFlyoutItem x:Uid="Messages_RenameSticker"
+                                                                                            Tag="{x:Bind Id}"
+                                                                                            Click="OnStickerRenameClick" />
                                                                         </MenuFlyout>
                                                                     </Button.ContextFlyout>
                                                                     <StackPanel Spacing="2"
@@ -666,7 +842,7 @@
                                                                                Width="58"
                                                                                Height="58"
                                                                                Stretch="Uniform" />
-                                                                        <TextBlock Text="{x:Bind DisplayName}"
+                                                                        <TextBlock Text="{x:Bind DisplayName, Mode=OneWay}"
                                                                                    FontSize="11"
                                                                                    MaxWidth="68"
                                                                                    HorizontalAlignment="Center"
@@ -697,7 +873,7 @@
                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                             </Grid>
 
-                                            <Button Grid.Row="3"
+                                            <Button Grid.Row="2"
                                                     x:Uid="Messages_SeeMore"
                                                     HorizontalAlignment="Center"
                                                     Padding="10,2"
