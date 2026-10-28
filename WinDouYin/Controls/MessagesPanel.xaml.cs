@@ -11,7 +11,10 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Storage.Streams;
 using Windows.System;
 using Windows.UI.Core;
+// Windows.System 里那枚 UWP 的 DispatcherQueueTimer 与 WinUI 这枚同名，这里只认 WinUI 的（VirtualKey 仍借前者的包）
+using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 using WinDouYin.Contracts;
+using WinDouYin.Service;
 using WinDouYin.ViewModels;
 using WinDouYin.Views;
 
@@ -30,6 +33,33 @@ public sealed partial class MessagesPanel : UserControl
 
     private bool _emojiBuilt;
     private bool _sending;
+
+    /// <summary>搜索框的防抖：整枚框一个节奏（不分页签），停手这么久才算提交一次。</summary>
+    private const int PickerSearchDebounceMs = 150;
+
+    private DispatcherQueueTimer? _searchDebounceTimer;
+
+    /// <summary>同一张官方表情图复用同一份 ImageSource：本地过滤会重铺整张表，跟着重新解码就是白干。</summary>
+    private readonly Dictionary<string, ImageSource> _emojiImages = new(StringComparer.Ordinal);
+
+    /// <summary>聊天列表的常驻跟底定时器：在聊天窗里一直跑，已经贴底就什么都不做（见 <see cref="ScrollChatToEnd"/>）。</summary>
+    private DispatcherQueueTimer? _chatFollowTimer;
+    private ScrollViewer? _chatScroll;
+    private double _lastScrollOffset;
+    private double _lastExtent = -1;
+    private int _settledTicks;
+    private bool _stickToBottom;
+
+    /// <summary>面板开着时的实时刷新定时器（推送兜底轮询）；面板收起就停。</summary>
+    private DispatcherQueueTimer? _liveTimer;
+    private bool _liveBusy;
+    private int _liveTick;
+
+    /// <summary>推送事件只往 UI 线程转一次；换号会重挂门面，按实例对账，别只记一个 bool。</summary>
+    private IDouyinFeed? _wiredFeed;
+
+    /// <summary>实时刷新节拍：聊天窗拉最新一页（每拍）、列表页拉会话摘要（每两拍）。想更勤/更省就改这一个数。</summary>
+    private static readonly TimeSpan LiveInterval = TimeSpan.FromMilliseconds(2500);
 
     /// <summary>当前正放着落点高亮的那一个列表项容器（换会话、关面板、重铺列表时都要掐回 Normal，免得留着半截动画）。</summary>
     private ListViewItem? _flashedItem;
@@ -58,8 +88,12 @@ public sealed partial class MessagesPanel : UserControl
     public async Task OpenAsync()
     {
         PickerFlyout.Hide();
+        AnimatedSticker.SetSuspended(false);
+        WirePush();
         await Messages.LoadAsync();
         _ = PrefetchPickerAsync();
+        await Messages.StartPushAsync();
+        StartLiveUpdates();
     }
 
     /// <summary>面板一开就把表情表/表情包取上（用户真去点表情时不再等）。失败就等打开时重试。</summary>
@@ -86,19 +120,36 @@ public sealed partial class MessagesPanel : UserControl
         }
     }
 
+    /// <summary>面板收起：停轮询、收表情弹层与高亮、拉上贴纸总闸，撤回留档顺手落盘（在后台线程上等它）。
+    /// 聊天窗与输入框都不动——下次打开还回到原来那个会话。贴纸必须在这里点名停：祖先整条链
+    /// Collapsed 不升 Unloaded，而 WinUI 3 的 UIElement 又没有 IsVisible/IsVisibleChanged 可挂
+    /// （见 <see cref="AnimatedSticker.SetSuspended"/>）。重开由 <see cref="OpenAsync"/> 接上。
+    /// 这里**不叫停私信长连接**：10-27 档位链实测，收它那一点会让 UI 线程被占 235–453ms（关面板的卡顿就是它），
+    /// 而且连接一断，那面 2.5 秒兜底表不再休眠、每拍真拉网络，反而更费。断连在 <see cref="Reset"/>（换号/退出）。</summary>
+    public void Suspend()
+    {
+        Messages.CancelPendingWork();   // 先抬代：在飞的那几发回来就不许再动集合
+        StopLiveUpdates();
+        PickerFlyout.Hide();
+        StopFlash();
+        AnimatedSticker.SetSuspended(true);
+        Messages.FlushLocalArchives();
+    }
+
     /// <summary>收起面板：聊天窗也一并收掉，下次打开回到会话列表。</summary>
     public void Close()
     {
-        PickerFlyout.Hide();
-        StopFlash();
+        Suspend();
         Messages.CloseChat();
         ClearInput();
     }
 
+    /// <summary>换号/退出：整块作废。长连接必须在这里收——上一号的连接留着，
+    /// 下一次开面板会拿它收上一个人的消息。</summary>
     public void Reset()
     {
-        PickerFlyout.Hide();
-        StopFlash();
+        Suspend();
+        Messages.StopPush();
         ClearInput();
         Messages.Reset();
     }
@@ -114,6 +165,7 @@ public sealed partial class MessagesPanel : UserControl
         StopFlash();
         await Messages.OpenChatAsync(row);
         ScrollChatToEnd();
+        SnapChatToBottom();
     }
 
     private void OnChatBackClick(object sender, RoutedEventArgs e)
@@ -154,12 +206,30 @@ public sealed partial class MessagesPanel : UserControl
 
     private void OnPanelCloseClick(object sender, RoutedEventArgs e)
     {
-        Close();
+        // 只报给宿主，收面板由宿主那一条路（CloseMessagesPane）统一做。
+        // 这里以前还顺手调了一次 Close()：于是每点一次 × 走两遍收尾，而且 Close() 里的
+        // CloseChat() 会 ChatRows.Clear()（Reset＝虚拟化列表把全部容器拆掉重建），
+        // 那一下正好压在 SplitView 把宽度还给后面那页的第一帧上。
         CloseRequested?.Invoke(this, EventArgs.Empty);
     }
 
-    private async void OnOlderClick(object sender, RoutedEventArgs e) =>
+    /// <summary>
+    /// 翻更早的消息。这是用户主动往回看，跟底就此撒手（否则重建列表后会被拽回底部）。
+    /// LoadOlder 走的是整表重建（ChatRows 里的行是新对象），虚拟化面板在头部多了一批之后会把视口挪走，
+    /// 所以先把"翻之前那第一条"的 server id 记住，重建完按 server id 找回那一行、把它按回视口，读的位置才不跳。
+    /// </summary>
+    private async void OnOlderClick(object sender, RoutedEventArgs e)
+    {
+        _stickToBottom = false;
+        long anchorId = Messages.ChatRows.Count > 0 ? Messages.ChatRows[0].ServerId : 0;
         await Messages.LoadOlderAsync();
+
+        if (anchorId > 0 && Messages.ChatRows.FirstOrDefault(r => r.ServerId == anchorId) is { } anchor)
+        {
+            // 与 OnQuoteClick 同口径：重建后要等一拍，容器才在这一趟布局里生得出来。
+            DispatcherQueue.TryEnqueue(() => ChatList.ScrollIntoView(anchor));
+        }
+    }
 
     /// <summary>点引用：跳到被回复那条（没加载就先往上翻几页），并把落点那一行淡入淡出高亮一下。</summary>
     private async void OnQuoteClick(object sender, RoutedEventArgs e)
@@ -182,6 +252,15 @@ public sealed partial class MessagesPanel : UserControl
             ChatList.ScrollIntoView(target);
             FlashRow(target);
         });
+    }
+
+    /// <summary>点撤回提示：这一行在「名称 已撤销」与原文之间切换（原文只有本机缓存里有才展得开）。</summary>
+    private void OnRecallClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: ChatMessageRow row })
+        {
+            Messages.ToggleRecall(row.ServerId);
+        }
     }
 
     /// <summary>
@@ -225,16 +304,159 @@ public sealed partial class MessagesPanel : UserControl
             return;
         }
 
+        ApplyPickerHeight();
         FlyoutBase.ShowAttachedFlyout(ChatInput);
     }
 
-    /// <summary>Flyout 打开：按当前选中的页签刷新（表情表建一次，表情包按 tab 取）。</summary>
+    // ── 弹层高度：按住顶部那条白条上下拖 ────────────────────────────────────────────
+    // 记的是"内容高度"（页签+网格那一块，不含白条），这样默认 300 看上去和没做这功能之前一模一样。
+    // 上下限只看常量（PickerMinHeight / PickerMaxHeight）：10-28 用户点名最大高度改固定值、小一点，
+    // 原先第二道"输入框上沿到窗口顶"的实时夹子已去掉——窗口很矮时超出边界那截由系统裁。
+
+    /// <summary>白条那一行占多高。</summary>
+    private const double PickerBarRow = 14;
+
+    /// <summary>顶部常驻搜索框那一行。32 不是挑的数：系统 TextBox 的 <c>MinHeight</c>（TextControlThemeMinHeight）
+    /// 就是 32，XAML 里压到 28 会被顶回去，而上下内边距是我们自己写的 0——字贴到框子上沿，与右边那颗垂直居中的
+    /// 清除钮错开。现在 XAML 不再写高与内边距，这里按系统那一档记账。</summary>
+    private const double PickerSearchRow = 32;
+
+    /// <summary>弹层四行之间共三道 RowSpacing。</summary>
+    private const double PickerRowGap = 4;
+
+    /// <summary>记的是"内容高度"（页签+网格），面板实高还要加上面这些把手＝58。</summary>
+    private const double PickerChrome = PickerBarRow + PickerSearchRow + PickerRowGap * 3;
+
+    private bool _pickerBarDragging;
+    private double _pickerDragStartY;
+    private double _pickerDragStartHeight;
+
+    /// <summary>开面板之前把记着的高度落上去。别等 <c>Opened</c> 再设：那时弹层已经量过一遍，会看见它跳一下。</summary>
+    private void ApplyPickerHeight() => SetPickerContentHeight(AppSettings().PickerHeight);
+
+    private double PickerContentHeight() => PickerHost.Height - PickerChrome;
+
+    private void SetPickerContentHeight(double want) => PickerHost.Height = ClampedPickerHeight(want) + PickerChrome;
+
+    // 这里必须写全 Models.AppSettings：本文件有一枚同名方法 AppSettings()，裸写 AppSettings.X 会撞成 CS0119
+    private double ClampedPickerHeight(double want) =>
+        Math.Clamp(want, Models.AppSettings.PickerMinHeight, Models.AppSettings.PickerMaxHeight);
+
+    private void OnPickerBarPressed(object sender, PointerRoutedEventArgs e)
+    {
+        _pickerDragStartY = e.GetCurrentPoint(null).Position.Y;
+        _pickerDragStartHeight = PickerContentHeight();
+        _pickerBarDragging = PickerResizeBar.CapturePointer(e.Pointer);
+    }
+
+    private void OnPickerBarMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_pickerBarDragging)
+        {
+            return;
+        }
+
+        // 面板挂在输入框上方，长高是往上顶，所以指针往上走（Y 变小）＝高度变大
+        double y = e.GetCurrentPoint(null).Position.Y;
+        SetPickerContentHeight(_pickerDragStartHeight + (_pickerDragStartY - y));
+    }
+
+    private void OnPickerBarReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_pickerBarDragging)
+        {
+            return;
+        }
+
+        _pickerBarDragging = false;
+        PickerResizeBar.ReleasePointerCapture(e.Pointer);
+        AppSettings().PickerHeight = PickerContentHeight();   // 只由真拖过这一下写（与页签记忆同口径）
+    }
+
+    /// <summary>指针被别处抢走（切窗口、被系统打断）：只断手感，不改已落定的高度。这枚事件是老式 PointerEventHandler，参数就是 PointerRoutedEventArgs。</summary>
+    private void OnPickerBarCaptureLost(object sender, PointerRoutedEventArgs e) => _pickerBarDragging = false;
+
+    /// <summary>Flyout 打开：先把页签摆回上一次停的那一格，再按最终选中的那页取数据。</summary>
     private async void OnPickerFlyoutOpened(object? sender, object e)
     {
+        // 程序改选中会抬 SelectionChanged → 排一次刷新；这里先占住那个去重位，免得同一拍刷两遍
+        // （搜索那一格被刷两遍就是多发一发真请求）。数据由下面这一发负责。
+        _pickerRefreshQueued = true;
+        ApplyPickerMemory();
+        _pickerRefreshQueued = false;
         await RefreshPickerAsync();
     }
 
+    private static ViewModels.AppSettingsViewModel AppSettings() =>
+        ((App)Application.Current).ViewModel.AppSettingsVM;
+
+    /// <summary>按设置里的记忆把两级页签摆回去（用户 2026-10-28 点名：点表情按钮要回到上一次那个二级页面）。
+    /// 只动选中，不在这拉数据。</summary>
+    private void ApplyPickerMemory()
+    {
+        ViewModels.AppSettingsViewModel settings = AppSettings();
+        _pickerMemoryApplying = true;   // 摆位这一路会抬 SelectionChanged，可那不是用户点的——按"只由手点写"的口径先立闸
+        try
+        {
+            (settings.PickerTab == "Sticker" ? StickerTab : EmojiTab).IsSelected = true;
+            (settings.StickerPane switch
+            {
+                "Recent" => RecentStickerTab,
+                "Favorite" => FavoriteStickerTab,
+                "Search" => SearchStickerTab,
+                _ => TrendingStickerTab,
+            }).IsSelected = true;
+        }
+        finally
+        {
+            _pickerMemoryApplying = false;
+        }
+    }
+
+    /// <summary>只有用户亲手点页签这一下才写记忆（与评论面板开合同一条口径：程序摆位不写）。</summary>
+    private void RememberPickerTab(SelectorBarItem item)
+    {
+        ViewModels.AppSettingsViewModel settings = AppSettings();
+        if (item == StickerTab || item == EmojiTab)
+        {
+            settings.PickerTab = item == StickerTab ? "Sticker" : "Emoji";
+            return;
+        }
+
+        settings.StickerPane = item switch
+        {
+            var t when t == RecentStickerTab => "Recent",
+            var t when t == FavoriteStickerTab => "Favorite",
+            var t when t == SearchStickerTab => "Search",
+            _ => "Trending",
+        };
+    }
+
     private bool _pickerRefreshQueued;
+
+    /// <summary>程序自己摆页签时立着的一枚闸：这一路抬起来的 SelectionChanged 不算"用户手点"，别写记忆。</summary>
+    private bool _pickerMemoryApplying;
+
+    /// <summary>把两级页签当下选中的那两枚写进记忆。读的是<b>已经落定</b>的 <c>SelectedItem</c>——
+    /// SelectorBar 抛 SelectionChanged 那一刻选中态可能还是旧的（刷新因此挪到下一拍，见
+    /// <see cref="QueuePickerRefresh"/>），记忆跟着挪到同一拍，否则记进去的是上一格。</summary>
+    private void RememberSelection()
+    {
+        if (_pickerMemoryApplying)
+        {
+            return;
+        }
+
+        if (PickerTabs.SelectedItem is SelectorBarItem top)
+        {
+            RememberPickerTab(top);
+        }
+
+        if (StickerTabs.SelectedItem is SelectorBarItem sub)
+        {
+            RememberPickerTab(sub);
+        }
+    }
 
     private void OnPickerTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
@@ -244,7 +466,7 @@ public sealed partial class MessagesPanel : UserControl
         }
 
         // SelectorBar 抛 SelectionChanged 时，item 的选中态可能还没落定；挪到下一拍再读，
-        // 否则第一下点击会按旧页签刷新（表现为要来回切一次才跳对）。
+        // 否则第一下点击会按旧页签刷新（表现为要来回切一次才跳对）。记忆也在那一拍写。
         QueuePickerRefresh();
     }
 
@@ -259,6 +481,7 @@ public sealed partial class MessagesPanel : UserControl
         if (sender is SelectorBarItem item && !item.IsSelected)
         {
             item.IsSelected = true;
+            RememberPickerTab(item);
             QueuePickerRefresh();
         }
     }
@@ -280,6 +503,10 @@ public sealed partial class MessagesPanel : UserControl
                 return;
             }
 
+            // 这一拍读到的才是落定后的选中：记忆挂在这里，正常点击才会写进去。
+            // （原先只挂在 Tapped 那发"补成选中"的兜底里——可正常点击时 IsSelected 早就落定，
+            // 兜底根本不跑，于是二级页签永远记不上。10-28 用户点名。）
+            RememberSelection();
             await RefreshPickerAsync();
         });
     }
@@ -337,17 +564,55 @@ public sealed partial class MessagesPanel : UserControl
             return;
         }
 
-        // 同上：等 SelectorBar 的选中态落定后再按 SelectedItem 取来源。
+        // 同上：等 SelectorBar 的选中态落定后再按 SelectedItem 取来源（记忆也在那一拍写）。
         QueuePickerRefresh();
     }
 
     private async void OnStickerMoreClick(object sender, RoutedEventArgs e) =>
         await Messages.LoadMoreStickersAsync();
 
-    private async void OnStickerSearchClick(object sender, RoutedEventArgs e) =>
-        await Messages.SearchStickersAsync(StickerSearchBox.Text);
+    /// <summary>搜索框提交＝按<b>当前那一格</b>分流，防抖到期与回车走同一双手（回车只是不等防抖）：
+    /// 「表情」＝在已装好的官方表情表里本地滤（官方没有关键词端点，一次给全 214 条，见 <see cref="ApplyEmojiFilter"/>）；
+    /// 「表情包」＝切到搜索那一格发官方那一发，外加按自己起的名字搜本机那本账。
+    /// 最近/收藏/热门那三格不吃这个词，照旧各自显示自己的列表——571/596 枚收藏连名字都没有，
+    /// 拿关键词去滤它们基本滤不出东西，反而看着像坏了。</summary>
+    private async Task SubmitPickerSearchAsync()
+    {
+        string word = PickerSearchBox.Text.Trim();
 
-    private async void OnStickerSearchKeyDown(object sender, KeyRoutedEventArgs e)
+        if (EmojiTab is { IsSelected: true })
+        {
+            // 空词也要理：那意味着"把整张表铺回来"
+            await ShowEmojiAsync();
+            return;
+        }
+
+        if (word.Length == 0)
+        {
+            return;   // 表情包这一侧空词没得搜，别把人从当下那一格甩到搜索格
+        }
+
+        Messages.SetSearchKeyword(word);
+
+        // 摆页签会抬起 SelectionChanged → 那几发刷新先压住，统一由下面这一发负责（同一拍只搜一遍）；
+        // 记忆那枚闸也一起立着：这是搜索框把人送过去的，不是他手点页签，按口径不写进"上次那一格"。
+        _pickerRefreshQueued = true;
+        _pickerMemoryApplying = true;
+        try
+        {
+            StickerTab.IsSelected = true;
+            SearchStickerTab.IsSelected = true;
+        }
+        finally
+        {
+            _pickerRefreshQueued = false;
+            _pickerMemoryApplying = false;
+        }
+
+        await RefreshPickerAsync();
+    }
+
+    private async void OnPickerSearchKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key != VirtualKey.Enter)
         {
@@ -355,7 +620,16 @@ public sealed partial class MessagesPanel : UserControl
         }
 
         e.Handled = true;
-        await Messages.SearchStickersAsync(StickerSearchBox.Text);
+        _searchDebounceTimer?.Stop();   // 立刻提交，顺手掐掉还在排队的那一发
+        await SubmitPickerSearchAsync();
+    }
+
+    /// <summary>弹层开着 AllowFocusOnInteraction（不然搜索框打不进字），点里面就会把焦点从主输入框拿走；
+    /// 关掉时把焦点还回去，"选完表情接着打字"才不断。还在排队的防抖也一起掐掉：面板都关了，那一发没有读者。</summary>
+    private void OnPickerFlyoutClosed(object? sender, object e)
+    {
+        _searchDebounceTimer?.Stop();
+        ChatInput.Focus(FocusState.Programmatic);
     }
 
     private async void OnStickerClick(object sender, RoutedEventArgs e)
@@ -375,27 +649,146 @@ public sealed partial class MessagesPanel : UserControl
         }
     }
 
+    /// <summary>这一行到底摆不摆「收藏表情」，到右键这一刻才最后定：正文带 id 的最省事，没带的（我们
+    /// 在发送体补真 id 之前发出去的那批）再拿地址去本机那份反查表认一次——表情面板的资源可能比这条消息晚到。
+    /// 两边都认不出来就把默认弹层顶掉，否则右键弹出一个空盒子，比不弹还难看。
+    /// <see cref="ContextRequestedEventArgs.Handled"/> 置 true 就是"这一手我自己管"。挂在这层 Border 上是安全的：
+    /// 它不是 ButtonBase，没有那层会把实例处理器吃掉的类处理器（那枚坑见 <see cref="OnStickerTileLoaded"/>）。</summary>
+    private void OnChatStickerContextRequested(UIElement sender, ContextRequestedEventArgs args)
+    {
+        ChatMessageRow? row = sender switch
+        {
+            FrameworkElement { Tag: ChatMessageRow tagged } => tagged,
+            FrameworkElement { DataContext: ChatMessageRow ctx } => ctx,
+            _ => null,
+        };
+
+        if (row is null || !row.TryResolveStickerId())
+        {
+            args.Handled = true;
+        }
+    }
+
+    /// <summary>聊天里对一枚贴纸右键「进收藏」：id/uri/图址是解这条正文时存下的（<see cref="ChatMessageRow.StickerId"/>），
+    /// 走的是表情面板那一侧同一条 collect 写链，不另开第二条。</summary>
+    private async void OnChatStickerFavoriteClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem { Tag: ChatMessageRow row })
+        {
+            await Messages.CollectChatStickerAsync(row);
+        }
+    }
+
+    /// <summary>卡一 realize 就自己把"按下"这一手挂上。<b>XAML 里写 <c>PointerPressed=</c> 是没用的</b>：
+    /// ButtonBase 的类处理器会把 PointerPressed 标成已处理（它靠这一手抬 Click），同一元素上的实例处理器
+    /// 压根轮不到——10-28 那枚探针一行都没落进日志就是这个原因，白误判一轮"右键没命中"。
+    /// <c>AddHandler(..., handledEventsToo:true)</c> 才是这一族的正解（Uno 的 XAML 里连
+    /// <c>PreviewPointerPressed</c> 都不给挂，闸门验过）。虚拟化会反复 Loaded，先 Remove 再 Add，别叠。</summary>
+    private void OnStickerTileLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button tile)
+        {
+            return;
+        }
+
+        var handler = new PointerEventHandler(OnStickerTilePointerPressed);
+        tile.RemoveHandler(PointerPressedEvent, handler);
+        tile.AddHandler(PointerPressedEvent, handler, handledEventsToo: true);
+    }
+
+    /// <summary>改名弹层要贴着的那枚卡：在这枚卡上**按下右键**那一刻记下它。
+    /// 代价：Shift+F10 那一手不经过这里，<see cref="_renameAnchor"/> 是空的 → 弹层退回贴在面板上。</summary>
+    private void OnStickerTilePointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(null).Properties.IsRightButtonPressed)
+        {
+            return;
+        }
+
+        _renameAnchor = sender as FrameworkElement;
+    }
+
+    private StickerItem? _renaming;
+    private FrameworkElement? _renameAnchor;
+
+    /// <summary>右键「自定义名称」→ 弹层贴着这枚卡。框里只预填"自己起过的"那个名字，官方原名不填——
+    /// 否则一保存就把原名钉成了一枚清不掉的覆写；留空＝撤掉覆写（服务端没有改名这个口，见 <see cref="ImStickerNameStore"/>）。</summary>
+    private void OnStickerRenameClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuFlyoutItem { Tag: string id }
+            || Messages.StickerItems.FirstOrDefault(s => s.Id == id) is not { } item)
+        {
+            return;
+        }
+
+        _renaming = item;
+        RenamePreview.Source = item.Image;
+        RenameBox.Text = item.CustomName;
+        RenameBox.MaxLength = ImStickerNameStore.MaxNameLength;   // 上限只认账本那一枚常量，XAML 里不抄第二份
+
+        // 整块面板只有那一份改名弹层（挂在 PickerHost 上，见 XAML 注释），显示时按当下这枚卡定位。
+        // 填内容放在 ShowAt 之前、不挂 Opening：弹层里那几枚控件是面板加载时就建好的对象树，
+        // 提前写一样能显示；而 <c>Opening</c> 那枚事件的 sender 两边声明不一致（WinUI 是 FlyoutBase、
+        // Uno 是 object），共享文件里挂它必倒一边。
+        FlyoutBase.GetAttachedFlyout(PickerHost)?.ShowAt(_renameAnchor ?? PickerHost);
+
+        // 刚 ShowAt 那一下焦点还进不去弹层里的框；挪下一拍，顺手全选——改名就是要在原名上盖一层。
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            RenameBox.Focus(FocusState.Programmatic);
+            RenameBox.SelectAll();
+        });
+    }
+
+    private void OnRenameBoxKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter)
+        {
+            e.Handled = true;
+            CommitRename();
+        }
+        else if (e.Key == VirtualKey.Escape)
+        {
+            e.Handled = true;
+            RenameFlyout.Hide();
+        }
+    }
+
+    private void OnRenameSaveClick(object sender, RoutedEventArgs e) => CommitRename();
+
+    private void OnRenameCancelClick(object sender, RoutedEventArgs e) => RenameFlyout.Hide();
+
+    /// <summary>落名收弹层。留空＝撤掉自定义、回到官方原名（与 <see cref="ImStickerNameStore.SetName"/> 同口径）。</summary>
+    private void CommitRename()
+    {
+        if (_renaming is { } item)
+        {
+            Messages.SetStickerName(item.Sticker, RenameBox.Text);
+        }
+
+        RenameFlyout.Hide();
+    }
+
     private async Task ShowEmojiAsync()
     {
         if (_emojiBuilt)
         {
-            SetPickerStatus(string.Empty);
+            // 表早就在内存里了，但词可能在「表情包」那一格期间改过：回到这一格按当下的词重铺一遍
+            ApplyEmojiFilter();
             return;
         }
 
         SetPickerStatus("正在读取官方表情…");
         try
         {
-            IReadOnlyList<EmojiItem> list = await Messages.EnsureEmojisAsync();
-            if (list.Count == 0)
+            if (await Messages.EnsureEmojisAsync() is not { Count: > 0 })
             {
                 SetPickerStatus("表情表是空的");
                 return;
             }
 
-            BuildEmojiRows(list);
             _emojiBuilt = true;
-            SetPickerStatus(string.Empty);
+            ApplyEmojiFilter();
         }
         catch (Exception ex)
         {
@@ -403,23 +796,69 @@ public sealed partial class MessagesPanel : UserControl
         }
     }
 
+    /// <summary>
+    /// 顶部搜索框的词落到「表情」这一格＝<b>纯本地过滤</b>：官方 <c>emoji/list</c> 一次给全（hide=0 那 214 条）、
+    /// 根本没有关键词端点，所以表一装好就地按码里的中文滤（<c>[微笑]</c>），不走网络。
+    /// 认的是<b>框里当下那串</b>；空词＝铺回整张表。
+    /// </summary>
+    private void ApplyEmojiFilter()
+    {
+        string word = PickerSearchBox.Text.Trim();
+        IReadOnlyList<EmojiItem> hits = word.Length == 0
+            ? EmojiCatalog.List
+            : [.. EmojiCatalog.List.Where(e => e.Code.Contains(word, StringComparison.OrdinalIgnoreCase))];
+
+        BuildEmojiRows(hits);
+        SetPickerStatus(word.Length > 0 && hits.Count == 0 ? $"没有名字里有「{word}」的表情" : string.Empty);
+    }
+
+    /// <summary>
+    /// 搜索框的防抖打在<b>框</b>上，不挑页签：每次按键都把那一发定时器停掉重开，停手 <see cref="PickerSearchDebounceMs"/>
+    /// 才算提交一次，到期走 <see cref="SubmitPickerSearchAsync"/>（按当下那一格分流）。
+    /// 回车是同一条路，只是不等防抖。
+    /// </summary>
+    private void OnPickerSearchTextChanged(object sender, TextChangedEventArgs args)
+    {
+        if (_searchDebounceTimer is null)
+        {
+            _searchDebounceTimer = DispatcherQueue.CreateTimer();
+            _searchDebounceTimer.Interval = TimeSpan.FromMilliseconds(PickerSearchDebounceMs);
+            _searchDebounceTimer.IsRepeating = false;
+            _searchDebounceTimer.Tick += async (_, _) =>
+            {
+                _searchDebounceTimer!.Stop();
+                await SubmitPickerSearchAsync();
+            };
+        }
+
+        _searchDebounceTimer.Stop();
+        _searchDebounceTimer.Start();
+    }
+
     private void BuildEmojiRows(IReadOnlyList<EmojiItem> list)
     {
         EmojiHost.Children.Clear();
         var rows = new StackPanel { Spacing = 2 };
-        StackPanel? row = null;
+        Grid? row = null;
         for (int i = 0; i < list.Count; i++)
         {
             if (i % EmojiPerRow == 0)
             {
-                row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+                // 一行八格用八等分的 Grid，不用横 StackPanel：StackPanel 里那八枚是定宽 34，
+                // 一行只有 286 宽，右边空出来那一截正好落在滚动条脚下——"条离列表太远"就是这么来的。
+                // （本来想用 UniformGrid，Uno 闸门当场回了 CS0246：那份实现里没这枚控件。）
+                row = new Grid { ColumnSpacing = 2 };
+                for (int c = 0; c < EmojiPerRow; c++)
+                {
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                }
+
                 rows.Children.Add(row);
             }
 
             EmojiItem emoji = list[i];
             var button = new Button
             {
-                Width = 34,
                 Height = 34,
                 Padding = new Thickness(0),
                 Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
@@ -428,15 +867,27 @@ public sealed partial class MessagesPanel : UserControl
                 {
                     Width = 24,
                     Height = 24,
-                    Source = new BitmapImage(new Uri(emoji.ImageUrl)),
+                    Source = EmojiImageOf(emoji.ImageUrl),
                 },
             };
             ToolTipService.SetToolTip(button, emoji.Code);
             button.Click += async (_, _) => await InsertEmojiAsync(emoji);
+            Grid.SetColumn(button, i % EmojiPerRow);
             row!.Children.Add(button);
         }
 
         EmojiHost.Children.Add(rows);
+    }
+
+    private ImageSource EmojiImageOf(string url)
+    {
+        if (!_emojiImages.TryGetValue(url, out ImageSource? image))
+        {
+            image = new BitmapImage(new Uri(url));
+            _emojiImages[url] = image;
+        }
+
+        return image;
     }
 
     private void SetPickerStatus(string text)
@@ -476,19 +927,47 @@ public sealed partial class MessagesPanel : UserControl
         try
         {
             ITextSelection selection = ChatInput.Document.Selection;
+            // 光标处原本的字号/颜色，插完标签要照原样还回去。
+            // 不能拿 Document.GetDefaultCharacterFormat() 当"原本"：那份文档默认不跟着 XAML 的 FontSize 走
+            // （RichEditBox 里它回 0），照它还回去＝后面打的字全塌成 1 个点高——输入框看着是空的。
+            float typingSize = selection.CharacterFormat.Size;
+            var typingColor = selection.CharacterFormat.ForegroundColor;
+            int caretBefore = selection.StartPosition;   // 图落在这一位，占一枚 U+FFFC
             using var stream = new InMemoryRandomAccessStream();
             await stream.WriteAsync(png.AsBuffer());
             stream.Seek(0);
             selection.InsertImage(EmojiSize, EmojiSize, EmojiAscent, VerticalCharacterAlignment.Baseline, emoji.Code, stream);
 
+            // 实测（10-28 探针，mf.log）：InsertImage 之后插入点**留在图片之前**——标签直接写到了图的左边，
+            // 光标也停在图前（就是用户看到的"表情前面一根小杠"），删图之后那枚标签没人认领（"残留"）。
+            // 图片正好占一枚 U+FFFC，所以先把插入点挪到它右边，再落标签。
+            int imageEnd = caretBefore + 1;
+            selection.SetRange(imageEnd, imageEnd);
             selection.SetText(TextSetOptions.None, ((char)(EmojiTagBase + index)).ToString());
+
+            // SetText 之后范围收起在标签后面，直接上格式只会改"待输入格式"（标签自己没吃到）——
+            // 所以先把标签那一枚圈出来，再上 1 个点 + 透明。
+            selection.SetRange(imageEnd, imageEnd + 1);
             selection.CharacterFormat.Size = 1;
             selection.CharacterFormat.ForegroundColor = Microsoft.UI.Colors.Transparent;
-            selection.Collapse(false);
+            selection.SetRange(imageEnd + 1, imageEnd + 1);   // 光标停在标签右边：接着打字打在表情后面
 
-            ITextCharacterFormat normal = ChatInput.Document.GetDefaultCharacterFormat();
-            selection.CharacterFormat.Size = normal.Size;
-            selection.CharacterFormat.ForegroundColor = normal.ForegroundColor;
+            if (typingSize <= 0f)
+            {
+                // 空框第一次插表情时光标处可能压根没字号：退回控件自己的 FontSize。
+                // CharacterFormat.Size 的单位是「点」，XAML 的 FontSize 是 px（1px = 0.75pt）。
+                typingSize = (float)ChatInput.FontSize * 72f / 96f;
+            }
+
+            if (typingColor.A == 0 && ChatInput.Foreground is SolidColorBrush typingBrush)
+            {
+                // 同一条地雷的另一半：空框里读回来的前景是全透明（A=0，跟 Size 回 0 是一族），
+                // 照它还回去＝标签后面打的字全透明，输入框看着是空的、字其实都在。
+                typingColor = typingBrush.Color;
+            }
+
+            selection.CharacterFormat.Size = typingSize;
+            selection.CharacterFormat.ForegroundColor = typingColor;
 
             ChatInput.Focus(FocusState.Programmatic);
             UpdateSendState();
@@ -497,6 +976,55 @@ public sealed partial class MessagesPanel : UserControl
         {
             SetPickerStatus("这个表情插不进去：" + ex.Message);
         }
+#endif
+    }
+
+    /// <summary>
+    /// 一次退格删掉一枚表情。图（U+FFFC）与紧跟它右边的透明标签是**两枚字符**，控件自己只会先吃掉
+    /// 看不见的那枚——10-28 日志实测：第一发退格后 长度 3→2、只剩 [U+FFFC][CR]，画面一动不动
+    /// （就是"要按两次"）。这里把两枚一起圈进选区、**不拦事件**，让控件照它最拿手的"选中一段再退格"去删：
+    /// 不能自己删——SetText("") 盖不住对象字符（上面 InsertImage 那段实测过，标签就是这么落到图左边的）。
+    /// 挂 PreviewKeyDown：退格归控件处理，冒泡那一路轮不到实例处理器（多行框 Enter 的同款地雷）。
+    /// 同一枚处理器还管 Ctrl+V 带图：RichEditBox 的粘贴是它内部那套 Win32 加速键做的，XAML 里 Handled 拦不住
+    /// （实测吞不掉：截图照样嵌进文档，输入框里凭空多出一张大图）。所以改成「让它粘，粘完按原样贴回去」：
+    /// 按下这一刻先记下框里的正文，图取去待发条，等粘贴落地再把正文写回去——SetText 是整篇替换，
+    /// 那张嵌进来的图（在正文里表现为一串段落符，实测 420×260 的截图占 550 个 \r）跟着一起没了。
+    /// Skia 档两样都不掺和：那边的输入框是纯文本影子控件，图嵌不进去、标签也插不进去。
+    /// </summary>
+    private void OnChatInputPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+#if !HAS_UNO
+        if (e.Key == VirtualKey.V
+            && InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down)
+            && ClipboardCarriesImage())
+        {
+            // 纯文字那一路不进门，照旧交给控件自己粘
+            ChatInput.Document.GetText(TextGetOptions.None, out _docBeforePaste);
+            _pasteUndoPending = true;
+            _ = TakeClipboardAsync();
+            return;
+        }
+
+        if (e.Key != VirtualKey.Back)
+        {
+            return;
+        }
+
+        var doc = ChatInput.Document;   // ITextDocument 在投影里是受限访问，别写类型名
+        var selection = doc.Selection;
+        int caret = selection.StartPosition;
+        if (caret != selection.EndPosition || caret < 2)
+        {
+            return;   // 用户已经在选字／光标前凑不齐"图＋标签"这一对，别插手
+        }
+
+        doc.GetRange(caret - 1, caret).GetText(TextGetOptions.None, out string head);
+        if (head.Length == 0 || !IsEmojiTag(head[0]))
+        {
+            return;   // 左边不是表情标签：普通退格
+        }
+
+        selection.SetRange(caret - 2, caret);
 #endif
     }
 
@@ -536,37 +1064,65 @@ public sealed partial class MessagesPanel : UserControl
 
     private void OnChatInputTextChanged(object sender, RoutedEventArgs e)
     {
+#if !HAS_UNO
+        RepairTypingFormat();
+#endif
         UpdateSendState();
     }
 
-    /// <summary>
-    /// Ctrl+V 带图时：RichEditBox 的粘贴是它内部那套 Win32 加速键做的，XAML 里 Handled 拦不住
-    /// （实测吞不掉：截图照样嵌进文档，输入框里凭空多出一张大图）。所以改成「让它粘，粘完按原样贴回去」：
-    /// 按下这一刻先记下框里的正文，图取去待发条，等粘贴落地再把正文写回去——SetText 是整篇替换，
-    /// 那张嵌进来的图（在正文里表现为一串段落符，实测 420×260 的截图占 550 个 \r）跟着一起没了。
-    /// Skia 档不掺和：那边的输入框是纯文本影子控件，图本来就嵌不进去。
-    /// </summary>
-    private void OnChatInputPreviewKeyDown(object sender, KeyRoutedEventArgs e)
-    {
 #if !HAS_UNO
-        if (e.Key != VirtualKey.V
-            || !InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down))
+    /// <summary>
+    /// 表情标签那一枚字符是 <b>1 个点高 + 全透明</b>的，光标停在它后面时，"接下来要打的字"会顺着左边那枚字符的格式走
+    /// ——删掉表情之后接着打字，字就跟着塌成 1px 透明（框看着是空的，其实字都在）。
+    /// 这里不追是哪一步把格式带偏的（插完标签那一下、删掉图之后、还是发送失败还字那一下），
+    /// 只认这两枚签名：光标收起、待输入格式小于 2 个点或前景全透明 → 按控件自己的字号/前景纠正回来。
+    /// 收着判定是为了绝不误伤：正常打字（14px＝10.5 点、不透明）一次都不会进这个分支。
+    /// </summary>
+    private void RepairTypingFormat()
+    {
+        ITextSelection caret = ChatInput.Document.Selection;
+        if (caret.StartPosition != caret.EndPosition)
+        {
+            return;   // 有选区：那是用户在选字，别改他的格式
+        }
+
+        var format = caret.CharacterFormat;
+        bool sizeCollapsed = format.Size < 2f;
+        bool colorInvisible = format.ForegroundColor.A == 0;
+        if (!sizeCollapsed && !colorInvisible)
         {
             return;
         }
 
-        if (!ClipboardCarriesImage())
+        if (sizeCollapsed)
         {
-            return;   // 纯文字，照旧交给控件自己粘
+            format.Size = (float)ChatInput.FontSize * 72f / 96f;   // Size 单位是「点」，XAML FontSize 是 px
         }
 
-        ChatInput.Document.GetText(TextGetOptions.None, out _docBeforePaste);
-        _pasteUndoPending = true;
-        _ = TakeClipboardAsync();
-#endif
+        if (colorInvisible && ChatInput.Foreground is SolidColorBrush brush)
+        {
+            format.ForegroundColor = brush.Color;
+        }
+
+        caret.CharacterFormat = format;
+
+        // 光标这一头纠正好了，可"刚打进来的那一枚字"已经带着标签那套格式落进去了——不补它，用户看到的
+        // 仍是"第一个字不见了"。但标签自己不能碰：它就是该藏着的那一枚（发送时靠它把 [码] 还回来）。
+        if (caret.StartPosition > 0)
+        {
+            var previous = ChatInput.Document.GetRange(caret.StartPosition - 1, caret.StartPosition);
+            previous.GetText(TextGetOptions.None, out string last);
+            if (last.Length > 0 && !IsEmojiTag(last[0]))
+            {
+                previous.CharacterFormat = format;
+            }
+        }
     }
 
-#if !HAS_UNO
+    /// <summary>这枚字符是不是表情标签（<see cref="EmojiTagBase"/> 起的连续码位，按表里的序号排）。</summary>
+    private static bool IsEmojiTag(char c) =>
+        c >= EmojiTagBase && c - EmojiTagBase < EmojiCatalog.Count;
+
     private static bool ClipboardCarriesImage()
     {
         try
@@ -677,11 +1233,18 @@ public sealed partial class MessagesPanel : UserControl
         bool ok = true;
         if (text.Length > 0)
         {
-            ok = await Messages.SendTextAsync(text);
-            if (ok)
+            // VM 在第一个 await 之前就把"发送中"这条推到了列表：输入框立刻清、视图立刻跟到底，
+            // 回执是之后的事（回来换成正式条目；发不出去把字还给用户）。
+            Task<bool> sendingText = Messages.SendTextAsync(text);
+            ClearInput();
+            PickerFlyout.Hide();
+            ScrollChatToEnd();
+            PlaySentRowMotion();
+
+            ok = await sendingText;
+            if (!ok && ChatBoxText(ChatInput).Trim().Length == 0)
             {
-                ClearInput();
-                PickerFlyout.Hide();
+                RestoreInput(text);
             }
         }
 
@@ -696,9 +1259,9 @@ public sealed partial class MessagesPanel : UserControl
             }
         }
 
-        if (ok)
+        if (ok && _stickToBottom)
         {
-            ScrollChatToEnd();
+            ScrollChatToEnd();   // 回执落定时整表重铺过一遍，还贴着底就再补一发
         }
 
         _sending = false;
@@ -714,10 +1277,15 @@ public sealed partial class MessagesPanel : UserControl
 
         _sending = true;
         UpdateSendState();
-        bool ok = await Messages.SendStickerAsync(sticker);
-        if (ok)
+
+        Task<bool> sending = Messages.SendStickerAsync(sticker);
+        PickerFlyout.Hide();
+        ScrollChatToEnd();
+        PlaySentRowMotion();
+
+        bool ok = await sending;
+        if (ok && _stickToBottom)
         {
-            PickerFlyout.Hide();
             ScrollChatToEnd();
         }
 
@@ -731,6 +1299,19 @@ public sealed partial class MessagesPanel : UserControl
         ChatInput.Text = string.Empty;
 #else
         ChatInput.Document.SetText(TextSetOptions.None, string.Empty);
+#endif
+        UpdateSendState();
+    }
+
+    /// <summary>发送失败：把刚清掉的正文放回输入框（用户已经又打了字就不动，别覆盖他新写的）。</summary>
+    private void RestoreInput(string text)
+    {
+#if HAS_UNO
+        ChatInput.Text = text;
+        ChatInput.SelectionStart = text.Length;
+#else
+        ChatInput.Document.SetText(TextSetOptions.None, text);
+        ChatInput.Document.Selection.SetRange(text.Length, text.Length);
 #endif
         UpdateSendState();
     }
@@ -967,19 +1548,319 @@ public sealed partial class MessagesPanel : UserControl
         UpdateSendState();
     }
 
+    /// <summary>
+    /// 钉住聊天末尾（最新一条）。列表现在是虚拟化面板，落点一律交回 ScrollIntoView 让面板自己去寻那一行的容器：
+    /// 范围是按已量到的行估的，手动 ChangeView 算出来的偏移永远追不上估值的变动（前面两版就栽在这里——
+    /// 估大了冲过内容尾，最后一条悬在半空、底下留一截滚不完的空白；探针实测同一会话 extent 一次跳 +3663）。
+    /// 行尺寸仍提前钉死（图片/表情包按报文宽高算），估算才不至于差太远。
+    /// 定时器多跑几拍再收摊：布局要好几拍才稳（第 98 条同族）。用户自己往上翻就撒手（_stickToBottom=false），翻回底部再钉上。
+    /// </summary>
     private void ScrollChatToEnd()
     {
-        DispatcherQueue.TryEnqueue(() =>
+        _stickToBottom = true;
+        _lastExtent = -1;
+        _settledTicks = 0;
+        if (_chatFollowTimer is null)
         {
-            if (Messages.ChatRows.Count > 0)
+            _chatFollowTimer = DispatcherQueue.CreateTimer();
+            _chatFollowTimer.Interval = TimeSpan.FromMilliseconds(50);
+            _chatFollowTimer.IsRepeating = true;
+            _chatFollowTimer.Tick += OnChatFollowTick;
+        }
+
+        _chatFollowTimer.Stop();
+        _chatFollowTimer.Start();
+    }
+
+    private void OnChatFollowTick(DispatcherQueueTimer sender, object args)
+    {
+        if (Messages.ChatVisibility != Visibility.Visible)
+        {
+            sender.Stop();
+            return;
+        }
+
+        if (FindChatScrollViewer(ChatList) is not { } viewer)
+        {
+            return;
+        }
+
+        HookChatScroll(viewer);
+        FollowChatBottom();
+
+        // 布局稳定就收摊：之后再长高（晚到的图片、补进来的行）也不再跟着跳，免得反复抽动。
+        double extent = viewer.ScrollableHeight;
+        if (Math.Abs(extent - _lastExtent) > 0.5)
+        {
+            _lastExtent = extent;
+            _settledTicks = 0;
+            return;
+        }
+
+        if (extent - viewer.VerticalOffset > 0.5)
+        {
+            _settledTicks = 0;
+            return;
+        }
+
+        if (++_settledTicks >= 6)
+        {
+            sender.Stop();
+        }
+    }
+
+    /// <summary>
+    /// 进会话/来新消息/回执落定后：把列表量出来直接摆到最新一条，第一帧就是底部，
+    /// 不让用户看到"从最旧一条往下铺、再跳到底"的过程（用户点名：从最晚的开始）。
+    /// </summary>
+    private void SnapChatToBottom()
+    {
+        if (Messages.ChatRows.Count == 0 || Messages.ChatVisibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        ChatList.UpdateLayout();
+
+        if (FindChatScrollViewer(ChatList) is { } viewer)
+        {
+            HookChatScroll(viewer);
+        }
+
+        FollowChatBottom();
+    }
+
+    /// <summary>把聊天列表内层那面 ScrollViewer 记下来、挂上 ViewChanged（换模板实例时改挂新的）。</summary>
+    private void HookChatScroll(ScrollViewer viewer)
+    {
+        if (ReferenceEquals(viewer, _chatScroll))
+        {
+            return;
+        }
+
+        if (_chatScroll is not null)
+        {
+            _chatScroll.ViewChanged -= OnChatScrollViewChanged;
+        }
+
+        _chatScroll = viewer;
+        _lastScrollOffset = viewer.VerticalOffset;
+        viewer.ViewChanged += OnChatScrollViewChanged;
+    }
+
+    /// <summary>
+    /// 还钉着底就把最新一条按进视口。虚拟化下这是唯一靠得住的落点说法——面板自己去 realize 那一行再对齐，
+    /// 落点最多到"最后一条的底"，不会像手动 ChangeView(ScrollableHeight) 那样冲进估算范围里那截空白。
+    /// </summary>
+    private void FollowChatBottom()
+    {
+        if (!_stickToBottom || Messages.ChatRows.Count == 0)
+        {
+            return;
+        }
+
+        ChatList.ScrollIntoView(Messages.ChatRows[^1]);
+
+        if (FindChatScrollViewer(ChatList) is { } viewer)
+        {
+            _lastScrollOffset = viewer.VerticalOffset;
+        }
+    }
+
+    /// <summary>
+    /// 自己发出去的那条进场：上浮 12px + 淡入整套写在 ItemContainerStyle 的 <c>SendIn</c> 状态里，
+    /// 这里只负责把容器逼出来再切状态。布局不能省——容器要到下一趟布局才生成，晚一拍再切状态的话
+    /// 那行会先以静止态画出来一下再"啪"地开演（闪一下）；顺带把视图拉到新底，动起来这一段才看得见。
+    /// </summary>
+    private void PlaySentRowMotion()
+    {
+        if (Messages.ChatRows.Count == 0 || Messages.ChatVisibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        ChatList.UpdateLayout();
+
+        if (FindChatScrollViewer(ChatList) is { } viewer)
+        {
+            HookChatScroll(viewer);
+        }
+
+        FollowChatBottom();
+
+        if (ChatList.ContainerFromItem(Messages.ChatRows[^1]) is not ListViewItem item)
+        {
+            return;
+        }
+
+        VisualStateManager.GoToState(item, "SendRest", false);
+        VisualStateManager.GoToState(item, "SendIn", true);
+    }
+
+    /// <summary>
+    /// 私信长连接（frontier-im）的事件出口只接一次。事件在后台线程上抬，这里一律切回 UI 线程：
+    /// 新消息补行；断线重连成功后补拉一发（断线那段可能漏了消息）。
+    /// </summary>
+    private void WirePush()
+    {
+        if (!Douyin.Attached)
+        {
+            return;
+        }
+
+        IDouyinFeed feed = Douyin.Feed;
+        if (ReferenceEquals(_wiredFeed, feed))
+        {
+            return;
+        }
+
+        _wiredFeed = feed;
+        feed.ImMessagePushed += OnImMessagePushed;
+        feed.ImPushStateChanged += OnImPushStateChanged;
+    }
+
+    private void OnImMessagePushed(ImMessage message) => DispatcherQueue.TryEnqueue(() =>
+    {
+        bool stick = _stickToBottom;
+        bool openHere = Messages.IsChatOpen(message.ConversationId);
+        Messages.OnPushedMessage(message);
+        if (openHere && stick && Messages.ChatVisibility == Visibility.Visible)
+        {
+            // 本来就贴着底：新消息进场动画同时把视图摆到新底
+            ScrollChatToEnd();
+            SnapChatToBottom();
+        }
+    });
+
+    private void OnImPushStateChanged() => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (!Messages.PushConnected)
+        {
+            return;
+        }
+
+        // 刚连上（或重连上）：断线期间可能漏了消息，补一发
+        if (Messages.ChatVisibility == Visibility.Visible)
+        {
+            _ = Messages.PollChatAsync();
+        }
+        else if (Messages.ListVisibility == Visibility.Visible)
+        {
+            _ = Messages.PollConversationsAsync();
+        }
+    });
+
+    /// <summary>
+    /// 面板开着就跑：长连接在线时推送即时上屏，这一拍只当 30 秒一次的兜底；
+    /// 长连接断着才回到 2.5 秒轮询（聊天拉最新一页、列表每两拍拉摘要）。
+    /// </summary>
+    private void StartLiveUpdates()
+    {
+        if (_liveTimer is null)
+        {
+            _liveTimer = DispatcherQueue.CreateTimer();
+            _liveTimer.Interval = LiveInterval;
+            _liveTimer.IsRepeating = true;
+            _liveTimer.Tick += async (_, _) => await PollLiveAsync();
+        }
+
+        _liveTimer.Start();
+    }
+
+    private void StopLiveUpdates() => _liveTimer?.Stop();
+
+    private async Task PollLiveAsync()
+    {
+        if (_liveBusy)
+        {
+            return;
+        }
+
+        _liveBusy = true;
+        try
+        {
+            _liveTick++;
+            if (Messages.PushConnected && _liveTick % 12 != 0)
             {
-                ChatList.ScrollIntoView(Messages.ChatRows[^1]);
+                return;   // 推送在线：轮询退成兜底
             }
-        });
+
+            if (Messages.ChatVisibility == Visibility.Visible)
+            {
+                if (await Messages.PollChatAsync() && _stickToBottom)
+                {
+                    // 来新消息且本来就贴着底：同步摆到新底，别再让它先闪一下再跳
+                    ScrollChatToEnd();
+                    SnapChatToBottom();
+                }
+            }
+            else if (Messages.ListVisibility == Visibility.Visible && _liveTick % 2 == 0)
+            {
+                await Messages.PollConversationsAsync();
+            }
+        }
+        catch
+        {
+            // 轮询失败不打扰用户，下一拍再来
+        }
+        finally
+        {
+            _liveBusy = false;
+        }
+    }
+
+    /// <summary>
+    /// 用户自己把视图挪开就撒手；挪回底部附近重新钉上。判定只看"离底还差多少"，
+    /// 所以自己那发 ScrollIntoView（滚到底）算出来还是贴着底，不会被误当用户表态。
+    /// 只认"偏移真的动了"的事件：内容长高/视口变化也会进这里，但那不是用户在滚。
+    /// </summary>
+    private void OnChatScrollViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (sender is not ScrollViewer viewer)
+        {
+            return;
+        }
+
+        double offset = viewer.VerticalOffset;
+        if (Math.Abs(offset - _lastScrollOffset) < 1)
+        {
+            return;
+        }
+
+        _lastScrollOffset = offset;
+        bool stick = viewer.ScrollableHeight - offset <= 24;
+        if (stick != _stickToBottom)
+        {
+            _stickToBottom = stick;
+        }
+    }
+
+    /// <summary>取 ListView 模板里那面 ScrollViewer（会话行模板里没有别的 ScrollViewer，第一个就是它）。</summary>
+    private static ScrollViewer? FindChatScrollViewer(DependencyObject root)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is ScrollViewer viewer)
+            {
+                return viewer;
+            }
+
+            if (FindChatScrollViewer(child) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
     }
 }
 
-/// <summary>按消息种类挑模板：系统提示居中，其余消息都走同一条会话行（对方在左、自己在右）。</summary>
+/// <summary>
+/// 按消息种类挑模板：系统 tips 居中；撤回提示虽然也按系统行处理（不出头像/名字/时间），
+/// 但必须走会话行模板，那颗「名称 已撤销」按钮才挂得出来、点得下去。
+/// </summary>
 public sealed partial class ChatTemplateSelector : DataTemplateSelector
 {
     public DataTemplate? MessageTemplate { get; set; }
@@ -987,7 +1868,7 @@ public sealed partial class ChatTemplateSelector : DataTemplateSelector
     public DataTemplate? SystemTemplate { get; set; }
 
     protected override DataTemplate SelectTemplateCore(object item) =>
-        item is ChatMessageRow { IsSystem: true }
+        item is ChatMessageRow { IsSystem: true, IsRecallNotice: false }
             ? SystemTemplate ?? MessageTemplate!
             : MessageTemplate!;
 

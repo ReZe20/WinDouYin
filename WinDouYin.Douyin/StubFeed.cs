@@ -230,6 +230,29 @@ public sealed class StubFeed : IDouyinFeed
     public Task<IReadOnlyList<string>> SugAsync(string keyword, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<string>>([]);
 
+    // ── 私信推送 ──────────────────────────────────────────────────
+    public bool ImPushConnected => false;
+
+    public event Action<ImMessage>? ImMessagePushed
+    {
+        add { }
+        remove { }
+    }
+
+    public event Action? ImPushStateChanged
+    {
+        add { }
+        remove { }
+    }
+
+    public Task StartImPushAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+    public void StopImPush()
+    {
+    }
+
+    public string ImPreview(ImMessage message) => message.Content;
+
     // ── 私信 ──────────────────────────────────────────────────────
     public Task<IReadOnlyList<ImConversation>> ImConversationsAsync(bool force, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<ImConversation>>([]);

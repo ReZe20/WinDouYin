@@ -831,6 +831,7 @@
                                      AcceptsReturn="False"
                                      IsSpellCheckEnabled="False"
                                      IsTextPredictionEnabled="False"
+                                     PreviewKeyDown="OnEmojiBoxPreviewKeyDown"
                                      x:Uid="MfStage_DanmakuInput" />
 
                         <!-- 表情：抖音官方那一套（码与正文里的 [微笑] 同源），点一个就往输入框里插一个 -->

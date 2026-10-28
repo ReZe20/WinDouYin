@@ -57,6 +57,28 @@ public class AppSettings
     public bool? CommentsPaneOpen { get; set; }
 
     /// <summary>
+    /// 表情弹层里最后一次停在哪个一级页签："Emoji"=表情 / "Sticker"=表情包。
+    /// 默认 Emoji，跟页签原本的初始选中一致——这条只是记住用户后来的选择，不改首次的样子。
+    /// </summary>
+    public string PickerTab { get; set; } = "Emoji";
+
+    /// <summary>表情包里最后一次停在哪个二级页签：Recent / Favorite / Trending / Search（默认热门）。</summary>
+    public string StickerPane { get; set; } = "Trending";
+
+    /// <summary>
+    /// 表情弹层内容区的高度（拖顶部那条白条定的）。默认 300 就是它一直以来的样子；
+    /// 上下限在面板那头还要再按"输入框上沿到窗口顶"的可用空间夹一次，这里只挡脏值。
+    /// </summary>
+    public double PickerHeight { get; set; } = 300;
+
+    /// <summary>表情弹层能拖到的最矮：再矮，表情网格两行都放不下，白条会顶到页签。</summary>
+    public const double PickerMinHeight = 200;
+
+    /// <summary>表情弹层能拖到的最高。<b>就这一道固定上限</b>，不再和窗口可用高度取小
+    /// （用户 2026-10-28 点名：最大高度改固定值、小一点；原来那两道夹子里的"实时可用空间"已去掉）。</summary>
+    public const double PickerMaxHeight = 400;
+
+    /// <summary>
     /// AI 抖音输入框里回车怎么用：true = Enter 发送、Shift+Enter 换行（默认，聊天软件那一套）；
     /// false = Enter 换行、Ctrl+Enter 发送（要写多行问题的人用）。界面上那枚下拉直接改它，跨启动记住。
     /// </summary>

@@ -413,10 +413,23 @@ public sealed partial class MainWindow : Window
         _ = MessagesLayer.OpenAsync();
     }
 
-    private void OnMessagesCloseClick(object? sender, EventArgs e) =>
-        MessagesSplit.IsPaneOpen = false;
+    private void OnMessagesCloseClick(object? sender, EventArgs e) => CloseMessagesPane();
 
-    // ===== 顶部搜索框 =====
+    /// <summary>收起消息面板。SplitView 收起只是把面板 Collapsed 掉（不升 Unloaded），
+    /// 里面的轮询不会因此停，得我们自己叫停——不然面板关着还在吃 UI 线程。
+    /// 唯独不在这里收私信长连接：10-27 档位链实测，收它那一发会让 UI 线程被占 235–453ms（卡顿就是它），
+    /// 而且连接一断，那面 2.5 秒兜底表不再休眠、每拍真拉网络，反而更费。断连留给换号/退出与 Dispose。</summary>
+    private void CloseMessagesPane()
+    {
+        if (!MessagesSplit.IsPaneOpen)
+        {
+            return;
+        }
+
+        MessagesSplit.IsPaneOpen = false;
+        MessagesLayer.Suspend();
+    }
+
 
     private IReadOnlyList<HotWord> _hotSearches = [];
     private List<string> _guessWords = [];
@@ -877,7 +890,7 @@ public sealed partial class MainWindow : Window
             if (takenDown)
             {
                 // 下架/不存在：multi/aweme/detail 只回一个空数组。进详情页照样能看来源评论，视频位置放占位。
-                MessagesSplit.IsPaneOpen = false;
+                CloseMessagesPane();
                 if (!ContentFrame.Navigate(
                         typeof(SharedVideoPage),
                         new SharedVideoArgs(VideoEntry.TakenDown(e.VideoId), e.ReviewArgs, e.Context)
@@ -898,7 +911,7 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            MessagesSplit.IsPaneOpen = false;
+            CloseMessagesPane();
             if (!ContentFrame.Navigate(
                     typeof(SharedVideoPage),
                     new SharedVideoArgs(VideoEntry.From(card!), e.ReviewArgs, e.Context)

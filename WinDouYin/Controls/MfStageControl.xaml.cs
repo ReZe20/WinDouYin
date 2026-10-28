@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -678,27 +678,7 @@ public sealed partial class MfStageControl : UserControl
         _layoutSettle.Interval = TimeSpan.FromMilliseconds(220);
         _layoutSettle.IsRepeating = false;
         _layoutSettle.Tick += (_, _) => LayoutVideo();
-        VideoHost.SizeChanged += (_, _) =>
-        {
-            if (!MainWindow.ResizeWorkEnabled)
-            {
-                // 诊断实验：窗口缩放时只把新尺寸应用一次；冻结/合拍/裁剪全不跑
-                LayoutVideo();
-                return;
-            }
-
-            UpdateVideoHostClip();
-            bool midBurst = Environment.TickCount64 - _lastHostResizeMs < 250;
-            _lastHostResizeMs = Environment.TickCount64;
-            if (!midBurst)
-            {
-                // 骤发的第一拍照常落位，免得单击式变化也要等合拍
-                LayoutVideo();
-            }
-
-            _layoutSettle.Stop();
-            _layoutSettle.Start();
-        };
+        VideoHost.SizeChanged += (_, _) => OnHostResized();
 
         // 进度不靠媒体事件：PositionChanged 的频率看解码器心情，统一按 250ms 主动读，停播即停表。
         // 表被暂停停过之后，恢复播放的 Playing 那一档必须把它拉回来（见 OnPlaybackState），
@@ -3104,6 +3084,31 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
+    /// 可用区尺寸变了：先裁 VideoHost 防溢，再决定视频元素动不动。
+    /// ResizeWorkEnabled=false 是"缩放卡顿到底是不是我们自己的代码"那一轮留下的诊断档：整段只把新尺寸应用一次。
+    /// </summary>
+    private void OnHostResized()
+    {
+        if (!MainWindow.ResizeWorkEnabled)
+        {
+            LayoutVideo();
+            return;
+        }
+
+        UpdateVideoHostClip();
+        bool midBurst = Environment.TickCount64 - _lastHostResizeMs < 250;
+        _lastHostResizeMs = Environment.TickCount64;
+        if (!midBurst)
+        {
+            // 骤发的第一拍照常落位，免得单击式变化也要等合拍
+            LayoutVideo();
+        }
+
+        _layoutSettle.Stop();
+        _layoutSettle.Start();
+    }
+
+    /// <summary>
     /// 把视频元素缩到画面实际比例并居中，四周让给模糊背景板。
     /// </summary>
     private void LayoutVideo()
@@ -3716,21 +3721,44 @@ public sealed partial class MfStageControl : UserControl
         try
         {
             ITextSelection selection = target.Document.Selection;
+            // 光标处原本的字号/颜色，插完标签要照原样还回去。
+            // 不能拿 Document.GetDefaultCharacterFormat() 当「原本」：那份文档默认不跟着 XAML 的 FontSize 走
+            // （RichEditBox 里它回 0），照它还回去＝后面打的字全塌成 1 个点高。
+            float typingSize = selection.CharacterFormat.Size;
+            var typingColor = selection.CharacterFormat.ForegroundColor;
+            int caretBefore = selection.StartPosition;   // 图落在这一位，占一枚 U+FFFC
             using var stream = new InMemoryRandomAccessStream();
             await stream.WriteAsync(png.AsBuffer());
             stream.Seek(0);
             selection.InsertImage(EmojiSize, EmojiSize, EmojiAscent, VerticalCharacterAlignment.Baseline, emoji.Code, stream);
 
-            // 标签字符：1px、全透明，用户看不见；取发送文本时它把码还回来
+            // 标签字符：1px、全透明，用户看不见；取发送文本时它把码还回来。
+            // 实测（10-28 探针）InsertImage 之后插入点留在图片**之前**——不先挪到图右边，标签会跑到图左边，
+            // 光标也停在表情前面（看着像一根多余的小杠），删掉图之后标签没人认领。
+            int imageEnd = caretBefore + 1;
+            selection.SetRange(imageEnd, imageEnd);
             selection.SetText(TextSetOptions.None, ((char)(EmojiTagBase + index)).ToString());
+
+            // SetText 之后范围收起在标签后面，直接上格式只会改"待输入格式"——先把那一枚圈出来再上
+            selection.SetRange(imageEnd, imageEnd + 1);
             selection.CharacterFormat.Size = 1;
             selection.CharacterFormat.ForegroundColor = Microsoft.UI.Colors.Transparent;
-            selection.Collapse(false);
+            selection.SetRange(imageEnd + 1, imageEnd + 1);   // 光标停在标签右边：接着打字打在表情后面
 
-            // 光标停在标签后面：把插入点的字号/颜色恢复成文档默认，别让后面打的字也变成 1px 透明
-            ITextCharacterFormat normal = target.Document.GetDefaultCharacterFormat();
-            selection.CharacterFormat.Size = normal.Size;
-            selection.CharacterFormat.ForegroundColor = normal.ForegroundColor;
+            // 光标停在标签后面：把插入点的字号/颜色还回插表情之前那一份，别让后面打的字也变成 1px 透明
+            if (typingSize <= 0f)
+            {
+                typingSize = (float)target.FontSize * 72f / 96f;   // Size 单位是「点」，XAML FontSize 是 px
+            }
+
+            if (typingColor.A == 0 && target.Foreground is SolidColorBrush typingBrush)
+            {
+                // 空框里光标处读回来的前景是全透明（跟 Size 回 0 一族），照它还回去＝后面打的字看不见
+                typingColor = typingBrush.Color;
+            }
+
+            selection.CharacterFormat.Size = typingSize;
+            selection.CharacterFormat.ForegroundColor = typingColor;
 
             target.Focus(FocusState.Programmatic);
         }
@@ -6817,6 +6845,37 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
+    /// 一次退格删掉一枚表情（弹幕框与评论框共用这一手）。图（U+FFFC）与紧跟它右边那枚 1px 透明标签
+    /// 是两枚字符，控件自己只会先吃掉看不见的那枚——第一下画面一动不动，看着像按键没反应。
+    /// 这里只把两枚一起圈进选区、不拦事件，删交给控件走它最拿手的"选中一段再退格"：
+    /// 不能自己删，SetText("") 盖不住对象字符（InsertEmojiAsync 里实测过，标签当初就是这么落到图左边的）。
+    /// 挂 PreviewKeyDown：退格归控件处理，冒泡那一路轮不到实例处理器（与多行框拦 Enter 同理）。
+    /// </summary>
+    private void OnEmojiBoxPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != Windows.System.VirtualKey.Back || sender is not RichEditBox box)
+        {
+            return;
+        }
+
+        var selection = box.Document.Selection;
+        int caret = selection.StartPosition;
+        if (caret != selection.EndPosition || caret < 2)
+        {
+            return;   // 用户已经在选字／光标前凑不齐"图＋标签"这一对，别插手
+        }
+
+        var before = box.Document.GetRange(caret - 1, caret);
+        before.GetText(TextGetOptions.None, out string head);
+        if (EmojiCatalog.CodeAt(head.Length > 0 ? head[0] - EmojiTagBase : -1).Length == 0)
+        {
+            return;   // 左边不是表情标签：普通退格
+        }
+
+        selection.SetRange(caret - 2, caret);
+    }
+
+    /// <summary>
     /// 发评论：走 comment/publish 写链。发成功把这条插到列表头上（最新在前），不重取第一页。
     /// 回执绿只说明"这一发被接受了"——真正的到位以这条出现在服务端列表里为准；
     /// 所以状态行只如实写"发出去了"，等下次重开面板重取时对账。
@@ -7103,6 +7162,11 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>Ctrl+V：剪贴板里是图片就先上待发条，纯文字仍交给输入框自己粘（照私信那格的判法）。</summary>
     private void OnCommentInputPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        // 这一格两个口径共用一条 PreviewKeyDown：XAML 里同一枚属性不许赋值两遍（WMC0035），
+        // 所以退格删表情那一手由这里转给 DanmakuInput 也在用的 <see cref="OnEmojiBoxPreviewKeyDown"/>。
+        // 两不相犯：它只认 Back，这一手只认 Ctrl+V。
+        OnEmojiBoxPreviewKeyDown(sender, e);
+
         if (e.Key != Windows.System.VirtualKey.V
             || !Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
                 .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))

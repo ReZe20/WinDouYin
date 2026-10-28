@@ -352,11 +352,23 @@
   <data name="Messages_SearchStickerTab.Text" xml:space="preserve">
     <value>搜索</value>
   </data>
-  <data name="Messages_StickerSearchBox.PlaceholderText" xml:space="preserve">
-    <value>搜索表情包</value>
+  <data name="Messages_PickerSearchBox.PlaceholderText" xml:space="preserve">
+    <value>搜索表情 / 表情包</value>
   </data>
-  <data name="Messages_StickerSearch.Content" xml:space="preserve">
-    <value>搜索</value>
+  <data name="Messages_RenameSticker.Text" xml:space="preserve">
+    <value>自定义名称</value>
+  </data>
+  <data name="Messages_RenameTitle.Text" xml:space="preserve">
+    <value>自定义名称</value>
+  </data>
+  <data name="Messages_RenameBox.PlaceholderText" xml:space="preserve">
+    <value>留空使用默认</value>
+  </data>
+  <data name="Messages_RenameSave.Content" xml:space="preserve">
+    <value>保存</value>
+  </data>
+  <data name="Messages_RenameCancel.Content" xml:space="preserve">
+    <value>取消</value>
   </data>
   <data name="Messages_SeeMore.Content" xml:space="preserve">
     <value>查看更多</value>
