@@ -75,6 +75,15 @@ public sealed partial class ReplyCardControl : UserControl
         }
     }
 
+    /// <summary>点"删除"：VM 自带回调（宿主二次确认后发 comment/delete），卡片不碰网络。</summary>
+    private void OnDeleteClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is CommentReplyRowViewModel reply)
+        {
+            reply.Delete?.Invoke(reply);
+        }
+    }
+
     /// <summary>子回复卡里的图：逐层往上传（子卡不会自己冒到宿主控件）。</summary>
     private void OnChildImageTapped(object? sender, string url) => ImageTapped?.Invoke(this, url);
 

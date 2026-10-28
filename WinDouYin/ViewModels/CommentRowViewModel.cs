@@ -24,10 +24,11 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
     private bool _buried;
     private int _status = 1;
     private bool _pinned;
+    private bool _mine;
 
     public CommentRowViewModel(string author, string text, string meta, string id = "", string avatarUrl = "", int replyTotal = 0,
         IReadOnlyList<CommentImageItem>? images = null, CommentStickerItem? sticker = null, int digg = 0, bool liked = false,
-        bool buried = false, int status = 1)
+        bool buried = false, int status = 1, bool mine = false)
     {
         Id = id;
         Author = author;
@@ -43,6 +44,7 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
         _liked = liked;
         _buried = buried;
         _status = status;
+        _mine = mine;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -122,6 +124,12 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
 
     /// <summary>官方评论状态（1 正常；分享门控照官方 <c>![5,1].includes(status)</c>）。报文没带时按 1。</summary>
     public int Status => _status;
+
+    /// <summary>这条是不是当前登录号自己发的——官方也只给自己的评论挂"删除"，别人的删不了。</summary>
+    public bool Mine => _mine;
+
+    /// <summary>删除那颗钮：只在本人那条评论上露出来。</summary>
+    public Visibility DeleteVisibility => _mine ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>
     /// 赞/踩的本地镜像，逐字照官方调用点那三行：<c>userDigged</c>/<c>userBuried</c> 互斥地翻，
@@ -210,6 +218,27 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
         if (!_expanded)
         {
             _expandLabel = $"展开{ReplyTotal}条回复";
+            Notify(nameof(ExpandLabel));
+        }
+    }
+
+    /// <summary>
+    /// 删掉一条回复后对账：总数扣回去，**平铺缓存里那枚也一起摘掉**——不然整楼收起再展开时
+    /// 会照 ReplyItems 重铺，把刚删掉的那条又铺回来（服务端已经没有了）。
+    /// </summary>
+    public void ForgetReply(string cid)
+    {
+        ReplyItems.RemoveAll(r => string.Equals(r.Id, cid, StringComparison.Ordinal));
+        ReplyVoteState.Remove(cid);
+        if (ReplyTotal > 0)
+        {
+            ReplyTotal--;
+        }
+
+        Notify(nameof(ExpandVisibility));
+        if (!_expanded)
+        {
+            _expandLabel = ReplyTotal > 0 ? $"展开{ReplyTotal}条回复" : string.Empty;
             Notify(nameof(ExpandLabel));
         }
     }
@@ -330,13 +359,15 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
     private bool _liked;
     private bool _buried;
     private int _status = 1;
+    private readonly bool _mine;
 
     public CommentReplyRowViewModel(string author, string text, string meta, string id, CommentRowViewModel owner,
         string avatarUrl = "", string replyTo = "", bool hasChildren = false, bool isExpanded = false,
         Action<CommentReplyRowViewModel>? toggle = null, IReadOnlyList<CommentImageItem>? images = null,
         CommentStickerItem? sticker = null, Action<CommentReplyRowViewModel>? like = null, int digg = 0, bool liked = false,
         bool buried = false, Action<CommentReplyRowViewModel>? reply = null, Action<CommentReplyRowViewModel>? share = null,
-        Action<CommentReplyRowViewModel>? bury = null, int status = 1)
+        Action<CommentReplyRowViewModel>? bury = null, int status = 1,
+        bool mine = false, Action<CommentReplyRowViewModel>? delete = null)
     {
         Id = id;
         Owner = owner;
@@ -345,6 +376,7 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
         Bury = bury;
         Reply = reply;
         Share = share;
+        Delete = delete;
         Author = author;
         Text = text;
         Meta = meta;
@@ -360,6 +392,7 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
         _liked = liked;
         _buried = buried;
         _status = status;
+        _mine = mine;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -384,6 +417,12 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
 
     /// <summary>点"回复"：宿主切到"回复 @这条"的输入状态。</summary>
     internal Action<CommentReplyRowViewModel>? Reply { get; }
+
+    /// <summary>点"删除"：宿主二次确认后发 comment/delete（只有本人这条才露这颗钮）。</summary>
+    internal Action<CommentReplyRowViewModel>? Delete { get; }
+
+    /// <summary>删除那颗钮：只在本人那条回复上露出来。</summary>
+    public Visibility DeleteVisibility => _mine ? Visibility.Visible : Visibility.Collapsed;
 
     public string Author { get; set; }
 
