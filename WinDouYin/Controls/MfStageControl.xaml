@@ -273,6 +273,20 @@
                                                                                    VerticalAlignment="Center" />
                                                                     </StackPanel>
                                                                 </Button>
+                                                                <!-- 删除：官方只给自己的评论挂这一枚，别人的删不了，
+                                                                     所以按行上的 Mine 决定露不露（见 DeleteVisibility）。 -->
+                                                                <Button Padding="4,1"
+                                                                        MinHeight="0"
+                                                                        MinWidth="0"
+                                                                        BorderThickness="0"
+                                                                        Background="Transparent"
+                                                                        Visibility="{x:Bind DeleteVisibility, Mode=OneWay}"
+                                                                        x:Uid="MfStage_DeleteCommentButton"
+                                                                        Click="OnCommentDeleteClick">
+                                                                    <FontIcon FontSize="12"
+                                                                              Glyph="&#xE74D;"
+                                                                              Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                                </Button>
                                                             </StackPanel>
                                                         </Grid>
                                                     </StackPanel>
@@ -410,9 +424,13 @@
                                          Padding="8,4,8,4"
                                          x:Uid="MfStage_CommentInput"
                                          AcceptsReturn="False"
+                                         AllowDrop="True"
                                          IsSpellCheckEnabled="False"
                                          IsTextPredictionEnabled="False"
+                                         DragOver="OnCommentInputDragOver"
+                                         Drop="OnCommentInputDrop"
                                          PreviewKeyDown="OnCommentInputPreviewKeyDown"
+                                         TextChanged="OnCommentInputTextChanged"
                                          KeyDown="OnCommentInputKeyDown" />
                             <Grid Grid.Row="1" ColumnSpacing="4">
                                 <Grid.ColumnDefinitions>

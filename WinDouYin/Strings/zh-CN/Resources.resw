@@ -418,6 +418,12 @@
   <data name="MfStage_CommentShareVideoButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>分享这条视频</value>
   </data>
+  <data name="MfStage_DeleteCommentButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>删除这条评论</value>
+  </data>
+  <data name="ReplyCard_DeleteReply.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>删除这条回复</value>
+  </data>
   <data name="MfStage_CancelReply.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>取消回复</value>
   </data>

@@ -357,6 +357,16 @@ public sealed partial class LoginWebView : UserControl
     private DateTime _coverDeadline;
     private int _noModalTicks;
     private int _ticks;
+    /// <summary>
+    /// 内核建好后自己攥着的那一枚。控件自己的 CoreWebView2 属性在"外部建环境再交给控件"这条路上
+    /// 会慢半拍，每拍都回读属性会在内核明明活着的时候读到 null（2026-10-28 实测），
+    /// 所以取数与裁剪一律用这个字段。
+    /// </summary>
+    private CoreWebView2? _core;
+
+    /// <summary>建出来那枚环境攥着复用：控件认"同一枚"，Restart 时换新的会被判 E_INVALIDARG。</summary>
+    private CoreWebView2Environment? _env;
+
     private HashSet<string> _knownCookies = new();
 
     /// <summary>抖音登录卡片的自然尺寸（日志实测）；裁剪脚本对别的尺寸也能兜底，但面板比例按它走。</summary>
@@ -426,16 +436,22 @@ public sealed partial class LoginWebView : UserControl
 
         try
         {
-            // 松散（未打包）应用不能把用户数据目录默认放在 exe 旁边。这里走 WebView2 支持的环境变量，
-            // 因为工程绑的是 WinRT 元数据那份 CoreWebView2Environment，CreateAsync 没有可选参数那一档重载。
             // 目录名必须专属于登录框：共用别的 profile 会把那边登着的号一起举回来（2026-10-12 撞过）。
+            //
+            // 用户数据目录改成显式传给 CreateWithOptionsAsync，不再走"不给环境 + WEBVIEW2_USER_DATA_FOLDER
+            // 环境变量"那档默认路（2026-10-28 改）。那条默认路今天在本机第 1 次就抛 0x8007007E
+            // 「找不到指定的模块」，第 2、3 次只剩 20 秒超时——控件第一次建失败就再也救不回来。
+            // 判据不是猜的：tools/NetProbe 同一个 WebView2 包(1.0.4258.31)、同一个 WinUI 控件、同一个
+            // 内核(156.0.4314.50)、甚至同一本 webview2-login 罐子，显式建环境即起得来（进程表里
+            // --user-data-dir=...\WinDouYin\webview2-login\EBWebView 那七枚内核就在 15:42 起来了），
+            // 差别只在环境是谁建的。所以既不是运行时坏了，也不是这本罐子坏了。
             string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin", "webview2-login");
             Directory.CreateDirectory(dir);
-            Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", dir);
 
-            await InitCoreAsync();
+            await InitCoreAsync(dir);
 
-            CoreWebView2 core = Web.CoreWebView2;
+            CoreWebView2 core = await InitCoreAsync(dir);
+            _core = core;
 
             // 不覆盖 UA：WebView2 原生就是本机 Edge 的 UA 串，跟 Sec-CH-UA 客户端提示头一致；
             // 之前覆盖的那串（Edg/154.0.0.0）跟提示头对不上——风控正好拿这种不一致当异常。
@@ -489,33 +505,81 @@ public sealed partial class LoginWebView : UserControl
     }
 
     /// <summary>
-    /// 建内核。两件事都在这儿兜：① 弹层里第一次初始化偶发 E_INVALIDARG（"参数错误。"，内核要在有真实尺寸的
+    /// 建内核。环境显式建（<paramref name="userDataFolder"/> 直接递进去，理由见 <see cref="StartAsync"/>）。
+    /// 两件事都在这儿兜：① 弹层里第一次初始化偶发 E_INVALIDARG（"参数错误。"，内核要在有真实尺寸的
     /// 视觉树里建），所以失败退一步重试；② 内核起不来时 EnsureCoreWebView2Async 是不完成、也不抛的，
     /// 没有超时面板上就只剩一个永远转的圈。它给的是 WinRT 的 IAsyncAction，不当 Task 用就当不出超时。
+    /// 最后一次仍失败时把**第一次**的真实错一并带上——重试只会超时，光报"20 秒没起来"等于把根因藏了。
     /// </summary>
-    private async Task InitCoreAsync()
+    private async Task<CoreWebView2> InitCoreAsync(string userDataFolder)
     {
+        // 控件只认第一次交给它的那枚环境：Restart 再递一枚新的进去会直接 E_INVALIDARG
+        // （"WebView2 was already initialized with a different CoreWebView2Environment…"，
+        // 2026-10-28 实录），而内核明明活着。所以建好过就复用，不再 Ensure。
+        if (Web.CoreWebView2 is { } ready)
+        {
+            _core = ready;
+            WebLog.Write("内核已就绪（复用上一次建的那枚）");
+            return ready;
+        }
+
+        Exception? firstError = null;
         for (int attempt = 1; ; attempt++)
         {
             try
             {
-                Task init = Web.EnsureCoreWebView2Async().AsTask();
+                CoreWebView2Environment env = _env ??= await CoreWebView2Environment.CreateWithOptionsAsync(
+                    null, userDataFolder, new CoreWebView2EnvironmentOptions());
+                Task init = Web.EnsureCoreWebView2Async(env).AsTask();
                 if (await Task.WhenAny(init, Task.Delay(InitTimeout)) != init)
                 {
                     throw new TimeoutException("WebView2 内核 " + (int)InitTimeout.TotalSeconds + " 秒没起来");
                 }
 
                 await init;
-                WebLog.Write($"内核就绪（第 {attempt} 次尝试）");
-                return;
+
+                // 这个投影的 EnsureCoreWebView2Async 给的是 IAsyncAction（不交回内核对象），只能读控件的
+                // CoreWebView2 属性；而控件把属性写回去的那一拍排在动作完成之后，紧跟着读会拿到 null
+                // （2026-10-28 实测：日志已"内核就绪"，下一行 core.Settings 就 NRE）。让出 UI 线程等它。
+                CoreWebView2? core = null;
+                for (int tick = 0; tick < 50; tick++)
+                {
+                    core = Web.CoreWebView2;
+                    if (core is not null)
+                    {
+                        break;
+                    }
+
+                    await Task.Delay(20);
+                }
+
+                if (core is null)
+                {
+                    throw new InvalidOperationException("内核动作已完成，但控件没交出 CoreWebView2");
+                }
+
+                WebLog.Write($"内核就绪（第 {attempt} 次尝试）· 罐子 " + userDataFolder);
+                return core;
             }
-            catch (Exception ex) when (attempt < 3)
+            catch (Exception ex)
             {
+                firstError ??= ex;
+                if (attempt >= 3)
+                {
+                    throw new InvalidOperationException(
+                        "WebView2 内核起不来（第 1 次：" + OneLine(firstError.Message)
+                        + "；第 " + attempt + " 次：" + OneLine(ex.Message) + "）", ex);
+                }
+
                 WebLog.Write($"内核第 {attempt} 次初始化失败：{ex.Message}");
                 await Task.Delay(400);
             }
         }
     }
+
+    /// <summary>WinRT 抛上来的消息常带一整段重复文本和换行，往提示条里塞之前压成一行。</summary>
+    private static string OneLine(string text) =>
+        text.Replace("\r", " ").Replace("\n", " ").Trim();
 
     /// <summary>
     /// 监听线：这个框里的每一步都在过风控，出了岔子要能从日志倒推"服务器说了什么"。
@@ -551,7 +615,7 @@ public sealed partial class LoginWebView : UserControl
             return;   // Stop()（登录落地/面板收起）之后仍在途的一拍不再往下走——抓材料那几秒尤其要紧
         }
 
-        CoreWebView2? core = Web.CoreWebView2;
+        CoreWebView2? core = _core ?? Web.CoreWebView2;
         if (core is null)
         {
             return;

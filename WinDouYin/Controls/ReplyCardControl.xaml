@@ -172,6 +172,19 @@
                                                VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
+                            <!-- 删除：只有本人那条回复才露（DeleteVisibility 由行的 Mine 定） -->
+                            <Button Padding="4,1"
+                                    MinHeight="0"
+                                    MinWidth="0"
+                                    BorderThickness="0"
+                                    Background="Transparent"
+                                    Visibility="{x:Bind Row.DeleteVisibility, Mode=OneWay}"
+                                    x:Uid="ReplyCard_DeleteReply"
+                                    Click="OnDeleteClick">
+                                <FontIcon FontSize="12"
+                                          Glyph="&#xE74D;"
+                                          Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                            </Button>
                         </StackPanel>
                     </Grid>
                     <!-- 链接字用系统强调色（HyperlinkButton 默认就是 AccentTextFillColorPrimaryBrush） -->
