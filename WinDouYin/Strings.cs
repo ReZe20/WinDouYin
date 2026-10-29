@@ -72,6 +72,19 @@ public static class Strings
 #else
     private static readonly ResourceLoader Loader = new();
 
-    public static string Get(string key) => Loader.GetString(key);
+    public static string Get(string key)
+    {
+        try
+        {
+            return Loader.GetString(key);
+        }
+        catch
+        {
+            // resw 里带点的名字（x:Uid 那一族）在资源表里是"子树 + 子项"，
+            // ResourceLoader.GetString 按字面找不到会抛 hresult_error（2026-10-29 实测）。
+            // 界面宁可露出键名，也不许把异常抛在绑定上——与 Uno 分支同一条口径。
+            return key;
+        }
+    }
 #endif
 }

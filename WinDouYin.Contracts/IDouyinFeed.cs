@@ -272,6 +272,12 @@ public interface IDouyinFeed
 
     Task<AccountResult> SwitchAccountAsync(string uid);
 
+    /// <summary>
+    /// 只把档案里那个号装进**本进程**的会话罐，不写账号档案：给 MCP 按接入记录取数用。
+    /// 与 <see cref="SwitchAccountAsync"/> 的区别就在"不写"——那一条会把桌面端的当前号一起改掉。
+    /// </summary>
+    Task<AccountResult> UseSavedAccountAsync(string uid);
+
     Task<bool> PersistCurrentAccountAsync();
 
     void PersistCurrentAccountNow();

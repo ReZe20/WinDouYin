@@ -13,4 +13,5 @@
   <Project Path="WinDouYin.Contracts/WinDouYin.Contracts.csproj" />
   <Project Path="WinDouYin.Core/WinDouYin.Core.csproj" />
   <Project Path="WinDouYin.Douyin/WinDouYin.Douyin.csproj" />
+  <Project Path="WinDouYin.Mcp/WinDouYin.Mcp.csproj" />
 </Solution>

@@ -1,0 +1,343 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="WinDouYin.Views.SettingsMcpPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:root="using:WinDouYin"
+    xmlns:viewmodels="using:WinDouYin.ViewModels"
+    d:DataContext="{d:DesignInstance Type=viewmodels:SettingsViewModel}"
+    mc:Ignorable="d"
+    NavigationCacheMode="Required"
+    Loaded="SettingsMcpPage_Loaded">
+
+    <!-- 设置的二级页：MCP。MCP 由 AI 客户端拉起、不随本应用常驻；
+         这里收总开关、接入配置与接入记录——能力档不再单独设，每行接入自己挑权限与账号。 -->
+    <Grid>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="25,10,25,24">
+
+                <controls:SettingsCard x:Uid="Settings_McpEnable" Margin="0,0,0,10">
+                    <controls:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE7E8;" />
+                    </controls:SettingsCard.HeaderIcon>
+                    <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.McpEnabled, Mode=TwoWay}" />
+                </controls:SettingsCard>
+
+                <!-- 接入配置：路径要整行可读，卡片用整宽布局；外观与 SettingsCard 同一套主题色。 -->
+                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1" CornerRadius="4" Padding="16" Margin="0,0,0,10">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <FontIcon Glyph="&#xE74E;" FontSize="20" VerticalAlignment="Top" Margin="0,2,0,0" />
+
+                        <StackPanel Grid.Column="1" Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBlock x:Uid="Settings_McpAccessHeader" VerticalAlignment="Center"
+                                           Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <FontIcon Glyph="&#xE7BA;" FontSize="14" Foreground="Red" VerticalAlignment="Center"
+                                          Visibility="{x:Bind ViewModel.AppSettingsVM.McpExeMissing, Mode=OneWay}">
+                                    <ToolTipService.ToolTip>
+                                        <ToolTip>
+                                            <TextBlock x:Uid="Settings_McpMissingToolTip" />
+                                        </ToolTip>
+                                    </ToolTipService.ToolTip>
+                                </FontIcon>
+                            </StackPanel>
+
+                            <TextBlock Text="{x:Bind ViewModel.AppSettingsVM.McpAccessDescription, Mode=OneWay}"
+                                       TextWrapping="Wrap"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0"
+                                         Text="{x:Bind ViewModel.AppSettingsVM.McpExePath, Mode=OneWay}"
+                                         IsReadOnly="True"
+                                         VerticalAlignment="Center" />
+                                <Button Grid.Column="1" x:Uid="Settings_McpOpenFolder"
+                                        Click="OpenMcpFolder_Click" VerticalAlignment="Center" />
+                                <Button Grid.Column="2" x:Uid="Settings_McpCopy"
+                                        Click="CopyMcpConfig_Click"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        VerticalAlignment="Center" />
+                            </Grid>
+
+                            <TextBlock x:Uid="Settings_McpCopied"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       Visibility="{x:Bind ViewModel.AppSettingsVM.McpCopied, Mode=OneWay}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- 接入记录：由 MCP 进程自己写（每个 AI 客户端各拉一枚），这里读快照 + 挑权限与账号。
+                     列表为空时保留一块说明位，不留白。 -->
+                <StackPanel Margin="5,14,5,0" Spacing="8">
+                    <Grid>
+                        <TextBlock x:Uid="Settings_McpAccessListHeader"
+                                   Style="{StaticResource BodyStrongTextBlockStyle}"
+                                   VerticalAlignment="Center" />
+                        <Button HorizontalAlignment="Right" VerticalAlignment="Center"
+                                Padding="7" Click="RefreshAccess_Click">
+                            <FontIcon Glyph="&#xE72C;" FontSize="14" />
+                            <ToolTipService.ToolTip>
+                                <ToolTip>
+                                    <TextBlock x:Uid="Settings_McpAccessRefreshTip" />
+                                </ToolTip>
+                            </ToolTipService.ToolTip>
+                        </Button>
+                    </Grid>
+                    <TextBlock x:Uid="Settings_McpAccessListDescription" TextWrapping="Wrap"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+
+                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1" CornerRadius="4" Padding="16,12,16,8" Margin="0,8,0,10">
+                    <StackPanel>
+                        <!-- 表头与行模板的列定义、ColumnSpacing 必须逐字一致，否则列会对不上。
+                             表头浮在列表之外，拿不到行容器自己那一格左缘，只能按同一个数让一次：
+                             这枚 12 是 ListViewItem 默认左右内边距（没在本机量过，列表那 1px 框也没算进去），
+                             它是这条对齐线上唯一的旋钮——F5 后差多少就改这一处。 -->
+                        <StackPanel x:Name="AccessHeader">
+                            <Grid ColumnSpacing="12" Padding="12,0,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="2*" MinWidth="140" />
+                                    <ColumnDefinition Width="2*" MinWidth="210" />
+                                    <ColumnDefinition Width="96" />
+                                    <ColumnDefinition Width="56" />
+                                    <ColumnDefinition Width="144" />
+                                    <ColumnDefinition Width="40" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" x:Uid="Settings_McpColumnClient"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="60,0,0,0"/>
+                                <TextBlock Grid.Column="1" x:Uid="Settings_McpColumnAccount"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Grid.Column="2" x:Uid="Settings_McpColumnSeen"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Grid.Column="3" x:Uid="Settings_McpColumnCalls"
+                                           HorizontalAlignment="Right"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Grid.Column="4" x:Uid="Settings_McpColumnPermission"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Grid.Column="5" x:Uid="Settings_McpColumnActions"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+                            <Border Height="1" Margin="0,6,0,0"
+                                    Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                        </StackPanel>
+
+                        <!-- 这一列就是原生 ListView：不套 ItemContainerStyle、不改 Padding 与 BorderThickness。
+                             多选照旧（勾选框 + 点行 / Ctrl / Shift 都能选），勾选框那一格按系统原样画。
+                             ScrollViewer 那四行只关"列表自己再开一块滚动区"（整页由外层滚）。 -->
+                        <ListView x:Name="AccessList"
+                                  ItemsSource="{x:Bind AccessRows}"
+                                  SelectionMode="Multiple"
+                                  IsItemClickEnabled="False"
+                                  ScrollViewer.HorizontalScrollMode="Disabled"
+                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                  ScrollViewer.VerticalScrollMode="Disabled"
+                                  ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="root:McpAccessRow">
+                                    <Border Padding="0,7"
+                                            BorderThickness="0,0,0,1"
+                                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="2*" MinWidth="140" />
+                                                <ColumnDefinition Width="2*" MinWidth="210" />
+                                                <ColumnDefinition Width="96" />
+                                                <ColumnDefinition Width="56" />
+                                                <ColumnDefinition Width="144" />
+                                                <ColumnDefinition Width="40" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <TextBlock Grid.Column="0" Text="{x:Bind Title}"
+                                                       VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+                                            <!-- 账号自己挑：按钮上摆头像+名字，菜单顶上那枚是"添加账号"，
+                                                 其余一格一个本机登过的号（同样带头像），右边那枚勾是当前用的那个。 -->
+                                            <DropDownButton Grid.Column="1" VerticalAlignment="Center"
+                                                            HorizontalAlignment="Stretch"
+                                                            ToolTipService.ToolTip="{x:Bind AccountTip, Mode=OneWay}"
+                                                            Padding="9,4,9,4">
+                                                <Grid MaxWidth="190" ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Grid Grid.Column="0" Width="22" Height="22"
+                                                          VerticalAlignment="Center">
+                                                        <Ellipse Stroke="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                 StrokeThickness="1"
+                                                                 Visibility="{x:Bind HasAccountGlyph, Mode=OneWay}" />
+                                                        <FontIcon FontSize="9" Glyph="&#xE710;"
+                                                                  HorizontalAlignment="Center"
+                                                                  VerticalAlignment="Center"
+                                                                  Visibility="{x:Bind HasAccountGlyph, Mode=OneWay}" />
+                                                        <Ellipse Visibility="{x:Bind HasAccountAvatar, Mode=OneWay}">
+                                                            <Ellipse.Fill>
+                                                                <ImageBrush ImageSource="{x:Bind AccountAvatar, Mode=OneWay}"
+                                                                            Stretch="UniformToFill" />
+                                                            </Ellipse.Fill>
+                                                        </Ellipse>
+                                                    </Grid>
+                                                    <TextBlock Grid.Column="1" Text="{x:Bind AccountName, Mode=OneWay}"
+                                                               VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Style="{StaticResource CaptionTextBlockStyle}" />
+                                                </Grid>
+                                                <DropDownButton.Flyout>
+                                                    <Flyout Placement="Bottom">
+                                                        <StackPanel MinWidth="236" Spacing="2">
+                                                            <Button x:Uid="Settings_McpAccountAdd"
+                                                                    HorizontalAlignment="Stretch"
+                                                                    HorizontalContentAlignment="Left"
+                                                                    Tag="{x:Bind}"
+                                                                    Click="AddAccount_Click" />
+                                                            <Border Height="1" Margin="4,2"
+                                                                    Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                                            <ScrollViewer MaxHeight="252"
+                                                                          Visibility="{x:Bind HasAccounts, Mode=OneWay}">
+                                                                <ItemsControl ItemsSource="{x:Bind Accounts, Mode=OneWay}">
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate x:DataType="root:McpAccountOption">
+                                                                            <Button HorizontalAlignment="Stretch"
+                                                                                    HorizontalContentAlignment="Left"
+                                                                                    Tag="{x:Bind}"
+                                                                                    Click="PickAccount_Click">
+                                                                                <Grid ColumnSpacing="10">
+                                                                                    <Grid.ColumnDefinitions>
+                                                                                        <ColumnDefinition Width="24" />
+                                                                                        <ColumnDefinition Width="*" />
+                                                                                        <ColumnDefinition Width="20" />
+                                                                                    </Grid.ColumnDefinitions>
+                                                                                    <Grid Grid.Column="0" Width="24" Height="24">
+                                                                                        <Ellipse Stroke="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                                                 StrokeThickness="1"
+                                                                                                 Visibility="{x:Bind HasGlyph, Mode=OneWay}" />
+                                                                                        <FontIcon FontSize="9" Glyph="&#xE710;"
+                                                                                                  HorizontalAlignment="Center"
+                                                                                                  VerticalAlignment="Center"
+                                                                                                  Visibility="{x:Bind HasGlyph, Mode=OneWay}" />
+                                                                                        <Ellipse Visibility="{x:Bind HasAvatar, Mode=OneWay}">
+                                                                                            <Ellipse.Fill>
+                                                                                                <ImageBrush ImageSource="{x:Bind Avatar, Mode=OneWay}"
+                                                                                                            Stretch="UniformToFill" />
+                                                                                            </Ellipse.Fill>
+                                                                                        </Ellipse>
+                                                                                    </Grid>
+                                                                                    <TextBlock Grid.Column="1"
+                                                                                               Text="{x:Bind Title}"
+                                                                                               VerticalAlignment="Center"
+                                                                                               TextTrimming="CharacterEllipsis" />
+                                                                                    <FontIcon Grid.Column="2" Glyph="&#xE73E;"
+                                                                                              FontSize="12" VerticalAlignment="Center"
+                                                                                              Visibility="{x:Bind CurrentMarkVisibility}" />
+                                                                                </Grid>
+                                                                            </Button>
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                            </ScrollViewer>
+                                                            <TextBlock x:Uid="Settings_McpAccountEmpty"
+                                                                       Visibility="{x:Bind HasNoAccounts, Mode=OneWay}"
+                                                                       TextWrapping="Wrap"
+                                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                        </StackPanel>
+                                                    </Flyout>
+                                                </DropDownButton.Flyout>
+                                            </DropDownButton>
+
+                                            <TextBlock Grid.Column="2" Text="{x:Bind SeenText}"
+                                                       VerticalAlignment="Center"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock Grid.Column="3" Text="{x:Bind CallsText}"
+                                                       HorizontalAlignment="Right"
+                                                       VerticalAlignment="Center"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <!-- 能力那一格不再就地挑档：点进来是三级页，25 项能力逐项开启。
+                                                 格子上只报"勾了几组"，勾了哪几组写在鼠标提示里。 -->
+                                            <Button Grid.Column="4" VerticalAlignment="Center"
+                                                    HorizontalAlignment="Stretch"
+                                                    HorizontalContentAlignment="Left"
+                                                    Padding="9,5,9,5"
+                                                    Tag="{x:Bind}" Click="OpenCapabilities_Click"
+                                                    ToolTipService.ToolTip="{x:Bind CapabilityTip, Mode=OneWay}">
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <FontIcon Glyph="&#xE713;" FontSize="12" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{x:Bind CapabilitySummary, Mode=OneWay}"
+                                                               VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Style="{StaticResource CaptionTextBlockStyle}" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button Grid.Column="5" Padding="7"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center"
+                                                    Click="RemoveAccess_Click" Tag="{x:Bind Key}">
+                                                <FontIcon Glyph="&#xE74D;" FontSize="14" />
+                                                <ToolTipService.ToolTip>
+                                                    <ToolTip>
+                                                        <TextBlock x:Uid="Settings_McpAccessRemoveTip" />
+                                                    </ToolTip>
+                                                </ToolTipService.ToolTip>
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+
+                        <Border x:Name="AccessEmpty"
+                                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                CornerRadius="4" Padding="16" Margin="0,4,0,4">
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE8F1;" FontSize="20" VerticalAlignment="Top"
+                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <StackPanel Grid.Column="1" Spacing="4">
+                                    <TextBlock x:Uid="Settings_McpAccessEmptyTitle"
+                                               Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock x:Uid="Settings_McpAccessEmpty" TextWrapping="Wrap"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Page>

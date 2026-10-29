@@ -37,6 +37,7 @@
                      SelectionChanged="OnTabSelectionChanged">
             <SelectorBarItem x:Uid="Settings_Program" IsSelected="True" />
             <SelectorBarItem x:Uid="Settings_Playback" />
+            <SelectorBarItem x:Uid="Settings_Mcp" />
         </SelectorBar>
 
         <!-- 二级页宿主：页类型由 SelectorBar 选择，Required 缓存实例 -->
