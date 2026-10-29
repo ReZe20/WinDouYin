@@ -698,7 +698,7 @@
                                       Height="358"
                                       RowSpacing="4">
                                     <Grid.Resources>
-                                        <!-- 两枚 SelectorBar 与上方的空隙：系统口径是 SelectorBar Padding=0,4
+                                        <!-- SelectorBar 与上方的空隙：系统口径是 SelectorBar Padding=0,4
                                              加每枚 SelectorBarItem Padding=12,10,12,7（上 10 下 7，7 是给选中条留的），
                                              叠起来这一格顶部白占 14px。这里把条自身内边距归零、枚的上边距收到 4，
                                              下边距照系统留着，别把选中条顶歪。 -->
@@ -772,17 +772,23 @@
                                              x:Uid="Messages_PickerSearchBox"
                                              TextChanged="OnPickerSearchTextChanged"
                                              KeyDown="OnPickerSearchKeyDown" />
+                                    <!-- 页签一行平铺（用户 2026-10-29 点名：不做二级页面了）：
+                                         表情 + 贴纸那四格并排，整块面板因此只剩一枚 SelectorBar、
+                                         一个选中态源。默认亮表情，其余照系统那身不动。 -->
                                     <SelectorBar x:Name="PickerTabs"
                                                  Grid.Row="2"
                                                  Padding="0"
                                                  SelectionChanged="OnPickerTabChanged">
                                         <SelectorBarItem x:Name="EmojiTab" x:Uid="Messages_EmojiTab" IsSelected="True" Tapped="OnPickerTabItemTapped" />
-                                        <SelectorBarItem x:Name="StickerTab" x:Uid="Messages_StickerTab" Tapped="OnPickerTabItemTapped" />
+                                        <SelectorBarItem x:Name="RecentStickerTab" x:Uid="Messages_RecentStickerTab" Tapped="OnPickerTabItemTapped" />
+                                        <SelectorBarItem x:Name="FavoriteStickerTab" x:Uid="Messages_FavoriteStickerTab" Tapped="OnPickerTabItemTapped" />
+                                        <SelectorBarItem x:Name="TrendingStickerTab" x:Uid="Messages_TrendingStickerTab" Tapped="OnPickerTabItemTapped" />
+                                        <SelectorBarItem x:Name="SearchStickerTab" x:Uid="Messages_SearchStickerTab" Tapped="OnPickerTabItemTapped" />
                                     </SelectorBar>
                                     <Grid Grid.Row="3">
                                         <ScrollViewer x:Name="EmojiPane"
                                                       VerticalScrollBarVisibility="Auto"
-                                                      Padding="0,0,16,0">
+                                                      Padding="0,0,8,0">
                                             <StackPanel x:Name="EmojiHost" />
                                         </ScrollViewer>
 
@@ -790,23 +796,13 @@
                                               Visibility="Collapsed"
                                               RowSpacing="4">
                                             <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto" />
                                                 <RowDefinition Height="*" />
                                                 <RowDefinition Height="Auto" />
                                             </Grid.RowDefinitions>
 
-                                            <SelectorBar x:Name="StickerTabs"
-                                                         Padding="0"
-                                                         SelectionChanged="OnStickerTabChanged">
-                                                <SelectorBarItem x:Name="RecentStickerTab" x:Uid="Messages_RecentStickerTab" Tapped="OnPickerTabItemTapped" />
-                                                <SelectorBarItem x:Name="FavoriteStickerTab" x:Uid="Messages_FavoriteStickerTab" Tapped="OnPickerTabItemTapped" />
-                                                <SelectorBarItem x:Name="TrendingStickerTab" x:Uid="Messages_TrendingStickerTab" IsSelected="True" Tapped="OnPickerTabItemTapped" />
-                                                <SelectorBarItem x:Name="SearchStickerTab" x:Uid="Messages_SearchStickerTab" Tapped="OnPickerTabItemTapped" />
-                                            </SelectorBar>
-
-                                            <Grid Grid.Row="1">
+                                            <Grid>
                                                 <ScrollViewer VerticalScrollBarVisibility="Auto"
-                                                              Padding="0,0,16,0">
+                                                              Padding="0,0,8,0">
                                                     <ItemsRepeater ItemsSource="{x:Bind Messages.StickerItems}">
                                                         <ItemsRepeater.Layout>
                                                             <UniformGridLayout MinItemWidth="72"
@@ -873,7 +869,7 @@
                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                             </Grid>
 
-                                            <Button Grid.Row="2"
+                                            <Button Grid.Row="1"
                                                     x:Uid="Messages_SeeMore"
                                                     HorizontalAlignment="Center"
                                                     Padding="10,2"

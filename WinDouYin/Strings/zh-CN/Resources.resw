@@ -427,9 +427,6 @@
   <data name="MfStage_Share.Text" xml:space="preserve">
     <value>分享</value>
   </data>
-  <data name="MfStage_CommentShareVideoButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
-    <value>分享这条视频</value>
-  </data>
   <data name="MfStage_DeleteCommentButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>删除这条评论</value>
   </data>
@@ -444,9 +441,6 @@
   </data>
   <data name="MfStage_CommentEmojiButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>表情</value>
-  </data>
-  <data name="MfStage_CommentStickerButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
-    <value>表情包</value>
   </data>
   <data name="MfStage_CommentImageButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>图片</value>

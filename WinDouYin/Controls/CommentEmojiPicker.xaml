@@ -1,0 +1,204 @@
+<UserControl x:Class="WinDouYin.Controls.CommentEmojiPicker"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:WinDouYin.ViewModels">
+
+    <!-- 视频评论区用的表情面板：形态与私信那枚逐项对齐（用户 2026-10-29 点名"除了发送这一块，其余先与
+         聊天的表情面板同步"）。数值一律照抄私信那套，不做"改良"：
+         面板宽 320、默认高 358＝内容 300＋把手 58（白条 14 + 搜索框 32 + 三道 RowSpacing 4）、
+         页签枚 Padding=12,4,12,7、表情格每行 8 枚八等分（图 24×24、按钮高 34 无底无描边）、
+         贴纸格 UniformGridLayout 72×82／间距各 4／最多 4 列／ItemsStretch=Fill（图 58×58 Uniform、名字 11px MaxWidth 68）。
+         文案直接复用私信那批 resw 键（Messages_EmojiTab / Messages_*StickerTab / Messages_PickerSearchBox / Messages_Rename*），
+         所以这枚控件不新增任何本地化条目。
+         **只有两处故意不同**：① 点贴纸是暂存（宿主决定怎么发），不是一点即发；② 不摆「看更多」——
+         评论这一路只取首页、没有游标，摆了就是假项。 -->
+
+    <Button x:Name="Trigger"
+            Style="{StaticResource SubtleButtonStyle}"
+            Width="32"
+            Height="32"
+            Padding="0"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            x:Uid="MfStage_CommentEmojiButton"
+            Click="OnTriggerClick">
+        <FontIcon FontSize="16" Glyph="&#xE76E;" />
+        <!-- 用 AttachedFlyout 而不是 Button.Flyout：面板高度要在"开之前"落上去（等 Opened 再设就看得见它跳一下），
+             而 Button.Flyout 的开合时序在框架手里，Click 里那一发落不进去。私信那枚同这条道理（它挂的是输入框）。 -->
+        <FlyoutBase.AttachedFlyout>
+            <Flyout x:Name="PickerFlyout"
+                    Placement="Top"
+                    ShowMode="Transient"
+                    AllowFocusOnInteraction="True"
+                    Opened="OnPickerFlyoutOpened"
+                    Closed="OnPickerFlyoutClosed">
+                <Grid x:Name="Host"
+                      Width="320"
+                      Height="358"
+                      RowSpacing="4">
+                    <Grid.Resources>
+                        <Style TargetType="SelectorBarItem">
+                            <Setter Property="Padding" Value="12,4,12,7" />
+                        </Style>
+                    </Grid.Resources>
+
+                    <!-- 改名弹层：整块面板只这一份实例，挂在 Host 上只是给 XAML 一个落点；
+                         真显示时 ShowAt(右键那枚卡)，所以它永远贴着那张卡。 -->
+                    <FlyoutBase.AttachedFlyout>
+                        <Flyout x:Name="RenameFlyout"
+                                Placement="Top"
+                                AllowFocusOnInteraction="True">
+                            <StackPanel Width="220" Spacing="8">
+                                <TextBlock x:Uid="Messages_RenameTitle"
+                                           Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <Image x:Name="RenamePreview"
+                                       Height="58"
+                                       Stretch="Uniform"
+                                       HorizontalAlignment="Center" />
+                                <TextBox x:Name="RenameBox"
+                                         x:Uid="Messages_RenameBox"
+                                         KeyDown="OnRenameBoxKeyDown" />
+                                <StackPanel Orientation="Horizontal"
+                                            Spacing="8"
+                                            HorizontalAlignment="Right">
+                                    <Button x:Uid="Messages_RenameSave"
+                                            Style="{StaticResource AccentButtonStyle}"
+                                            Click="OnRenameSaveClick" />
+                                    <Button x:Uid="Messages_RenameCancel"
+                                            Click="OnRenameCancelClick" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Flyout>
+                    </FlyoutBase.AttachedFlyout>
+
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- 顶部白条＝整块面板的高度把手：按住上下拖改高度，松手写进 CommentPickerHeight。 -->
+                    <Border x:Name="ResizeBar"
+                            Height="14"
+                            Background="Transparent"
+                            PointerPressed="OnBarPressed"
+                            PointerMoved="OnBarMoved"
+                            PointerReleased="OnBarReleased"
+                            PointerCaptureLost="OnBarCaptureLost">
+                        <Border Width="36"
+                                Height="4"
+                                VerticalAlignment="Center"
+                                CornerRadius="2"
+                                Background="{ThemeResource TextFillColorDisabledBrush}" />
+                    </Border>
+
+                    <!-- 常驻搜索框：四个页签都看得见。停在「表情」＝本地滤整张表（不走网络）；
+                         停在贴纸那四格里有词＝跳到「搜索」那一格发官方那一发。停手 150ms 算提交，回车不等防抖。 -->
+                    <TextBox x:Name="SearchBox"
+                             Grid.Row="1"
+                             x:Uid="Messages_PickerSearchBox"
+                             TextChanged="OnSearchTextChanged"
+                             KeyDown="OnSearchKeyDown" />
+
+                    <!-- 平铺一行五格，与私信那枚同形；选中只认 SelectorBar.SelectedItem 这一面。 -->
+                    <SelectorBar x:Name="Tabs"
+                                 Grid.Row="2"
+                                 Padding="0"
+                                 SelectionChanged="OnTabChanged">
+                        <SelectorBarItem x:Name="EmojiTab" x:Uid="Messages_EmojiTab" IsSelected="True" Tapped="OnTabItemTapped" />
+                        <SelectorBarItem x:Name="RecentStickerTab" x:Uid="Messages_RecentStickerTab" Tapped="OnTabItemTapped" />
+                        <SelectorBarItem x:Name="FavoriteStickerTab" x:Uid="Messages_FavoriteStickerTab" Tapped="OnTabItemTapped" />
+                        <SelectorBarItem x:Name="TrendingStickerTab" x:Uid="Messages_TrendingStickerTab" Tapped="OnTabItemTapped" />
+                        <SelectorBarItem x:Name="SearchStickerTab" x:Uid="Messages_SearchStickerTab" Tapped="OnTabItemTapped" />
+                    </SelectorBar>
+
+                    <Grid Grid.Row="3">
+                        <ScrollViewer x:Name="EmojiPane"
+                                      VerticalScrollBarVisibility="Auto"
+                                      Padding="0,0,8,0">
+                            <StackPanel x:Name="EmojiHost" />
+                        </ScrollViewer>
+
+                        <Grid x:Name="StickerPane" Visibility="Collapsed">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
+                                <ItemsRepeater ItemsSource="{x:Bind Items, Mode=OneWay}">
+                                    <ItemsRepeater.Layout>
+                                        <UniformGridLayout MinItemWidth="72"
+                                                           MinItemHeight="82"
+                                                           MinRowSpacing="4"
+                                                           MinColumnSpacing="4"
+                                                           ItemsStretch="Fill"
+                                                           MaximumRowsOrColumns="4" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:StickerItem">
+                                            <Button Tag="{x:Bind Id}"
+                                                    Padding="2"
+                                                    Background="Transparent"
+                                                    BorderThickness="0"
+                                                    HorizontalContentAlignment="Center"
+                                                    ToolTipService.ToolTip="{x:Bind DisplayName, Mode=OneWay}"
+                                                    ContextRequested="OnStickerContextRequested"
+                                                    Click="OnStickerClick">
+                                                <Button.ContextFlyout>
+                                                    <MenuFlyout>
+                                                        <MenuFlyoutItem Text="{x:Bind FavoriteText, Mode=OneWay}"
+                                                                        Tag="{x:Bind Id}"
+                                                                        Click="OnFavoriteClick" />
+                                                        <MenuFlyoutItem x:Uid="Messages_RenameSticker"
+                                                                        Tag="{x:Bind Id}"
+                                                                        Click="OnRenameClick" />
+                                                    </MenuFlyout>
+                                                </Button.ContextFlyout>
+                                                <StackPanel Spacing="2" HorizontalAlignment="Center">
+                                                    <Image Source="{x:Bind Image}"
+                                                           Width="58"
+                                                           Height="58"
+                                                           Stretch="Uniform" />
+                                                    <TextBlock Text="{x:Bind DisplayName, Mode=OneWay}"
+                                                               FontSize="11"
+                                                               MaxWidth="68"
+                                                               HorizontalAlignment="Center"
+                                                               TextAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                </StackPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </ScrollViewer>
+
+                            <ProgressRing x:Name="StickerLoading"
+                                          Width="24"
+                                          Height="24"
+                                          IsActive="True"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center"
+                                          Visibility="Collapsed" />
+
+                            <TextBlock x:Name="StickerStatus"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       MaxWidth="260"
+                                       TextAlignment="Center"
+                                       TextWrapping="Wrap"
+                                       Visibility="Collapsed"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Grid>
+
+                        <!-- 表情那一格自己的空态/读表提示：与贴纸格那枚叠层分开，两边互不顶。 -->
+                        <TextBlock x:Name="PickerStatus"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   MaxWidth="260"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   Visibility="Collapsed"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </Grid>
+                </Grid>
+            </Flyout>
+        </FlyoutBase.AttachedFlyout>
+    </Button>
+</UserControl>

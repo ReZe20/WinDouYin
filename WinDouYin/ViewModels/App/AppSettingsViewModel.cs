@@ -101,17 +101,22 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool AiEnterSends { get; set; }
 
-    /// <summary>表情弹层最后停在哪个一级页签："Emoji" / "Sticker"。只有用户亲手点页签那一下才写。</summary>
+    /// <summary>表情面板平铺后最后停在哪个页签：Emoji / Recent / Favorite / Trending / Search。
+    /// 只有用户亲手点页签那一下才写（程序摆位不写，与评论面板开合同一条口径）。</summary>
     [ObservableProperty]
     public partial string PickerTab { get; set; } = "Emoji";
-
-    /// <summary>表情包最后停在哪个二级页签：Recent / Favorite / Trending / Search。同上，只由页签点击写。</summary>
-    [ObservableProperty]
-    public partial string StickerPane { get; set; } = "Trending";
 
     /// <summary>表情弹层内容区高度，由拖顶部白条写；读回来时只挡脏值，可用空间那一道夹在面板那头。</summary>
     [ObservableProperty]
     public partial double PickerHeight { get; set; } = 300;
+
+    /// <summary>评论区表情面板最后停在哪个页签：Emoji / Recent / Favorite / Trending / Search。各记各的，理由见模型那头。</summary>
+    [ObservableProperty]
+    public partial string CommentPickerTab { get; set; } = "Emoji";
+
+    /// <summary>评论区表情面板内容区高度。</summary>
+    [ObservableProperty]
+    public partial double CommentPickerHeight { get; set; } = 300;
 
     public void LoadFrom(AppSettings settings)
     {
@@ -129,14 +134,17 @@ public partial class AppSettingsViewModel : ObservableObject
         QualityKey = settings.QualityKey ?? string.Empty;
         CommentsPaneOpen = settings.CommentsPaneOpen;
         AiEnterSends = settings.AiEnterSends;
-        PickerTab = settings.PickerTab == "Sticker" ? "Sticker" : "Emoji";
-        StickerPane = settings.StickerPane switch
-        {
-            "Recent" or "Favorite" or "Search" => settings.StickerPane,
-            _ => "Trending",
-        };
+        PickerTab = settings.FlatPickerTab();
         PickerHeight = double.IsFinite(settings.PickerHeight)
             ? Math.Clamp(settings.PickerHeight, AppSettings.PickerMinHeight, AppSettings.PickerMaxHeight)
+            : 300;
+        CommentPickerTab = settings.CommentPickerTab switch
+        {
+            "Recent" or "Favorite" or "Trending" or "Search" => settings.CommentPickerTab,
+            _ => "Emoji",
+        };
+        CommentPickerHeight = double.IsFinite(settings.CommentPickerHeight)
+            ? Math.Clamp(settings.CommentPickerHeight, AppSettings.PickerMinHeight, AppSettings.PickerMaxHeight)
             : 300;
     }
 
@@ -157,7 +165,8 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.CommentsPaneOpen = CommentsPaneOpen;
         settings.AiEnterSends = AiEnterSends;
         settings.PickerTab = PickerTab;
-        settings.StickerPane = StickerPane;
         settings.PickerHeight = PickerHeight;
+        settings.CommentPickerTab = CommentPickerTab;
+        settings.CommentPickerHeight = CommentPickerHeight;
     }
 }

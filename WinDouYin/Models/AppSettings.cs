@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace WinDouYin.Models;
 
 /// <summary>
@@ -57,13 +59,34 @@ public class AppSettings
     public bool? CommentsPaneOpen { get; set; }
 
     /// <summary>
-    /// 表情弹层里最后一次停在哪个一级页签："Emoji"=表情 / "Sticker"=表情包。
-    /// 默认 Emoji，跟页签原本的初始选中一致——这条只是记住用户后来的选择，不改首次的样子。
+    /// 表情面板平铺后最后停在哪个页签（用户 2026-10-29 点名：一级/二级并成一行，二级页签不再存在）。
+    /// 取值就是屏上那五枚的名字：<c>Emoji</c> / <c>Recent</c> / <c>Favorite</c> / <c>Trending</c> / <c>Search</c>；
+    /// 默认 <c>Emoji</c>＝首次打开亮在表情那一格。只由用户亲手点页签那一下写。
     /// </summary>
     public string PickerTab { get; set; } = "Emoji";
 
-    /// <summary>表情包里最后一次停在哪个二级页签：Recent / Favorite / Trending / Search（默认热门）。</summary>
-    public string StickerPane { get; set; } = "Trending";
+    /// <summary><b>旧结构留下的迁移口，别再往它写业务。</b>平铺之前页签收在两枚键上
+    /// （<see cref="PickerTab"/> 只有 <c>Emoji</c>/<c>Sticker</c> 两值，二级另存这一枚）。
+    /// 读进来时若 <c>PickerTab=="Sticker"</c> 就把它折成平铺后的那一格并清空；清空后
+    /// <c>WhenWritingNull</c> 让它不再落盘——旧文件读一次就自己升级完，不用版本分支。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? StickerPane { get; set; }
+
+    /// <summary>页签记忆读成平铺后的那一格（Emoji / Recent / Favorite / Trending / Search）。
+    /// 遇到平铺之前的旧格式（<see cref="PickerTab"/> 只认 Emoji/Sticker ＋ 二级 <see cref="StickerPane"/>）
+    /// 就把两枚折成一枚，并<b>顺手清掉旧键</b>——清掉之后它不再落盘，旧文件读一次就自己升级完。
+    /// 盘上的值认不出时一律回表情格。</summary>
+    public string FlatPickerTab()
+    {
+        string page = PickerTab == "Sticker" ? StickerPane ?? "Trending" : PickerTab;
+        StickerPane = null;
+
+        return page switch
+        {
+            "Recent" or "Favorite" or "Trending" or "Search" => page,
+            _ => "Emoji",
+        };
+    }
 
     /// <summary>
     /// 表情弹层内容区的高度（拖顶部那条白条定的）。默认 300 就是它一直以来的样子；
@@ -77,6 +100,16 @@ public class AppSettings
     /// <summary>表情弹层能拖到的最高。<b>就这一道固定上限</b>，不再和窗口可用高度取小
     /// （用户 2026-10-28 点名：最大高度改固定值、小一点；原来那两道夹子里的"实时可用空间"已去掉）。</summary>
     public const double PickerMaxHeight = 400;
+
+    /// <summary>
+    /// 视频评论区那枚表情面板最后停在哪个页签：Emoji / Recent / Favorite / Trending / Search。
+    /// 与 <see cref="PickerTab"/> 同形同默认，但<b>各记各的</b>——两边共用一枚键会出现
+    /// 「在视频页点了收藏、回私信开面板也跳到收藏」那种互相顶（用户 2026-10-29 点名同步形态时的边界）。
+    /// </summary>
+    public string CommentPickerTab { get; set; } = "Emoji";
+
+    /// <summary>评论区表情面板内容区高度（拖顶部白条定的），上下限沿用 <see cref="PickerMinHeight"/>/<see cref="PickerMaxHeight"/>。</summary>
+    public double CommentPickerHeight { get; set; } = 300;
 
     /// <summary>
     /// AI 抖音输入框里回车怎么用：true = Enter 发送、Shift+Enter 换行（默认，聊天软件那一套）；
