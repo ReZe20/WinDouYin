@@ -50,6 +50,12 @@ public sealed partial class MessagesPanel : UserControl
     private int _settledTicks;
     private bool _stickToBottom;
 
+    /// <summary>面板收起闸。收起那一路 <see cref="Suspend"/> 不叫 CloseChat（下次打开要回到原来那个会话），
+    /// 所以 ChatVisibility 仍是 Visible，拿它当"还能不能碰视觉树"的判据是空的；而祖先整条链 Collapsed 不升 Unloaded、
+    /// WinUI 3 又没有 IsVisible/IsVisibleChanged 可挂（同 <see cref="AnimatedSticker.SetSuspended"/>），只能自己记这一笔。
+    /// 在飞的那发轮询/推送回来会越过 Stop() 把跟底定时器重新点着，所以光停表不够，落点那几路都得看这面闸。</summary>
+    private bool _suspended;
+
     /// <summary>面板开着时的实时刷新定时器（推送兜底轮询）；面板收起就停。</summary>
     private DispatcherQueueTimer? _liveTimer;
     private bool _liveBusy;
@@ -87,10 +93,19 @@ public sealed partial class MessagesPanel : UserControl
 
     public async Task OpenAsync()
     {
+        _suspended = false;
         PickerFlyout.Hide();
         AnimatedSticker.SetSuspended(false);
         WirePush();
         await Messages.LoadAsync();
+
+        // 收起期间进来的新消息，跟底那一路被 _suspended 挡在外面没跟上：重开这里补一发（只在本来就钉着底时补）。
+        if (_stickToBottom)
+        {
+            ScrollChatToEnd();
+            SnapChatToBottom();
+        }
+
         _ = PrefetchPickerAsync();
         await Messages.StartPushAsync();
         StartLiveUpdates();
@@ -125,11 +140,15 @@ public sealed partial class MessagesPanel : UserControl
     /// Collapsed 不升 Unloaded，而 WinUI 3 的 UIElement 又没有 IsVisible/IsVisibleChanged 可挂
     /// （见 <see cref="AnimatedSticker.SetSuspended"/>）。重开由 <see cref="OpenAsync"/> 接上。
     /// 这里**不叫停私信长连接**：10-27 档位链实测，收它那一点会让 UI 线程被占 235–453ms（关面板的卡顿就是它），
-    /// 而且连接一断，那面 2.5 秒兜底表不再休眠、每拍真拉网络，反而更费。断连在 <see cref="Reset"/>（换号/退出）。</summary>
+    /// 而且连接一断，那面 2.5 秒兜底表不再休眠、每拍真拉网络，反而更费。断连在 <see cref="Reset"/>（换号/退出）。
+    /// 跟底定时器同样要在这里点名停：它 50ms 一拍往 ChatList 下面摸 ScrollViewer，面板收起后那棵树已经不在布局里。
+    /// </summary>
     public void Suspend()
     {
+        _suspended = true;
         Messages.CancelPendingWork();   // 先抬代：在飞的那几发回来就不许再动集合
         StopLiveUpdates();
+        _chatFollowTimer?.Stop();
         PickerFlyout.Hide();
         StopFlash();
         AnimatedSticker.SetSuspended(true);
@@ -376,180 +395,44 @@ public sealed partial class MessagesPanel : UserControl
     /// <summary>指针被别处抢走（切窗口、被系统打断）：只断手感，不改已落定的高度。这枚事件是老式 PointerEventHandler，参数就是 PointerRoutedEventArgs。</summary>
     private void OnPickerBarCaptureLost(object sender, PointerRoutedEventArgs e) => _pickerBarDragging = false;
 
-    /// <summary>Flyout 打开：先把页签摆回上一次停的那一格，再按最终选中的那页取数据。</summary>
+    /// <summary>Flyout 打开：把页签摆回上一次停的那一格，并按那一格取数据。
+    /// 摆位与取数都走 <see cref="SelectTabAsync"/> 这一双手，不另开第二条刷新路。</summary>
     private async void OnPickerFlyoutOpened(object? sender, object e)
-    {
-        // 程序改选中会抬 SelectionChanged → 排一次刷新；这里先占住那个去重位，免得同一拍刷两遍
-        // （搜索那一格被刷两遍就是多发一发真请求）。数据由下面这一发负责。
-        _pickerRefreshQueued = true;
-        ApplyPickerMemory();
-        _pickerRefreshQueued = false;
-        await RefreshPickerAsync();
-    }
+        => await SelectTabAsync(TabFromSettings(AppSettings()), remember: false);
 
     private static ViewModels.AppSettingsViewModel AppSettings() =>
         ((App)Application.Current).ViewModel.AppSettingsVM;
 
-    /// <summary>按设置里的记忆把两级页签摆回去（用户 2026-10-28 点名：点表情按钮要回到上一次那个二级页面）。
-    /// 只动选中，不在这拉数据。</summary>
-    private void ApplyPickerMemory()
+    /// <summary>设置里那一枚键对应屏上哪一格；认不出的一律回表情格（设置那头也有一道同样的白名单）。</summary>
+    private SelectorBarItem TabFromSettings(ViewModels.AppSettingsViewModel settings) => settings.PickerTab switch
     {
-        ViewModels.AppSettingsViewModel settings = AppSettings();
-        _pickerMemoryApplying = true;   // 摆位这一路会抬 SelectionChanged，可那不是用户点的——按"只由手点写"的口径先立闸
-        try
-        {
-            (settings.PickerTab == "Sticker" ? StickerTab : EmojiTab).IsSelected = true;
-            (settings.StickerPane switch
-            {
-                "Recent" => RecentStickerTab,
-                "Favorite" => FavoriteStickerTab,
-                "Search" => SearchStickerTab,
-                _ => TrendingStickerTab,
-            }).IsSelected = true;
-        }
-        finally
-        {
-            _pickerMemoryApplying = false;
-        }
-    }
+        "Recent" => RecentStickerTab,
+        "Favorite" => FavoriteStickerTab,
+        "Trending" => TrendingStickerTab,
+        "Search" => SearchStickerTab,
+        _ => EmojiTab,
+    };
 
-    /// <summary>只有用户亲手点页签这一下才写记忆（与评论面板开合同一条口径：程序摆位不写）。</summary>
-    private void RememberPickerTab(SelectorBarItem item)
+    /// <summary>只有用户亲手点页签这一下才写记忆（与评论面板开合同一条口径：程序摆位不写）。
+    /// 盘上的键就是贴纸来源那枚枚举的名字（Recent / Favorite / Trending / Search）再加表情格的 "Emoji"——
+    /// <b>改 <see cref="StickerSource"/> 的成员名等于改盘上的键</b>，要配套迁移。</summary>
+    private void RememberTab(SelectorBarItem item) =>
+        AppSettings().PickerTab = ReferenceEquals(item, EmojiTab) ? "Emoji" : StickerSourceOf(item).ToString();
+
+    /// <summary>这一格对应表情包哪一个来源；认不出的都按热门（表情格不走这条路，见 <see cref="RenderTabAsync"/>）。</summary>
+    private StickerSource StickerSourceOf(SelectorBarItem item)
     {
-        ViewModels.AppSettingsViewModel settings = AppSettings();
-        if (item == StickerTab || item == EmojiTab)
-        {
-            settings.PickerTab = item == StickerTab ? "Sticker" : "Emoji";
-            return;
-        }
-
-        settings.StickerPane = item switch
-        {
-            var t when t == RecentStickerTab => "Recent",
-            var t when t == FavoriteStickerTab => "Favorite",
-            var t when t == SearchStickerTab => "Search",
-            _ => "Trending",
-        };
-    }
-
-    private bool _pickerRefreshQueued;
-
-    /// <summary>程序自己摆页签时立着的一枚闸：这一路抬起来的 SelectionChanged 不算"用户手点"，别写记忆。</summary>
-    private bool _pickerMemoryApplying;
-
-    /// <summary>把两级页签当下选中的那两枚写进记忆。读的是<b>已经落定</b>的 <c>SelectedItem</c>——
-    /// SelectorBar 抛 SelectionChanged 那一刻选中态可能还是旧的（刷新因此挪到下一拍，见
-    /// <see cref="QueuePickerRefresh"/>），记忆跟着挪到同一拍，否则记进去的是上一格。</summary>
-    private void RememberSelection()
-    {
-        if (_pickerMemoryApplying)
-        {
-            return;
-        }
-
-        if (PickerTabs.SelectedItem is SelectorBarItem top)
-        {
-            RememberPickerTab(top);
-        }
-
-        if (StickerTabs.SelectedItem is SelectorBarItem sub)
-        {
-            RememberPickerTab(sub);
-        }
-    }
-
-    private void OnPickerTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
-    {
-        if (PickerFlyout is null || !PickerFlyout.IsOpen)
-        {
-            return;
-        }
-
-        // SelectorBar 抛 SelectionChanged 时，item 的选中态可能还没落定；挪到下一拍再读，
-        // 否则第一下点击会按旧页签刷新（表现为要来回切一次才跳对）。记忆也在那一拍写。
-        QueuePickerRefresh();
-    }
-
-    /// <summary>兜底：个别情况下第一次点击只落到焦点、没提交选择；这里把被点的页签补成选中。</summary>
-    private void OnPickerTabItemTapped(object sender, TappedRoutedEventArgs e)
-    {
-        if (PickerFlyout is null || !PickerFlyout.IsOpen)
-        {
-            return;
-        }
-
-        if (sender is SelectorBarItem item && !item.IsSelected)
-        {
-            item.IsSelected = true;
-            RememberPickerTab(item);
-            QueuePickerRefresh();
-        }
-    }
-
-    /// <summary>把同一拍里的多次页签点击并成一次刷新，刷新时读最终选中的页签。</summary>
-    private void QueuePickerRefresh()
-    {
-        if (_pickerRefreshQueued)
-        {
-            return;
-        }
-
-        _pickerRefreshQueued = true;
-        DispatcherQueue.TryEnqueue(async () =>
-        {
-            _pickerRefreshQueued = false;
-            if (PickerFlyout is null || !PickerFlyout.IsOpen)
-            {
-                return;
-            }
-
-            // 这一拍读到的才是落定后的选中：记忆挂在这里，正常点击才会写进去。
-            // （原先只挂在 Tapped 那发"补成选中"的兜底里——可正常点击时 IsSelected 早就落定，
-            // 兜底根本不跑，于是二级页签永远记不上。10-28 用户点名。）
-            RememberSelection();
-            await RefreshPickerAsync();
-        });
-    }
-
-    private async Task RefreshPickerAsync()
-    {
-        bool stickers = PickerTabs.SelectedItem is null
-            ? StickerTab.IsSelected
-            : PickerTabs.SelectedItem as SelectorBarItem == StickerTab;
-        EmojiPane.Visibility = stickers ? Visibility.Collapsed : Visibility.Visible;
-        StickerPane.Visibility = stickers ? Visibility.Visible : Visibility.Collapsed;
-        if (stickers)
-        {
-            await Messages.ShowStickerPaneAsync(SelectedStickerPane());
-        }
-        else
-        {
-            await ShowEmojiAsync();
-        }
-    }
-
-    private StickerSource SelectedStickerPane()
-    {
-        if (StickerTabs is null)
-        {
-            return StickerSource.Trending;
-        }
-
-        // 按 `SelectorBarItem?` 收一手再比：`SelectedItem` 是 object，直接拿它和具体 item 比，
-        // C# 会报 CS0252「可能非有意的引用比较」——这里要的正是引用比较（同一枚 item 实例），
-        // 把左边收成同类型就把这层意思写实了。
-        SelectorBarItem? selected = StickerTabs.SelectedItem as SelectorBarItem;
-        if (selected == RecentStickerTab)
+        if (ReferenceEquals(item, RecentStickerTab))
         {
             return StickerSource.Recent;
         }
 
-        if (selected == FavoriteStickerTab)
+        if (ReferenceEquals(item, FavoriteStickerTab))
         {
             return StickerSource.Favorite;
         }
 
-        if (selected == SearchStickerTab)
+        if (ReferenceEquals(item, SearchStickerTab))
         {
             return StickerSource.Search;
         }
@@ -557,15 +440,88 @@ public sealed partial class MessagesPanel : UserControl
         return StickerSource.Trending;
     }
 
-    private void OnStickerTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    /// <summary>已经上屏的那一格。同一枚不再重复取数（重点同一格不该再发那一发请求）。</summary>
+    private SelectorBarItem? _renderedTab;
+
+    /// <summary>程序自己摆页签时立着的一枚闸：这一路抬起的 SelectionChanged 既不算"用户手点"（别写记忆），
+    /// 也不许再刷第二遍（这一路自己负责取数）。</summary>
+    private bool _pickerSetting;
+
+    private void OnPickerTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        if (PickerFlyout is null || !PickerFlyout.IsOpen || StickerPane is null || StickerPane.Visibility != Visibility.Visible)
+        if (PickerFlyout is null || !PickerFlyout.IsOpen || _pickerSetting)
         {
             return;
         }
 
-        // 同上：等 SelectorBar 的选中态落定后再按 SelectedItem 取来源（记忆也在那一拍写）。
-        QueuePickerRefresh();
+        // 只认 SelectorBar 自己那一面：item 的 IsSelected 不作数（两枚同时亮就是这么来的）。
+        SelectorBarItem? tab = sender.SelectedItem as SelectorBarItem;
+
+        // 弹层首次显示时 SelectorBar 会补发一发 SelectionChanged，而且它比 Flyout.Opened 还早
+        // （10-29 实测早 131ms），带的是 XAML 里钉死的那格＝表情。那一发不是用户点的：屏上本来就已经
+        // 是表情，所以按"同值早退"挡掉。没上过屏时把 _renderedTab 当表情看，少了这一层它就会冒充手点
+        // 把记忆顶成 Emoji——重启后第一页掉回表情正是这条（数字：存=Favorite → 那一发之后 存=Emoji）。
+        if (tab is null || ReferenceEquals(tab, _renderedTab ?? EmojiTab))
+        {
+            return;
+        }
+
+        _ = SelectTabAsync(tab, remember: true);
+    }
+
+    /// <summary>兜底：个别情况下第一次点击只落到焦点、没提交选择。这一发是用户真点的，所以照写记忆。</summary>
+    private void OnPickerTabItemTapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (PickerFlyout is null || !PickerFlyout.IsOpen || _pickerSetting)
+        {
+            return;
+        }
+
+        if (sender is SelectorBarItem item && !ReferenceEquals(PickerTabs.SelectedItem, item))
+        {
+            _ = SelectTabAsync(item, remember: true);
+        }
+    }
+
+    /// <summary>摆页签并按那一格取数。<b>选中只写 <c>SelectorBar.SelectedItem</c> 这一面</b>——
+    /// 往 item 的 <c>IsSelected</c> 上写，页签栏不认，还会留下"两枚同时亮、SelectedItem 是空的"那种场面，
+    /// 读回来就掉进默认那一格（10-29 探针实测）。这一路自己抬起的那发 SelectionChanged 由
+    /// <see cref="_pickerSetting"/> 挡回去，所以同一拍只刷一遍；<see cref="_renderedTab"/> 是第二道夹，
+    /// 管事件晚一拍才抬的情况。</summary>
+    private async Task SelectTabAsync(SelectorBarItem tab, bool remember)
+    {
+        _pickerSetting = true;
+        try
+        {
+            PickerTabs.SelectedItem = tab;
+        }
+        finally
+        {
+            _pickerSetting = false;
+        }
+
+        _renderedTab = tab;
+        if (remember)
+        {
+            RememberTab(tab);
+        }
+
+        await RenderTabAsync(tab);
+    }
+
+    private async Task RenderTabAsync(SelectorBarItem tab)
+    {
+        bool emoji = ReferenceEquals(tab, EmojiTab);
+        EmojiPane.Visibility = emoji ? Visibility.Visible : Visibility.Collapsed;
+        StickerPane.Visibility = emoji ? Visibility.Collapsed : Visibility.Visible;
+        if (emoji)
+        {
+            await ShowEmojiAsync();
+        }
+        else
+        {
+            await Messages.ShowStickerPaneAsync(StickerSourceOf(tab));
+        }
     }
 
     private async void OnStickerMoreClick(object sender, RoutedEventArgs e) =>
@@ -573,14 +529,14 @@ public sealed partial class MessagesPanel : UserControl
 
     /// <summary>搜索框提交＝按<b>当前那一格</b>分流，防抖到期与回车走同一双手（回车只是不等防抖）：
     /// 「表情」＝在已装好的官方表情表里本地滤（官方没有关键词端点，一次给全 214 条，见 <see cref="ApplyEmojiFilter"/>）；
-    /// 「表情包」＝切到搜索那一格发官方那一发，外加按自己起的名字搜本机那本账。
+    /// 其余四格里有词＝切到「搜索」那一格发官方那一发，外加按自己起的名字搜本机那本账。
     /// 最近/收藏/热门那三格不吃这个词，照旧各自显示自己的列表——571/596 枚收藏连名字都没有，
     /// 拿关键词去滤它们基本滤不出东西，反而看着像坏了。</summary>
     private async Task SubmitPickerSearchAsync()
     {
         string word = PickerSearchBox.Text.Trim();
 
-        if (EmojiTab is { IsSelected: true })
+        if (ReferenceEquals(_renderedTab, EmojiTab))
         {
             // 空词也要理：那意味着"把整张表铺回来"
             await ShowEmojiAsync();
@@ -589,27 +545,13 @@ public sealed partial class MessagesPanel : UserControl
 
         if (word.Length == 0)
         {
-            return;   // 表情包这一侧空词没得搜，别把人从当下那一格甩到搜索格
+            return;   // 贴纸这一侧空词没得搜，别把人从当下那一格甩到搜索格
         }
 
         Messages.SetSearchKeyword(word);
 
-        // 摆页签会抬起 SelectionChanged → 那几发刷新先压住，统一由下面这一发负责（同一拍只搜一遍）；
-        // 记忆那枚闸也一起立着：这是搜索框把人送过去的，不是他手点页签，按口径不写进"上次那一格"。
-        _pickerRefreshQueued = true;
-        _pickerMemoryApplying = true;
-        try
-        {
-            StickerTab.IsSelected = true;
-            SearchStickerTab.IsSelected = true;
-        }
-        finally
-        {
-            _pickerRefreshQueued = false;
-            _pickerMemoryApplying = false;
-        }
-
-        await RefreshPickerAsync();
+        // 是搜索框把人送到搜索那一格的，不是他手点页签 → 按口径不写进"上次那一格"。
+        await SelectTabAsync(SearchStickerTab, remember: false);
     }
 
     private async void OnPickerSearchKeyDown(object sender, KeyRoutedEventArgs e)
@@ -1557,6 +1499,11 @@ public sealed partial class MessagesPanel : UserControl
     /// </summary>
     private void ScrollChatToEnd()
     {
+        if (_suspended)
+        {
+            return;   // 面板已经收起：这一路会把跟底定时器重新点着，下一拍就去摸不在布局里的那棵树
+        }
+
         _stickToBottom = true;
         _lastExtent = -1;
         _settledTicks = 0;
@@ -1574,7 +1521,7 @@ public sealed partial class MessagesPanel : UserControl
 
     private void OnChatFollowTick(DispatcherQueueTimer sender, object args)
     {
-        if (Messages.ChatVisibility != Visibility.Visible)
+        if (_suspended || Messages.ChatVisibility != Visibility.Visible)
         {
             sender.Stop();
             return;
@@ -1615,7 +1562,7 @@ public sealed partial class MessagesPanel : UserControl
     /// </summary>
     private void SnapChatToBottom()
     {
-        if (Messages.ChatRows.Count == 0 || Messages.ChatVisibility != Visibility.Visible)
+        if (_suspended || Messages.ChatRows.Count == 0 || Messages.ChatVisibility != Visibility.Visible)
         {
             return;
         }

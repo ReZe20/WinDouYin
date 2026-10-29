@@ -439,110 +439,13 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Orientation="Horizontal" Spacing="4">
-                            <!-- 表情：与弹幕共用官方那一套表，点一个插进光标处。 -->
-                            <Button x:Name="CommentEmojiButton"
-                                    Style="{StaticResource SubtleButtonStyle}"
-                                    Width="32"
-                                    Height="32"
-                                    Padding="0"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    x:Uid="MfStage_CommentEmojiButton">
-                                <FontIcon FontSize="16" Glyph="&#xE76E;" />
-                                <Button.Flyout>
-                                    <Flyout x:Name="CommentEmojiFlyout" Placement="Top" Opened="OnCommentEmojiFlyoutOpened">
-                                        <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto">
-                                            <StackPanel x:Name="CommentEmojiHost" Width="288" Spacing="2" Margin="0,0,8,0" />
-                                        </ScrollViewer>
-                                    </Flyout>
-                                </Button.Flyout>
-                            </Button>
-                            <!-- 表情包：整枚贴纸与正文同发（一条评论 = 文字 + 一枚贴纸）。
-                                 四页照私信那套：最近 / 收藏 / 热门 / 搜索——官方就是同一条资源链。 -->
-                            <Button x:Name="CommentStickerButton"
-                                    Style="{StaticResource SubtleButtonStyle}"
-                                    Width="32"
-                                    Height="32"
-                                    Padding="0"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    x:Uid="MfStage_CommentStickerButton">
-                                <FontIcon FontSize="16" Glyph="&#xECA5;" />
-                                <Button.Flyout>
-                                    <Flyout x:Name="CommentStickerFlyout" Placement="Top" Opened="OnCommentStickerFlyoutOpened">
-                                        <Grid Width="320" RowSpacing="6">
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="236" />
-                                                <RowDefinition Height="Auto" />
-                                            </Grid.RowDefinitions>
-                                            <SelectorBar x:Name="CommentStickerTabs"
-                                                         Grid.Row="0"
-                                                         SelectionChanged="OnCommentStickerTabChanged">
-                                                <SelectorBarItem x:Name="CommentRecentStickerTab"
-                                                                 x:Uid="MfStage_CommentRecentStickerTab"
-                                                                 Tapped="OnCommentPickerTabTapped" />
-                                                <SelectorBarItem x:Name="CommentFavoriteStickerTab"
-                                                                 x:Uid="MfStage_CommentFavoriteStickerTab"
-                                                                 Tapped="OnCommentPickerTabTapped" />
-                                                <SelectorBarItem x:Name="CommentTrendingStickerTab"
-                                                                 x:Uid="MfStage_CommentTrendingStickerTab"
-                                                                 IsSelected="True"
-                                                                 Tapped="OnCommentPickerTabTapped" />
-                                                <SelectorBarItem x:Name="CommentSearchStickerTab"
-                                                                 x:Uid="MfStage_CommentSearchStickerTab"
-                                                                 Tapped="OnCommentPickerTabTapped" />
-                                            </SelectorBar>
-                                            <Grid x:Name="CommentStickerSearchRow" Grid.Row="1" ColumnSpacing="6" Visibility="Collapsed">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBox x:Name="CommentStickerSearchBox"
-                                                         x:Uid="MfStage_CommentStickerSearchBox"
-                                                         KeyDown="OnCommentStickerSearchKeyDown" />
-                                                <Button Grid.Column="1"
-                                                        Style="{StaticResource PanelBtnStyle}"
-                                                        x:Uid="MfStage_CommentStickerSearch"
-                                                        Click="OnCommentStickerSearchClick" />
-                                            </Grid>
-                                            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
-                                                <ItemsRepeater x:Name="CommentStickerList" ItemsSource="{x:Bind CommentStickerItems}">
-                                                    <ItemsRepeater.Layout>
-                                                        <UniformGridLayout MinItemWidth="68"
-                                                                           MinItemHeight="72"
-                                                                           MinRowSpacing="4"
-                                                                           MinColumnSpacing="4"
-                                                                           ItemsStretch="Fill"
-                                                                           MaximumRowsOrColumns="6" />
-                                                    </ItemsRepeater.Layout>
-                                                    <ItemsRepeater.ItemTemplate>
-                                                        <DataTemplate x:DataType="vm:StickerItem">
-                                                            <Button Padding="2"
-                                                                    Background="Transparent"
-                                                                    BorderThickness="0"
-                                                                    HorizontalContentAlignment="Center"
-                                                                    Tag="{x:Bind Id}"
-                                                                    ToolTipService.ToolTip="{x:Bind DisplayName}"
-                                                                    Click="OnCommentStickerClick">
-                                                                <Image Width="56"
-                                                                       Height="56"
-                                                                       Stretch="UniformToFill"
-                                                                       Source="{x:Bind Image, Mode=OneWay}" />
-                                                            </Button>
-                                                        </DataTemplate>
-                                                    </ItemsRepeater.ItemTemplate>
-                                                </ItemsRepeater>
-                                            </ScrollViewer>
-                                            <TextBlock x:Name="CommentStickerStatus"
-                                                       Grid.Row="3"
-                                                       Style="{StaticResource CaptionTextBlockStyle}"
-                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       Visibility="Collapsed" />
-                                        </Grid>
-                                    </Flyout>
-                                </Button.Flyout>
-                            </Button>
+                            <!-- 表情＋表情包：面板本体换成共享控件（形态与私信那枚逐项对齐，用户 10-29 点名
+                                 "除了发送这一块，其余先与聊天的表情面板同步"）。两枚旧钮合成一枚，表情格与贴纸格
+                                 并排平铺；点表情插进评论光标，点贴纸只暂存不发送（语义留在宿主这头）。 -->
+                            <controls:CommentEmojiPicker x:Name="CommentPicker"
+                                                         Anchor="{x:Bind CommentInput}"
+                                                         EmojiPicked="OnCommentEmojiPicked"
+                                                         StickerPicked="OnCommentStickerPicked" />
                             <!-- 图片：开文件选择器（Ctrl+V 与拖进来走同一条待发条）。一条最多一张，再选顶掉上一张。 -->
                             <Button x:Name="CommentImageButton"
                                     Style="{StaticResource SubtleButtonStyle}"
@@ -553,17 +456,6 @@
                                     x:Uid="MfStage_CommentImageButton"
                                     Click="OnCommentImagePickClick">
                                 <FontIcon FontSize="16" Glyph="&#xEB9F;" />
-                            </Button>
-                            <!-- 分享这条视频：复用右排那枚分享浮层（会话列表/复制链接/系统分享同一套）。 -->
-                            <Button x:Name="CommentShareVideoButton"
-                                    Style="{StaticResource SubtleButtonStyle}"
-                                    Width="32"
-                                    Height="32"
-                                    Padding="0"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    x:Uid="MfStage_CommentShareVideoButton"
-                                    Click="OnCommentShareVideoClick">
-                                <FontIcon FontSize="16" Glyph="&#xE72D;" />
                             </Button>
                                 </StackPanel>
                                 <Button x:Name="CommentSendButton"

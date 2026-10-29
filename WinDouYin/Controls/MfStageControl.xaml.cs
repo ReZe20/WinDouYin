@@ -3573,9 +3573,6 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>弹幕表情格子建过没（一次运行建一次：214 个 Image 不必每次开面板重来）。</summary>
     private bool _emojiBuilt;
 
-    /// <summary>评论输入框的表情格子建过没（与弹幕那个各建一份）。</summary>
-    private bool _commentEmojiBuilt;
-
     /// <summary>发送弹幕在飞（手快点两下别发两条）。</summary>
     private bool _danmakuSending;
 
@@ -3603,26 +3600,6 @@ public sealed partial class MfStageControl : UserControl
         _emojiBuilt = true;
         EmojiHost.Children.Add(BuildEmojiRows(list, DanmakuInput));
         MfLog.Write($"app: 表情面板 {list.Count} 个");
-    }
-
-    /// <summary>评论输入框的表情面板：与弹幕同一张表，点一个插到评论光标处。</summary>
-    private async void OnCommentEmojiFlyoutOpened(object? sender, object e)
-    {
-        if (_commentEmojiBuilt)
-        {
-            return;
-        }
-
-        IReadOnlyList<EmojiItem> list = await EnsureEmojiAsync();
-        if (_tornDown || list.Count == 0)
-        {
-            MfLog.Write("app: 评论表情面板开不起来（表情表是空的）");
-            return;
-        }
-
-        _commentEmojiBuilt = true;
-        CommentEmojiHost.Children.Add(BuildEmojiRows(list, CommentInput));
-        MfLog.Write($"app: 评论表情面板 {list.Count} 个");
     }
 
     /// <summary>
@@ -7049,13 +7026,6 @@ public sealed partial class MfStageControl : UserControl
     private byte[]? _commentPendingBytes;
     private string _commentPendingName = string.Empty;
     private ImSticker? _commentPendingSticker;
-    private string _commentStickerTab = "trending";
-    private string _commentStickerKeyword = string.Empty;
-    private bool _commentStickerLoading;
-    private bool _commentStickerTried;
-
-    /// <summary>表情包面板那一格的数据源（x:Bind 到 CommentStickerList）。</summary>
-    public ObservableCollection<ViewModels.StickerItem> CommentStickerItems { get; } = [];
 
     private static bool CommentIsImageName(string name) =>
         CommentImageExt.Any(ext => name.EndsWith(ext, StringComparison.OrdinalIgnoreCase));
@@ -7592,7 +7562,8 @@ public sealed partial class MfStageControl : UserControl
         CommentPendingSize.Text = "表情包 · 点发送发出";
         CommentPendingThumb.Source = item.Image;
         CommentPendingCard.Visibility = Visibility.Visible;
-        CommentStickerFlyout.Hide();
+
+        // 面板由控件自己收（它知道自己挂在哪枚钮上）。
     }
 
     private void ClearCommentPending()
@@ -7636,137 +7607,14 @@ public sealed partial class MfStageControl : UserControl
         }
     }
 
-    // 表情包面板：四页照私信那一套，同一组官方资源链；搜索那页才显搜索行。
-    private async void OnCommentStickerFlyoutOpened(object? sender, object e)
-    {
-        if (_commentStickerTried)
-        {
-            return;
-        }
+    // ── 评论区表情面板：面板本体在共享控件 CommentEmojiPicker 里（形态与私信那枚逐项对齐）。
+    //    这里只接两件事：表情插到评论光标处、贴纸交出去暂存。面板的取数/页签/搜索/收藏/改名/记忆都在控件那头。
 
-        _commentStickerTried = true;
-        await LoadCommentStickersAsync();
-    }
+    /// <summary>表情：走原来那根插入链（真图 + 1px 透明标签），目标还是评论输入框。</summary>
+    private void OnCommentEmojiPicked(object? sender, EmojiItem emoji) => _ = InsertEmojiAsync(emoji, CommentInput);
 
-    private void OnCommentPickerTabTapped(object sender, TappedRoutedEventArgs e)
-    {
-        if (sender is SelectorBarItem item && !item.IsSelected)
-        {
-            item.IsSelected = true;
-        }
-    }
-
-    private void OnCommentStickerTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
-    {
-        string tab = ReferenceEquals(sender.SelectedItem, CommentSearchStickerTab) ? "search"
-            : ReferenceEquals(sender.SelectedItem, CommentRecentStickerTab) ? "recent"
-            : ReferenceEquals(sender.SelectedItem, CommentFavoriteStickerTab) ? "favorite"
-            : "trending";
-        if (tab == _commentStickerTab)
-        {
-            return;
-        }
-
-        _commentStickerTab = tab;
-        CommentStickerSearchRow.Visibility = tab == "search" ? Visibility.Visible : Visibility.Collapsed;
-        if (tab == "search" && _commentStickerKeyword.Length == 0)
-        {
-            SetCommentStickerStatus("搜一个表情包关键词");
-            return;
-        }
-
-        _ = LoadCommentStickersAsync();
-    }
-
-    private void OnCommentStickerSearchClick(object sender, RoutedEventArgs e) => _ = CommentStickerSearchAsync();
-
-    private void OnCommentStickerSearchKeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key == Windows.System.VirtualKey.Enter)
-        {
-            e.Handled = true;
-            _ = CommentStickerSearchAsync();
-        }
-    }
-
-    private Task CommentStickerSearchAsync()
-    {
-        _commentStickerKeyword = (CommentStickerSearchBox?.Text ?? string.Empty).Trim();
-        if (_commentStickerKeyword.Length == 0)
-        {
-            SetCommentStickerStatus("先写个关键词");
-            return Task.CompletedTask;
-        }
-
-        return LoadCommentStickersAsync();
-    }
-
-    private async Task LoadCommentStickersAsync()
-    {
-        if (_commentStickerLoading || _tornDown)
-        {
-            return;
-        }
-
-        if (NoAccount)
-        {
-            SetCommentStickerStatus("登录之后才能发表情包");
-            return;
-        }
-
-        _commentStickerLoading = true;
-        SetCommentStickerStatus("表情包加载中…");
-        try
-        {
-            IReadOnlyList<ImSticker> got = _commentStickerTab switch
-            {
-                "recent" => await Douyin.Feed.ImRecentStickersAsync(CancellationToken.None),
-                "favorite" => await Douyin.Feed.ImFavoriteStickersAsync(false, CancellationToken.None),
-                "search" => (await Douyin.Feed.ImSearchStickersAsync(_commentStickerKeyword, 0, string.Empty, CancellationToken.None)).Items,
-                _ => await Douyin.Feed.ImStickersAsync(false, CancellationToken.None),
-            };
-            if (_tornDown)
-            {
-                return;
-            }
-
-            CommentStickerItems.Clear();
-            foreach (ImSticker s in got)
-            {
-                CommentStickerItems.Add(new ViewModels.StickerItem(s, Douyin.Feed.IsImStickerFavorite(s.Id)));
-            }
-
-            SetCommentStickerStatus(CommentStickerItems.Count == 0 ? "这一页还没有表情包" : string.Empty);
-        }
-        catch (Exception ex)
-        {
-            SetCommentStickerStatus("表情包没加载出来：" + ex.GetType().Name);
-        }
-        finally
-        {
-            _commentStickerLoading = false;
-        }
-    }
-
-    private void OnCommentStickerClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is not FrameworkElement { Tag: string id })
-        {
-            return;
-        }
-
-        ViewModels.StickerItem? hit = CommentStickerItems.FirstOrDefault(s => s.Id == id);
-        if (hit is not null)
-        {
-            StageCommentSticker(hit);
-        }
-    }
-
-    private void SetCommentStickerStatus(string text)
-    {
-        CommentStickerStatus.Text = text;
-        CommentStickerStatus.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-    }
+    /// <summary>贴纸：<b>这里不发送</b>——交进与本地图片共用的那张待发卡，等用户点发送（控件自己收面板）。</summary>
+    private void OnCommentStickerPicked(object? sender, ViewModels.StickerItem item) => StageCommentSticker(item);
 
     /// <summary>
     /// 收藏按钮的悬停面板：指针进按钮就开；直接点按钮仍走默认收藏（面板里没提交的勾选在这条路上作废）。
@@ -8314,18 +8162,6 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>官方那道门：status ∈ {1, 5} 才能分享，其余一律"此评论不支持分享"。</summary>
     private static bool CommentShareable(int status) => status is 1 or 5;
-
-    /// <summary>评论面板工具簇里的"分享"：分享的是这条视频（复用右排那枚浮层）。</summary>
-    private void OnCommentShareVideoClick(object sender, RoutedEventArgs e)
-    {
-        if (_tornDown)
-        {
-            return;
-        }
-
-        _pendingCommentShare = null;
-        ShareFlyout.ShowAt(CommentShareVideoButton);
-    }
 
     private void OnShareCopyClick(object sender, RoutedEventArgs e)
     {
