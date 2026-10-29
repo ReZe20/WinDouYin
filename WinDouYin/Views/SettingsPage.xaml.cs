@@ -18,6 +18,7 @@ public sealed partial class SettingsPage : Page
     [
         typeof(SettingsGeneralPage),
         typeof(SettingsPlaybackPage),
+        typeof(SettingsMcpPage),
     ];
 
     private bool _ready;

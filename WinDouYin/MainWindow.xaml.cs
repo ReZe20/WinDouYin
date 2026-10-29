@@ -171,6 +171,9 @@ public sealed partial class MainWindow : Window
 
         // 多账号下只看 IsLoggedIn 不够：A 号切 B 号时它一直是 true，上一号的关注/朋友/精选列表却全失效了。
         ((App)Application.Current).ViewModel.LoginVM.AccountChanged += OnAccountContextChanged;
+
+        // MCP 设置页账号菜单里那枚"添加账号"喊的是 VM（页面够不着窗口）：开的是同一张登录面板。
+        ((App)Application.Current).ViewModel.AddAccountRequested += OnAddAccountRequested;
         RootLayout.SizeChanged += (_, _) =>
         {
             if (!ResizeWorkEnabled)
@@ -222,16 +225,6 @@ public sealed partial class MainWindow : Window
             Douyin.Feed.PersistCurrentAccountNow();
             MiniPlayerWindow.Current?.CloseWithoutReturn();
         };
-
-        // 内置设置项不会被 MenuItemTemplate 套用，且自带 AnimatedIcon 会与竖排模板重复；换成竖排模板并清掉图标
-        Nav.Loaded += (_, _) =>
-        {
-            if (Nav.SettingsItem is NavigationViewItem settingsItem)
-            {
-                settingsItem.Icon = null;
-                settingsItem.ContentTemplate = (DataTemplate)Nav.Resources["SettingsItemTemplate"];
-            }
-        };
     }
 
     private object? FindNavItem(string tag)
@@ -257,14 +250,20 @@ public sealed partial class MainWindow : Window
 
     private void Nav_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
     {
-        if (args.IsSettingsInvoked)
+        if (args.InvokedItem is not NavItem item)
+        {
+            return;
+        }
+
+        // 「设置」是页脚自己摆的一枚，不进 AppPages（那张表只列"启动页面"下拉能选谁）
+        if (item.Tag == "Settings")
         {
             if (ContentFrame.CurrentSourcePageType != typeof(SettingsPage))
             {
                 ContentFrame.Navigate(typeof(SettingsPage));
             }
         }
-        else if (args.InvokedItem is NavItem item && AppPages.Find(item.Tag) is { } page)
+        else if (AppPages.Find(item.Tag) is { } page)
         {
             NavigateTo(page);
         }

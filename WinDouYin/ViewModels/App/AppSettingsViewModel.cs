@@ -3,6 +3,7 @@ using WinDouYin.Contracts;
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using WinDouYin.Models;
+using WinDouYin.Service;
 
 namespace WinDouYin.ViewModels;
 
@@ -101,6 +102,29 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool AiEnterSends { get; set; }
 
+    /// <summary>MCP 总开关：关掉后 AI 客户端拉起的 MCP 会直接退出；默认开。</summary>
+    [ObservableProperty]
+    public partial bool McpEnabled { get; set; } = true;
+
+    /// <summary>MCP 可执行文件的落点：本机发布位优先，开发期回落到仓库构建产物。</summary>
+    public string McpExePath => McpLocator.ExePath;
+
+    public bool McpExeFound => McpLocator.Found;
+
+    public bool McpExeMissing => !McpExeFound;
+
+    /// <summary>找不到可执行文件时把说明换成警告文案。</summary>
+    public string McpAccessDescription => McpExeFound
+        ? Strings.Get("Settings_McpAccessDescription")
+        : Strings.Get("Settings_McpMissing");
+
+    /// <summary>可直接粘贴到客户端 mcpServers 里的配置；不带命令行参数，权限与账号都在接入记录那一排挑。</summary>
+    public string McpConfigJson => McpLocator.BuildClientConfig(McpExePath);
+
+    /// <summary>复制成功的瞬时提示，不落盘。</summary>
+    [ObservableProperty]
+    public partial bool McpCopied { get; set; }
+
     /// <summary>表情面板平铺后最后停在哪个页签：Emoji / Recent / Favorite / Trending / Search。
     /// 只有用户亲手点页签那一下才写（程序摆位不写，与评论面板开合同一条口径）。</summary>
     [ObservableProperty]
@@ -134,6 +158,7 @@ public partial class AppSettingsViewModel : ObservableObject
         QualityKey = settings.QualityKey ?? string.Empty;
         CommentsPaneOpen = settings.CommentsPaneOpen;
         AiEnterSends = settings.AiEnterSends;
+        McpEnabled = settings.McpEnabled;
         PickerTab = settings.FlatPickerTab();
         PickerHeight = double.IsFinite(settings.PickerHeight)
             ? Math.Clamp(settings.PickerHeight, AppSettings.PickerMinHeight, AppSettings.PickerMaxHeight)
@@ -164,6 +189,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.QualityKey = QualityKey;
         settings.CommentsPaneOpen = CommentsPaneOpen;
         settings.AiEnterSends = AiEnterSends;
+        settings.McpEnabled = McpEnabled;
         settings.PickerTab = PickerTab;
         settings.PickerHeight = PickerHeight;
         settings.CommentPickerTab = CommentPickerTab;

@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="WinDouYin.Views.SettingsMcpAccessPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:root="using:WinDouYin"
+    mc:Ignorable="d"
+    NavigationCacheMode="Required">
+
+    <!-- 接入记录的三级页：这一条接入能做哪几项能力。勾选立刻落盘，MCP 下一次调用就按新值走（不用重连）。 -->
+    <Grid>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="25,10,25,24">
+
+                <!-- 返回键：这页是 Frame 里的三级页，顶栏那颗返回键跟的是外层 ContentFrame，够不着这一层，所以页内自带。
+                     按钮本身不挂 x:Uid——第121条那笔账：x:Uid 的 .Content 会盖掉下面这个显式 Content 子元素。 -->
+                <Button Click="Back_Click" Margin="0,0,0,10" Padding="10,6,10,6">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE76B;" FontSize="12" VerticalAlignment="Center" />
+                        <TextBlock x:Uid="Settings_McpCapBackText" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <TextBlock x:Name="ClientLine"
+                           Style="{StaticResource SubtitleTextBlockStyle}"
+                           TextTrimming="CharacterEllipsis" />
+
+                <TextBlock x:Uid="Settings_McpCapPageDescription" TextWrapping="Wrap" Margin="0,4,0,12"
+                           Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1" CornerRadius="4" Padding="16,8,16,8">
+                    <ItemsControl x:Name="GroupList" ItemsSource="{x:Bind Groups, Mode=OneWay}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="root:McpPermissionOption">
+                                <StackPanel Padding="0,9"
+                                            BorderThickness="0,0,0,1"
+                                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+                                    <!-- 段内第一行带一句小标题（平铺一条列表，不为分组再上一种控件）。 -->
+                                    <TextBlock Text="{x:Bind SectionTitle}"
+                                               Visibility="{x:Bind SectionVisibility}"
+                                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <CheckBox IsChecked="{x:Bind IsChecked, Mode=OneWay}"
+                                              Content="{x:Bind Title}"
+                                              Tag="{x:Bind}"
+                                              Click="Group_Click" />
+                                    <TextBlock Text="{x:Bind Description}" TextWrapping="Wrap"
+                                               Margin="28,3,0,0"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,10,0,0">
+                    <Button x:Uid="Settings_McpCapAllButton" Click="SelectAll_Click" />
+                    <Button x:Uid="Settings_McpCapNoneButton" Click="SelectNone_Click" />
+                </StackPanel>
+
+                <TextBlock x:Name="SavedLine" TextWrapping="Wrap" Margin="0,10,0,0"
+                           Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                <!-- 这一条接入钉的账号（与列表那行的菜单是同一份值，这里只报不写）。 -->
+                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1" CornerRadius="4" Padding="16,12" Margin="0,12,0,0">
+                    <StackPanel Spacing="4">
+                        <TextBlock x:Uid="Settings_McpCapAccountHeader"
+                                   Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock x:Name="AccountLine" TextWrapping="Wrap"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </Border>
+
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Page>

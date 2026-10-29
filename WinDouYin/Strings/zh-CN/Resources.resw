@@ -82,6 +82,9 @@
   <data name="Nav_Account" xml:space="preserve">
     <value>账号</value>
   </data>
+  <data name="Nav_Settings" xml:space="preserve">
+    <value>设置</value>
+  </data>
   <data name="FeaturedPage_Title.Text" xml:space="preserve">
     <value>精选</value>
   </data>
@@ -1413,5 +1416,158 @@
   </data>
   <data name="Ai_HistoryDateFormat" xml:space="preserve">
     <value>M月d日</value>
+  </data>
+  <data name="Settings_Mcp.Text" xml:space="preserve">
+    <value>MCP</value>
+  </data>
+  <data name="Settings_McpEnable.Header" xml:space="preserve">
+    <value>MCP 服务</value>
+  </data>
+  <data name="Settings_McpEnable.Description" xml:space="preserve">
+    <value>关闭后，由 AI 客户端启动的 MCP 进程将直接退出；客户端中已保存的配置不会被删除。</value>
+  </data>
+  <data name="Settings_McpAccessHeader.Text" xml:space="preserve">
+    <value>接入配置</value>
+  </data>
+  <data name="Settings_McpAccessDescription" xml:space="preserve">
+    <value>MCP 不随本应用常驻，由 AI 客户端启动。将下方配置复制到客户端的 mcpServers 节点即可使用；接入记录中的能力与账号修改后，下一次调用即按新设置执行，无需重启。</value>
+  </data>
+  <data name="Settings_McpMissing" xml:space="preserve">
+    <value>未找到 WinDouYin.Mcp.exe，请先构建或发布 MCP 工程后再复制配置。</value>
+  </data>
+  <data name="Settings_McpMissingToolTip.Text" xml:space="preserve">
+    <value>未找到 MCP 可执行文件；配置中记录的是预期路径，构建或发布后即可使用。</value>
+  </data>
+  <data name="Settings_McpOpenFolder.Content" xml:space="preserve">
+    <value>打开所在文件夹</value>
+  </data>
+  <data name="Settings_McpCopy.Content" xml:space="preserve">
+    <value>复制配置</value>
+  </data>
+  <data name="Settings_McpCopied.Text" xml:space="preserve">
+    <value>已复制到剪贴板。</value>
+  </data>
+  <data name="Settings_McpAccessListHeader.Text" xml:space="preserve">
+    <value>接入记录</value>
+  </data>
+  <data name="Settings_McpAccessListDescription.Text" xml:space="preserve">
+    <value>按客户端名称归并记录，同名客户端共用同一份能力与账号设置。点击「能力」进入二级页逐项开启；能力与账号的修改在下一次调用时生效，无需重启 MCP。</value>
+  </data>
+  <data name="Settings_McpAccessEmptyTitle.Text" xml:space="preserve">
+    <value>尚无客户端接入</value>
+  </data>
+  <data name="Settings_McpAccessEmpty.Text" xml:space="preserve">
+    <value>将上方配置复制到 AI 客户端后，首次连接会在此登记。</value>
+  </data>
+  <data name="Settings_McpAccessRefreshTip.Text" xml:space="preserve">
+    <value>刷新</value>
+  </data>
+  <data name="Settings_McpAccessRemoveTip.Text" xml:space="preserve">
+    <value>移除该记录（客户端再次连接时将重新登记）</value>
+  </data>
+  <data name="Settings_McpUnknownClient" xml:space="preserve">
+    <value>未知客户端</value>
+  </data>
+  <data name="Settings_McpNotLoggedIn" xml:space="preserve">
+    <value>未登录</value>
+  </data>
+  <data name="Settings_McpAccountFollow" xml:space="preserve">
+    <value>跟随当前账号</value>
+  </data>
+  <data name="Settings_McpAccountFollowTip" xml:space="preserve">
+    <value>跟随本机当前账号：现使用 {0}。本机切换账号后，该接入在下次调用时同步变更。</value>
+  </data>
+  <data name="Settings_McpAccountPinnedTip" xml:space="preserve">
+    <value>仅该接入使用 {0}：本机切换账号不会影响它。</value>
+  </data>
+  <data name="Settings_McpAccountAdd.Content" xml:space="preserve">
+    <value>添加账号</value>
+  </data>
+  <data name="Settings_McpAccountEmpty.Text" xml:space="preserve">
+    <value>本机尚未保存任何抖音账号，请点击上方「添加账号」完成扫码登录。</value>
+  </data>
+  <data name="Settings_McpColumnClient.Text" xml:space="preserve">
+    <value>客户端</value>
+  </data>
+  <data name="Settings_McpColumnAccount.Text" xml:space="preserve">
+    <value>账号</value>
+  </data>
+  <data name="Settings_McpColumnSeen.Text" xml:space="preserve">
+    <value>最后活跃</value>
+  </data>
+  <data name="Settings_McpColumnCalls.Text" xml:space="preserve">
+    <value>调用</value>
+  </data>
+  <data name="Settings_McpColumnPermission.Text" xml:space="preserve">
+    <value>能力</value>
+  </data>
+  <data name="Settings_McpColumnActions.Text" xml:space="preserve">
+    <value>操作</value>
+  </data>
+  <data name="Settings_McpSeenNever" xml:space="preserve">
+    <value>从未接入</value>
+  </data>
+  <data name="Settings_McpSeenJustNow" xml:space="preserve">
+    <value>1 分钟内</value>
+  </data>
+  <data name="Settings_McpSeenMinutes" xml:space="preserve">
+    <value>{0} 分钟前</value>
+  </data>
+  <data name="Settings_McpSeenHours" xml:space="preserve">
+    <value>{0} 小时前</value>
+  </data>
+  <data name="Settings_McpSeenDays" xml:space="preserve">
+    <value>{0} 天前</value>
+  </data>
+  <data name="Settings_McpCapNone" xml:space="preserve">
+    <value>未开启</value>
+  </data>
+  <data name="Settings_McpCapAll" xml:space="preserve">
+    <value>全部开启</value>
+  </data>
+  <data name="Settings_McpCapCount" xml:space="preserve">
+    <value>已开启 {0} / {1} 项</value>
+  </data>
+  <data name="Settings_McpCapNoneTip" xml:space="preserve">
+    <value>当前未开启任何能力：该客户端的工具列表为空，所有调用均被拒绝。</value>
+  </data>
+  <data name="Settings_McpCapAllTip" xml:space="preserve">
+    <value>已开启全部 {0} 项能力，包含写入操作与发送私信。</value>
+  </data>
+  <data name="Settings_McpCapSaved" xml:space="preserve">
+    <value>已保存：当前开启 {0} / {1} 项能力。修改即时生效，无需重新连接。</value>
+  </data>
+  <data name="Settings_McpCapGone" xml:space="preserve">
+    <value>该接入记录已被移除</value>
+  </data>
+  <data name="Settings_McpCapBackText.Text" xml:space="preserve">
+    <value>返回接入记录</value>
+  </data>
+  <data name="Settings_McpCapPageDescription.Text" xml:space="preserve">
+    <value>开启某项能力后，该客户端才能使用对应工具；未开启的能力不会出现在工具列表中。修改即时生效，无需重新连接。</value>
+  </data>
+  <data name="Settings_McpCapAllButton.Content" xml:space="preserve">
+    <value>全选</value>
+  </data>
+  <data name="Settings_McpCapNoneButton.Content" xml:space="preserve">
+    <value>取消全选</value>
+  </data>
+  <data name="Settings_McpCapAccountHeader.Text" xml:space="preserve">
+    <value>该接入使用的账号</value>
+  </data>
+  <data name="Settings_McpCapAccountNone" xml:space="preserve">
+    <value>本机尚未登录，暂无可用账号</value>
+  </data>
+  <data name="Settings_McpCapAccountNote" xml:space="preserve">
+    <value>如需切换账号，请返回接入记录列表设置</value>
+  </data>
+  <data name="Settings_McpSectionPublic" xml:space="preserve">
+    <value>公开内容</value>
+  </data>
+  <data name="Settings_McpSectionAccount" xml:space="preserve">
+    <value>账号数据</value>
+  </data>
+  <data name="Settings_McpSectionWrite" xml:space="preserve">
+    <value>写入操作</value>
   </data>
 </root>

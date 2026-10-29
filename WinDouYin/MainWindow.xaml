@@ -405,6 +405,7 @@
                         OpenPaneLength="72"
                         IsPaneToggleButtonVisible="False"
                         IsBackButtonVisible="Collapsed"
+                        IsSettingsVisible="False"
                         ScrollViewer.HorizontalScrollMode="Disabled"
                         ScrollViewer.HorizontalScrollBarVisibility="Hidden">
 
@@ -440,21 +441,6 @@
                                    HorizontalAlignment="Center" />
                     </StackPanel>
                 </DataTemplate>
-                <!-- 内置设置项的 Content 是本地化字符串（非 NavItem），且不会被 MenuItemTemplate 套用，
-                     单独给它一个同款竖排模板；Nav.Loaded 里挂到 SettingsItem -->
-                <DataTemplate x:Key="SettingsItemTemplate">
-                    <StackPanel HorizontalAlignment="Center"
-                                VerticalAlignment="Center"
-                                Spacing="5"
-                                Margin="0,5">
-                        <FontIcon Glyph="&#xE713;"
-                                  FontSize="24"
-                                  HorizontalAlignment="Center" />
-                        <TextBlock Text="{Binding}"
-                                   FontSize="12"
-                                   HorizontalAlignment="Center" />
-                    </StackPanel>
-                </DataTemplate>
             </NavigationView.Resources>
 
             <NavigationView.MenuItemTemplate>
@@ -472,8 +458,11 @@
             </NavigationView.MenuItems>
 
             <NavigationView.FooterMenuItems>
-                <!-- 页脚只放本人入口：账号 = 登录用户的用户主页（顶部那颗头像菜单仍管登录/消息/退出） -->
+                <!-- 页脚只放本人入口：账号 = 登录用户的用户主页（顶部那颗头像菜单仍管登录/消息/退出）；
+                     设置走这里自己摆的一枚（NavigationView 内置那枚已由 IsSettingsVisible=False 关掉，
+                     省掉先前替它换模板、抠图标的 Nav.Loaded 补丁，跟其他项一样吃 NavItemTemplate）。 -->
                 <local:NavItem TextKey="Nav_Account" Glyph="&#xE8D4;" Tag="Account" />
+                <local:NavItem TextKey="Nav_Settings" Glyph="&#xE713;" Tag="Settings" />
             </NavigationView.FooterMenuItems>
 
             <!-- 消息面板和评论区同一套“右侧内联面板”：包住 ContentFrame，打开时整页让位，

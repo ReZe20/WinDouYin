@@ -310,6 +310,9 @@ public sealed class StubFeed : IDouyinFeed
     public Task<AccountResult> SwitchAccountAsync(string uid) =>
         Task.FromResult(new AccountResult(AccountOutcome.Failed, string.Empty, string.Empty, Msg));
 
+    public Task<AccountResult> UseSavedAccountAsync(string uid) =>
+        Task.FromResult(new AccountResult(AccountOutcome.Failed, uid, string.Empty, Msg));
+
     public Task<bool> PersistCurrentAccountAsync() => Task.FromResult(false);
 
     public void PersistCurrentAccountNow()

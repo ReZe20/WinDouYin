@@ -116,4 +116,7 @@ public class AppSettings
     /// false = Enter 换行、Ctrl+Enter 发送（要写多行问题的人用）。界面上那枚下拉直接改它，跨启动记住。
     /// </summary>
     public bool AiEnterSends { get; set; } = true;
+
+    /// <summary>MCP 总开关：关掉后 AI 客户端拉起的 MCP 会直接退出；客户端里已有的配置不删。</summary>
+    public bool McpEnabled { get; set; } = true;
 }
