@@ -118,13 +118,6 @@ public partial class AppSettingsViewModel : ObservableObject
         ? Strings.Get("Settings_McpAccessDescription")
         : Strings.Get("Settings_McpMissing");
 
-    /// <summary>可直接粘贴到客户端 mcpServers 里的配置；不带命令行参数，权限与账号都在接入记录那一排挑。</summary>
-    public string McpConfigJson => McpLocator.BuildClientConfig(McpExePath);
-
-    /// <summary>复制成功的瞬时提示，不落盘。</summary>
-    [ObservableProperty]
-    public partial bool McpCopied { get; set; }
-
     /// <summary>表情面板平铺后最后停在哪个页签：Emoji / Recent / Favorite / Trending / Search。
     /// 只有用户亲手点页签那一下才写（程序摆位不写，与评论面板开合同一条口径）。</summary>
     [ObservableProperty]

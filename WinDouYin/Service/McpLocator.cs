@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 namespace WinDouYin.Service;
 
 /// <summary>
@@ -18,23 +16,6 @@ internal static class McpLocator
     public static string ExePath => Resolved.Value ?? ExpectedPath;
 
     public static bool Found => Resolved.Value is not null;
-
-    /// <summary>
-    /// args 一律不带：<c>--profile=read</c> 那枚是"这台机器上谁都不许写"的进程级闸门，
-    /// 想让某个客户端能写不需要动配置——在设置页的接入记录里给那一行挑「可读写」就行。
-    /// </summary>
-    public static string BuildClientConfig(string exePath)
-    {
-        string command = JsonEncodedText.Encode(exePath).ToString();
-        return "{\n"
-            + "  \"mcpServers\": {\n"
-            + "    \"windouyin\": {\n"
-            + "      \"command\": \"" + command + "\",\n"
-            + "      \"args\": []\n"
-            + "    }\n"
-            + "  }\n"
-            + "}";
-    }
 
     private static string? Find()
     {

@@ -1,9 +1,9 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Animation;
-using Windows.ApplicationModel.DataTransfer;
 using WinDouYin.Contracts;
 using WinDouYin.Service;
 using WinDouYin.ViewModels;
@@ -13,13 +13,21 @@ namespace WinDouYin.Views;
 /// <summary>
 /// 设置二级页：MCP。页名与页签由 <see cref="SettingsPage"/> 外壳负责；
 /// 页面实例由 Frame 按 <c>NavigationCacheMode="Required"</c> 缓存。
+///
+/// 策略（权限真值）在机器级目录，只有管理员能写；这里只读。
+/// 批准 / 重新生成 / 撤销 / 移除都经 <see cref="McpAdminClient"/> 以 UAC 拉起管理员 CLI。
 /// </summary>
 public sealed partial class SettingsMcpPage : Page
 {
     public SettingsViewModel ViewModel { get; }
 
-    /// <summary>接入记录行；每次进页面/点刷新从 mcp-access.json 重读。</summary>
+    /// <summary>接入记录行；进页面、点刷新、或盘上那两份文件变了之后重读。</summary>
     public ObservableCollection<McpAccessRow> AccessRows { get; } = [];
+
+    private readonly DispatcherQueue _queue = DispatcherQueue.GetForCurrentThread();
+    private DispatcherQueueTimer? _reloadTimer;
+    private FileSystemWatcher? _usageWatcher;
+    private FileSystemWatcher? _policyWatcher;
 
     public SettingsMcpPage()
     {
@@ -34,12 +42,23 @@ public sealed partial class SettingsMcpPage : Page
         ViewModel.LoginVM.Accounts.CollectionChanged += (_, _) => ReloadAccessRows();
     }
 
-    /// <summary>每次进入页面都重读：离开设置页这段时间里可能又接进来别的 agent。</summary>
-    private void SettingsMcpPage_Loaded(object sender, RoutedEventArgs e) => ReloadAccessRows();
+    /// <summary>每次进入页面都重读并挂上监视：离开设置页这段时间里可能又接进来别的 agent。</summary>
+    private void SettingsMcpPage_Loaded(object sender, RoutedEventArgs e)
+    {
+        ReloadAccessRows();
+        WatchAccessFiles();
+    }
 
-    private void RefreshAccess_Click(object sender, RoutedEventArgs e) => ReloadAccessRows();
+    /// <summary>离开这一页（含进三级页）就把监视摘掉：不在眼前时不该为别人的调用反复重铺列表。</summary>
+    private void SettingsMcpPage_Unloaded(object sender, RoutedEventArgs e) => UnwatchAccessFiles();
 
-    /// <summary>能力那一格：进到这一行的三级页去勾（25 项能力），返回时本页 Loaded 会重读一遍盘上的值。</summary>
+    private void RefreshAccess_Click(object sender, RoutedEventArgs e)
+    {
+        ReloadAccessRows();
+        WatchAccessFiles();
+    }
+
+    /// <summary>分组那一格：进到这一行的三级页去批准接入、管理分组与权限（25 项）。</summary>
     private void OpenCapabilities_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: McpAccessRow row })
@@ -51,87 +70,221 @@ public sealed partial class SettingsMcpPage : Page
         }
     }
 
-    private void RemoveAccess_Click(object sender, RoutedEventArgs e)
+    private async void InitPolicy_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string key } && McpAccessStore.Remove(key))
+        if (!McpAdminClient.Supported)
         {
-            ReloadAccessRows();
+            ShowAdmin(Strings.Get("Settings_McpAdminUnsupported"), error: true);
+            return;
         }
+
+        InitPolicyButton.IsEnabled = false;
+        ShowAdmin(Strings.Get("Settings_McpAdminWorking"), error: false);
+        McpAdminResult result = await McpAdminClient.InitAsync();
+        InitPolicyButton.IsEnabled = true;
+
+        ShowAdmin(
+            Describe(result, "Settings_McpPolicyInitDone"),
+            error: result.Outcome is not (McpAdminOutcome.Success or McpAdminOutcome.Canceled));
+        ReloadAccessRows();
     }
 
-    /// <summary>账号菜单里点中一个号：写回这条接入记录，行上的名字与头像立刻换。</summary>
-    private void PickAccount_Click(object sender, RoutedEventArgs e)
+    private async void RemoveAccess_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: McpAccountOption option })
+        if (sender is not Button { Tag: string key } button)
         {
             return;
         }
 
-        if (McpAccessStore.SetAccount(option.Owner.Key, option.Uid))
+        McpAccessRow? row = AccessRows.FirstOrDefault(r => string.Equals(r.Key, key, StringComparison.Ordinal));
+        ContentDialog confirm = new()
         {
-            option.Owner.SetPinned(option.Uid);
-        }
-    }
+            Title = Strings.Get("Settings_McpRemoveTitle"),
+            Content = string.Format(Strings.Get("Settings_McpRemoveBody"), row?.Title ?? key),
+            PrimaryButtonText = Strings.Get("Settings_McpRemovePrimary"),
+            CloseButtonText = Strings.Get("Settings_McpCancel"),
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot,
+        };
 
-    /// <summary>"添加账号"喊主窗口开那张登录面板（与标题栏头像菜单同一扇门），登完这个号就出现在菜单里。</summary>
-    private void AddAccount_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: McpAccessRow })
+        if (await confirm.ShowAsync() != ContentDialogResult.Primary)
         {
-            ViewModel.RequestAddAccount();
+            return;
         }
+
+        button.IsEnabled = false;
+        ShowAdmin(Strings.Get("Settings_McpAdminWorking"), error: false);
+        McpAdminResult result = await McpAdminClient.RemoveAsync(key);
+        button.IsEnabled = true;
+
+        ShowAdmin(
+            result.Ok ? Strings.Get("Settings_McpRemoveDone") : Describe(result, "Settings_McpRemoveDone"),
+            error: result.Outcome is not (McpAdminOutcome.Success or McpAdminOutcome.Canceled));
+        ReloadAccessRows();
     }
 
     private void ReloadAccessRows()
     {
-        (IReadOnlyList<SavedAccountInfo> saved, string currentUid) = LoadAccounts();
+        IReadOnlyList<SavedAccountInfo> saved = LoadAccounts();
+        McpPolicySnapshot policy = McpAccessStore.LoadPolicy();
+        IReadOnlyList<McpAccessEntry> entries = McpAccessStore.LoadRows(policy);
 
         AccessRows.Clear();
-        foreach (McpAccessEntry entry in McpAccessStore.Load().OrderByDescending(static e => e.LastSeenUnix))
+        foreach (McpAccessEntry entry in entries)
         {
             McpAccessRow row = new(entry);
             AccessRows.Add(row);
-            row.LoadAccounts(saved, currentUid);
+            row.RebuildAccounts(saved);
         }
 
+        bool missing = !policy.Exists;
+        bool broken = policy.Exists && policy.Error.Length > 0;
+
+        PolicyBanner.Visibility = missing || broken ? Visibility.Visible : Visibility.Collapsed;
+        PolicyTitle.Text = missing
+            ? Strings.Get("Settings_McpPolicyMissingTitle")
+            : Strings.Get("Settings_McpPolicyBrokenTitle");
+        PolicyText.Text = missing
+            ? Strings.Get("Settings_McpPolicyMissingText")
+            : string.Format(Strings.Get("Settings_McpPolicyBrokenText"), policy.Error);
+        InitPolicyButton.Visibility = missing && McpAdminClient.Supported
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        bool showList = !missing && !broken;
         bool empty = AccessRows.Count == 0;
-        AccessEmpty.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
-        AccessHeader.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
-        AccessList.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+        AccessCard.Visibility = showList ? Visibility.Visible : Visibility.Collapsed;
+        AccessHeader.Visibility = showList && !empty ? Visibility.Visible : Visibility.Collapsed;
+        AccessList.Visibility = showList && !empty ? Visibility.Visible : Visibility.Collapsed;
+        AccessEmpty.Visibility = showList && empty ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>本机登过的号 + 当前用的那个；取数层没挂上或没档时都给空，菜单里就只剩"添加账号"。</summary>
-    private static (IReadOnlyList<SavedAccountInfo> Saved, string CurrentUid) LoadAccounts()
+    /// <summary>
+    /// 盯住策略与用量两份文件：agent 第一次连进来时 MCP 只会往用量里记一行"待批准"，
+    /// 这一行该自己冒出来，不该要人再去按刷新。两份都写的是"临时文件 + 原子替换"，
+    /// 落地时看到的是 Created/Deleted/Renamed 而不止 Changed，所以四类事件一律收。
+    /// </summary>
+    private void WatchAccessFiles()
     {
-        try
-        {
-            return Douyin.Attached
-                ? (Douyin.Feed.RecentSavedAccounts(), Douyin.Feed.CurrentAccountUid)
-                : ([], string.Empty);
-        }
-        catch
-        {
-            return ([], string.Empty);
-        }
+        WatchFile(McpAccessPaths.UsageFile, ref _usageWatcher);
+        WatchFile(McpAccessPaths.PolicyFile, ref _policyWatcher);
     }
 
-    private async void CopyMcpConfig_Click(object sender, RoutedEventArgs e)
+    private void UnwatchAccessFiles()
     {
-        try
+        _usageWatcher?.Dispose();
+        _usageWatcher = null;
+        _policyWatcher?.Dispose();
+        _policyWatcher = null;
+        _reloadTimer?.Stop();
+    }
+
+    private void WatchFile(string path, ref FileSystemWatcher? slot)
+    {
+        if (slot is not null)
         {
-            var package = new DataPackage();
-            package.SetText(ViewModel.AppSettingsVM.McpConfigJson);
-            Clipboard.SetContent(package);
-        }
-        catch
-        {
-            // 剪贴板被别的进程占着时静默失败，不弹二次确认。
             return;
         }
 
-        ViewModel.AppSettingsVM.McpCopied = true;
-        await Task.Delay(1600);
-        ViewModel.AppSettingsVM.McpCopied = false;
+        string? directory = Path.GetDirectoryName(path);
+        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+        {
+            // 目录还没建（策略尚未初始化）：这次挂不上，初始化后重进页面即可挂上。
+            return;
+        }
+
+        try
+        {
+            FileSystemWatcher watcher = new(directory, Path.GetFileName(path))
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
+            };
+            watcher.Changed += OnAccessFileChanged;
+            watcher.Created += OnAccessFileChanged;
+            watcher.Deleted += OnAccessFileChanged;
+            watcher.Renamed += OnAccessFileChanged;
+            watcher.EnableRaisingEvents = true;
+            slot = watcher;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            // 挂不上监视只是退回手动刷新，不该让设置页报错。
+        }
+    }
+
+    private void OnAccessFileChanged(object sender, FileSystemEventArgs e) => ScheduleReload();
+
+    /// <summary>事件来自监视线程；回 UI 线程用一枚一次性延时器，把替换文件引发的连发并成一次重读。</summary>
+    private void ScheduleReload()
+    {
+        _ = _queue.TryEnqueue(() =>
+        {
+            _reloadTimer ??= CreateReloadTimer();
+            _reloadTimer.Stop();
+            _reloadTimer.Start();
+        });
+    }
+
+    private DispatcherQueueTimer CreateReloadTimer()
+    {
+        DispatcherQueueTimer timer = _queue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(400);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) => ReloadAccessRows();
+        return timer;
+    }
+
+    private static string Describe(McpAdminResult result, string successKey)
+    {
+        string detail = Summarize(result.Message);
+        return result.Outcome switch
+        {
+            McpAdminOutcome.Success => detail.Length > 0
+                ? $"{Strings.Get(successKey)}\n{detail}"
+                : Strings.Get(successKey),
+            McpAdminOutcome.Canceled => Strings.Get("Settings_McpAdminCanceled"),
+            McpAdminOutcome.Conflict => Strings.Get("Settings_McpSaveConflict"),
+            McpAdminOutcome.ElevationRequired => Strings.Get("Settings_McpAdminDenied"),
+            McpAdminOutcome.Unsupported => Strings.Get("Settings_McpAdminUnsupported"),
+            _ => detail.Length > 0
+                ? string.Format(Strings.Get("Settings_McpAdminFailed"), result.ExitCode, detail)
+                : string.Format(Strings.Get("Settings_McpAdminFailedNoDetail"), result.ExitCode),
+        };
+    }
+
+    /// <summary>管理命令的输出压成一句：换行改分号、最多 400 字。</summary>
+    private static string Summarize(string message)
+    {
+        string flat = message.Trim().Replace("\r\n", "\n").Replace('\n', '；');
+        return flat.Length <= 400 ? flat : flat[..400] + "…";
+    }
+
+    private void ShowAdmin(string text, bool error)
+    {
+        if (error)
+        {
+            ErrorLine.Text = text;
+            ErrorLine.Visibility = Visibility.Visible;
+            AdminLine.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        AdminLine.Text = text;
+        AdminLine.Visibility = Visibility.Visible;
+        ErrorLine.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>本机登过的号；取数层没挂上或没档时给空，账号格里就一个头像都没有。</summary>
+    private static IReadOnlyList<SavedAccountInfo> LoadAccounts()
+    {
+        try
+        {
+            return Douyin.Attached ? Douyin.Feed.RecentSavedAccounts() : [];
+        }
+        catch
+        {
+            return [];
+        }
     }
 
     private void OpenMcpFolder_Click(object sender, RoutedEventArgs e)

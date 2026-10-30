@@ -33,7 +33,17 @@ public static class Strings
 
     private static readonly Dictionary<string, string> Table = Load();
 
-    public static string Get(string key) => Table.TryGetValue(key, out string? text) ? text : key;
+    public static string Get(string key)
+    {
+        if (Table.TryGetValue(key, out string? text))
+        {
+            return text;
+        }
+
+        // WinUI 档的取串点用 "/" 表示 resw 里的点分子树（如 Settings_ResetConfirm/Title），
+        // Uno 这张表按原始 name 存键，这里补一次分隔符换算，两档共用同一批调用点。
+        return Table.TryGetValue(key.Replace('/', '.'), out text) ? text : key;
+    }
 
     /// <summary>
     /// resw 就是 <c>&lt;data name="X"&gt;&lt;value&gt;…&lt;/value&gt;&lt;/data&gt;</c> 的普通 XML，

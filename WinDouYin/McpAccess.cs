@@ -9,7 +9,7 @@ using WinDouYin.Service;
 namespace WinDouYin;
 
 /// <summary>
-/// 能力勾选页上的一行：一项能力。名称与说明直接取自 <see cref="McpCapabilities.Table"/>——
+/// 分组卡片里的一项能力：名称与说明直接取自 <see cref="McpCapabilities.Table"/>——
 /// 那是桌面端与 MCP 进程共用的唯一一份文案，不许界面再抄一遍 resw（抄了就会两边说不一样的话）。
 /// 刻意不用 record：XamlTypeInfo 生成器会给主构造属性（init 设定器）生成普通赋值，
 /// WinUI 档编译时报 CS8852（2026-10-29 实测）；只读属性不生成 setter。
@@ -18,10 +18,9 @@ public sealed partial class McpPermissionOption : ObservableObject
 {
     private readonly McpCapabilityInfo _info;
 
-    public McpPermissionOption(McpCapabilityInfo info, bool showHeader)
+    public McpPermissionOption(McpCapabilityInfo info)
     {
         _info = info;
-        ShowHeader = showHeader;
     }
 
     /// <summary>落进账本的那枚 id。</summary>
@@ -31,83 +30,134 @@ public sealed partial class McpPermissionOption : ObservableObject
 
     public string Description => _info.Description;
 
-    /// <summary>只有每一段的第一行带小标题（平铺一条列表，不做分组控件）。</summary>
-    public bool ShowHeader { get; }
+    [ObservableProperty]
+    public partial bool IsChecked { get; set; }
+}
 
-    public Visibility SectionVisibility => ShowHeader ? Visibility.Visible : Visibility.Collapsed;
+/// <summary>
+/// 一组权限 = 一枚数据边界总闸 + 落在这道边界下的那些能力开关。
+/// 边界决定"碰不碰这一层数据"，组里的能力决定"这一层里具体允许做哪几件事"，两者都开工具才可用。
+/// </summary>
+public sealed partial class McpBoundarySection : ObservableObject
+{
+    private readonly McpBoundaryInfo _info;
 
-    /// <summary>段标题。这三枚键在 resw 里必须是裸名：带点的名字在资源表里是"子树 + 子项"，
-    /// 代码这条 <c>Strings.Get</c> 按字面查不到（WinUI 档抛 hresult_error，兜底回吐键名上屏）。</summary>
-    public string SectionTitle => _info.Section switch
+    public McpBoundarySection(McpBoundaryInfo info, IEnumerable<McpPermissionOption> options, bool isChecked)
     {
-        McpCapabilitySection.PublicContent => Strings.Get("Settings_McpSectionPublic"),
-        McpCapabilitySection.AccountData => Strings.Get("Settings_McpSectionAccount"),
-        _ => Strings.Get("Settings_McpSectionWrite"),
-    };
+        _info = info;
+        Options = [.. options];
+        IsChecked = isChecked;
+    }
+
+    /// <summary>落进账本的那枚边界 id。</summary>
+    public string Id => _info.Id;
+
+    public string Title => _info.Title;
+
+    public string Description => _info.Description;
+
+    /// <summary>这道边界下的能力开关；没有工具落在这一档时是空表。</summary>
+    public ObservableCollection<McpPermissionOption> Options { get; }
+
+    /// <summary>空档那一组摆一句说明，不留一片空白（本地写目前还没有工具）。</summary>
+    public Visibility EmptyVisibility => Options.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public string EmptyHint => Strings.Get("Settings_McpBoundaryEmpty");
+
+    /// <summary>组头那句"本组共 N 项"；N 为 0 时不摆。</summary>
+    public string CountText => Options.Count == 0
+        ? string.Empty
+        : string.Format(Strings.Get("Settings_McpBoundaryCount"), Options.Count);
+
+    public Visibility CountVisibility => Options.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
     [ObservableProperty]
     public partial bool IsChecked { get; set; }
 }
 
 /// <summary>
-/// 能力清单：勾选页铺这本账，列表那一格与 MCP 的拒绝话术读的是同一批名字。
+/// 权限清单：按四枚数据边界分组铺这本账，MCP 那份拒绝话术读的是同一批名字。
 /// </summary>
 public static class McpPermissions
 {
     public static int Total => McpCapabilities.All.Count;
 
-    /// <summary>按表里的固定顺序铺一枚可勾选项；段内第一行标记为"带小标题"。</summary>
-    public static ObservableCollection<McpPermissionOption> Template(IReadOnlyList<string>? granted = null)
+    /// <summary>四组照 <see cref="McpBoundaries.Table"/> 的顺序摆，组内照 <see cref="McpCapabilities.Table"/> 的顺序摆。</summary>
+    public static ObservableCollection<McpBoundarySection> Template(
+        IReadOnlyList<string>? capabilities,
+        IReadOnlyList<string>? scopes)
     {
-        ObservableCollection<McpPermissionOption> rows = [];
-        McpCapabilitySection? previous = null;
-
-        foreach (McpCapabilityInfo info in McpCapabilities.Table)
+        HashSet<string> grantedCaps = new(StringComparer.Ordinal);
+        if (capabilities is not null)
         {
-            bool showHeader = previous != info.Section;
-            previous = info.Section;
-
-            rows.Add(new McpPermissionOption(info, showHeader)
+            foreach (string id in capabilities.Where(McpCapabilities.IsValid))
             {
-                IsChecked = granted?.Contains(info.Id, StringComparer.Ordinal) ?? false,
-            });
+                grantedCaps.Add(id);
+            }
         }
 
-        return rows;
+        HashSet<string> grantedScopes = new(StringComparer.Ordinal);
+        if (scopes is not null)
+        {
+            foreach (string id in scopes.Where(McpBoundaries.IsValid))
+            {
+                grantedScopes.Add(id);
+            }
+        }
+
+        ObservableCollection<McpBoundarySection> sections = [];
+        foreach (McpBoundaryInfo boundary in McpBoundaries.Table)
+        {
+            sections.Add(new McpBoundarySection(
+                boundary,
+                McpCapabilities.In(boundary.Boundary).Select(info => new McpPermissionOption(info)
+                {
+                    IsChecked = grantedCaps.Contains(info.Id),
+                }),
+                grantedScopes.Contains(boundary.Id)));
+        }
+
+        return sections;
     }
 
     public static IReadOnlyList<string> Granted(IEnumerable<McpPermissionOption> rows) =>
         [.. rows.Where(static r => r.IsChecked).Select(static r => r.Id)];
+
+    public static IReadOnlyList<string> GrantedScopes(IEnumerable<McpBoundarySection> sections)
+    {
+        HashSet<string> on = new(StringComparer.Ordinal);
+        foreach (McpBoundarySection section in sections)
+        {
+            if (section.IsChecked)
+            {
+                on.Add(section.Id);
+            }
+        }
+
+        return [.. McpBoundaries.Table.Where(row => on.Contains(row.Id)).Select(static row => row.Id)];
+    }
 }
 
 /// <summary>
-/// 账号菜单里一枚可选项：本机登过的一个号，或最后那枚"跟随当前账号"（<see cref="Uid"/> 为空串）。
-/// 每行接入记录各建一份——点菜单项的处理器只拿得到被点的这枚，靠 <see cref="Owner"/> 才知道该往哪条接入记录写。
+/// 一枚账号头像（列表那一行的账号格、分组里的账号行共用）。
+/// 取到的头像回来后填 <see cref="Avatar"/>；没取到就摆人形字形。
 /// </summary>
-public sealed partial class McpAccountOption : ObservableObject
+public sealed partial class McpAccountAvatar : ObservableObject
 {
-    public McpAccountOption(McpAccessRow owner, string uid, string title, string avatarUrl, bool current)
+    public McpAccountAvatar(string uid, string name, string avatarUrl)
     {
-        Owner = owner;
         Uid = uid;
-        Title = title;
+        Name = name;
         AvatarUrl = avatarUrl;
-        CurrentMarkVisibility = current ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    internal McpAccessRow Owner { get; }
-
-    /// <summary>落进账本的账号 uid；"跟随当前账号"那枚是空串。</summary>
     public string Uid { get; }
 
-    public string Title { get; }
+    /// <summary>昵称；档案里已经没这一号时就是 uid 本身。</summary>
+    public string Name { get; }
 
     public string AvatarUrl { get; }
 
-    /// <summary>这条接入现在走的就是这一枚（菜单右边那枚勾，与标题栏账号菜单同一记号）。</summary>
-    public Visibility CurrentMarkVisibility { get; }
-
-    /// <summary>取到的头像；没取到就摆人形字形。</summary>
     [ObservableProperty]
     public partial ImageSource? Avatar { get; set; }
 
@@ -123,55 +173,257 @@ public sealed partial class McpAccountOption : ObservableObject
 }
 
 /// <summary>
-/// 设置页"接入记录"一行。权限与账号写回账本（用户手点才写，装载不写）；
-/// 其余字段是 MCP 进程最后一次上报的快照。
+/// 分组卡片：一个 SettingsExpander＝一个分组（组名 + 该组账号 + 四组权限）。
+/// 权限那一段按四枚数据边界分组，每组头一枚总闸、组内是落在这道边界下的能力开关。
+/// 账号与分组是一对一——同一个号只能待在一个组里，界面上已被别组占住的号不再可勾。
 /// </summary>
-public partial class McpAccessRow : ObservableObject
+public sealed partial class McpGroupCard : ObservableObject
 {
-    private string _pinnedUid = string.Empty;
-    private string _currentUid = string.Empty;
-    private IReadOnlyList<SavedAccountInfo> _saved = [];
-    private string _currentAvatarUrl = string.Empty;
+    public McpGroupCard(
+        string name,
+        IReadOnlyList<string> accounts,
+        IReadOnlyList<string> capabilities,
+        IReadOnlyList<string> scopes)
+    {
+        Name = name;
+        Accounts = [];
+        foreach (string uid in accounts)
+        {
+            Accounts.Add(new McpAccountAvatar(uid, uid, string.Empty));
+        }
 
-    public string Key { get; }
-
-    /// <summary>客户端名 + 版本；没报名字的统一显示"未知客户端"。</summary>
-    public string Title { get; }
-
-    public string SeenText { get; }
-
-    public string CallsText { get; }
-
-    /// <summary>账号格上屏的名字：钉了哪个号就报哪个号，没钉就报本机当前号。</summary>
-    [ObservableProperty]
-    public partial string AccountName { get; set; } = string.Empty;
-
-    /// <summary>账号格按钮上的头像；没有（本机一个号都没登）时由 XAML 摆人形字形。</summary>
-    [ObservableProperty]
-    public partial ImageSource? AccountAvatar { get; set; }
+        Sections = McpPermissions.Template(capabilities, scopes);
+    }
 
     [ObservableProperty]
-    public partial string AccountTip { get; set; } = string.Empty;
+    public partial string Name { get; set; }
 
-    public bool HasAccountAvatar => AccountAvatar is not null;
+    /// <summary>该组的账号（按勾选顺序）；头像与昵称由页面按本机档案补齐。</summary>
+    public ObservableCollection<McpAccountAvatar> Accounts { get; }
 
-    public bool HasAccountGlyph => AccountAvatar is null;
+    /// <summary>该组的四组权限：一枚数据边界总闸 + 组内那些能力开关。</summary>
+    public ObservableCollection<McpBoundarySection> Sections { get; }
 
-    public ObservableCollection<McpAccountOption> Accounts { get; } = [];
+    /// <summary>摊平的全部能力开关（全选、全不选与统计看它）。</summary>
+    public IEnumerable<McpPermissionOption> Options => Sections.SelectMany(static s => s.Options);
 
-    /// <summary>一个本机号都没有时，菜单里摆一句说明而不是空弹层。</summary>
+    [ObservableProperty]
+    public partial bool IsExpanded { get; set; }
+
     public bool HasAccounts => Accounts.Count > 0;
 
     public bool HasNoAccounts => Accounts.Count == 0;
 
-    /// <summary>能力那一格上的小字（"已开启 12 / 25 项"），真名单在鼠标提示里。</summary>
+    /// <summary>展开头下面那句：几个账号、开了几项能力。</summary>
+    public string Summary
+    {
+        get
+        {
+            int total = McpPermissions.Total;
+            int count = Options.Count(static o => o.IsChecked);
+            return string.Format(Strings.Get("Settings_McpGroupSummary"), Accounts.Count, count, total);
+        }
+    }
+
+    /// <summary>账号行要是空的，摆一句说明而不是一片空白。</summary>
+    public Visibility EmptyAccountsVisibility => HasNoAccounts ? Visibility.Visible : Visibility.Collapsed;
+
+    internal IReadOnlyList<string> AccountUids => [.. Accounts.Select(static a => a.Uid)];
+
+    internal IReadOnlyList<string> Granted => McpPermissions.Granted(Options);
+
+    internal IReadOnlyList<string> GrantedScopes => McpPermissions.GrantedScopes(Sections);
+
+    /// <summary>用本机档案把这一组账号的昵称与头像补齐（档案里没这一号就按 uid 显示、摆人形字形）。</summary>
+    internal void FillAccounts(IReadOnlyList<SavedAccountInfo> saved)
+    {
+        string[] uids = [.. Accounts.Select(static a => a.Uid)];
+        Accounts.Clear();
+        foreach (string uid in uids)
+        {
+            SavedAccountInfo? account = McpAccounts.Find(saved, uid);
+            Accounts.Add(new McpAccountAvatar(
+                uid,
+                account is null ? uid : McpAccounts.DisplayOf(account),
+                account?.AvatarUrl ?? string.Empty));
+        }
+
+        RefreshSummary();
+        _ = McpAccounts.LoadAvatarsAsync(Accounts);
+    }
+
+    internal void RefreshSummary()
+    {
+        OnPropertyChanged(nameof(Summary));
+        OnPropertyChanged(nameof(HasAccounts));
+        OnPropertyChanged(nameof(HasNoAccounts));
+        OnPropertyChanged(nameof(EmptyAccountsVisibility));
+    }
+}
+
+/// <summary>本机账号档案与头像的共用小事：三处地方都要"昵称优先、没昵称用 uid"，以及把头像取回来。</summary>
+internal static class McpAccounts
+{
+    public static string DisplayOf(SavedAccountInfo account) =>
+        account.Nickname.Length > 0 ? account.Nickname : account.Uid;
+
+    public static SavedAccountInfo? Find(IReadOnlyList<SavedAccountInfo> saved, string uid) =>
+        saved.FirstOrDefault(a => string.Equals(a.Uid, uid, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>按头像地址逐个取图（谁先回来谁先上屏）；档案里没这一号或没地址的直接跳过。</summary>
+    public static async Task LoadAvatarsAsync(IEnumerable<McpAccountAvatar> avatars)
+    {
+        foreach (McpAccountAvatar avatar in avatars.ToArray())
+        {
+            if (avatar.Avatar is null && avatar.AvatarUrl.Length > 0)
+            {
+                avatar.Avatar = await BlurCover.LoadAvatarAsync(avatar.AvatarUrl);
+            }
+        }
+    }
+
+    /// <summary>新建分组弹窗的候选行也带头像，取图口径与分组卡里的账号行一致。</summary>
+    public static async Task LoadAvatarsAsync(IEnumerable<McpAccountChoice> choices)
+    {
+        foreach (McpAccountChoice choice in choices.ToArray())
+        {
+            if (choice.Avatar is null && choice.AvatarUrl.Length > 0)
+            {
+                choice.Avatar = await BlurCover.LoadAvatarAsync(choice.AvatarUrl);
+            }
+        }
+    }
+}
+
+/// <summary>
+/// 新建分组时勾账号用的一枚候选：已在别的组里的号不可勾，提示里说明被哪个组占着。
+/// </summary>
+public sealed partial class McpAccountChoice : ObservableObject
+{
+    public McpAccountChoice(string uid, string title, string avatarUrl, string takenBy)
+    {
+        Uid = uid;
+        Title = title;
+        AvatarUrl = avatarUrl;
+        TakenBy = takenBy;
+    }
+
+    public string Uid { get; }
+
+    public string Title { get; }
+
+    public string AvatarUrl { get; }
+
+    private string TakenBy { get; }
+
+    [ObservableProperty]
+    public partial ImageSource? Avatar { get; set; }
+
+    public bool HasAvatar => Avatar is not null;
+
+    public bool HasGlyph => Avatar is null;
+
+    public bool IsPickable => TakenBy.Length == 0;
+
+    /// <summary>已被别的组占住时，昵称后面跟一句"（已在「组名」分组）"。</summary>
+    public string GroupSuffix => TakenBy.Length == 0
+        ? string.Empty
+        : $"（{string.Format(Strings.Get("Settings_McpGroupTakenSuffix"), TakenBy)}）";
+
+    public Visibility GroupSuffixVisibility =>
+        TakenBy.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+
+    public string TakenNote => TakenBy.Length == 0
+        ? string.Empty
+        : string.Format(Strings.Get("Settings_McpGroupTakenNote"), TakenBy);
+
+    partial void OnAvatarChanged(ImageSource? value)
+    {
+        OnPropertyChanged(nameof(HasAvatar));
+        OnPropertyChanged(nameof(HasGlyph));
+    }
+
+    [ObservableProperty]
+    public partial bool IsChecked { get; set; }
+}
+
+/// <summary>
+/// 设置页"接入记录"一行：显示这一行的状态、分组概况与账号头像；令牌与分组在三级页里处理。
+/// 策略决定这一行存不存在、有没有令牌；用量补最后活跃、调用数与来源。
+/// </summary>
+public partial class McpAccessRow : ObservableObject
+{
+    private IReadOnlyList<SavedAccountInfo> _saved = [];
+
+    public McpAccessRow(McpAccessEntry entry)
+    {
+        Apply(entry);
+        ApplyGroups(entry.Groups);
+    }
+
+    public string Key { get; private set; } = string.Empty;
+
+    /// <summary>客户端名 + 版本；没报名字的统一显示"未知客户端"。</summary>
+    [ObservableProperty]
+    public partial string Title { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string SeenText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string CallsText { get; set; } = string.Empty;
+
+    /// <summary>已接入 / 待批准 / 未授权（令牌已撤销）。</summary>
+    [ObservableProperty]
+    public partial string StateText { get; set; } = string.Empty;
+
+    /// <summary>这一行是否已经在策略里（false＝只在用量里出现，等批准）。</summary>
+    [ObservableProperty]
+    public partial bool InPolicy { get; set; }
+
+    /// <summary>策略里有没有令牌哈希（false＝没生成过或已撤销）。</summary>
+    [ObservableProperty]
+    public partial bool HasToken { get; set; }
+
+    /// <summary>只在用量里出现＝待批准。</summary>
+    [ObservableProperty]
+    public partial bool Pending { get; set; }
+
+    public string TokenFingerprint { get; private set; } = string.Empty;
+
+    /// <summary>状态细节：已接入给"令牌指纹 + 授权时间"；待批准给一句解释。</summary>
+    public string StateDetail { get; private set; } = string.Empty;
+
+    /// <summary>客户端程序路径（只在待批准行里有用）；空串表示用量里没记到。</summary>
+    public string SourceText { get; private set; } = string.Empty;
+
+    /// <summary>这一行当前的分组（保存时整份替换）。</summary>
+    public IReadOnlyList<McpAccessGroup> Groups { get; private set; } = [];
+
+    /// <summary>该接入所有分组里出现的账号，按分组顺序排、同一个号只出现一次。</summary>
+    public ObservableCollection<McpAccountAvatar> Accounts { get; } = [];
+
+    public bool HasAccounts => Accounts.Count > 0;
+
+    public bool HasNoAccounts => Accounts.Count == 0;
+
+    /// <summary>能力那一格上的小字（"2 个分组" / "未建立分组" / "待批准"），组名与账号数在鼠标提示里。</summary>
     [ObservableProperty]
     public partial string CapabilitySummary { get; set; } = string.Empty;
 
     [ObservableProperty]
     public partial string CapabilityTip { get; set; } = string.Empty;
 
-    internal McpAccessRow(McpAccessEntry entry)
+    /// <summary>策略或用量变了：刷新状态、标题与统计，分组另外重铺。</summary>
+    internal void Refresh(McpAccessEntry entry)
+    {
+        Apply(entry);
+        ApplyGroups(entry.Groups);
+        OnPropertyChanged(nameof(StateDetail));
+        OnPropertyChanged(nameof(SourceText));
+    }
+
+    private void Apply(McpAccessEntry entry)
     {
         Key = entry.Key;
 
@@ -182,130 +434,91 @@ public partial class McpAccessRow : ObservableObject
 
         SeenText = FormatSeen(entry.LastSeenUnix);
         CallsText = entry.Calls.ToString();
-        _pinnedUid = entry.Account;
-        ApplyCapabilities(entry.Capabilities);
+        InPolicy = entry.InPolicy;
+        Pending = entry.Pending;
+        HasToken = entry.TokenHash.Length > 0;
+        TokenFingerprint = entry.TokenHash.Length >= 8 ? entry.TokenHash[..8] : string.Empty;
+        SourceText = entry.Path;
+
+        StateText = entry.Pending
+            ? Strings.Get("Settings_McpStatePending")
+            : HasToken
+                ? Strings.Get("Settings_McpStateApproved")
+                : Strings.Get("Settings_McpStateRevoked");
+
+        StateDetail = entry.Pending
+            ? Strings.Get("Settings_McpStatePendingDetail")
+            : HasToken
+                ? string.Format(
+                    Strings.Get("Settings_McpStateApprovedDetail"),
+                    TokenFingerprint,
+                    FormatDate(entry.ApprovedUnix))
+                : Strings.Get("Settings_McpStateNoTokenDetail");
     }
 
-    /// <summary>勾完能力回到列表那一页时重算这两串字（写盘由勾选页做，这里只管上屏）。</summary>
-    internal void ApplyCapabilities(IReadOnlyList<string> granted)
+    /// <summary>行上的分组概况与账号头像：进页面/点刷新/从三级页返回时都重铺一次。</summary>
+    internal void ApplyGroups(IReadOnlyList<McpAccessGroup> groups)
     {
-        IReadOnlyList<string> known = McpCapabilities.Normalize(granted);
-        int count = known.Count;
-        int total = McpPermissions.Total;
+        Groups = groups;
 
-        CapabilitySummary = count switch
+        if (Pending)
         {
-            0 => Strings.Get("Settings_McpCapNone"),
-            _ when count == total => Strings.Get("Settings_McpCapAll"),
-            _ => string.Format(Strings.Get("Settings_McpCapCount"), count, total),
-        };
+            CapabilitySummary = Strings.Get("Settings_McpStatePending");
+            CapabilityTip = Strings.Get("Settings_McpStatePendingDetail");
+        }
+        else
+        {
+            CapabilitySummary = groups.Count == 0
+                ? Strings.Get("Settings_McpRowNoGroup")
+                : string.Format(Strings.Get("Settings_McpRowGroups"), groups.Count);
+            CapabilityTip = groups.Count == 0
+                ? Strings.Get("Settings_McpGroupsEmptyTip")
+                : string.Join("\n", groups.Select(static g =>
+                    $"{g.Name}：{string.Format(Strings.Get("Settings_McpGroupAccountsCount"), g.Accounts.Count)}，"
+                    + string.Format(Strings.Get("Settings_McpGroupCapsCount"), g.Capabilities.Count)));
+        }
 
-        CapabilityTip = count switch
-        {
-            0 => Strings.Get("Settings_McpCapNoneTip"),
-            _ when count == total => string.Format(Strings.Get("Settings_McpCapAllTip"), total),
-            _ => string.Join("、", McpCapabilities.Table
-                .Where(row => known.Contains(row.Id))
-                .Select(static row => row.Title)),
-        };
+        RebuildAccounts(_saved);
     }
 
-    /// <summary>
-    /// 用本机存档重铺这一行的账号菜单（进页面/点刷新/账号那边有动静都重铺一次）。
-    /// 存档由页面从 <see cref="Douyin"/> 门面取，行本身只管显示与写回。
-    /// </summary>
-    internal void LoadAccounts(IReadOnlyList<SavedAccountInfo> saved, string currentUid)
+    /// <summary>用本机档案把头像与昵称补齐（档案里没这一号就按 uid 显示、摆人形字形）。</summary>
+    internal void RebuildAccounts(IReadOnlyList<SavedAccountInfo> saved)
     {
         _saved = saved;
-        _currentUid = currentUid;
-
-        // 钉的那个号可能已在别处被登出、档案里没了：退回"跟随"，别显示一个不存在的名字。
-        if (_pinnedUid.Length > 0 && !saved.Any(a => string.Equals(a.Uid, _pinnedUid, StringComparison.Ordinal)))
-        {
-            _pinnedUid = string.Empty;
-        }
-
-        bool follows = _pinnedUid.Length == 0;
-        string effective = follows ? currentUid : _pinnedUid;
-        _currentAvatarUrl = AvatarOf(effective);
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
 
         Accounts.Clear();
-        foreach (SavedAccountInfo account in saved)
+        foreach (McpAccessGroup group in Groups)
         {
-            // 跟随的时候不给任何一个号打勾：那会儿"用哪个号"是最后那枚"跟随当前账号"在说话。
-            Accounts.Add(new McpAccountOption(
-                this, account.Uid, DisplayOf(account), account.AvatarUrl,
-                !follows && string.Equals(account.Uid, _pinnedUid, StringComparison.Ordinal)));
-        }
+            foreach (string uid in group.Accounts)
+            {
+                if (!seen.Add(uid))
+                {
+                    continue;
+                }
 
-        if (currentUid.Length > 0 || !follows)
-        {
-            Accounts.Add(new McpAccountOption(
-                this,
-                string.Empty,
-                currentUid.Length == 0
-                    ? Strings.Get("Settings_McpAccountFollow")
-                    : $"{Strings.Get("Settings_McpAccountFollow")}（{NameOf(currentUid)}）",
-                AvatarOf(currentUid),
-                follows));
+                SavedAccountInfo? account = McpAccounts.Find(saved, uid);
+                Accounts.Add(new McpAccountAvatar(
+                    uid,
+                    account is null ? uid : McpAccounts.DisplayOf(account),
+                    account?.AvatarUrl ?? string.Empty));
+            }
         }
-
-        AccountName = effective.Length == 0 ? Strings.Get("Settings_McpNotLoggedIn") : NameOf(effective);
-        AccountTip = string.Format(
-            Strings.Get(follows ? "Settings_McpAccountFollowTip" : "Settings_McpAccountPinnedTip"), AccountName);
 
         OnPropertyChanged(nameof(HasAccounts));
         OnPropertyChanged(nameof(HasNoAccounts));
-        _ = LoadAvatarsAsync();
+        _ = McpAccounts.LoadAvatarsAsync(Accounts);
     }
 
-    partial void OnAccountAvatarChanged(ImageSource? value)
+    private static string FormatDate(long unix)
     {
-        OnPropertyChanged(nameof(HasAccountAvatar));
-        OnPropertyChanged(nameof(HasAccountGlyph));
-    }
-
-    /// <summary>菜单点中一枚之后（落盘由调用方做）：把钉的账号换成这一枚，重铺名字、头像与那排勾。</summary>
-    internal void SetPinned(string uid)
-    {
-        _pinnedUid = uid;
-        LoadAccounts(_saved, _currentUid);
-    }
-
-    /// <summary>按钮与菜单里都摆头像：走封面那套现成的取图+缩解管线，谁先回来谁先上屏。</summary>
-    private async Task LoadAvatarsAsync()
-    {
-        string url = _currentAvatarUrl;
-        if (url.Length > 0)
+        if (unix <= 0)
         {
-            ImageSource? source = await BlurCover.LoadAvatarAsync(url);
-            // 这一发还在飞的时候菜单可能又被重铺过（换号/点刷新）：只有还是同一个头像地址才上屏。
-            if (string.Equals(url, _currentAvatarUrl, StringComparison.Ordinal))
-            {
-                AccountAvatar = source;
-            }
+            return Strings.Get("Settings_McpSeenNever");
         }
 
-        foreach (McpAccountOption option in Accounts.ToArray())
-        {
-            if (option.Avatar is null && option.AvatarUrl.Length > 0)
-            {
-                option.Avatar = await BlurCover.LoadAvatarAsync(option.AvatarUrl);
-            }
-        }
+        return DateTimeOffset.FromUnixTimeSeconds(unix).ToLocalTime().ToString("yyyy-MM-dd HH:mm");
     }
-
-    private string AvatarOf(string uid) => uid.Length == 0
-        ? string.Empty
-        : _saved.FirstOrDefault(a => string.Equals(a.Uid, uid, StringComparison.Ordinal))?.AvatarUrl ?? string.Empty;
-
-    private string NameOf(string uid) =>
-        _saved.FirstOrDefault(a => string.Equals(a.Uid, uid, StringComparison.Ordinal)) is { } account
-            ? DisplayOf(account)
-            : uid;
-
-    private static string DisplayOf(SavedAccountInfo account) =>
-        account.Nickname.Length > 0 ? account.Nickname : account.Uid;
 
     /// <summary>最后活跃：刚刚 / N 分钟前 / N 小时前 / N 天前，超过一个月直接给日期。</summary>
     private static string FormatSeen(long unix)
