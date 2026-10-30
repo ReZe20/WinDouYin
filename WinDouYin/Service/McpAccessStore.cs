@@ -1,170 +1,113 @@
+using System.Text;
 using System.Text.Json;
 using WinDouYin.Contracts;
 
 namespace WinDouYin.Service;
 
-/// <summary>接入账本里的一行（形状由 WinDouYin.Mcp 的 McpAccessRegistry 写）。</summary>
-internal sealed record McpAccessEntry(
+/// <summary>
+/// 接入记录里的一个分组：一组账号 + 一组能力 + 四枚数据边界总闸。
+/// 同一个账号只许待在一个组里（放行时"账号所在分组"必须唯一）。
+/// </summary>
+public sealed record McpAccessGroup(
+    string Name,
+    IReadOnlyList<string> Accounts,
+    IReadOnlyList<string> Capabilities,
+    IReadOnlyList<string> Scopes);
+
+/// <summary>策略里的一条接入（机器级文件，只有管理员能写；桌面端只读）。</summary>
+public sealed record McpPolicyClient(
     string Key,
     string Name,
     string Version,
-    // 这一行勾中的能力分组（见 McpCapabilities）；空表 = 全挡。旧文件里只有 Permission 一列时按映射翻一次。
-    IReadOnlyList<string> Capabilities,
+    string TokenHash,
+    long ApprovedUnix,
+    string ApprovedVia,
+    IReadOnlyList<McpAccessGroup> Groups,
+    long FirstSeenUnix,
+    long LastSeenUnix,
+    int Sessions,
+    int Calls,
+    string LastTool,
+    string LastUid);
+
+/// <summary>策略快照：<see cref="Exists"/> 为 false 表示还没初始化；<see cref="Error"/> 非空表示文件在但读不出来。</summary>
+public sealed record McpPolicySnapshot(
+    bool Exists,
+    int Revision,
+    IReadOnlyList<McpPolicyClient> Clients,
+    string Error)
+{
+    public static McpPolicySnapshot Missing { get; } = new(false, 0, [], string.Empty);
+}
+
+/// <summary>用量里的一行（MCP 进程写的统计与"待批准"线索）。</summary>
+public sealed record McpUsageEntry(
+    string Key,
+    string Name,
+    string Version,
+    string Path,
     long FirstSeenUnix,
     long LastSeenUnix,
     int Sessions,
     int Calls,
     string LastTool,
     string LastUid,
-    // LastProfile 只是盘上的诊断 leftovers（全局能力档位删掉了，界面上不再摆）；
-    // Account 是用户给这条接入钉的账号 uid，空串 = 跟随本机当前账号。
-    string LastProfile,
-    string Account);
+    bool Pending,
+    string LastDenial);
 
 /// <summary>
-/// 设置页读的接入账本：<c>%LOCALAPPDATA%\WinDouYin\mcp-access.json</c>。
-/// 每个 AI 客户端各拉一枚 MCP 进程，记录由那些进程写；这里只读记录，写回用户挑的能力与账号、以及"移除"。
-/// 读-改-写与 MCP 端共用同一把进程间锁（同名互斥体），整档临时文件替换，避免两边同时写把对方那笔冲掉。
+/// 接入记录里的一行：策略（权限真值）与用量（统计与待批准）按接入键并起来。
+/// <see cref="InPolicy"/> 为 false 表示这个客户端只出现在用量里——它还没有令牌，等着用户批准。
+/// </summary>
+public sealed record McpAccessEntry(
+    string Key,
+    string Name,
+    string Version,
+    IReadOnlyList<McpAccessGroup> Groups,
+    long LastSeenUnix,
+    int Sessions,
+    int Calls,
+    string LastTool,
+    string LastUid,
+    string Path,
+    bool InPolicy,
+    string TokenHash,
+    long ApprovedUnix,
+    string ApprovedVia,
+    bool Pending);
+
+/// <summary>
+/// 设置页读接入的两份文件：机器级策略（只读）+ 用户级用量（只读）。
+/// 写权限分别在管理员 CLI 与 MCP 进程手里——桌面端**不写**这两份文件：
+/// 改分组经 UAC 拉起 <c>WinDouYin.Mcp.exe --admin apply</c>，移除同理。
 /// </summary>
 internal static class McpAccessStore
 {
-    private const int Version = 1;
-    private const string MutexName = @"Local\WinDouYin.McpAccess";
-
-    /// <summary>设置页改勾选是同步落盘的，锁等太久会卡 UI；MCP 那侧的写只有几毫秒，300ms 足够。</summary>
-    private const int MutexTimeoutMs = 300;
-
-    private static readonly string FolderPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin");
-
-    public static readonly string FilePath = Path.Combine(FolderPath, "mcp-access.json");
-
-    public static IReadOnlyList<McpAccessEntry> Load()
+    /// <summary>读策略。文件不存在＝尚未初始化；解析失败给 Error 而不是假装空表。</summary>
+    public static McpPolicySnapshot LoadPolicy()
     {
-        if (!TryRead(out List<Row> rows))
-        {
-            return [];
-        }
-
-        return [.. rows.Select(static r => new McpAccessEntry(
-            r.Key, r.Name, r.Version, r.Granted, r.FirstSeenUnix, r.LastSeenUnix,
-            r.Sessions, r.Calls, r.LastTool, r.LastUid, r.LastProfile, r.Account))];
-    }
-
-    /// <summary>这一行能做哪几项能力（空表就是「禁止」）；立刻落盘，MCP 下一次调用就按新值走。</summary>
-    public static bool SetCapabilities(string key, IReadOnlyList<string> capabilities)
-    {
-        bool found = false;
-        Mutate(rows =>
-        {
-            Row? row = Find(rows, key);
-            if (row is null)
-            {
-                return;
-            }
-
-            row.Apply(capabilities);
-            found = true;
-        });
-
-        return found;
-    }
-
-    /// <summary>钉给这条接入的账号（空串 = 跟随本机当前账号）。MCP 下次连上来才换人。</summary>
-    public static bool SetAccount(string key, string uid)
-    {
-        bool found = false;
-        Mutate(rows =>
-        {
-            Row? row = Find(rows, key);
-            if (row is null)
-            {
-                return;
-            }
-
-            row.Account = uid;
-            found = true;
-        });
-
-        return found;
-    }
-
-    public static bool Remove(string key)
-    {
-        bool removed = false;
-        Mutate(rows => removed = rows.RemoveAll(r => string.Equals(r.Key, key, StringComparison.Ordinal)) > 0);
-        return removed;
-    }
-
-    private static Row? Find(List<Row> rows, string key) =>
-        rows.FirstOrDefault(r => string.Equals(r.Key, key, StringComparison.Ordinal));
-
-    private static bool Mutate(Action<List<Row>> change)
-    {
-        bool applied = false;
-        WithFileLock(() =>
-        {
-            if (!TryRead(out List<Row> rows))
-            {
-                return;
-            }
-
-            change(rows);
-            applied = Write(rows);
-        });
-
-        return applied;
-    }
-
-    private static void WithFileLock(Action action)
-    {
+        string path = McpAccessPaths.PolicyFile;
         try
         {
-            using Mutex mutex = new(false, MutexName);
-            bool owned;
-            try
+            if (!File.Exists(path))
             {
-                owned = mutex.WaitOne(MutexTimeoutMs);
-            }
-            catch (AbandonedMutexException)
-            {
-                owned = true;
+                return McpPolicySnapshot.Missing;
             }
 
-            try
-            {
-                action();
-            }
-            finally
-            {
-                if (owned)
-                {
-                    mutex.ReleaseMutex();
-                }
-            }
-        }
-        catch (Exception ex) when (ex is PlatformNotSupportedException or UnauthorizedAccessException or IOException)
-        {
-            action();
-        }
-    }
-
-    private static bool TryRead(out List<Row> rows)
-    {
-        rows = [];
-        try
-        {
-            if (!File.Exists(FilePath))
-            {
-                return true;
-            }
-
-            using JsonDocument document = JsonDocument.Parse(File.ReadAllText(FilePath));
-            if (!document.RootElement.TryGetProperty("Connections", out JsonElement array)
+            using JsonDocument document = JsonDocument.Parse(
+                File.ReadAllText(path, Encoding.UTF8),
+                new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("Clients", out JsonElement array)
                 || array.ValueKind != JsonValueKind.Array)
             {
-                return true;
+                return new McpPolicySnapshot(true, 0, [], "策略文件缺少 Clients 数组。");
             }
+
+            int revision = (int)GetLong(root, "Revision");
+            List<McpPolicyClient> clients = [];
+            HashSet<string> keys = new(StringComparer.Ordinal);
 
             foreach (JsonElement item in array.EnumerateArray())
             {
@@ -173,114 +116,205 @@ internal static class McpAccessStore
                     continue;
                 }
 
-                string key = GetString(item, "Key");
-                string name = GetString(item, "Name");
+                string key = GetString(item, "Key").Trim().ToLowerInvariant();
+                string name = GetString(item, "Name").Trim();
                 if (key.Length == 0)
                 {
-                    key = name.Trim().ToLowerInvariant();
+                    key = name.ToLowerInvariant();
                 }
 
+                if (key.Length == 0 || !keys.Add(key))
+                {
+                    continue;
+                }
+
+                if (name.Length == 0)
+                {
+                    name = key;
+                }
+
+                List<McpAccessGroup> groups = [];
+                if (item.TryGetProperty("Groups", out JsonElement groupArray)
+                    && groupArray.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement groupElement in groupArray.EnumerateArray())
+                    {
+                        if (groupElement.ValueKind != JsonValueKind.Object)
+                        {
+                            continue;
+                        }
+
+                        // v3 及更早的策略没有 Scopes：按全开显示，保存前不改动既有权限。
+                        IReadOnlyList<string> scopes = groupElement.TryGetProperty("Scopes", out _)
+                            ? McpBoundaries.Normalize(GetStrings(groupElement, "Scopes"))
+                            : McpBoundaries.All;
+
+                        groups.Add(new McpAccessGroup(
+                            GetString(groupElement, "Name").Trim(),
+                            [.. GetStrings(groupElement, "Accounts")],
+                            [.. GetStrings(groupElement, "Capabilities")],
+                            [.. scopes]));
+                    }
+                }
+
+                clients.Add(new McpPolicyClient(
+                    key,
+                    name,
+                    GetString(item, "Version").Trim(),
+                    GetString(item, "TokenHash").Trim().ToLowerInvariant(),
+                    GetLong(item, "ApprovedUnix"),
+                    GetString(item, "ApprovedVia").Trim(),
+                    groups,
+                    GetLong(item, "FirstSeenUnix"),
+                    GetLong(item, "LastSeenUnix"),
+                    (int)GetLong(item, "Sessions"),
+                    (int)GetLong(item, "Calls"),
+                    GetString(item, "LastTool").Trim(),
+                    GetString(item, "LastUid").Trim()));
+            }
+
+            return new McpPolicySnapshot(true, revision, clients, string.Empty);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return new McpPolicySnapshot(true, 0, [], ex.Message);
+        }
+    }
+
+    /// <summary>读用量。文件不在或解析失败都回空表：它只影响统计与待批准提示，不该挡住设置页。</summary>
+    public static IReadOnlyList<McpUsageEntry> LoadUsage()
+    {
+        try
+        {
+            string path = McpAccessPaths.UsageFile;
+            if (!File.Exists(path))
+            {
+                return [];
+            }
+
+            using JsonDocument document = JsonDocument.Parse(
+                File.ReadAllText(path, Encoding.UTF8),
+                new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+            if (!document.RootElement.TryGetProperty("Clients", out JsonElement array)
+                || array.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            List<McpUsageEntry> rows = [];
+            foreach (JsonElement item in array.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                string key = GetString(item, "Key").Trim().ToLowerInvariant();
                 if (key.Length == 0)
                 {
                     continue;
                 }
 
-                string permission = GetString(item, "Permission");
-                Row row = new()
-                {
-                    Key = key,
-                    Name = name,
-                    Version = GetString(item, "Version"),
-                    FirstSeenUnix = GetLong(item, "FirstSeenUnix"),
-                    LastSeenUnix = GetLong(item, "LastSeenUnix"),
-                    Sessions = (int)GetLong(item, "Sessions"),
-                    Calls = (int)GetLong(item, "Calls"),
-                    LastTool = GetString(item, "LastTool"),
-                    LastUid = GetString(item, "LastUid"),
-                    LastProfile = GetString(item, "LastProfile"),
-                    Account = GetString(item, "Account"),
-                    LastPid = (int)GetLong(item, "LastPid"),
-                };
-
-                // 真值是 Capabilities 数组——空数组是一项都没开；只有整列不存在（旧那份文件）才按 Permission 翻。
-                // 读到的旧粗 id（feed/search/people/mine/dm/write）由 Normalize 展开成现在的细 id。
-                List<string>? granted = GetStrings(item, "Capabilities");
-                row.Apply(granted is null
-                    ? McpCapabilities.FromLegacy(permission)
-                    : McpCapabilities.Normalize(granted));
-
-                rows.Add(row);
+                rows.Add(new McpUsageEntry(
+                    key,
+                    GetString(item, "Name").Trim(),
+                    GetString(item, "Version").Trim(),
+                    GetString(item, "Path").Trim(),
+                    GetLong(item, "FirstSeenUnix"),
+                    GetLong(item, "LastSeenUnix"),
+                    (int)GetLong(item, "Sessions"),
+                    (int)GetLong(item, "Calls"),
+                    GetString(item, "LastTool").Trim(),
+                    GetString(item, "LastUid").Trim(),
+                    item.TryGetProperty("Pending", out JsonElement pending) && pending.ValueKind == JsonValueKind.True,
+                    GetString(item, "LastDenial").Trim()));
             }
 
-            return true;
+            return rows;
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            // 解析不了就显示空表；写回也按"不覆盖"处理，别把 MCP 侧那份冲掉。
-            return false;
+            return [];
         }
     }
 
-    private static bool Write(List<Row> rows)
+    /// <summary>策略 + 用量并成页面要的行：策略行在前（按最后活跃），只出现在用量里的待批准行也列出来。</summary>
+    public static IReadOnlyList<McpAccessEntry> LoadRows(McpPolicySnapshot policy)
     {
-        try
+        IReadOnlyList<McpUsageEntry> usage = LoadUsage();
+        Dictionary<string, McpUsageEntry> byKey = new(StringComparer.Ordinal);
+        foreach (McpUsageEntry entry in usage)
         {
-            Directory.CreateDirectory(FolderPath);
-            string temp = FilePath + ".tmp";
-            using (FileStream stream = new(temp, FileMode.Create, FileAccess.Write, FileShare.None))
-            using (Utf8JsonWriter writer = new(stream, new JsonWriterOptions { Indented = true }))
-            {
-                writer.WriteStartObject();
-                writer.WriteNumber("Version", Version);
-                writer.WriteStartArray("Connections");
-                foreach (Row row in rows)
-                {
-                    writer.WriteStartObject();
-                    writer.WriteString("Key", row.Key);
-                    writer.WriteString("Name", row.Name);
-                    writer.WriteString("Version", row.Version);
-
-                    // 能力数组是真值；Permission 那列按它反推一枚，为的是让还没更新的旧 exe 至少保住档位语义。
-                    writer.WriteStartArray("Capabilities");
-                    foreach (string capability in row.Granted)
-                    {
-                        writer.WriteStringValue(capability);
-                    }
-
-                    writer.WriteEndArray();
-                    writer.WriteString("Permission", McpCapabilities.ToLegacy(row.Granted));
-                    writer.WriteNumber("FirstSeenUnix", row.FirstSeenUnix);
-                    writer.WriteNumber("LastSeenUnix", row.LastSeenUnix);
-                    writer.WriteNumber("Sessions", row.Sessions);
-                    writer.WriteNumber("Calls", row.Calls);
-                    writer.WriteString("LastTool", row.LastTool);
-                    writer.WriteString("LastUid", row.LastUid);
-                    writer.WriteString("LastProfile", row.LastProfile);
-                    writer.WriteString("Account", row.Account);
-                    writer.WriteNumber("LastPid", row.LastPid);
-                    writer.WriteEndObject();
-                }
-
-                writer.WriteEndArray();
-                writer.WriteEndObject();
-            }
-
-            File.Move(temp, FilePath, overwrite: true);
-            return true;
+            byKey[entry.Key] = entry;
         }
-        catch
+
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        List<McpAccessEntry> rows = [];
+
+        foreach (McpPolicyClient client in policy.Clients)
         {
-            try
+            byKey.TryGetValue(client.Key, out McpUsageEntry? used);
+            seen.Add(client.Key);
+            rows.Add(new McpAccessEntry(
+                client.Key,
+                client.Name.Length > 0 ? client.Name : used?.Name ?? client.Key,
+                client.Version.Length > 0 ? client.Version : used?.Version ?? string.Empty,
+                client.Groups,
+                Math.Max(used?.LastSeenUnix ?? 0, client.LastSeenUnix),
+                Math.Max(used?.Sessions ?? 0, client.Sessions),
+                Math.Max(used?.Calls ?? 0, client.Calls),
+                used is { LastTool.Length: > 0 } ? used.LastTool : client.LastTool,
+                used is { LastUid.Length: > 0 } ? used.LastUid : client.LastUid,
+                used?.Path ?? string.Empty,
+                InPolicy: true,
+                client.TokenHash,
+                client.ApprovedUnix,
+                client.ApprovedVia,
+                Pending: false));
+        }
+
+        foreach (McpUsageEntry entry in usage)
+        {
+            if (seen.Contains(entry.Key))
             {
-                File.Delete(FilePath + ".tmp");
-            }
-            catch
-            {
-                // 临时文件清不掉不影响主档
+                continue;
             }
 
-            return false;
+            // 只在用量里出现：没有令牌，等用户批准。即使 LastDenial 不是 access_pending（例如策略被手动删掉），
+            // 对界面来说仍然是"未批准"，可重新生成配置。
+            rows.Add(new McpAccessEntry(
+                entry.Key,
+                entry.Name.Length > 0 ? entry.Name : entry.Key,
+                entry.Version,
+                [],
+                entry.LastSeenUnix,
+                entry.Sessions,
+                entry.Calls,
+                entry.LastTool,
+                entry.LastUid,
+                entry.Path,
+                InPolicy: false,
+                TokenHash: string.Empty,
+                ApprovedUnix: 0,
+                ApprovedVia: string.Empty,
+                Pending: true));
         }
+
+        return [.. rows.OrderByDescending(static r => r.Pending).ThenByDescending(static r => r.LastSeenUnix)];
+    }
+
+    /// <summary>账号 → 组名（不在这条接入的任何组里回空串）。界面上"这个号被哪个组占了"就查这一张。</summary>
+    public static string GroupOf(IReadOnlyList<McpAccessGroup> groups, string uid)
+    {
+        foreach (McpAccessGroup group in groups)
+        {
+            if (group.Accounts.Contains(uid, StringComparer.OrdinalIgnoreCase))
+            {
+                return group.Name;
+            }
+        }
+
+        return string.Empty;
     }
 
     private static string GetString(JsonElement item, string name) =>
@@ -288,7 +322,6 @@ internal static class McpAccessStore
             ? value.GetString() ?? string.Empty
             : string.Empty;
 
-    /// <summary>一串 id；属性不是数组（旧那份文件没这一列）就回空表。</summary>
     private static List<string> GetStrings(JsonElement item, string name)
     {
         List<string> values = [];
@@ -313,26 +346,4 @@ internal static class McpAccessStore
             && value.TryGetInt64(out long number)
                 ? number
                 : 0;
-
-    private sealed class Row
-    {
-        /// <summary>这一行勾中的能力分组（按 All 的顺序存，来回改不乱序）。</summary>
-        public List<string> Granted = [.. McpCapabilities.FromLegacy("read")];
-
-        public string Key = string.Empty;
-        public string Name = string.Empty;
-        public string Version = string.Empty;
-        public long FirstSeenUnix;
-        public long LastSeenUnix;
-        public int Sessions;
-        public int Calls;
-        public string LastTool = string.Empty;
-        public string LastUid = string.Empty;
-        public string LastProfile = string.Empty;
-        public string Account = string.Empty;
-        public int LastPid;
-
-        public void Apply(IReadOnlyList<string> capabilities) =>
-            Granted = [.. McpCapabilities.All.Where(capabilities.Contains)];
-    }
 }
