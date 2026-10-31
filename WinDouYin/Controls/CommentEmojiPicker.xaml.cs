@@ -138,13 +138,20 @@ public sealed partial class CommentEmojiPicker : UserControl
     // ── 页签：选中只认 SelectorBar.SelectedItem 这一面 ────────────────────────────
 
     private async void OnPickerFlyoutOpened(object? sender, object e)
-        => await SelectTabAsync(TabFromSettings(Settings()), remember: false);
+    {
+        // 这枚弹层的 Opened 已被本处理器占住，主题补色写在最前面
+        App.ApplyFlyoutTheme(sender!, e);
+        await SelectTabAsync(TabFromSettings(Settings()), remember: false);
+    }
 
     private void OnPickerFlyoutClosed(object? sender, object e)
     {
         _debounce?.Stop();
         _renameAnchor = null;
     }
+
+    /// <summary>弹层挂在独立顶层、不跟着主窗根元素的运行期主题翻，开一次补一次（算法在 App.ApplyFlyoutTheme）。</summary>
+    private void ThemeRefresh_Opened(object sender, object e) => App.ApplyFlyoutTheme(sender, e);
 
     private SelectorBarItem TabFromSettings(ViewModels.AppSettingsViewModel s) => s.CommentPickerTab switch
     {

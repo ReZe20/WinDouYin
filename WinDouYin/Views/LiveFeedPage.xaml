@@ -153,7 +153,8 @@
 
         <!--
             悬停满 1 秒浮起的详情卡（形状/节奏照精选页 FeaturedGrowCardTemplate）：
-            两层底 crossfade（GrowRestFill / GrowHighlight）+ 实心垫层 PageBackdropBrush；
+            两层底 crossfade（GrowRestFill / GrowHighlight）+ 浮层背景板（AcrylicInAppFillColorDefaultBrush，
+            即系统 FlyoutPresenter 自己那支底，不自己调色）；
             GrowCover 的内缩与卡面同一档，高度由代码按固态卡封面实测值钉住，第一帧逐像素压在卡面上；
             GrowInfo 固定 60（与卡面信息行同高），GrowExtra 第一帧高度 0、随后撑到实测值；
             浮层打开时封面上那三枚叠层（渐隐/在线人数/标题）一起淡出，视频面干净，信息由 GrowExtra 给；
@@ -163,7 +164,7 @@
         -->
         <DataTemplate x:Key="LiveGrowCardTemplate" x:DataType="vm:LiveRoomRow">
             <Grid>
-                <Border Background="{ThemeResource PageBackdropBrush}"
+                <Border Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
                         CornerRadius="{ThemeResource OverlayCornerRadius}" />
 
                 <Border x:Name="GrowRestFill"

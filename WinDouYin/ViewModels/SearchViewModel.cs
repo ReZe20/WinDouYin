@@ -70,6 +70,21 @@ public sealed class SearchResultRow
     /// <summary>头像解出来了就不必再垫首字。</summary>
     public Visibility InitialsVisibility => Avatar is null ? Visibility.Visible : Visibility.Collapsed;
 
+    // ==== 浮起的详情卡才用得到的：作者与日期那一行卡面本来就有，展开只多摊那行计数（与 FeaturedRow 同名同形）====
+
+    /// <summary>浮卡标题：与卡面同源（空描述已兜成「无标题」），限行那把尺子由页面按视口现算。</summary>
+    public string Title => Desc;
+
+    /// <summary>浮卡要注的预览源：图文帖那串是 <c>imagepost://</c> 方案，页面那头据此不注播放器。</summary>
+    public string Play => Card.Play;
+
+    /// <summary>计数用本页自己的那档（<c>w</c>），与卡面那颗点赞同源，别混进主页那档「万」。</summary>
+    public string CommentText => CountText.Format(Card.Comment);
+
+    public string CollectText => CountText.Format(Card.Collect);
+
+    public string ShareText => CountText.Format(Card.Share);
+
     /// <summary>封面：视频条目用 video.cover；图文帖没有封面时退回第一张图（去掉实况段）。</summary>
     private static string CoverUrl(VideoCard card)
     {

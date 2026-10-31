@@ -393,6 +393,9 @@ public sealed partial class SeriesFeedPage : Page, INotifyPropertyChanged
         }
     }
 
+    /// <summary>弹层挂在独立顶层、不跟着主窗根元素的运行期主题翻，开一次补一次（算法在 App.ApplyFlyoutTheme）。</summary>
+    private void ThemeRefresh_Opened(object sender, object e) => App.ApplyFlyoutTheme(sender, e);
+
     private async void OnOpenSeriesInBrowser(object sender, RoutedEventArgs e)
     {
         // 官方没有 /series/<id> 这枚网页路由（实测 404 模板页），能开的就是那条 playlet 分享链

@@ -1217,6 +1217,9 @@ public sealed partial class VideoStageControl : UserControl
         // TODO: 打开弹幕列表
     }
 
+    /// <summary>弹层挂在独立顶层、不跟着主窗根元素的运行期主题翻，开一次补一次（算法在 App.ApplyFlyoutTheme）。</summary>
+    private void ThemeRefresh_Opened(object sender, object e) => App.ApplyFlyoutTheme(sender, e);
+
     // ===== 面板本地能力 =====
     private void OnAutoPlayToggled(object sender, RoutedEventArgs e) => _autoPlay = ((ToggleSwitch)sender).IsOn;
 

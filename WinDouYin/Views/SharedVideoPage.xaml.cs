@@ -86,6 +86,8 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 #if HAS_UNO
         // Skia 档的 Control.OnPointerWheelChanged 是空实现，重写永远不会被调，只能挂路由事件
         PointerWheelChanged += OnWheel;
+        // 同 ForYouPage：Uno 不登记 <Grid.Clip> 里那枚具名几何，字段为 null，缺就自造一枚。
+        HostClip ??= new RectangleGeometry();
 #endif
 
         // 幕外那页一开始就摆到台下（不用 Collapsed：让播放表面保持活着，预热才有地方落）
@@ -517,6 +519,9 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
     private void OnFrontEnded(object? sender, EventArgs e)
     {
+        // 临时探针（查"动图播完不推进"）
+        MfLog.Write($"app: 分享页收到 Ended 前场={ReferenceEquals(sender, _frontStage)}");
+
         if (!ReferenceEquals(sender, _frontStage))
         {
             return;

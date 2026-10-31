@@ -33,7 +33,17 @@ public static class Strings
 
     private static readonly Dictionary<string, string> Table = Load();
 
-    public static string Get(string key) => Table.TryGetValue(key, out string? text) ? text : key;
+    public static string Get(string key)
+    {
+        if (Table.TryGetValue(key, out string? text))
+        {
+            return text;
+        }
+
+        // WinUI 档的取串点用 "/" 表示 resw 里的点分子树（如 Settings_ResetConfirm/Title），
+        // Uno 这张表按原始 name 存键，这里补一次分隔符换算，两档共用同一批调用点。
+        return Table.TryGetValue(key.Replace('/', '.'), out text) ? text : key;
+    }
 
     /// <summary>
     /// resw 就是 <c>&lt;data name="X"&gt;&lt;value&gt;…&lt;/value&gt;&lt;/data&gt;</c> 的普通 XML，
@@ -72,6 +82,19 @@ public static class Strings
 #else
     private static readonly ResourceLoader Loader = new();
 
-    public static string Get(string key) => Loader.GetString(key);
+    public static string Get(string key)
+    {
+        try
+        {
+            return Loader.GetString(key);
+        }
+        catch
+        {
+            // resw 里带点的名字（x:Uid 那一族）在资源表里是"子树 + 子项"，
+            // ResourceLoader.GetString 按字面找不到会抛 hresult_error（2026-10-29 实测）。
+            // 界面宁可露出键名，也不许把异常抛在绑定上——与 Uno 分支同一条口径。
+            return key;
+        }
+    }
 #endif
 }

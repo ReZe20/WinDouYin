@@ -265,6 +265,12 @@ public sealed class StubFeed : IDouyinFeed
     public Task<IReadOnlyDictionary<string, ImContact>> ImUsersAsync(IReadOnlyList<string> secUids, CancellationToken ct) =>
         Task.FromResult<IReadOnlyDictionary<string, ImContact>>(new Dictionary<string, ImContact>());
 
+    public Task<(bool Ok, string Note)> ImMarkReadAsync(ImConversation conversation, CancellationToken ct) =>
+        Task.FromResult((false, Msg));
+
+    public Task<IReadOnlyList<ImReadIndex>> ImReadIndicesAsync(ImConversation conversation, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<ImReadIndex>>([]);
+
     public Task<(bool Ok, long ServerId, string Note)> ImSendTextAsync(ImConversation conversation, string text, CancellationToken ct) =>
         Task.FromResult((false, 0L, Msg));
 
@@ -335,6 +341,9 @@ public sealed class StubFeed : IDouyinFeed
 
     public Task<AccountResult> SwitchAccountAsync(string uid) =>
         Task.FromResult(new AccountResult(AccountOutcome.Failed, string.Empty, string.Empty, Msg));
+
+    public Task<AccountResult> UseSavedAccountAsync(string uid) =>
+        Task.FromResult(new AccountResult(AccountOutcome.Failed, uid, string.Empty, Msg));
 
     public Task<bool> PersistCurrentAccountAsync() => Task.FromResult(false);
 

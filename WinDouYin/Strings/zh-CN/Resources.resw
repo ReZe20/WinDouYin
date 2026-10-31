@@ -82,6 +82,9 @@
   <data name="Nav_Account" xml:space="preserve">
     <value>账号</value>
   </data>
+  <data name="Nav_Settings" xml:space="preserve">
+    <value>设置</value>
+  </data>
   <data name="FeaturedPage_Title.Text" xml:space="preserve">
     <value>精选</value>
   </data>
@@ -114,6 +117,21 @@
   </data>
   <data name="Settings_StartupPage.Description" xml:space="preserve">
     <value>应用启动时进入的页面，下次启动时生效。</value>
+  </data>
+  <data name="Settings_Theme.Header" xml:space="preserve">
+    <value>应用主题</value>
+  </data>
+  <data name="Settings_Theme.Description" xml:space="preserve">
+    <value>选择界面配色方案，切换后立即生效。</value>
+  </data>
+  <data name="Settings_ThemeFollowSystem" xml:space="preserve">
+    <value>跟随系统</value>
+  </data>
+  <data name="Settings_ThemeLight" xml:space="preserve">
+    <value>浅色</value>
+  </data>
+  <data name="Settings_ThemeDark" xml:space="preserve">
+    <value>深色</value>
   </data>
   <data name="Settings_Playback.Text" xml:space="preserve">
     <value>播放与缓存</value>
@@ -553,6 +571,18 @@
   <data name="MfStage_LoopText.Text" xml:space="preserve">
     <value>连播</value>
   </data>
+  <data name="MfStage_ImageLoopToolTip.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>循环播放</value>
+  </data>
+  <data name="MfStage_ImageLoopText.Text" xml:space="preserve">
+    <value>循环播放</value>
+  </data>
+  <data name="MfStage_ImageAutoToolTip.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>自动播放</value>
+  </data>
+  <data name="MfStage_ImageAutoText.Text" xml:space="preserve">
+    <value>自动播放</value>
+  </data>
   <data name="MfStage_ClearToolTip.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>清屏</value>
   </data>
@@ -578,6 +608,33 @@
     <value>应用内全屏</value>
   </data>
   <data name="MfStage_FullscreenButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>全屏</value>
+  </data>
+  <data name="MfStage_MoreButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>更多</value>
+  </data>
+  <data name="MfStage_BarLabelSpeed.Text" xml:space="preserve">
+    <value>倍速</value>
+  </data>
+  <data name="MfStage_SpeedTitle.Text" xml:space="preserve">
+    <value>倍速</value>
+  </data>
+  <data name="MfStage_BarLabelQuality.Text" xml:space="preserve">
+    <value>清晰度</value>
+  </data>
+  <data name="MfStage_BarLabelWatchLater.Text" xml:space="preserve">
+    <value>稍后再看</value>
+  </data>
+  <data name="MfStage_BarLabelPip.Text" xml:space="preserve">
+    <value>小窗</value>
+  </data>
+  <data name="MfStage_BarLabelVolume.Text" xml:space="preserve">
+    <value>音量</value>
+  </data>
+  <data name="MfStage_BarLabelImmersive.Text" xml:space="preserve">
+    <value>应用内全屏</value>
+  </data>
+  <data name="MfStage_BarLabelFullscreen.Text" xml:space="preserve">
     <value>全屏</value>
   </data>
   <data name="MfStage_AuthorAvatarButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
@@ -1413,5 +1470,399 @@
   </data>
   <data name="Ai_HistoryDateFormat" xml:space="preserve">
     <value>M月d日</value>
+  </data>
+  <data name="Settings_Mcp.Text" xml:space="preserve">
+    <value>MCP</value>
+  </data>
+  <data name="Settings_McpEnable.Header" xml:space="preserve">
+    <value>MCP 服务</value>
+  </data>
+  <data name="Settings_McpEnable.Description" xml:space="preserve">
+    <value>关闭后，由 AI 客户端启动的 MCP 进程将直接退出；客户端中已保存的配置不会被删除。</value>
+  </data>
+  <data name="Settings_McpAccessHeader.Text" xml:space="preserve">
+    <value>接入配置</value>
+  </data>
+  <data name="Settings_McpAccessDescription" xml:space="preserve">
+    <value>MCP 不随本应用常驻，由 AI 客户端启动。每条接入先在下方「接入记录」中批准并生成自己的令牌配置，再把那份配置粘贴到客户端的 mcpServers 节点、重启客户端即可使用。</value>
+  </data>
+  <data name="Settings_McpMissing" xml:space="preserve">
+    <value>未找到 WinDouYin.Mcp.exe。请先构建或发布 MCP 工程，再回到本页初始化并批准接入。</value>
+  </data>
+  <data name="Settings_McpMissingToolTip.Text" xml:space="preserve">
+    <value>未找到 MCP 可执行文件；路径记录的是预期落点，构建或发布后即可使用。</value>
+  </data>
+  <data name="Settings_McpOpenFolder.Content" xml:space="preserve">
+    <value>打开所在文件夹</value>
+  </data>
+  <data name="Settings_McpCopy.Content" xml:space="preserve">
+    <value>复制配置</value>
+  </data>
+  <data name="Settings_McpCopied.Text" xml:space="preserve">
+    <value>已复制到剪贴板。</value>
+  </data>
+  <data name="Settings_McpAccessListHeader.Text" xml:space="preserve">
+    <value>接入记录</value>
+  </data>
+  <data name="Settings_McpAccessListDescription.Text" xml:space="preserve">
+    <value>按客户端名称归并记录，同名客户端共用同一份分组与账号设置。点开一行可以批准接入、复制配置、管理分组与令牌；分组与权限保存后生效，无需重启 MCP。</value>
+  </data>
+  <data name="Settings_McpAccessEmptyTitle.Text" xml:space="preserve">
+    <value>尚无客户端接入</value>
+  </data>
+  <data name="Settings_McpAccessEmpty.Text" xml:space="preserve">
+    <value>还没有接入记录。AI 客户端第一次启动 MCP 时会出现在这里；批准并生成接入配置后，把配置粘贴到客户端即可使用。</value>
+  </data>
+  <data name="Settings_McpAccessRefreshTip.Text" xml:space="preserve">
+    <value>刷新</value>
+  </data>
+  <data name="Settings_McpAccessRemoveTip.Text" xml:space="preserve">
+    <value>移除该接入（策略行与用量记录一并删除，已配置的客户端会立即失去访问）</value>
+  </data>
+  <data name="Settings_McpUnknownClient" xml:space="preserve">
+    <value>未知客户端</value>
+  </data>
+  <data name="Settings_McpNotLoggedIn" xml:space="preserve">
+    <value>未登录</value>
+  </data>
+
+
+
+
+
+  <data name="Settings_McpColumnClient.Text" xml:space="preserve">
+    <value>客户端</value>
+  </data>
+  <data name="Settings_McpColumnAccount.Text" xml:space="preserve">
+    <value>账号</value>
+  </data>
+  <data name="Settings_McpColumnSeen.Text" xml:space="preserve">
+    <value>最后活跃</value>
+  </data>
+  <data name="Settings_McpColumnCalls.Text" xml:space="preserve">
+    <value>调用</value>
+  </data>
+  <data name="Settings_McpColumnPermission.Text" xml:space="preserve">
+    <value>能力</value>
+  </data>
+  <data name="Settings_McpColumnActions.Text" xml:space="preserve">
+    <value>操作</value>
+  </data>
+  <data name="Settings_McpSeenNever" xml:space="preserve">
+    <value>从未接入</value>
+  </data>
+  <data name="Settings_McpSeenJustNow" xml:space="preserve">
+    <value>1 分钟内</value>
+  </data>
+  <data name="Settings_McpSeenMinutes" xml:space="preserve">
+    <value>{0} 分钟前</value>
+  </data>
+  <data name="Settings_McpSeenHours" xml:space="preserve">
+    <value>{0} 小时前</value>
+  </data>
+  <data name="Settings_McpSeenDays" xml:space="preserve">
+    <value>{0} 天前</value>
+  </data>
+
+
+
+
+
+
+  <data name="Settings_McpCapGone" xml:space="preserve">
+    <value>该接入记录已被移除</value>
+  </data>
+  <data name="Settings_McpCapBackText.Text" xml:space="preserve">
+    <value>返回接入记录</value>
+  </data>
+  <data name="Settings_McpCapPageDescription.Text" xml:space="preserve">
+    <value>每个分组是一组账号与一套权限：调用时传入的账号属于哪个分组，就按那个分组的权限放行。修改后点页面底部「保存」，经系统管理员授权后写入策略。</value>
+  </data>
+  <data name="Settings_McpCapAllButton.Content" xml:space="preserve">
+    <value>全选</value>
+  </data>
+  <data name="Settings_McpCapNoneButton.Content" xml:space="preserve">
+    <value>取消全选</value>
+  </data>
+
+
+
+  <data name="Settings_McpGroupAdd.Content" xml:space="preserve">
+    <value>添加分组</value>
+  </data>
+  <data name="Settings_McpGroupAddDialog.Title" xml:space="preserve">
+    <value>新建分组</value>
+  </data>
+  <data name="Settings_McpGroupAddDialog.PrimaryButtonText" xml:space="preserve">
+    <value>新建</value>
+  </data>
+  <data name="Settings_McpGroupAddDialog.CloseButtonText" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="Settings_McpGroupEditDialog.Title" xml:space="preserve">
+    <value>编辑「{0}」的账号</value>
+  </data>
+  <data name="Settings_McpGroupEditDialog.PrimaryButtonText" xml:space="preserve">
+    <value>确定</value>
+  </data>
+  <data name="Settings_McpGroupNameBox.Header" xml:space="preserve">
+    <value>分组名称</value>
+  </data>
+  <data name="Settings_McpGroupNameBox.PlaceholderText" xml:space="preserve">
+    <value>例如：主力账号</value>
+  </data>
+  <data name="Settings_McpGroupPickTitle.Text" xml:space="preserve">
+    <value>选择账号</value>
+  </data>
+  <data name="Settings_McpGroupNoAccounts.Text" xml:space="preserve">
+    <value>本机没有已登录的账号：请先在账号页登录，再回到这里建立分组。</value>
+  </data>
+  <data name="Settings_McpGroupAccountsCard.Header" xml:space="preserve">
+    <value>账号</value>
+  </data>
+  <data name="Settings_McpGroupCapsCard.Header" xml:space="preserve">
+    <value>权限配置</value>
+  </data>
+  <data name="Settings_McpGroupCapsCard.Description" xml:space="preserve">
+    <value>按四枚数据边界分组：每组首行是该组的总闸，组内是这一层里允许的具体操作。总闸与组内开关同时开启时，对应工具才可用。</value>
+  </data>
+  <data name="Settings_McpBoundaryEmpty" xml:space="preserve">
+    <value>本组目前没有可用工具。</value>
+  </data>
+  <data name="Settings_McpBoundaryCount" xml:space="preserve">
+    <value>共 {0} 项</value>
+  </data>
+  <data name="Settings_McpGroupActionsCard.Header" xml:space="preserve">
+    <value>分组操作</value>
+  </data>
+  <data name="Settings_McpGroupEdit.Content" xml:space="preserve">
+    <value>编辑</value>
+  </data>
+  <data name="Settings_McpGroupDelete.Content" xml:space="preserve">
+    <value>删除分组</value>
+  </data>
+  <data name="Settings_McpGroupAccountNone.Text" xml:space="preserve">
+    <value>该分组尚未加入账号，暂时不可用。请点「编辑」加入账号。</value>
+  </data>
+  <data name="Settings_McpGroupSummary" xml:space="preserve">
+    <value>{0} 个账号 · 已开启 {1} / {2} 项</value>
+  </data>
+  <data name="Settings_McpGroupAccountsCount" xml:space="preserve">
+    <value>{0} 个账号</value>
+  </data>
+  <data name="Settings_McpGroupCapsCount" xml:space="preserve">
+    <value>已开启 {0} 项</value>
+  </data>
+  <data name="Settings_McpGroupsEmpty.Text" xml:space="preserve">
+    <value>尚未建立分组。点右上角「添加分组」选择账号并开启所需能力，然后点页面底部「保存」。未保存前，客户端仍按上一次保存的分组访问。</value>
+  </data>
+  <data name="Settings_McpGroupsEmptyTip" xml:space="preserve">
+    <value>尚未建立分组：该接入暂时无法使用任何工具。</value>
+  </data>
+  <data name="Settings_McpGroupTakenNote" xml:space="preserve">
+    <value>该账号已在「{0}」分组中（一个账号只能属于一个分组）</value>
+  </data>
+  <data name="Settings_McpGroupTakenSuffix" xml:space="preserve">
+    <value>已在「{0}」分组</value>
+  </data>
+  <data name="Settings_McpGroupDefaultName" xml:space="preserve">
+    <value>分组 {0}</value>
+  </data>
+  <data name="Settings_McpGroupNameRequired" xml:space="preserve">
+    <value>请填写分组名称。</value>
+  </data>
+  <data name="Settings_McpGroupNameTaken" xml:space="preserve">
+    <value>分组名称重复，请更换一个。</value>
+  </data>
+  <data name="Settings_McpGroupAccountRequired" xml:space="preserve">
+    <value>请至少选择一个账号。</value>
+  </data>
+  <data name="Settings_McpGroupsSaveFailed" xml:space="preserve">
+    <value>写入接入记录失败：文件被占用或不可写，请稍后重试。</value>
+  </data>
+  <data name="Settings_McpRowNoGroup" xml:space="preserve">
+    <value>未建立分组</value>
+  </data>
+  <data name="Settings_McpRowGroups" xml:space="preserve">
+    <value>{0} 个分组</value>
+  </data>
+
+  <!-- 接入策略：令牌、批准 / 撤销、提权保存 -->
+  <data name="Settings_McpPerClientConfig.Text" xml:space="preserve">
+    <value>每个客户端使用自己的接入配置：在下方接入记录中批准后生成，并粘贴到对应客户端；未携带令牌的连接不会获得任何工具。</value>
+  </data>
+  <data name="Settings_McpPolicyMissingTitle" xml:space="preserve">
+    <value>尚未初始化接入策略</value>
+  </data>
+  <data name="Settings_McpPolicyMissingText" xml:space="preserve">
+    <value>接入策略保存各客户端的令牌、分组与权限，只有管理员可以修改。初始化会迁移旧的接入记录，并为每条接入生成新的令牌配置。</value>
+  </data>
+  <data name="Settings_McpPolicyMissingDetail" xml:space="preserve">
+    <value>请先返回接入记录，点「初始化接入策略」并允许系统管理员授权。</value>
+  </data>
+  <data name="Settings_McpPolicyBrokenTitle" xml:space="preserve">
+    <value>接入策略不可读</value>
+  </data>
+  <data name="Settings_McpPolicyBrokenText" xml:space="preserve">
+    <value>策略文件存在但无法读取：{0}。请检查文件权限或内容，修复后刷新本页。</value>
+  </data>
+  <data name="Settings_McpPolicyInit.Content" xml:space="preserve">
+    <value>初始化接入策略</value>
+  </data>
+  <data name="Settings_McpPolicyInitDone" xml:space="preserve">
+    <value>接入策略已初始化。请逐条打开接入记录，复制接入配置到对应客户端。</value>
+  </data>
+  <data name="Settings_McpAccessKey" xml:space="preserve">
+    <value>接入键：{0}</value>
+  </data>
+  <data name="Settings_McpSource" xml:space="preserve">
+    <value>来源：{0}</value>
+  </data>
+  <data name="Settings_McpStateApproved" xml:space="preserve">
+    <value>已接入</value>
+  </data>
+  <data name="Settings_McpStatePending" xml:space="preserve">
+    <value>待批准</value>
+  </data>
+  <data name="Settings_McpStateRevoked" xml:space="preserve">
+    <value>未授权</value>
+  </data>
+  <data name="Settings_McpStateApprovedDetail" xml:space="preserve">
+    <value>令牌指纹 {0} · 授权于 {1}</value>
+  </data>
+  <data name="Settings_McpStatePendingDetail" xml:space="preserve">
+    <value>该客户端正在请求接入，尚未获得令牌；批准之前不会获得任何工具。</value>
+  </data>
+  <data name="Settings_McpStateNoTokenDetail" xml:space="preserve">
+    <value>尚未生成令牌或令牌已撤销，客户端当前无法访问。分组与能力会保留。</value>
+  </data>
+  <data name="Settings_McpPendingHint.Text" xml:space="preserve">
+    <value>批准后才能为这条接入建立分组。批准时会弹出一次系统管理员授权，并生成带令牌的接入配置。</value>
+  </data>
+  <data name="Settings_McpUacHint" xml:space="preserve">
+    <value>保存分组与权限时会弹出一次系统管理员授权；在此期间不会有任何写入。</value>
+  </data>
+  <data name="Settings_McpApprove.Content" xml:space="preserve">
+    <value>批准接入</value>
+  </data>
+  <data name="Settings_McpCopyConfig.Content" xml:space="preserve">
+    <value>复制接入配置</value>
+  </data>
+  <data name="Settings_McpRegenerate.Content" xml:space="preserve">
+    <value>重新生成令牌</value>
+  </data>
+  <data name="Settings_McpRevoke.Content" xml:space="preserve">
+    <value>撤销令牌</value>
+  </data>
+  <data name="Settings_McpCopyConfigMissing" xml:space="preserve">
+    <value>找不到这条接入的配置文件，请重新生成令牌。</value>
+  </data>
+  <data name="Settings_McpConfigCopied" xml:space="preserve">
+    <value>已复制接入配置，请粘贴到客户端的 MCP 配置中并重启客户端。</value>
+  </data>
+  <data name="Settings_McpConfigCopyFailed" xml:space="preserve">
+    <value>复制失败：剪贴板被其他程序占用，请稍后重试。</value>
+  </data>
+  <data name="Settings_McpConfigDialogTitle" xml:space="preserve">
+    <value>接入配置</value>
+  </data>
+  <data name="Settings_McpConfigDialogBody" xml:space="preserve">
+    <value>把下面这段配置粘贴到客户端的 MCP 配置中并重启客户端。令牌只保存在本机文件中，之后仍可从这一页复制。</value>
+  </data>
+  <data name="Settings_McpConfigDialogCopy" xml:space="preserve">
+    <value>复制配置</value>
+  </data>
+  <data name="Settings_McpRegenerateTitle" xml:space="preserve">
+    <value>重新生成令牌？</value>
+  </data>
+  <data name="Settings_McpRegenerateBody" xml:space="preserve">
+    <value>旧令牌会立即失效，已配置的该客户端需要换成新配置才能继续使用。</value>
+  </data>
+  <data name="Settings_McpRegeneratePrimary" xml:space="preserve">
+    <value>重新生成</value>
+  </data>
+  <data name="Settings_McpRevokeTitle" xml:space="preserve">
+    <value>撤销令牌？</value>
+  </data>
+  <data name="Settings_McpRevokeBody" xml:space="preserve">
+    <value>已配置的该客户端会立即失去访问；分组与能力保留，之后可以重新批准。</value>
+  </data>
+  <data name="Settings_McpRevokePrimary" xml:space="preserve">
+    <value>撤销令牌</value>
+  </data>
+  <data name="Settings_McpRevokeDone" xml:space="preserve">
+    <value>已撤销令牌。分组与能力保留，客户端需要重新生成配置才能访问。</value>
+  </data>
+  <data name="Settings_McpRemoveTitle" xml:space="preserve">
+    <value>移除接入？</value>
+  </data>
+  <data name="Settings_McpRemoveBody" xml:space="preserve">
+    <value>将移除「{0}」：策略行与用量记录一并删除，已配置的客户端会立即失去访问。</value>
+  </data>
+  <data name="Settings_McpRemovePrimary" xml:space="preserve">
+    <value>移除</value>
+  </data>
+  <data name="Settings_McpRemoveDone" xml:space="preserve">
+    <value>已移除接入。</value>
+  </data>
+  <data name="Settings_McpCancel" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="Settings_McpSave.Content" xml:space="preserve">
+    <value>保存</value>
+  </data>
+  <data name="Settings_McpDiscard.Content" xml:space="preserve">
+    <value>放弃更改</value>
+  </data>
+  <data name="Settings_McpSaving" xml:space="preserve">
+    <value>正在保存…</value>
+  </data>
+  <data name="Settings_McpUnsaved" xml:space="preserve">
+    <value>有未保存的更改。保存时会弹出一次系统管理员授权。</value>
+  </data>
+  <data name="Settings_McpNoChanges" xml:space="preserve">
+    <value>没有未保存的更改。</value>
+  </data>
+  <data name="Settings_McpSavedGeneric" xml:space="preserve">
+    <value>已保存。</value>
+  </data>
+  <data name="Settings_McpSaveConflict" xml:space="preserve">
+    <value>策略已被其他窗口修改，已刷新修订号；请再次点「保存」。</value>
+  </data>
+  <data name="Settings_McpDiscarded" xml:space="preserve">
+    <value>已放弃未保存的更改。</value>
+  </data>
+  <data name="Settings_McpLeaveTitle" xml:space="preserve">
+    <value>有未保存的更改</value>
+  </data>
+  <data name="Settings_McpLeaveBody" xml:space="preserve">
+    <value>离开这一页将丢失刚才对分组与权限的修改。</value>
+  </data>
+  <data name="Settings_McpLeaveSave" xml:space="preserve">
+    <value>保存并返回</value>
+  </data>
+  <data name="Settings_McpLeaveDiscard" xml:space="preserve">
+    <value>放弃更改并返回</value>
+  </data>
+  <data name="Settings_McpLeaveStay" xml:space="preserve">
+    <value>返回编辑</value>
+  </data>
+  <data name="Settings_McpAdminWorking" xml:space="preserve">
+    <value>正在等待系统管理员授权…</value>
+  </data>
+  <data name="Settings_McpAdminCanceled" xml:space="preserve">
+    <value>已取消管理员授权，未做任何更改。</value>
+  </data>
+  <data name="Settings_McpAdminDenied" xml:space="preserve">
+    <value>需要管理员权限：请在弹出的系统提示中允许，或从管理员终端运行 MCP 管理命令。</value>
+  </data>
+  <data name="Settings_McpAdminUnsupported" xml:space="preserve">
+    <value>当前系统暂不支持在界面中修改接入策略，请使用管理员命令行运行 WinDouYin.Mcp --admin。</value>
+  </data>
+  <data name="Settings_McpAdminFailed" xml:space="preserve">
+    <value>操作失败（退出码 {0}）：{1}</value>
+  </data>
+  <data name="Settings_McpAdminFailedNoDetail" xml:space="preserve">
+    <value>操作失败（退出码 {0}），没有可用说明。</value>
   </data>
 </root>

@@ -31,6 +31,14 @@ public partial class SettingsViewModel : ObservableObject
     /// <summary>登录态不参与 settings.json 的防抖保存：它落在 session.cookies.json，由扫码流程自己写。</summary>
     public LoginViewModel LoginVM { get; } = new();
 
+    /// <summary>
+    /// 设置页里那枚"添加账号"喊宿主开登录面板（MCP 接入记录的账号菜单用）。
+    /// 页面只报事件、不认识窗口：与标题栏头像格 <c>AddAccountRequested</c> 同一扇门、同一个处理器。
+    /// </summary>
+    public event Action? AddAccountRequested;
+
+    public void RequestAddAccount() => AddAccountRequested?.Invoke();
+
     public SettingsViewModel(IConfigService configService)
     {
         _configService = configService;
@@ -45,6 +53,13 @@ public partial class SettingsViewModel : ObservableObject
         if (e.PropertyName == nameof(AppSettingsViewModel.VideoDiskCache))
         {
             VideoDiskCache.Enabled = AppSettingsVM.VideoDiskCache;
+        }
+
+        // 主题同理：下拉一改动整棵树立刻翻档，落盘交给下面的防抖。
+        // 批量装载（启动、重置设置）也会走到这里——那时窗口还没建，App.ApplyRuntimeTheme 自己会跳过。
+        if (e.PropertyName == nameof(AppSettingsViewModel.Theme))
+        {
+            App.ApplyRuntimeTheme(AppSettingsVM.Theme);
         }
 
         if (_isBatchUpdating) return;

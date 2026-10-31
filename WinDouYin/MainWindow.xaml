@@ -13,7 +13,14 @@
     mc:Ignorable="d"
     Title="WinDouYin">
 
-    <Grid x:Name="RootLayout">
+    <!-- 背景口径照 WE Tool：整窗钉桌面亚克力，内容层不铺实底，让磨砂从窗口的空处透出来。
+         要压视频的地方仍旧自己铺黑（舞台那几页同口径，参照实现是 ScenePreviewWindow 的 SurfaceHost）。
+         Uno 档不吃这一枚（Skia 没有这套材质），改这里要同步看 WinDouYin.Uno\Platform\MainWindow.xaml。 -->
+    <Window.SystemBackdrop>
+        <DesktopAcrylicBackdrop />
+    </Window.SystemBackdrop>
+
+    <Grid x:Name="RootLayout" Background="Transparent">
         <!-- 顶栏搜索建议的口径都放这一层：原生下拉（AutoSuggestBox.ItemTemplate）和自绘弹层都在它的子树里，
              静态资源按解析树往上找才够得着。行度量照系统列表项（generic.xaml 实测：MinHeight 40、Padding 16,0,12,0）。 -->
         <Grid.Resources>
@@ -206,18 +213,51 @@
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
-                    <!-- 程序名：装饰性文字，不抢命中（整条仍是拖动区）；窄窗由 TextTrimming 收尾。
-                         键在 resw 的 Main_AppTitle.Text，跟上一轮"XAML 不落明文"的口径一致。 -->
-                    <TextBlock x:Uid="Main_AppTitle"
-                               Grid.Column="0"
-                               Style="{StaticResource BodyStrongTextBlockStyle}"
-                               VerticalAlignment="Center"
-                               HorizontalAlignment="Left"
-                               TextWrapping="NoWrap"
-                               TextTrimming="CharacterEllipsis"
-                               MaxLines="1"
-                               IsHitTestVisible="False"
-                               AutomationProperties.AccessibilityView="Raw" />
+                    <!-- 程序名这一格换成一枚背景透明的按钮，专职给焦点当**落点垫**：返回键那颗是模板里第一枚零件，
+                         这一格是紧随其后的第一枚可聚焦件（2.3.9 generic.xaml 的 TitleBar 模板：PART_BackButton 在前、
+                         PART_ContentPresenterGrid 在后）。那颗键被 IsBackButtonVisible 收掉 Visibility 时，XAML 按 tab 序
+                         把焦点递给下一枚——递到谁身上都行，就是别递到搜索框（那是"按返回键 → 搜索面板自己弹开、
+                         键位还被输入框占了"）。
+                         它**故意不进命中区那本账**（见 MainWindow.SetRegionsForCustomTitleBar）：账外的区域归系统当拖动区，
+                         按住这一格就是拖窗，与它是纯文字时一模一样；代价是多一枚 Tab 停靠点，按到它什么也不发生。
+                         指针落不落得到这一格由那本账说了算，不靠猜——下面把悬停/按下两档一并压平，收得到也不露痕迹。
+                         x:Uid 仍留在内层文字上（resw 那把键是 Main_AppTitle.Text，Button 那边只有 Content，属性段
+                         对不上目标类型就是空转），窄窗收尾还是靠 TextTrimming。
+                         这一枚不露按钮痕迹：DefaultButtonStyle（2.3.9 generic.xaml:27650 起）的 PointerOver / Pressed
+                         两档，改的是模板 ContentPresenter 的 Background/BorderBrush/Foreground 三支画刷，而那三支是
+                         ThemeResource 查找——所以在这枚按钮自己的 Resources 里把同名键按下去就是逐键覆盖，样式本体
+                         一行不动。前景那一支不这么压：动画只写到 ContentPresenter，压不住按钮里的文字，改由下面
+                         那枚 TextBlock 自己钉住 TitleBarForegroundBrush（继承值优先级最低，钉住就不会被状态带着走；
+                         颜色原本也是从 TitleBar 一路继承下来的，不钉就会被按钮自己的 ButtonForeground 盖掉）。 -->
+                    <Button Grid.Column="0"
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Left"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Padding="0"
+                            MinWidth="0"
+                            MinHeight="0">
+                        <Button.Resources>
+                            <ResourceDictionary>
+                                <SolidColorBrush x:Key="ButtonBackgroundPointerOver"
+                                                 Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBorderBrushPointerOver"
+                                                 Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBackgroundPressed"
+                                                 Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBorderBrushPressed"
+                                                 Color="Transparent" />
+                            </ResourceDictionary>
+                        </Button.Resources>
+
+                        <TextBlock x:Uid="Main_AppTitle"
+                                   Style="{StaticResource BodyStrongTextBlockStyle}"
+                                   Foreground="{ThemeResource TitleBarForegroundBrush}"
+                                   TextWrapping="NoWrap"
+                                   TextTrimming="CharacterEllipsis"
+                                   MaxLines="1"
+                                   AutomationProperties.AccessibilityView="Raw" />
+                    </Button>
 
                     <AutoSuggestBox x:Name="TitleBarSearchBox"
                                     x:Uid="SearchBox"
@@ -231,17 +271,30 @@
                             <Flyout x:Name="SuggestFlyout"
                                     Placement="Bottom"
                                     ShowMode="Transient"
-                                    AllowFocusOnInteraction="False">
+                                    AllowFocusOnInteraction="False"
+                                    Opened="ThemeRefresh_Opened">
                                 <!-- ShouldConstrainToRootBounds="True" 不在这里了：它挪进 MainWindow.xaml.cs 的
                                      #if !HAS_UNO 分支——Uno 没实现这枚属性（Uno0001 会打在生成的 InitializeComponent
                                      上，把整页标成"带未实现 API"），而 XAML 没法条件编译。值仍是 True，Windows 侧照旧。 -->
-                                <!-- 宽度写死 422，不是随手定的：FlyoutPresenter 的模板把内容塞进它**自己那个** ScrollViewer
-                                     （generic.xaml 实测：Horizontal{ScrollMode,ScrollBarVisibility} 都是 Auto），而 presenter
-                                     自身 MaxWidth=FlyoutThemeMaxWidth 456、内容 Margin=FlyoutContentPadding 左右各 16、描边各 1
-                                     → 能用宽只有 422，这就是这一档弹层的物理上限。以前这里写 MinWidth 绑搜索框 ActualWidth +
-                                     MaxWidth 520，比 422 宽出 98，于是弹层底部横着出一条横向滚动条（搜索框最宽能到 504，
-                                     MinWidth>MaxWidth 时 MinWidth 说话，宽窗下必然顶破，所以干脆不绑）。 -->
-                                <Grid Width="422">
+                                <Flyout.FlyoutPresenterStyle>
+                                    <!-- 只往官方那档 presenter 风格上多写一条：MaxWidth 从 FlyoutThemeMaxWidth 456 松回
+                                         框架默认 Infinity。这一档顶把弹层卡片钉死在"内容最多 422"，而顶栏这枚搜索框
+                                         宽窗下能量到 504——面板要与框同长，先得让它长得住。样式是基于官方那档的，
+                                         背景/圆角/描边/内缩还是系统那几支，一样不自造。 -->
+                                    <Style TargetType="FlyoutPresenter"
+                                           BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+                                        <Setter Property="MaxWidth" Value="Infinity" />
+                                    </Style>
+                                </Flyout.FlyoutPresenterStyle>
+
+                                <!-- 宽度不再写死：每次开面板前由 MainWindow.SyncSuggestPanelWidth 按搜索框的实测宽现给，
+                                     扣掉 presenter 自己那圈（FlyoutContentPadding 左右各 16 + FlyoutBorderThemeThickness
+                                     各 1 = 34），卡片两缘正好压在框两缘上。下面这个 422 只是第一帧与量不到时的落点。
+                                     历史留一笔：这里曾写 MinWidth 绑框 ActualWidth + MaxWidth 520，比当时那档物理上限
+                                     422 宽出 98，弹层底部横向滚出一条滚动条（框的 MinWidth>MaxWidth 时 MinWidth 说话，
+                                     宽窗下必然顶破）——上面把 456 那档顶松开，这条路才走得通。 -->
+                                <Grid x:Name="SuggestRoot"
+                                      Width="422">
                                     <ScrollViewer x:Name="SuggestPanel"
                                                   MaxHeight="460"
                                                   Padding="0,0,12,4"
@@ -528,6 +581,7 @@
                         OpenPaneLength="72"
                         IsPaneToggleButtonVisible="False"
                         IsBackButtonVisible="Collapsed"
+                        IsSettingsVisible="False"
                         ScrollViewer.HorizontalScrollMode="Disabled"
                         ScrollViewer.HorizontalScrollBarVisibility="Hidden">
 
@@ -563,21 +617,6 @@
                                    HorizontalAlignment="Center" />
                     </StackPanel>
                 </DataTemplate>
-                <!-- 内置设置项的 Content 是本地化字符串（非 NavItem），且不会被 MenuItemTemplate 套用，
-                     单独给它一个同款竖排模板；Nav.Loaded 里挂到 SettingsItem -->
-                <DataTemplate x:Key="SettingsItemTemplate">
-                    <StackPanel HorizontalAlignment="Center"
-                                VerticalAlignment="Center"
-                                Spacing="5"
-                                Margin="0,5">
-                        <FontIcon Glyph="&#xE713;"
-                                  FontSize="24"
-                                  HorizontalAlignment="Center" />
-                        <TextBlock Text="{Binding}"
-                                   FontSize="12"
-                                   HorizontalAlignment="Center" />
-                    </StackPanel>
-                </DataTemplate>
             </NavigationView.Resources>
 
             <NavigationView.MenuItemTemplate>
@@ -591,12 +630,15 @@
                 <local:NavItem TextKey="Nav_Following" Glyph="&#xE8FA;" Tag="Following" />
                 <local:NavItem TextKey="Nav_Friends" Glyph="&#xE716;" Tag="Friends" />
                 <local:NavItem TextKey="Nav_Live" Glyph="&#xE7F4;" Tag="Live" />
-                <local:NavItem TextKey="Nav_Series" Glyph="&#xE71B;" Tag="Series" />
+                <local:NavItem TextKey="Nav_Series" Glyph="&#xE955;" Tag="Series" />
             </NavigationView.MenuItems>
 
             <NavigationView.FooterMenuItems>
-                <!-- 页脚只放本人入口：账号 = 登录用户的用户主页（顶部那颗头像菜单仍管登录/消息/退出） -->
+                <!-- 页脚只放本人入口：账号 = 登录用户的用户主页（顶部那颗头像菜单仍管登录/消息/退出）；
+                     设置走这里自己摆的一枚（NavigationView 内置那枚已由 IsSettingsVisible=False 关掉，
+                     省掉先前替它换模板、抠图标的 Nav.Loaded 补丁，跟其他项一样吃 NavItemTemplate）。 -->
                 <local:NavItem TextKey="Nav_Account" Glyph="&#xE8D4;" Tag="Account" />
+                <local:NavItem TextKey="Nav_Settings" Glyph="&#xE713;" Tag="Settings" />
             </NavigationView.FooterMenuItems>
 
             <!-- 消息面板和评论区同一套“右侧内联面板”：包住 ContentFrame，打开时整页让位，
@@ -605,7 +647,8 @@
                        DisplayMode="Inline"
                        PanePlacement="Right"
                        OpenPaneLength="380"
-                       IsPaneOpen="False">
+                       IsPaneOpen="False"
+                       PaneBackground="Transparent">
                 <SplitView.Pane>
                     <!-- 账号菜单 →「消息」：右侧展开会话列表；点一行进聊天窗（历史/翻页/发送/表情）。
                          关闭走面板右上角 ×（CloseRequested）。 -->

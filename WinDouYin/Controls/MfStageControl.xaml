@@ -44,6 +44,21 @@
             <Setter Property="Padding" Value="8" />
         </Style>
 
+        <!-- 图文分段进度看得见的那根 4 高小条：底下是暗条、里面再叠一截亮条。
+             亮的那截吃系统强调色（与系统 ProgressBar 的 Foreground 同源，随主题/强调色变化）：
+             静态页的当前段整段点亮；实况页按实拍的播放进度从左往右长，按住该段还能拖着定位。
+             暗的保持半透明白——底面板恒为深色，白色才是"没走到"的样子。 -->
+        <Style x:Key="ImageProgressPillStyle" TargetType="Border">
+            <Setter Property="Height" Value="4" />
+            <Setter Property="CornerRadius" Value="2" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Background" Value="#46FFFFFF" />
+        </Style>
+        <Style x:Key="ImageProgressPillFillStyle" TargetType="Border">
+            <Setter Property="CornerRadius" Value="2" />
+            <Setter Property="Background" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+        </Style>
+
         <!-- WinUI3 Fluent 设置卡片：圆角 + 卡片底色 + 描边，用于弹幕设置 Flyout 内每一项 -->
         <Style x:Key="SettingsCardStyle" TargetType="Border">
             <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
@@ -65,13 +80,15 @@
                    OpenPaneLength="360"
                    IsPaneOpen="False">
             <SplitView.Pane>
-                <!-- 评论面板：WinUI 3 风格——系统主题底色、标准文字样式、系统强调色做链接与发送按钮。
+                <!-- 评论面板：WinUI 3 风格——标准文字样式、系统强调色做链接与发送按钮。
+                     底色取系统给浮层自己那支（FlyoutPresenter 就指向 AcrylicInAppFillColorDefaultBrush）：
+                     主窗是亚克力底，实色灰板会跟它脱节；这一支糊的是面板背后那层视频，高对比档自己退实色。
                      面板本身不再套圆角卡，只留左侧分隔线；圆角卡只用在单条评论/回复上。
                      点评论按钮开合、右上角 × 收起；列表=第一页 20 条，滚到底自动续页。 -->
                 <Border x:Name="CommentPanel"
                         VerticalAlignment="Stretch"
                         Padding="16,12,16,12"
-                        Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                        Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1,0,0,0">
                     <Grid RowSpacing="12">
@@ -475,10 +492,9 @@
             </SplitView.Pane>
             <SplitView.Content>
                 <Grid>
-        <!-- 单通道视频层：视频按画面比例居中，四周让给模糊封面。
+        <!-- 单通道视频层：视频按画面比例居中，四周直接让给页面底（模糊封面铺底 2026-10-30 已删，Windows 档）。
              铺满整个可用区——早前给右侧交互列预留的 60px 边距已取消，点赞/评论等直接浮在视频上。 -->
         <controls:HandCursorLayer x:Name="Layer">
-            <Image x:Name="CoverImage" Stretch="UniformToFill" />
             <Grid x:Name="VideoHost" Background="Transparent">
                 <MediaPlayerElement x:Name="Video"
                                     AreTransportControlsEnabled="False"
@@ -491,10 +507,12 @@
                  尺寸全交给 Stretch：整层多大，图就等比缩放到多大，窗口一变自动跟着变。
                  翻页用两张叠着的 Image 做横向滑入滑出（切完把新图落到主图上）。
                  实况图（live_photo）：带实拍 mp4 的那页上把 LiveVideo 叠在图上，播完渐显到静态图、停一秒，再往后切。
-                 命中测试只在可见时吃事件，平时 Collapsed 不挡视频。 -->
+                 命中测试只在可见时吃事件，平时 Collapsed 不挡视频。
+                 底色透明（2026-10-31 不再铺黑）：图没盖到的地方与视频一样让给页面底；
+                 用 Transparent 而非 null 是为了整层仍吃命中。 -->
             <Grid x:Name="ImageGallery"
                   Visibility="Collapsed"
-                  Background="Black">
+                  Background="Transparent">
                 <Image x:Name="ImageStill"
                        IsHitTestVisible="False"
                        Stretch="Uniform"
@@ -549,7 +567,7 @@
             </Grid>
 
             <!-- 手势层：接收拖拽换台、单击暂停、双击点赞。**必须排在图文层之后**——
-                 图文帖的 ImageGallery 带黑底、整层吃命中，摆它前面手势层就永远收不到指针。
+                 图文帖的 ImageGallery 整层吃命中（Transparent 铺底），摆它前面手势层就永远收不到指针。
                  再上面是弹幕层（Canvas 留白不吃鼠标），弹幕字仍然优先命中。
                  普通视频的滚轮这里不处理，继续冒泡给宿主页面；图文帖的滚轮转交 WheelRolled。 -->
             <Border x:Name="GestureLayer" Background="Transparent">
@@ -557,7 +575,8 @@
                      只挂在这层上，评论面板/右侧竖排/底栏右键不会弹。 -->
                 <Border.ContextFlyout>
                     <MenuFlyout x:Name="VideoContextMenu"
-                                Opening="OnVideoContextMenuOpening">
+                                Opening="OnVideoContextMenuOpening"
+                                Opened="ThemeRefresh_Opened">
                         <MenuFlyoutItem x:Uid="MfStage_VideoInfoMenu"
                                         Click="OnContextVideoInfoClick">
                             <MenuFlyoutItem.Icon>
@@ -653,7 +672,8 @@
                             Value="0"
                             x:Uid="MfStage_ProgressSlider" />
                     <!-- 图文进度：每张一段，点亮当前段。段本身就是点击热区（整格 24 高），
-                         里面那根 4 高的条才是画出来的样子——4 高的东西点不着。 -->
+                         里面那根 4 高的条才是画出来的样子——4 高的东西点不着。
+                         实况页的当前段里再叠一截亮条表示片内进度，按住这段左右拖即定位。 -->
                     <Grid x:Name="ImageProgressBar"
                           Visibility="Collapsed"
                           Height="24"
@@ -670,7 +690,7 @@
                     </Grid.ColumnDefinitions>
 
                     <!-- 左侧组 -->
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel x:Name="BarLeft" Orientation="Horizontal" VerticalAlignment="Center">
                         <!-- 播放/暂停 -->
                         <Button x:Name="PlayPauseButton"
                                 Style="{StaticResource PanelBtnStyle}"
@@ -760,7 +780,7 @@
                                  行样全在这（数据由 DanmakuListRows 喂，打开时铺一版快照）；
                                  右侧留 12px：滚动条是浮在内容上的，行有描边，不留就会压住行的右缘。 -->
                             <FlyoutBase.AttachedFlyout>
-                                <Flyout x:Name="DanmakuListFlyout" Placement="Top">
+                                <Flyout x:Name="DanmakuListFlyout" Placement="Top" Opened="ThemeRefresh_Opened">
                                     <Grid>
                                         <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto">
                                             <ItemsControl ItemsSource="{x:Bind DanmakuListRows}"
@@ -805,7 +825,7 @@
                             </FlyoutBase.AttachedFlyout>
                             <FontIcon FontSize="16" Glyph="&#xE115;" Foreground="#CCFFFFFF" />
                             <Button.Flyout>
-                                <Flyout x:Name="DanmakuSettingsFlyout" Placement="Top">
+                                <Flyout x:Name="DanmakuSettingsFlyout" Placement="Top" Opened="ThemeRefresh_Opened">
                                     <StackPanel Width="320" Spacing="6">
                                         <!-- 标题行：左标题 + 右恢复默认 -->
                                         <Grid Margin="2,0,2,8">
@@ -933,9 +953,37 @@
                     </StackPanel>
 
                     <!-- 右侧组 -->
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel x:Name="BarRight" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <!-- 循环播放 / 自动播放：图文帖专用（视频走下面那枚「连播」与单条循环）。
+                             进图文由 SetImageModeChrome 露出，回视频收起。
+                             循环=末张放完回到第一张（连播开着时以连播为准，进了下一条就不谈循环）；
+                             自动=每张到点自己往后切，关掉就只认手动翻页。 -->
+                        <StackPanel x:Name="ImageLoopGroup"
+                                    Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0"
+                                    x:Uid="MfStage_ImageLoopToolTip"
+                                    Visibility="Collapsed">
+                            <TextBlock x:Uid="MfStage_ImageLoopText" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
+                            <ToggleSwitch x:Name="ImageLoopToggle"
+                                          OnContent="" OffContent=""
+                                          MinWidth="0"
+                                          Margin="6,0,0,0"
+                                          Toggled="OnImageLoopToggled" />
+                        </StackPanel>
+                        <StackPanel x:Name="ImageAutoGroup"
+                                    Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0"
+                                    x:Uid="MfStage_ImageAutoToolTip"
+                                    Visibility="Collapsed">
+                            <TextBlock x:Uid="MfStage_ImageAutoText" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
+                            <ToggleSwitch x:Name="ImageAutoToggle"
+                                          OnContent="" OffContent=""
+                                          MinWidth="0"
+                                          Margin="6,0,0,0"
+                                          Toggled="OnImageAutoToggled" />
+                        </StackPanel>
+
                         <!-- 连播 -->
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0"
+                        <StackPanel x:Name="AutoPlayGroup"
+                                    Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0"
                                     x:Uid="MfStage_LoopToolTip">
                             <TextBlock x:Uid="MfStage_LoopText" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
                             <ToggleSwitch x:Name="AutoPlayToggle"
@@ -945,7 +993,8 @@
                         </StackPanel>
 
                         <!-- 清屏 -->
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0"
+                        <StackPanel x:Name="ClearScreenGroup"
+                                    Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0"
                                     x:Uid="MfStage_ClearToolTip">
                             <TextBlock x:Uid="MfStage_ClearText" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
                             <ToggleSwitch x:Name="ClearScreenToggle"
@@ -957,30 +1006,90 @@
 
                         <!-- 智能、设置两颗按钮按用户要求去掉（弹幕的设置那枚另在左侧弹幕区） -->
 
-                        <!-- 倍速：按钮上是当前档，点开是预设值（Flyout 里的单选菜单） -->
+                        <!-- 倍速：按钮上是当前档，点开是 0.1–3 的滑杆（拖动即生效），标题行右侧跟当前值。
+                             收进「更多」时把"倍速"这枚说明字露出来（见 ShowOverflowCaption） -->
                         <Button x:Name="SpeedButton" Style="{StaticResource PanelBtnStyle}"
                                 x:Uid="MfStage_SpeedButton">
-                            <TextBlock x:Name="SpeedLabel" Text="1x" FontSize="12" Foreground="#CCFFFFFF" />
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="SpeedCaption"
+                                           x:Uid="MfStage_BarLabelSpeed"
+                                           Visibility="Collapsed"
+                                           VerticalAlignment="Center"
+                                           FontSize="12" Foreground="#CCFFFFFF"
+                                           Margin="0,0,6,0" />
+                                <TextBlock x:Name="SpeedLabel" Text="1x" FontSize="12" Foreground="#CCFFFFFF" />
+                            </StackPanel>
                             <Button.Flyout>
-                                <MenuFlyout Placement="Top">
-                                    <RadioMenuFlyoutItem Text="0.75x" Tag="0" GroupName="Speed" Click="OnSpeedPick" />
-                                    <RadioMenuFlyoutItem Text="1x" Tag="1" GroupName="Speed" Click="OnSpeedPick" IsChecked="True" />
-                                    <RadioMenuFlyoutItem Text="1.25x" Tag="2" GroupName="Speed" Click="OnSpeedPick" />
-                                    <RadioMenuFlyoutItem Text="1.5x" Tag="3" GroupName="Speed" Click="OnSpeedPick" />
-                                    <RadioMenuFlyoutItem Text="2x" Tag="4" GroupName="Speed" Click="OnSpeedPick" />
-                                </MenuFlyout>
+                                <Flyout x:Name="SpeedFlyout" Placement="Top" Opened="ThemeRefresh_Opened">
+                                    <StackPanel Width="220" Spacing="4" Margin="4">
+                                        <!-- 标题行：左"倍速"，右当前值 -->
+                                        <Grid Margin="2,0,2,4">
+                                            <TextBlock x:Uid="MfStage_SpeedTitle"
+                                                       Style="{ThemeResource BodyTextBlockStyle}"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock x:Name="SpeedValueText"
+                                                       Text="1x"
+                                                       Style="{ThemeResource BodyTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       HorizontalAlignment="Right"
+                                                       VerticalAlignment="Center" />
+                                        </Grid>
+                                        <Slider x:Name="SpeedSlider"
+                                                Minimum="0.1"
+                                                Maximum="3"
+                                                Value="1"
+                                                StepFrequency="0.1"
+                                                TickFrequency="0.1"
+                                                SnapsTo="Ticks"
+                                                ValueChanged="OnSpeedSliderChanged" />
+                                        <!-- 刻度说明：三段按 0.1→1 / 1→2 / 2→3 分栏，标签落在各自刻度的起点；
+                                             左右各留 8px 与滑块半径相仿，末档右对齐落在 3x 那头 -->
+                                        <Grid Margin="8,0,8,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="0.9*" />
+                                                <ColumnDefinition Width="1*" />
+                                                <ColumnDefinition Width="1*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0"
+                                                       Text="0.1x"
+                                                       FontSize="11"
+                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                            <TextBlock Grid.Column="1"
+                                                       Text="1x"
+                                                       FontSize="11"
+                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                            <TextBlock Grid.Column="2"
+                                                       Text="2x"
+                                                       FontSize="11"
+                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                            <TextBlock Grid.Column="2"
+                                                       Text="3x"
+                                                       FontSize="11"
+                                                       HorizontalAlignment="Right"
+                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Flyout>
                             </Button.Flyout>
                         </Button>
 
-                        <!-- 清晰度：形制与倍速一模一样（按钮脸显示**正在放**的那一档，点开是单选菜单，同一套 PanelBtnStyle）。
+                        <!-- 清晰度：按钮脸显示**正在放**的那一档，点开是单选菜单（倍速那枚已改滑杆，这里仍按档位选，同一套 PanelBtnStyle）。
                              档位数据来自 feed 的 video.bit_rate[]（摊表那步在取数层，源码只在私有仓 WinDouYin-dev），选中即落设置、跨视频沿用；
                              没有的档置灰（由 Quality.Available 经转换器算出来），正在放的那一档那枚点由 SyncQualityMenu
-                             从代码里摆——与倍速的 SyncSpeedFlyout 同一路（RadioMenuFlyoutItem 的点从绑定驱动时不渲染）。 -->
+                             从代码里摆（RadioMenuFlyoutItem 的点从绑定驱动时不渲染）。 -->
                         <Button x:Name="QualityButton" Style="{StaticResource PanelBtnStyle}"
                                 x:Uid="MfStage_QualityButton">
-                            <TextBlock Text="{x:Bind Quality.CurrentLabel, Mode=OneWay}" FontSize="12" Foreground="#CCFFFFFF" />
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="QualityCaption"
+                                           x:Uid="MfStage_BarLabelQuality"
+                                           Visibility="Collapsed"
+                                           VerticalAlignment="Center"
+                                           FontSize="12" Foreground="#CCFFFFFF"
+                                           Margin="0,0,6,0" />
+                                <TextBlock Text="{x:Bind Quality.CurrentLabel, Mode=OneWay}" FontSize="12" Foreground="#CCFFFFFF" />
+                            </StackPanel>
                             <Button.Flyout>
-                                <MenuFlyout Placement="Top">
+                                <MenuFlyout Placement="Top" Opened="ThemeRefresh_Opened">
                                     <RadioMenuFlyoutItem Text="2160P" Tag="2160" GroupName="Quality" Click="OnQualityPick"
                                                          IsEnabled="{x:Bind Quality.Available, Mode=OneWay, Converter={StaticResource QualityEnabledConverter}, ConverterParameter=2160}" />
                                     <RadioMenuFlyoutItem Text="1440P" Tag="1440" GroupName="Quality" Click="OnQualityPick"
@@ -1000,14 +1109,30 @@
                         <Button x:Name="WatchLaterButton" Style="{StaticResource PanelBtnStyle}"
                                 x:Uid="MfStage_WatchLaterButton"
                                 Click="OnWatchLaterClick">
-                            <FontIcon x:Name="WatchLaterIcon" FontSize="16" Glyph="&#xF0B5;" Foreground="#CCFFFFFF" />
+                            <StackPanel Orientation="Horizontal">
+                                <FontIcon x:Name="WatchLaterIcon" FontSize="16" Glyph="&#xF0B5;" Foreground="#CCFFFFFF" />
+                                <TextBlock x:Name="WatchLaterCaption"
+                                           x:Uid="MfStage_BarLabelWatchLater"
+                                           Visibility="Collapsed"
+                                           VerticalAlignment="Center"
+                                           FontSize="12" Foreground="#CCFFFFFF"
+                                           Margin="6,0,0,0" />
+                            </StackPanel>
                         </Button>
 
                         <!-- 小窗：缩成 400×225 的置顶小窗钉在屏幕右下角，再点一次还原（见 ToggleMiniWindow） -->
                         <Button x:Name="PipButton" Style="{StaticResource PanelBtnStyle}"
                                 x:Uid="MfStage_PipButton"
                                 Click="OnPipClick">
-                            <FontIcon x:Name="PipIcon" FontSize="16" Glyph="&#xE78B;" Foreground="#CCFFFFFF" />
+                            <StackPanel Orientation="Horizontal">
+                                <FontIcon x:Name="PipIcon" FontSize="16" Glyph="&#xE78B;" Foreground="#CCFFFFFF" />
+                                <TextBlock x:Name="PipCaption"
+                                           x:Uid="MfStage_BarLabelPip"
+                                           Visibility="Collapsed"
+                                           VerticalAlignment="Center"
+                                           FontSize="12" Foreground="#CCFFFFFF"
+                                           Margin="6,0,0,0" />
+                            </StackPanel>
                         </Button>
 
                         <!-- 音量：鼠标停上去就亮出滑块条；点图标本身在"静音 / 上一次的音量"之间来回 -->
@@ -1016,11 +1141,19 @@
                                 Click="OnVolumeClick"
                                 PointerEntered="OnVolumePointerEntered"
                                 PointerExited="OnVolumePointerExited">
-                            <FontIcon Glyph="{x:Bind Settings.Volume, Mode=OneWay, Converter={StaticResource VolumeGlyphConverter}}"
-                                      FontSize="16"
-                                      Foreground="#CCFFFFFF" />
+                            <StackPanel Orientation="Horizontal">
+                                <FontIcon Glyph="{x:Bind Settings.Volume, Mode=OneWay, Converter={StaticResource VolumeGlyphConverter}}"
+                                          FontSize="16"
+                                          Foreground="#CCFFFFFF" />
+                                <TextBlock x:Name="VolumeCaption"
+                                           x:Uid="MfStage_BarLabelVolume"
+                                           Visibility="Collapsed"
+                                           VerticalAlignment="Center"
+                                           FontSize="12" Foreground="#CCFFFFFF"
+                                           Margin="6,0,0,0" />
+                            </StackPanel>
                             <Button.Flyout>
-                                <Flyout x:Name="VolumeFlyout" Placement="Top">
+                                <Flyout x:Name="VolumeFlyout" Placement="Top" Opened="ThemeRefresh_Opened">
                                     <!-- 默认 FlyoutPresenter 有 MinWidth=96，音量条只有一根滑块，用不着那么宽 -->
                                     <Flyout.FlyoutPresenterStyle>
                                         <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
@@ -1058,14 +1191,44 @@
                         <Button x:Name="ImmersiveButton" Style="{StaticResource PanelBtnStyle}"
                                 x:Uid="MfStage_ImmersiveButton"
                                 Click="OnImmersiveClick">
-                            <FontIcon x:Name="ImmersiveIcon" FontSize="16" Glyph="&#xEF20;" Foreground="#CCFFFFFF" />
+                            <StackPanel Orientation="Horizontal">
+                                <FontIcon x:Name="ImmersiveIcon" FontSize="16" Glyph="&#xEF20;" Foreground="#CCFFFFFF" />
+                                <TextBlock x:Name="ImmersiveCaption"
+                                           x:Uid="MfStage_BarLabelImmersive"
+                                           Visibility="Collapsed"
+                                           VerticalAlignment="Center"
+                                           FontSize="12" Foreground="#CCFFFFFF"
+                                           Margin="6,0,0,0" />
+                            </StackPanel>
                         </Button>
 
                         <!-- 全屏（真·全屏：AppWindow 换成 FullScreenPresenter） -->
                         <Button x:Name="FullscreenButton" Style="{StaticResource PanelBtnStyle}"
                                 x:Uid="MfStage_FullscreenButton"
                                 Click="OnFullscreenClick">
-                            <FontIcon FontSize="16" Glyph="&#xE740;" Foreground="#CCFFFFFF" />
+                            <StackPanel Orientation="Horizontal">
+                                <FontIcon FontSize="16" Glyph="&#xE740;" Foreground="#CCFFFFFF" />
+                                <TextBlock x:Name="FullscreenCaption"
+                                           x:Uid="MfStage_BarLabelFullscreen"
+                                           Visibility="Collapsed"
+                                           VerticalAlignment="Center"
+                                           FontSize="12" Foreground="#CCFFFFFF"
+                                           Margin="6,0,0,0" />
+                            </StackPanel>
+                        </Button>
+
+                        <!-- 更多：面板窄到这一行放不下时，右边那些被挤掉的按从右往左的顺序收进来
+                             （见 UpdateBarOverflow；控件本体搬进来搬回去，开关与按钮都还是原来那枚）。 -->
+                        <Button x:Name="MoreButton"
+                                Style="{StaticResource PanelBtnStyle}"
+                                Visibility="Collapsed"
+                                x:Uid="MfStage_MoreButton">
+                            <FontIcon FontSize="16" Glyph="&#xE712;" Foreground="#CCFFFFFF" />
+                            <Button.Flyout>
+                                <Flyout x:Name="MoreFlyout" Placement="Top" Opened="OnMoreFlyoutOpened">
+                                    <StackPanel x:Name="MoreHost" Spacing="2" />
+                                </Flyout>
+                            </Button.Flyout>
                         </Button>
                     </StackPanel>
                 </Grid>
@@ -1140,6 +1303,7 @@
                     <Flyout x:Name="ShareFlyout"
                             Placement="Top"
                             Opening="OnShareFlyoutOpening"
+                            Opened="ThemeRefresh_Opened"
                             Closed="OnShareFlyoutClosed">
                         <StackPanel Width="320"
                                     Spacing="4">

@@ -21,6 +21,24 @@ public static class EmojiText
     /// <summary>码最长能有多长（中括号里的字符数）；超了就不当表情，避免扫到普通长括号句。</summary>
     private const int MaxCodeLength = 20;
 
+    /// <summary>还活着的正文块：表情表晚到时按各自挂着的原始文本重排一遍（弱引用，列表回收不拦）。</summary>
+    private static readonly List<WeakReference<RichTextBlock>> Live = [];
+
+    /// <summary>表情表装好后由 <see cref="EmojiCatalog.Set"/> 叫一声：把已经按字面量排过的正文全部重建。</summary>
+    internal static void OnCatalogChanged()
+    {
+        for (int i = Live.Count - 1; i >= 0; i--)
+        {
+            if (!Live[i].TryGetTarget(out RichTextBlock? block))
+            {
+                Live.RemoveAt(i);
+                continue;
+            }
+
+            Build(block, GetText(block));
+        }
+    }
+
     public static readonly DependencyProperty TextProperty = DependencyProperty.RegisterAttached(
         "Text", typeof(string), typeof(EmojiText), new PropertyMetadata(string.Empty, OnTextChanged));
 
@@ -38,6 +56,7 @@ public static class EmojiText
 
     private static void Build(RichTextBlock block, string text)
     {
+        Track(block);
         block.Blocks.Clear();
         if (text.Length == 0)
         {
@@ -96,6 +115,23 @@ public static class EmojiText
         {
             block.Blocks.Add(paragraph);
         }
+    }
+
+    private static void Track(RichTextBlock block)
+    {
+        for (int i = Live.Count - 1; i >= 0; i--)
+        {
+            if (!Live[i].TryGetTarget(out RichTextBlock? known))
+            {
+                Live.RemoveAt(i);
+            }
+            else if (ReferenceEquals(known, block))
+            {
+                return;
+            }
+        }
+
+        Live.Add(new WeakReference<RichTextBlock>(block));
     }
 
     private static Inline EmojiInline(string url, string code)

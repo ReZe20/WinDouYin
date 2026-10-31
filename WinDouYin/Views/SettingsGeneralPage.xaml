@@ -35,6 +35,25 @@
                 </ComboBox>
             </controls:SettingsCard>
 
+            <controls:SettingsCard x:Uid="Settings_Theme" Margin="0,0,0,10">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE790;" />
+                </controls:SettingsCard.HeaderIcon>
+                <!-- 与上面「启动页面」同一口径：候选项灌成 ObservableCollection，选中项直接绑对象本身，
+                     不写 DisplayMemberPath/SelectedValuePath（AOT 后属性元数据不保证还在）。
+                     改这一格是运行期换肤，走 FrameworkElement.RequestedTheme；
+                     应用级那一枚官方写明只能在启动时设，运行期写会抛 NotSupportedException。 -->
+                <ComboBox MinWidth="150"
+                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.ThemeOptions}"
+                          SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedTheme, Mode=TwoWay}">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="root:AppTheme">
+                            <TextBlock Text="{x:Bind DisplayName}" />
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+            </controls:SettingsCard>
+
             <TextBlock x:Uid="Settings_ResetHeader" Margin="5,10,0,10" />
             <Button x:Uid="Settings_ResetButton"
                     Click="ResetSettingsButton_Click"

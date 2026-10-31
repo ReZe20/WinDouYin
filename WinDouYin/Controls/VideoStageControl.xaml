@@ -165,7 +165,7 @@
                                 VerticalAlignment="Center">
                             <FontIcon FontSize="16" Glyph="&#xE115;" Foreground="#CCFFFFFF" />
                             <Button.Flyout>
-                                <Flyout x:Name="DanmakuSettingsFlyout" Placement="Top">
+                                <Flyout x:Name="DanmakuSettingsFlyout" Placement="Top" Opened="ThemeRefresh_Opened">
                                     <StackPanel Width="320" Spacing="6">
                                         <!-- 标题行：左标题 + 右恢复默认 -->
                                         <Grid Margin="2,0,2,8">
@@ -339,7 +339,7 @@
                                       Glyph="&#xE767;"
                                       Foreground="#CCFFFFFF" />
                             <Button.Flyout>
-                                <Flyout x:Name="VolumeFlyout" Placement="Top">
+                                <Flyout x:Name="VolumeFlyout" Placement="Top" Opened="ThemeRefresh_Opened">
                                     <StackPanel Width="32" HorizontalAlignment="Center">
                                         <Slider x:Name="VolumeSlider"
                                                 Orientation="Vertical"
