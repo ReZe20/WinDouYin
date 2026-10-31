@@ -19,7 +19,11 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
     public VideoPage()
     {
         InitializeComponent();
-        Stage.Ended += (_, _) => Ended?.Invoke(this, EventArgs.Empty);
+        Stage.Ended += (_, _) =>
+        {
+            MfLog.Write("app: 舞台 Ended 冒泡到 VideoPage");   // 临时探针（查"动图播完不推进"）
+            Ended?.Invoke(this, EventArgs.Empty);
+        };
         Stage.WheelRolled += (_, delta) => WheelRolled?.Invoke(this, delta);
         Stage.DragStarted += (_, _) => DragStarted?.Invoke(this, EventArgs.Empty);
         Stage.DragDelta += (_, e) => DragDelta?.Invoke(this, e);

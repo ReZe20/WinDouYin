@@ -300,6 +300,9 @@ public sealed partial class FollowingPage : Page
 
     private void OnFrontEnded(object? sender, EventArgs e)
     {
+        // 临时探针（查"动图播完不推进"）
+        MfLog.Write($"app: 关注页收到 Ended 前场={ReferenceEquals(sender, _front)} 挂起={_suspended} 拖={_isDragging} 动效={_board is not null}");
+
         if (!ReferenceEquals(sender, _front) || _suspended)
         {
             return;

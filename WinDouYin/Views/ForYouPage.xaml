@@ -15,10 +15,6 @@
     <!-- 舞台底不再铺黑，跟主窗那层亚克力走（视频本体仍旧不透明，只有黑边那圈改透出 backdrop）。
          留 Background="Transparent" 而不是整个删掉：没背景的 Grid 不可命中，滚轮换台与拖拽会当场断。 -->
     <Grid x:Name="Host" Background="Transparent">
-        <Grid.Clip>
-            <RectangleGeometry x:Name="HostClip" />
-        </Grid.Clip>
-
         <views:VideoPage x:Name="PageA">
             <views:VideoPage.RenderTransform>
                 <TranslateTransform />

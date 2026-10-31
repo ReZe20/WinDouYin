@@ -10,8 +10,8 @@ namespace WinDouYin.ViewModels;
 /// 显示值一律经这里绑出去——代码不往控件上写字（用户的规矩：值要有出处，靠 x:Bind 走）。
 ///
 /// 菜单是死档位表（XAML 里那五行 RadioMenuFlyoutItem）：哪几行可用由 <see cref="Available"/> 经转换器算出来，
-/// 那枚点由 SyncQualityMenu 从代码里摆——与倍速的 SyncSpeedFlyout 同一路（RadioMenuFlyoutItem 的点
-/// 从绑定驱动时不渲染，只有点选那一下的内部单选组记账与代码写 IsChecked 是可靠的）。
+/// 那枚点由 SyncQualityMenu 从代码里摆（RadioMenuFlyoutItem 的点从绑定驱动时不渲染，
+/// 只有点选那一下的内部单选组记账与代码写 IsChecked 是可靠的）。
 /// </summary>
 public partial class QualityPickerViewModel : ObservableObject
 {

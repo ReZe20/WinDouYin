@@ -71,6 +71,14 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool AutoPlay { get; set; }
 
+    /// <summary>图文自动播放（图文帖的图自动往后切）：写它即防抖落盘，舞台那枚开关从这儿读。</summary>
+    [ObservableProperty]
+    public partial bool ImageAutoPlay { get; set; } = true;
+
+    /// <summary>图文循环播放（末张放完回到第一张）：写它即防抖落盘。</summary>
+    [ObservableProperty]
+    public partial bool ImageLoop { get; set; } = true;
+
     /// <summary>小窗的客户区宽度（物理像素）；用户每拖一次小窗就更新，随设置落盘。</summary>
     [ObservableProperty]
     public partial int MiniWidth { get; set; } = 400;
@@ -160,6 +168,8 @@ public partial class AppSettingsViewModel : ObservableObject
         Theme = AppThemes.Find(settings.Theme).Tag;
         Volume = Math.Clamp(settings.Volume, 0, 100);
         AutoPlay = settings.AutoPlay;
+        ImageAutoPlay = settings.ImageAutoPlay;
+        ImageLoop = settings.ImageLoop;
         MiniWidth = Math.Clamp(settings.MiniWidth, 240, 3840);
         MiniHeight = Math.Clamp(settings.MiniHeight, 135, 2160);
         DanmakuOn = settings.DanmakuOn;
@@ -192,6 +202,8 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.Theme = Theme;
         settings.Volume = Volume;
         settings.AutoPlay = AutoPlay;
+        settings.ImageAutoPlay = ImageAutoPlay;
+        settings.ImageLoop = ImageLoop;
         settings.MiniWidth = MiniWidth;
         settings.MiniHeight = MiniHeight;
         settings.DanmakuOn = DanmakuOn;
