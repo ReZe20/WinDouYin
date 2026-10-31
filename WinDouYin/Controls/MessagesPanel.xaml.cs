@@ -74,6 +74,14 @@ public sealed partial class MessagesPanel : UserControl
     {
         InitializeComponent();
 
+        // 会话行的右键菜单注册在列表一层（挂在这而不是每份模板上的理由见 OnChatRowContextRequested）。
+        // 委托类型是投影后的 TypedEventHandler<UIElement, ContextRequestedEventArgs>：WinUI 3 没有
+        // ContextRequestedEventHandler 这个名字（那枚是 UWP 的），照 XAML 挂法的签名写会编译不过。
+        ChatList.AddHandler(
+            UIElement.ContextRequestedEvent,
+            new Windows.Foundation.TypedEventHandler<UIElement, ContextRequestedEventArgs>(OnChatRowContextRequested),
+            handledEventsToo: false);
+
 #if !HAS_UNO
         // 表情面板不许跑出窗口外。与原来 XAML 上那枚 ShouldConstrainToRootBounds="True" 同值，
         // 只是换了位置：Uno 没实现这枚属性（Uno0001），而 XAML 不能条件编译，所以只有 Windows 侧设它。
@@ -223,6 +231,22 @@ public sealed partial class MessagesPanel : UserControl
         ShareOpenRequested?.Invoke(this, new ShareOpenEventArgs(id, review, context));
     }
 
+    /// <summary>点聊天记录卡（136）：把这张卡交回 ViewModel 换那一串分片、解密、拼回那一批消息，
+    /// 取回的行铺在查看器那一格里（那一格盖住整个聊天窗，与官网那面 modal 同一层级）。</summary>
+    private void OnMergeClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: ChatMessageRow row })
+        {
+            _ = Messages.OpenMergeAsync(row);
+        }
+    }
+
+    /// <summary>查看器里又点开一张卡时的「返回上一层」。</summary>
+    private void OnMergeBackClick(object sender, RoutedEventArgs e) => Messages.MergeBack();
+
+    /// <summary>收起查看器：栈与已取回的行一起清掉，下一次点卡重新取。</summary>
+    private void OnMergeCloseClick(object sender, RoutedEventArgs e) => Messages.ExitMerge();
+
     private void OnPanelCloseClick(object sender, RoutedEventArgs e)
     {
         // 只报给宿主，收面板由宿主那一条路（CloseMessagesPane）统一做。
@@ -255,6 +279,13 @@ public sealed partial class MessagesPanel : UserControl
     {
         if (sender is not Button { Tag: ChatMessageRow source })
         {
+            return;
+        }
+
+        if (!Messages.ChatRows.Contains(source))
+        {
+            // 聊天记录查看器里的那几行不在这面列表上：跳它等于翻一份看不见的会话，
+            // 还会把聊天窗的翻页与高亮打在背后的列表上。这一手只在聊天窗里给。
             return;
         }
 
@@ -591,27 +622,441 @@ public sealed partial class MessagesPanel : UserControl
         }
     }
 
-    /// <summary>这一行到底摆不摆「收藏表情」，到右键这一刻才最后定：正文带 id 的最省事，没带的（我们
-    /// 在发送体补真 id 之前发出去的那批）再拿地址去本机那份反查表认一次——表情面板的资源可能比这条消息晚到。
-    /// 两边都认不出来就把默认弹层顶掉，否则右键弹出一个空盒子，比不弹还难看。
-    /// <see cref="ContextRequestedEventArgs.Handled"/> 置 true 就是"这一手我自己管"。挂在这层 Border 上是安全的：
-    /// 它不是 ButtonBase，没有那层会把实例处理器吃掉的类处理器（那枚坑见 <see cref="OnStickerTileLoaded"/>）。</summary>
-    private void OnChatStickerContextRequested(UIElement sender, ContextRequestedEventArgs args)
+    // ── 会话行的右键菜单 ────────────────────────────────────────────────────────
+#if !HAS_UNO
+    /// <summary>会话行存盘那一手（下载）的挡重入——只在 Windows 档存在（Uno 没 FolderPicker，
+    /// 菜单里也不摆这一枚；字段跟着方法一起留在 Windows 侧，免得在另一档落一枚从没用人）。
+    /// 进度与取消都不再归它管：那一行现在挂在 <see cref="DownloadTracker"/> 的下载格上。</summary>
+    private bool _savingChat;
+#endif
+    /// <summary>
+    /// 整张菜单只在这一个地方挂：<see cref="UIElement.ContextRequestedEvent"/> 是冒泡事件，注册在
+    /// <c>ChatList</c> 一层就盖住所有行——会话模板有好几份（普通行 / 系统行 / 撤回行，见
+    /// <c>ChatTemplateSelector</c>），逐份去 XAML 里挂要吃两次"成对搬"（本文件的 XAML 有
+    /// Windows 与 Skia 两份副本，改动必须同步）。弹层同样在代码里造：<see cref="ChatKind"/> 决定摆哪些项，
+    /// 两边同源一份实现，比两份 XAML 各写一遍更不容易漂。贴纸那枚原先自挂在 Border 上的弹层已并进来。
+    /// </summary>
+    private void OnChatRowContextRequested(UIElement sender, ContextRequestedEventArgs args)
     {
-        ChatMessageRow? row = sender switch
+        if (_suspended || args.OriginalSource is not DependencyObject origin)
         {
-            FrameworkElement { Tag: ChatMessageRow tagged } => tagged,
-            FrameworkElement { DataContext: ChatMessageRow ctx } => ctx,
-            _ => null,
-        };
+            return;
+        }
 
-        if (row is null || !row.TryResolveStickerId())
+        ChatMessageRow? row = ChatRowOf(origin);
+        if (row is null)
         {
+            return;
+        }
+
+        MenuFlyout menu = BuildChatMenu(row);
+        if (menu.Items.Count == 0)
+        {
+            // 空盒子比不弹还难看（贴纸那一手原本就是这个判据）。
             args.Handled = true;
+            return;
+        }
+
+        FrameworkElement anchor = ChatRowContainerOf(origin) ?? ChatList;
+        // WinUI 3 的 ContextRequestedEventArgs 只有 TryGetPosition（UWP 那枚 GetPosition 没投影过来），
+        // 拿不到指针位置就退回贴着整行左边出。ShowMode 走 Transient：点别处即收，与音量/收藏夹那两枚同口径。
+        var options = new FlyoutShowOptions { ShowMode = FlyoutShowMode.Transient, Placement = FlyoutPlacementMode.Bottom };
+        if (args.TryGetPosition(anchor, out var where))
+        {
+            options.Position = where;
+        }
+
+        menu.ShowAt(anchor, options);
+        args.Handled = true;
+    }
+
+    /// <summary>按行的种类与归属现摆菜单：能力判据全在 <see cref="ChatMessageRow"/> 那侧，
+    /// 这里只负责"能不能摆"，不再判第二遍——两边各判一次迟早判出两个答案。缺项不摆假项。
+    /// 项的次序照官网：回复、复制、分享、多选、下载、撤回、删除，表情包另有「收藏表情」。</summary>
+    private MenuFlyout BuildChatMenu(ChatMessageRow row)
+    {
+        var menu = new MenuFlyout();
+
+        void Add(string text, RoutedEventHandler onClick)
+        {
+            var item = new MenuFlyoutItem { Text = text, Tag = row };
+            item.Click += onClick;
+            menu.Items.Add(item);
+        }
+
+        // 表情包的 id 到右键这一刻才最后定：正文没带 image_id 的老消息要拿地址回认一次本机清单
+        // （表情面板的资源可能比这条消息晚到）。认不出就不摆这一枚。
+        bool canCollectSticker = row.Kind == ChatKind.Sticker && row.TryResolveStickerId();
+
+        if (row.CanReply)
+        {
+            Add("回复", OnChatReplyClick);
+        }
+
+        if (row.CanCopy)
+        {
+            Add("复制", OnChatCopyClick);
+        }
+
+        if (row.CanShare)
+        {
+            AddShareSubmenu(menu, row);
+        }
+
+        if (row.CanSelect)
+        {
+            Add("多选", OnChatMultiSelectClick);
+        }
+
+        if (row.CanDownload && DiskSave.Supported)
+        {
+            Add("下载", OnChatDownloadClick);
+        }
+
+        if (row.CanRecall)
+        {
+            Add("撤回", OnChatRecallClick);
+        }
+
+        if (canCollectSticker)
+        {
+            Add(row.StickerFavoriteText, OnChatStickerFavoriteClick);
+        }
+
+        if (row.CanDelete)
+        {
+            Add("删除", OnChatDeleteClick);
+        }
+
+        // 一行右键出来是空的，光看界面永远猜不出为什么（是种类判错、还是地址/id 没解出来）。
+        // 这一笔把三枚判据与种类一起落日志，下次现场一眼对账；日志写不下去不算事（App.Log 自己挡）。
+        App.Log($"MSG 菜单 id={row.ServerId} kind={row.Kind} 项={menu.Items.Count}"
+            + $" 复制={row.CanCopy} 下载={row.CanDownload}(存盘档={DiskSave.Supported})"
+            + $" 收藏={canCollectSticker} 图址={(row.Kind == ChatKind.Photo ? row.PhotoSourceUrl.Length : 0)}"
+            + $" 贴纸id={row.StickerId} 撤回={row.CanRecall} 删除={row.CanDelete}");
+        return menu;
+    }
+
+    /// <summary>回复：把这一行设成输入框上方的引用条，不立刻发——官网也是点了之后回到输入框打字。</summary>
+    private void OnChatReplyClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuFlyoutItem { Tag: ChatMessageRow row })
+        {
+            return;
+        }
+
+        Messages.BeginReply(row);
+    }
+
+    /// <summary>撤回：官网点一下就撤，不弹确认（菜单本身已经是一次有意的点按），结果写状态行。</summary>
+    private async void OnChatRecallClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuFlyoutItem { Tag: ChatMessageRow row })
+        {
+            return;
+        }
+
+        await Messages.RecallRowAsync(row);
+    }
+
+    /// <summary>删除：只删自己这一侧，对方那条不动（服务端不推提示，所以界面当场摘行）。</summary>
+    private async void OnChatDeleteClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuFlyoutItem { Tag: ChatMessageRow row })
+        {
+            return;
+        }
+
+        await Messages.DeleteRowAsync(row);
+    }
+
+    /// <summary>
+    /// 下载这一行：图片存服务端那张原图的签名地址，分享卡先取一次详情拿播放链再存 mp4
+    /// （聊天里的分享卡只带 id 与封面，播放地址不在正文里，这一步省不掉）。
+    /// Uno 档不摆这一枚（<see cref="DiskSave.Supported"/> 为假），方法体整块留在 Windows 侧。
+    /// </summary>
+    private async void OnChatDownloadClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuFlyoutItem { Tag: ChatMessageRow row })
+        {
+            return;
+        }
+
+#if !HAS_UNO
+        if (_savingChat)
+        {
+            Messages.NoteSendStatus("已经有一发在存盘，等它落地再点。");
+            return;
+        }
+
+        _savingChat = true;
+        try
+        {
+            string url;
+            string title;
+            string tail;
+            string ext;
+            bool pictures;
+            string? plainFile = null;
+
+            if (row.Kind == ChatKind.Photo)
+            {
+                url = row.PhotoSourceUrl;
+                title = "抖音图片";
+                tail = row.ServerId.ToString();
+                ext = ImageExtOf(url);
+                pictures = true;
+                if (ImImageCrypto.HasKey(row.PhotoSkey))
+                {
+                    // 私信图片的地址取回来是密文（钥匙在正文 skey 里），照原样流式存会落一张打不开的"图"。
+                    // 先解开落到本地缓存，再从那儿搬去用户挑的文件夹——文件名里的扩展名是按文件头认的。
+                    Messages.NoteSendStatus("正在解这张图…");
+                    plainFile = await ImImageCache.ResolveAsync(url, row.PhotoSkey, CancellationToken.None);
+                    if (plainFile is null)
+                    {
+                        Messages.NoteSendStatus("这张图解不开（钥匙或地址不对），没存");
+                        return;
+                    }
+
+                    ext = Path.GetExtension(plainFile);
+                }
+            }
+            else
+            {
+                Messages.NoteSendStatus("正在取这条视频的播放地址…");
+                Contracts.VideoCard? card =
+                    await Douyin.Feed.VideoDetailAsync(row.ShareVideoId, CancellationToken.None);
+                if (card is null || card.Play.Length == 0)
+                {
+                    Messages.NoteSendStatus("这条视频的播放地址没取到，存不了");
+                    return;
+                }
+
+                url = card.Play;
+                title = card.Desc;
+                tail = card.Id;
+                ext = ".mp4";
+                pictures = false;
+            }
+
+            // 进度不再写那行状态字（一次只存一句话，下一条提示就把"正在保存…"冲掉），
+            // 改成在顶栏那张开着的下载进度表里挂一行，那行自带「取消」——几十兆的东西不能说停不下来。
+            DownloadJob job = DownloadTracker.Begin(DiskSave.SafeBaseName(title, "抖音", tail) + ext);
+            var progress = new Progress<DownloadTick>(job.Report);
+
+            Messages.NoteSendStatus("选个文件夹就开始保存…");
+            try
+            {
+                string? saved = plainFile is null
+                    ? await DiskSave.SaveFromUrlAsync(
+                        XamlRoot, url, title, tail, ext, pictures, progress, job.Token)
+                    : await DiskSave.SaveFromLocalAsync(XamlRoot, plainFile, title, tail, ext, pictures);
+                if (saved is null)
+                {
+                    DownloadTracker.Drop(job);   // 文件夹没选：这行没意义，别留在屏上
+                    Messages.NoteSendStatus("没存（文件夹没选）");
+                }
+                else
+                {
+                    job.Finish(saved);
+                    Messages.NoteSendStatus("已保存：" + saved);
+                }
+            }
+            catch (Exception ex)
+            {
+                job.Fail(ex.Message);
+                throw;
+            }
+        }
+        catch (Exception ex)
+        {
+            App.Log("MSG 下载失败 " + ex.GetType().Name + " · " + ex.Message
+                + " · 0x" + ex.HResult.ToString("X8")
+                + " · " + (ex.StackTrace ?? string.Empty).ReplaceLineEndings(" ⏎ "));
+            Messages.NoteSendStatus("保存失败：" + ex.Message);
+        }
+        finally
+        {
+            _savingChat = false;
+        }
+#endif
+    }
+
+    /// <summary>图片存盘用的扩展名：照地址尾段认（抖音图床给的是 .jpeg/.webp/.png 这类），认不出退回 .jpg。</summary>
+    private static string ImageExtOf(string url)
+    {
+        string path = url.Split(['?', '#'])[0];
+        int dot = path.LastIndexOf('.');
+        if (dot < 0 || dot == path.Length - 1)
+        {
+            return ".jpg";
+        }
+
+        string ext = path[dot..].ToLowerInvariant();
+        return ext is ".jpg" or ".jpeg" or ".png" or ".webp" or ".gif" or ".bmp" ? ext : ".jpg";
+    }
+
+    /// <summary>「分享」这一枚做成子菜单：点开就是最近 12 个能发出去的会话（照视频页分享面板同一份来源）。
+    /// 会话列表还没装载时不摆这一枚——空子菜单比不摆更糟，点了什么也没有。</summary>
+    private void AddShareSubmenu(MenuFlyout menu, ChatMessageRow row)
+    {
+        IReadOnlyList<ShareTargetRow> targets = Messages.ForwardTargets();
+        if (targets.Count == 0)
+        {
+            return;
+        }
+
+        var sub = new MenuFlyoutSubItem { Text = "分享" };
+        foreach (ShareTargetRow target in targets)
+        {
+            // 行 + 目标两个值一起要带进回调，Tag 只有一枚——用闭包捕获，不为这一手另造一种 Tag 形状
+            // （面板里其余几手读的都是单值 Tag，混两种形状迟早读错）。
+            MenuFlyoutItem item = new() { Text = target.Name };
+            item.Click += async (_, _) => await Messages.ForwardRowAsync(row, target.Conversation, target.Name);
+            sub.Items.Add(item);
+        }
+
+        menu.Items.Add(sub);
+    }
+
+    /// <summary>菜单里那枚「多选」：带着这一行进模式——第一下就把这一行勾上，点完不用再补一下。</summary>
+    private void OnChatMultiSelectClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem { Tag: ChatMessageRow row })
+        {
+            Messages.BeginSelect(row);
         }
     }
 
-    /// <summary>聊天里对一枚贴纸右键「进收藏」：id/uri/图址是解这条正文时存下的（<see cref="ChatMessageRow.StickerId"/>），
+    /// <summary>行首勾选框：换勾选状态（ViewModel 里第一下进模式、最后一下自动退出，不留一条空命令条）。</summary>
+    private void OnChatSelectClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is CheckBox { Tag: ChatMessageRow row })
+        {
+            Messages.ToggleSelect(row);
+        }
+    }
+
+    /// <summary>命令条上的「转发」：弹会话清单（与单条分享同一份来源），点谁就把勾上的那些条逐条发给谁。</summary>
+    private void OnForwardSelectedClick(object sender, RoutedEventArgs e) => ShowForwardTargetPicker(
+        sender, static (m, conv, name) => m.ForwardSelectedAsync(conv, name), "转不了");
+
+    /// <summary>命令条上的「合并转发」：目标清单与逐条转发同一份来源，但走 136 那一发——
+    /// 一张「聊天记录」卡，不是 N 条散消息，所以是另一颗按钮而不是转发的一项。</summary>
+    private void OnMergeForwardSelectedClick(object sender, RoutedEventArgs e) => ShowForwardTargetPicker(
+        sender, static (m, conv, name) => m.MergeForwardSelectedAsync(conv, name), "合并转发发不出去");
+
+    /// <summary>把"挑一个会话，然后把选中的那批发过去"这一手抽出来：两发只差最后调哪个方法。</summary>
+    private void ShowForwardTargetPicker(
+        object sender, Func<ViewModels.MessagesViewModel, Contracts.ImConversation, string, Task> pick, string failNote)
+    {
+        if (sender is not FrameworkElement anchor)
+        {
+            return;
+        }
+
+        IReadOnlyList<ShareTargetRow> targets = Messages.ForwardTargets();
+        if (targets.Count == 0)
+        {
+            Messages.NoteSendStatus("会话列表没装载上，" + failNote + "。");
+            return;
+        }
+
+        var menu = new MenuFlyout();
+        foreach (ShareTargetRow target in targets)
+        {
+            MenuFlyoutItem item = new() { Text = target.Name };
+            item.Click += async (_, _) => await pick(Messages, target.Conversation, target.Name);
+            menu.Items.Add(item);
+        }
+
+        menu.ShowAt(anchor);
+    }
+
+    /// <summary>引用条上那颗 X：撤掉这一发的引用，输入框回到普通发送。</summary>
+    private void OnReplyCancelClick(object sender, RoutedEventArgs e) => Messages.CancelReply();
+
+    /// <summary>命令条上的「删除」：把勾上的那几条从自己这一侧删掉（一条一发，服务端没有批量口）。</summary>
+    private async void OnDeleteSelectedClick(object sender, RoutedEventArgs e) => await Messages.DeleteSelectedAsync();
+
+    /// <summary>命令条上的「取消」：退出多选模式，勾选账本清空。</summary>
+    private void OnSelectCancelClick(object sender, RoutedEventArgs e) => Messages.ExitSelect();
+
+    /// <summary>从命中元素往上找这一行的 <see cref="ChatMessageRow"/>：列表项容器里的元素 DataContext
+    /// 就是那一行；走到 ChatList 还没找到就当没命中（不拿面板级的 DataContext 凑）。</summary>
+    private ChatMessageRow? ChatRowOf(DependencyObject origin)
+    {
+        for (DependencyObject? o = origin; o is not null; o = VisualTreeHelper.GetParent(o))
+        {
+            if (o is FrameworkElement { DataContext: ChatMessageRow row })
+            {
+                return row;
+            }
+
+            if (ReferenceEquals(o, ChatList))
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>菜单的锚点用整行的容器（贴着那一行出，而不是贴着指针命中的那颗字）；摸不到容器退回列表。</summary>
+    private FrameworkElement? ChatRowContainerOf(DependencyObject origin)
+    {
+        for (DependencyObject? o = origin; o is not null; o = VisualTreeHelper.GetParent(o))
+        {
+            if (o is ListViewItem)
+            {
+                return (FrameworkElement)o;
+            }
+
+            if (ReferenceEquals(o, ChatList))
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>复制这一行的文字。表情码按原样进剪贴板（<c>[捂脸]</c> 这种），与输入框取正文同一口径，
+    /// 粘到别处或粘回输入框都还能认。Flush 是免打包 WinUI3 那一步：不 Flush，关掉应用剪贴板就空了。</summary>
+    private void OnChatCopyClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuFlyoutItem { Tag: ChatMessageRow row })
+        {
+            return;
+        }
+
+        try
+        {
+            var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            pkg.SetText(row.Text);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
+            try
+            {
+                // Flush 只决定"关掉应用后剪贴板还在不在"，写成功这一手就算成了；
+                // 它抛（免打包档实测会）不该把已经写进去的复制报成失败。
+                Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
+            }
+            catch (Exception flushEx)
+            {
+                App.Log("MSG 复制 Flush 没成（忽略）" + flushEx.GetType().Name + " 0x" + flushEx.HResult.ToString("X8"));
+            }
+
+            string clip = row.Text.Length > 24 ? row.Text[..24] + "…" : row.Text;
+            Messages.NoteSendStatus("已复制：" + clip);
+        }
+        catch (Exception ex)
+        {
+            App.Log("MSG 复制失败 " + ex.GetType().Name + " 0x" + ex.HResult.ToString("X8") + " · " + ex.Message);
+            Messages.NoteSendStatus("复制没成：" + ex.GetType().Name + " 0x" + ex.HResult.ToString("X8"));
+        }
+    }
+
+    /// <summary>聊天里对一枚贴纸点「收藏表情」：id/uri/图址是解这条正文时存下的（<see cref="ChatMessageRow.StickerId"/>），
     /// 走的是表情面板那一侧同一条 collect 写链，不另开第二条。</summary>
     private async void OnChatStickerFavoriteClick(object sender, RoutedEventArgs e)
     {

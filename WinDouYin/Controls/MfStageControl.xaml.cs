@@ -2891,24 +2891,25 @@ public sealed partial class MfStageControl : UserControl
             }
 
             string path = UniqueSavePath(folder.Path);
-            long lastReport = 0;
-            var progress = new Progress<long>(bytes =>
-            {
-                long now = Environment.TickCount64;
-                if (_tornDown || now - lastReport < 500)
-                {
-                    return;
-                }
-
-                lastReport = now;
-                Toast("正在保存视频… " + (bytes / 1048576.0).ToString("0.0") + " MB");
-            });
+            // 进度与取消都交给顶栏那颗下载图标（点开是进度表）：一条 35 分钟的视频能下几十兆，只靠 2.5 秒就收的 Toast
+            // 既看不见走到哪，也没有一处能把它停下（上一版只能关程序）。
+            DownloadJob job = DownloadTracker.Begin(System.IO.Path.GetFileName(path));
+            var progress = new Progress<WinDouYin.Service.DownloadTick>(job.Report);
 
             Toast("正在保存视频…");
-            await HttpRangeStream.DownloadToFileAsync(url, path, progress, CancellationToken.None);
-            if (!_tornDown)
+            try
             {
-                Toast("视频已保存：" + path);
+                await HttpRangeStream.DownloadToFileAsync(url, path, progress, job.Token);
+                job.Finish(path);
+                if (!_tornDown)
+                {
+                    Toast("视频已保存：" + path);
+                }
+            }
+            catch (Exception ex)
+            {
+                job.Fail(ex.Message);
+                throw;
             }
         }
         catch (Exception ex)
@@ -6154,7 +6155,8 @@ public sealed partial class MfStageControl : UserControl
                     liked,
                     buried,
                     c.Status,
-                    CommentIsMine(c.AuthorUid)));
+                    CommentIsMine(c.AuthorUid),
+                    c.AuthorSecUid));
             }
 
             _commentFor = id;
@@ -6351,7 +6353,8 @@ public sealed partial class MfStageControl : UserControl
                 BuryReplyRow,
                 r.Status,
                 mine: CommentIsMine(r.AuthorUid),
-                delete: DeleteReplyRow);
+                delete: DeleteReplyRow,
+                authorSecUid: r.AuthorSecUid);
             target.Add(vm);
 
             if (hasChildren)
@@ -7002,7 +7005,8 @@ public sealed partial class MfStageControl : UserControl
             reply: ReplyToRow,
             bury: BuryReplyRow,
             mine: true,
-            delete: DeleteReplyRow);
+            delete: DeleteReplyRow,
+            authorSecUid: Douyin.Feed.MySecUid);
 
         root.IncrementReplyTotal();
         if (!root.IsExpanded)
@@ -8137,7 +8141,8 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _pendingCommentShare = new CommentShare(
-            row.Id, row.Text, row.Author, row.SingleImageUrl.Length > 0 ? row.SingleImageUrl : row.StickerUrl);
+            row.Id, row.Text, row.Author, row.SingleImageUrl.Length > 0 ? row.SingleImageUrl : row.StickerUrl,
+            row.AuthorSecUid);
         ShareFlyout.ShowAt((FrameworkElement)sender);
     }
 
@@ -8156,7 +8161,8 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _pendingCommentShare = new CommentShare(
-            reply.Id, reply.Text, reply.Author, reply.SingleImageUrl.Length > 0 ? reply.SingleImageUrl : reply.StickerUrl);
+            reply.Id, reply.Text, reply.Author, reply.SingleImageUrl.Length > 0 ? reply.SingleImageUrl : reply.StickerUrl,
+            reply.AuthorSecUid);
         ShareFlyout.ShowAt(anchor);
     }
 
