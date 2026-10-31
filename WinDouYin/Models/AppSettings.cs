@@ -13,11 +13,23 @@ public class AppSettings
     /// <summary>启动页面 Tag，取值见 <see cref="AppPages.StartupChoices"/>。</summary>
     public string StartupPage { get; set; } = "Featured";
 
+    /// <summary>
+    /// 应用主题：Default＝跟随系统（默认，不覆写任何东西），Light/Dark＝自己钉死一档。
+    /// 取值就是 <see cref="AppThemes.Choices"/> 那三枚 Tag；背景色仍全走系统 ThemeResource，这里只决定翻哪一档。
+    /// </summary>
+    public string Theme { get; set; } = "Default";
+
     /// <summary>播放音量，0~100 的整数百分比，和音量滑块的档位一致。</summary>
     public int Volume { get; set; } = 100;
 
     /// <summary>自动连播：一条播完自动放列表里的下一条。跨启动记住（用户 2026-10-13 点名要持久化）。</summary>
     public bool AutoPlay { get; set; }
+
+    /// <summary>图文自动播放：每张到点自动往后切（静态三秒、实况播完即切）。关掉就只认手动翻页。默认开。</summary>
+    public bool ImageAutoPlay { get; set; } = true;
+
+    /// <summary>图文循环播放：末张放完回到第一张。关掉就停在末张（连播开着时以连播为准）。默认开。</summary>
+    public bool ImageLoop { get; set; } = true;
 
     /// <summary>小窗的客户区宽度（物理像素）：用户拖过就记住，下次开小窗照这个尺寸来。</summary>
     public int MiniWidth { get; set; } = 400;
@@ -116,4 +128,7 @@ public class AppSettings
     /// false = Enter 换行、Ctrl+Enter 发送（要写多行问题的人用）。界面上那枚下拉直接改它，跨启动记住。
     /// </summary>
     public bool AiEnterSends { get; set; } = true;
+
+    /// <summary>MCP 总开关：关掉后 AI 客户端拉起的 MCP 会直接退出；客户端里已有的配置不删。</summary>
+    public bool McpEnabled { get; set; } = true;
 }

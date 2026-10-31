@@ -36,6 +36,10 @@ public class AppTitleBar : Grid
     public AppTitleBar()
     {
         MinHeight = 48;
+        // 两头各让 16：Windows 档的头像不贴右，靠的是系统模板第 11 列 RightPaddingColumn 按
+        // AppWindow 三颗按钮的 inset 占位（generic.xaml 实测 TitleBarRightPaddingWidth=0、
+        // TitleBarCompactContentMargin=0,0,16,0），这一档没有那三颗，所以自己补一条对称内缩。
+        Padding = new Thickness(16, 0, 16, 0);
         Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

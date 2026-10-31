@@ -108,8 +108,13 @@ public sealed partial class ForYouViewModel : ObservableObject
 
         if (_index + 1 < _items.Count)
         {
+            MfLog.Write($"app: 推荐下一跳 {_index}→{_index + 1} / {_items.Count}");   // 临时探针
             Current = _items[++_index];
             PrefetchIfNearEnd();
+        }
+        else
+        {
+            MfLog.Write($"app: 推荐下一跳落空 index={_index} count={_items.Count}");   // 临时探针
         }
     }
 

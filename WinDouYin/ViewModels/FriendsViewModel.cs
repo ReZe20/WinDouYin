@@ -203,6 +203,10 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
     public async Task MoveNextAsync(CancellationToken ct = default)
     {
         int start = _index;
+
+        // 临时探针（查"动图播完不推进"）
+        MfLog.Write($"app: 朋友下一跳 index={_index}/{_videos.Count} gen={_generation}");
+
         if (_index + 1 >= _videos.Count)
         {
             await LoadMoreAsync(ct);
@@ -210,6 +214,7 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
 
         if (_generation == 0 || _index != start)
         {
+            MfLog.Write($"app: 朋友下一跳提前收工 gen={_generation} start={start} index={_index}");   // 临时探针
             return;
         }
 
@@ -221,6 +226,7 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
         }
         else
         {
+            MfLog.Write($"app: 朋友没有更多了 count={_videos.Count}");   // 临时探针
             StatusText = "朋友暂时没有更多作品";
         }
     }

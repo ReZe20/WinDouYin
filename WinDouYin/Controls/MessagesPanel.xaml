@@ -150,9 +150,10 @@
                                 <TextBlock Text="{x:Bind ReviewAuthor}"
                                            Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock Text="{x:Bind ReviewText}"
-                                           TextWrapping="Wrap"
-                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                <!-- 评论原文里同样会带官方表情码（用户 10-31 点名的就是这一处）：走 EmojiText 换图。 -->
+                                <RichTextBlock controls:EmojiText.Text="{x:Bind ReviewText}"
+                                               TextWrapping="Wrap"
+                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                 <!-- 评论配图最多一张（报文里 comment_url 只给一组 url_list），所以直接摆一枚 Image。
                                      原先那是 ItemsControl：把数组/IReadOnlyList 交上 ItemsSource 会被投影层拒掉
                                      （第 56 条那族，实测崩在列表布局里、报 InvalidCastException 0x80004002），
@@ -176,10 +177,11 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Spacing="2"
                                             VerticalAlignment="Center">
-                                    <TextBlock Text="{x:Bind ShareTitle}"
-                                               MaxLines="2"
-                                               TextWrapping="Wrap"
-                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                    <!-- 分享卡的标题同样可能带官方表情码：走 EmojiText 换图，别按字面量排。 -->
+                                    <RichTextBlock controls:EmojiText.Text="{x:Bind ShareTitle}"
+                                                   MaxLines="2"
+                                                   TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                     <TextBlock Text="{x:Bind ShareSubtitle}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -325,6 +327,38 @@
                                HorizontalAlignment="{x:Bind AttachmentAlign}"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    <!-- 「已读」：官方只在自己发出的最后那一条下面挂一行 12px 灰字，前面带读者的头像
+                         （单聊 1 枚=对方；群聊最多 3 枚=已读的成员）。整行可点，点开上方弹读者账号表。
+                         读是事后盖的章，必须 OneWay（OneTime 会钉在建行那一刻的收起状态）。 -->
+                    <Button Style="{StaticResource ChatQuoteStyle}"
+                            HorizontalAlignment="{x:Bind AttachmentAlign}"
+                            Tag="{x:Bind}"
+                            Click="OnReadClick"
+                            Visibility="{x:Bind ReadVisibility, Mode=OneWay}"
+                            ToolTipService.ToolTip="已读的账号">
+                        <StackPanel Orientation="Horizontal"
+                                    Spacing="4">
+                            <PersonPicture Width="16"
+                                           Height="16"
+                                           ProfilePicture="{x:Bind ReadAvatar0, Mode=OneWay}"
+                                           Visibility="{x:Bind ReadAvatar0Visibility, Mode=OneWay}" />
+                            <PersonPicture Width="16"
+                                           Height="16"
+                                           Margin="-14,0,0,0"
+                                           ProfilePicture="{x:Bind ReadAvatar1, Mode=OneWay}"
+                                           Visibility="{x:Bind ReadAvatar1Visibility, Mode=OneWay}" />
+                            <PersonPicture Width="16"
+                                           Height="16"
+                                           Margin="-14,0,0,0"
+                                           ProfilePicture="{x:Bind ReadAvatar2, Mode=OneWay}"
+                                           Visibility="{x:Bind ReadAvatar2Visibility, Mode=OneWay}" />
+                            <TextBlock Text="{x:Bind ReadText, Mode=OneWay}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                       Margin="4,0,0,0"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                     <!-- 发送中：占时间那一行的位置（自己那条贴右），回执到了换回时间。 -->
                     <ProgressRing Width="12"
                                   Height="12"
@@ -360,7 +394,9 @@
                                        SystemTemplate="{StaticResource SystemChatTemplate}" />
     </UserControl.Resources>
 
-    <Border Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+    <!-- 底色与评论面板同一支：系统给浮层用的 AcrylicInAppFillColorDefaultBrush
+         （主窗是亚克力底，实色灰板会跟它脱节）；高对比档它自己退实色。 -->
+    <Border Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
             BorderThickness="1,0,0,0">
         <Grid>
@@ -400,15 +436,15 @@
                 </Grid>
 
                 <Grid Grid.Row="1">
-                    <!-- 列表右端一律让出 16 给滚动条：WinUI 3 那根条是**浮在内容上**的（包内 generic.xaml 实测
-                         ScrollBarSize=16，枚举里没有"占位"那一档，系统设置关掉自动隐藏也只是让它常驻，照样浮）。
-                         不让就是行尾的时间/未读点被它压住。下面聊天窗、表情与表情包两格同一口径。 -->
+                    <!-- 行尾不再让 16 给滚动条（用户 10-31：scrollbar 离列表太远）：WinUI 3 那根条是**浮在内容上**的
+                         （包内 generic.xaml 实测 ScrollBarSize=16），现在行贴到控件边、条压在行尾上——
+                         静止时条是细线不碍事，悬停展开那一下会盖到行尾的时间/未读点，这是这笔交换的代价。 -->
                     <ListView x:Name="ConversationList"
                               ItemsSource="{x:Bind Messages.Rows}"
                               SelectionMode="None"
                               IsItemClickEnabled="True"
                               ItemClick="OnConversationClick"
-                              Padding="0,0,16,0">
+                              Padding="0,0,8,0">
                         <ListView.ItemContainerStyle>
                             <Style TargetType="ListViewItem">
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -418,7 +454,10 @@
                         </ListView.ItemContainerStyle>
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="vm:MessageRow">
-                                <Grid Padding="4,10"
+                                <!-- 会话行钉死固定高：标题/预览两行字随字号、文本缩放长高也不许把行撑开，
+                                     40 的头像与两行字在槽位里垂直居中（左右各留 4，上下不再另加 Padding）。 -->
+                                <Grid Height="64"
+                                      Padding="4,0"
                                       ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -426,6 +465,7 @@
                                     </Grid.ColumnDefinitions>
                                     <PersonPicture Width="40"
                                                    Height="40"
+                                                   VerticalAlignment="Center"
                                                    ProfilePicture="{x:Bind Avatar}"
                                                    Initials="{x:Bind Initials}" />
                                     <StackPanel Grid.Column="1"
@@ -446,10 +486,23 @@
                                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                        VerticalAlignment="Center" />
                                         </Grid>
-                                        <TextBlock Text="{x:Bind Preview}"
-                                                   Style="{StaticResource CaptionTextBlockStyle}"
-                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                   TextTrimming="CharacterEllipsis" />
+                                        <!-- 预览这行右端挂未读红点：数字是服务端那本账（badge − 已读掉的 badge），
+                                             官方 InfoBadge 自带过百 99+；没有未读整格收掉，不占位。 -->
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{x:Bind Preview}"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center" />
+                                            <InfoBadge Grid.Column="1"
+                                                       Value="{x:Bind Unread}"
+                                                       VerticalAlignment="Center"
+                                                       Visibility="{x:Bind UnreadVisibility}" />
+                                        </Grid>
                                     </StackPanel>
                                 </Grid>
                             </DataTemplate>
@@ -811,7 +864,8 @@
                                     <FlyoutBase.AttachedFlyout>
                                         <Flyout x:Name="RenameFlyout"
                                                 Placement="Top"
-                                                AllowFocusOnInteraction="True">
+                                                AllowFocusOnInteraction="True"
+                                                Opened="ThemeRefresh_Opened">
                                             <StackPanel Width="220" Spacing="8">
                                                 <TextBlock x:Uid="Messages_RenameTitle"
                                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
@@ -920,7 +974,7 @@
                                                                         Loaded="OnStickerTileLoaded"
                                                                         Click="OnStickerClick">
                                                                     <Button.ContextFlyout>
-                                                                        <MenuFlyout>
+                                                                        <MenuFlyout Opened="ThemeRefresh_Opened">
                                                                             <MenuFlyoutItem Text="{x:Bind FavoriteText, Mode=OneWay}"
                                                                                             Tag="{x:Bind Id}"
                                                                                             Click="OnStickerFavoriteClick" />

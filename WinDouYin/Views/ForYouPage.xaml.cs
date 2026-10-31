@@ -48,6 +48,13 @@ public sealed partial class ForYouPage : Page
     /// <summary>幕外那条：装着下一条、静音预热好等着上场。</summary>
     private VideoPage _back;
 
+    /// <summary>
+    /// 滑页裁剪自己攥一枚：Uno 不把 &lt;Grid.Clip&gt; 里那枚具名 RectangleGeometry 登记进
+    /// NameScope，生成的字段恒为 null（换台那发 SetStageClip(true) 当场 NRE，后面的 Storyboard
+    /// 与起播全被跳过，表现是"一直转圈"；2026-10-31 实测）。两档共用同一枚，行为与原来一致。
+    /// </summary>
+    private readonly RectangleGeometry _hostClip = new();
+
     public ForYouViewModel ViewModel { get; } = new();
 
     public ForYouPage()
@@ -70,7 +77,7 @@ public sealed partial class ForYouPage : Page
         {
             if (_board is not null)
             {
-                HostClip.Rect = new Rect(0, 0, Host.ActualWidth, Host.ActualHeight);
+                _hostClip.Rect = new Rect(0, 0, Host.ActualWidth, Host.ActualHeight);
             }
 
             // 窗口尺寸变了，幕外那页的停机位要跟着重算，否则窗口一变大它可能露进画面
@@ -291,6 +298,9 @@ public sealed partial class ForYouPage : Page
     /// <summary>场上的那条播到底了：连播由宿主推列表，推完 Current 一变自然就换台。</summary>
     private void OnFrontEnded(object? sender, EventArgs e)
     {
+        // 临时探针（查"动图播完不推进"）
+        MfLog.Write($"app: 推荐页收到 Ended 前场={ReferenceEquals(sender, _front)} 拖={_isDragging} 动效={_board is not null}");
+
         if (!ReferenceEquals(sender, _front))
         {
             return;
@@ -463,8 +473,8 @@ public sealed partial class ForYouPage : Page
     {
         if (on)
         {
-            HostClip.Rect = new Rect(0, 0, Host.ActualWidth, Host.ActualHeight);
-            Host.Clip = HostClip;
+            _hostClip.Rect = new Rect(0, 0, Host.ActualWidth, Host.ActualHeight);
+            Host.Clip = _hostClip;
         }
         else
         {
@@ -514,6 +524,14 @@ public sealed partial class ForYouPage : Page
     /// </summary>
     private void RollWheel(int delta)
     {
+#if HAS_UNO
+        // 临时判据（Linux 这条链定位用）：滚轮到了页面却没换台时，看是哪一个守卫把它丢的
+        if (_board is not null || _front.IsSwitching || _isDragging)
+        {
+            MfLog.Write($"wheel: 丢弃 board={_board is not null} switching={_front.IsSwitching} dragging={_isDragging}");
+        }
+#endif
+
         if (_board is not null || _front.IsSwitching || _isDragging
             || Environment.TickCount64 - _lastSwitchMs < WheelCooldownMs)
         {

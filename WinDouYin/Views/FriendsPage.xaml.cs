@@ -60,6 +60,8 @@ public sealed partial class FriendsPage : Page
 #if HAS_UNO
         // Skia 档的 Control.OnPointerWheelChanged 是空实现，重写永远不会被调，只能挂路由事件
         PointerWheelChanged += OnWheel;
+        // 同 ForYouPage：Uno 不登记 <Grid.Clip> 里那枚具名几何，字段为 null，缺就自造一枚。
+        HostClip ??= new RectangleGeometry();
 #endif
         ParkBack(1);
         SetStageClip(false);
@@ -278,6 +280,9 @@ public sealed partial class FriendsPage : Page
 
     private void OnFrontEnded(object? sender, EventArgs e)
     {
+        // 临时探针（查"动图播完不推进"）
+        MfLog.Write($"app: 朋友页收到 Ended 前场={ReferenceEquals(sender, _front)} 挂起={_suspended} 拖={_isDragging} 动效={_board is not null}");
+
         if (!ReferenceEquals(sender, _front) || _suspended)
         {
             return;

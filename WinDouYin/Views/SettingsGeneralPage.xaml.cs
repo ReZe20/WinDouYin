@@ -27,11 +27,13 @@ public sealed partial class SettingsGeneralPage : Page
     {
         var dialog = new ContentDialog
         {
-            Title = Strings.Get("Settings_ResetConfirm.Title"),
-            Content = Strings.Get("Settings_ResetConfirm.Content"),
-            PrimaryButtonText = Strings.Get("Settings_ResetConfirm.PrimaryButtonText"),
-            CloseButtonText = Strings.Get("Settings_ResetConfirm.CloseButtonText"),
+            // 代码取带点资源名要把点换成斜杠（MRT 口径）；按字面传 "X.Y" 会抛。
+            Title = Strings.Get("Settings_ResetConfirm/Title"),
+            Content = Strings.Get("Settings_ResetConfirm/Content"),
+            PrimaryButtonText = Strings.Get("Settings_ResetConfirm/PrimaryButtonText"),
+            CloseButtonText = Strings.Get("Settings_ResetConfirm/CloseButtonText"),
             DefaultButton = ContentDialogButton.Close,
+            RequestedTheme = App.GetPopupTheme(),
             XamlRoot = XamlRoot
         };
 

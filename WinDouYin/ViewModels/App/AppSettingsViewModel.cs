@@ -3,6 +3,7 @@ using WinDouYin.Contracts;
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using WinDouYin.Models;
+using WinDouYin.Service;
 
 namespace WinDouYin.ViewModels;
 
@@ -36,6 +37,25 @@ public partial class AppSettingsViewModel : ObservableObject
         set => StartupPage = value.Tag;
     }
 
+    /// <summary>
+    /// 「应用主题」下拉数据源：同样是 <see cref="ObservableCollection{T}"/>（WinRT 向量那道口只认这一种，
+    /// 理由与 <see cref="StartupPageOptions"/> 同一条）。候选项运行期不变，一次灌好。
+    /// </summary>
+    public ObservableCollection<AppTheme> ThemeOptions { get; } = [.. AppThemes.Choices];
+
+    /// <summary>应用主题：Default/Light/Dark，取值见 <see cref="AppThemes.Choices"/>。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedTheme))]
+    public partial string Theme { get; set; } = "Default";
+
+    /// <summary>下拉那格实际选中的主题对象：读按 <see cref="AppThemes.Find"/>，写回落成 <see cref="Theme"/>
+    /// 那枚 Tag 字符串（落盘口径不变，也避开 ComboBox 的 SelectedValuePath 反射路径）。</summary>
+    public AppTheme SelectedTheme
+    {
+        get => AppThemes.Find(Theme);
+        set => Theme = value.Tag;
+    }
+
     /// <summary>播放音量（0~100）。播放组件按这个值同时设两个声道，换台才不会掉回 100%。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(VolumeText))]
@@ -50,6 +70,14 @@ public partial class AppSettingsViewModel : ObservableObject
     /// <summary>自动连播：改成这个值就自动落盘（SettingsViewModel 防抖 500ms），视频页的开关直接绑它。</summary>
     [ObservableProperty]
     public partial bool AutoPlay { get; set; }
+
+    /// <summary>图文自动播放（图文帖的图自动往后切）：写它即防抖落盘，舞台那枚开关从这儿读。</summary>
+    [ObservableProperty]
+    public partial bool ImageAutoPlay { get; set; } = true;
+
+    /// <summary>图文循环播放（末张放完回到第一张）：写它即防抖落盘。</summary>
+    [ObservableProperty]
+    public partial bool ImageLoop { get; set; } = true;
 
     /// <summary>小窗的客户区宽度（物理像素）；用户每拖一次小窗就更新，随设置落盘。</summary>
     [ObservableProperty]
@@ -101,6 +129,22 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool AiEnterSends { get; set; }
 
+    /// <summary>MCP 总开关：关掉后 AI 客户端拉起的 MCP 会直接退出；默认开。</summary>
+    [ObservableProperty]
+    public partial bool McpEnabled { get; set; } = true;
+
+    /// <summary>MCP 可执行文件的落点：本机发布位优先，开发期回落到仓库构建产物。</summary>
+    public string McpExePath => McpLocator.ExePath;
+
+    public bool McpExeFound => McpLocator.Found;
+
+    public bool McpExeMissing => !McpExeFound;
+
+    /// <summary>找不到可执行文件时把说明换成警告文案。</summary>
+    public string McpAccessDescription => McpExeFound
+        ? Strings.Get("Settings_McpAccessDescription")
+        : Strings.Get("Settings_McpMissing");
+
     /// <summary>表情面板平铺后最后停在哪个页签：Emoji / Recent / Favorite / Trending / Search。
     /// 只有用户亲手点页签那一下才写（程序摆位不写，与评论面板开合同一条口径）。</summary>
     [ObservableProperty]
@@ -121,8 +165,11 @@ public partial class AppSettingsViewModel : ObservableObject
     public void LoadFrom(AppSettings settings)
     {
         StartupPage = string.IsNullOrEmpty(settings.StartupPage) ? "Featured" : settings.StartupPage;
+        Theme = AppThemes.Find(settings.Theme).Tag;
         Volume = Math.Clamp(settings.Volume, 0, 100);
         AutoPlay = settings.AutoPlay;
+        ImageAutoPlay = settings.ImageAutoPlay;
+        ImageLoop = settings.ImageLoop;
         MiniWidth = Math.Clamp(settings.MiniWidth, 240, 3840);
         MiniHeight = Math.Clamp(settings.MiniHeight, 135, 2160);
         DanmakuOn = settings.DanmakuOn;
@@ -134,6 +181,7 @@ public partial class AppSettingsViewModel : ObservableObject
         QualityKey = settings.QualityKey ?? string.Empty;
         CommentsPaneOpen = settings.CommentsPaneOpen;
         AiEnterSends = settings.AiEnterSends;
+        McpEnabled = settings.McpEnabled;
         PickerTab = settings.FlatPickerTab();
         PickerHeight = double.IsFinite(settings.PickerHeight)
             ? Math.Clamp(settings.PickerHeight, AppSettings.PickerMinHeight, AppSettings.PickerMaxHeight)
@@ -151,8 +199,11 @@ public partial class AppSettingsViewModel : ObservableObject
     public void SaveTo(AppSettings settings)
     {
         settings.StartupPage = StartupPage;
+        settings.Theme = Theme;
         settings.Volume = Volume;
         settings.AutoPlay = AutoPlay;
+        settings.ImageAutoPlay = ImageAutoPlay;
+        settings.ImageLoop = ImageLoop;
         settings.MiniWidth = MiniWidth;
         settings.MiniHeight = MiniHeight;
         settings.DanmakuOn = DanmakuOn;
@@ -164,6 +215,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.QualityKey = QualityKey;
         settings.CommentsPaneOpen = CommentsPaneOpen;
         settings.AiEnterSends = AiEnterSends;
+        settings.McpEnabled = McpEnabled;
         settings.PickerTab = PickerTab;
         settings.PickerHeight = PickerHeight;
         settings.CommentPickerTab = CommentPickerTab;

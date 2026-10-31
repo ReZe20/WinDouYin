@@ -127,8 +127,15 @@ public sealed partial class MainWindow : Window
         App.Log("MW: 起始站已导航 " + startup.Tag);
         Nav.ItemInvoked += Nav_ItemInvoked;
 
+#if HAS_UNO
+        // Skia 档不开这条：Uno 的 X11 后端会随扩展标题栏把 Motif 的 decorations 下成 0（本机实测
+        // _MOTIF_WM_HINTS = 0x3,0x3e,0x0,0x0,0x0），而自绘顶栏那枚系统 TitleBar 控件在 Uno 是
+        // Uno0001 空壳——系统边框和自绘顶栏两头同时没有，窗口就画不出标题栏、也没法拖动。
+        // 代价：Linux 档顶栏仍是退桩（搜索框/账号格不显），等 AppTitleBar 的 Uno 影子件补上再合回来。
+#else
         ExtendsContentIntoTitleBar = true;
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+#endif
 
         // 头像格点开的是账号菜单（AccountBadge 自己的 Flyout），菜单里"登录"那枚才喊到这里：开居中登录面板；
         // "添加账号"开同一张面板，但要它挂一张新码并保留当前号。登录成功后面板自己请我们收起
@@ -167,7 +174,18 @@ public sealed partial class MainWindow : Window
         TitleBarSearchBox.SuggestionChosen += OnSearchSuggestionChosen;
         TitleBarSearchBox.QuerySubmitted += OnSearchQuerySubmitted;
         TitleBarSearchBox.GotFocus += OnSearchBoxGotFocus;
+        // 焦点的来路只有 GettingFocus 这一路报（GotFocus 的 args 不带来源），记一笔给下面开面板判意图用。
+        // 委托形状两档不同，挂 lambda 省得对签名。
+        TitleBarSearchBox.GettingFocus += (_, e) => _searchBoxByPointer = e.FocusState == FocusState.Pointer;
         TitleBarSearchBox.LostFocus += OnSearchBoxLostFocus;
+        // 面板开着的时候窗口在动：框的宽一变就跟着重给一次，别让卡片和框错开一截
+        TitleBarSearchBox.SizeChanged += (_, _) =>
+        {
+            if (_suggestionsShown)
+            {
+                SyncSuggestPanelWidth();
+            }
+        };
         TitleBarSearchBox.PreviewKeyDown += OnSearchBoxPreviewKeyDown;
         SuggestFlyout.Closed += (_, _) => ClearSuggestionRows();
         RootLayout.Loaded += (_, _) => _ = EnsureSuggestionDataAsync();
@@ -189,6 +207,9 @@ public sealed partial class MainWindow : Window
 
         // 多账号下只看 IsLoggedIn 不够：A 号切 B 号时它一直是 true，上一号的关注/朋友/精选列表却全失效了。
         ((App)Application.Current).ViewModel.LoginVM.AccountChanged += OnAccountContextChanged;
+
+        // MCP 设置页账号菜单里那枚"添加账号"喊的是 VM（页面够不着窗口）：开的是同一张登录面板。
+        ((App)Application.Current).ViewModel.AddAccountRequested += OnAddAccountRequested;
         RootLayout.SizeChanged += (_, _) =>
         {
             if (!ResizeWorkEnabled)
@@ -240,16 +261,6 @@ public sealed partial class MainWindow : Window
             Douyin.Feed.PersistCurrentAccountNow();
             MiniPlayerWindow.Current?.CloseWithoutReturn();
         };
-
-        // 内置设置项不会被 MenuItemTemplate 套用，且自带 AnimatedIcon 会与竖排模板重复；换成竖排模板并清掉图标
-        Nav.Loaded += (_, _) =>
-        {
-            if (Nav.SettingsItem is NavigationViewItem settingsItem)
-            {
-                settingsItem.Icon = null;
-                settingsItem.ContentTemplate = (DataTemplate)Nav.Resources["SettingsItemTemplate"];
-            }
-        };
     }
 
     private object? FindNavItem(string tag)
@@ -275,14 +286,20 @@ public sealed partial class MainWindow : Window
 
     private void Nav_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
     {
-        if (args.IsSettingsInvoked)
+        if (args.InvokedItem is not NavItem item)
+        {
+            return;
+        }
+
+        // 「设置」是页脚自己摆的一枚，不进 AppPages（那张表只列"启动页面"下拉能选谁）
+        if (item.Tag == "Settings")
         {
             if (ContentFrame.CurrentSourcePageType != typeof(SettingsPage))
             {
                 ContentFrame.Navigate(typeof(SettingsPage));
             }
         }
-        else if (args.InvokedItem is NavItem item && AppPages.Find(item.Tag) is { } page)
+        else if (AppPages.Find(item.Tag) is { } page)
         {
             NavigateTo(page);
         }
@@ -312,6 +329,8 @@ public sealed partial class MainWindow : Window
     {
         if (TitleBarBackButtonEnabled)
         {
+            // 焦点交接不在这儿做：返回键收起时焦点往哪儿落，由顶栏那一格程序名当落点垫接着
+            // （MainWindow.xaml 里那枚透明按钮，模板顺序正好紧跟这颗键）。
             AppTitleBar.IsBackButtonVisible = ContentFrame.CanGoBack;
         }
 
@@ -529,14 +548,33 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<string, List<string>> _sugCache = new(StringComparer.Ordinal);
     private bool _suggestionLoading;
     // AutoSuggestBox 自身不拿焦点（焦点在内层 TextBox 上），它的 FocusState 一直是 Unfocused；
-    // 面板开合只能靠这两个路由事件记账
+    // 面板开合与焦点来路都只能靠下面这几个路由事件记账
     private bool _searchBoxFocused;
+    // 这一发焦点是指针给的（用户真点了框），还是系统递过来的（见 OnSearchBoxGotFocus）
+    private bool _searchBoxByPointer;
     // 弹层记账：Flyout 被系统光点掉（点外面）时不会通知我们，只能跟着它的 Closed 走
     private bool _suggestionsShown;
+    // 面板要与搜索框同长：卡片外面还包着 presenter 自己那一圈——FlyoutContentPadding 左右各 16
+    // 加 FlyoutBorderThemeThickness 各 1（2.3.9 generic.xaml 实测），所以内容宽 = 框宽 − 34，两缘才压得住。
+    // 126 那一档兜两种落点：框被挤到自己那列的 MinWidth=160，以及框还没排版出来（ActualWidth=0）——
+    // Width 给负数会抛。
+    private const double SuggestPanelChromeWidth = 34;
+    private const double SuggestPanelMinWidth = 126;
 
+    /// <summary>
+    /// 面板只认「指针落进输入框」这一下。焦点本身不等于想搜索：按下返回键时那颗键要出树（退回根页面
+    /// <c>CanGoBack</c> 就假了），导航也会把正拿着焦点的那棵子树拆掉——这两种情况下 XAML 按 tab 序把焦点
+    /// 递给下一枚可聚焦件，报上来的落点就是顶栏这枚搜索框，于是"按返回键 → 搜索面板自己弹开"。
+    /// 键盘 Tab 进来也不开：一敲字原生的补全下拉照出，那是 AutoSuggestBox 自己的活，不靠这条。
+    /// </summary>
     private void OnSearchBoxGotFocus(object sender, RoutedEventArgs e)
     {
         _searchBoxFocused = true;
+        if (!_searchBoxByPointer)
+        {
+            return;
+        }
+
         // 焦点刚落到内层 TextBox 时开列表不可靠，等这一拍聚焦流程走完再摆
         DispatcherQueue.TryEnqueue(() =>
         {
@@ -933,6 +971,10 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // 宽度在 ShowAt 之前给：这一枚内容元素从初始化就在树里（上面那句读的就是它的 Visibility），
+        // 先量好再开，第一帧就是终宽，不会看见面板先 422 再撑开。
+        SyncSuggestPanelWidth();
+
         if (_suggestionsShown)
         {
             return;
@@ -940,6 +982,18 @@ public sealed partial class MainWindow : Window
 
         _suggestionsShown = true;
         SuggestFlyout.ShowAt(TitleBarSearchBox);
+    }
+
+    /// <summary>把自绘面板的宽给成搜索框的宽（卡片两缘对齐框两缘）：开面板前给一次，框被拉宽/挤窄时再给一次。</summary>
+    private void SyncSuggestPanelWidth()
+    {
+        double want = TitleBarSearchBox.ActualWidth - SuggestPanelChromeWidth;
+#if HAS_UNO
+        // Skia 档没松 presenter 那档 MaxWidth=456（那头的量尺本轮没量），顶破了就横着滚出一条滚动条——
+        // 这笔账记在 Platform\MainWindow.xaml 的注释里。这一档收在原物理上限 422 以内，行为与改前一致。
+        want = Math.Min(want, 422);
+#endif
+        SuggestRoot.Width = Math.Max(want, SuggestPanelMinWidth);
     }
 
     private void OpenSearch(string keyword)
@@ -1025,6 +1079,7 @@ public sealed partial class MainWindow : Window
                 Content = message,
                 CloseButtonText = "知道了",
                 XamlRoot = RootLayout.XamlRoot,
+                RequestedTheme = App.GetPopupTheme(),
             };
             await dialog.ShowAsync();
         }
@@ -1078,6 +1133,9 @@ public sealed partial class MainWindow : Window
 #if HAS_UNO
             LoginDialog.Visibility = Visibility.Visible;
 #endif
+            // 对话框挂在独立顶层、不跟主窗根元素的运行期主题翻：显示前刷一次（Uno 的 ContentDialog 没有
+            // Opening 事件，XAML 那条路走不通，只能像参照实现那样在 ShowAsync 之前显式写）
+            LoginDialog.RequestedTheme = App.GetPopupTheme();
             await LoginDialog.ShowAsync();
         }
         catch (Exception ex)
@@ -1122,6 +1180,9 @@ public sealed partial class MainWindow : Window
         args.Handled = true;
         CloseLoginDialog();
     }
+
+    /// <summary>弹层挂在独立顶层、不跟着主窗根元素的运行期主题翻，开一次补一次（算法在 App.ApplyFlyoutTheme）。</summary>
+    private void ThemeRefresh_Opened(object sender, object e) => App.ApplyFlyoutTheme(sender, e);
 
     /// <summary>
     /// 缩放骤发的帧率取证：事件数、合成帧数（CompositionTarget.Rendering）、我们处理器自占耗时，
@@ -1378,6 +1439,8 @@ public sealed partial class MainWindow : Window
     /// 剩下能确定的是：**只要它去走那棵树就炸**，所以这条路整个不走。
     ///
     /// 代价：顶栏每加一个可点控件，下面就得补一块矩形——漏挖的表现是"看得见点不动，按下变拖窗"。
+    /// 唯独顶栏那格程序名（一枚透明按钮，专职给焦点当落点垫）<b>不要</b>补：它不该接指针，留在这本账外头
+    /// 才能继续当系统拖动区；挖了洞就等于把"按住标题拖窗口"这一手换掉了。
     ///
     /// 另记一笔已核过的账（头像让位）：控件模板第 11 列 RightPaddingColumn 运行时已按 AppWindow 的 inset
     /// 折算成 DIP 占好位，RightHeader 贴的那个"最右"本来就是按钮区左沿，所以 XAML 里那道 margin 一律不要。

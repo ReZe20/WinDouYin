@@ -28,7 +28,8 @@
             ToolTipService.ToolTip="{x:Bind AccountTip}">
         <Button.Flyout>
             <Flyout x:Name="AccountFlyout"
-                    Placement="BottomEdgeAlignedRight">
+                    Placement="BottomEdgeAlignedRight"
+                    Opened="ThemeRefresh_Opened">
                 <!-- ShouldConstrainToRootBounds="True" 挪进 AccountBadge.xaml.cs 的 #if !HAS_UNO 分支：
                      Uno 没实现这枚属性（Uno0001），值本身在 Windows 侧一字未改。 -->
                 <StackPanel MinWidth="256"
