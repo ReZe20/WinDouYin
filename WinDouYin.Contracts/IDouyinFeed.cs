@@ -227,6 +227,18 @@ public interface IDouyinFeed
 
     Task<IReadOnlyDictionary<string, ImContact>> ImUsersAsync(IReadOnlyList<string> secUids, CancellationToken ct);
 
+    /// <summary>
+    /// 把一个会话标成已读（写）：读指针推到这条最后一条消息的排序位，服务端那本未读账跟着清零，
+    /// 对方端也会看到「已读」。与发消息同族（同壳同闸），形状/材料没过会被判 KICK，所以只在登录就绪时才报。
+    /// </summary>
+    Task<(bool Ok, string Note)> ImMarkReadAsync(ImConversation conversation, CancellationToken ct);
+
+    /// <summary>
+    /// 这条会话里每个参与者的已读位（读）。单聊两条（自己 + 对方），群聊每人一条——
+    /// 自己发出的最后一条的排序位不超过谁的读位，谁就读到了。拿不到回空表，界面什么都不显。
+    /// </summary>
+    Task<IReadOnlyList<ImReadIndex>> ImReadIndicesAsync(ImConversation conversation, CancellationToken ct);
+
     Task<(bool Ok, long ServerId, string Note)> ImSendTextAsync(ImConversation conversation, string text, CancellationToken ct);
 
     Task<(bool Ok, long ServerId, string Note)> ImSendStickerAsync(ImConversation conversation, ImSticker sticker, CancellationToken ct);

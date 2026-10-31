@@ -519,6 +519,9 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
     private void OnFrontEnded(object? sender, EventArgs e)
     {
+        // 临时探针（查"动图播完不推进"）
+        MfLog.Write($"app: 分享页收到 Ended 前场={ReferenceEquals(sender, _frontStage)}");
+
         if (!ReferenceEquals(sender, _frontStage))
         {
             return;

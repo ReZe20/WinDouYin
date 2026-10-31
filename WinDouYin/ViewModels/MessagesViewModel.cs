@@ -13,9 +13,12 @@ using WinDouYin.Views;
 
 namespace WinDouYin.ViewModels;
 
-/// <summary>消息列表里的一行：头像 + 会话名 + 最后一条摘要 + 相对时间。</summary>
+/// <summary>消息列表里的一行：头像 + 会话名 + 最后一条摘要 + 相对时间 +（有未读时）右上角那枚红点数字。</summary>
 public sealed class MessageRow
 {
+    /// <summary>红点上的数字过百就写「99+」（官方那格也是这么截的）。</summary>
+    private const int UnreadCap = 99;
+
     public MessageRow(ImConversation conversation)
     {
         Conversation = conversation;
@@ -27,6 +30,8 @@ public sealed class MessageRow
             : string.Empty;
         Avatar = ImageOf(conversation.AvatarUrl);
         Initials = title[..1];
+        Unread = conversation.Unread;
+        UnreadText = Unread > UnreadCap ? UnreadCap + "+" : Unread.ToString();
     }
 
     /// <summary>点进去聊天要用的原始会话（ticket、short id、对端资料都在里面）。</summary>
@@ -41,6 +46,13 @@ public sealed class MessageRow
     public string Initials { get; }
 
     public ImageSource? Avatar { get; }
+
+    /// <summary>这个会话的真未读（badge − 已读掉的 badge，服务端那本账）。</summary>
+    public int Unread { get; }
+
+    public string UnreadText { get; }
+
+    public Visibility UnreadVisibility => Unread > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     internal static ImageSource? ImageOf(string url)
     {
@@ -194,6 +206,56 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     public Visibility RecallBubbleVisibility { get; private set; } = Visibility.Collapsed;
 
     public bool IsGroup { get; }
+
+    /// <summary>
+    /// 「已读」那行小字的可见性：只有我自己发出的**最后一条**消息才有资格显，且读到的人已越过它。
+    /// 由 <see cref="SetRead"/> 事后盖章（建行的时候还不知道对方读到哪）。
+    /// </summary>
+    public Visibility ReadVisibility { get; private set; } = Visibility.Collapsed;
+
+    /// <summary>「已读」前面那排小头像（单聊 1 枚=对方，群聊最多 3 枚=已读的成员）；槽位空着就不画。</summary>
+    public ImageSource? ReadAvatar0 { get; private set; }
+
+    public ImageSource? ReadAvatar1 { get; private set; }
+
+    public ImageSource? ReadAvatar2 { get; private set; }
+
+    public Visibility ReadAvatar0Visibility => ReadAvatar0 is null ? Visibility.Collapsed : Visibility.Visible;
+
+    public Visibility ReadAvatar1Visibility => ReadAvatar1 is null ? Visibility.Collapsed : Visibility.Visible;
+
+    public Visibility ReadAvatar2Visibility => ReadAvatar2 is null ? Visibility.Collapsed : Visibility.Visible;
+
+    /// <summary>头像旁边那两个字；群聊人多时由调用方决定要不要带数字。</summary>
+    public string ReadText { get; private set; } = "已读";
+
+    /// <summary>盖「已读」章：读位到了就把这行亮出来（顺手挂上读者的头像），没到就收起。</summary>
+    public void SetRead(bool show, string text, IReadOnlyList<ImageSource?> avatars)
+    {
+        Visibility next = show ? Visibility.Visible : Visibility.Collapsed;
+        ImageSource? a0 = avatars.Count > 0 ? avatars[0] : null;
+        ImageSource? a1 = avatars.Count > 1 ? avatars[1] : null;
+        ImageSource? a2 = avatars.Count > 2 ? avatars[2] : null;
+        if (ReadVisibility == next && ReadText == text
+            && ReadAvatar0 == a0 && ReadAvatar1 == a1 && ReadAvatar2 == a2)
+        {
+            return;
+        }
+
+        ReadVisibility = next;
+        ReadText = text;
+        ReadAvatar0 = a0;
+        ReadAvatar1 = a1;
+        ReadAvatar2 = a2;
+        Notify(nameof(ReadVisibility));
+        Notify(nameof(ReadText));
+        Notify(nameof(ReadAvatar0));
+        Notify(nameof(ReadAvatar1));
+        Notify(nameof(ReadAvatar2));
+        Notify(nameof(ReadAvatar0Visibility));
+        Notify(nameof(ReadAvatar1Visibility));
+        Notify(nameof(ReadAvatar2Visibility));
+    }
 
     public string SenderName { get; }
 
@@ -848,6 +910,29 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     private long _olderCursor;
     private bool _hasMore;
 
+    /// <summary>已读上报的节流账：上一报的排序位与那一拍的毫秒计数（换会话时清空）。
+    /// 聊天窗开着时每来一条都要报一次，但连着来消息（群里尤其明显）不该一发一条打服务端。</summary>
+    private long _readReportUs;
+    private long _readReportAt;
+    private const long ReadReportGapMs = 3000;
+
+    /// <summary>已读门槛（µs，命令 2000 问回来的）：单聊=对方的读位，群聊=已读成员里最落后的那格；
+    /// 自己最后一条不超过它才亮「已读」。旁边记上一问的毫秒计数——官方面板也是隔一会儿问一发，
+    /// 咱们按 15 秒一问，刚打开那一问必发（<c>_readAskAt = 0</c>）。</summary>
+    private long _readUs;
+    private long _readAskAt;
+    private const long PeerReadGapMs = 15_000;
+
+    /// <summary>这枚章要挂的读者头像（单聊 1 枚=对方，群聊最多 3 枚=已读的成员）与那两个字。</summary>
+    private List<ImageSource?> _readAvatars = [];
+    private string _readText = "已读";
+
+    /// <summary>点「已读」弹的账号表（头像+名字）：单聊 1 条=对方，群聊最多 20 条=读到的成员。</summary>
+    private List<(ImageSource? Avatar, string Name)> _readAccounts = [];
+
+    /// <summary>给面板 code-behind 摆 Flyout 用的账号表（见 <see cref="Controls.MessagesPanel.OnReadClick"/>）。</summary>
+    public IReadOnlyList<(ImageSource? Avatar, string Name)> CurrentReadAccounts => _readAccounts;
+
     /// <summary>已经推进列表、还没拿到回执的那条（行上挂 ProgressRing）；回执到了换成正式条目或摘掉。</summary>
     private ImMessage? _pendingMessage;
 
@@ -889,6 +974,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     private readonly ObservableCollection<StickerItem> _stickerItems = [];
     private Task<IReadOnlyList<ImSticker>>? _stickerTask;
     private Task<IReadOnlyList<EmojiItem>>? _emojiTask;
+
+    /// <summary>表情表的后台对表（一次运行一发；盘上那份先用）。</summary>
+    private Task? _emojiRefresh;
     private StickerSource _stickerPane = StickerSource.Trending;
     private string _stickerStatus = string.Empty;
     private bool _stickerLoading;
@@ -1010,6 +1098,12 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _sendStatus = string.Empty;
         _hasMore = false;
         _olderCursor = 0;
+        _readReportUs = 0;
+        _readReportAt = 0;   // 换会话/重置：第一报别被上一轮的节流压住
+        _readUs = 0;
+        _readAskAt = 0;      // 同上：新会话的第一问别压着
+        _readAvatars = [];
+        _readAccounts = [];
         _pendingMessage = null;
         _expandedRecalls.Clear();
         _chatMessages.Clear();
@@ -1018,6 +1112,247 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         NotifyChatState();
 
         await LoadChatPageAsync(first: true);
+    }
+
+    /// <summary>
+    /// 上报已读已上线：形状是从官方面板那一发原文逐字节对出来的（命令 2002 / 业务体挂在 RequestBody 的
+    /// 604 那格 / inbox_type 1），活测把自身会话的已读位从 v2=64 推到 67 并被会话列表读回（2026-10-31）。
+    /// 之前那批 cmd 2105 的壳法全被服务端判 <c>…Body is nil</c>，别按那条路回退。
+    /// </summary>
+    private static readonly bool ReadReportLive = true;
+
+    /// <summary>
+    /// 把正开着的那个会话标成已读：行上的红点先抹掉；<see cref="ReadReportLive"/> 翻开后才把读指针
+    /// 报给服务端（读指针取聊天窗里**最新一条消息的 sort**——列表那一格是缓存里的旧值，拿它报会把已读位回退）。
+    /// 报失败只记一行日志并放开节流，让下一次轮询/推送再补一发。
+    /// </summary>
+    private async Task MarkChatReadAsync()
+    {
+        if (_chat is not { } chat)
+        {
+            return;
+        }
+
+        long newestUs = 0;
+        foreach (ImMessage message in _chatMessages)
+        {
+            if (message.SortUs > newestUs)
+            {
+                newestUs = message.SortUs;
+            }
+        }
+
+        if (newestUs <= 0)
+        {
+            newestUs = chat.LastSortUs;
+        }
+
+        ZeroRowUnread(chat.Id);
+        _ = RefreshReadStateAsync(chat);   // 顺手问一发大家读到哪（自己带 15 秒节流，不会每拍都打）
+        if (!ReadReportLive || newestUs <= 0)
+        {
+            return;
+        }
+
+        // 没往前走过就没必要再打服务端；顺带把"连着来消息"压成 3 秒一发
+        long now = Environment.TickCount64;
+        if (newestUs <= _readReportUs || now - _readReportAt < ReadReportGapMs)
+        {
+            return;
+        }
+
+        _readReportUs = newestUs;
+        _readReportAt = now;
+        try
+        {
+            (bool ok, string note) = await Douyin.Feed.ImMarkReadAsync(chat with { LastSortUs = newestUs }, CancellationToken.None);
+            if (!ok)
+            {
+                _readReportUs = 0;   // 没报成：把这一拍的记账放开，下一发照常再报
+                App.Log("MSG 标已读没报上去 · " + note);
+            }
+        }
+        catch (Exception ex)
+        {
+            _readReportUs = 0;
+            App.Log("MSG 标已读抛异常 · " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// 问一发「大家读到哪」（命令 2000，只读）：单聊回自己+对方两条，群聊每成员一条（2026-10-31 对 322 群实测 6 人）。
+    /// 门槛取法：单聊=对方的读位；群聊=已读到我最后一条的成员里最落后的那格（有人没读到就不算门槛，
+    /// 但只要有人读到了就盖章，头像挂的就是读到的那些人）。官方面板也只在自己发的最后一条底下挂「已读」。
+    /// </summary>
+    private async Task RefreshReadStateAsync(ImConversation chat)
+    {
+        long now = Environment.TickCount64;
+        if (now - _readAskAt < PeerReadGapMs)
+        {
+            return;
+        }
+
+        _readAskAt = now;
+        IReadOnlyList<ImReadIndex> items;
+        try
+        {
+            items = await Douyin.Feed.ImReadIndicesAsync(chat, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            App.Log("MSG 已读位没读回来 · " + ex.Message);
+            return;
+        }
+
+        if (_chat is null || _chat.Id != chat.Id)
+        {
+            return;   // 这一发在飞的时候换了会话：作废
+        }
+
+        long lastMineSort = LastMineSortUs();
+        if (chat.Type == 1)
+        {
+            _readUs = items.FirstOrDefault(static i => i.Uid != Douyin.Feed.MyUid)?.ReadIndexUs ?? 0;
+            ImageSource? avatar = MessageRow.ImageOf(chat.AvatarUrl);
+            _readAvatars = [avatar];
+            _readAccounts = [(avatar, chat.Title)];
+        }
+        else
+        {
+            List<ImReadIndex> readers = items
+                .Where(i => i.Uid != Douyin.Feed.MyUid && lastMineSort > 0 && i.ReadIndexUs >= lastMineSort)
+                .DistinctBy(static i => i.Uid)
+                .ToList();
+            _readUs = readers.Count > 0 ? readers.Min(static r => r.ReadIndexUs) : 0;
+            (_readAvatars, _readAccounts) = await BuildReadStampAsync(chat, readers);
+        }
+
+        ApplyPeerRead();
+    }
+
+    /// <summary>把读位门槛盖章到自己发出的最后一条消息上（前面挂读者的头像）；其余行一律收起（重铺聊天窗后也要补盖一次）。</summary>
+    private void ApplyPeerRead()
+    {
+        int lastMine = -1;
+        for (int i = 0; i < ChatRows.Count; i++)
+        {
+            if (ChatRows[i].IsMine && !ChatRows[i].IsSystem)
+            {
+                lastMine = i;
+            }
+        }
+
+        for (int i = 0; i < ChatRows.Count; i++)
+        {
+            ChatRows[i].SetRead(
+                i == lastMine && _readUs > 0 && ChatRows[i].SortUs <= _readUs, _readText, _readAvatars);
+        }
+    }
+
+    /// <summary>我发出的最后一条可见消息的排序位（已读门槛拿它当基准；没有就回 0）。</summary>
+    private long LastMineSortUs()
+    {
+        long sort = 0;
+        for (int i = ChatRows.Count - 1; i >= 0; i--)
+        {
+            if (ChatRows[i].IsMine && !ChatRows[i].IsSystem)
+            {
+                sort = ChatRows[i].SortUs;
+                break;
+            }
+        }
+
+        return sort;
+    }
+
+    /// <summary>
+    /// 把群读者认成（头像，名字）：成员表给 uid→sec_uid，资料袋（<see cref="_chatUsers"/>）缺的补一发
+    /// <c>im/user/info</c>。头像最多取 3 枚上章；账号最多收 20 个进 Flyout，资料认不出的跳过（缺项比假项好）。
+    /// </summary>
+    private async Task<(List<ImageSource?> Avatars, List<(ImageSource? Avatar, string Name)> Accounts)> BuildReadStampAsync(
+        ImConversation chat, List<ImReadIndex> readers)
+    {
+        var accounts = new List<(ImageSource? Avatar, string Name)>();
+        if (readers.Count == 0 || chat.Members is null)
+        {
+            return ([], accounts);
+        }
+
+        var secByUid = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (ImMember member in chat.Members)
+        {
+            secByUid[member.Uid] = member.SecUid;
+        }
+
+        var secs = new List<string>();
+        var missing = new List<string>();
+        foreach (ImReadIndex reader in readers)
+        {
+            if (secs.Count >= 20)
+            {
+                break;
+            }
+
+            string sec = secByUid.TryGetValue(reader.Uid, out string? value) ? value : string.Empty;
+            if (sec.Length == 0)
+            {
+                continue;   // 成员表里没这人：认不出身份，跳过
+            }
+
+            secs.Add(sec);
+            if (!_chatUsers.ContainsKey(sec) && !missing.Contains(sec))
+            {
+                missing.Add(sec);
+            }
+        }
+
+        if (missing.Count > 0)
+        {
+            try
+            {
+                IReadOnlyDictionary<string, ImContact> map =
+                    await Douyin.Feed.ImUsersAsync(missing, CancellationToken.None);
+                foreach ((string sec, ImContact user) in map)
+                {
+                    _chatUsers[sec] = user;
+                }
+            }
+            catch
+            {
+                // 拿不到资料就留空槽位，不挡已读章
+            }
+        }
+
+        var avatars = new List<ImageSource?>();
+        foreach (string sec in secs)
+        {
+            _chatUsers.TryGetValue(sec, out ImContact? user);
+            ImageSource? avatar = user is null ? null : MessageRow.ImageOf(user.AvatarUrl);
+            if (avatars.Count < 3)
+            {
+                avatars.Add(avatar);
+            }
+
+            if (accounts.Count < 20 && user is not null)
+            {
+                accounts.Add((avatar, user.DisplayName));
+            }
+        }
+
+        return (avatars, accounts);
+    }
+
+    /// <summary>就地换掉列表里那一行的会话（只把未读抹平，不重排——重排会把用户正看着的那格掀走）。</summary>
+    private void ZeroRowUnread(string conversationId)
+    {
+        for (int i = 0; i < Rows.Count; i++)
+        {
+            if (string.Equals(Rows[i].Conversation.Id, conversationId, StringComparison.Ordinal) && Rows[i].Unread > 0)
+            {
+                Rows[i] = new MessageRow(Rows[i].Conversation with { Unread = 0 });
+                return;
+            }
+        }
     }
 
     /// <summary>收起聊天窗回会话列表（数据留在 Rows，不重新拉）。</summary>
@@ -1046,6 +1381,12 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _sendStatus = string.Empty;
         _hasMore = false;
         _olderCursor = 0;
+        _readReportUs = 0;
+        _readReportAt = 0;   // 换会话/重置：第一报别被上一轮的节流压住
+        _readUs = 0;
+        _readAskAt = 0;      // 同上：新会话的第一问别压着
+        _readAvatars = [];
+        _readAccounts = [];
         _pendingMessage = null;
         _expandedRecalls.Clear();
         _seenMessages.Clear();
@@ -1287,11 +1628,12 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
     }
 
-    /// <summary>官方表情表：一次运行取一次（和评论/弹幕共用 EmojiCatalog）。</summary>
+    /// <summary>官方表情表：盘上那份先顶上（EmojiCatalog 静态构造时已读盘）；后台整表对一次，一次运行只发一发。</summary>
     internal async Task<IReadOnlyList<EmojiItem>> EnsureEmojisAsync()
     {
         if (EmojiCatalog.Count > 0)
         {
+            _ = RefreshEmojisAsync();
             return EmojiCatalog.List;
         }
 
@@ -1303,6 +1645,22 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         {
             _emojiTask = null;
             throw;
+        }
+    }
+
+    /// <summary>后台对表（一次运行一发）：与盘上那份不同就覆盖并让正文重排；失败就留盘上那份。</summary>
+    private Task RefreshEmojisAsync() => _emojiRefresh ??= RefreshEmojisCoreAsync();
+
+    private static async Task RefreshEmojisCoreAsync()
+    {
+        try
+        {
+            IReadOnlyList<EmojiItem> list = await Douyin.Feed.EmojiListAsync(CancellationToken.None);
+            EmojiCatalog.Set(list);
+        }
+        catch
+        {
+            // 对表失败：盘上那份照用，下次运行再对
         }
     }
 
@@ -1771,6 +2129,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             await usersTask;
             RebuildChatRows();
             _chatStatus = _chatMessages.Count == 0 ? "还没有消息，发一条打个招呼吧" : string.Empty;
+            _ = MarkChatReadAsync();
         }
         catch (Exception ex)
         {
@@ -1835,6 +2194,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             }
 
             _chatMessages.AddRange(added);
+            _ = MarkChatReadAsync();   // 开着聊天窗读到了新消息：顺手报已读（里面自带 3 秒节流）
             _chatMessages.Sort(static (a, b) =>
             {
                 long ta = ChatMessageRow.TimeOf(a);
@@ -2005,6 +2365,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         {
             return;
         }
+
+        // 正看着这条会话：来一条就是读到了，报已读（自带 3 秒节流，别一发一条打服务端）
+        _ = MarkChatReadAsync();
 
         if (IsRecallNotice(message))
         {
@@ -2326,6 +2689,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             previous = ChatMessageRow.TimeOf(message);
             previousSender = message.SenderUid;
         }
+
+        ApplyPeerRead();   // 整表重铺会把「已读」章一起冲掉，按手上那个已读位补盖一次
     }
 
     /// <summary>
@@ -2337,6 +2702,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         long previous = ChatRows.Count > 0 ? ChatRows[^1].SourceTimeMs : 0;
         string previousSender = ChatRows.Count > 0 ? ChatRows[^1].SourceSenderUid : string.Empty;
         ChatRows.Add(CreateRow(message, group, previous, previousSender));
+        ApplyPeerRead();   // 新贴一条，「已读」章要跟着挪到最后一条自己发的上面
     }
 
     /// <summary>只重做第 at 格（占位换回执、撤回点开/收回）。续排照它上面那一格算，其余行一个都不碰。</summary>
@@ -2346,6 +2712,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         long previous = at > 0 ? ChatRows[at - 1].SourceTimeMs : 0;
         string previousSender = at > 0 ? ChatRows[at - 1].SourceSenderUid : string.Empty;
         ChatRows[at] = CreateRow(message, group, previous, previousSender);
+        ApplyPeerRead();
     }
 
     /// <summary>按条件找第几格（ObservableCollection 没有 List.FindIndex，自己走一遍）。</summary>

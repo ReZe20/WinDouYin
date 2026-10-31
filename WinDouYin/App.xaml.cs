@@ -58,6 +58,16 @@ namespace WinDouYin
         public App()
         {
             InitializeComponent();
+#if HAS_UNO
+            // Linux 档的 Skia 默认是软件光栅（整窗合成落在 UI 线程，实测 1588x1046 下 30fps
+            // 要烧掉约 0.65 核）。Uno 的 X11 后端带一条 GLX/EGL 的 OpenGL 路径，先按环境变量
+            // 开关灰度：设 WDY_GL=1 才请求，建不起上下文时 Uno 自己回落软件光栅。
+            if (Environment.GetEnvironmentVariable("WDY_GL") == "1")
+            {
+                Uno.UI.FeatureConfiguration.Rendering.UseOpenGLOnX11 = true;
+                Log("渲染后端：请求 OpenGL(X11)");
+            }
+#endif
             ApplyStartupTheme();
             ViewModel = new SettingsViewModel(new ConfigService());
             TrackDisposedThrows();

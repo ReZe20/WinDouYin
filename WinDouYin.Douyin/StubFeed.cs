@@ -263,6 +263,12 @@ public sealed class StubFeed : IDouyinFeed
     public Task<IReadOnlyDictionary<string, ImContact>> ImUsersAsync(IReadOnlyList<string> secUids, CancellationToken ct) =>
         Task.FromResult<IReadOnlyDictionary<string, ImContact>>(new Dictionary<string, ImContact>());
 
+    public Task<(bool Ok, string Note)> ImMarkReadAsync(ImConversation conversation, CancellationToken ct) =>
+        Task.FromResult((false, Msg));
+
+    public Task<IReadOnlyList<ImReadIndex>> ImReadIndicesAsync(ImConversation conversation, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<ImReadIndex>>([]);
+
     public Task<(bool Ok, long ServerId, string Note)> ImSendTextAsync(ImConversation conversation, string text, CancellationToken ct) =>
         Task.FromResult((false, 0L, Msg));
 

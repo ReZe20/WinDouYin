@@ -283,6 +283,58 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>
+    /// 点「已读」：在那一行上方弹出读者账号表（20px 头像 + 名字，最多 20 条，超高内部滚动）。
+    /// 名单是 VM 那一问（命令 2000）带回来的，只有章亮着的那条响应；名单空就不弹，不出空壳。
+    /// </summary>
+    private void OnReadClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: ChatMessageRow row } || row.ReadVisibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        IReadOnlyList<(ImageSource? Avatar, string Name)> accounts = Messages.CurrentReadAccounts;
+        if (accounts.Count == 0)
+        {
+            return;
+        }
+
+        var list = new StackPanel { Spacing = 10 };
+        foreach ((ImageSource? avatar, string name) in accounts)
+        {
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            line.Children.Add(new PersonPicture
+            {
+                Width = 20,
+                Height = 20,
+                ProfilePicture = avatar,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            line.Children.Add(new TextBlock
+            {
+                Text = name,
+                MaxWidth = 200,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            list.Children.Add(line);
+        }
+
+        var flyout = new Flyout
+        {
+            Placement = FlyoutPlacementMode.Top,
+            Content = new ScrollViewer
+            {
+                MaxHeight = 320,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = list,
+            },
+        };
+        FlyoutBase.SetAttachedFlyout((FrameworkElement)sender, flyout);
+        FlyoutBase.ShowAttachedFlyout((FrameworkElement)sender);
+    }
+
+    /// <summary>
     /// 高亮落点那一行：动画（淡入 180ms → 停 1.1s → 淡出 700ms）整个写在
     /// <c>ChatList.ItemContainerStyle</c> 的 <c>Flashed</c> 状态里，这里只把那个容器从 Normal 切到 Flashed。
     /// 状态挂在列表项容器上而不是会话行里，是因为 WinUI 3 的 <see cref="VisualStateManager.GoToState"/>

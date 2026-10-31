@@ -346,8 +346,25 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>正在从设置回灌开关？回灌那一下也会触发 Toggled，不掐断就和"开关改动写回设置"踢成环。</summary>
     private bool _autoPlaySyncing;
+
+    /// <summary>图文自动播放（共享设置 ImageAutoPlay 的镜像）：关掉后图不再自己往下走，只认手动翻页。</summary>
+    private bool _imageAutoAdvance = true;
+
+    /// <summary>图文循环播放（共享设置 ImageLoop 的镜像）：末张放完回到第一张；关掉就停在末张。</summary>
+    private bool _imageLoop = true;
+
+    /// <summary>图文那两枚开关的勾是程序摆的（启动回灌）：这一路别写回设置。</summary>
+    private bool _imagePlaybackSyncing;
     private bool _cleared;
-    private int _rateIndex = 1;
+
+    /// <summary>当前倍速（0.1 起、3 封顶）。播放会话级：换台后新源会回到 1x，起播那一拍由 ApplyRate 再补一遍。</summary>
+    private double _rate = 1;
+
+    /// <summary>滑杆的值是程序摆的：XAML 载入与回灌都会触发 ValueChanged，别让它反打回播放器。</summary>
+    private bool _speedSyncing = true;
+
+    private const double SpeedMin = 0.1;
+    private const double SpeedMax = 3;
 
     /// <summary>
     /// 换档装载带过来的"还该停着"：播放器报 Playing、续播点跳完位之后把画面停回去。
@@ -360,8 +377,6 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>进真全屏前是不是已经沉浸着（退出全屏要还原成那样，别把程序内全屏一起关了）。</summary>
     private bool _immersiveBeforeFullscreen;
-
-    private static readonly double[] Rates = [0.75, 1, 1.25, 1.5, 2];
 
     /// <summary>会话内续播：按播放地址记秒数，切回来时跳回去（关进程即清空，不落盘）。
     /// 总时长另记一份：装载时要用"进度/总时长"换成字节偏移，提前把 seek 落点那块取进内存。
@@ -597,7 +612,11 @@ public sealed partial class MfStageControl : UserControl
     private readonly CollectFlyoutContent _collectContent;
     private readonly Flyout _collectFlyout;
     private readonly DispatcherQueueTimer _collectHoverTimer;
+    private readonly DispatcherQueueTimer _collectOpenTimer;
     private readonly DispatcherQueueTimer _collectFlushTimer;
+
+    /// <summary>悬停多久才出收藏面板（用户 10-31 定为 1 秒：滑过按钮不弹，停住才开）。</summary>
+    private const int CollectOpenDelayMs = 1000;
 
     /// <summary>收藏写入串行：默认收藏与"加入收藏夹"不要交叉发（视频收藏有滞后一拍，交叉会互相刷）。</summary>
     private readonly SemaphoreSlim _collectWriteGate = new(1, 1);
@@ -626,6 +645,9 @@ public sealed partial class MfStageControl : UserControl
     public MfStageControl()
     {
         InitializeComponent();
+
+        // XAML 里滑杆那发初值 ValueChanged 到此为止：之后的值一律由 ApplyRate 摆
+        _speedSyncing = false;
         _ui = DispatcherQueue;
 
         MfLog.Open();
@@ -738,6 +760,18 @@ public sealed partial class MfStageControl : UserControl
             }
         };
 
+        // 悬停 1 秒才出面板：指针还在按钮上才开（中途滑走就作废）。
+        _collectOpenTimer = _ui.CreateTimer();
+        _collectOpenTimer.Interval = TimeSpan.FromMilliseconds(CollectOpenDelayMs);
+        _collectOpenTimer.IsRepeating = false;
+        _collectOpenTimer.Tick += (_, _) =>
+        {
+            if (_collectPointerInButton)
+            {
+                ShowCollectFlyout();
+            }
+        };
+
         _collectFlushTimer = _ui.CreateTimer();
         _collectFlushTimer.Interval = TimeSpan.FromMilliseconds(350);
         _collectFlushTimer.IsRepeating = false;
@@ -751,6 +785,28 @@ public sealed partial class MfStageControl : UserControl
         _imageDwell.Interval = TimeSpan.FromMilliseconds(ImageDwellMilliseconds);
         _imageDwell.IsRepeating = false;
         _imageDwell.Tick += (_, _) => OnImageCycleDue();
+
+        // 交回宿主换条之后的观察窗：宿主没有下一条可换（单条的分享页、列表见底）就没人接，
+        // 这一帖会永远停在尾帧。窗口一到还是原来这一条、同一页，就按「循环播放」自己续。
+        _imageHandoff = _ui.CreateTimer();
+        _imageHandoff.Interval = TimeSpan.FromMilliseconds(HandoffGraceMilliseconds);
+        _imageHandoff.IsRepeating = false;
+        _imageHandoff.Tick += (_, _) => OnImageHandoffDue();
+
+        // 实况片的片内进度：只跟 LiveVideo 的播放器走（与主播放器的 250ms 那拍无关），
+        // 实况收起/播不出即停表。拖拽中不刷，免得和手指抢位置
+        _liveProgress = _ui.CreateTimer();
+        _liveProgress.Interval = TimeSpan.FromMilliseconds(100);
+        _liveProgress.Tick += (_, _) =>
+        {
+            // 临时探针（查"动图播完不推进"）：表有没有在跑、播放器推没推进
+            if (++_liveProbeTicks % 20 == 0)
+            {
+                MfLog.Write($"app: 实况探针 表在跑 torn={_tornDown} 拖={_liveSeeking} 播放器={_livePlayer is not null} 在台={LiveVideo.Visibility} pos={_livePlayer?.PlaybackSession.Position.TotalSeconds:F2} state={_livePlayer?.PlaybackSession.PlaybackState}");
+            }
+
+            RefreshLiveProgress();
+        };
 
         // 沉浸态是跨控件共享的：外壳去收顶栏/藏侧边栏，舞台这颗按钮换个意思（图标点亮）。
         // 静态事件必须成对退订，否则拆掉的页面会被事件表留住
@@ -789,8 +845,16 @@ public sealed partial class MfStageControl : UserControl
         PanelTransform.Y = (ControlPanel.ActualHeight > 0 ? ControlPanel.ActualHeight : 60) + 16;
         ControlPanel.Opacity = 0;
 
+        // 面板窄到一行放不下时，右边那组从右往左收进「更多」（图文两枚开关的显隐也走这里重算）
+        ControlPanel.SizeChanged += (_, _) => UpdateBarOverflow();
+
         // 收尾对齐一次连播开关：依赖属性可能比开关先到位（见 SyncAutoPlayToggle）
         SyncAutoPlayToggle();
+
+        // 图文那两枚开关同理：真值在共享设置里，控件这边只是镜像，勾由程序摆一次
+        _imageAutoAdvance = AppSettings().ImageAutoPlay;
+        _imageLoop = AppSettings().ImageLoop;
+        SyncImagePlaybackToggles();
 
         // 弹幕开关同理（依赖属性先到位那一下层还没建出来，这里补一次）
         ApplyDanmakuOn(_danmakuOn);
@@ -868,6 +932,11 @@ public sealed partial class MfStageControl : UserControl
                     _player.Play();
                 }
 
+                // 图文那两枚同理（候场期间另一页可能改过）：上台这一拍从共享设置重新对一次
+                _imageAutoAdvance = AppSettings().ImageAutoPlay;
+                _imageLoop = AppSettings().ImageLoop;
+                SyncImagePlaybackToggles();
+
                 ArmImageDwell();   // 图文这条：上台这一拍把当前这张的计时接上
                 if (_bgm.Source is not null)
                 {
@@ -899,8 +968,10 @@ public sealed partial class MfStageControl : UserControl
         _toastTimer.Stop();
         _volumeHoverTimer.Stop();
         _collectHoverTimer.Stop();
+        _collectOpenTimer.Stop();
         _collectFlushTimer.Stop();
         _imageDwell.Stop();
+        _imageHandoff.Stop();
         StopImageMusic();
 
         // 图文帖的解码帧不小（一帖最多九张 WebP），离场时一并松掉；回场 Rearm 会按当前条目重新解码。
@@ -1438,9 +1509,16 @@ public sealed partial class MfStageControl : UserControl
         UpdateImageProgress(count, page);
     }
 
-    /// <summary>底部图文进度：每张一段，当前段亮白、其余压暗；段本身是点击热区，点哪段去第几张。</summary>
+    /// <summary>
+    /// 底部图文进度：每张一段，当前段点亮主题强调色、其余压暗；段本身是点击热区，点哪段去第几张。
+    /// 实况页的当前段不整段点亮，而是按片内进度从 0 长起（见 <see cref="RefreshLiveProgress"/>），
+    /// 按住这段左右拖还能定位（见 <see cref="OnImageSegmentPointerPressed"/>）。
+    /// </summary>
     private void UpdateImageProgress(int count, int page)
     {
+        // 实况页的亮条由实拍播放驱动（见 RefreshLiveProgress）；静态页的"当前段"就是整段点亮
+        double pageFill = LiveUrlOf(page).Length > 0 ? _liveFill : 1;
+
         if (count != _imageProgressCount)
         {
             _imageProgressCount = count;
@@ -1453,7 +1531,8 @@ public sealed partial class MfStageControl : UserControl
                     Width = new GridLength(1, GridUnitType.Star),
                 });
 
-                // 热区占整格（24 高），看得见的那根 4 高的条缩在中间
+                // 热区占整格（24 高），看得见的那根 4 高的条缩在中间；
+                // 亮的那截是它里面的子层，用 ScaleX 拉长（只重画不重排）
                 var segment = new Border
                 {
                     Background = TransparentBrush,
@@ -1461,11 +1540,20 @@ public sealed partial class MfStageControl : UserControl
                 };
                 ToolTipService.SetToolTip(segment, "第 " + (i + 1) + " 张");
                 segment.Tapped += OnImageSegmentTapped;
+                segment.PointerPressed += OnImageSegmentPointerPressed;
+                segment.PointerMoved += OnImageSegmentPointerMoved;
+                segment.PointerReleased += OnImageSegmentPointerReleased;
+                segment.PointerCanceled += OnImageSegmentPointerReleased;
+                segment.PointerCaptureLost += OnImageSegmentPointerCaptureLost;
                 segment.Child = new Border
                 {
-                    Height = 4,
-                    CornerRadius = new CornerRadius(2),
-                    VerticalAlignment = VerticalAlignment.Center,
+                    Style = (Style)Resources["ImageProgressPillStyle"],
+                    Child = new Border
+                    {
+                        Style = (Style)Resources["ImageProgressPillFillStyle"],
+                        RenderTransformOrigin = new Point(0, 0.5),
+                        RenderTransform = new ScaleTransform(),
+                    },
                 };
                 Grid.SetColumn(segment, i);
                 ImageProgressBar.Children.Add(segment);
@@ -1474,11 +1562,171 @@ public sealed partial class MfStageControl : UserControl
 
         for (int i = 0; i < ImageProgressBar.Children.Count; i++)
         {
-            if (ImageProgressBar.Children[i] is Border { Child: Border pill })
+            if (ImageProgressBar.Children[i] is Border { Child: Border { Child: Border fill } }
+                && fill.RenderTransform is ScaleTransform scale)
             {
-                pill.Background = i == page ? ImageProgressOn : ImageProgressOff;
+                scale.ScaleX = i == page ? Math.Clamp(pageFill, 0, 1) : 0;
             }
         }
+    }
+
+    /// <summary>把当前页那截亮条按 _liveFill 重画（实况进度与拖拽都走它）。</summary>
+    private void RefreshImageProgressFill()
+    {
+        if (_imagePage < 0 || _imagePage >= ImageProgressBar.Children.Count)
+        {
+            return;
+        }
+
+        if (ImageProgressBar.Children[_imagePage] is Border { Child: Border { Child: Border fill } }
+            && fill.RenderTransform is ScaleTransform scale)
+        {
+            scale.ScaleX = Math.Clamp(_liveFill, 0, 1);
+        }
+    }
+
+    /// <summary>实况片的片内进度：亮条 = 实拍播到哪。拖拽中不刷，免得跟手指抢位置。</summary>
+    private void RefreshLiveProgress()
+    {
+        if (_tornDown || _liveSeeking || _livePlayer is not { } player
+            || LiveVideo.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        var session = player.PlaybackSession;
+        double total = session.NaturalDuration.TotalSeconds;
+        double seconds = session.Position.TotalSeconds;
+        if (!(total > 0) || double.IsNaN(seconds))
+        {
+            return;
+        }
+
+        _liveFill = Math.Clamp(seconds / total, 0, 1);
+        RefreshImageProgressFill();
+    }
+
+    /// <summary>
+    /// 实况正在台上、且确实在放才谈得上拖进度：播完等翻页的那一秒（状态已不是 Playing）不接，
+    /// 免得拖回去的实拍和"播完推进"那条链打架。
+    /// </summary>
+    private bool CanSeekLive() =>
+        _livePlayer is { } player
+        && LiveVideo.Visibility == Visibility.Visible
+        && player.PlaybackSession.NaturalDuration > TimeSpan.Zero
+        && player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
+
+    /// <summary>
+    /// 按住当前页那段：实况页才认——先把实拍暂停，再按手指位置跳（按下即跳，接着拖就是连续调整）。
+    /// 别的段照旧只走 Tapped（点哪段去第几张）。
+    /// </summary>
+    private void OnImageSegmentPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not Border { Tag: int index } segment || index != _imagePage || !CanSeekLive())
+        {
+            return;
+        }
+
+        var point = e.GetCurrentPoint(segment);
+        if (!point.Properties.IsLeftButtonPressed)
+        {
+            return;   // 右键那条路留给上下文菜单，不拖进度
+        }
+
+        segment.CapturePointer(e.Pointer);
+        _liveSeeking = true;
+        try
+        {
+            _livePlayer?.Pause();
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 实况拖拽暂停失败 " + ex.GetType().Name + " " + ex.Message);
+        }
+
+        SeekLiveTo(segment, point.Position.X);
+        e.Handled = true;
+    }
+
+    private void OnImageSegmentPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_liveSeeking || sender is not Border { Tag: int index } segment || index != _imagePage)
+        {
+            return;
+        }
+
+        SeekLiveTo(segment, e.GetCurrentPoint(segment).Position.X);
+        e.Handled = true;
+    }
+
+    private void OnImageSegmentPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_liveSeeking)
+        {
+            return;
+        }
+
+        EndLiveSeek();
+        if (sender is UIElement element)
+        {
+            element.ReleasePointerCapture(e.Pointer);
+        }
+
+        e.Handled = true;
+    }
+
+    private void OnImageSegmentPointerCaptureLost(object sender, PointerRoutedEventArgs e) => EndLiveSeek();
+
+    /// <summary>手指松了：接着放（按下去时它一定在放，见 <see cref="CanSeekLive"/>），进度表自己接回去。</summary>
+    private void EndLiveSeek()
+    {
+        if (!_liveSeeking)
+        {
+            return;
+        }
+
+        _liveSeeking = false;
+        if (_livePlayer is not { } player)
+        {
+            return;
+        }
+
+        try
+        {
+            player.Play();
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 实况拖拽后续播失败 " + ex.GetType().Name + " " + ex.Message);
+        }
+    }
+
+    /// <summary>手指横向位置 → 实拍时间（段宽即整段片长），顺手把亮条画到手指那儿。</summary>
+    private void SeekLiveTo(FrameworkElement segment, double x)
+    {
+        if (_livePlayer is not { } player || segment.ActualWidth <= 0)
+        {
+            return;
+        }
+
+        double total = player.PlaybackSession.NaturalDuration.TotalSeconds;
+        if (!(total > 0))
+        {
+            return;
+        }
+
+        double fraction = Math.Clamp(x / segment.ActualWidth, 0, 1);
+        try
+        {
+            player.PlaybackSession.Position = TimeSpan.FromSeconds(fraction * total);
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 实况拖拽定位失败 " + ex.GetType().Name + " " + ex.Message);
+        }
+
+        _liveFill = fraction;
+        RefreshImageProgressFill();
     }
 
     /// <summary>点分段进度条：翻到这一段对应的那张。</summary>
@@ -1490,13 +1738,38 @@ public sealed partial class MfStageControl : UserControl
         }
     }
 
-    /// <summary>图文模式收起播放/时间/整条进度，换成按图分段的进度条。</summary>
+    /// <summary>图文模式收起播放/时间/整条进度与整组弹幕，换成按图分段的进度条。</summary>
     private void SetImageModeChrome(bool image)
     {
         ProgressSlider.Visibility = image ? Visibility.Collapsed : Visibility.Visible;
         PlayPauseButton.Visibility = image ? Visibility.Collapsed : Visibility.Visible;
         TimeLabel.Visibility = image ? Visibility.Collapsed : Visibility.Visible;
-        if (!image)
+
+        // 主视频在图文里已经卸了源（见 Load），整块收起来：图文层现在是透明的，
+        // 别让它那块没有画面的元素垫在底下（有没有底色不该靠猜）
+        Video.Visibility = image ? Visibility.Collapsed : Visibility.Visible;
+
+        // 图文帖没有弹幕：开关、输入框、表情、发送、设置（含弹幕列表）与右侧「清屏」整组收起
+        Visibility danmaku = image ? Visibility.Collapsed : Visibility.Visible;
+        DanmakuToggle.Visibility = danmaku;
+        DanmakuInput.Visibility = danmaku;
+        EmojiButton.Visibility = danmaku;
+        DanmakuSendButton.Visibility = danmaku;
+        DanmakuSettingsButton.Visibility = danmaku;
+        ClearScreenGroup.Visibility = danmaku;
+
+        // 图文帖专有那两枚：自动播放、循环播放（视频走「连播」与单条循环那套管）
+        ImageAutoGroup.Visibility = image ? Visibility.Visible : Visibility.Collapsed;
+        ImageLoopGroup.Visibility = image ? Visibility.Visible : Visibility.Collapsed;
+
+        if (image)
+        {
+            // 别的页面可能改过这两枚（真值在共享设置里）：进图文这一拍重新对一次
+            _imageAutoAdvance = AppSettings().ImageAutoPlay;
+            _imageLoop = AppSettings().ImageLoop;
+            SyncImagePlaybackToggles();
+        }
+        else
         {
             _imageDwell.Stop();
             StopImageMusic();   // 换了视频：图文帖那首 BGM 收掉，别跟着视频一起响
@@ -1504,6 +1777,151 @@ public sealed partial class MfStageControl : UserControl
             Info.ImageCount = 0;
             Info.ImagePage = 0;
         }
+
+        UpdateBarOverflow();   // 两组的项数变了（图文多两枚、弹幕区整组收起）：重新算一遍放不放得下
+    }
+
+    /// <summary>底栏右侧那一组，按栏内顺序排；放不下时从尾巴开始收进「更多」。</summary>
+    private FrameworkElement[] BarRightItems() =>
+    [
+        ImageLoopGroup, ImageAutoGroup, AutoPlayGroup, ClearScreenGroup,
+        SpeedButton, QualityButton, WatchLaterButton, PipButton, VolumeButton, ImmersiveButton, FullscreenButton,
+    ];
+
+    /// <summary>
+    /// 面板窄到第二行放不下时，把右侧那组从右往左收进「更多」，栏里只留量得下的那几项。
+    /// 量的是各项的自然宽度（无限宽量一次，在栏里或在「更多」里都一样）；
+    /// 收进去的是控件本体——搬进/搬出 MoreHost，开关、菜单、事件都还是原来那一枚，不做第二套。
+    /// </summary>
+    private void UpdateBarOverflow()
+    {
+        double avail = ControlPanel.ActualWidth - ControlPanel.Padding.Left - ControlPanel.Padding.Right;
+        if (avail <= 0)
+        {
+            return;
+        }
+
+        // 「更多」按钮自己也要占一格：Collapsed 量出来是 0，量之前先露出来（同一拍里再收回去，不上屏）
+        MoreButton.Visibility = Visibility.Visible;
+        double more = NaturalWidth(MoreButton);
+        double left = NaturalWidth(BarLeft) + 8;   // 8：左右两组之间至少留一口气，别贴在一起
+
+        FrameworkElement[] items = BarRightItems();
+
+        // 量的是"在栏里"的样子：说明字先都收起来，收进「更多」的那几行最后再露出来。
+        // 不收的话，收进去过的那几项会带着说明字的宽度参与比较，栏一宽回来也挤不回来。
+        foreach (FrameworkElement item in items)
+        {
+            ShowOverflowCaption(item, false);
+        }
+
+        double sum = 0;
+        foreach (FrameworkElement item in items)
+        {
+            sum += NaturalWidth(item);
+        }
+
+        int keep = items.Length;
+        while (keep > 0 && left + sum + (keep < items.Length ? more : 0) > avail)
+        {
+            keep--;
+            sum -= NaturalWidth(items[keep]);
+        }
+
+        for (int i = 0; i < items.Length; i++)
+        {
+            FrameworkElement item = items[i];
+            bool inBar = i < keep;
+            bool currently = !MoreHost.Children.Contains(item);
+            if (inBar == currently)
+            {
+                continue;
+            }
+
+            if (inBar)
+            {
+                MoreHost.Children.Remove(item);
+                item.HorizontalAlignment = HorizontalAlignment.Stretch;
+                BarRight.Children.Insert(BarRight.Children.IndexOf(MoreButton), item);
+            }
+            else
+            {
+                BarRight.Children.Remove(item);
+                item.HorizontalAlignment = HorizontalAlignment.Left;   // 竖排里按各自宽度靠左站，别拉成整行
+                MoreHost.Children.Add(item);
+            }
+        }
+
+        // 收在「更多」里的那几行才露说明字（开关行本来就带字，这里对它们是空操作）
+        foreach (FrameworkElement item in items)
+        {
+            ShowOverflowCaption(item, MoreHost.Children.Contains(item));
+        }
+
+        MoreButton.Visibility = keep < items.Length ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 「更多」那几行把说明字露出来：栏里那几个按钮只有图标或数值，收进去以后光看图标认不出是什么。
+    /// 开关行本来就带字（循环/自动/连播/清屏），这里只管图标与数值那几枚。
+    /// </summary>
+    private void ShowOverflowCaption(FrameworkElement item, bool shown)
+    {
+        TextBlock? caption = item switch
+        {
+            _ when item == SpeedButton => SpeedCaption,
+            _ when item == QualityButton => QualityCaption,
+            _ when item == WatchLaterButton => WatchLaterCaption,
+            _ when item == PipButton => PipCaption,
+            _ when item == VolumeButton => VolumeCaption,
+            _ when item == ImmersiveButton => ImmersiveCaption,
+            _ when item == FullscreenButton => FullscreenCaption,
+            _ => null,
+        };
+
+        if (caption is not null)
+        {
+            caption.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    /// <summary>
+    /// 「更多」是深色底栏的延伸：弹层强制深色，栏里那些白字白图标搬进来才看得清。
+    /// 底栏在任何应用主题下都是深色，这里跟它走，不跟应用主题（否则浅色档下白图标落在白底上）。
+    /// </summary>
+    private void OnMoreFlyoutOpened(object sender, object e)
+    {
+        if (sender is not Flyout { Content: FrameworkElement content })
+        {
+            return;
+        }
+
+        // 底色由弹层容器出：沿树往上找到 FlyoutPresenter 再换主题，只涂内容会露馅
+        DependencyObject? current = content;
+        for (int depth = 0; depth < 10 && current is not null; depth++)
+        {
+            if (current is FlyoutPresenter presenter)
+            {
+                presenter.RequestedTheme = ElementTheme.Dark;
+                return;
+            }
+
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        content.RequestedTheme = ElementTheme.Dark;
+    }
+
+    /// <summary>自然宽度：按无限宽量一次。缩着的项（图文那两枚在视频里）不占位，直接算 0。</summary>
+    private static double NaturalWidth(FrameworkElement element)
+    {
+        if (element.Visibility == Visibility.Collapsed)
+        {
+            return 0;
+        }
+
+        element.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        return element.DesiredSize.Width;
     }
 
     private void NavigateImage(int direction) => GoToImage(_imagePage + direction);
@@ -1531,11 +1949,14 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        _handoffStalled = false;   // 手翻了一页：上一帖"等循环开关"那笔账不再作数
+
         int direction = page > _imagePage ? 1 : -1;
 
         // 上一张的实况先收掉；落定后再装新页的，滑动期间不让它盖在图上
         StopLiveVideo();
         _imagePage = page;
+        _liveFill = LiveUrlOf(page).Length > 0 ? 0 : 1;   // 实况页从 0 起，静态页整段点亮
         ApplyImagePager(page, count);
 
         if (animate)
@@ -1585,9 +2006,6 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>这一帖解出来的静态图（主图 Source 从这里取，实况尾帧渐显也用同一份）。</summary>
     private IReadOnlyList<ImageSource> _imageFrames = Array.Empty<ImageSource>();
 
-    private static readonly SolidColorBrush ImageProgressOn = new(Windows.UI.Color.FromArgb(255, 255, 255, 255));
-    private static readonly SolidColorBrush ImageProgressOff = new(Windows.UI.Color.FromArgb(70, 255, 255, 255));
-
     /// <summary>分段进度条的热区底色：全透明但非 null——不铺黑底，命中测试照样落在它身上。</summary>
     private static readonly SolidColorBrush TransparentBrush = new(Microsoft.UI.Colors.Transparent);
     private int _imageProgressCount = -1;
@@ -1598,8 +2016,34 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>静态那张停多久自动往后切（用户点名：静态三秒、实况播完就切）。</summary>
     private const int ImageDwellMilliseconds = 3000;
 
+    /// <summary>交回宿主后等多久算"没人接"（换条只需几百毫秒，留足一次详情请求的余量）。</summary>
+    private const int HandoffGraceMilliseconds = 1200;
+
     /// <summary>图文自动切换的表：每落到一张静态图上起一发。</summary>
     private readonly DispatcherQueueTimer _imageDwell;
+
+    /// <summary>交回宿主后的观察窗（见 <see cref="OnImageHandoffDue"/>）。</summary>
+    private readonly DispatcherQueueTimer _imageHandoff;
+
+    /// <summary>交回宿主那一刻的帖代次/页/实况地址：观察窗到点时对不上就是宿主换条了。</summary>
+    private int _handoffVersion;
+    private int _handoffPage;
+    private string _handoffUrl = string.Empty;
+
+    /// <summary>观察窗到点、宿主没接住、循环又关着：这一帖就停在尾帧，等用户开循环或换条。</summary>
+    private bool _handoffStalled;
+
+    /// <summary>实况片的片内进度表：播放时 100ms 一拍把亮条重画（见 RefreshLiveProgress）。</summary>
+    private readonly DispatcherQueueTimer _liveProgress;
+
+    /// <summary>当前图文页那截亮条的比例：实况页=片内进度（0..1），静态页恒为 1；拖拽时跟手指走。</summary>
+    private double _liveFill = 1;
+
+    /// <summary>正在拖实况进度（按下且还没松手）。</summary>
+    private bool _liveSeeking;
+
+    /// <summary>临时探针计数（实况每 2 秒记一行会话状态，查完删）。</summary>
+    private int _liveProbeTicks;
 
     /// <summary>
     /// 图文层把滚轮截下来了（不截就成横向翻页）：换台这件事交回宿主，与页面自己那条滚轮路同一套节奏。
@@ -1618,11 +2062,12 @@ public sealed partial class MfStageControl : UserControl
     /// 摆好这一张的自动切换：静态的停三秒（到点见 OnImageCycleDue），实况的交给 MediaEnded——
     /// 播完即推进，所以这里不起表（单张实况那样没什么可切的也照此，回零重播由 OnLiveEnded 收尾）。
     /// asStill：实拍没装载起来的那张当静态处理，别被上面那条"实况不起表"挡住。
+    /// 「自动播放」关掉时一律不起表——图文停在当前这张，只认手动翻页。
     /// </summary>
     private void ArmImageDwell(bool asStill = false)
     {
         _imageDwell.Stop();
-        if (!CanAutoAdvance() || (!asStill && LiveUrlOf(_imagePage).Length > 0))
+        if (!_imageAutoAdvance || !CanAutoAdvance() || (!asStill && LiveUrlOf(_imagePage).Length > 0))
         {
             return;
         }
@@ -1642,38 +2087,163 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>
     /// 图文自动推进一拍（静态到点、实况播完都走这里）：没到末张就翻过去；
-    /// 末张开着连播就交回宿主换条，没开就绕回第一张（与视频的单条循环同一条规矩）。
-    /// 返回 false = 还在原地（单张实况由调用方回零重播）。
+    /// 末张按「连播 → 循环」的次序决定——连播开着就交回宿主换条（进下一条就不谈循环），
+    /// 连播关着时循环开着绕回第一张、关着就停在末张。
+    /// 返回 false = 还在原地（单张实况由调用方按循环开关决定回零重播还是停住）。
     /// </summary>
     private bool AdvanceImageCycle()
     {
         int count = ImageCount();
+
+        // 临时探针（查"动图播完不推进"）：这一拍走了哪条支路
+        MfLog.Write($"app: 图文推进 count={count} page={_imagePage} 连播={_autoPlay} 循环={_imageLoop}");
+
         if (count <= 1)
         {
             if (count == 1 && _autoPlay)
             {
-                Ended?.Invoke(this, EventArgs.Empty);
+                MfLog.Write("app: 图文推进 → 交回宿主换条（单张）");   // 临时探针
+                RaiseImageCycleEnded();
                 return true;
             }
 
+            MfLog.Write("app: 图文推进 → 原地（单张/无图）");   // 临时探针
             return false;
         }
 
         int page = Math.Clamp(_imagePage, 0, count - 1);
         if (page < count - 1)
         {
+            MfLog.Write("app: 图文推进 → 下一张");   // 临时探针
             GoToImage(page + 1);
             return true;
         }
 
         if (_autoPlay)
         {
-            Ended?.Invoke(this, EventArgs.Empty);
+            MfLog.Write("app: 图文推进 → 交回宿主换条（末张）");   // 临时探针
+            RaiseImageCycleEnded();
             return true;
         }
 
+        if (!_imageLoop)
+        {
+            MfLog.Write("app: 图文推进 → 停在末张");   // 临时探针
+            return false;   // 循环关：停在末张
+        }
+
+        MfLog.Write("app: 图文推进 → 绕回第一张");   // 临时探针
         GoToImage(0, animate: false);
         return true;
+    }
+
+    /// <summary>
+    /// 把这一帖交给宿主换条：先记下交出去的是哪一帖、哪一页、哪段实况，再抛 Ended。
+    /// 宿主接住了（换了条）观察窗到点会发现对不上；没接住由 <see cref="OnImageHandoffDue"/> 收尾。
+    /// </summary>
+    private void RaiseImageCycleEnded()
+    {
+        // 交出去了：还在飞的那一发"播完结算"就此作废（开关恰好在那一秒里动过也不会再交第二遍）
+        _liveVersion++;
+        _handoffVersion = _imagePostVersion;
+        _handoffPage = _imagePage;
+        _handoffUrl = LiveUrlOf(_imagePage);
+        _handoffStalled = false;
+        _imageHandoff.Stop();
+        _imageHandoff.Start();
+        Ended?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// 观察窗到点：还是原来这一帖这一页，说明宿主没有下一条可换（单条的分享页、列表见底、
+    /// 详情没取到）。这时不再干等——「循环播放」开着就照它的意思自己续上，关着就停在尾帧。
+    /// </summary>
+    private void OnImageHandoffDue()
+    {
+        _imageHandoff.Stop();
+        if (_tornDown || _standby || !_imageAutoAdvance
+            || _imagePostVersion != _handoffVersion
+            || _imagePage != _handoffPage
+            || !string.Equals(LiveUrlOf(_imagePage), _handoffUrl, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (_imageLoop)
+        {
+            MfLog.Write("app: 交回宿主没人接 · 循环开着 → 自己续");   // 临时探针
+            RestartImageCycle();
+        }
+        else
+        {
+            MfLog.Write("app: 交回宿主没人接 · 循环关着 → 停在尾帧");   // 临时探针
+            _handoffStalled = true;   // 循环开着那一刻才续（见 OnImageLoopToggled）
+        }
+    }
+
+    /// <summary>
+    /// 这一帖从头再走一遍（循环用）：多张绕回第一张；单张只有实况能原地回零重播，
+    /// 静态图没有"再来一遍"这回事，保持停在原处。
+    /// </summary>
+    private void RestartImageCycle()
+    {
+        // 循环关着就不续：这一帖的意思本来就是"停在末张"，宿主没下一条也一样
+        if (!_imageLoop || !CanAutoAdvance())
+        {
+            return;
+        }
+
+        _handoffStalled = false;
+
+        if (ImageCount() > 1)
+        {
+            GoToImage(0, animate: false);
+            return;
+        }
+
+        ReplayLiveClip();
+    }
+
+    /// <summary>
+    /// 这一页的实况已经播完收起来了（尾帧后的静态图停着）：三秒表没在跑、视频层已经收掉。
+    /// 「循环播放」「自动播放」回头打开时按这个判断要不要当场重放（见两个 Toggled）。
+    /// </summary>
+    private bool LiveClipSettled() =>
+        !_tornDown && !_standby && CanAutoAdvance()
+        && _livePlayer is not null && _liveUrl.Length > 0
+        && LiveVideo.Visibility != Visibility.Visible
+        && !_imageDwell.IsRunning;
+
+    /// <summary>
+    /// 单张实况原地回零再放一遍：先把盖在尾帧上的静态图收掉——它停在不透明那一档，
+    /// 不收掉重播的画面全被它盖着，看着就是"卡住不动"。
+    /// </summary>
+    private void ReplayLiveClip()
+    {
+        if (_livePlayer is null
+            || !string.Equals(_liveUrl, LiveUrlOf(_imagePage), StringComparison.Ordinal)
+            || _liveUrl.Length == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            _liveVersion++;   // 还在飞的那一发"播完结算"就此作废，别让它把刚起来的重播再收掉
+            // 先回零再露面，别让上一轮尾帧闪一下
+            _livePlayer.PlaybackSession.Position = TimeSpan.Zero;
+            CancelLiveFade();   // 盖在尾帧上的静态图一并收掉（不透明那一档会挡住重播）
+            LiveVideo.Visibility = Visibility.Visible;
+            _liveFill = 0;
+            RefreshImageProgressFill();
+            _liveProgress.Start();
+            _livePlayer.Play();
+            MfLog.Write("app: 实况到尾 → 回零重播");   // 临时探针
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 图文实况重播失败 " + ex.GetType().Name + " " + ex.Message);
+        }
     }
 
     /// <summary>当前图文页第几张（翻页指示与切实况用）。</summary>
@@ -1781,6 +2351,7 @@ public sealed partial class MfStageControl : UserControl
         _liveUrls = lives;
         _imagePage = 0;
         _liveUrl = lives[0];
+        _liveFill = lives[0].Length > 0 ? 0 : 1;   // 新的一帖：实况页从 0 起，静态页整段点亮
 
         StageError.Visibility = Visibility.Collapsed;
         SetLoading(false);
@@ -1837,6 +2408,11 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        _liveProgress.Start();
+
+        // 临时探针（查"动图播完不推进"）
+        MfLog.Write($"app: 实况装载判定 同址={string.Equals(url, _liveUrl, StringComparison.Ordinal)} 有源={LiveVideo.Source is not null} 有播放器={_livePlayer is not null} ver={_liveVersion}");
+
         // 同一页已经装好就只确保露出来，别重复拉流（滑动落页时常见）
         if (string.Equals(url, _liveUrl, StringComparison.Ordinal)
             && LiveVideo.Source is not null && _livePlayer is not null)
@@ -1851,6 +2427,12 @@ public sealed partial class MfStageControl : UserControl
         _liveUrl = url;
         LiveVideo.Source = null;
         LiveVideo.Visibility = Visibility.Visible;
+        _handoffStalled = false;
+
+        // 新的一页实况：亮条从 0 起，别把上一页的进度带过来
+        _liveFill = 0;
+        RefreshImageProgressFill();
+        LayoutLiveVideo();   // 上一片的尺寸不作数：先退回铺满，等这一片开出来再收
         _ = LoadLiveAsync(url);
     }
 
@@ -1904,6 +2486,9 @@ public sealed partial class MfStageControl : UserControl
             MfLog.Write("app: 图文实况装载失败 " + ex.GetType().Name + " " + ex.Message);
             LiveVideo.Source = null;
             LiveVideo.Visibility = Visibility.Collapsed;
+            _liveProgress.Stop();
+            _liveFill = 1;   // 这一段按静态算：当前段整段点亮
+            RefreshImageProgressFill();
 
             // 这张就当静态的算（播完推进这条链断了，改由三秒表接上）。
             // 还在这一页才起表：已经翻走的话地址早就换/清了，别去动新那一页的计时。
@@ -1921,6 +2506,10 @@ public sealed partial class MfStageControl : UserControl
         // 版次在事件这一下就取走：排到 UI 线程之前要是已经翻页，这一发尾帧就作废。
         int version = _liveVersion;
         string url = _liveUrl;
+
+        // 临时探针（查"动图播完不推进"）：这一发到底有没有来
+        MfLog.Write($"app: 实况到尾 · {sender.PlaybackSession.PlaybackState} · {sender.PlaybackSession.Position.TotalSeconds:F2}s");
+
         DispatcherQueue.TryEnqueue(async () =>
         {
             bool Stale() => _tornDown || version != _liveVersion
@@ -1929,10 +2518,14 @@ public sealed partial class MfStageControl : UserControl
 
             if (Stale())
             {
+                // 临时探针
+                MfLog.Write($"app: 实况收尾作废(1) torn={_tornDown} ver={version}/{_liveVersion} url={string.Equals(url, _liveUrl, StringComparison.Ordinal)} 同一播放器={ReferenceEquals(sender, _livePlayer)}");
                 return;
             }
 
             // 尾帧不动，把同一页的静态图从上层渐显盖上去；盖满后再让静态图完整停一秒
+            _liveFill = 1;   // 播到尾：亮条满格（最后一拍可能停在 99.x%）
+            RefreshImageProgressFill();
             CancelLiveFade();
             if (CurrentImageFrame() is { } still)
             {
@@ -1942,6 +2535,8 @@ public sealed partial class MfStageControl : UserControl
                 await FadeLiveStillInAsync();
                 if (Stale())
                 {
+                    // 临时探针
+                    MfLog.Write($"app: 实况收尾作废(2) torn={_tornDown} ver={version}/{_liveVersion} url={string.Equals(url, _liveUrl, StringComparison.Ordinal)} 同一播放器={ReferenceEquals(sender, _livePlayer)}");
                     return;
                 }
             }
@@ -1950,29 +2545,42 @@ public sealed partial class MfStageControl : UserControl
             await Task.Delay(1000);
             if (Stale())
             {
+                // 临时探针
+                MfLog.Write($"app: 实况收尾作废(3) torn={_tornDown} ver={version}/{_liveVersion} url={string.Equals(url, _liveUrl, StringComparison.Ordinal)} 同一播放器={ReferenceEquals(sender, _livePlayer)}");
                 return;
             }
 
             CancelLiveFade();
 
+            // 临时探针：结算那一刻的四个开关与页位
+            MfLog.Write($"app: 实况到尾结算 自动={_imageAutoAdvance} 循环={_imageLoop} 连播={_autoPlay} page={_imagePage} count={ImageCount()} standby={_standby} 图列={ImageGallery.Visibility}");
+
+            // 「自动播放」关掉：不往下一张/下一条走。循环开着就只把这一张的实况重放一遍
+            // （两个开关各管各的：一个管"往下走"，一个管"播完再来一遍"）
+            if (!_imageAutoAdvance)
+            {
+                if (_imageLoop)
+                {
+                    ReplayLiveClip();
+                }
+
+                return;
+            }
+
             // 图文自动切换：播完这一张（含上面那一秒静态图）就该往后推。
-            // 推不动（就一张、或者幕外候场那页）就照旧回零再放一遍。
+            // 推不动（就一张、末张且循环关、或者幕外候场那页）就看循环开关——
+            // 循环关就停在末张，循环开着才回零再放一遍。
             if (CanAutoAdvance() && AdvanceImageCycle())
             {
                 return;
             }
 
-            try
+            if (!_imageLoop)
             {
-                // 先回零再露面，别让上一轮尾帧闪一下
-                sender.PlaybackSession.Position = TimeSpan.Zero;
-                LiveVideo.Visibility = Visibility.Visible;
-                sender.Play();
+                return;
             }
-            catch (Exception ex)
-            {
-                MfLog.Write("app: 图文实况重播失败 " + ex.GetType().Name + " " + ex.Message);
-            }
+
+            ReplayLiveClip();
         });
     }
 
@@ -1991,7 +2599,8 @@ public sealed partial class MfStageControl : UserControl
 
         try
         {
-            MfLog.Write($"app: 实况开出来了 · {sender.PlaybackSession.PlaybackState}");
+            MfLog.Write($"app: 实况开出来了 · {sender.PlaybackSession.PlaybackState} · 时长 {sender.PlaybackSession.NaturalDuration.TotalSeconds:F2}s · 循环={sender.IsLoopingEnabled}");   // 后半截是临时探针
+            LayoutLiveVideo();   // 自然尺寸这一拍才有了：把元素缩到画面大小，画面外不再补黑
             if (sender.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)
             {
                 LiveVideo.Visibility = Visibility.Visible;
@@ -2017,6 +2626,9 @@ public sealed partial class MfStageControl : UserControl
 
         MfLog.Write("app: 图文实况播放失败 " + args.Error + " · " + args.ErrorMessage);
         LiveVideo.Visibility = Visibility.Collapsed;
+        _liveProgress.Stop();
+        _liveFill = 1;   // 这一段按静态算：当前段整段点亮
+        RefreshImageProgressFill();
         ArmImageDwell(asStill: true);
     });
 
@@ -2103,6 +2715,14 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>整块收起实况视频（回到图文帖静态图）。</summary>
     private void StopLiveVideo()
     {
+        // 临时探针（查"动图播完不推进"）：谁在收实况
+        if (_liveUrl.Length > 0)
+        {
+            MfLog.Write($"app: 收实况 · 在放={_livePlayer?.PlaybackSession.PlaybackState}");
+        }
+
+        _liveProgress.Stop();
+        _liveSeeking = false;   // 拖到一半翻页/拆台：手指那一路就此作废
         _liveVersion++;
         _liveUrl = string.Empty;
         CancelLiveFade();
@@ -3105,6 +3725,8 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private void LayoutVideo()
     {
+        LayoutLiveVideo();   // 实况元素同理：铺满整层时播放器自己补的黑边会把页面底盖掉
+
         double vw = VideoWidth;
         double vh = VideoHeight;
         double availW = VideoHost.ActualWidth;
@@ -3132,6 +3754,43 @@ public sealed partial class MfStageControl : UserControl
             Video.VerticalAlignment = VerticalAlignment.Stretch;
             Video.Width = double.NaN;
             Video.Height = double.NaN;
+        }
+    }
+
+    /// <summary>
+    /// 把实况元素缩到片子的实际比例并居中（与主视频同一条规矩）：铺满整层的话，
+    /// 画面之外那一圈是播放器自己补的死黑，会把透明的图文层整片盖掉。
+    /// 自然尺寸要 MediaOpened 之后才有；没拿到之前先铺满，到了再收。
+    /// </summary>
+    private void LayoutLiveVideo()
+    {
+        double vw = _livePlayer?.PlaybackSession.NaturalVideoWidth ?? 0;
+        double vh = _livePlayer?.PlaybackSession.NaturalVideoHeight ?? 0;
+        double availW = ImageGallery.ActualWidth;
+        double availH = ImageGallery.ActualHeight;
+
+        if (vw > 0 && vh > 0 && availW > 0 && availH > 0)
+        {
+            double scale = Math.Min(availW / vw, availH / vh);
+            double w = Math.Round(vw * scale);
+            double h = Math.Round(vh * scale);
+            if (Math.Abs(LiveVideo.Width - w) < 0.5 && Math.Abs(LiveVideo.Height - h) < 0.5)
+            {
+                return;
+            }
+
+            LiveVideo.HorizontalAlignment = HorizontalAlignment.Center;
+            LiveVideo.VerticalAlignment = VerticalAlignment.Center;
+            LiveVideo.Width = w;
+            LiveVideo.Height = h;
+        }
+        else if (!double.IsNaN(LiveVideo.Width))
+        {
+            // 换了片/自然尺寸还没出来：先退回铺满，等 OnLiveOpened 再收
+            LiveVideo.HorizontalAlignment = HorizontalAlignment.Stretch;
+            LiveVideo.VerticalAlignment = VerticalAlignment.Stretch;
+            LiveVideo.Width = double.NaN;
+            LiveVideo.Height = double.NaN;
         }
     }
 
@@ -5193,6 +5852,81 @@ public sealed partial class MfStageControl : UserControl
         AutoPlay = AutoPlayToggle.IsOn;
     }
 
+    /// <summary>「自动播放」动了：写设置，并决定这一张贴现在要不要重新起表。</summary>
+    private void OnImageAutoToggled(object sender, RoutedEventArgs e)
+    {
+        if (_imagePlaybackSyncing)
+        {
+            return;
+        }
+
+        _imageAutoAdvance = ImageAutoToggle.IsOn;
+        AppSettings().ImageAutoPlay = _imageAutoAdvance;
+
+        _imageDwell.Stop();
+        if (!_imageAutoAdvance || ImageGallery.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        // 交回宿主没人接、就等这一下开关的：当场续，别再走三秒表 → 交回宿主那一圈
+        if (_handoffStalled)
+        {
+            RestartImageCycle();
+            return;
+        }
+
+        // 实况已经播完停在尾帧：接着往下走（下一张、或交回宿主跟换条；宿主没下一条由观察窗收尾）
+        if (LiveClipSettled())
+        {
+            if (!AdvanceImageCycle())
+            {
+                RestartImageCycle();
+            }
+
+            return;
+        }
+
+        // 实况正在台上就等它播完自己推进；其余（静态、实况还没装载）按静态重新起三秒表
+        ArmImageDwell(asStill: LiveVideo.Visibility != Visibility.Visible);
+    }
+
+    /// <summary>「循环播放」动了：写设置；已经停在尾帧等它的（宿主没下一条）当场续上。</summary>
+    private void OnImageLoopToggled(object sender, RoutedEventArgs e)
+    {
+        if (_imagePlaybackSyncing)
+        {
+            return;
+        }
+
+        _imageLoop = ImageLoopToggle.IsOn;
+        AppSettings().ImageLoop = _imageLoop;
+
+        if (!_imageLoop)
+        {
+            return;
+        }
+
+        // 已经停在尾帧等它的：宿主没下一条的那笔账走整帖续上；单这一张播完收起来的就地重放
+        if (_handoffStalled)
+        {
+            RestartImageCycle();
+        }
+        else if (LiveClipSettled())
+        {
+            ReplayLiveClip();
+        }
+    }
+
+    /// <summary>把图文那两枚开关的勾与镜像字段对齐（启动装载那一路，回灌不写回设置）。</summary>
+    private void SyncImagePlaybackToggles()
+    {
+        _imagePlaybackSyncing = true;
+        ImageAutoToggle.IsOn = _imageAutoAdvance;
+        ImageLoopToggle.IsOn = _imageLoop;
+        _imagePlaybackSyncing = false;
+    }
+
     /// <summary>
     /// 全应用共享的设置视图模型。XAML 里那几个**只读显示**（音量百分比之类）直接 x:Bind 它，
     /// 值变了自己会动——不在代码里戳控件（用户 2026-10-14 点名要求）。
@@ -5282,46 +6016,44 @@ public sealed partial class MfStageControl : UserControl
         SyncDanmakuCursor(_player.PlaybackSession.Position.TotalSeconds);
     }
 
-    /// <summary>Flyout 里点了某一档：记下来应用到播放会话，按钮上的标签跟着换。</summary>
-    private void OnSpeedPick(object sender, RoutedEventArgs e)
+    /// <summary>倍速滑杆动了：拖动过程中每一拍都当场应用到播放会话，按钮与弹层里的数值跟着走。</summary>
+    private void OnSpeedSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
-        if (sender is RadioMenuFlyoutItem item
-            && int.TryParse(item.Tag?.ToString(), out int index)
-            && index >= 0
-            && index < Rates.Length)
+        if (_speedSyncing)
         {
-            _rateIndex = index;
-            ApplyRate();
+            return;
         }
+
+        _rate = Math.Clamp(Math.Round(e.NewValue, 1), SpeedMin, SpeedMax);
+        ApplyRate();
     }
 
     /// <summary>倍速是播放会话级状态，换台后新源会回到 1x，所以起播时也补一遍。</summary>
     private void ApplyRate()
     {
-        double rate = Rates[_rateIndex];
-        _player.PlaybackSession.PlaybackRate = rate;
-        SpeedLabel.Text = rate.ToString("0.##") + "x";
-        SyncSpeedFlyout();
+        double rate = Math.Clamp(_rate, SpeedMin, SpeedMax);
+
+        try
+        {
+            _player.PlaybackSession.PlaybackRate = rate;
+        }
+        catch (Exception ex)
+        {
+            // 片子/解码器不吃这个速率：界面照实报当前值，别因为一次设置失败把交互打断
+            MfLog.Write("app: 倍速设置失败 " + ex.GetType().Name + " · " + ex.Message);
+        }
+
+        string text = rate.ToString("0.##") + "x";
+        SpeedLabel.Text = text;
+        SpeedValueText.Text = text;
+
+        // 回灌滑杆别再触发一次 ValueChanged（拖动中的值可能带浮点尾巴，按 0.1 抹平后写回）
+        _speedSyncing = true;
+        SpeedSlider.Value = rate;
+        _speedSyncing = false;
 
         // 在飞的弹幕按新速率重新对表（SpeedRatio 跟着倍速，位置用视频时间重算）
         SeekDanmaku(_player.PlaybackSession.Position.TotalSeconds);
-    }
-
-    /// <summary>菜单里那枚勾跟着当前档走：起播时补的这一遍也要对上，别让按钮和菜单说两套话。</summary>
-    private void SyncSpeedFlyout()
-    {
-        if (SpeedButton.Flyout is not MenuFlyout menu)
-        {
-            return;
-        }
-
-        foreach (object entry in menu.Items)
-        {
-            if (entry is RadioMenuFlyoutItem radio && int.TryParse(radio.Tag?.ToString(), out int index))
-            {
-                radio.IsChecked = index == _rateIndex;
-            }
-        }
     }
 
     // ===== 清晰度 =====
@@ -5477,8 +6209,8 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>
     /// 按钮脸与菜单按"正在放哪一档"对齐：这条视频真有的档位键交给它（哪几行亮）、当前档交给脸
-    /// （写进 Quality.CurrentLabel，脸上那条 x:Bind 自己会刷），那枚点从代码里摆——与倍速的
-    /// <see cref="SyncSpeedFlyout"/> 同一路：RadioMenuFlyoutItem 的点由绑定驱动时根本不渲染。
+    /// （写进 Quality.CurrentLabel，脸上那条 x:Bind 自己会刷），那枚点从代码里摆——
+    /// RadioMenuFlyoutItem 的点由绑定驱动时根本不渲染。
     /// 两份键表一律整份换掉，那五行是死档位表（XAML）。
     /// </summary>
     private void SyncQualityMenu()
@@ -7613,18 +8345,24 @@ public sealed partial class MfStageControl : UserControl
     private void OnCommentStickerPicked(object? sender, ViewModels.StickerItem item) => StageCommentSticker(item);
 
     /// <summary>
-    /// 收藏按钮的悬停面板：指针进按钮就开；直接点按钮仍走默认收藏（面板里没提交的勾选在这条路上作废）。
+    /// 收藏按钮的悬停面板：指针在按钮上停满 <see cref="CollectOpenDelayMs"/> 才开（滑过不弹）；
+    /// 直接点按钮仍走默认收藏（面板里没提交的勾选在这条路上作废）。
     /// </summary>
     private void OnFavoritePointerEntered(object sender, PointerRoutedEventArgs e)
     {
         _collectPointerInButton = true;
         _collectHoverTimer.Stop();
-        ShowCollectFlyout();
+        if (!_collectFlyout.IsOpen)
+        {
+            _collectOpenTimer.Stop();
+            _collectOpenTimer.Start();
+        }
     }
 
     private void OnFavoritePointerExited(object sender, PointerRoutedEventArgs e)
     {
         _collectPointerInButton = false;
+        _collectOpenTimer.Stop();
         if (_collectFlyout.IsOpen)
         {
             _collectHoverTimer.Start();
@@ -7855,6 +8593,7 @@ public sealed partial class MfStageControl : UserControl
     {
         // 直接点星 = 默认收藏夹（和以前一样）。这条路上把当前视频还没落地的"加入收藏夹"撤掉，
         // 免得"点星取消收藏"和"写入收藏夹"两发相反动作交叉。
+        _collectOpenTimer.Stop();   // 悬停计时还没到点就点了：别再补弹面板
         string current = ItemId ?? string.Empty;
         _collectWrites.RemoveAll(w => string.Equals(w.VideoId, current, StringComparison.Ordinal));
         if (_collectWrites.Count == 0)

@@ -203,10 +203,19 @@ public sealed record LiveFeedPage(
 /// <summary>单房间进房结果。Room 为空时 <see cref="Note"/> 说明是下播还是被挡。</summary>
 public sealed record LiveRoomResult(LiveRoom? Room, int StatusCode, string Note);
 
-/// <summary>私信的一个会话。<see cref="Ticket"/> 与 <see cref="LastSortUs"/> 是发下一条与拉历史要带的东西。</summary>
+/// <summary>私信的一个会话。<see cref="Ticket"/> 与 <see cref="LastSortUs"/> 是发下一条与拉历史要带的东西。
+/// <see cref="Unread"/> 是真未读（badge − 已读的 badge 数），<see cref="BadgeCount"/>/<see cref="ReadIndexV2"/>
+/// 是上报已读要原样带回的两格，<see cref="Members"/> 是参与者（uid ↔ sec_uid，群里认已读头像用）。</summary>
 public sealed record ImConversation(
     string Id, long ShortId, int Type, string Title, string AvatarUrl, string Preview,
-    long LastTimeMs, long LastSortUs, string Ticket, int Unread, string PeerUid, string PeerSecUid);
+    long LastTimeMs, long LastSortUs, string Ticket, int Unread, string PeerUid, string PeerSecUid,
+    int BadgeCount = 0, long ReadIndexV2 = 0, IReadOnlyList<ImMember>? Members = null);
+
+/// <summary>会话参与者：数字 uid ↔ sec_uid。</summary>
+public sealed record ImMember(string Uid, string SecUid);
+
+/// <summary>一个参与者在这条会话里的已读位（uid + 读到哪条消息的排序值）。</summary>
+public sealed record ImReadIndex(string Uid, long ReadIndexUs, long ReadIndexV2);
 
 /// <summary>一条私信。<see cref="Content"/> 是原始内容串（类型不同形状不同，由界面/摘要映射去解）；
 /// Refer* 是引用回复那几格，<see cref="ReferServerId"/>/<see cref="ReferSortUs"/> 用来点引用跳回原位。

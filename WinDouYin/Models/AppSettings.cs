@@ -25,6 +25,12 @@ public class AppSettings
     /// <summary>自动连播：一条播完自动放列表里的下一条。跨启动记住（用户 2026-10-13 点名要持久化）。</summary>
     public bool AutoPlay { get; set; }
 
+    /// <summary>图文自动播放：每张到点自动往后切（静态三秒、实况播完即切）。关掉就只认手动翻页。默认开。</summary>
+    public bool ImageAutoPlay { get; set; } = true;
+
+    /// <summary>图文循环播放：末张放完回到第一张。关掉就停在末张（连播开着时以连播为准）。默认开。</summary>
+    public bool ImageLoop { get; set; } = true;
+
     /// <summary>小窗的客户区宽度（物理像素）：用户拖过就记住，下次开小窗照这个尺寸来。</summary>
     public int MiniWidth { get; set; } = 400;
 
