@@ -27,7 +27,7 @@
         <SolidColorBrush x:Key="MusicMediaBadgeTextBrush" Color="White" />
 
         <!--
-            悬停满 1 秒浮起的详情卡，形状整套照抄精选页的 FeaturedGrowCardTemplate（取值逐项对齐）：
+            悬停满 0.5 秒浮起的详情卡，形状整套照抄精选页的 FeaturedGrowCardTemplate（取值逐项对齐）：
             两层底 crossfade（GrowRestFill / GrowHighlight）+ 浮层背景板（AcrylicInAppFillColorDefaultBrush，
             即系统 FlyoutPresenter 自己那支底，不自己调色）；
             GrowCover 内缩与卡面同一档（4,4,4,0、高 291 与固态卡同数），第一帧逐像素压在卡面上；
@@ -266,84 +266,125 @@
         </DataTemplate>
     </Page.Resources>
 
-    <!-- 音乐页：从视频页右下角的音频入口块进来。头部=封面+曲名/作者+播放条（760 窄栏），
+    <!-- 音乐页：从视频页右下角的音频入口块进来。头部=封面+曲名/作者+播放条（760 窄栏），钉在列表之上，
+         按列表的纵向偏移逐像素折叠（最大档就是 XAML 这几枚初值，最小档与算法见 .cs 的 HeaderCollapse*）；
          下半屏=这条音乐下的作品（music/aweme），多列网格照账号页作品档同参数
          （UniformGridLayout MinItemWidth 218 · 列距 12 · 行距 16 · ItemsStretch Fill）。
          滚动续拉走 WorksScroll 的 ViewChanged（页面在用户前面先拉）；悬停展开卡画在 GrowHost——
-         Canvas 不裁子元素、又排在 ScrollViewer 之后，盖得住邻卡、不被视口切掉。
+         Canvas 不裁子元素、又排在 ScrollViewer 之后，盖得住邻卡、不被视口切掉；它 RowSpan 两行，
+         才与 PreviewHost 同一个坐标系（浮卡的格子是按 PreviewHost 量的）。
          返回归标题栏那颗 BackButton（与其他二级页同规矩）；二次进页同一实例时 OnNavigatedTo 续播。 -->
     <Grid x:Name="PreviewHost">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 头部钉在列表之上（不进滚动面），排布照媒体播放器专辑页那一横条：**封面在左端，曲名/作者/播放条/
+             那枚按钮/状态全在右端**。它按列表的纵向偏移逐像素折叠——滚 0 时最大，滚过那一档距离折到最小，
+             中间跟着走；最大档就是 XAML 这几枚初值，最小档与算法在 .cs 的 HeaderCollapse* 常量里。
+             这一栏**整宽靠左，不套 MaxWidth**：Stretch + MaxWidth 被夹住时是摆成居中的（第一发 F5 实测），
+             而 Left + MaxWidth 又只会按内容想要的宽度排、右边星号列分不到宽（进度条被挤成一枚滑块，也是实测）。
+             要收宽度就收在内容身上：曲名 MaxWidth 760（TextBlock 会折行，这条收得住），进度条还是写死 360
+             ——Slider 给 Left 只会拿到它想要的宽（就是 MinWidth），MaxWidth 压不出一个可用的长条。 -->
+        <Grid x:Name="MusicHeader"
+              Margin="32,24,32,0"
+              ColumnSpacing="20">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 封面：与右列同一条顶线（两边都 Top 对齐）。居中摆的话封面比右列矮时它会往下坠一截，
+                 折叠到底就是那副"封面低于标题"的样子。 -->
+            <Border x:Name="HeaderCover"
+                    Width="168"
+                    Height="168"
+                    VerticalAlignment="Top"
+                    CornerRadius="12"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                <Image Source="{x:Bind ViewModel.CoverImage, Mode=OneWay}" Stretch="UniformToFill" />
+            </Border>
+
+            <!-- 右端那一列：间距逐行记在自己头上，不用 StackPanel.Spacing——作者行折叠时要把行高与
+                 头上那一档一起收掉（Spacing 连收成 0 的子层也算一次间距，会留一条空档）。 -->
+            <StackPanel Grid.Column="1" VerticalAlignment="Top">
+                <TextBlock x:Name="HeaderTitle"
+                           Text="{x:Bind ViewModel.TitleText, Mode=OneWay}"
+                           Style="{StaticResource SubtitleTextBlockStyle}"
+                           FontSize="40"
+                           HorizontalAlignment="Left"
+                           MaxWidth="760"
+                           TextWrapping="Wrap"
+                           TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="HeaderAuthor"
+                           Text="{x:Bind ViewModel.AuthorText, Mode=OneWay}"
+                           FontSize="20"
+                           Margin="0,8,0,0"
+                           Visibility="{x:Bind ViewModel.AuthorVisibility, Mode=OneWay}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                <!-- 播放条与那枚按钮并成一行（折叠后整条头部就三行高）：播放/暂停 + 进度（松手才 seek，
+                     不逐格打流） + 时间 + 复制音频链接。
+                     四列全 Auto，进度条写死 360：这里要是给星号列，星号列会把时间那枚顶到整栏最右端，
+                     中间空一大片——参照里时间就是紧挨进度条的。 -->
+                <Grid Margin="0,8,0,0" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- 面板钮三件套（透明底/无边框/内缩 8）就地内联：PanelBtnStyle 是舞台控件
+                         Resources 里的钥匙，页面解析 StaticResource 够不着它，摆上去就是
+                         XamlParseException "Cannot find a Resource"（第一发 F5 实测）。 -->
+                    <Button x:Name="PlayButton"
+                            x:Uid="MusicDetail_PlayButton"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Padding="8"
+                            VerticalAlignment="Center"
+                            Click="OnPlayClick">
+                        <FontIcon x:Name="PlayGlyph" FontSize="24" Glyph="&#xE768;" />
+                    </Button>
+                    <Slider x:Name="ProgressSlider"
+                            Grid.Column="1"
+                            Width="360"
+                            Minimum="0"
+                            Maximum="100"
+                            IsThumbToolTipEnabled="False"
+                            VerticalAlignment="Center"
+                            ValueChanged="OnProgressValueChanged"
+                            PointerPressed="OnProgressPointerPressed"
+                            PointerReleased="OnProgressPointerReleased"
+                            PointerCaptureLost="OnProgressPointerReleased" />
+                    <TextBlock x:Name="TimeText"
+                               Grid.Column="2"
+                               VerticalAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <Button Grid.Column="3"
+                            x:Uid="MusicDetail_CopyButton"
+                            VerticalAlignment="Center"
+                            Click="OnCopyClick" />
+                </Grid>
+
+                <TextBlock x:Name="StatusText"
+                           Margin="0,8,0,0"
+                           Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           TextWrapping="Wrap" />
+            </StackPanel>
+        </Grid>
+
         <ScrollViewer x:Name="WorksScroll"
+                      Grid.Row="1"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled"
                       ViewChanged="OnWorksScrollChanged">
-            <StackPanel Padding="32,24,32,32" Spacing="24">
-
-                <Grid MaxWidth="760"
-                      HorizontalAlignment="Left"
-                      RowSpacing="24">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <!-- 头部：封面 + 曲名/作者。系统主题的卡底与描边，不手写配色。 -->
-                    <StackPanel Orientation="Horizontal" Spacing="20">
-                        <Border Width="96"
-                                Height="96"
-                                CornerRadius="12"
-                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                BorderThickness="1">
-                            <Image Source="{x:Bind ViewModel.CoverImage, Mode=OneWay}" Stretch="UniformToFill" />
-                        </Border>
-                        <StackPanel VerticalAlignment="Center" Spacing="6">
-                            <TextBlock Text="{x:Bind ViewModel.TitleText, Mode=OneWay}"
-                                       Style="{StaticResource SubtitleTextBlockStyle}"
-                                       TextWrapping="Wrap"
-                                       MaxWidth="440" />
-                            <TextBlock Text="{x:Bind ViewModel.AuthorText, Mode=OneWay}"
-                                       Visibility="{x:Bind ViewModel.AuthorVisibility, Mode=OneWay}"
-                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        </StackPanel>
-                    </StackPanel>
-
-                    <StackPanel Grid.Row="1" Spacing="16">
-                        <!-- 播放条：播放/暂停 + 进度（松手才 seek，不逐格打流） + 时间 -->
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <!-- 面板钮三件套（透明底/无边框/内缩 8）就地内联：PanelBtnStyle 是舞台控件
-                                 Resources 里的钥匙，页面解析 StaticResource 够不着它，摆上去就是
-                                 XamlParseException "Cannot find a Resource"（第一发 F5 实测）。 -->
-                            <Button x:Name="PlayButton"
-                                    x:Uid="MusicDetail_PlayButton"
-                                    Background="Transparent"
-                                    BorderThickness="0"
-                                    Padding="8"
-                                    Click="OnPlayClick">
-                                <FontIcon x:Name="PlayGlyph" FontSize="24" Glyph="&#xE768;" />
-                            </Button>
-                            <Slider x:Name="ProgressSlider"
-                                    Width="360"
-                                    Minimum="0"
-                                    Maximum="100"
-                                    IsThumbToolTipEnabled="False"
-                                    VerticalAlignment="Center"
-                                    ValueChanged="OnProgressValueChanged"
-                                    PointerPressed="OnProgressPointerPressed"
-                                    PointerReleased="OnProgressPointerReleased"
-                                    PointerCaptureLost="OnProgressPointerReleased" />
-                            <TextBlock x:Name="TimeText"
-                                       VerticalAlignment="Center"
-                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        </StackPanel>
-
-                        <Button x:Uid="MusicDetail_CopyButton" Click="OnCopyClick" />
-                        <TextBlock x:Name="StatusText"
-                                   Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                   TextWrapping="Wrap" />
-                    </StackPanel>
-                </Grid>
+            <StackPanel Padding="32,24,32,32">
 
                 <!-- 下半屏：这条音乐下的作品。多列网格逐格抄账号页作品档（UserProfilePage 1008 起）：
                      ItemsRepeater 直通整页宽（不设 MaxWidth——套了帽子列数就钉死，账号页原版没有这顶），
@@ -376,7 +417,7 @@
                         </ItemsRepeater.Layout>
                         <ItemsRepeater.ItemTemplate>
                             <DataTemplate x:DataType="vm:MusicWorkRow">
-                                <!-- 模板根本身不放大：悬停满 1 秒后浮起的是 GrowHost 里那枚详情卡。
+                                <!-- 模板根本身不放大：悬停满 0.5 秒后浮起的是 GrowHost 里那枚详情卡。
                                      Background 必须是 Transparent 而不是留空：PointerEntered/Exited 是
                                      直接事件、不吃冒泡，没背景的 Grid 不可命中，整条悬停都不会触发。
                                      Tag="{x:Bind}" 挂的是这一行的数据对象，元素→行从任意后代往上找它。
@@ -506,12 +547,16 @@
         </ScrollViewer>
 
         <!--
-            悬停满 1 秒浮起的详情卡（微软商店那套，与精选页同一形状）。宽与 Content 由代码按被悬停
+            悬停满 0.5 秒浮起的详情卡（微软商店那套，与精选页同一形状）。宽与 Content 由代码按被悬停
             的那张卡现给（ShowGrowCard），卡片长什么样在 Page.Resources 的 MusicGrowCardTemplate。
+            锚卡被列表任一条边切掉时，展开到位会有一截露在页外：那一路由缩放之外的平移把整张挪进窗口
+            （Canvas.Left/Top 仍是被悬停那枚卡的格子，挪的是变换不是位置），收回时再装"渐裁"落回卡面。
             滚轮要单独接（OnGrowFloatWheel）：浮层画在列表之外，滚轮事件冒泡不到 ScrollViewer，
             不接的话浮着一张卡就滚不动这一页。
         -->
-        <Canvas x:Name="GrowHost" Visibility="Collapsed">
+        <Canvas x:Name="GrowHost"
+                Grid.RowSpan="2"
+                Visibility="Collapsed">
             <!-- 替身：换卡时旧的那一枚浮层被搬到这一枚上继续演收缩（交接在 RetireIntoGhost）。
                  排在 GrowFloat 之前 → 新的那张盖在替身上面；不吃命中测试 → 收缩这一秒指针照样落到底下的卡。 -->
             <ContentPresenter x:Name="GrowGhost"
@@ -520,8 +565,13 @@
                               HorizontalContentAlignment="Stretch"
                               RenderTransformOrigin="0.5,0.5"
                               IsHitTestVisible="False">
+                <!-- 先缩放再平移（子项按顺序作用，原点对整组生效）：平移那一路只在"卡片被列表某条边切掉"时用，
+                     展开到位后整张浮层按 X/Y 挪进窗口，收起回 0。Canvas.Left/Top 永远等于卡片格子。 -->
                 <ContentPresenter.RenderTransform>
-                    <ScaleTransform />
+                    <TransformGroup>
+                        <ScaleTransform />
+                        <TranslateTransform />
+                    </TransformGroup>
                 </ContentPresenter.RenderTransform>
             </ContentPresenter>
 
@@ -534,7 +584,10 @@
                               PointerExited="OnGrowCardPointerExited"
                               Tapped="OnGrowCardTapped">
                 <ContentPresenter.RenderTransform>
-                    <ScaleTransform />
+                    <TransformGroup>
+                        <ScaleTransform />
+                        <TranslateTransform />
+                    </TransformGroup>
                 </ContentPresenter.RenderTransform>
             </ContentPresenter>
         </Canvas>
