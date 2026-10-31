@@ -204,6 +204,8 @@ public sealed partial class SettingsMcpAccessPage : Page
         GroupDialog.Title = string.Format(Strings.Get("Settings_McpGroupEditDialog/Title"), card.Name);
         GroupDialog.PrimaryButtonText = Strings.Get("Settings_McpGroupEditDialog/PrimaryButtonText");
         GroupDialog.XamlRoot = XamlRoot;
+        // 对话框不跟主窗运行期主题翻：显示前刷一次（Uno 的 ContentDialog 没有 Opening 事件，走不了 XAML 那条钩子）
+        GroupDialog.RequestedTheme = App.GetPopupTheme();
         _ = GroupDialog.ShowAsync();
     }
 
@@ -221,6 +223,8 @@ public sealed partial class SettingsMcpAccessPage : Page
         GroupDialog.Title = Strings.Get("Settings_McpGroupAddDialog/Title");
         GroupDialog.PrimaryButtonText = Strings.Get("Settings_McpGroupAddDialog/PrimaryButtonText");
         GroupDialog.XamlRoot = XamlRoot;
+        // 对话框不跟主窗运行期主题翻：显示前刷一次（Uno 的 ContentDialog 没有 Opening 事件，走不了 XAML 那条钩子）
+        GroupDialog.RequestedTheme = App.GetPopupTheme();
         _ = GroupDialog.ShowAsync();
     }
 

@@ -30,7 +30,7 @@
                 <!-- 接入配置：路径要整行可读，卡片用整宽布局；外观与 SettingsCard 同一套主题色。 -->
                 <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1" CornerRadius="4" Padding="16" Margin="0,0,0,10">
+                        BorderThickness="1" CornerRadius="4" Padding="16">
                     <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
@@ -154,34 +154,34 @@
                              这枚 12 是 ListViewItem 默认左右内边距（没在本机量过，列表那 1px 框也没算进去），
                              它是这条对齐线上唯一的旋钮——F5 后差多少就改这一处。 -->
                         <StackPanel x:Name="AccessHeader">
-                            <Grid ColumnSpacing="12" Padding="12,0,0,0">
+                            <Grid ColumnSpacing="0" Padding="32,0,0,0">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="2*" MinWidth="140" />
-                                    <ColumnDefinition Width="2*" MinWidth="210" />
-                                    <ColumnDefinition Width="150" />
-                                    <ColumnDefinition Width="56" />
-                                    <ColumnDefinition Width="144" />
-                                    <ColumnDefinition Width="40" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" x:Uid="Settings_McpColumnClient"
                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="60,0,0,0"/>
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
                                 <TextBlock Grid.Column="1" x:Uid="Settings_McpColumnAccount"
                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
                                 <TextBlock Grid.Column="2" x:Uid="Settings_McpColumnSeen"
                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
                                 <TextBlock Grid.Column="3" x:Uid="Settings_McpColumnCalls"
-                                           HorizontalAlignment="Right"
+                                           HorizontalAlignment="Center"
                                            Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <TextBlock Grid.Column="4" x:Uid="Settings_McpColumnPermission"
                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
                                 <TextBlock Grid.Column="5" x:Uid="Settings_McpColumnActions"
                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
                             </Grid>
                             <Border Height="1" Margin="0,6,0,0"
                                     Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
@@ -205,15 +205,15 @@
                                             BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
                                         <Grid ColumnSpacing="12">
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="2*" MinWidth="140" />
-                                                <ColumnDefinition Width="2*" MinWidth="210" />
-                                                <ColumnDefinition Width="150" />
-                                                <ColumnDefinition Width="56" />
-                                                <ColumnDefinition Width="144" />
-                                                <ColumnDefinition Width="40" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
 
-                                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
                                                 <TextBlock Text="{x:Bind Title, Mode=OneWay}"
                                                            TextTrimming="CharacterEllipsis"
                                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
@@ -227,7 +227,7 @@
                                             <!-- 账号格只摆头像、不写名字（悬停报名字）：这是该接入所有分组里出现过的账号。
                                                  选号不在这里做——用哪个号由 agent 调用时传 account，权限按该号所在的分组判。 -->
                                             <ItemsControl Grid.Column="1" VerticalAlignment="Center"
-                                                          HorizontalAlignment="Left"
+                                                          HorizontalAlignment="Center"
                                                           ItemsSource="{x:Bind Accounts, Mode=OneWay}">
                                                 <ItemsControl.ItemsPanel>
                                                     <ItemsPanelTemplate>
@@ -258,10 +258,11 @@
 
                                             <TextBlock Grid.Column="2" Text="{x:Bind SeenText, Mode=OneWay}"
                                                        VerticalAlignment="Center"
+                                                       HorizontalAlignment="Center"
                                                        Style="{StaticResource CaptionTextBlockStyle}"
                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                             <TextBlock Grid.Column="3" Text="{x:Bind CallsText, Mode=OneWay}"
-                                                       HorizontalAlignment="Right"
+                                                       HorizontalAlignment="Center"
                                                        VerticalAlignment="Center"
                                                        Style="{StaticResource CaptionTextBlockStyle}"
                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

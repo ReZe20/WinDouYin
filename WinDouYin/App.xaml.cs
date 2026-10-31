@@ -1,4 +1,6 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using WinDouYin.Contracts;
 using WinDouYin.Service;
 using WinDouYin.ViewModels;
@@ -56,9 +58,92 @@ namespace WinDouYin
         public App()
         {
             InitializeComponent();
+            ApplyStartupTheme();
             ViewModel = new SettingsViewModel(new ConfigService());
             TrackDisposedThrows();
             UnhandledException += (_, e) => LogException("xaml-unhandled", e.Exception);
+        }
+
+        // ==== 主题（跟随系统 / 浅色 / 深色，取值见 AppThemes）====
+
+        /// <summary>
+        /// 把存档那一档钉到<b>应用级</b>：只在这一刻合法——窗口还没建，官方那条"运行期写会抛
+        /// <c>NotSupportedException</c>"还没生效（Remarks 原文 "The theme can only be set when the app is started"）。
+        /// 图的是第一帧与所有弹层的基线就是用户选的那一档，不闪一下系统配色。
+        /// 「跟随系统」不写这枚属性，保持框架默认。
+        /// </summary>
+        private static void ApplyStartupTheme()
+        {
+            if (AppThemes.ToApplicationTheme(ConfigService.ReadStartupTheme()) is { } appTheme)
+            {
+                Current.RequestedTheme = appTheme;
+                Log("应用级主题(启动) " + appTheme);
+            }
+        }
+
+        /// <summary>按设置里的当前值给根元素刷一次（建窗与重置设置之后都走这里）。</summary>
+        public static void ApplyTheme() => ApplyRuntimeTheme(((App)Current).ViewModel.AppSettingsVM.Theme);
+
+        /// <summary>
+        /// 运行期换肤只认这一条路：<see cref="FrameworkElement.RequestedTheme"/> 写在主窗 Content 根上，
+        /// 整棵可视树跟着翻。弹层不在这棵树里，得各自开的时候补一次（见 <see cref="ApplyFlyoutTheme"/>）。
+        /// </summary>
+        public static void ApplyRuntimeTheme(string tag)
+        {
+            if (Shell?.Content is FrameworkElement root)
+            {
+                root.RequestedTheme = AppThemes.ToElementTheme(tag);
+                Log("主题已应用 " + tag);
+            }
+        }
+
+        /// <summary>当下该给弹层哪一档：读主窗根元素那枚（用户可能刚在设置里换过，应用级只管启动那一刻）。</summary>
+        public static ElementTheme GetPopupTheme() =>
+            Shell?.Content is FrameworkElement root ? root.RequestedTheme : ElementTheme.Default;
+
+        /// <summary>给弹层根显式刷一次；「跟随系统」时一个字都不写，保持系统配色。</summary>
+        public static void ApplyPopupTheme(FrameworkElement popupRoot)
+        {
+            ElementTheme theme = GetPopupTheme();
+            if (theme != ElementTheme.Default)
+            {
+                popupRoot.RequestedTheme = theme;
+            }
+        }
+
+        /// <summary>
+        /// Flyout / MenuFlyout 的 <c>Opened</c> 通用处理器（页面那头一行转发过来）。
+        /// 涂的对象是<b>弹层容器</b>而不是内容元素：底色由容器出，只涂内容会露出"容器一个色、内容另一个色"；
+        /// 所以要沿可视树往上找到 <see cref="FlyoutPresenter"/> 或 <see cref="MenuFlyoutPresenter"/> 为止，
+        /// 真找不到才兜底涂传进来的那一层。
+        /// </summary>
+        public static void ApplyFlyoutTheme(object sender, object e)
+        {
+            FrameworkElement? start = sender switch
+            {
+                Flyout flyout => flyout.Content as FrameworkElement,
+                MenuFlyout menu => menu.Items.OfType<FrameworkElement>().FirstOrDefault(),
+                _ => null,
+            };
+
+            if (start is null)
+            {
+                return;
+            }
+
+            DependencyObject? current = start;
+            for (int depth = 0; depth < 10 && current is not null; depth++)
+            {
+                if (current is FlyoutPresenter or MenuFlyoutPresenter)
+                {
+                    ApplyPopupTheme((FrameworkElement)current);
+                    return;
+                }
+
+                current = VisualTreeHelper.GetParent(current);
+            }
+
+            ApplyPopupTheme(start);
         }
 
         private static readonly string ExceptionLogPath = Path.Combine(
@@ -195,6 +280,10 @@ namespace WinDouYin
 
                 _window.Activate();
                 Log("Activate 已调");
+
+                // 建窗之后再给根元素刷一次（次序照 WE Tool）：应用级那一枚只管"第一帧与弹层的基线"，
+                // 运行期真正让整棵树翻档靠的是根上的 RequestedTheme，两者都要有。
+                ApplyTheme();
 
                 // 收藏夹在登录态就绪后立刻预取，悬停面板直接用缓存（读失败不影响首屏）
                 if (ViewModel.LoginVM.IsLoggedIn)

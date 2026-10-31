@@ -12,7 +12,9 @@
     <!-- 一条视频一个页面：两页常驻、轮流上场。场上一页在放，幕外一页候场预热下一条，
          换台就是把两页按滚轮方向对滑 250ms（和官方那套一致），所以不用 Frame 导航——
          页面切换自带的 SlideNavigationTransitionInfo 没有"从上往下"那一档，也没法做候场。 -->
-    <Grid x:Name="Host" Background="Black">
+    <!-- 舞台底不再铺黑，跟主窗那层亚克力走（视频本体仍旧不透明，只有黑边那圈改透出 backdrop）。
+         留 Background="Transparent" 而不是整个删掉：没背景的 Grid 不可命中，滚轮换台与拖拽会当场断。 -->
+    <Grid x:Name="Host" Background="Transparent">
         <Grid.Clip>
             <RectangleGeometry x:Name="HostClip" />
         </Grid.Clip>

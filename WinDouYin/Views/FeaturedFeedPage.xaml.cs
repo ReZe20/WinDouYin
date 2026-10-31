@@ -65,7 +65,7 @@ public sealed partial class FeaturedFeedPage : Page
     /// 继续收缩完 —— 浮卡只有 GrowFloat 一枚，被新卡占用就看不见"上一张收回去"这一动。
     /// 展开/收起只走缩放：起点 <see cref="GrowCardRestScale"/> 就是卡面本身的大小（第一帧必须与固态卡重合），
     /// 终点 <see cref="GrowCardScale"/>；缩放原点在封面中心，所以封面钉在原地、只有下面长出去。
-    /// 展开到位比卡面多的那两截（标题超出卡面那 40 的部分、以及卡面上根本没有的计数与 BGM）各自包在
+    /// 展开到位比卡面多的那两截（标题超出卡面那 40 的部分、以及卡面上根本没有的那几枚计数）各自包在
     /// <c>GrowTitle</c> / <c>GrowExtra</c> 里，第一帧按 <see cref="GrowCardTitleHeight"/> 与 0 收着，
     /// 盒子才正好等于卡面；随后用 <see cref="GrowExtraOpenMilliseconds"/> 撑到实测高度。
     /// 这两块的透明度全程不动。收缩是这套的反向：那两截的高度落回 Closed 与整层缩小同时跑。
@@ -1842,7 +1842,7 @@ public sealed partial class FeaturedFeedPage : Page
         }
 
         // 整层的透明度一动不动：浮层是实心卡片，淡入那一段会让底下的邻卡透上来。
-        // 多出来的那两截（标题超出部分、计数与 BGM）也只长高度，不动透明度。
+        // 多出来的那两截（标题超出部分、计数那一行）也只长高度，不动透明度。
         if (show)
         {
             // 展开：高亮满上（浮层打开的那一眼就是悬停档），两层都不做透明度动画
@@ -2152,6 +2152,9 @@ public sealed partial class FeaturedFeedPage : Page
             CopyText("https://www.douyin.com/video/" + id);
         }
     }
+
+    /// <summary>弹层挂在独立顶层、不跟着主窗根元素的运行期主题翻，开一次补一次（算法在 App.ApplyFlyoutTheme）。</summary>
+    private void ThemeRefresh_Opened(object sender, object e) => App.ApplyFlyoutTheme(sender, e);
 
     private async void OnOpenVideoInBrowser(object sender, RoutedEventArgs e)
     {

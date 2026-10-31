@@ -61,6 +61,8 @@ public sealed partial class FollowingPage : Page
 #if HAS_UNO
         // Skia 档的 Control.OnPointerWheelChanged 是空实现，重写永远不会被调，只能挂路由事件
         PointerWheelChanged += OnWheel;
+        // 同 ForYouPage：Uno 不登记 <Grid.Clip> 里那枚具名几何，字段为 null，缺就自造一枚。
+        HostClip ??= new RectangleGeometry();
 #endif
         ParkBack(1);
         SetStageClip(false);
@@ -892,6 +894,9 @@ public sealed partial class FollowingPage : Page
     private async void OnSortRecentClick(object sender, RoutedEventArgs e) => await ViewModel.SetSortAsync(1);
 
     private async void OnSortEarliestClick(object sender, RoutedEventArgs e) => await ViewModel.SetSortAsync(3);
+
+    /// <summary>弹层挂在独立顶层、不跟着主窗根元素的运行期主题翻，开一次补一次（算法在 App.ApplyFlyoutTheme）。</summary>
+    private void ThemeRefresh_Opened(object sender, object e) => App.ApplyFlyoutTheme(sender, e);
 
     private void OnUserItemClick(object sender, ItemClickEventArgs e)
     {

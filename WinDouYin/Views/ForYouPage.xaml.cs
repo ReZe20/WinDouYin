@@ -57,6 +57,11 @@ public sealed partial class ForYouPage : Page
         _back = PageB;
 #if HAS_UNO
         PointerWheelChanged += OnWheel;
+        // Uno 不把 <Grid.Clip> 里那枚具名 RectangleGeometry 登记进 NameScope，生成的字段是 null
+        // （Host 不是 null——上面第 69 行就在挂 Host.SizeChanged，页面也起来了）。于是换台那发
+        // SetStageClip(true) 当场 NRE，它后面的 Storyboard 与起播全被跳过，表现就是"一直转圈"。
+        // 这一档自己造一枚；不往 Host.Clip 上挂——静止态本来就要把 Clip 置 null（见下面那发 false）。
+        HostClip ??= new RectangleGeometry();
 #endif
 
         // 幕外那条一开始就摆到台下（不用 Collapsed：让播放表面保持活着，预热才有地方落）

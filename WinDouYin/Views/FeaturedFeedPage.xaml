@@ -26,7 +26,7 @@
           透明度全程不动 —— 两层每一格都要对得上，缺一项就是割裂；
         · 大卡仍把作者/标题压在封面上（媒体叠层，配 150px 黑色渐隐），悬停静音起播 + 2px 进度条保留。
         · 悬停满 1 秒浮一张详情卡（GrowHost 里那枚，盖在列表与页签条之上、不被视口裁掉），标题整条展开（不限行），
-          外加头像+作者、赞/评论/收藏/分享四个计数与 BGM，封面底边一条可点/可拖的播放进度条；
+          外加头像+作者、赞/评论/收藏/分享四个计数，封面底边一条可点/可拖的播放进度条；
           已经浮着一张时滑到邻卡只等 0.3 秒就换过去，
           旧的那一枚同时搬到替身（GrowGhost）上把收缩演完。
           展开/收缩只走缩放（起点 1.0 = 与卡面等大，终点见 GrowCardScale）：缩放原点在封面中心，曲线是 Fluent motion
@@ -36,7 +36,8 @@
           与整层缩小同时跑）。曲线、时长与这块的撑开节奏都在 .cs 顶部。
         · 浮起时原本那一层按透明度收掉（Opacity=0 只收卡面 CardFace —— WinUI 的 Visibility 没有 Hidden 这一档，
           Collapsed 会连格子一起收、同排卡片挪位；收带指针那层则会当场断掉悬停链），
-          浮卡底色是不透明的 PageBackdropBrush（页面真底，见 App.xaml）。大卡不浮起（它已经最大）。
+          浮卡那两层底用系统卡底画刷，底下垫一枚官方浮层背景板（AcrylicInAppFillColorDefaultBrush，
+          就是 FlyoutPresenter 自己那支底；App.xaml 里那支自造 #111111 已删，不再自己调色）。大卡不浮起（它已经最大）。
         · 小卡的悬停播放整段拿掉了（卡面覆盖层与浮卡内各一台 MediaPlayer）；"连弹两张后第三张不弹"的真凶
           是元素→行那张表缺条目，已改成模板根 Tag 挂数据对象，跟播放无关。大卡那台共享播放器原样保留。
         悬停/按下/焦点视觉全部交回 Button 自带的那套，代码不手搓颜色。
@@ -75,12 +76,12 @@
             <!-- 浮层外观：固态卡那两层底各摆一份，收缩时 crossfade（.cs 的 GrowFills / AddGrowFillFade）——
                  · GrowRestFill = 卡面没被指到时：CardBackgroundFillColorDefault + CardStrokeColorDefault；
                  · GrowHighlight = 卡面被指到（PointerOver）：ButtonBackgroundPointerOver + ButtonBorderBrushPointerOver。
-                 打开时高亮层满上、常态层收起；收缩时高亮淡出、常态淡入，落地点正好等于底下那张卡，
-                 替身撤掉时不会冒出一帧色差。最底下那枚是实心垫层：两支画刷都带透明度，不垫会透出
-                 底下的列表；颜色取 App 里的 PageBackdropBrush（页面真底），取 SolidBase 会亮一档。
-                 内容 Grid 的 Margin="1" 顶替原来的 1px 描边环，尺寸与以前一样。 -->
+                 打开时高亮层满上、常态层收起；收缩时高亮淡出、常态淡入，落地点正好等于底下那张卡。
+                 最底下那枚是浮层背景板：上面两支画刷都带透明度，不垫就会透出底下的列表。取的是系统给
+                 浮层自己用的那支（FlyoutPresenterBackground 就指向 AcrylicInAppFillColorDefaultBrush），
+                 不是自造色；高对比档它自己退实色。内容 Grid 的 Margin="1" 顶替原来的 1px 描边环，尺寸与以前一样。 -->
             <Grid>
-                <Border Background="{ThemeResource PageBackdropBrush}"
+                <Border Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
                         CornerRadius="{ThemeResource OverlayCornerRadius}" />
 
                 <Border x:Name="GrowRestFill"
@@ -337,23 +338,6 @@
                                                VerticalAlignment="Center" />
                                 </StackPanel>
                             </StackPanel>
-
-                            <StackPanel x:Name="GrowMusic"
-                                        Orientation="Horizontal"
-                                        Spacing="6"
-                                        Margin="0,4,0,0"
-                                        Visibility="{x:Bind MusicVisibility, Mode=OneWay}">
-                                <FontIcon FontSize="12"
-                                          Glyph="&#xE8D6;"
-                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                          VerticalAlignment="Center" />
-                                <TextBlock Text="{x:Bind MusicLine, Mode=OneWay}"
-                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                           MaxLines="1"
-                                           TextTrimming="CharacterEllipsis"
-                                           VerticalAlignment="Center" />
-                            </StackPanel>
                         </StackPanel>
                     </StackPanel>
                 </Grid>
@@ -466,7 +450,7 @@
                                             AutomationProperties.Name="{x:Bind Title}">
                                         <Button.ContextFlyout>
                                             <!-- 右键只放对象操作，不复刻底栏的播放/点赞 -->
-                                            <MenuFlyout>
+                                            <MenuFlyout Opened="ThemeRefresh_Opened">
                                                 <MenuFlyoutItem x:Uid="Featured_CopyLink"
                                                                 Tag="{x:Bind Id}"
                                                                 Click="OnCopyVideoLink" />

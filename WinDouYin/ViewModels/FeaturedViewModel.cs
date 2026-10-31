@@ -45,16 +45,12 @@ public sealed class FeaturedRow : INotifyPropertyChanged
 
     public string DurationText => Clock(Card.DurationMs);
 
-    /// <summary>下面四组是浮起的详情卡才用得到的：卡面只摆点赞，悬停展开才把评论/收藏/分享与 BGM 摊开。</summary>
+    /// <summary>下面几枚是浮起的详情卡才用得到的：卡面只摆点赞，悬停展开才把评论/收藏/分享摊开。</summary>
     public string CommentText => CountText.FormatCn(Card.Comment);
 
     public string CollectText => CountText.FormatCn(Card.Collect);
 
     public string ShareText => CountText.FormatCn(Card.Share);
-
-    public string MusicLine => Card.Music;
-
-    public Visibility MusicVisibility => Card.Music.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>小卡时长角标：没有时长（图文/异常）时不摆空胶囊；大卡不摆。</summary>
     public Visibility DurationVisibility =>
