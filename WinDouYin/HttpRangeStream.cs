@@ -195,7 +195,8 @@ internal sealed partial class HttpRangeStream : Stream
     /// 整段下载到指定文件（右键菜单「保存视频」用）：同一套 UA/Referer，但**不带 Range**，
     /// 让服务端直接给完整 200。失败或取消时删掉半截文件，别在用户选的文件夹里留个坏 mp4。
     /// </summary>
-    public static async Task DownloadToFileAsync(string url, string path, IProgress<long>? progress, CancellationToken ct)
+    public static async Task DownloadToFileAsync(
+        string url, string path, IProgress<WinDouYin.Service.DownloadTick>? progress, CancellationToken ct)
     {
         bool created = false;
         try
@@ -206,17 +207,19 @@ internal sealed partial class HttpRangeStream : Stream
                 .ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
 
+            // 总长只有服务端肯给才有（Content-Length）；不给就报 0，界面那格退成不确定进度条。
+            long total = response.Content.Headers.ContentLength ?? 0;
             await using Stream body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true);
             created = true;
             byte[] buffer = new byte[81920];
-            long total = 0;
+            long total_got = 0;
             int got;
             while ((got = await body.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
             {
                 await file.WriteAsync(buffer.AsMemory(0, got), ct).ConfigureAwait(false);
-                total += got;
-                progress?.Report(total);
+                total_got += got;
+                progress?.Report(new WinDouYin.Service.DownloadTick(total_got, total));
             }
         }
         catch

@@ -25,7 +25,7 @@ public sealed record ShareCard(
 /// 要分享的**那一条评论**：带上它，分享卡就发成官方的 105（评论卡：评论原文在上、视频卡在下）。
 /// <see cref="ImageUrl"/> 是评论带图时那张图的地址（没有就空，纯文字评论卡）。
 /// </summary>
-public sealed record CommentShare(string Cid, string Text, string Author, string ImageUrl);
+public sealed record CommentShare(string Cid, string Text, string Author, string ImageUrl, string SecUid = "");
 
 /// <summary>"直接打开这条"的结果：拿得到的播放地址 + 头几条评论 + 一句话说明。</summary>
 public sealed record OpenResult(string Id, string Desc, string Play, string Stats, IReadOnlyList<string> Comments, string Note);
@@ -232,6 +232,28 @@ public sealed record ImMessage(
 
 /// <summary>一页历史消息 + 下一页游标（这一页最老那条的排序时间）。</summary>
 public sealed record ImMessagePage(IReadOnlyList<ImMessage> Items, long MinSortUs, bool HasMore);
+
+/// <summary>
+/// 引用回复要交给服务端的那几格：被引用那条的 server id 与正文、按类型做成的一行摘要、
+/// 发送者三件套，以及"是不是自己那条"（官网据此在 hint 里记 scene_type 1/2）。
+/// 界面只交回"这一条"，形状由取数层拼——与 <see cref="IDouyinFeed.ImForwardAsync"/> 同一口径。
+/// </summary>
+public sealed record ImRefer(
+    long ServerId, int MessageType, string ContentJson, string Summary,
+    string SenderUid, string SenderSecUid, string SenderName, bool IsMine, long Index = 0);
+
+/// <summary>合并转发选中的那一条：消息本体 + 界面上显示的那个发送者名字（备注优先，
+/// 与聊天窗口里看到的一致——卡片预览行照它写，不让取数层再猜一遍人名）。</summary>
+public sealed record ImMergeItem(ImMessage Message, string NickName);
+
+/// <summary>
+/// 点开一张 136「聊天记录」卡读出的一条。<see cref="Message"/> 是那条消息的本体（正文与原
+/// <see cref="ImMessage.MessageType"/> 都照线上那具带回来，界面按普通消息那一套画），
+/// <see cref="NickName"/> 是卡片索引 <c>list_content</c> 里给的那个名字（认不到就是空串），
+/// <see cref="Summary"/> 非空代表这一条按官网口径**不画正文**、只出这一行
+/// （被撤回、对我不可见、服务端标了降级/隐藏的那几种）。
+/// </summary>
+public sealed record ImMergeRecord(ImMessage Message, string NickName, string Summary);
 
 /// <summary>私信对象资料。备注优先上屏。</summary>
 public sealed record ImContact(string Uid, string SecUid, string Nickname, string RemarkName, string AvatarUrl)

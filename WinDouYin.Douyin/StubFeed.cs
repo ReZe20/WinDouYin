@@ -31,6 +31,8 @@ public sealed class StubFeed : IDouyinFeed
 
     public string MyAvatarUrl => string.Empty;
 
+    public string MyNickname => string.Empty;
+
     public string CurrentAccountUid => string.Empty;
 
     public Task RefreshLoginStateAsync(CancellationToken ct = default) => Task.CompletedTask;
@@ -281,6 +283,30 @@ public sealed class StubFeed : IDouyinFeed
     public Task<(bool Ok, long ServerId, string Note, string Content)> ImSendImageAsync(
         ImConversation conversation, byte[] data, string fileName, CancellationToken ct) =>
         Task.FromResult((false, 0L, Msg, string.Empty));
+
+    public Task<(bool Ok, long ServerId, string Note)> ImForwardAsync(
+        ImConversation conversation, string contentJson, int messageType, CancellationToken ct) =>
+        Task.FromResult((false, 0L, Msg));
+
+    public Task<(bool Ok, long ServerId, string Note)> ImReplyAsync(
+        ImConversation conversation, string text, ImRefer refer, CancellationToken ct) =>
+        Task.FromResult((false, 0L, Msg));
+
+    public Task<(bool Ok, string Note)> ImRecallAsync(
+        ImConversation conversation, long serverMessageId, CancellationToken ct) =>
+        Task.FromResult((false, Msg));
+
+    public Task<(bool Ok, string Note)> ImDeleteAsync(
+        ImConversation conversation, long messageId, CancellationToken ct) =>
+        Task.FromResult((false, Msg));
+
+    public Task<(bool Ok, long ServerId, string Note)> ImMergeForwardAsync(
+        ImConversation conversation, IReadOnlyList<ImMergeItem> items, CancellationToken ct) =>
+        Task.FromResult((false, 0L, Msg));
+
+    public Task<(bool Ok, IReadOnlyList<ImMergeRecord> Items, string Note)> ImMergeOpenAsync(
+        ImConversation conversation, ImMessage card, CancellationToken ct) =>
+        Task.FromResult((false, (IReadOnlyList<ImMergeRecord>)[], Msg));
 
     public Task<IReadOnlyList<ImSticker>> ImStickersAsync(bool force, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<ImSticker>>([]);

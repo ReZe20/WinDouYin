@@ -54,7 +54,7 @@ public sealed record CommentItem(
     string Id, string Author, string Text, int Digg, int CreateTime,
     string Avatar = "", int ReplyTotal = 0,
     IReadOnlyList<CommentImageItem>? Images = null, CommentStickerItem? Sticker = null,
-    bool Liked = false, bool Buried = false, int Status = 1, string AuthorUid = "");
+    bool Liked = false, bool Buried = false, int Status = 1, string AuthorUid = "", string AuthorSecUid = "");
 
 /// <summary>
 /// 一页评论。<see cref="Cursor"/> 是下一页要传回的游标；
@@ -70,7 +70,7 @@ public sealed record ReplyItem(
     string Id, string Author, string Text, int Digg, int CreateTime,
     string Avatar = "", string ReplyToId = "", int Level = 0,
     IReadOnlyList<CommentImageItem>? Images = null, CommentStickerItem? Sticker = null,
-    bool Liked = false, bool Buried = false, int Status = 1, string AuthorUid = "");
+    bool Liked = false, bool Buried = false, int Status = 1, string AuthorUid = "", string AuthorSecUid = "");
 
 /// <summary>
 /// 评论要带的那张图——不是文件，是**直传完换回来的资源号**。

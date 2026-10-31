@@ -23,6 +23,10 @@ public interface IDouyinFeed
 
     string MyAvatarUrl { get; }
 
+    /// <summary>自己的昵称（登录后取到才有，没取到是空串）。引用回复与合并转发那张卡的署名要用它，
+    /// 不能拿界面上那枚「我」顶替——那字是给自己看的，发出去对方就看见一个「我」。</summary>
+    string MyNickname { get; }
+
     Task RefreshLoginStateAsync(CancellationToken ct = default);
 
     Task<string> EnsureMyIdentityAsync(CancellationToken ct);
@@ -252,6 +256,44 @@ public interface IDouyinFeed
     /// </summary>
     Task<(bool Ok, long ServerId, string Note, string Content)> ImSendImageAsync(
         ImConversation conversation, byte[] data, string fileName, CancellationToken ct);
+
+    /// <summary>
+    /// 转发一条已经存在的消息（写）：把它从服务端读回来的正文 JSON 与原 message_type 原样再发一遍。
+    /// 正文形状是取数层的知识，界面只交回"这一条"，不自己拼形状。
+    /// </summary>
+    Task<(bool Ok, long ServerId, string Note)> ImForwardAsync(
+        ImConversation conversation, string contentJson, int messageType, CancellationToken ct);
+
+    /// <summary>
+    /// 引用回复（官网菜单第一项「回复」）：正文仍是文本那具，只把 aweType 换成 703，
+    /// 并带上 <paramref name="refer"/> 让服务端摊出被引用那条的灰条。发出去的样子以服务端读回为准。
+    /// </summary>
+    Task<(bool Ok, long ServerId, string Note)> ImReplyAsync(
+        ImConversation conversation, string text, ImRefer refer, CancellationToken ct);
+
+    /// <summary>撤回自己发的那条（imapi 命令 702）。能不能撤由服务端判，超窗那句原样上屏。</summary>
+    Task<(bool Ok, string Note)> ImRecallAsync(ImConversation conversation, long serverMessageId, CancellationToken ct);
+
+    /// <summary>只从自己这边删掉一条（imapi 命令 701），对方那条不动。服务端不删消息本体，
+    /// 只给这一侧打上可见性名单，取数层读回来时筛掉，所以界面不需要知道这条是谁发的。</summary>
+    Task<(bool Ok, string Note)> ImDeleteAsync(ImConversation conversation, long messageId, CancellationToken ct);
+
+    /// <summary>
+    /// 合并转发（官网多选那条）：先向 <c>im_communication/merge_msg_card/prepare/</c> 登记这一批
+    /// 换回服务端校验过的正文与 send_id，再按 message_type=136 发那张"聊天记录"卡。
+    /// 少第一步服务端不收，所以这一发没有"直接发 136"的捷径。
+    /// </summary>
+    Task<(bool Ok, long ServerId, string Note)> ImMergeForwardAsync(
+        ImConversation conversation, IReadOnlyList<ImMergeItem> items, CancellationToken ct);
+
+    /// <summary>
+    /// 点开一张 136「聊天记录」卡（读）：卡片正文里的 <c>upload_key_list[].key</c> 逐枚向
+    /// <c>im_communication/merge_msg_card/get_object_url/</c> 换下载地址，取回的密文按卡片自带的
+    /// <c>skey</c> 解开（与私信图片同一套 AES-GCM 口径），得到这一批消息；正文里内联的那几条一并带回。
+    /// 界面只交回这张卡片，地址、钥匙、分片怎么拼都由取数层管。
+    /// </summary>
+    Task<(bool Ok, IReadOnlyList<ImMergeRecord> Items, string Note)> ImMergeOpenAsync(
+        ImConversation conversation, ImMessage card, CancellationToken ct);
 
     Task<IReadOnlyList<ImSticker>> ImStickersAsync(bool force, CancellationToken ct);
 

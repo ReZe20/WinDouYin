@@ -84,6 +84,7 @@ public sealed partial class MainWindow : Window
         // Uno 没实现 FlyoutBase.ShouldConstrainToRootBounds（Uno0001 打在生成的 InitializeComponent 上），
         // 而 XAML 不能条件编译，所以只有 Windows 侧设它，Linux 侧连调用都不出现。
         SuggestFlyout.ShouldConstrainToRootBounds = true;
+        DownloadFlyout.ShouldConstrainToRootBounds = true;
 #endif
 
         // 搜索历史胶囊的换行布局按档各给一枚（同上一条的理由：XAML 不能条件编译，而这枚布局要在
@@ -143,6 +144,23 @@ public sealed partial class MainWindow : Window
         AccountBadgeHost.MessagesRequested += OnMessagesRequested;
         MessagesLayer.ShareOpenRequested += OnShareOpenRequested;
         LoginOverlayPanel.DismissRequested += CloseLoginDialog;
+
+        // 顶栏那颗下载格：谁发起一次下载就往 DownloadTracker 挂一行，这里只负责画它、决定图标露不露，
+        // 以及把「取消」「收起已完成的」两颗按钮接回那一行。账本空了图标收掉，不占顶栏。
+        DownloadList.ItemsSource = DownloadTracker.Jobs;
+        DownloadTracker.Changed += OnDownloadsChanged;
+        // 图标刚"拉出"那一拍排版还没落定，ApplyDownloadIcon 里那发 nudge 量到的还是 0×0（补不进账）；
+        // 等它自己把尺寸报出来再补一发，才是"看得见也点得动"。
+        DownloadTrayButton.SizeChanged += (_, _) => NudgeDragRegions();
+        DownloadFlyout.Opened += (_, _) => _downloadFlyoutOpen = true;
+        // 收表就算"看过了"：在开着的当口不撤按钮（一撤弹层就没了挂靠），关掉这一拍才记账重画。
+        DownloadFlyout.Closed += (_, _) =>
+        {
+            _downloadFlyoutOpen = false;
+            _downloadsSeen = true;
+            ApplyDownloadIcon();
+        };
+        OnDownloadsChanged();
 #if HAS_UNO
         // Uno 6.7.135 的 ContentDialog 没 ShowAsync 之前不会自己藏起来（本机实测：启动帧上登录卡片
         // 就是亮的，而 WinUI 3 同一份 XAML 是空的）。这里只给 Skia 档补这一刀，开合由下面
@@ -430,6 +448,74 @@ public sealed partial class MainWindow : Window
     {
         MessagesSplit.IsPaneOpen = true;
         _ = MessagesLayer.OpenAsync();
+    }
+
+    /// <summary>顶栏下载图标的一本状态账。
+    /// 「有没有在下的」决定露，「下完那批看过没有」决定收——用户点开一次进度表（<see cref="_downloadsSeen"/>）
+    /// 就把那一批完成当成看过了，图标收回；账上没行时本来就没什么可露。</summary>
+    private bool _downloadsSeen = true;
+
+    private bool _downloadsWasRunning;
+
+    private bool _downloadFlyoutOpen;
+
+    /// <summary>下载账本变了就重算：露不露图标、要不要那颗小点、「收起」按钮和空提示。
+    /// 「收起」还在下的时候先藏掉，免得手一滑把正在下的那条从屏上摘了（摘了就只能等它自己落定）。</summary>
+    private void OnDownloadsChanged()
+    {
+        bool running = DownloadTracker.HasRunning;
+
+        // 最后一条正好在这一步落定：这一批"下完了"还没人看过，seen 归 false，图标得继续留着。
+        if (_downloadsWasRunning && !running)
+        {
+            _downloadsSeen = false;
+        }
+
+        _downloadsWasRunning = running;
+        if (DownloadTracker.Jobs.Count == 0)
+        {
+            _downloadsSeen = true;
+        }
+
+        DownloadClearButton.Visibility = running ? Visibility.Collapsed : Visibility.Visible;
+        DownloadActiveDot.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+        DownloadEmpty.Visibility = DownloadTracker.Jobs.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+        ApplyDownloadIcon();
+    }
+
+    /// <summary>按 <see cref="_downloadsSeen"/> 那本账画图标：有行且（还在下 或 下完还没人看过）才露。
+    /// 进度表开着的时候不动这一条——按钮一收，Flyout 就没了挂靠；收表那一拍再补画。</summary>
+    private void ApplyDownloadIcon()
+    {
+        if (_downloadFlyoutOpen)
+        {
+            return;
+        }
+
+        bool show = DownloadTracker.Jobs.Count > 0 && (DownloadTracker.HasRunning || !_downloadsSeen);
+        Visibility next = show ? Visibility.Visible : Visibility.Collapsed;
+        if (DownloadTrayButton.Visibility == next)
+        {
+            return;
+        }
+
+        DownloadTrayButton.Visibility = next;
+
+        // 顶栏命中区整本账归我们记，一颗钮一块矩形（见 SetRegionsForCustomTitleBar 那段）：
+        // 刚露出来的这块还不在这次的账里，不补一笔就是"看得见点不动，按下变拖窗"。
+        NudgeDragRegions();
+    }
+
+    private void OnDownloadClearClick(object sender, RoutedEventArgs e) => DownloadTracker.ClearFinished();
+
+    /// <summary>那一行的「取消」：掐它自己的令牌。半截文件由下载链删（只删它刚创建的那一枚，
+    /// 撞名的别人的文件一律不碰），所以这里不管磁盘上的事。</summary>
+    private void OnDownloadCancelClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: DownloadJob job })
+        {
+            job.Cancel();
+        }
     }
 
     private void OnMessagesCloseClick(object? sender, EventArgs e) => CloseMessagesPane();
@@ -1374,7 +1460,9 @@ public sealed partial class MainWindow : Window
         if (AppTitleBar.Visibility == Visibility.Visible)
         {
             // 顶栏在场：中间那颗搜索框、右边那颗账号格要能点；返回键进场了也得挖（它在模板里，只能按名找）。
+            // 下载格平时收着，AddPassthrough 量到 0×0 自己跳过；露出来那一拍由 SizeChanged 再补一发。
             AddPassthrough(rects, TitleBarSearchBox, scale);
+            AddPassthrough(rects, DownloadTrayButton, scale);
             AddPassthrough(rects, AccountBadgeHost, scale);
             if (AppTitleBar.IsBackButtonVisible)
             {

@@ -7,6 +7,7 @@
     xmlns:controls="using:WinDouYin.Controls"
     xmlns:ui="using:Microsoft.UI.Xaml"
     xmlns:vm="using:WinDouYin.ViewModels"
+    xmlns:svc="using:WinDouYin.Service"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
@@ -439,10 +440,132 @@
                  inset 折算成 DIP 占位），所以这里一道 margin 都不要——手搓顶栏时代补的那道 184 已经销账，
                  实测账目见 MainWindow.SetRegionsForCustomTitleBar 上方注释。 -->
             <TitleBar.RightHeader>
-                <controls:AccountBadge x:Name="AccountBadgeHost"
-                                       VerticalAlignment="Center"
-                                       HorizontalAlignment="Right"
-                                       Margin="0,0,0,0"/>
+                <!-- 下载格现在挂在头像左边：有任务才"拉出"这颗图标，点开就是进度表，
+                   下完先留着、等用户点开看过一次才收，账上空了不露——露收的账在
+                   MainWindow.xaml.cs 的 ApplyDownloadIcon（判据只有 DownloadTracker 一本）。
+                   一颗 32 的钮让顶栏右边宽出 34 DIP：左垫的 MaxWidth=200 本来就是按"右边 175~220 之间浮"
+                   留的量，下载那阵搜索框中心偏左一点点，可接受；命中区在 SetRegionsForCustomTitleBar
+                   给它补了一格（漏挖的表现是"看得见点不动，按下变拖窗"）。 -->
+                <StackPanel Orientation="Horizontal"
+                            Spacing="2"
+                            VerticalAlignment="Center">
+                    <Button x:Name="DownloadTrayButton"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Width="32"
+                            Height="32"
+                            Padding="0"
+                            VerticalAlignment="Center"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            ToolTipService.ToolTip="下载进度"
+                            Visibility="Collapsed">
+                        <Button.Flyout>
+                            <Flyout x:Name="DownloadFlyout"
+                                    Placement="BottomEdgeAlignedRight">
+                                <!-- ShouldConstrainToRootBounds 与 SuggestFlyout 同一口径：Uno 没实现这枚属性
+                                     （Uno0001 会打在生成的 InitializeComponent 上），所以只在 Windows 侧由代码设。 -->
+                                <StackPanel Width="320" Spacing="6">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="下载"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center" />
+                                        <Button x:Name="DownloadClearButton"
+                                                Grid.Column="1"
+                                                Padding="8,3,8,4"
+                                                FontSize="12"
+                                                Content="收起已完成的"
+                                                Click="OnDownloadClearClick" />
+                                    </Grid>
+                                    <!-- 行模板一字未动，只是从左下角那格搬进来；超过五来条自己滚。 -->
+                                    <ScrollViewer MaxHeight="300"
+                                                  Padding="0,0,12,0"
+                                                  HorizontalScrollMode="Disabled"
+                                                  VerticalScrollBarVisibility="Auto">
+                                        <ItemsControl x:Name="DownloadList">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="svc:DownloadJob">
+                                                    <Grid ColumnSpacing="8" Padding="0,5,0,0">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel Grid.Column="0" Spacing="3">
+                                                            <Grid ColumnSpacing="6">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*" />
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBlock Grid.Column="0"
+                                                                           Text="{x:Bind Name, Mode=OneWay}"
+                                                                           FontSize="12"
+                                                                           MaxLines="1"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock Grid.Column="1"
+                                                                           Text="{x:Bind PhaseText, Mode=OneWay}"
+                                                                           FontSize="12"
+                                                                           Opacity="0.72" />
+                                                            </Grid>
+                                                            <ProgressBar x:Name="DownloadBar"
+                                                                         Height="3"
+                                                                         Maximum="1"
+                                                                         Value="{x:Bind Percent, Mode=OneWay}"
+                                                                         IsIndeterminate="{x:Bind Indeterminate, Mode=OneWay}" />
+                                                            <TextBlock Text="{x:Bind Detail, Mode=OneWay}"
+                                                                       FontSize="11"
+                                                                       Opacity="0.66"
+                                                                       MaxLines="2"
+                                                                       TextTrimming="CharacterEllipsis" />
+                                                        </StackPanel>
+                                                        <Button Grid.Column="1"
+                                                                Width="32"
+                                                                Height="32"
+                                                                Padding="0"
+                                                                VerticalAlignment="Center"
+                                                                Content="&#xE711;"
+                                                                FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                                                FontSize="12"
+                                                                Visibility="{x:Bind Running, Mode=OneWay}"
+                                                                ToolTipService.ToolTip="取消这一条"
+                                                                Click="OnDownloadCancelClick" />
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                    <!-- 开着表的时候点了「收起已完成的」，账上就空了——给一句人话，别剩一片空白 -->
+                                    <TextBlock x:Name="DownloadEmpty"
+                                               Text="没有正在进行的下载"
+                                               FontSize="12"
+                                               Opacity="0.66"
+                                               Visibility="Collapsed" />
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                        <Grid Width="32" Height="32">
+                            <FontIcon FontSize="14"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center"
+                                      Glyph="&#xE896;" />
+                            <!-- 还在下的时候右上角点一颗：不点开也知道有活干 -->
+                            <Ellipse x:Name="DownloadActiveDot"
+                                     Width="6"
+                                     Height="6"
+                                     Margin="0,5,5,0"
+                                     HorizontalAlignment="Right"
+                                     VerticalAlignment="Top"
+                                     Fill="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                     Visibility="Collapsed" />
+                        </Grid>
+                    </Button>
+                    <controls:AccountBadge x:Name="AccountBadgeHost"
+                                           VerticalAlignment="Center"
+                                           HorizontalAlignment="Right"
+                                           Margin="0,0,0,0"/>
+                </StackPanel>
             </TitleBar.RightHeader>
         </TitleBar>
 
