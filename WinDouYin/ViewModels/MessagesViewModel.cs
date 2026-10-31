@@ -94,6 +94,34 @@ public sealed class MessageRow
     }
 }
 
+/// <summary>会话行的种类：右键菜单按它摆项（照官网——文字有复制、分享卡有下载、贴纸有表情添加）。</summary>
+public enum ChatKind
+{
+    /// <summary>纯文字（type 7/714）。</summary>
+    Text,
+
+    /// <summary>图片（type 27）。</summary>
+    Photo,
+
+    /// <summary>表情包贴纸（type 5）。</summary>
+    Sticker,
+
+    /// <summary>分享卡：视频 8/77、视频评论 105、作品 110、图文 68。</summary>
+    Share,
+
+    /// <summary>聊天记录卡（type 136，合并转发那张）：整张卡可点，点开走取数层那条分片链。</summary>
+    Merge,
+
+    /// <summary>没单独接渲染的类型（未知类型……）：只出那一行人话，动作按最小集摆。</summary>
+    Plain,
+
+    /// <summary>系统提示（type 1/1001）：没有任何一手菜单。</summary>
+    System,
+
+    /// <summary>撤回提示那行小字：本身不是可操作的消息，菜单不给；点它看原文那条链照旧。</summary>
+    Recall,
+}
+
 /// <summary>
 /// 聊天窗里的一条消息。正文 JSON 按消息类型拆成：文本（含 [码] → 表情图）、表情包、
 /// 图片、分享卡片、系统提示；界面按可见性挑一种画。界面是「会话行」——没有彩色气泡，
@@ -120,17 +148,37 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     /// <param name="findSticker">按地址回认表情资源的口子（VM 给）：正文没带 <c>image_id</c> 的老消息靠它才认得出收藏要的那枚 id。</param>
     /// <param name="localPhoto">自己刚发出去那张图的本地解码结果：发送回执里不带可解码的地址，
     /// 先拿本地这份画，免得气泡显示成「[图片]」；下次读历史会被服务端的地址替掉。</param>
+    /// <param name="mergeNick">聊天记录卡里读出的那一条带的昵称（卡片作者写进 <c>list_content</c> 的那份）：
+    /// 只在"这条记录不是当前会话的"时用它当名字，与官网把它当最后一级兜底同一取向；普通聊天行传空串。</param>
+    /// <param name="mergeSummary">取数层判"这一条不画正文"时给的那句摘要（撤回、对我不可见、服务端标了降级）：
+    /// 非空就把正文那一格换成它——与官网合并列表里那行 summary 同一处置。普通聊天行传空串。</param>
     public ChatMessageRow(
         ImMessage message, ImConversation conversation,
         ImContact? sender = null, bool showSenderName = true, string quoteSender = "", ImageSource? localPhoto = null,
         bool sending = false, bool recallExpanded = false, string recallOriginal = "",
-        Func<string, string, ImSticker?>? findSticker = null)
+        Func<string, string, ImSticker?>? findSticker = null, string mergeNick = "", string mergeSummary = "")
     {
         _findSticker = findSticker;
         IsMine = message.IsMine;
         IsRecallNotice = message.MessageType == 40001 && message.RecallTargetServerId > 0;
         IsSystem = message.MessageType is 1 or 1001 || IsRecallNotice;
         IsGroup = conversation.Type == 2;
+        Kind = IsRecallNotice
+            ? ChatKind.Recall
+            : IsSystem
+                ? ChatKind.System
+                : message.MessageType switch
+                {
+                    5 => ChatKind.Sticker,
+                    27 => ChatKind.Photo,
+                    7 or 714 => ChatKind.Text,
+                    8 or 68 or 77 or 105 or 110 => ChatKind.Share,
+                    136 => ChatKind.Merge,
+                    _ => ChatKind.Plain,
+                };
+        MessageType = message.MessageType;
+        RawContent = message.Content;
+        Source = message;
         _recallExpanded = recallExpanded;
         _recallOriginal = recallOriginal;
         ServerId = message.ServerId;
@@ -149,15 +197,21 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
 
         // 1:1 里对方的名字取会话标题；自己的写「我」。群聊里拿不到成员资料时留空，
         // 发言头整行收起（头像仍是群头像/首字），不要编一个假名字。
-        SenderName = IsMine
+        string ownName = IsMine
             ? "我"
             : IsGroup
                 ? sender?.DisplayName ?? string.Empty
                 : conversation.Title;
+        // 聊天记录卡里读出的那几条来自**别的**会话时，当前会话的标题与群成员表都对不上人，
+        // 这一格就用卡片作者写下的那份昵称（官网同一取向：认不到 participant 才回 list_content）。
+        bool foreignConv = conversation.Id.Length > 0
+            && message.ConversationId.Length > 0
+            && message.ConversationId != conversation.Id;
+        SenderName = foreignConv && mergeNick.Length > 0 ? mergeNick : ownName;
         bool header = !IsSystem && showSenderName;
-        PeerHeaderVisibility = header && !IsMine ? Visibility.Visible : Visibility.Collapsed;
+        _peerHeader = header && !IsMine;
+        PeerHeaderVisibility = _peerHeader ? Visibility.Visible : Visibility.Collapsed;
         MineHeaderVisibility = header && IsMine ? Visibility.Visible : Visibility.Collapsed;
-        PeerAvatarVisibility = PeerHeaderVisibility;
         MineAvatarVisibility = MineHeaderVisibility;
         PeerNameVisibility = PeerHeaderVisibility == Visibility.Visible && SenderName.Length > 0
             ? Visibility.Visible
@@ -182,6 +236,18 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         QuoteVisibility = QuoteText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         Parse(message, localPhoto);
+
+        // 取数层判"这一条不画正文"的那几条：正文那格整个换成它给的那句话，几种卡片一律收起。
+        // 放在 Parse 之后而不是之前——这一格的取舍只看服务端给的事实，不靠正文猜。
+        if (mergeSummary.Length > 0)
+        {
+            Kind = ChatKind.Plain;
+            MergeVisibility = Visibility.Collapsed;
+            ShareVisibility = Visibility.Collapsed;
+            StickerVisibility = Visibility.Collapsed;
+            PhotoVisibility = Visibility.Collapsed;
+            ShowPlain(mergeSummary);
+        }
     }
 
     public bool IsMine { get; }
@@ -190,6 +256,39 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
 
     /// <summary>撤回提示（type=40001 且带 target server id）：画成「名称 已撤销」的小字，点一下看原文。</summary>
     public bool IsRecallNotice { get; }
+
+    /// <summary>这一行的种类——右键菜单按它摆项（照官网：文字给复制、分享卡给下载、贴纸给表情添加）。</summary>
+    public ChatKind Kind { get; private set; } = ChatKind.Plain;
+
+    /// <summary>服务端那条消息类型的原值（转回去时要照它当 message_type，不靠 Kind 反推）。</summary>
+    public int MessageType { get; }
+
+    /// <summary>正文 JSON 原文：转发一条已有消息要照原样再发一遍，不重新拼形状。</summary>
+    public string RawContent { get; private set; } = string.Empty;
+
+    /// <summary>这一行背后那条消息的原样。回复要带它的正文与发送者三件套、合并转发要把整批
+    /// 带回取数层——都从这里取，界面上不重拼形状。（构造器参数进不了字段初始化器，所以在构造器里赋。）</summary>
+    internal ImMessage Source { get; }
+
+    /// <summary>能进菜单的判据都收在这里：一条能不能来这一手，只看这一行本身的事实，
+    /// 不在菜单那侧再补一遍条件——两边各判一次，迟早判出两个答案。</summary>
+    /// <remarks>系统提示与撤回提示那行小字没有任何一手；撤回只给自己的消息（对方的撤不了）；
+    /// 下载只给真拿得出视频 id 的分享卡和图片；复制只给真有字的文字行。</remarks>
+    public bool CanReply => !IsSystem && !IsRecallNotice;
+
+    public bool CanCopy => Kind == ChatKind.Text && Text.Length > 0;
+
+    public bool CanShare => !IsSystem && !IsRecallNotice;
+
+    public bool CanSelect => !IsSystem && !IsRecallNotice && ServerId > 0;
+
+    public bool CanDownload => Kind == ChatKind.Photo
+        ? PhotoSourceUrl.Length > 0
+        : Kind == ChatKind.Share && ShareVideoId.Length > 0;
+
+    public bool CanRecall => IsMine && ServerId > 0 && !IsSystem && !IsRecallNotice;
+
+    public bool CanDelete => ServerId > 0 && !IsSystem && !IsRecallNotice;
 
     /// <summary>「名称 已撤销」那行小字的可见性；展开原文时收起。</summary>
     public Visibility RecallVisibility { get; private set; } = Visibility.Collapsed;
@@ -264,9 +363,50 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
 
     public Visibility MineHeaderVisibility { get; }
 
-    public Visibility PeerAvatarVisibility { get; }
+    private readonly bool _peerHeader;
+
+    /// <summary>对方头像那一格：多选进行中让位给行首的勾选框（自己的消息那一格本来就是空的，勾选框直接落在那里）。</summary>
+    public Visibility PeerAvatarVisibility => _selectMode
+        ? Visibility.Collapsed
+        : _peerHeader ? Visibility.Visible : Visibility.Collapsed;
 
     public Visibility MineAvatarVisibility { get; }
+
+    // ── 多选进行中的这一行状态：模式由 ViewModel 整屏下发（换会话/重铺列表都要重贴），勾选按 server id 记账 ──
+    private bool _selectMode;
+    private bool _isSelected;
+
+    /// <summary>这一行的勾选框露不露：只在多选模式里、且这一行真的可操作时。</summary>
+    public Visibility SelectVisibility => _selectMode && CanSelect ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>勾上了没（勾选框的 IsChecked 走 OneWay 读它，改动由 <see cref="SetSelected"/> 抬 PropertyChanged）。</summary>
+    public bool IsSelected => _isSelected;
+
+    /// <summary>ViewModel 进/出多选模式时给每一行贴上的那一句：不存进构造参数，因为整表重建会造出新对象，
+    /// 模式得在重建之后再落一次，否则翻一页更早的消息就把勾选状态洗掉了。</summary>
+    public void SetSelectMode(bool on)
+    {
+        if (_selectMode == on)
+        {
+            return;
+        }
+
+        _selectMode = on;
+        Notify(nameof(PeerAvatarVisibility));
+        Notify(nameof(SelectVisibility));
+    }
+
+    public void SetSelected(bool on)
+    {
+        if (_isSelected == on)
+        {
+            return;
+        }
+
+        _isSelected = on;
+        Notify(nameof(IsSelected));
+        Notify(nameof(SelectVisibility));
+    }
 
     public Visibility PeerNameVisibility { get; }
 
@@ -378,6 +518,15 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
 
     public ImageSource? PhotoImage { get; private set; }
 
+    /// <summary>这条图片的服务端地址（历史里是带签名的原图链）：菜单里「下载」存的就是它；
+    /// 自己刚发出去那条的回执里没有可解码地址，那一行这项是空串，下载项就不摆。</summary>
+    public string PhotoSourceUrl { get; private set; } = string.Empty;
+
+    /// <summary>图片正文里那把解密密钥（<c>resource_url.skey</c>，64 位十六进制）。
+    /// 私信图片地址取回来的是 AES-256-GCM 密文，没这把钥匙画不出、也存不成——
+    /// 见 <see cref="ImImageCrypto"/> 那段实测。</summary>
+    public string PhotoSkey { get; private set; } = string.Empty;
+
     public Visibility PhotoVisibility { get; private set; } = Visibility.Collapsed;
 
     /// <summary>图片按原图比例预留的显示尺寸（已夹进 232×300 框）；NaN = 上游没给宽高。</summary>
@@ -395,6 +544,27 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     public ImageSource? ShareCover { get; private set; }
 
     public Visibility ShareVisibility { get; private set; } = Visibility.Collapsed;
+
+    /// <summary>聊天记录卡（136）第一行：卡片标题，正文没带 <c>title</c> 时是「聊天记录」。</summary>
+    public string MergeTitle { get; private set; } = "聊天记录";
+
+    /// <summary>卡片上的预览行：官网取 <c>list_content</c> 前 3 条，每条一行「昵称: 正文」。
+    /// 分成三格而不是一串：模板里那层 ItemsControl 的 ItemsSource 只吃 ObservableCollection，
+    /// 而这三行本来就是定长三行（与 105 评论卡撤掉 ItemsControl 同一处置）。</summary>
+    public string MergeLine1 { get; private set; } = string.Empty;
+
+    public string MergeLine2 { get; private set; } = string.Empty;
+
+    public string MergeLine3 { get; private set; } = string.Empty;
+
+    public Visibility MergeLine2Visibility { get; private set; } = Visibility.Collapsed;
+
+    public Visibility MergeLine3Visibility { get; private set; } = Visibility.Collapsed;
+
+    /// <summary>「共 N 条消息」那一行；N 照官网取卡片索引 <c>msg_ids</c> 的长度（不是预览行数）。</summary>
+    public string MergeCount { get; private set; } = string.Empty;
+
+    public Visibility MergeVisibility { get; private set; } = Visibility.Collapsed;
 
     /// <summary>105 评论分享卡：评论正文（纯文本，不含图/表情占位）。</summary>
     public string ReviewText { get; private set; } = string.Empty;
@@ -478,19 +648,43 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
                     }
                     return;
                 case 27:
-                    // 服务端历史里的图片带签名地址，能直接画；自己刚发出去那条回执里没有，退回本地那张。
-                    PhotoImage = MessageRow.ImageOf(PhotoUrl(root)) ?? localPhoto;
+                {
+                    // 历史里那三组签名地址取回来的是**密文**（钥匙在 resource_url.skey），直接交给图片
+                    // 管线只会画出一格空白（2026-10-30 实测：卡片在、图不出）。所以先认本地那份解好的，
+                    // 没有就先用占位、后台取一发解开再换；自己刚发出去那条仍拿本地那张顶着。
+                    PhotoSourceUrl = PhotoUrl(root);
+                    PhotoSkey = StrIn(root, "resource_url", "skey");
+                    (double photoWidth, double photoHeight) = SizeIn(root, "resource_url");
+                    (PhotoWidth, PhotoHeight) = MessageRow.Fit(photoWidth, photoHeight, 232, 300);
+                    string cached = ImImageCache.TryGet(PhotoSourceUrl, PhotoSkey) ?? string.Empty;
+                    if (cached.Length > 0)
+                    {
+                        PhotoImage = MessageRow.ImageOf(cached);
+                    }
+                    else if (ImImageCrypto.HasKey(PhotoSkey))
+                    {
+                        PhotoImage = localPhoto;
+                        if (PhotoSourceUrl.Length > 0)
+                        {
+                            _ = FillPhotoAsync(PhotoSourceUrl, PhotoSkey);
+                        }
+                    }
+                    else
+                    {
+                        PhotoImage = MessageRow.ImageOf(PhotoSourceUrl) ?? localPhoto;
+                    }
+
                     if (PhotoImage is not null)
                     {
-                        (double photoWidth, double photoHeight) = SizeIn(root, "resource_url");
-                        (PhotoWidth, PhotoHeight) = MessageRow.Fit(photoWidth, photoHeight, 232, 300);
                         PhotoVisibility = Visibility.Visible;
                     }
                     else
                     {
                         ShowPlain("[图片]");
                     }
+
                     return;
+                }
 
                 case 7 or 714:
                     ShowPlain(Str(root, "text"));
@@ -537,9 +731,43 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
                     break;
 
                 case 136:
-                    // 合并转发（网页枚举叫 SHARE_MERGE）：正文是 list_content[]，拼成一行摘要；
-                    // 展开成完整会话要另一条按 server id 取详情的链，没接。
-                    ShowPlain(MergeText(root));
+                    // 聊天记录卡（网页枚举叫 SHARE_MERGE）：照官网那面卡摆「标题 + 前 3 行预览 + 分割线 +
+                    // 共 N 条消息」，整张卡是一颗按钮，点开走取数层那条 get_object_url 分片链。
+                    string cardTitle = Str(root, "title");
+                    MergeTitle = cardTitle.Length > 0 ? cardTitle : "聊天记录";
+                    if (root.TryGetProperty("list_content", out JsonElement lines)
+                        && lines.ValueKind == JsonValueKind.Array)
+                    {
+                        var previews = new List<string>();
+                        foreach (JsonElement line in lines.EnumerateArray())
+                        {
+                            string text = Str(line, "text");
+                            if (text.Length == 0)
+                            {
+                                continue;
+                            }
+
+                            string nick = Str(line, "nick_name");
+                            previews.Add(nick.Length > 0 ? nick + ": " + text : text);
+                            if (previews.Count >= 3)
+                            {
+                                break;
+                            }
+                        }
+
+                        MergeLine1 = previews.Count > 0 ? previews[0] : string.Empty;
+                        MergeLine2 = previews.Count > 1 ? previews[1] : string.Empty;
+                        MergeLine3 = previews.Count > 2 ? previews[2] : string.Empty;
+                        MergeLine2Visibility = MergeLine2.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                        MergeLine3Visibility = MergeLine3.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                    }
+
+                    if (root.TryGetProperty("msg_ids", out JsonElement ids) && ids.ValueKind == JsonValueKind.Array)
+                    {
+                        MergeCount = "共 " + ids.GetArrayLength() + " 条消息";
+                    }
+
+                    MergeVisibility = Visibility.Visible;
                     return;
 
                 case 1 or 1001:
@@ -564,6 +792,33 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// 后台把一条加密图取回、解开、落盘，再把这一格从占位换成解出来的那张。
+    /// 取不到或解不开就留在"[图片]"那一格，不自己重试第二发（同一发地址再要一次多半还是不行）。
+    /// </summary>
+    private async Task FillPhotoAsync(string url, string skey)
+    {
+        string? path = await ImImageCache.ResolveAsync(url, skey, CancellationToken.None);
+        if (path is null)
+        {
+            return;
+        }
+
+        ImageSource? decoded = MessageRow.ImageOf(path);
+        if (decoded is null)
+        {
+            return;
+        }
+
+        PhotoImage = decoded;
+        ShowPlain(string.Empty);
+        PhotoVisibility = Visibility.Visible;
+        Notify(nameof(PhotoImage));
+        Notify(nameof(PhotoVisibility));
+        Notify(nameof(Text));
+        Notify(nameof(TextVisibility));
+    }
+
     private void ShowPlain(string text)
     {
         Text = text;
@@ -586,45 +841,6 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         }
 
         return Douyin.Feed.ImTypeLabel(type);
-    }
-
-    /// <summary>合并转发：把 list_content 的前几条拼成一行（[聊天记录] 甲: … · 乙: …（共 N 条））。</summary>
-    private static string MergeText(JsonElement root)
-    {
-        if (root.ValueKind != JsonValueKind.Object
-            || !root.TryGetProperty("list_content", out JsonElement list)
-            || list.ValueKind != JsonValueKind.Array
-            || list.GetArrayLength() == 0)
-        {
-            return "[聊天记录]";
-        }
-
-        var lines = new List<string>();
-        foreach (JsonElement item in list.EnumerateArray())
-        {
-            if (lines.Count >= 3)
-            {
-                break;
-            }
-
-            string text = Str(item, "text");
-            if (text.Length == 0)
-            {
-                continue;
-            }
-
-            string nick = Str(item, "nick_name");
-            lines.Add(nick.Length > 0 ? nick + ": " + text : text);
-        }
-
-        if (lines.Count == 0)
-        {
-            return "[聊天记录]";
-        }
-
-        int total = list.GetArrayLength();
-        string head = "[聊天记录] " + string.Join(" · ", lines);
-        return total > lines.Count ? head + $"（共 {total} 条）" : head;
     }
 
     private static string FormatTime(long ms)
@@ -658,7 +874,11 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
             return string.Empty;
         }
 
-        foreach (string list in new[] { "medium_url_list", "large_url_list", "origin_url_list" })
+        // 顺序照官方那发取图入参：origin → large → medium（chunk 里逐字是
+        // `nO(e.origin_url_list)||nO(e.large_url_list)||nO(e.medium_url_list)`）。
+        // 先取 origin 不只是清楚一点：菜单里「下载」存的就是这一枚地址，拿 medium 会存成
+        // 一张 744 字节的转码缩略（2026-10-30 实测），原图 14KB 反而存不到手。
+        foreach (string list in new[] { "origin_url_list", "large_url_list", "medium_url_list" })
         {
             string url = FirstInList(resource, list);
             if (url.Length > 0)
@@ -1040,6 +1260,183 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
     public Visibility SendStatusVisibility => _sendStatus.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
+    // ── 多选模式 ────────────────────────────────────────────────────────────────
+    /// <summary>勾上了哪几条（按 server id 记，不存行对象）：翻更早、推送来新条都会整表重建行，
+    /// 存对象引用一重建就成一堆僵尸；id 是这条消息在这台机器上的唯一身份。</summary>
+    private readonly HashSet<long> _selectedIds = [];
+    private bool _selecting;
+
+    public bool IsSelecting => _selecting;
+
+    /// <summary>底部命令条：多选进行中顶掉输入框那一格。</summary>
+    public Visibility SelectBarVisibility => _selecting ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility ComposerVisibility => _selecting ? Visibility.Collapsed : Visibility.Visible;
+
+    public string SelectedText => "已选 " + _selectedIds.Count + " 条";
+
+    public bool HasSelection => _selectedIds.Count > 0;
+
+    /// <summary>当前勾上的那些行（按聊天顺序）。列表里没在摆的行（翻走了）不算——勾选状态按 id 记，
+    /// 但动作只能作用在已经读回来的这几条上，不拿 id 去猜一条屏幕上没有的消息。</summary>
+    public IReadOnlyList<ChatMessageRow> SelectedRows =>
+        ChatRows.Where(static r => r.IsSelected).ToList();
+
+    /// <summary>进多选：从菜单里那枚「多选」进来，或点行首勾选框直接进（后者由 ToggleSelect 自己拉）。</summary>
+    public void BeginSelect(ChatMessageRow? seed = null)
+    {
+        if (seed is not null && seed.CanSelect)
+        {
+            _selectedIds.Add(seed.ServerId);
+        }
+
+        if (_selecting)
+        {
+            NotifySelectState();
+            return;
+        }
+
+        _selecting = true;
+        ApplySelectStateToRows();
+        NotifySelectState();
+    }
+
+    /// <summary>退多选：勾选账本清空（下一次进来从零开始，别留着上一屏的勾选）。</summary>
+    public void ExitSelect()
+    {
+        if (!_selecting && _selectedIds.Count == 0)
+        {
+            return;
+        }
+
+        _selecting = false;
+        _selectedIds.Clear();
+        ApplySelectStateToRows();
+        NotifySelectState();
+    }
+
+    /// <summary>点行首勾选框：换勾选状态。第一下就进多选模式，最后一勾掉下去就自动退出（不留一条空命令条）。</summary>
+    public void ToggleSelect(ChatMessageRow row)
+    {
+        if (!row.CanSelect)
+        {
+            return;
+        }
+
+        if (!_selectedIds.Remove(row.ServerId))
+        {
+            _selectedIds.Add(row.ServerId);
+        }
+
+        if (!_selecting && _selectedIds.Count > 0)
+        {
+            _selecting = true;
+        }
+
+        if (_selectedIds.Count == 0)
+        {
+            ExitSelect();
+            return;
+        }
+
+        ApplySelectStateToRows();
+        NotifySelectState();
+    }
+
+    /// <summary>动作做完（转发/撤回/删除成功）之后收场：清勾选并退模式。</summary>
+    public void FinishSelectAction(string note)
+    {
+        ExitSelect();
+        SetSendNote(note);
+    }
+
+    /// <summary>把模式与勾选状态贴到每一行上——整表重建之后必须再叫一次，否则翻一页消息勾选框就没了。</summary>
+    private void ApplySelectStateToRows()
+    {
+        foreach (ChatMessageRow row in ChatRows)
+        {
+            row.SetSelectMode(_selecting);
+            row.SetSelected(_selecting && _selectedIds.Contains(row.ServerId));
+        }
+    }
+
+    private void NotifySelectState()
+    {
+        Notify(nameof(IsSelecting));
+        Notify(nameof(SelectBarVisibility));
+        Notify(nameof(ComposerVisibility));
+        Notify(nameof(SelectedText));
+        Notify(nameof(HasSelection));
+    }
+
+    // ── 引用回复（官网菜单第一项「回复」）───────────────────────────────
+    private ChatMessageRow? _replyTo;
+
+    /// <summary>输入框上方那条引用条：只有点过某行的「回复」才出来。</summary>
+    public Visibility ReplyBarVisibility => _replyTo is null ? Visibility.Collapsed : Visibility.Visible;
+
+    /// <summary>引用条上的字：「昵称：摘要」，摘要与会话列表同一口径（<c>ImPreview</c>），不另拼一份。</summary>
+    public string ReplyQuoteText => _replyTo is null ? string.Empty : ReplyQuoteOf(_replyTo);
+
+    /// <summary>点「回复」：把这一行挂到输入框上方，不立刻发（官网也是回到输入框接着打字）。</summary>
+    public void BeginReply(ChatMessageRow row)
+    {
+        _replyTo = row;
+        NotifyReplyState();
+    }
+
+    /// <summary>撤掉引用条：点 X、发成功、换会话都走这一手。</summary>
+    public void CancelReply()
+    {
+        if (_replyTo is null)
+        {
+            return;
+        }
+
+        _replyTo = null;
+        NotifyReplyState();
+    }
+
+    private void NotifyReplyState()
+    {
+        Notify(nameof(ReplyBarVisibility));
+        Notify(nameof(ReplyQuoteText));
+    }
+
+    /// <summary>引用条与发出去那串 hint 共用的一句「昵称：摘要」。</summary>
+    private string ReplyQuoteOf(ChatMessageRow row)
+    {
+        string name = SenderLabelOf(row);
+        string summary = Douyin.Feed.ImPreview(row.Source).Trim();
+        return name.Length > 0 && summary.Length > 0 ? name + "：" + summary : summary;
+    }
+
+    /// <summary>被引用那条的署名：自己的那条写**真昵称**（界面上那枚「我」是给自己看的，
+    /// 发出去对方会看见一个「我」）；对方的那条沿用行上已经认出来的名字。
+    /// 合并转发那张卡的预览行署名也是这个口径，所以不叫 Reply 专用。</summary>
+    private string SenderLabelOf(ChatMessageRow row)
+    {
+        if (!row.IsMine)
+        {
+            return row.SenderName;
+        }
+
+        string mine = Douyin.Feed.MyNickname;
+        return mine.Length > 0 ? mine : string.Empty;
+    }
+
+    /// <summary>发出去时要带给服务端的那几格（形状由取数层拼，这里只交回"是哪一条"）。</summary>
+    private ImRefer ReferOf(ChatMessageRow row) => new(
+        row.ServerId,
+        row.MessageType,
+        row.RawContent,
+        Douyin.Feed.ImPreview(row.Source).Trim(),
+        row.Source.SenderUid,
+        row.Source.SenderSecUid,
+        SenderLabelOf(row),
+        row.IsMine,
+        row.Source.Seq);
+
     public async Task LoadAsync()
     {
         if (_isLoading)
@@ -1091,6 +1488,11 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <summary>点会话 → 进聊天窗，先拉最新一页（50 条）。</summary>
     public async Task OpenChatAsync(MessageRow row)
     {
+        // 换会话前把两个"挂在输入框上的状态"收掉：多选命令条与引用条都是这一屏的事，
+        // 留到下一个会话里就是拿着 A 会话的勾选去操作 B 会话。
+        ExitSelect();
+        CancelReply();
+        ExitMerge();   // 聊天记录查看器同理：A 会话里点开的那几行不能留在 B 会话这面上
         _chat = row.Conversation;
         _chatOpen = true;
         _chatLoading = true;
@@ -1358,6 +1760,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <summary>收起聊天窗回会话列表（数据留在 Rows，不重新拉）。</summary>
     public void CloseChat()
     {
+        ExitSelect();
+        CancelReply();
+        ExitMerge();
         _chat = null;
         _chatOpen = false;
         _pendingMessage = null;
@@ -1372,6 +1777,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <summary>退出登录 / 面板重开：整块清掉，别把上一个号的消息留在内存里。</summary>
     public void Reset()
     {
+        ExitSelect();
+        CancelReply();
+        ExitMerge();
         _chat = null;
         _chatOpen = false;
         _chatLoading = false;
@@ -1485,13 +1893,15 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
         _sending = true;
         _sendStatus = string.Empty;
+        ChatMessageRow? replyTo = _replyTo;
         string content = Douyin.Feed.ImTextContent(text);
-        AppendPending(content, 7);
+        AppendPending(content, 7, replyTo is null ? null : ReferOf(replyTo));
         NotifyChatState();
         try
         {
-            (bool ok, long serverId, string note) =
-                await Douyin.Feed.ImSendTextAsync(_chat, text, CancellationToken.None);
+            (bool ok, long serverId, string note) = replyTo is null
+                ? await Douyin.Feed.ImSendTextAsync(_chat, text, CancellationToken.None)
+                : await Douyin.Feed.ImReplyAsync(_chat, text, ReferOf(replyTo), CancellationToken.None);
             if (!ok)
             {
                 SetSendNote(note);
@@ -1499,8 +1909,14 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 return false;
             }
 
-            SettlePending(content, 7, serverId);
+            SettlePending(content, 7, serverId, replyTo is null ? null : ReferOf(replyTo));
             TouchPreview(text);
+            if (replyTo is not null)
+            {
+                // 引用条是一次性的：发出去这一发就算用掉了，下一句想再引用得重新点「回复」。
+                CancelReply();
+            }
+
             return true;
         }
         catch (Exception ex)
@@ -1924,7 +2340,466 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
     }
 
-    /// <summary>右键菜单收藏/取消收藏；成功后就地翻文案，收藏 tab 里取消的当场移出。</summary>
+    /// <summary>会话行「分享」与多选转发的目标清单：照视频页分享面板同一份来源（会话列表里带 ticket 的
+    /// 才发得出去），但直接取面板已经装载的那一份，不再另打一发 <c>ImConversationsAsync</c>。</summary>
+    public IReadOnlyList<ShareTargetRow> ForwardTargets() => Rows
+        .Where(static r => r.Conversation.Ticket.Length > 0)
+        .Take(12)
+        .Select(static r => new ShareTargetRow(r.Conversation))
+        .ToList();
+
+    /// <summary>把一条消息原样转发给某个会话（写）。转发落在**对方那个会话**里，当前会话不新增行，
+    /// 所以这一手只写状态行、不动 ChatRows。失败时把服务端原话带回状态行，不自己编原因。</summary>
+    public async Task<bool> ForwardRowAsync(ChatMessageRow row, ImConversation target, string targetName)
+    {
+        if (row.RawContent.Length == 0)
+        {
+            SetSendNote("这条消息没带正文，转不了");
+            return false;
+        }
+
+        SetSendNote("正在转发给 " + targetName + "…");
+        try
+        {
+            (bool ok, _, string note) = await Douyin.Feed.ImForwardAsync(
+                target, row.RawContent, row.MessageType, CancellationToken.None);
+            SetSendNote(ok ? "已转发给 " + targetName : "转发失败：" + note);
+            return ok;
+        }
+        catch (Exception ex)
+        {
+            SetSendNote("转发失败：" + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 多选转发：勾上的每一条按原样发到目标会话，一条一发（官网的多选转发就是逐条重发；
+    /// 打包成 136 那种「合并转发」是另一手，端点另说）。做完收掉多选模式，结果写状态行。
+    /// 中途失败不停手：已经发出去的那几条收不回来，继续发完再如实报"几成几败"，
+    /// 比一失败就撂下、让用户猜发到第几条好。
+    /// </summary>
+    public async Task ForwardSelectedAsync(ImConversation target, string targetName)
+    {
+        IReadOnlyList<ChatMessageRow> picked = SelectedRows;
+        if (picked.Count == 0)
+        {
+            SetSendNote("没勾上任何一条");
+            return;
+        }
+
+        if (target.Ticket.Length == 0)
+        {
+            SetSendNote("那个会话缺 ticket，发不出去");
+            return;
+        }
+
+        int done = 0;
+        string lastNote = string.Empty;
+        foreach (ChatMessageRow row in picked)
+        {
+            if (row.RawContent.Length == 0)
+            {
+                lastNote = "有一条没带正文，跳过了";
+                continue;
+            }
+
+            try
+            {
+                (bool ok, _, string note) = await Douyin.Feed.ImForwardAsync(
+                    target, row.RawContent, row.MessageType, CancellationToken.None);
+                if (ok)
+                {
+                    done++;
+                }
+                else
+                {
+                    lastNote = note;
+                }
+            }
+            catch (Exception ex)
+            {
+                lastNote = ex.Message;
+            }
+        }
+
+        FinishSelectAction(done > 0
+            ? "已转发 " + done + "/" + picked.Count + " 条给 " + targetName
+                + (lastNote.Length > 0 ? "（" + lastNote + "）" : string.Empty)
+            : "转发失败：" + (lastNote.Length > 0 ? lastNote : "一条都没发出去"));
+    }
+
+    /// <summary>
+    /// 合并转发（多选那一条命令）：把勾上的整批打包成一张 136「聊天记录」卡发给目标会话。
+    /// 与逐条转发是两发不同的东西，所以两个按钮各走各的链，不拿一个凑数。
+    /// </summary>
+    public async Task MergeForwardSelectedAsync(ImConversation target, string targetName)
+    {
+        IReadOnlyList<ChatMessageRow> picked = SelectedRows;
+        if (picked.Count == 0)
+        {
+            SetSendNote("没勾上任何一条");
+            return;
+        }
+
+        if (target.Ticket.Length == 0)
+        {
+            SetSendNote("那个会话缺 ticket，发不出去");
+            return;
+        }
+
+        SetSendNote("正在把 " + picked.Count + " 条合并转发给 " + targetName + "…");
+        try
+        {
+            var items = new List<ImMergeItem>(picked.Count);
+            foreach (ChatMessageRow row in picked)
+            {
+                items.Add(new ImMergeItem(row.Source, SenderLabelOf(row)));
+            }
+
+            (bool ok, _, string note) = await Douyin.Feed.ImMergeForwardAsync(
+                target, items, CancellationToken.None);
+            FinishSelectAction(ok
+                ? "已把 " + picked.Count + " 条合并转发给 " + targetName
+                : "合并转发失败：" + note);
+        }
+        catch (Exception ex)
+        {
+            FinishSelectAction("合并转发失败：" + ex.Message);
+        }
+    }
+
+    #region 聊天记录卡（136）点开的那面
+
+    /// <summary>点开栈：聊天记录里再套一张聊天记录卡时，「返回」退一层、「收起」整面关掉。
+    /// 每层存着已经取回的那几行，退回去不重发那一串分片请求。</summary>
+    private readonly List<(string Title, List<ChatMessageRow> Rows)> _mergeStack = [];
+
+    private bool _mergeOpen;
+
+    private bool _mergeLoading;
+
+    /// <summary>现在这面读的是哪张卡：同一张卡重复点不重发那一串请求（分片地址一次一签，重发也是白跑）。</summary>
+    private long _mergeCardId;
+
+    /// <summary>这一面的代数：换会话/收起时 +1。手里那一发还没回来的点开看到代数变了就把结果丢掉——
+    /// 不然它会把上一层已经清空的栈写出一个越界，或者把上一个会话的记录铺进这一面。</summary>
+    private int _mergeGen;
+
+    /// <summary>查看器里的那几行：与聊天窗同一具 <see cref="ChatMessageRow"/>，所以画法是同一套模板。</summary>
+    public ObservableCollection<ChatMessageRow> MergeRows { get; } = [];
+
+    public string MergeViewerTitle { get; private set; } = "聊天记录";
+
+    /// <summary>底下那行人话：取数层的原话（哪一环没成、哪一片没取到），没有就收起。</summary>
+    public string MergeNote { get; private set; } = string.Empty;
+
+    public Visibility MergeNoteVisibility => MergeNote.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility MergeViewerVisibility => _mergeOpen ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility MergeBusyVisibility => _mergeLoading ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>一条记录都没有、也不在取的那几发中间时，列表那一格出一句话（加载…或打不开的原因）。</summary>
+    public string MergeStatusText { get; private set; } = string.Empty;
+
+    public Visibility MergeStatusVisibility => MergeRows.Count > 0 || MergeStatusText.Length == 0
+        ? Visibility.Collapsed
+        : Visibility.Visible;
+
+    /// <summary>栈里还有上一层才给「返回」。</summary>
+    public Visibility MergeBackVisibility => _mergeStack.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>
+    /// 点开一张 136 卡：把卡片本体交回取数层，由它换分片地址、解密、拼回这一批消息
+    /// （见 <see cref="IDouyinFeed.ImMergeOpenAsync"/>）。顺序照服务端给的来，界面不自己排。
+    /// </summary>
+    public async Task OpenMergeAsync(ChatMessageRow card)
+    {
+        if (_chat is null || card.MessageType != 136 || _mergeLoading
+            || (_mergeOpen && _mergeCardId == card.ServerId))
+        {
+            return;
+        }
+
+        ImConversation chat = _chat;
+        int gen = ++_mergeGen;
+        _mergeCardId = card.ServerId;
+        _mergeOpen = true;
+        _mergeLoading = true;
+        MergeRows.Clear();
+        MergeViewerTitle = card.MergeTitle;
+        _mergeStack.Add((card.MergeTitle, []));
+        SetMergeStatus("加载中…");
+        SetMergeNote(string.Empty);
+        NotifyMergeViewer();
+        try
+        {
+            (bool ok, IReadOnlyList<ImMergeRecord> records, string note) =
+                await Douyin.Feed.ImMergeOpenAsync(chat, card.Source, CancellationToken.None);
+            if (gen != _mergeGen)
+            {
+                // 这一发还在路上的时候换过会话或收起过这一面：结果丢掉，别写进已经清空的栈。
+                return;
+            }
+
+            var rows = new List<ChatMessageRow>(records.Count);
+            foreach (ImMergeRecord record in records)
+            {
+                rows.Add(CreateMergeRow(record));
+            }
+
+            if (rows.Count == 0)
+            {
+                SetMergeStatus("打不开：" + (note.Length > 0 ? note : "这一张卡里没有可显示的记录"));
+            }
+            else
+            {
+                foreach (ChatMessageRow row in rows)
+                {
+                    MergeRows.Add(row);
+                }
+
+                _mergeStack[^1] = (card.MergeTitle, rows);
+                if (note.Length > 0)
+                {
+                    SetMergeNote(note);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            if (gen == _mergeGen)
+            {
+                SetMergeStatus("打不开：" + ex.Message);
+            }
+        }
+        finally
+        {
+            if (gen == _mergeGen)
+            {
+                _mergeLoading = false;
+                NotifyMergeViewer();
+            }
+        }
+    }
+
+    /// <summary>退回上一层（从一张卡里又点开一张时用）；已经在最外层就不动。</summary>
+    public void MergeBack()
+    {
+        if (_mergeStack.Count < 2 || _mergeLoading)
+        {
+            return;
+        }
+
+        _mergeStack.RemoveAt(_mergeStack.Count - 1);
+        (string title, List<ChatMessageRow> rows) = _mergeStack[^1];
+        MergeRows.Clear();
+        foreach (ChatMessageRow row in rows)
+        {
+            MergeRows.Add(row);
+        }
+
+        MergeViewerTitle = title;
+        _mergeCardId = 0;
+        SetMergeStatus(rows.Count == 0 ? "这一层没有记录" : string.Empty);
+        SetMergeNote(string.Empty);
+        NotifyMergeViewer();
+    }
+
+    /// <summary>整面收掉：栈清空，下一次点卡重新取（分片地址是一次一签，留着也没用）。</summary>
+    public void ExitMerge()
+    {
+        _mergeGen++;   // 手里那一发如果还在路上，回来时看到代数变了就自己丢掉
+        _mergeStack.Clear();
+        _mergeOpen = false;
+        _mergeLoading = false;
+        _mergeCardId = 0;
+        MergeRows.Clear();
+        SetMergeStatus(string.Empty);
+        SetMergeNote(string.Empty);
+        NotifyMergeViewer();
+    }
+
+    private void NotifyMergeViewer()
+    {
+        Notify(nameof(MergeViewerVisibility));
+        Notify(nameof(MergeBusyVisibility));
+        Notify(nameof(MergeStatusText));
+        Notify(nameof(MergeStatusVisibility));
+        Notify(nameof(MergeNote));
+        Notify(nameof(MergeNoteVisibility));
+        Notify(nameof(MergeBackVisibility));
+        Notify(nameof(MergeViewerTitle));
+    }
+
+    private void SetMergeStatus(string text)
+    {
+        MergeStatusText = text;
+        Notify(nameof(MergeStatusText));
+        Notify(nameof(MergeStatusVisibility));
+    }
+
+    private void SetMergeNote(string note)
+    {
+        MergeNote = note;
+        Notify(nameof(MergeNote));
+        Notify(nameof(MergeNoteVisibility));
+    }
+
+    /// <summary>一条合并记录折成一行：文字/图片/贴纸/分享卡与聊天窗共用同一套画法；
+    /// 取数层判"这条不画正文"的那几条（撤回、对我不可见、服务端标了降级）只出它那一句摘要。</summary>
+    private ChatMessageRow CreateMergeRow(ImMergeRecord record)
+    {
+        ImConversation chat = _chat!;
+        ImContact? sender = null;
+        if (chat.Type == 2 && !record.Message.IsMine && record.Message.SenderSecUid.Length > 0)
+        {
+            _chatUsers.TryGetValue(record.Message.SenderSecUid, out sender);
+        }
+
+        return new ChatMessageRow(
+            record.Message, chat, sender,
+            showSenderName: true,
+            findSticker: FindStickerByAddress,
+            mergeNick: record.NickName,
+            mergeSummary: record.Summary);
+    }
+
+    #endregion 聊天记录卡（136）点开的那面
+
+    /// <summary>
+    /// 多选删除：勾上的每一条各发一发 701（服务端没有批量删单条的口，官网也是一条一发）。
+    /// 中途失败不停手，与逐条转发同一处置：已经删掉的收不回来，报"几成几败"比撂下让用户猜好。
+    /// </summary>
+    public async Task DeleteSelectedAsync()
+    {
+        IReadOnlyList<ChatMessageRow> picked = SelectedRows;
+        if (_chat is null || picked.Count == 0)
+        {
+            SetSendNote("没勾上任何一条");
+            return;
+        }
+
+        int done = 0;
+        string lastNote = string.Empty;
+        var removed = new List<long>();
+        foreach (ChatMessageRow row in picked)
+        {
+            DropChatRow(row.ServerId);   // 照单条那样当场摘掉：这几发一串起来等得没人受得住
+        }
+
+        foreach (ChatMessageRow row in picked)
+        {
+            try
+            {
+                (bool ok, string note) = await Douyin.Feed.ImDeleteAsync(_chat, row.ServerId, CancellationToken.None);
+                if (ok)
+                {
+                    done++;
+                    removed.Add(row.ServerId);
+                }
+                else
+                {
+                    lastNote = note;
+                }
+            }
+            catch (Exception ex)
+            {
+                lastNote = ex.Message;
+            }
+        }
+
+        if (removed.Count > 0)
+        {
+            _chatMessages.RemoveAll(m => removed.Contains(m.ServerId));
+        }
+
+        ExitSelect();
+        if (done < picked.Count)
+        {
+            RebuildChatRows();   // 有没落账的：整表重铺把它们放回原位
+        }
+
+        SetSendNote(done > 0
+            ? "已删除 " + done + "/" + picked.Count + " 条"
+                + (lastNote.Length > 0 ? "（" + lastNote + "）" : string.Empty)
+            : "删除失败：" + (lastNote.Length > 0 ? lastNote : "一条都没删掉"));
+    }
+
+    /// <summary>
+    /// 撤回自己发的那一条（写）。成功不自己动界面：服务端随后推一条 40001 提示，
+    /// 原件由既有的撤回链路收起成「谁 撤回了一条消息」——那才是官网撤回之后长出来的样子。
+    /// 时间窗由服务端判（超窗那句原话上屏），界面上不摆一个猜出来的秒数。
+    /// </summary>
+    public async Task RecallRowAsync(ChatMessageRow row)
+    {
+        if (_chat is null || row.ServerId <= 0)
+        {
+            return;
+        }
+
+        try
+        {
+            (bool ok, string note) = await Douyin.Feed.ImRecallAsync(_chat, row.ServerId, CancellationToken.None);
+            SetSendNote(ok ? note : "撤回失败：" + note);
+        }
+        catch (Exception ex)
+        {
+            SetSendNote("撤回失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// 只删自己这一侧的一条（写）。服务端不删消息本体，只给这一侧打上可见性名单，下次读史它照样在，
+    /// 所以界面的判据只有一条：摘掉这一行，且重开会话它不再回来（取数层按 s:invisible 筛掉了）。
+    /// 点了就当场摘——这一发的往返和读史一样慢，等回执会把"删掉了"这件已经确定的事拖到一两分钟。
+    /// 来源表 <c>_chatMessages</c> 留到回执确认才动：服务端回绝时整表重铺能把那一行原样放回来。
+    /// </summary>
+    public async Task DeleteRowAsync(ChatMessageRow row)
+    {
+        if (_chat is null || row.ServerId <= 0)
+        {
+            return;
+        }
+
+        DropChatRow(row.ServerId);
+        try
+        {
+            (bool ok, string note) = await Douyin.Feed.ImDeleteAsync(_chat, row.ServerId, CancellationToken.None);
+            if (!ok)
+            {
+                RebuildChatRows();   // 服务端没落账：那一行得放回原位，不能让它悄悄消失
+                SetSendNote("删除失败：" + note);
+                return;
+            }
+
+            _chatMessages.RemoveAll(m => m.ServerId == row.ServerId);
+            DropChatRow(row.ServerId);   // 等回执这几拍里可能又铺回来一次，再扫一遍
+            SetSendNote("已删除");
+        }
+        catch (Exception ex)
+        {
+            RebuildChatRows();
+            SetSendNote("删除失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>摘掉某一 server id 的所有格子（倒着扫，虚拟化列表只少容器，不动整表、不甩滚动条）。</summary>
+    private void DropChatRow(long serverId)
+    {
+        for (int i = ChatRows.Count - 1; i >= 0; i--)
+        {
+            if (ChatRows[i].ServerId == serverId)
+            {
+                ChatRows.RemoveAt(i);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 右键菜单收藏/取消收藏；成功后就地翻文案，收藏 tab 里取消的当场移出。
+    /// </summary>
     public async Task ToggleStickerFavoriteAsync(string id)
     {
         StickerItem? item = _stickerItems.FirstOrDefault(s => s.Id == id);
@@ -2796,12 +3671,18 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             }
         }
 
-        return new ChatMessageRow(message, chat, sender, showSender, quoteSender,
+        ChatMessageRow created = new(message, chat, sender, showSender, quoteSender,
             _localPhotos.TryGetValue(message.ServerId, out ImageSource? ownPhoto) ? ownPhoto : null,
             sending: ReferenceEquals(message, _pendingMessage),
             recallExpanded: _expandedRecalls.Contains(message.ServerId),
             recallOriginal: RecallOriginalOf(message),
             findSticker: FindStickerByAddress);
+
+        // 每一行出厂都要贴一次多选状态：整表重建（翻更早、换会话、点开撤回原文）走这里，
+        // 增量补一行（AppendChatRow / ReplaceChatRow）也走这里——只在重建末尾刷一遍会漏掉刚进来的那条。
+        created.SetSelectMode(_selecting);
+        created.SetSelected(_selecting && _selectedIds.Contains(created.ServerId));
+        return created;
     }
 
     /// <summary>
@@ -2942,7 +3823,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// 按下发送就先推到列表的那条：还没有 server id（记 0）、时间取本地，行上挂一枚"发送中"圈。
     /// 回执回来由 <see cref="SettlePending"/> 换成正式条目，发不出去就 <see cref="DropPending"/> 摘掉。
     /// </summary>
-    private void AppendPending(string content, int messageType)
+    private void AppendPending(string content, int messageType, ImRefer? refer = null)
     {
         if (_chat is null)
         {
@@ -2950,17 +3831,22 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
 
         long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        // 带引用的那一发：占位那条也先把引用条画出来（Refer* 那几格照 reply 的目标填），
+        // 否则按下发送到回执落地这一瞬，界面上"引用"会凭空闪一下再回来。
         var pending = new ImMessage(
             _chat.Id, 0, messageType, messageType,
             Douyin.Feed.MyUid, Douyin.Feed.MySecUid, content,
-            nowMs, nowMs * 1000, 0, string.Empty, true);
+            nowMs, nowMs * 1000, 0, string.Empty, true,
+            refer?.MessageType ?? 0, refer?.Summary ?? string.Empty,
+            refer?.SenderUid ?? string.Empty, refer?.SenderSecUid ?? string.Empty,
+            refer?.SenderName ?? string.Empty, refer?.ServerId ?? 0, 0);
         _pendingMessage = pending;
         _chatMessages.Add(pending);
         AppendChatRow(pending);
     }
 
     /// <summary>回执到了：把占位那条换成带真 server id 的正式条目（推送已抢先上屏就不再补一条）。</summary>
-    private void SettlePending(string content, int messageType, long serverId)
+    private void SettlePending(string content, int messageType, long serverId, ImRefer? refer = null)
     {
         if (_pendingMessage is not null)
         {
@@ -2975,7 +3861,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             return;
         }
 
-        AppendOwn(content, messageType, serverId);
+        AppendOwn(content, messageType, serverId, null, refer);
     }
 
     /// <summary>发不出去：把占位那条从列表摘掉（原因由调用方写进 SendStatus）。</summary>
@@ -2991,7 +3877,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         DropPendingChatRow();
     }
 
-    private void AppendOwn(string content, int messageType, long serverId, ImageSource? localPhoto = null)
+    private void AppendOwn(string content, int messageType, long serverId, ImageSource? localPhoto = null, ImRefer? refer = null)
     {
         if (_chat is null)
         {
@@ -3004,10 +3890,15 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
 
         long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        // 带引用的那一发：落定那条也把 Refer* 一起写上，否则回执一到引用条会闪没，
+        // 要等下次重开历史（服务端那份 f18）才又长回来。
         ImMessage settled = new ImMessage(
             _chat.Id, serverId, messageType, messageType,
             Douyin.Feed.MyUid, Douyin.Feed.MySecUid, content,
-            nowMs, nowMs * 1000, 0, string.Empty, true);
+            nowMs, nowMs * 1000, 0, string.Empty, true,
+            refer?.MessageType ?? 0, refer?.Summary ?? string.Empty,
+            refer?.SenderUid ?? string.Empty, refer?.SenderSecUid ?? string.Empty,
+            refer?.SenderName ?? string.Empty, refer?.ServerId ?? 0, 0);
         _chatMessages.Add(settled);
 
         // 占位在末尾就把那一格换成正式条目（位置不动、只重做一格的容器）；没有占位就往末尾追加
