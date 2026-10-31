@@ -28,7 +28,7 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
 
     public CommentRowViewModel(string author, string text, string meta, string id = "", string avatarUrl = "", int replyTotal = 0,
         IReadOnlyList<CommentImageItem>? images = null, CommentStickerItem? sticker = null, int digg = 0, bool liked = false,
-        bool buried = false, int status = 1, bool mine = false)
+        bool buried = false, int status = 1, bool mine = false, string authorSecUid = "")
     {
         Id = id;
         Author = author;
@@ -36,6 +36,7 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
         Meta = meta;
         ReplyTotal = replyTotal;
         Avatar = AvatarFrom(avatarUrl);
+        AuthorSecUid = authorSecUid;
         Initials = author.Length > 0 ? author[..1] : "?";
         _expandLabel = replyTotal > 0 ? $"展开{replyTotal}条回复" : string.Empty;
         Images = CommentImageViewModel.From(images);
@@ -65,6 +66,10 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
     public string Initials { get; }
 
     public ImageSource? Avatar { get; }
+
+    /// <summary>评论作者的 sec_uid：只有「分享这条评论」用得上（105 正文里那格 <c>comment_secuid</c>），
+    /// 界面不画它，拿不到就留空串，不影响任何一处显示。</summary>
+    public string AuthorSecUid { get; }
 
     /// <summary>图片评论的图（一张以上走方网格，见 <see cref="ImageGridVisibility"/>）。</summary>
     public List<CommentImageViewModel> Images { get; }
@@ -367,7 +372,7 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
         CommentStickerItem? sticker = null, Action<CommentReplyRowViewModel>? like = null, int digg = 0, bool liked = false,
         bool buried = false, Action<CommentReplyRowViewModel>? reply = null, Action<CommentReplyRowViewModel>? share = null,
         Action<CommentReplyRowViewModel>? bury = null, int status = 1,
-        bool mine = false, Action<CommentReplyRowViewModel>? delete = null)
+        bool mine = false, Action<CommentReplyRowViewModel>? delete = null, string authorSecUid = "")
     {
         Id = id;
         Owner = owner;
@@ -381,6 +386,7 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
         Text = text;
         Meta = meta;
         Avatar = CommentRowViewModel.AvatarFrom(avatarUrl);
+        AuthorSecUid = authorSecUid;
         Initials = author.Length > 0 ? author[..1] : "?";
         ReplyToLabel = replyTo;
         ReplyToVisibility = replyTo.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -433,6 +439,9 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
     public string Initials { get; }
 
     public ImageSource? Avatar { get; }
+
+    /// <summary>与一级那条同一格用途：只有「分享这条回复」会把它带进 105 正文的 <c>comment_secuid</c>。</summary>
+    public string AuthorSecUid { get; }
 
     /// <summary>回复里的图片（一张以上走方网格）。</summary>
     public List<CommentImageViewModel> Images { get; }

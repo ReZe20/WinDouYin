@@ -68,13 +68,31 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="32" />
                 </Grid.ColumnDefinitions>
-                <PersonPicture Grid.Column="0"
-                               Width="32"
-                               Height="32"
-                               VerticalAlignment="Top"
-                               Visibility="{x:Bind PeerAvatarVisibility}"
-                               ProfilePicture="{x:Bind Avatar}"
-                               Initials="{x:Bind AvatarInitials}" />
+                <!-- 行首那一格：平时是对方头像，多选进行中换成勾选框（自己的消息那格本来就空着，
+                     勾选框直接落在那里，两边同一列宽，行不会左右跳）。
+                     IsChecked 走 OneWay 读行上那份账、改动交给 Click 记到 ViewModel——
+                     让控件自己翻状态就等于两处各写一次，迟早对不上。 -->
+                <Grid Grid.Column="0"
+                      Width="32"
+                      Height="32"
+                      VerticalAlignment="Top">
+                    <PersonPicture Width="32"
+                                   Height="32"
+                                   VerticalAlignment="Top"
+                                   Visibility="{x:Bind PeerAvatarVisibility, Mode=OneWay}"
+                                   ProfilePicture="{x:Bind Avatar}"
+                                   Initials="{x:Bind AvatarInitials}" />
+                    <CheckBox Width="32"
+                              Height="32"
+                              MinWidth="0"
+                              Padding="0"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              Visibility="{x:Bind SelectVisibility, Mode=OneWay}"
+                              IsChecked="{x:Bind IsSelected, Mode=OneWay}"
+                              Tag="{x:Bind}"
+                              Click="OnChatSelectClick" />
+                </Grid>
                 <StackPanel Grid.Column="1"
                             Spacing="4">
                     <!-- 发言头只出名字（时间统一挪到消息下面）；连续同一人的后续消息两侧都收起。 -->
@@ -90,23 +108,13 @@
                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                     <!-- 图片尺寸提前钉死（NaN=上游没给宽高，退回 Auto 由控件自己量）：
                          行高在第一次布局就定了，图片解码完不会再撑高列表。
-                         外面这层 Border 只干两件事：给右键一块能命中的面（AnimatedSticker 自己没底色，
-                         命中测试进不来——与"无 Background 的 Grid 不可命中"同族），以及挂这枚 ContextFlyout。
-                         菜单里那一枚按 id 摆：正文没带 image_id、地址又在本机清单里对不上的行，收藏不了，
-                         就不摆假项（空盒子由 ContextRequested 顶掉）。 -->
+                         外面这层 Border 只留一件事：给右键一块能命中的面（AnimatedSticker 自己没底色，
+                         命中测试进不来——与"无 Background 的 Grid 不可命中"同族）。
+                         弹层不再自挂在这一行上：整张菜单由 code-behind 在 ChatList 一层统一造，
+                         贴纸那一枚按 id 摆（正文没带 image_id、地址又在本机清单里对不上的行不摆假项）。 -->
                     <Border Visibility="{x:Bind StickerVisibility}"
                             Background="Transparent"
-                            Tag="{x:Bind}"
-                            ContextRequested="OnChatStickerContextRequested"
                             HorizontalAlignment="{x:Bind AttachmentAlign}">
-                        <Border.ContextFlyout>
-                            <MenuFlyout>
-                                <MenuFlyoutItem Text="{x:Bind StickerFavoriteText, Mode=OneWay}"
-                                                Visibility="{x:Bind StickerCollectVisibility, Mode=OneWay}"
-                                                Tag="{x:Bind}"
-                                                Click="OnChatStickerFavoriteClick" />
-                            </MenuFlyout>
-                        </Border.ContextFlyout>
                         <controls:AnimatedSticker Url="{x:Bind StickerUrl}"
                                                   Width="{x:Bind StickerWidth}"
                                                   Height="{x:Bind StickerHeight}"
@@ -187,16 +195,59 @@
                             </Grid>
                         </StackPanel>
                     </Button>
+                    <!-- 聊天记录卡（type 136）：照官网那面卡摆「标题 + 前 3 行预览 + 分割线 + 共 N 条消息」，
+                         整张卡是一颗按钮，点开走取数层那条分片链（换地址 → 取密文 → 按卡片自带 skey 解开）。 -->
+                    <Button Visibility="{x:Bind MergeVisibility}"
+                            Style="{StaticResource ChatCardStyle}"
+                            HorizontalAlignment="{x:Bind AttachmentAlign}"
+                            MaxWidth="240"
+                            Tag="{x:Bind}"
+                            Click="OnMergeClick">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="{x:Bind MergeTitle}"
+                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                       MaxLines="1"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="{x:Bind MergeLine1}"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           MaxLines="1"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="{x:Bind MergeLine2}"
+                                           Visibility="{x:Bind MergeLine2Visibility}"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           MaxLines="1"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="{x:Bind MergeLine3}"
+                                           Visibility="{x:Bind MergeLine3Visibility}"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           MaxLines="1"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <Border Height="1"
+                                    Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                            <TextBlock Text="{x:Bind MergeCount}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                        </StackPanel>
+                    </Button>
                     <!-- 正文与引用一起装进系统卡片（卡底 + 1px 描边 + 圆角），贴在各自一侧；
                          卡片宽随内容、上限 260，文字一律左对齐才好读。 -->
                     <Border Style="{StaticResource ChatBodyCardStyle}"
                             HorizontalAlignment="{x:Bind AttachmentAlign}"
                             Visibility="{x:Bind BodyCardVisibility}">
                         <StackPanel Spacing="6">
+                            <!-- 正文不可选中：RichTextBlock 一开选区，右键就被它自带的原生菜单（全选/复制）吃掉，
+                                 整行的操作菜单再也进不来（10-29 实测：右键只出「全选 Ctrl+A」那一格）。
+                                 要复制走菜单里那枚「复制」，与官网私信的口径一致。 -->
                             <RichTextBlock controls:EmojiText.Text="{x:Bind Text}"
                                            Visibility="{x:Bind TextVisibility}"
                                            TextWrapping="Wrap"
-                                           IsTextSelectionEnabled="True"
+                                           IsTextSelectionEnabled="False"
                                            FontSize="14"
                                            LineHeight="20"
                                            Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
@@ -255,7 +306,7 @@
                         <Border Style="{StaticResource ChatBodyCardStyle}">
                             <RichTextBlock controls:EmojiText.Text="{x:Bind RecallOriginalText}"
                                            TextWrapping="Wrap"
-                                           IsTextSelectionEnabled="True"
+                                           IsTextSelectionEnabled="False"
                                            FontSize="14"
                                            LineHeight="20"
                                            Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
@@ -642,8 +693,11 @@
                         Height="1"
                         Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
+                <!-- 多选进行中整格让给下面那条命令条（同一行、后画盖上来；输入框收掉是为了不让焦点
+                     和光标留在看不见的那一格）。 -->
                 <Grid x:Name="ComposerHost"
                       Grid.Row="4"
+                      Visibility="{x:Bind Messages.ComposerVisibility, Mode=OneWay}"
                       AllowDrop="True"
                       DragOver="OnComposerDragOver"
                       Drop="OnComposerDrop"
@@ -654,7 +708,49 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
+
+                    <!-- 引用回复条：右键某行选「回复」之后挂在输入框上方（官网同一个位置），
+                         带 X 可撤。这一条只是这一发的临时状态，发成功就自己收掉，不写进任何账。
+                         卡面用系统卡片底 + 卡片描边，左侧那道 2px 竖条与气泡里的引用块同一口径。 -->
+                    <Border Grid.Row="0"
+                            Padding="8"
+                            CornerRadius="8"
+                            BorderThickness="1"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            Visibility="{x:Bind Messages.ReplyBarVisibility, Mode=OneWay}">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Width="2"
+                                    CornerRadius="1"
+                                    Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{x:Bind Messages.ReplyQuoteText, Mode=OneWay}"
+                                       TextTrimming="CharacterEllipsis"
+                                       TextWrapping="NoWrap"
+                                       MaxLines="2"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       VerticalAlignment="Center"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <Button Grid.Column="2"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    Width="28"
+                                    Height="28"
+                                    Padding="0"
+                                    VerticalAlignment="Center"
+                                    Click="OnReplyCancelClick"
+                                    x:Uid="Messages_ReplyCancelButton">
+                                <FontIcon FontSize="12"
+                                          Glyph="&#xE711;" />
+                            </Button>
+                        </Grid>
+                    </Border>
 
                     <!-- 输入框用系统 RichEditBox（卡底、描边、悬停与焦点态都用控件自带的，表情是真图插进来）。
                          曾经的影子类 ChatInputBox 顶在这里 Windows 档进聊天视图首用就裸抛"不支持此接口"
@@ -663,6 +759,7 @@
                          改这格要两份成对搬）。高度都不写死：随输入折行自动长高，到 MaxHeight 后内部滚动，
                          清空后缩回。 -->
                     <RichEditBox x:Name="ChatInput"
+                                 Grid.Row="1"
                                  MinHeight="32"
                                  MaxHeight="120"
                                  Padding="10,5,6,5"
@@ -894,7 +991,7 @@
                     <!-- 待发图片：选了/粘了/拖进来的图先在这儿停一眼，能撤能发。
                          卡面用系统卡片底 + 卡片描边（不是状态色当常态底色）。 -->
                     <Border x:Name="PendingImageCard"
-                            Grid.Row="1"
+                            Grid.Row="2"
                             Padding="8"
                             CornerRadius="8"
                             BorderThickness="1"
@@ -940,7 +1037,7 @@
                     </Border>
 
                     <!-- 命令行：表情与图片在左；发送是主操作，用带文字的 Accent 按钮放在右。 -->
-                    <Grid Grid.Row="2">
+                    <Grid Grid.Row="3">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
@@ -981,12 +1078,150 @@
                                 Click="OnSendClick" />
                     </Grid>
 
-                    <TextBlock Grid.Row="3"
+                    <TextBlock Grid.Row="4"
                                Text="{x:Bind Messages.SendStatus, Mode=OneWay}"
                                Visibility="{x:Bind Messages.SendStatusVisibility, Mode=OneWay}"
                                TextWrapping="Wrap"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                </Grid>
+
+                <!-- 多选命令条：与输入框同一格，多选进行中盖上来（上面那格已收掉）。
+                     卡面走系统卡片底 + 顶部分隔线由上面那道 Border 一直留着，不另造一层视觉。
+                     「转发」是这一屏的主操作，走 Accent；「取消」是 Subtle——与发送/表情那两枚同一口径。 -->
+                <Border Grid.Row="4"
+                        Padding="12,8"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        Visibility="{x:Bind Messages.SelectBarVisibility, Mode=OneWay}">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{x:Bind Messages.SelectedText, Mode=OneWay}"
+                                   VerticalAlignment="Center"
+                                   Style="{StaticResource BodyStrongTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        <Button Grid.Column="1"
+                                Content="转发"
+                                Style="{StaticResource AccentButtonStyle}"
+                                Height="32"
+                                Padding="16,0"
+                                IsEnabled="{x:Bind Messages.HasSelection, Mode=OneWay}"
+                                Click="OnForwardSelectedClick" />
+                        <Button Grid.Column="2"
+                                Content="合并转发"
+                                Style="{StaticResource SubtleButtonStyle}"
+                                Height="32"
+                                Padding="16,0"
+                                IsEnabled="{x:Bind Messages.HasSelection, Mode=OneWay}"
+                                Click="OnMergeForwardSelectedClick" />
+                        <Button Grid.Column="3"
+                                Content="删除"
+                                Style="{StaticResource SubtleButtonStyle}"
+                                Height="32"
+                                Padding="16,0"
+                                IsEnabled="{x:Bind Messages.HasSelection, Mode=OneWay}"
+                                Click="OnDeleteSelectedClick" />
+                        <Button Grid.Column="4"
+                                Content="取消"
+                                Style="{StaticResource SubtleButtonStyle}"
+                                Height="32"
+                                Padding="16,0"
+                                Click="OnSelectCancelClick" />
+                    </Grid>
+                </Border>
+
+                <!-- 聊天记录查看器：点开一张 136 卡就在这一格里铺出那一批消息，整面盖住聊天窗
+                     （含输入栏），与官网那面 modal 同一层级。行是同一具 ChatMessageRow，
+                     所以文字/图片/贴纸/分享卡的画法与聊天窗一致；判"不画正文"的那几条出一行摘要。
+                     底色用不透明的系统基色：这层是压在列表上的整面，半透明会让底下那些字透上来。 -->
+                <Grid Grid.RowSpan="5"
+                      Visibility="{x:Bind Messages.MergeViewerVisibility, Mode=OneWay}"
+                      Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Border BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="0,0,0,1">
+                        <Grid Height="48"
+                              Padding="12,0"
+                              ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <!-- 记录里再套一张聊天记录卡时才有上一层可退，所以这颗只在栈深>1 时露脸。 -->
+                            <Button Style="{StaticResource SubtleButtonStyle}"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    VerticalAlignment="Center"
+                                    Visibility="{x:Bind Messages.MergeBackVisibility, Mode=OneWay}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    ToolTipService.ToolTip="返回上一层"
+                                    Click="OnMergeBackClick">
+                                <FontIcon FontSize="14"
+                                          Glyph="&#xE72B;" />
+                            </Button>
+                            <TextBlock Grid.Column="1"
+                                       Text="{x:Bind Messages.MergeViewerTitle, Mode=OneWay}"
+                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                       VerticalAlignment="Center"
+                                       MaxLines="1"
+                                       TextTrimming="CharacterEllipsis" />
+                            <Button Grid.Column="3"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    VerticalAlignment="Center"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    ToolTipService.ToolTip="收起"
+                                    Click="OnMergeCloseClick">
+                                <FontIcon FontSize="14"
+                                          Glyph="&#xE711;" />
+                            </Button>
+                        </Grid>
+                    </Border>
+                    <ListView Grid.Row="1"
+                              ItemsSource="{x:Bind Messages.MergeRows}"
+                              ItemTemplateSelector="{StaticResource ChatTemplateSelector}"
+                              SelectionMode="None"
+                              Padding="12,8,16,8" />
+                    <!-- 空着的那一格：加载时一枚圈 + 「加载中…」，打不开时一句原话。 -->
+                    <StackPanel Grid.Row="1"
+                                Spacing="8"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Visibility="{x:Bind Messages.MergeStatusVisibility, Mode=OneWay}">
+                        <ProgressRing Width="18"
+                                      Height="18"
+                                      IsActive="True"
+                                      Visibility="{x:Bind Messages.MergeBusyVisibility, Mode=OneWay}" />
+                        <TextBlock Text="{x:Bind Messages.MergeStatusText, Mode=OneWay}"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap"
+                                   MaxWidth="260"
+                                   TextAlignment="Center" />
+                    </StackPanel>
+                    <!-- 取数层那句原话（哪一片没取到）挂在底部一行，不拦内容。 -->
+                    <TextBlock Grid.Row="2"
+                               Text="{x:Bind Messages.MergeNote, Mode=OneWay}"
+                               Visibility="{x:Bind Messages.MergeNoteVisibility, Mode=OneWay}"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                               TextWrapping="Wrap"
+                               Padding="14,6,14,10" />
                 </Grid>
             </Grid>
         </Grid>
