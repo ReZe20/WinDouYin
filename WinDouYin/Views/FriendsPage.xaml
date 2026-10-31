@@ -17,8 +17,10 @@
         弹幕/作者信息/动作列/控制条都在标准 VideoPage 里。
         换台沿用推荐页那套：两页常驻、幕外预热、按滚轮方向对滑 250ms。
     -->
-    <Grid Background="Black">
-        <Grid x:Name="Host" Background="Black">
+    <!-- 舞台底跟主窗那层亚克力走，不再铺黑；两层的 Background="Transparent" 都不能删——
+         没背景的 Grid 不可命中，滚轮换台与拖拽这条链会断（同推荐页口径）。 -->
+    <Grid Background="Transparent">
+        <Grid x:Name="Host" Background="Transparent">
             <Grid.Clip>
                 <RectangleGeometry x:Name="HostClip" Rect="0,0,0,0" />
             </Grid.Clip>

@@ -80,6 +80,9 @@ public sealed partial class AccountBadge : UserControl
         _ = ViewModel.LoginVM.SignOutAsync();
     }
 
+    /// <summary>弹层挂在独立顶层、不跟着主窗根元素的运行期主题翻，开一次补一次（算法在 App.ApplyFlyoutTheme）。</summary>
+    private void ThemeRefresh_Opened(object sender, object e) => App.ApplyFlyoutTheme(sender, e);
+
     /// <summary>
     /// 点某个已保存账号就切过去。切失败时弹层留着，好让人看见那句"为什么没切开"；
     /// 切成功才收起——头像格自己会跟着 LoginVM.Avatar 换人。

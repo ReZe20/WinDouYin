@@ -28,7 +28,8 @@
 
         <!--
             悬停满 1 秒浮起的详情卡，形状整套照抄精选页的 FeaturedGrowCardTemplate（取值逐项对齐）：
-            两层底 crossfade（GrowRestFill / GrowHighlight）+ 实心垫层 PageBackdropBrush；
+            两层底 crossfade（GrowRestFill / GrowHighlight）+ 浮层背景板（AcrylicInAppFillColorDefaultBrush，
+            即系统 FlyoutPresenter 自己那支底，不自己调色）；
             GrowCover 内缩与卡面同一档（4,4,4,0、高 291 与固态卡同数），第一帧逐像素压在卡面上；
             GrowVideoHost 占位由页面把唯一那一枚预览控件注进来（替身用同一张模板，写进来就是换一次卡
             多起一枚播放器），关闭/换卡收源，替身那一秒演的是封面；
@@ -39,7 +40,7 @@
         -->
         <DataTemplate x:Key="MusicGrowCardTemplate" x:DataType="vm:MusicWorkRow">
             <Grid>
-                <Border Background="{ThemeResource PageBackdropBrush}"
+                <Border Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
                         CornerRadius="{ThemeResource OverlayCornerRadius}" />
 
                 <Border x:Name="GrowRestFill"

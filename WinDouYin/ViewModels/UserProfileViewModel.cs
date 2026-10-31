@@ -118,6 +118,25 @@ public sealed class UserProfilePostRow
 
     public Visibility PublishedVisibility { get; }
 
+    // ==== 浮起的详情卡才用得到的：卡面只摆点赞与时间，展开才把作者与评论/收藏/分享计数摊开（与 FeaturedRow 同形同名）====
+
+    /// <summary>浮卡标题：与卡面同源（空描述已兜成「无标题」），限行那把尺子由页面按视口现算。</summary>
+    public string Title => Desc;
+
+    /// <summary>浮卡要注的预览源：图文帖这串是 <c>imagepost://</c> 方案（不是空），页面那头按 <see cref="ImageBadgeVisibility"/> 挡掉不注播放器。</summary>
+    public string Play => Card.Play;
+
+    /// <summary>作者行：主页作品的作者就是页主本人，昵称与时间取这条卡自己带的那份。</summary>
+    public string AuthorLine => "@" + Card.Author + " · " + RelativeTime.Format(Card.CreateTime);
+
+    public string Avatar => Card.Avatar;
+
+    public string CommentText => CountText.FormatCn(Card.Comment);
+
+    public string CollectText => CountText.FormatCn(Card.Collect);
+
+    public string ShareText => CountText.FormatCn(Card.Share);
+
     /// <summary>毫秒 → m:ss（过一小时补到 h:mm:ss）。四舍五入到秒，38820ms 记作 0:39 而不是 0:38。</summary>
     private static string FormatDuration(int durationMs)
     {

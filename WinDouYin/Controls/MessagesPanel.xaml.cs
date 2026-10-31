@@ -398,7 +398,14 @@ public sealed partial class MessagesPanel : UserControl
     /// <summary>Flyout 打开：把页签摆回上一次停的那一格，并按那一格取数据。
     /// 摆位与取数都走 <see cref="SelectTabAsync"/> 这一双手，不另开第二条刷新路。</summary>
     private async void OnPickerFlyoutOpened(object? sender, object e)
-        => await SelectTabAsync(TabFromSettings(AppSettings()), remember: false);
+    {
+        // 这枚弹层的 Opened 已被本处理器占住，主题补色写在最前面
+        App.ApplyFlyoutTheme(sender!, e);
+        await SelectTabAsync(TabFromSettings(AppSettings()), remember: false);
+    }
+
+    /// <summary>弹层挂在独立顶层、不跟着主窗根元素的运行期主题翻，开一次补一次（算法在 App.ApplyFlyoutTheme）。</summary>
+    private void ThemeRefresh_Opened(object sender, object e) => App.ApplyFlyoutTheme(sender, e);
 
     private static ViewModels.AppSettingsViewModel AppSettings() =>
         ((App)Application.Current).ViewModel.AppSettingsVM;

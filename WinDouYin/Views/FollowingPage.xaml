@@ -166,7 +166,7 @@
         摆成 Visible，滚轮换台、跟手拖拽和整条控制条都在它下面，会被看不见的一层吃掉。
     -->
     <SplitView x:Name="FollowSplit"
-               Background="Black"
+               Background="Transparent"
                DisplayMode="CompactInline"
                PanePlacement="Left"
                CompactPaneLength="{StaticResource FollowRailWidth}"
@@ -175,7 +175,7 @@
                IsPaneOpen="True">
 
         <SplitView.Content>
-            <Grid x:Name="Host" Background="Black">
+            <Grid x:Name="Host" Background="Transparent">
                 <Grid.Clip>
                     <RectangleGeometry x:Name="HostClip" Rect="0,0,0,0" />
                 </Grid.Clip>
@@ -261,7 +261,7 @@
                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
                                 <Button.Flyout>
-                                    <MenuFlyout>
+                                    <MenuFlyout Opened="ThemeRefresh_Opened">
                                         <RadioMenuFlyoutItem x:Name="SortCompositeItem"
                                                              x:Uid="Following_SortCompositeItem"
                                                              GroupName="FollowSort"

@@ -10,22 +10,6 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
                 <!-- Other merged dictionaries here -->
             </ResourceDictionary.MergedDictionaries>
-            <!-- 页面真底：本应用没给窗口/页面设过背景，透出来的是窗口默认底叠 NavigationView 内容底
-                 LayerFillColorDefault（深色 #4C3A3A3A）。浮层这类必须不透明的实心垫层要跟它同色，
-                 才能和卡面严丝合缝；SolidBackgroundFillColorBase（#202020）不是这一页背后的颜色。
-                 深色 = 黑窗口 + 30% #3A3A3A ≈ #111111（实测卡面 #1D1D1D = #111 + 5% 白反推）；
-                 浅色 = 白窗口 + 80% 白 ≈ 白。页面若哪天自己铺了背景，这支要跟着改。 -->
-            <ResourceDictionary.ThemeDictionaries>
-                <ResourceDictionary x:Key="Default">
-                    <SolidColorBrush x:Key="PageBackdropBrush" Color="#FF111111" />
-                </ResourceDictionary>
-                <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="PageBackdropBrush" Color="#FFFFFFFF" />
-                </ResourceDictionary>
-                <ResourceDictionary x:Key="HighContrast">
-                    <SolidColorBrush x:Key="PageBackdropBrush" Color="{ThemeResource SystemColorWindowColor}" />
-                </ResourceDictionary>
-            </ResourceDictionary.ThemeDictionaries>
             <!-- 评论卡（一级评论与回复共用）：WinUI 3 卡片底色 + 描边，明暗主题自动跟随系统 -->
             <Style x:Key="CommentCardStyle" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />

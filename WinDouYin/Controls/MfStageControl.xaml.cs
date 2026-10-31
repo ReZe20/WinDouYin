@@ -93,7 +93,7 @@ public sealed partial class MfStageControl : UserControl
         nameof(Cover),
         typeof(string),
         typeof(MfStageControl),
-        new PropertyMetadata(null, OnCoverChanged));
+        new PropertyMetadata(null));
 
     /// <summary>这条作品的 BGM（music.play_url）：图文帖的画面没有声轨，出声就靠它；视频条目不用。</summary>
     public static readonly DependencyProperty MusicProperty = DependencyProperty.Register(
@@ -104,7 +104,7 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>
     /// 画面原始宽高（像素），来自 feed 的 video.width/height。
-    /// 按比例缩元素由数据侧带进来——元素铺满整个舞台的话，播放器自己补的那块黑边会把模糊背景板整个盖掉。
+    /// 按比例缩元素由数据侧带进来——元素铺满整个舞台的话，播放器自己补的那块黑边会把页面底整片盖成死黑。
     /// </summary>
     public static readonly DependencyProperty VideoWidthProperty = DependencyProperty.Register(
         nameof(VideoWidth),
@@ -337,7 +337,6 @@ public sealed partial class MfStageControl : UserControl
     private int _loadVersion;
 
     private string _playing = string.Empty;
-    private int _coverVersion;
     private bool _opening;
     private long _switchStartedMs;
     private bool _scrubbing;
@@ -725,6 +724,7 @@ public sealed partial class MfStageControl : UserControl
             Content = _collectContent,
             Placement = FlyoutPlacementMode.Left,
         };
+        _collectFlyout.Opened += (_, e) => App.ApplyFlyoutTheme(_collectFlyout, e);   // 代码造的弹层同样不跟主窗主题翻（方法组转委托会在 sender 的可空性上报警，故用 lambda）
         _collectFlyout.Closed += OnCollectFlyoutClosed;
 
         _collectHoverTimer = _ui.CreateTimer();
@@ -1033,7 +1033,7 @@ public sealed partial class MfStageControl : UserControl
         set => SetValue(SourceProperty, value);
     }
 
-    /// <summary>封面地址，只用来给非视频区域做模糊铺底。</summary>
+    /// <summary>封面地址：模糊铺底删掉之后，这一枚只喂分享卡（<c>ShareCard</c>）。</summary>
     public string? Cover
     {
         get => (string?)GetValue(CoverProperty);
@@ -1254,9 +1254,6 @@ public sealed partial class MfStageControl : UserControl
     private static void OnQualitySettingChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
         ((MfStageControl)d).ApplyQuality();
 
-    private static void OnCoverChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
-        _ = ((MfStageControl)d).SetCoverAsync((string?)e.NewValue ?? string.Empty);
-
     private static void OnVideoSizeChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
         ((MfStageControl)d).LayoutVideo();
 
@@ -1330,16 +1327,6 @@ public sealed partial class MfStageControl : UserControl
         if (Avatar == url)
         {
             AuthorAvatarBrush.ImageSource = source;
-        }
-    }
-
-    private async Task SetCoverAsync(string url)
-    {
-        int version = ++_coverVersion;
-        ImageSource? bitmap = url.Length > 0 ? await BlurCover.LoadAsync(url) : null;
-        if (version == _coverVersion)
-        {
-            CoverImage.Source = bitmap;
         }
     }
 
@@ -2759,6 +2746,9 @@ public sealed partial class MfStageControl : UserControl
 
     private void OnPlayPauseClick(object sender, RoutedEventArgs e) => TogglePlayPause();
 
+    /// <summary>弹层挂在独立顶层、不跟着主窗根元素的运行期主题翻，开一次补一次（算法在 App.ApplyFlyoutTheme）。</summary>
+    private void ThemeRefresh_Opened(object sender, object e) => App.ApplyFlyoutTheme(sender, e);
+
     // ===== 视频画面右键菜单 =====
     /// <summary>图文帖没有视频文件，保存与重载置灰；其余操作照常。</summary>
     private void OnVideoContextMenuOpening(object? sender, object e)
@@ -2815,6 +2805,8 @@ public sealed partial class MfStageControl : UserControl
 
         try
         {
+            // 对话框不跟主窗运行期主题翻：显示前刷一次（Uno 的 ContentDialog 没有 Opening 事件，两档统一走这条）
+            VideoInfoDialog.RequestedTheme = App.GetPopupTheme();
             ContentDialogResult result = await VideoInfoDialog.ShowAsync();
             if (_tornDown)
             {
@@ -3109,7 +3101,7 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
-    /// 把视频元素缩到画面实际比例并居中，四周让给模糊背景板。
+    /// 把视频元素缩到画面实际比例并居中，四周让给页面底（模糊封面铺底 2026-10-30 删除）。
     /// </summary>
     private void LayoutVideo()
     {
@@ -3585,6 +3577,9 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private async void OnEmojiFlyoutOpened(object? sender, object e)
     {
+        // 这枚弹层的 Opened 已被本处理器占住，主题补色就写在最前面——早退那一拍不能让它带着旧配色出场
+        App.ApplyFlyoutTheme(sender!, e);
+
         if (_emojiBuilt)
         {
             return;
@@ -4701,6 +4696,7 @@ public sealed partial class MfStageControl : UserControl
         var panel = new StackPanel { Spacing = 8, Width = 224 };
         panel.Children.Add(text);
         var flyout = new Flyout { Content = panel, Placement = FlyoutPlacementMode.Top };
+        flyout.Opened += (_, e) => App.ApplyFlyoutTheme(flyout, e);   // 每次悬停新建一枚，同样得自己补主题
         _danmakuFlyoutOpen = true;
         flyout.Closed += (_, _) =>
         {

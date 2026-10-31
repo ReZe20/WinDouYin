@@ -46,7 +46,8 @@
                     <FlyoutBase.AttachedFlyout>
                         <Flyout x:Name="RenameFlyout"
                                 Placement="Top"
-                                AllowFocusOnInteraction="True">
+                                AllowFocusOnInteraction="True"
+                                Opened="ThemeRefresh_Opened">
                             <StackPanel Width="220" Spacing="8">
                                 <TextBlock x:Uid="Messages_RenameTitle"
                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
@@ -141,7 +142,7 @@
                                                     ContextRequested="OnStickerContextRequested"
                                                     Click="OnStickerClick">
                                                 <Button.ContextFlyout>
-                                                    <MenuFlyout>
+                                                    <MenuFlyout Opened="ThemeRefresh_Opened">
                                                         <MenuFlyoutItem Text="{x:Bind FavoriteText, Mode=OneWay}"
                                                                         Tag="{x:Bind Id}"
                                                                         Click="OnFavoriteClick" />

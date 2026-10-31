@@ -11,7 +11,7 @@ namespace WinDouYin.Views;
 
 /// <summary>
 /// 悬停满 1 秒浮起来的那一枚详情卡（AI 抖音页）。形状照精选页那枚浮卡：
-/// 三层底（实心垫层 + 常态层 + 悬停高亮层）+ 封面格里注一台播放器 + 底下一条可拖的进度标尺。
+/// 浮层背景板 + 两层底（常态层 + 悬停高亮层）+ 封面格里注一台播放器 + 底下一条可拖的进度标尺。
 ///
 /// 为什么在 AiTurnView 造而不在页面造：字号、行高、卡片样式那套账住在本控件的 Resources 里，页面拿不到；
 /// 更关键的是浮层第一帧要逐像素压在卡面上——封面多宽、标题当下占多高，都得从被悬停那枚卡身上现量，
@@ -61,10 +61,11 @@ public sealed partial class AiTurnView
             Visibility = Visibility.Collapsed,
         };
 
-        // 实心垫层：常态层与高亮层那两支画刷都带透明度，不垫一层就会透出底下的对话文字
+        // 浮层背景板：常态层与高亮层那两支画刷都带透明度，不垫一层就会透出底下的对话文字。
+        // 取系统给浮层自己用的那支底（FlyoutPresenterBackground 就指向它），不自己调色。
         root.Children.Add(new Border
         {
-            Background = Res("PageBackdropBrush"),
+            Background = Res("AcrylicInAppFillColorDefaultBrush"),
             CornerRadius = new CornerRadius(GrowCornerRadius),
         });
 

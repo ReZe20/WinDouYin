@@ -100,7 +100,7 @@
                             ContextRequested="OnChatStickerContextRequested"
                             HorizontalAlignment="{x:Bind AttachmentAlign}">
                         <Border.ContextFlyout>
-                            <MenuFlyout>
+                            <MenuFlyout Opened="ThemeRefresh_Opened">
                                 <MenuFlyoutItem Text="{x:Bind StickerFavoriteText, Mode=OneWay}"
                                                 Visibility="{x:Bind StickerCollectVisibility, Mode=OneWay}"
                                                 Tag="{x:Bind}"
@@ -309,7 +309,9 @@
                                        SystemTemplate="{StaticResource SystemChatTemplate}" />
     </UserControl.Resources>
 
-    <Border Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+    <!-- 底色与评论面板同一支：系统给浮层用的 AcrylicInAppFillColorDefaultBrush
+         （主窗是亚克力底，实色灰板会跟它脱节）；高对比档它自己退实色。 -->
+    <Border Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
             BorderThickness="1,0,0,0">
         <Grid>
@@ -714,7 +716,8 @@
                                     <FlyoutBase.AttachedFlyout>
                                         <Flyout x:Name="RenameFlyout"
                                                 Placement="Top"
-                                                AllowFocusOnInteraction="True">
+                                                AllowFocusOnInteraction="True"
+                                                Opened="ThemeRefresh_Opened">
                                             <StackPanel Width="220" Spacing="8">
                                                 <TextBlock x:Uid="Messages_RenameTitle"
                                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
@@ -823,7 +826,7 @@
                                                                         Loaded="OnStickerTileLoaded"
                                                                         Click="OnStickerClick">
                                                                     <Button.ContextFlyout>
-                                                                        <MenuFlyout>
+                                                                        <MenuFlyout Opened="ThemeRefresh_Opened">
                                                                             <MenuFlyoutItem Text="{x:Bind FavoriteText, Mode=OneWay}"
                                                                                             Tag="{x:Bind Id}"
                                                                                             Click="OnStickerFavoriteClick" />

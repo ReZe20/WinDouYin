@@ -33,6 +33,7 @@ public sealed partial class SettingsGeneralPage : Page
             PrimaryButtonText = Strings.Get("Settings_ResetConfirm/PrimaryButtonText"),
             CloseButtonText = Strings.Get("Settings_ResetConfirm/CloseButtonText"),
             DefaultButton = ContentDialogButton.Close,
+            RequestedTheme = App.GetPopupTheme(),
             XamlRoot = XamlRoot
         };
 

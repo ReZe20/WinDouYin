@@ -37,6 +37,25 @@ public partial class AppSettingsViewModel : ObservableObject
         set => StartupPage = value.Tag;
     }
 
+    /// <summary>
+    /// 「应用主题」下拉数据源：同样是 <see cref="ObservableCollection{T}"/>（WinRT 向量那道口只认这一种，
+    /// 理由与 <see cref="StartupPageOptions"/> 同一条）。候选项运行期不变，一次灌好。
+    /// </summary>
+    public ObservableCollection<AppTheme> ThemeOptions { get; } = [.. AppThemes.Choices];
+
+    /// <summary>应用主题：Default/Light/Dark，取值见 <see cref="AppThemes.Choices"/>。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedTheme))]
+    public partial string Theme { get; set; } = "Default";
+
+    /// <summary>下拉那格实际选中的主题对象：读按 <see cref="AppThemes.Find"/>，写回落成 <see cref="Theme"/>
+    /// 那枚 Tag 字符串（落盘口径不变，也避开 ComboBox 的 SelectedValuePath 反射路径）。</summary>
+    public AppTheme SelectedTheme
+    {
+        get => AppThemes.Find(Theme);
+        set => Theme = value.Tag;
+    }
+
     /// <summary>播放音量（0~100）。播放组件按这个值同时设两个声道，换台才不会掉回 100%。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(VolumeText))]
@@ -138,6 +157,7 @@ public partial class AppSettingsViewModel : ObservableObject
     public void LoadFrom(AppSettings settings)
     {
         StartupPage = string.IsNullOrEmpty(settings.StartupPage) ? "Featured" : settings.StartupPage;
+        Theme = AppThemes.Find(settings.Theme).Tag;
         Volume = Math.Clamp(settings.Volume, 0, 100);
         AutoPlay = settings.AutoPlay;
         MiniWidth = Math.Clamp(settings.MiniWidth, 240, 3840);
@@ -169,6 +189,7 @@ public partial class AppSettingsViewModel : ObservableObject
     public void SaveTo(AppSettings settings)
     {
         settings.StartupPage = StartupPage;
+        settings.Theme = Theme;
         settings.Volume = Volume;
         settings.AutoPlay = AutoPlay;
         settings.MiniWidth = MiniWidth;

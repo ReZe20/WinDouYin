@@ -13,6 +13,12 @@ public class AppSettings
     /// <summary>启动页面 Tag，取值见 <see cref="AppPages.StartupChoices"/>。</summary>
     public string StartupPage { get; set; } = "Featured";
 
+    /// <summary>
+    /// 应用主题：Default＝跟随系统（默认，不覆写任何东西），Light/Dark＝自己钉死一档。
+    /// 取值就是 <see cref="AppThemes.Choices"/> 那三枚 Tag；背景色仍全走系统 ThemeResource，这里只决定翻哪一档。
+    /// </summary>
+    public string Theme { get; set; } = "Default";
+
     /// <summary>播放音量，0~100 的整数百分比，和音量滑块的档位一致。</summary>
     public int Volume { get; set; } = 100;
 
