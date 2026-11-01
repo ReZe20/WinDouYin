@@ -129,6 +129,12 @@ public class AppSettings
     /// </summary>
     public bool AiEnterSends { get; set; } = true;
 
+    /// <summary>
+    /// AI 抖音那条会话侧栏开不开：true = 开（默认，历史列表一进来就在眼前），false = 收起，跨启动记住。
+    /// 只有用户亲手点那枚展开/收起钮才写——进页时按存着的值摆位是读，不算表态。
+    /// </summary>
+    public bool AiPaneOpen { get; set; } = true;
+
     /// <summary>MCP 总开关：关掉后 AI 客户端拉起的 MCP 会直接退出；客户端里已有的配置不删。</summary>
     public bool McpEnabled { get; set; } = true;
 }

@@ -129,6 +129,10 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool AiEnterSends { get; set; }
 
+    /// <summary>AI 抖音会话侧栏开不开：改成这个值就防抖落盘，只有那枚展开/收起钮会写它。</summary>
+    [ObservableProperty]
+    public partial bool AiPaneOpen { get; set; } = true;
+
     /// <summary>MCP 总开关：关掉后 AI 客户端拉起的 MCP 会直接退出；默认开。</summary>
     [ObservableProperty]
     public partial bool McpEnabled { get; set; } = true;
@@ -181,6 +185,7 @@ public partial class AppSettingsViewModel : ObservableObject
         QualityKey = settings.QualityKey ?? string.Empty;
         CommentsPaneOpen = settings.CommentsPaneOpen;
         AiEnterSends = settings.AiEnterSends;
+        AiPaneOpen = settings.AiPaneOpen;
         McpEnabled = settings.McpEnabled;
         PickerTab = settings.FlatPickerTab();
         PickerHeight = double.IsFinite(settings.PickerHeight)
@@ -215,6 +220,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.QualityKey = QualityKey;
         settings.CommentsPaneOpen = CommentsPaneOpen;
         settings.AiEnterSends = AiEnterSends;
+        settings.AiPaneOpen = AiPaneOpen;
         settings.McpEnabled = McpEnabled;
         settings.PickerTab = PickerTab;
         settings.PickerHeight = PickerHeight;
