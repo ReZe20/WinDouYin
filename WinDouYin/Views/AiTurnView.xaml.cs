@@ -153,6 +153,7 @@ public sealed partial class AiTurnView : UserControl
 
         // 那一问的字走涂色那一手（不是 Text=）：命中要落在词上，而且只落在"搜到的那一处"
         PaintQuestion();
+        QuestionTime.Text = turn.TimeText;    // 时刻就是发出去那一拍，不会再改，摆一次够
         DeepThinkTag.Visibility = turn.DeepThinkVisibility;
         turn.PropertyChanged += OnTurnChanged;
 

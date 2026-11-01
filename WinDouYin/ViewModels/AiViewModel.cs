@@ -131,6 +131,29 @@ public sealed class AiTurn : INotifyPropertyChanged
     /// 不是你什么时候点进/切出这段会话。</summary>
     public DateTimeOffset AskedAt { get; }
 
+    /// <summary>
+    /// 这一问的时刻摆成人话，三档与侧栏那段会话的 <see cref="AiConversation.DateText"/> 同一套 resw 键：
+    /// 今天只给钟点，昨天给「昨天」，更早给「M月d日」。
+    /// <b>但昨天与更早那两档一律在后面带上钟点</b>：侧栏一行只代表一段会话可以只说"昨天"，
+    /// 对话区里同一段的三问全写"昨天"就互相分不开了，看着不像省字、像坏了。
+    /// </summary>
+    public string TimeText
+    {
+        get
+        {
+            DateTime local = AskedAt.LocalDateTime;
+            string clock = local.ToString("HH:mm");
+            if (local.Date == DateTime.Today)
+            {
+                return clock;
+            }
+
+            return (local.Date == DateTime.Today.AddDays(-1)
+                ? Strings.Get("Ai_HistoryYesterday")
+                : local.ToString(Strings.Get("Ai_HistoryDateFormat"))) + " " + clock;
+        }
+    }
+
     /// <summary>这一问是否勾了深度思考：回答抬头上挂一枚小标，解释它为什么慢。</summary>
     public bool DeepThink { get; }
 

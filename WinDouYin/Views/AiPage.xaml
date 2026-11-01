@@ -88,6 +88,22 @@
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
             <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
         </Style>
+        <!--
+            刻度条的一格：整格都是命中区（高度由代码按条数给），本体只是中间那截杠。
+            不覆写模板——默认 Button 模板的悬停/按下反馈正是这里要的（第 78 条那档：只换画刷，不缩放不加阴影）。
+        -->
+        <Style x:Key="AiRailMarkStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Width" Value="18" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
     </Page.Resources>
 
     <!--
@@ -422,6 +438,48 @@
                         Click="OnScrollLatestClick">
                     <FontIcon Glyph="&#xE70D;" FontSize="12" />
                 </Button>
+
+                <!--
+                    对话刻度条：当下这一段里每一问 = 一截横杠，等距竖着排在滚动条左边那道空档里
+                    （正文列宽由 UpdateChatColumnWidth 让出 RailReserve，杠不压字）。
+                    点一杠跳到那一问——交出去的是 Ctrl+F 同一双手 ScrollToTurn，
+                    所以"正文还在长、落点要补几发"那套一并生效。
+                    读到哪一问，那一杠换成强调色（它同时是"我在整段哪儿"的位置指示）；
+                    条数多了间距自动收窄，上限 RailPitchIdeal。只有一问时整条收起：一根杠没得跳。
+                -->
+                <ItemsControl x:Name="TurnRail"
+                              Width="18"
+                              Margin="0,48,18,56"
+                              HorizontalAlignment="Right"
+                              VerticalAlignment="Center"
+                              ItemsSource="{x:Bind ViewModel.Turns, Mode=OneWay}"
+                              PointerWheelChanged="OnRailPointerWheel"
+                              Visibility="Collapsed">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:AiTurn">
+                            <Button Style="{StaticResource AiRailMarkStyle}"
+                                    AutomationProperties.Name="{x:Bind Question, Mode=OneWay}"
+                                    ToolTipService.ToolTip="{x:Bind Question, Mode=OneWay}"
+                                    Click="OnRailMarkClick">
+                                <!--
+                                    两枚叠着的杠：常态灰 + 亮档强调色，只切亮档那枚的可见性。
+                                    不走"代码里换 Background / 换 Style"：那两条都得现取资源，
+                                    取不到是静默不亮（点了没反应还查不出形状），取错了是当场抛。
+                                    代码按 Children[1] 认亮档那枚，要在这层加东西就一并改 RailBarAt。
+                                -->
+                                <Grid Width="12"
+                                      Height="3"
+                                      VerticalAlignment="Center">
+                                    <Border CornerRadius="1.5"
+                                            Background="{ThemeResource TextFillColorDisabledBrush}" />
+                                    <Border CornerRadius="1.5"
+                                            Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                            Visibility="Collapsed" />
+                                </Grid>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
 
                 <!--
                     顶部浮钮：展开侧栏靠左、新对话靠右。两枚都不占行，正文从 56 的顶空下面开始；

@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 using WinDouYin.Contracts;
+using WinDouYin.Controls;
 using WinDouYin.ViewModels;
 using Windows.UI.Core;
 // Windows.System 整包引进来会和 Microsoft.UI.Dispatching 的 DispatcherQueueTimer 撞名，只借这一个枚举
@@ -79,6 +80,35 @@ public sealed partial class AiPage : Page
     /// <summary>下拉那枚选择是不是用户点的（初始化摆位时会补发一次 SelectionChanged，不能当表态）。</summary>
     private bool _enterModeReady;
 
+    /// <summary>刻度条：一杠代表一问。杠与杠的间距上限——条数少时按这个走，多了按可用高度收窄。</summary>
+    private const double RailPitchIdeal = 16;
+
+    /// <summary>刻度条那一溜占掉的横向空档：正文列宽按视口夹住时多让出这一截，杠才不会压到最后一个字。</summary>
+    private const double RailReserve = 14;
+
+    /// <summary>刻度条自己能用的那一截高度要从对话面高里扣掉的：上 48 与 XAML 那枚 Margin 对齐，
+    /// 下 56 是给右下角那枚「回到底」让位——不让，问得多了最后几根杠就压在钮底下。</summary>
+    private const double RailVerticalInset = 48 + 56;
+
+    /// <summary>刻度条当下摆到的间距/条数/站在第几杠（-1=没站）。只有数变了那一拍才重走一遍容器。</summary>
+    private double _railPitch = -1;
+
+    private int _railCount = -1;
+
+    private int _railIndex = -1;
+
+    /// <summary>上一次量刻度条时滚动面的偏移：视图没动就不逐格再量一遍落点。</summary>
+    private double _railOffset = -1;
+
+    /// <summary>刚点过一杠：这一杠先钉住亮着，等用户自己动视图再交还给"读到哪一杠"。
+    /// 不钉的话，点到的那一问若已经在视口里，<see cref="ApplyJumpTurn"/> 那一句"已经看得见就不动"
+    /// 压根不改偏移，亮的仍是视口上沿那一问——看着就是点下去没反应。</summary>
+    private bool _railPinned;
+
+    /// <summary>算"站在第几杠"的上沿判据。必须比 <see cref="JumpTopGap"/> 宽：跳转就是把那一问
+    /// 停在视口上沿下 16 的位置上，卡着 16 以下才算"顶到上边"的话，跳过去亮的永远是它上面那一问。</summary>
+    private const double RailTopEdge = JumpTopGap + 8;
+
     public AiPage()
     {
         InitializeComponent();
@@ -108,6 +138,7 @@ public sealed partial class AiPage : Page
         _ = ViewModel.EnsureHistoryAsync();
         DeepThinkToggle.IsChecked = ViewModel.DeepThink;
         ApplyEnterMode();
+        ApplyPaneOpen(Settings().AiPaneOpen);   // 侧栏开合跨启动记住（XAML 那枚 True 只是没读过设置时的底）
 
         _scrollTimer ??= CreateScrollTimer();
         _scrollTimer.Start();
@@ -145,7 +176,8 @@ public sealed partial class AiPage : Page
     /// </summary>
     private void UpdateChatColumnWidth()
     {
-        double available = ChatScroll.ActualWidth - 48 - 14;
+        // 48 = ChatScroll 左右 Padding（24+24），14 = 那枚自动收起的竖滚动条，RailReserve = 右边那列刻度条
+        double available = ChatScroll.ActualWidth - 48 - 14 - RailReserve;
         if (available <= 0)
         {
             return;
@@ -159,6 +191,7 @@ public sealed partial class AiPage : Page
     {
         CutGrow();
         UpdateChatColumnWidth();
+        UpdateRail();
     }
 
     /// <summary>
@@ -206,6 +239,9 @@ public sealed partial class AiPage : Page
                     ApplyJumpTurn();
                 }
             }
+
+            // 刻度条：条数、间距、站在第几杠，都跟着这一拍补（刚点完一杠时那批容器还没就位，当场量会漏）
+            UpdateRail();
 
             if (!_stickToBottom || !ViewModel.HasConversation ||
                 ChatScroll.Visibility != Visibility.Visible)
@@ -271,6 +307,7 @@ public sealed partial class AiPage : Page
             // 阈值取得比一格滚轮（约 50px）还小：往上滚一格就该撒手，别等用户跟流抢那半屏
             _stickToBottom = ChatScroll.ScrollableHeight - offset <= 12;
             _jumpTurn = null;   // 用户自己动了视图，欠着的落点就别再补了
+            _railPinned = false; // 同上：这一刻起"读到哪一杠"重新接管，点了那杠不再钉着
         }
 
         // 浮层与替身都不在滚动面里：对话一动就补一次位，并把当前那一枚收掉（锚卡已经不在原位了）
@@ -305,12 +342,19 @@ public sealed partial class AiPage : Page
     private void OnScrollLatestClick(object sender, RoutedEventArgs e)
     {
         _stickToBottom = true;
+        _railPinned = false;    // 这一发是自己动的视图，点了那杠的钉该让位给"回到底"
         ScrollToBottom();
         UpdateScrollLatest();
     }
 
     private void OnTurnsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        // 刻度条那一杠得重认：换了一段会话（Reset）后偏移可能和上一段一模一样，
+        // 不抹掉"站在第几杠"这笔，高亮会留在老位置上不动。
+        _railIndex = -1;
+        _railCount = -1;
+        _railPinned = false;
+
         if (e.Action == NotifyCollectionChangedAction.Add)
         {
             // 新的一问进树：整段对话往下挪，浮着的那一枚锚卡已经不是原来那个位置了
@@ -438,10 +482,20 @@ public sealed partial class AiPage : Page
 
     private void OnPaneToggleClick(object sender, RoutedEventArgs e)
     {
-        AiSplit.IsPaneOpen = !AiSplit.IsPaneOpen;
-        // 侧栏收起后接缝就是页面左缘，那条线留着就成了没人认领的竖线
-        PaneDivider.Visibility = AiSplit.IsPaneOpen ? Visibility.Visible : Visibility.Collapsed;
+        bool open = !AiSplit.IsPaneOpen;
+        ApplyPaneOpen(open);
+
+        // 只有用户点的这一下写它；进页按存着的值摆位那一路是读，不算表态（与评论面板开合同一条口径）。
+        Settings().AiPaneOpen = open;
         DispatcherQueue.TryEnqueue(UpdateChatColumnWidth);
+    }
+
+    /// <summary>把侧栏摆到某一档：栏本体与那条接缝线一起走——收起后接缝就是页面左缘，
+    /// 线留着就成了没人认领的竖线，所以这两笔不能分开写。</summary>
+    private void ApplyPaneOpen(bool open)
+    {
+        AiSplit.IsPaneOpen = open;
+        PaneDivider.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>侧栏点一段历史：账那边把当前这段归档、把那段接回界面，页面只管回到底并让输入框就位。</summary>
@@ -593,6 +647,177 @@ public sealed partial class AiPage : Page
         _programmaticScroll = true;
         ChatScroll.ChangeView(null, target, null, disableAnimation: true);
         _lastOffset = ChatScroll.VerticalOffset;
+    }
+
+    /// <summary>
+    /// 重排右侧那列刻度条。三件事一趟办完：
+    /// <b>摆不摆</b>——不足两问就整条收起（一根杠没得跳），空态那一路也跟着收；
+    /// <b>间距</b>——上限 <see cref="RailPitchIdeal"/>，问得多就按可用高度收窄，窄到比杠本身还薄就贴着排
+    /// （几根并成一条，按小地图那套走，不额外做第二形态）；
+    /// <b>站在第几杠</b>——从上往下找"上沿已经顶过视口上边"的最后一格，那一杠换成强调色。
+    /// 容器是模板套出来的，刚加了一问时那一格还没生成，所以这一趟没走全（有容器取不到）就不落账，
+    /// 下一拍（150ms）再来一遍——与跳转落点补几发同一个道理。
+    /// </summary>
+    private void UpdateRail()
+    {
+        int count = ViewModel.Turns.Count;
+        double available = ChatScroll.ActualHeight - RailVerticalInset;
+        if (count < 2 || ChatScroll.Visibility != Visibility.Visible || available <= 0)
+        {
+            TurnRail.Visibility = Visibility.Collapsed;
+            _railIndex = -1;
+            _railCount = -1;
+            return;
+        }
+
+        TurnRail.Visibility = Visibility.Visible;
+        double pitch = Math.Min(RailPitchIdeal, available / count);
+        TurnRail.Height = pitch * count;
+
+        if (_railCount != count || Math.Abs(_railPitch - pitch) > 0.5)
+        {
+            int missing = 0;
+            for (int i = 0; i < count; i++)
+            {
+                if (RailButtonAt(i) is { } mark)
+                {
+                    mark.Height = pitch;
+                }
+                else
+                {
+                    missing++;
+                }
+            }
+
+            if (missing > 0)
+            {
+                return; // 还有格子没生成：这一趟不算数，下一拍重来
+            }
+
+            _railPitch = pitch;
+            _railCount = count;
+        }
+
+        double offset = ChatScroll.VerticalOffset;
+        if (_railPinned && _railIndex >= 0)
+        {
+            return; // 点过一杠之后先亮那一杠，用户自己动了视图才交还（交还点见 OnChatViewChanged）
+        }
+
+        if (_railIndex >= 0 && Math.Abs(offset - _railOffset) < 0.5)
+        {
+            return; // 视图没挪，站在第几杠还是那个
+        }
+
+        _railOffset = offset;
+        int at = 0;
+        for (int i = 0; i < count; i++)
+        {
+            if (TurnsList.ContainerFromItem(ViewModel.Turns[i]) is not FrameworkElement node)
+            {
+                continue;
+            }
+
+            Rect box = node.TransformToVisual(ChatScroll)
+                .TransformBounds(new Rect(0, 0, node.ActualWidth, node.ActualHeight));
+            if (box.Y > RailTopEdge)
+            {
+                break; // 从上往下排的，这一格还没顶到上边，后面的更不用看
+            }
+
+            at = i;
+        }
+
+        PaintRail(_railIndex, current: false);
+        PaintRail(at, current: true);
+        _railIndex = at;
+    }
+
+    /// <summary>刻度条第 index 杠的那枚钮。容器是 ContentPresenter，本体重在它底下的模板里——
+    /// 与对话区收 <c>AiTurnView</c> 同一双手（第 97 条：容器的 Content 是数据项，不是模板视图）。</summary>
+    private Button? RailButtonAt(int index)
+    {
+        if (index >= ViewModel.Turns.Count ||
+            TurnRail.ContainerFromItem(ViewModel.Turns[index]) is not DependencyObject container)
+        {
+            return null;
+        }
+
+        var marks = new List<Button>();
+        CollectTemplateChildren(container, marks, 0);
+        return marks.Count > 0 ? marks[0] : null;
+    }
+
+    /// <summary>把某一杠换成/换下亮档——只碰这两杠，不整列重铺。</summary>
+    private void PaintRail(int index, bool current)
+    {
+        if (RailBarAt(index) is { } bar)
+        {
+            bar.Visibility = current ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    /// <summary>第 index 杠那枚"亮档"Border。取不到就是这一杠还没生成（或模板那两层改了）——
+    /// 宁可这一拍不亮，也不拿现取资源的查找去试：那条路失败是静默的。</summary>
+    private Border? RailBarAt(int index)
+    {
+        if (index < 0 || index >= ViewModel.Turns.Count ||
+            RailButtonAt(index)?.Content is not Grid box || box.Children.Count < 2)
+        {
+            return null;
+        }
+
+        return box.Children[1] as Border;
+    }
+
+    /// <summary>点一杠 = 跳到那一问，并把这一杠当场点亮、钉住。落点、补发、"已经在视口里就不动"
+    /// 全交回 <see cref="ScrollToTurn"/>，与 Ctrl+F 那一发同一条路——所以停在半腰里那种毛病不会在这儿再长一遍。
+    /// <b>亮与钉都得在这儿自己来一发</b>：跳转不一定动偏移（那一问本来就看得见），
+    /// 只等 150ms 那一拍按偏移反推，点的这一杠就永远轮不到亮。</summary>
+    private void OnRailMarkClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: AiTurn turn })
+        {
+            return;
+        }
+
+        int at = ViewModel.Turns.IndexOf(turn);
+        ScrollToTurn(turn);
+
+        if (at < 0)
+        {
+            return;
+        }
+
+        PaintRail(_railIndex, current: false);
+        PaintRail(at, current: true);
+        _railIndex = at;
+        _railPinned = true;
+        _railOffset = ChatScroll.VerticalOffset;
+    }
+
+    /// <summary>滚轮落在刻度条上：它画在滚动面之外，事件冒泡不到 ChatScroll，不手动转一下就滚不动
+    /// （第 72 条同一件事，换算沿用浮层那档系数）。</summary>
+    private void OnRailPointerWheel(object sender, PointerRoutedEventArgs e)
+    {
+        double delta = e.GetCurrentPoint(TurnRail).Properties.MouseWheelDelta *
+            HoverGrowKit.WheelPixelsPerNotch / HoverGrowKit.WheelNotch;
+        double target = Math.Clamp(
+            ChatScroll.VerticalOffset - delta, 0, Math.Max(0, ChatScroll.ScrollableHeight));
+        if (Math.Abs(target - ChatScroll.VerticalOffset) < 0.5)
+        {
+            // 已经滚到头的这一发不发：发了收不到 ViewChanged，_programmaticScroll 会挂在那里
+            // 把用户下一次真滚动吃掉（跟 ScrollToBottom 那句早退同一件事）。
+            return;
+        }
+
+        _programmaticScroll = true;
+        ChatScroll.ChangeView(null, target, null, disableAnimation: true);
+        _lastOffset = ChatScroll.VerticalOffset;
+        _stickToBottom = ChatScroll.ScrollableHeight - ChatScroll.VerticalOffset <= 12;
+        _railPinned = false;    // 这一发是自己派发的，ViewChanged 会被 _programmaticScroll 跳过，交还只能在这儿做
+        UpdateScrollLatest();
+        e.Handled = true;
     }
 
     /// <summary>从一棵子树里收齐模板里那块视图（命中即停在那一层往下不再走：一格套不進另一格）。
