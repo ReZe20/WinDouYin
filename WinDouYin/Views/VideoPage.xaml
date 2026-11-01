@@ -12,7 +12,11 @@
          页面只负责把一条 VideoEntry 接上去。推荐页和消息分享页都放两份轮流上场。
          放映与释放由宿主管：Suspend/Resume 松掉/重架播放源，不靠页面缓存与否。 -->
     <Grid>
+        <!-- 右边让出 34 的一条带（= 刻度条那 18 宽 + 左右各 8）：宿主把播放列表刻度条钉在页面右缘，
+             这一列就不压在视频画面上，评论面板开合、控制条抬起也都碰不到它（那些都在缩进后的舞台里）。
+             34 与 Controls\PlaylistRail.xaml.cs 的 RightEdgeInset 是一对，改一处要同时改另一处。 -->
         <controls:MfStageControl x:Name="Stage"
+                                  Margin="0,0,34,0"
                                   ItemId="{x:Bind Entry.Id, Mode=OneWay}"
                                   Qualities="{x:Bind Entry.Qualities, Mode=OneWay}"
                                   Music="{x:Bind Entry.Music, Mode=OneWay}"

@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="WinDouYin.Controls.PlaylistGrowCard"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:WinDouYin.Controls"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <!-- 刻度条的悬停弹卡：一枚卡浮在宿主那一层的最上面（与刻度条同级，铺满整个 Host），
+         锚在悬停那一根杠的左边——右边那条带是刻度条自己的，卡只能往左弹。
+         形态与取值逐元素照全站那套"扩展卡片"（参照 MusicDetailPage 的浮层模板）：
+         310 宽、卡圆角 OverlayCornerRadius（实测 8）、内容层再让 1（不吃掉那 1px 描边）、
+         封面块自己镶在圆角里（ControlCornerRadius 实测 4、上左右各空 4、底边贴信息区）、
+         封面底色用真卡那枚 ControlFillColorSecondary、信息块 12,8,12,10。
+         播放复用 FeaturedPreviewControl（静音、循环，收卡即置空源），不另造第二台播放器；
+         它那一层不吃指针，封面里唯一吃指针的是底下这条可拖的进度标尺（与扩展卡片同一规矩）。 -->
+    <!-- 卡收着的时候那枚 Border 是 Collapsed 的，不吃任何命中；这一层自己不铺背景，
+         所以铺满 Host 也不会把底下的滚轮与拖拽挡掉。 -->
+    <Canvas x:Name="Surface">
+        <Border x:Name="Card"
+                Width="310"
+                Visibility="Collapsed"
+                Opacity="0"
+                CornerRadius="{ThemeResource OverlayCornerRadius}"
+                Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1">
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="CardShift" />
+            </Border.RenderTransform>
+
+            <Grid Margin="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- 封面块：Border 的圆角就是画面被切成的形状（图与视频都装在它里面），
+                     不然预览那一方画面会把卡的圆角顶成直角。
+                     宽 = 卡 310 让掉外层 1 与左右各 4 = 300，高按 16:9 给 169。 -->
+                <Border x:Name="CoverFrame"
+                        Grid.Row="0"
+                        Height="169"
+                        Margin="4,4,4,0"
+                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                        CornerRadius="{ThemeResource ControlCornerRadius}">
+                    <Grid>
+                        <Image x:Name="Cover"
+                               Stretch="UniformToFill"
+                               IsHitTestVisible="False" />
+
+                        <controls:FeaturedPreviewControl x:Name="Preview"
+                                                         ShowProgress="False"
+                                                         IsHitTestVisible="False" />
+
+                        <Border x:Name="DurationBadge"
+                                Height="20"
+                                Padding="6,0"
+                                Margin="0,0,8,8"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Bottom"
+                                Background="#B3000000"
+                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                IsHitTestVisible="False"
+                                Visibility="Collapsed">
+                            <TextBlock x:Name="DurationText"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="White"
+                                       VerticalAlignment="Center" />
+                        </Border>
+
+                        <!-- 可拖的播放进度（扩展卡片同款）：第一帧收着，真有进度才露出来；
+                             点/拖只定位，不冒到别处。 -->
+                        <Grid x:Name="SeekHost"
+                              Height="14"
+                              VerticalAlignment="Bottom"
+                              Background="Transparent"
+                              Visibility="Collapsed"
+                              PointerPressed="OnSeekPressed"
+                              PointerMoved="OnSeekMoved"
+                              PointerReleased="OnSeekReleased"
+                              PointerCaptureLost="OnSeekCaptureLost"
+                              Tapped="OnSeekTapped">
+                            <ProgressBar x:Name="SeekBar"
+                                         Height="2"
+                                         VerticalAlignment="Bottom"
+                                         Minimum="0"
+                                         Maximum="1"
+                                         Background="{ThemeResource ControlStrongStrokeColorDefaultBrush}"
+                                         Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+                                         IsHitTestVisible="False" />
+                        </Grid>
+
+                        <Border x:Name="SeekTip"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Bottom"
+                                Margin="0,0,0,20"
+                                Padding="6,2"
+                                Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                Visibility="Collapsed"
+                                IsHitTestVisible="False">
+                            <Border.RenderTransform>
+                                <TranslateTransform />
+                            </Border.RenderTransform>
+                            <TextBlock x:Name="SeekTipText"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <StackPanel Grid.Row="1"
+                            Margin="12,8,12,10"
+                            Spacing="4">
+                    <TextBlock x:Name="Title"
+                               FontSize="14"
+                               MaxLines="2"
+                               TextWrapping="Wrap"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="Author"
+                               FontSize="12"
+                               MaxLines="1"
+                               TextWrapping="NoWrap"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Canvas>
+</UserControl>

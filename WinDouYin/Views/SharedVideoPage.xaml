@@ -3,6 +3,7 @@
     x:Class="WinDouYin.Views.SharedVideoPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:WinDouYin.Controls"
     xmlns:views="using:WinDouYin.Views"
     Background="Transparent"
     NavigationCacheMode="Required">
@@ -29,6 +30,13 @@
                     <TranslateTransform />
                 </views:VideoPage.RenderTransform>
             </views:VideoPage>
+
+            <!-- 播放列表刻度条：一杠 = 这条分享上下文里的一条，站进页面最右那条带（标准页给舞台让出 34 的右边距，边距控件自己给）。
+                 摆在这里而不是 VideoPage 里：换台是两页对滑，这一列钉在页面上不跟着走；
+                 而且一笔列表账只有一份杠，不用两页各刷一遍。下架占位那层是 Host 的兄弟，仍盖在它上面。 -->
+            <controls:PlaylistRail x:Name="Playlist"
+                                   HorizontalAlignment="Right"
+                                   VerticalAlignment="Stretch" />
         </Grid>
 
         <!-- 下架/不存在占位：盖在舞台上，黑底大字。评论区还能看（评论接口与视频是否下架无关）。 -->

@@ -13,7 +13,9 @@ public sealed record VideoItem(
     string Id, string Desc, string Author, string PlayUrl, string CoverUrl, long CreateTime,
     string SecUid, string AuthorId, string Avatar, int Digg, int Comment, int Collect, int Share, int Width, int Height,
     VideoQualitySet Qualities, string Music = "", string FriendRecommender = "",
-    string MusicId = "", string MusicCover = "")
+    string MusicId = "", string MusicCover = "",
+    // 右缘刻度条与悬停卡吃这两笔：Liked 是报文的 user_digged（那一根的红色动作档），DurationMs 是卡右下的时长角标
+    int DurationMs = 0, bool Liked = false)
 {
     public string DiggText => CountText.Format(Digg);
 
@@ -130,6 +132,9 @@ public sealed partial class ForYouViewModel : ObservableObject
     /// <summary>当前索引：宿主做跟手拖拽切换时需要直接定位，不经过 Current 变更通知。</summary>
     public int CurrentIndex => _index;
 
+    /// <summary>已取到几条：视频页右侧那列播放列表刻度条按它摆（上限见取数那一路）。</summary>
+    public int Count => _items.Count;
+
     /// <summary>按当前索引的偏移取条目：-1 上一条，+1 下一条，0 当前条。</summary>
     public VideoItem? ItemAt(int offset)
     {
@@ -190,7 +195,8 @@ public sealed partial class ForYouViewModel : ObservableObject
     private static VideoItem ItemOf(VideoCard card) => new(
         card.Id, card.Desc, card.Author, card.Play, card.Cover, card.CreateTime,
         card.SecUid, card.AuthorId, card.Avatar, card.Digg, card.Comment, card.Collect, card.Share, card.Width, card.Height,
-        card.Qualities, card.Music, card.FriendRecommender, MusicId: card.MusicId, MusicCover: card.MusicCover);
+        card.Qualities, card.Music, card.FriendRecommender, MusicId: card.MusicId, MusicCover: card.MusicCover,
+        DurationMs: card.DurationMs, Liked: card.Liked);
 
     private async Task FetchPageAsync()
     {

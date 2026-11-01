@@ -5,6 +5,9 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:controls="using:WinDouYin.Controls"
+    xmlns:conv="using:WinDouYin.Converters"
+    xmlns:vm="using:WinDouYin.ViewModels"
     mc:Ignorable="d"
     Background="Black"
     NavigationCacheMode="Disabled"
@@ -12,51 +15,103 @@
     Unloaded="OnPageUnloaded">
 
     <!--
-        直播观看页：只做"看"的那一半——拉流、起播、退出释放，外加一枚 LIVE 标、
-        作者/标题与在线人数；聊天、礼物、关注这些交互一概不做。
-        舞台与 VideoPage 同一种做法：整页黑底、MediaPlayerElement 按 Uniform 铺满，
-        窗口怎么变都由 Stretch 接住；离场 Pause + Source=null 把流放掉。
-        起播前的空窗摆骨架屏：顶部 LIVE 标、底部作者行与两枚圆形按钮的占位，
-        透明度呼吸 0.55↔1 / 800ms（与精选页、直播宫格逐字同拍）。
+        直播观看页：只做"看"的那一半——拉流、起播、退出释放，右侧一条聊天栏，
+        外加一枚 LIVE 标、在线人数、累计点赞、作者/标题与清晰度/静音/重连。
+
+        观感按 WinUI 3 的设计语言来：
+        · 画面仍是黑底（媒体画布的惯例，跟 Windows 的播放器一致），叠在上面的每一块都是
+          系统语义色 + OverlayCornerRadius 的亚克力卡片（AcrylicInAppFillColorDefaultBrush +
+          CardStrokeColorDefaultBrush），深浅主题各自成立，不写死任何十六进制色；
+        · 顶栏信息、右侧聊天、底部控制条是三块同规格的面（12px 外边距、8px 圆角、1px 描边）；
+        · 按钮一律系统件：清晰度用 DropDownButton + MenuFlyout，音量用普通 Button + 悬停亮出的竖向 Slider
+          （点图标在静音/上一次音量之间来回，数与视频页共享 AppSettings.Volume），重连用普通 Button + 图标，
+          提示文案走 ToolTipService 与 AutomationProperties；
+        · 聊天栏可收起：标题行右侧一颗箭头收起整栏，收起后右缘留一颗按钮叫回来（长轮询照跑，展开即满）；
+        · 底栏右侧还带清屏 / 窗口内全屏 / 全屏：清屏只留画面（点画面任意处回来）；窗口内全屏只收栏（Chrome 的沉浸位）；
+          全屏 = 窗口满屏 + 收栏，退出时把沉浸还原成进来前的样子（presenter 的存取在 Chrome 里，Esc 与外壳那颗关闭也走它）；
+        · 聊天栏底部是输入区，与评论区那套同形（输入独占一行、工具栏另起一行：表情 + 发送）；
+          表情走共享的 CommentEmojiPicker，插进 RichEditBox 的是真图片（与弹幕/评论同一手）；
+        · 起播空窗期摆系统的 ProgressRing，结束/看不了用系统的 InfoBar（Severity + ActionButton），
+          不再自造"图标 + 两行字 + 强调钮"的暗底浮层；
+        · 聊天文字按类型分四档文字色（主文/三级/二级/强调），走模板选择器，不在 ViewModel 里定颜色。
     -->
     <Page.Resources>
-        <SolidColorBrush x:Key="LiveMediaBadgeBrush" Color="#B3000000" />
+        <!--
+            聊天栏一行：正文交给 EmojiText（与弹幕/私信同一套官方表情表），文字色按类型分档。
+            **名字不在这段文字里**：它是一枚主题色的 HyperlinkButton，由代码建好后用
+            EmojiText.Prefix 挂在行首（行内元素，正文接着排、照旧折行），所以只有名字能点。
+            Tag 存整行对象：Loaded 那一手要拿它建按钮（DataTemplate 里的 x:Bind 不保证设 DataContext）。
+        -->
+        <DataTemplate x:Key="LiveChatChatTemplate" x:DataType="vm:LiveChatRow">
+            <RichTextBlock Margin="0,0,0,8"
+                           FontSize="14"
+                           LineHeight="20"
+                           TextWrapping="Wrap"
+                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                           Tag="{x:Bind}"
+                           Loaded="OnChatRowLoaded"
+                           controls:EmojiText.Text="{x:Bind Body}" />
+        </DataTemplate>
 
-        <!-- 媒体叠层上的按钮：固定半透明深底 + 白图标，不随主题翻（浅色主题下浅底白图标会糊掉）。 -->
-        <Style x:Key="LiveOverlayButtonStyle"
-               TargetType="Button"
-               BasedOn="{StaticResource DefaultButtonStyle}">
-            <Setter Property="Width" Value="40" />
-            <Setter Property="Height" Value="40" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="CornerRadius" Value="20" />
-            <Setter Property="Background" Value="#66000000" />
-            <Setter Property="BorderBrush" Value="#33FFFFFF" />
+        <DataTemplate x:Key="LiveChatJoinTemplate" x:DataType="vm:LiveChatRow">
+            <RichTextBlock Margin="0,0,0,8"
+                           FontSize="12"
+                           LineHeight="18"
+                           TextWrapping="Wrap"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                           Tag="{x:Bind}"
+                           Loaded="OnChatRowLoaded"
+                           controls:EmojiText.Text="{x:Bind Body}" />
+        </DataTemplate>
+
+        <DataTemplate x:Key="LiveChatNoticeTemplate" x:DataType="vm:LiveChatRow">
+            <RichTextBlock Margin="0,0,0,8"
+                           FontSize="12"
+                           LineHeight="18"
+                           TextWrapping="Wrap"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           Tag="{x:Bind}"
+                           Loaded="OnChatRowLoaded"
+                           controls:EmojiText.Text="{x:Bind Body}" />
+        </DataTemplate>
+
+        <DataTemplate x:Key="LiveChatAccentTemplate" x:DataType="vm:LiveChatRow">
+            <RichTextBlock Margin="0,0,0,8"
+                           FontSize="12"
+                           LineHeight="18"
+                           TextWrapping="Wrap"
+                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                           Tag="{x:Bind}"
+                           Loaded="OnChatRowLoaded"
+                           controls:EmojiText.Text="{x:Bind Body}" />
+        </DataTemplate>
+
+        <controls:LiveChatTemplateSelector x:Key="LiveChatTemplates"
+                                           Chat="{StaticResource LiveChatChatTemplate}"
+                                           Join="{StaticResource LiveChatJoinTemplate}"
+                                           Notice="{StaticResource LiveChatNoticeTemplate}"
+                                           Accent="{StaticResource LiveChatAccentTemplate}" />
+
+        <!-- 叠在画面上的三块面共用同一套规格：亚克力底 + 卡片描边 + 8px 圆角 -->
+        <Style x:Key="LiveOverlaySurfaceStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource AcrylicInAppFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Foreground" Value="White" />
+            <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
         </Style>
 
-        <LinearGradientBrush x:Key="LiveTopFadeBrush"
-                             StartPoint="0,0"
-                             EndPoint="0,1">
-            <GradientStop Offset="0" Color="#A6000000" />
-            <GradientStop Offset="1" Color="#00000000" />
-        </LinearGradientBrush>
+        <!-- 音量图标：与视频页同一枚转换器（0 是静音，有声按 33/66 分小中大） -->
+        <conv:VolumeGlyphConverter x:Key="VolumeGlyph" />
 
-        <LinearGradientBrush x:Key="LiveBottomFadeBrush"
-                             StartPoint="0,0"
-                             EndPoint="0,1">
-            <GradientStop Offset="0" Color="#00000000" />
-            <GradientStop Offset="0.55" Color="#99000000" />
-            <GradientStop Offset="1" Color="#E6000000" />
-        </LinearGradientBrush>
+        <!-- 输入区那条提示的显隐：InfoBar 关掉时不一定不吃地方，这里连整块的显隐一起管住 -->
+        <conv:BoolToVisibilityConverter x:Key="BoolToVisibility" />
     </Page.Resources>
 
     <Grid x:Name="Root" Background="Black">
-        <!-- 起播前/断流后的底图：封面压暗垫在黑底上，不至于只剩一片纯黑 -->
+        <!-- 起播前/断流后的底图：封面垫在黑底上，不至于只剩一片纯黑 -->
         <Image Source="{x:Bind Cover, Mode=OneWay}"
                Stretch="UniformToFill"
-               Opacity="0.32"
+               Opacity="0.5"
                IsHitTestVisible="False" />
 
         <MediaPlayerElement x:Name="Player"
@@ -65,207 +120,381 @@
                             HorizontalAlignment="Stretch"
                             VerticalAlignment="Stretch" />
 
-        <!-- 顶部：LIVE 标 + 在线人数（压在画面上，媒体叠层固定深底白字） -->
-        <Border Height="120"
+        <!-- 顶部：LIVE 标 + 在线人数 + 累计点赞（一块卡片，左对齐） -->
+        <Border Margin="{x:Bind TopCardMargin, Mode=OneWay}"
+                Padding="12,8"
+                HorizontalAlignment="Left"
                 VerticalAlignment="Top"
-                Background="{StaticResource LiveTopFadeBrush}"
-                IsHitTestVisible="False"
-                Visibility="{x:Bind ChromeVisibility, Mode=OneWay}">
-            <StackPanel Margin="20,16,20,0"
-                        Orientation="Horizontal"
-                        Spacing="8"
-                        VerticalAlignment="Top">
-                <Border Padding="8,3"
+                Style="{StaticResource LiveOverlaySurfaceStyle}"
+                Visibility="{x:Bind SurfaceVisibility, Mode=OneWay}">
+            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                <Border Padding="8,2"
                         Background="{ThemeResource SystemFillColorCriticalBrush}"
                         CornerRadius="{ThemeResource ControlCornerRadius}">
-                    <StackPanel Orientation="Horizontal" Spacing="5">
-                        <Ellipse Width="6"
-                                 Height="6"
-                                 Fill="White"
-                                 VerticalAlignment="Center" />
-                        <TextBlock x:Uid="Live_Badge"
-                                   Style="{StaticResource CaptionTextBlockStyle}"
-                                   Foreground="White"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
+                    <TextBlock x:Uid="Live_Badge"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                               VerticalAlignment="Center" />
                 </Border>
 
-                <Border Padding="8,3"
-                        Background="{StaticResource LiveMediaBadgeBrush}"
-                        CornerRadius="{ThemeResource ControlCornerRadius}"
-                        Visibility="{x:Bind ViewerVisibility, Mode=OneWay}">
-                    <StackPanel Orientation="Horizontal" Spacing="5">
-                        <FontIcon FontSize="12"
-                                  Glyph="&#xE7B3;"
-                                  Foreground="White"
-                                  VerticalAlignment="Center" />
-                        <TextBlock Text="{x:Bind ViewerLine, Mode=OneWay}"
-                                   Style="{StaticResource CaptionTextBlockStyle}"
-                                   Foreground="White"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
-                </Border>
+                <StackPanel Orientation="Horizontal"
+                            Spacing="4"
+                            VerticalAlignment="Center"
+                            Visibility="{x:Bind ViewerVisibility, Mode=OneWay}">
+                    <FontIcon FontSize="12"
+                              Glyph="&#xE7B3;"
+                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="{x:Bind ViewerLine, Mode=OneWay}"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal"
+                            Spacing="4"
+                            VerticalAlignment="Center"
+                            Visibility="{x:Bind LikeVisibility, Mode=OneWay}">
+                    <FontIcon FontSize="12"
+                              Glyph="&#xE00B;"
+                              Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                    <TextBlock Text="{x:Bind LikeLine, Mode=OneWay}"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
             </StackPanel>
         </Border>
 
-        <!-- 底部：作者 + 标题，右侧静音与重连 -->
-        <Border Height="200"
+        <!--
+            右侧聊天栏：同一规格的卡片，从顶栏下缘铺到底部控制条上缘。
+            三行：标题行（右侧那颗箭头收起整栏）／消息列表／输入区。
+            滚动条隐藏（内容自己跟着最新一条走），滚轮仍可翻。
+        -->
+        <Border Margin="{x:Bind ChatCardMargin, Mode=OneWay}"
+                Width="328"
+                HorizontalAlignment="Right"
+                Style="{StaticResource LiveOverlaySurfaceStyle}"
+                Visibility="{x:Bind ChatVisibility, Mode=OneWay}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Grid Padding="12,8,8,0" ColumnSpacing="4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock x:Uid="Live_ChatTitle"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Center" />
+
+                    <Button Grid.Column="1"
+                            MinWidth="0"
+                            Width="32"
+                            Height="24"
+                            Padding="0"
+                            x:Uid="Live_CollapseChat"
+                            Click="OnCollapseChatClick">
+                        <FontIcon FontSize="12" Glyph="&#xE76C;" />
+                    </Button>
+                </Grid>
+
+                <ScrollViewer x:Name="ChatScroll"
+                              Grid.Row="1"
+                              Padding="12,8"
+                              HorizontalScrollMode="Disabled"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollMode="Enabled"
+                              VerticalScrollBarVisibility="Hidden"
+                              ViewChanged="OnChatScrollViewChanged">
+                    <ItemsControl x:Name="ChatList"
+                                  ItemsSource="{x:Bind Chat, Mode=OneWay}"
+                                  ItemTemplateSelector="{StaticResource LiveChatTemplates}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <!--
+                    输入区：两行制，与评论区那套排布同形（2026-10-27 定的：输入独占一行随折行长高，
+                    工具钮另起一行——左边一枚表情、右边「发送」）。输入框是 RichEditBox 而不是 TextBox：
+                    表情要以**真图片**插进光标处（与评论/弹幕同一手），TextBox 吃不下。
+                -->
+                <Border Grid.Row="2"
+                        BorderThickness="0,1,0,0"
+                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+                    <Grid Padding="12,10" RowSpacing="6">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <!-- 发言这条写链还没接通：真点了才亮一句实话，不假装发出去 -->
+                        <InfoBar x:Name="SendHint"
+                                 Grid.Row="0"
+                                 IsOpen="{x:Bind SendHintOpen, Mode=OneWay}"
+                                 Visibility="{x:Bind SendHintOpen, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
+                                 IsClosable="True"
+                                 Severity="Informational"
+                                 Message="{x:Bind SendHintText}" />
+
+                        <RichEditBox x:Name="ChatInput"
+                                     Grid.Row="1"
+                                     MinHeight="34"
+                                     MaxHeight="88"
+                                     Padding="8,4,8,4"
+                                     x:Uid="Live_ChatInput"
+                                     AcceptsReturn="False"
+                                     IsSpellCheckEnabled="False"
+                                     IsTextPredictionEnabled="False"
+                                     PreviewKeyDown="OnChatInputPreviewKeyDown"
+                                     KeyDown="OnChatInputKeyDown" />
+
+                        <Grid Grid.Row="2" ColumnSpacing="4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- 表情：复用评论区那枚共享面板（表情格 + 贴纸格），锚在输入框上、往上弹 -->
+                            <controls:CommentEmojiPicker x:Name="ChatPicker"
+                                                         Anchor="{x:Bind ChatInput}"
+                                                         EmojiPicked="OnChatEmojiPicked"
+                                                         StickerPicked="OnChatStickerPicked" />
+
+                            <Button Grid.Column="2"
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    MinWidth="0"
+                                    Height="32"
+                                    Padding="16,0"
+                                    x:Uid="Live_ChatSend"
+                                    Click="OnChatSendClick" />
+                        </Grid>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- 聊天栏收起之后，右缘留一颗能把它叫回来的按钮（同一套亚克力面） -->
+        <Border Margin="0,0,12,0"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Center"
+                Style="{StaticResource LiveOverlaySurfaceStyle}"
+                Visibility="{x:Bind ChatExpandVisibility, Mode=OneWay}">
+            <Button MinWidth="0"
+                    Width="44"
+                    Height="44"
+                    Padding="0"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    x:Uid="Live_ExpandChat"
+                    Click="OnExpandChatClick">
+                <FontIcon FontSize="16" Glyph="&#xE8BD;" />
+            </Button>
+        </Border>
+
+
+        <!-- 底部：作者 + 标题，右侧清晰度 / 音量（悬停亮滑块）/ 清屏 / 窗口内全屏 / 全屏 / 重连 -->
+        <Border Margin="12"
+                Padding="12,10"
                 VerticalAlignment="Bottom"
-                Background="{StaticResource LiveBottomFadeBrush}"
-                Visibility="{x:Bind ChromeVisibility, Mode=OneWay}">
-            <Grid Margin="20,0,20,20"
-                  VerticalAlignment="Bottom"
-                  ColumnSpacing="12">
+                Style="{StaticResource LiveOverlaySurfaceStyle}"
+                Visibility="{x:Bind SurfaceVisibility, Mode=OneWay}">
+            <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <Border Width="48"
-                        Height="48"
-                        VerticalAlignment="Center"
-                        Background="#66000000"
-                        BorderBrush="#66FFFFFF"
-                        BorderThickness="1"
-                        CornerRadius="24">
-                    <Ellipse Margin="1">
-                        <Ellipse.Fill>
-                            <ImageBrush ImageSource="{x:Bind Avatar, Mode=OneWay}" Stretch="UniformToFill" />
-                        </Ellipse.Fill>
-                    </Ellipse>
-                </Border>
+                <PersonPicture Width="40"
+                               Height="40"
+                               VerticalAlignment="Center"
+                               ProfilePicture="{x:Bind Avatar, Mode=OneWay}" />
 
                 <StackPanel Grid.Column="1"
                             VerticalAlignment="Center"
-                            Spacing="4">
+                            Spacing="2">
                     <TextBlock Text="{x:Bind OwnerName, Mode=OneWay}"
                                Style="{StaticResource BodyStrongTextBlockStyle}"
-                               Foreground="White"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                MaxLines="1"
                                TextTrimming="CharacterEllipsis" />
                     <TextBlock Text="{x:Bind TitleText, Mode=OneWay}"
                                Style="{StaticResource CaptionTextBlockStyle}"
-                               Foreground="#D9FFFFFF"
-                               MaxLines="2"
-                               TextWrapping="Wrap"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               MaxLines="1"
                                TextTrimming="CharacterEllipsis" />
                 </StackPanel>
 
                 <StackPanel Grid.Column="2"
                             Orientation="Horizontal"
                             Spacing="8"
-                            VerticalAlignment="Bottom">
-                    <Button Style="{StaticResource LiveOverlayButtonStyle}"
-                            AutomationProperties.Name="{x:Bind MuteTooltip, Mode=OneWay}"
-                            ToolTipService.ToolTip="{x:Bind MuteTooltip, Mode=OneWay}"
-                            Click="OnMuteClick">
+                            VerticalAlignment="Center">
+                    <!-- 清晰度：DropDownButton 自带箭头，菜单项按进房回包现搭（原画/高清/标清/流畅） -->
+                    <DropDownButton x:Name="QualityButton"
+                                    AutomationProperties.Name="{x:Bind QualityTooltip}"
+                                    ToolTipService.ToolTip="{x:Bind QualityTooltip}"
+                                    Visibility="{x:Bind QualityVisibility, Mode=OneWay}">
+                        <TextBlock Text="{x:Bind CurrentQualityText, Mode=OneWay}"
+                                   VerticalAlignment="Center" />
+                        <DropDownButton.Flyout>
+                            <MenuFlyout Opening="OnQualityFlyoutOpening" />
+                        </DropDownButton.Flyout>
+                    </DropDownButton>
+
+                    <!--
+                        音量：鼠标停上去亮出一条竖向滑块（与视频页同一手感），点图标在"静音 / 上一次的音量"之间来回。
+                        字形由共享设置里的音量经转换器给出，滑块与播放器读的是同一枚数。
+                        滚轮也算：停在图标上或在那个小窗里滚，都能直接调（滚轮上下＝加减一格，见 OnVolumeWheelChanged）。
+                    -->
+                    <Button x:Name="VolumeButton"
+                            Width="40"
+                            Height="32"
+                            Padding="0"
+                            AutomationProperties.Name="{x:Bind VolumeTooltip, Mode=OneWay}"
+                            Click="OnVolumeClick"
+                            PointerEntered="OnVolumePointerEntered"
+                            PointerExited="OnVolumePointerExited"
+                            PointerWheelChanged="OnVolumeWheelChanged">
                         <FontIcon FontSize="16"
-                                  Glyph="{x:Bind MuteGlyph, Mode=OneWay}"
-                                  Foreground="White" />
+                                  Glyph="{x:Bind Settings.AppSettingsVM.Volume, Mode=OneWay, Converter={StaticResource VolumeGlyph}}" />
+                        <!-- 用 AttachedFlyout 手动 ShowAt：给 Button.Flyout 的话，点一下会先被框架开合一次，
+                             与"点图标＝静音"撞在一起。视频页那条同理，只是写成了 Button.Flyout + Transient。 -->
+                        <FlyoutBase.AttachedFlyout>
+                            <Flyout x:Name="VolumeFlyout" Placement="Top">
+                                <!-- 默认 FlyoutPresenter 有 MinWidth=96，一根滑块用不着那么宽 -->
+                                <Flyout.FlyoutPresenterStyle>
+                                    <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+                                        <Setter Property="MinWidth" Value="0" />
+                                        <Setter Property="Padding" Value="8" />
+                                    </Style>
+                                </Flyout.FlyoutPresenterStyle>
+                                <StackPanel Width="32"
+                                            HorizontalAlignment="Center"
+                                            PointerEntered="OnVolumeFlyoutPointerEntered"
+                                            PointerExited="OnVolumeFlyoutPointerExited"
+                                            PointerWheelChanged="OnVolumeWheelChanged">
+                                    <!-- 这里**不写** Value：XAML 初值会在载入时触发一次 ValueChanged，
+                                         经双向那条路把设置里的音量冲成初值。初值由代码从设置灌进来。 -->
+                                    <Slider x:Name="VolumeSlider"
+                                            Orientation="Vertical"
+                                            Width="32"
+                                            Height="100"
+                                            Minimum="0"
+                                            Maximum="100"
+                                            SmallChange="1"
+                                            LargeChange="10"
+                                            HorizontalAlignment="Center"
+                                            ValueChanged="OnVolumeSliderChanged"
+                                            PointerWheelChanged="OnVolumeWheelChanged" />
+                                    <TextBlock Text="{x:Bind Settings.AppSettingsVM.VolumeText, Mode=OneWay}"
+                                               FontSize="11"
+                                               HorizontalAlignment="Center"
+                                               Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Flyout>
+                        </FlyoutBase.AttachedFlyout>
                     </Button>
 
-                    <Button x:Uid="Live_Reconnect"
-                            Style="{StaticResource LiveOverlayButtonStyle}"
+                    <!-- 清屏：只留画面，三块面全收；点画面任意处回来（与抖音网页端同一手感） -->
+                    <Button Width="40"
+                            Height="32"
+                            Padding="0"
+                            x:Uid="Live_ClearScreen"
+                            Click="OnClearScreenClick">
+                        <FontIcon FontSize="16" Glyph="&#xE890;" />
+                    </Button>
+
+                    <!-- 窗口内全屏：只收掉顶栏与侧边栏，窗口本身不占满屏（状态由 IsChecked 表达） -->
+                    <ToggleButton x:Name="ImmersiveButton"
+                                  Width="40"
+                                  Height="32"
+                                  Padding="0"
+                                  IsChecked="{x:Bind IsImmersive, Mode=OneWay}"
+                                  AutomationProperties.Name="{x:Bind ImmersiveTooltip, Mode=OneWay}"
+                                  ToolTipService.ToolTip="{x:Bind ImmersiveTooltip, Mode=OneWay}"
+                                  Click="OnImmersiveClick">
+                        <FontIcon FontSize="16" Glyph="&#xEF20;" />
+                    </ToggleButton>
+
+                    <!-- 全屏：窗口满屏 + 收掉栏（与舞台那颗同一套语义，presenter 的存取在 Chrome 里） -->
+                    <Button Width="40"
+                            Height="32"
+                            Padding="0"
+                            AutomationProperties.Name="{x:Bind FullscreenTooltip, Mode=OneWay}"
+                            ToolTipService.ToolTip="{x:Bind FullscreenTooltip, Mode=OneWay}"
+                            Click="OnFullscreenClick">
+                        <FontIcon FontSize="16" Glyph="{x:Bind FullscreenGlyph, Mode=OneWay}" />
+                    </Button>
+
+                    <Button Width="40"
+                            Height="32"
+                            Padding="0"
+                            x:Uid="Live_Reconnect"
                             Click="OnReconnectClick">
-                        <FontIcon FontSize="16"
-                                  Glyph="&#xE72C;"
-                                  Foreground="White" />
+                        <FontIcon FontSize="16" Glyph="&#xE72C;" />
                     </Button>
                 </StackPanel>
             </Grid>
         </Border>
 
-        <!-- 骨架屏：与观看页同构的占位（LIVE 标 / 底部作者行 / 右侧按钮），呼吸与项目同拍 -->
-        <Grid x:Name="SkeletonLayer"
-              Background="#E6000000"
-              IsHitTestVisible="False"
-              Visibility="{x:Bind SkeletonVisibility, Mode=OneWay}">
-            <Grid x:Name="SkeletonContent">
-                <Border Width="96"
-                        Height="26"
-                        Margin="20,16,0,0"
-                        HorizontalAlignment="Left"
-                        VerticalAlignment="Top"
-                        Background="{ThemeResource TextFillColorTertiaryBrush}"
-                        CornerRadius="4"
-                        Opacity="0.4" />
+        <!--
+            清屏态的"接住一记点击"：铺满整层的透明面，点一下就把界面叫回来。
+            它盖在画面上但不接管播放器（MediaPlayerElement 本来也没有点击语义），
+            起播/提示那两层在它之后，所以清屏时它们照样能盖在上面。
+        -->
+        <Grid x:Name="ClearLayer"
+              Background="Transparent"
+              Tapped="OnClearedTapped"
+              Visibility="{x:Bind ClearedVisibility, Mode=OneWay}" />
 
-                <Grid Margin="20,0,20,20"
-                      VerticalAlignment="Bottom"
-                      ColumnSpacing="12">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-
-                    <Ellipse Width="48"
-                             Height="48"
-                             VerticalAlignment="Center"
-                             Opacity="0.45"
-                             Fill="{ThemeResource TextFillColorTertiaryBrush}" />
-
-                    <StackPanel Grid.Column="1"
-                                VerticalAlignment="Center"
-                                Spacing="8">
-                        <Border Width="132"
-                                Height="14"
-                                HorizontalAlignment="Left"
-                                Background="{ThemeResource TextFillColorTertiaryBrush}"
-                                CornerRadius="4"
-                                Opacity="0.55" />
-                        <Border Width="248"
-                                Height="11"
-                                HorizontalAlignment="Left"
-                                Background="{ThemeResource TextFillColorTertiaryBrush}"
-                                CornerRadius="4"
-                                Opacity="0.4" />
-                    </StackPanel>
-
-                    <StackPanel Grid.Column="2"
-                                Orientation="Horizontal"
-                                Spacing="8"
-                                VerticalAlignment="Bottom">
-                        <Ellipse Width="40"
-                                 Height="40"
-                                 Opacity="0.35"
-                                 Fill="{ThemeResource TextFillColorTertiaryBrush}" />
-                        <Ellipse Width="40"
-                                 Height="40"
-                                 Opacity="0.35"
-                                 Fill="{ThemeResource TextFillColorTertiaryBrush}" />
-                    </StackPanel>
-                </Grid>
-            </Grid>
-        </Grid>
-
-        <!-- 已结束/看不了：盖一层暗底，中间一句说明与重试 -->
-        <Grid Background="#CC000000"
-              Visibility="{x:Bind MessageVisibility, Mode=OneWay}">
-            <StackPanel MaxWidth="400"
-                        HorizontalAlignment="Center"
+        <!-- 起播空窗期：系统转圈 + 一句说明（比自造的骨架屏更贴 WinUI 的加载口径） -->
+        <Grid Background="{ThemeResource SmokeFillColorDefaultBrush}"
+              Visibility="{x:Bind LoadingVisibility, Mode=OneWay}">
+            <StackPanel HorizontalAlignment="Center"
                         VerticalAlignment="Center"
                         Spacing="12">
-                <FontIcon FontSize="44"
-                          Glyph="&#xE8F2;"
-                          Foreground="#80FFFFFF"
-                          HorizontalAlignment="Center" />
-                <TextBlock Text="{x:Bind MessageTitle, Mode=OneWay}"
-                           FontSize="20"
-                           Foreground="White"
-                           TextAlignment="Center"
-                           TextWrapping="Wrap" />
-                <TextBlock Text="{x:Bind MessageDetail, Mode=OneWay}"
-                           Style="{StaticResource BodyTextBlockStyle}"
-                           Foreground="#B3FFFFFF"
-                           TextAlignment="Center"
-                           TextWrapping="Wrap" />
-                <Button x:Uid="Live_Retry"
-                        HorizontalAlignment="Center"
-                        Style="{StaticResource AccentButtonStyle}"
-                        Click="OnRetryClick" />
+                <ProgressRing x:Name="LoadingRing"
+                              Width="40"
+                              Height="40"
+                              IsActive="{x:Bind IsLoading, Mode=OneWay}"
+                              HorizontalAlignment="Center" />
+                <TextBlock x:Uid="Live_Connecting"
+                           Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           HorizontalAlignment="Center" />
             </StackPanel>
+        </Grid>
+
+        <!-- 已结束 / 看不了：系统 InfoBar（Severity 分档，动作按钮是那颗重试） -->
+        <Grid Background="{ThemeResource SmokeFillColorDefaultBrush}"
+              Visibility="{x:Bind MessageVisibility, Mode=OneWay}">
+            <InfoBar MaxWidth="480"
+                     Margin="24"
+                     HorizontalAlignment="Center"
+                     VerticalAlignment="Center"
+                     IsOpen="{x:Bind MessageOpen, Mode=OneWay}"
+                     IsClosable="False"
+                     Severity="{x:Bind MessageSeverity, Mode=OneWay}"
+                     Title="{x:Bind MessageTitle, Mode=OneWay}"
+                     Message="{x:Bind MessageDetail, Mode=OneWay}">
+                <InfoBar.ActionButton>
+                    <Button x:Uid="Live_Retry"
+                            Style="{StaticResource AccentButtonStyle}"
+                            Click="OnRetryClick" />
+                </InfoBar.ActionButton>
+            </InfoBar>
         </Grid>
     </Grid>
 </Page>

@@ -545,14 +545,17 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>本次运行里自己发出去的弹幕 id：uid 还没记下（服务端应答形状变化/登录态没查成）时也能认出"这条是我发的"。</summary>
     private readonly HashSet<string> _danmakuMineIds = [];
 
-    /// <summary>本会话点过赞的视频 id（界面状态；服务端那份状态只认回执里的 is_digg，不靠这本账）。</summary>
-    private readonly HashSet<string> _likedVideos = [];
+    /// <summary>本会话点过赞的视频 id（界面状态；服务端那份状态只认回执里的 is_digg，不靠这本账）。
+    /// 静态：两页轮流上场、四个宿主各一台舞台，同一本账要跨过去——刻度条问"第 i 条赞没赞"也只认这一本。</summary>
+    private static readonly HashSet<string> _likedVideos = [];
 
     /// <summary>点赞在途：一次动作发两发（意图+刷子），双击会把这四发交叉掉，用它在途挡重入。</summary>
     private bool _likeBusy;
 
-    /// <summary>本会话收藏过的视频 id（同上）。</summary>
-    private readonly HashSet<string> _collectedVideos = [];
+    /// <summary>本会话收藏过的视频 id（同上，也是静态一本跨舞台共享）。
+    /// 收藏的服务端态没有已实测的字段（写回执那个 collects_flag 两向都是 false，映不出状态），
+    /// 所以刻度条那档黄只认这本会话账：跨会话不保留，也不拿没验过的字段名去凑。</summary>
+    private static readonly HashSet<string> _collectedVideos = [];
 
     /// <summary>收藏那枚星的"已收藏"色：抖音的金黄（点赞那枚用 DanmakuAccent 的红）。</summary>
     private static readonly Windows.UI.Color CollectGold = Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xC3, 0x00);
@@ -3315,6 +3318,11 @@ public sealed partial class MfStageControl : UserControl
         }
     }
 
+    /// <summary>这条在本会话被赞过 / 收藏过（刻度条那两档色吃它）。两本账都在会话内、按视频 id。</summary>
+    public static bool IsLikedInSession(string id) => _likedVideos.Contains(id);
+
+    public static bool IsCollectedInSession(string id) => _collectedVideos.Contains(id);
+
     /// <summary>
     /// 使用账本：按墙钟累计实际播放时长。倍速按实际耗时算；暂停、缓冲、幕外候场都不记。
     /// 主播放器在放视频，或图文帖的 BGM 在放，都算“在看”（图文没有可读的视频进度，BGM 就是它的在场信号）。
@@ -4352,6 +4360,10 @@ public sealed partial class MfStageControl : UserControl
 
         try
         {
+            // 图与标签分两下落地，中间那一次 TextChanged 读到的是"有图无标签"的半成品；
+            // 评论框那道外来图扫描会把它当外来图抹掉＝点了表情框里没东西。整拍抬着，落完再放（finally）。
+            _emojiInserting = true;
+
             ITextSelection selection = target.Document.Selection;
             // 光标处原本的字号/颜色，插完标签要照原样还回去。
             // 不能拿 Document.GetDefaultCharacterFormat() 当「原本」：那份文档默认不跟着 XAML 的 FontSize 走
@@ -4398,6 +4410,10 @@ public sealed partial class MfStageControl : UserControl
         {
             MfLog.Write("app: 插表情失败：" + ex.GetType().Name + " · " + ex.Message);
             Toast("这个表情插不进去");
+        }
+        finally
+        {
+            _emojiInserting = false;
         }
     }
 
@@ -6246,6 +6262,7 @@ public sealed partial class MfStageControl : UserControl
         Info.Visibility = _cleared ? Visibility.Collapsed : Visibility.Visible;
         RightRail.Visibility = _cleared ? Visibility.Collapsed : Visibility.Visible;
         MusicTileHost.Visibility = _cleared ? Visibility.Collapsed : Visibility.Visible;
+        ClearedChanged?.Invoke(this, _cleared);   // 画在舞台之外的那几样（页面右缘刻度条）跟着收
         if (_cleared)
         {
             TryHidePanel();
@@ -6581,6 +6598,13 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>评论面板开合真的变了：宿主拿它把开合状态持久化到另一页（推荐页两页轮流上场）。</summary>
     public event EventHandler<bool>? CommentsPaneChanged;
+
+    /// <summary>清屏开着没：信息区 + 右侧竖排 + 音频块一起收掉的那一档。</summary>
+    public bool IsCleared => _cleared;
+
+    /// <summary>清屏状态变了。页面右缘那列播放列表刻度条画在舞台之外，得跟着这一档一起收——
+    /// 清屏之后画面外不该留任何程序的东西。</summary>
+    public event EventHandler<bool>? ClearedChanged;
 
     /// <summary>
     /// 分享卡详情：来源评论按 cid 置顶——评论列表里找到那一行后移到最上面、卡头显示“置顶”。
@@ -7537,10 +7561,19 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
-    /// 正文一变就扫一遍有没有内联图元（拖到框上、粘富文本都可能带进来）。逐字敲键盘那一趟
-    /// 只是读一次文本查一个字符，不贵；自己 SetText 引起的那一回由 _sweepingInlineImages 挡住。
+    /// 正文一变就扫一遍有没有<b>外来</b>内联图元（拖到框上、粘富文本都可能带进来）。逐字敲键盘那一趟
+    /// 只是读一次文本查一个字符，不贵；自己 SetText 引起的那一回由 _sweepingInlineImages 挡住，
+    /// 自己插表情那一拍由 <see cref="_emojiInserting"/> 挡住（图与标签分两下落地，中途那一次读到的是半成品）。
     /// </summary>
-    private void OnCommentInputTextChanged(object sender, RoutedEventArgs e) => _ = SweepInlineImagesAsync();
+    private void OnCommentInputTextChanged(object sender, RoutedEventArgs e)
+    {
+        if (_emojiInserting)
+        {
+            return;   // 表情正在插：图已经进来了、标签还没跟上，这时候扫就是把刚插的表情当外来图抹掉
+        }
+
+        _ = SweepInlineImagesAsync();
+    }
 
     /// <summary>Enter 直接发：单行输入框里 Enter 没有别的含义。</summary>
     private void OnCommentInputKeyDown(object sender, KeyRoutedEventArgs e)
@@ -7910,6 +7943,10 @@ public sealed partial class MfStageControl : UserControl
 
     private bool _sweepingInlineImages;
 
+    /// <summary>正在往框里插表情（图先落、标签后落）。这一拍评论框那道外来图扫描别插手，
+    /// 否则半成品那一次会把刚插进去的表情当外来图抹掉。</summary>
+    private bool _emojiInserting;
+
     /// <summary>
     /// 内联图兜底（2026-10-28）。先记一句踩过的坑：WinUI 3 这份 <c>ITextRange</c> **没有** <c>GetSpecial</c>
     /// （实测元数据里没有这枚，UWP 才有），所以"已经被吃进正文的图元"取不回本体。
@@ -7917,6 +7954,10 @@ public sealed partial class MfStageControl : UserControl
     ///   · 拖图到框上：框自己的 Drop 先接住，走发图钮那条外挂图通道（<see cref="OnCommentInputDrop"/>）；
     ///   · 粘富文本带图：先抠剪贴板 HTML 里那枚 img，拿到字节就同样外挂（<see cref="StageClipboardHtmlImageAsync"/>）；
     ///   · 还漏进来（Word 那种只给 RTF 图的）：把正文里的对象占位符 U+FFFC 扫掉并如实说一句。
+    /// <b>自己插的官方表情不算漏进来的图</b>：表情在框里就是一张真内联图（图 + 紧跟右边那枚 1px 透明标签，
+    /// 见 <see cref="InsertEmojiAsync"/>）。这一路早先按"看见 U+FFFC 就剔"办，把刚插进去的表情当场抹掉——
+    /// 屏上就是"点了表情、框里没东西"。私信那格压根不在 TextChanged 上扫图，只在外来图落地时整篇写回；
+    /// 这里按同一口径改成"只剔没人认领的那几枚"。
     /// </summary>
     private async Task SweepInlineImagesAsync()
     {
@@ -7934,13 +7975,20 @@ public sealed partial class MfStageControl : UserControl
                 return;     // 正文里没有对象占位符——绝大多数这一拍就走
             }
 
-            // 图元已经进来了。先趁剪贴板还热着，从那段 HTML 里把图捞出来挂上待发条——
+            string kept = DropForeignInlineImages(raw);
+            if (kept.Length == raw.Length)
+            {
+                return;     // 框里每一张图都是自己的表情：正文一个字都不动
+            }
+
+            // 外来图元已经进来了。先趁剪贴板还热着，从那段 HTML 里把图捞出来挂上待发条——
             // 这一步成了就是用户要的"框里检测到图 → 转成外挂图"。
             bool staged = await StageClipboardHtmlImageAsync();
 
-            // 只剔占位符，其余原样写回；RichEditBox 末尾总挂一个段落符，写回前剪掉
-            CommentInput.Document.SetText(
-                TextSetOptions.None, raw.Replace("\uFFFC", string.Empty).TrimEnd('\r', '\n'));
+            // 只剔外来那几枚占位符，其余原样写回；RichEditBox 末尾总挂一个段落符，写回前剪掉。
+            // 整篇 SetText 会把表情图压成普通占位字符（标签照旧在，发送正文照旧带 [码]）——
+            // 与私信那格同一笔代价，只有"这一轮粘进了外来图"才付。
+            CommentInput.Document.SetText(TextSetOptions.None, kept.TrimEnd('\r', '\n'));
 
             Toast(staged
                 ? "输入框里的图已挪到待发图（官方一条最多一张）"
@@ -7954,6 +8002,27 @@ public sealed partial class MfStageControl : UserControl
         {
             _sweepingInlineImages = false;
         }
+    }
+
+    /// <summary>剔掉"不是自己表情"的内联图占位符，其余原样留下。
+    /// 认领的凭据是紧跟在图右边那枚表情标签——<see cref="InsertEmojiAsync"/> 落的正是"图 + 标签"这一对，
+    /// 外来图（拖进来/粘富文本带进来的）右边跟的是普通文字或段落符。</summary>
+    private static string DropForeignInlineImages(string raw)
+    {
+        var kept = new StringBuilder(raw.Length);
+        for (int i = 0; i < raw.Length; i++)
+        {
+            char c = raw[i];
+            if (c == '\uFFFC'
+                && (i + 1 >= raw.Length || EmojiCatalog.CodeAt(raw[i + 1] - EmojiTagBase).Length == 0))
+            {
+                continue;
+            }
+
+            kept.Append(c);
+        }
+
+        return kept.ToString();
     }
 
     /// <summary>

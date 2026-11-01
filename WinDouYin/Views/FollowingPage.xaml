@@ -192,6 +192,18 @@
                     </views:VideoPage.RenderTransform>
                 </views:VideoPage>
 
+                <!-- 播放列表刻度条：一杠 = 这一组里的一条视频，站进页面最右那条带（标准页给舞台让出 34 的右边距，边距控件自己给）。
+                     摆在这里而不是 VideoPage 里：换台是两页对滑，这一列钉在页面上不跟着走；
+                     而且一笔列表账只有一份杠，不用两页各刷一遍。 -->
+                <controls:PlaylistRail x:Name="Playlist"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Stretch" />
+
+                <!-- 悬停弹卡：铺满这一层（自己不铺背景，收着时不吃任何命中），卡在代码里按那一杠的高度摆到左边 -->
+                <controls:PlaylistGrowCard x:Name="GrowCard"
+                                           HorizontalAlignment="Stretch"
+                                           VerticalAlignment="Stretch" />
+
                 <ProgressRing Width="44"
                               Height="44"
                               HorizontalAlignment="Center"

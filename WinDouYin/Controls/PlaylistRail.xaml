@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="WinDouYin.Controls.PlaylistRail"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <!--
+        播放列表刻度条：一杠 = 这一组里的一条视频，站进页面最右那条带（标准页给舞台让出 34 的右边距）。
+        取值与 AI 抖音主面板那枚刻度条逐项同源（Views\AiPage.xaml 450 起 / AiPage.xaml.cs 84 起）：
+        条宽 18、杠 12×3、圆角 1.5、常态 TextFillColorDisabledBrush、亮档 AccentFillColorDefaultBrush、
+        杠与杠的间距上限 16，条数多了按可用高度收窄；不足两条整条收起（一根杠没得跳）。
+        与 AI 那枚的三处不同：
+          · 那边要按滚动偏移反推"读到哪一问"，这里"在放哪一条"是宿主的账面事实，换条时递进来即可；
+          · 那边画满整段（问题数有限），这里只画当下前后各 MarksAroundCurrent 条的窗口：
+            推荐列表最长 240 条，全量画 pitch 会掉到 2.9px，三像素高的杠会并成一条实心线；
+          · 这一列的杠要演"加进来/退出去"和"离亮条越远越淡"，所以逐枚由代码建（见 .cs 顶上的说明），
+            不走 ItemsControl。
+    -->
+    <UserControl.Resources>
+        <!-- 一格整枚都是命中区（高度由代码按 pitch 给），本体只是中间那截杠。
+             不覆写模板：默认 Button 模板的悬停/按下反馈正是这里要的（只换画刷，不缩放不加阴影）。
+             代码里按 this.Resources["RailMarkStyle"] 取（同一个资源袋，够得着）。 -->
+        <Style x:Key="RailMarkStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Width" Value="18" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+    </UserControl.Resources>
+
+    <!-- 竖向按 Top 排（贴这一列的顶当基准），整列往下挪多少由代码给：走 RenderTransform 的 Y，
+         不走 Margin——Margin 是布局属性、吃不下样条关键帧。挪位与"亮条落在竖向中心"的算法在
+         PlaylistRail.Rebuild / ShiftTo 里，靠近列表头尾时上面没杠可画，整列也不往上飘。 -->
+    <StackPanel x:Name="Rail"
+                Width="18"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top">
+        <StackPanel.RenderTransform>
+            <TranslateTransform x:Name="ListShift" />
+        </StackPanel.RenderTransform>
+    </StackPanel>
+</UserControl>

@@ -76,6 +76,10 @@ public sealed class StubFeed : IDouyinFeed
     public Task<LiveRoomResult> LiveRoomEnterAsync(string webRid, CancellationToken ct = default) =>
         Task.FromResult(new LiveRoomResult(null, 0, Msg));
 
+    public Task<LiveChatFrame> LiveChatAsync(
+        string roomId, string cursor, string internalExt, CancellationToken ct = default) =>
+        Task.FromResult(new LiveChatFrame([], cursor, internalExt, 0, 0, string.Empty, Msg));
+
     // ── AI 抖音 ────────────────────────────────────────────────────
     public Task<IReadOnlyList<AiPrompt>> AiPromptsAsync(CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<AiPrompt>>([]);

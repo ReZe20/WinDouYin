@@ -88,72 +88,77 @@
                             <RowDefinition Height="82" />
                         </Grid.RowDefinitions>
 
-                        <!-- 海报：4px 内缩把卡面与描边留在四周 -->
+                        <!-- 海报：4px 内缩把卡面与描边留在四周。
+                             AspectRatioPanel 与精选页同一档：框的高由宽度算出来，图没到也占着这一格，
+                             卡片不随 Image 的到/不到坍缩，源图多高也撑不动它。
+                             Ratio 的高/宽 = 1.5，就是 SeriesGridLayout.PosterRatio（实测封面 640×960）那一档竖版海报。 -->
                         <Border x:Name="CardCover"
                                 Grid.Row="0"
                                 Margin="4,4,4,0"
                                 Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                 CornerRadius="{ThemeResource ControlCornerRadius}">
-                            <Grid>
-                                <Image Source="{x:Bind Cover}"
-                                       Stretch="UniformToFill"
-                                       AutomationProperties.Name="{x:Bind Name}" />
+                            <controls:AspectRatioPanel Ratio="1.5">
+                                <Grid>
+                                    <Image Source="{x:Bind Cover}"
+                                           Stretch="UniformToFill"
+                                           AutomationProperties.Name="{x:Bind Name}" />
 
-                                <Border Height="104"
-                                        VerticalAlignment="Bottom"
-                                        IsHitTestVisible="False"
-                                        Background="{StaticResource SeriesCoverFadeBrush}" />
+                                    <Border Height="104"
+                                            VerticalAlignment="Bottom"
+                                            IsHitTestVisible="False"
+                                            Background="{StaticResource SeriesCoverFadeBrush}" />
 
-                                <!-- 左上：播放数（实测卡面那个数就是 stats.play_vv，不是收藏） -->
-                                <Border Margin="10,10,0,0"
-                                        Padding="7,3"
-                                        HorizontalAlignment="Left"
-                                        VerticalAlignment="Top"
-                                        Background="{StaticResource SeriesMediaBadgeBrush}"
-                                        CornerRadius="{ThemeResource ControlCornerRadius}"
-                                        IsHitTestVisible="False">
-                                    <StackPanel Orientation="Horizontal" Spacing="4">
-                                        <FontIcon FontSize="11"
-                                                  Glyph="&#xE768;"
-                                                  Foreground="White"
-                                                  VerticalAlignment="Center" />
-                                        <TextBlock Text="{x:Bind PlayText}"
+                                    <!-- 左上：播放数（实测卡面那个数就是 stats.play_vv，不是收藏） -->
+                                    <Border Margin="10,10,0,0"
+                                            Padding="7,3"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Top"
+                                            Background="{StaticResource SeriesMediaBadgeBrush}"
+                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                            IsHitTestVisible="False">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <FontIcon FontSize="11"
+                                                      Glyph="&#xE768;"
+                                                      Foreground="White"
+                                                      VerticalAlignment="Center" />
+                                            <TextBlock Text="{x:Bind PlayText}"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="White"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- 右上：付费剧标记（实测热榜那些免费短剧这枚是 0，就不摆） -->
+                                    <Border Margin="0,10,10,0"
+                                            Padding="7,3"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Top"
+                                            Background="{StaticResource SeriesMediaBadgeBrush}"
+                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                            IsHitTestVisible="False"
+                                            Visibility="{x:Bind ChargeVisibility}">
+                                        <TextBlock x:Uid="Series_ChargeText"
                                                    Style="{StaticResource CaptionTextBlockStyle}"
                                                    Foreground="White"
                                                    VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </Border>
+                                    </Border>
 
-                                <!-- 右上：付费剧标记（实测热榜那些免费短剧这枚是 0，就不摆） -->
-                                <Border Margin="0,10,10,0"
-                                        Padding="7,3"
-                                        HorizontalAlignment="Right"
-                                        VerticalAlignment="Top"
-                                        Background="{StaticResource SeriesMediaBadgeBrush}"
-                                        CornerRadius="{ThemeResource ControlCornerRadius}"
-                                        IsHitTestVisible="False"
-                                        Visibility="{x:Bind ChargeVisibility}">
-                                    <TextBlock x:Uid="Series_ChargeText"
-                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                               Foreground="White"
-                                               VerticalAlignment="Center" />
-                                </Border>
-
-                                <!-- 右下：集数（服务端原话「68集全」，不自拼） -->
-                                <Border Margin="0,0,10,10"
-                                        Padding="7,3"
-                                        HorizontalAlignment="Right"
-                                        VerticalAlignment="Bottom"
-                                        Background="{StaticResource SeriesMediaBadgeBrush}"
-                                        CornerRadius="{ThemeResource ControlCornerRadius}"
-                                        IsHitTestVisible="False"
-                                        Visibility="{x:Bind EpisodeVisibility}">
-                                    <TextBlock Text="{x:Bind EpisodeText}"
-                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                               Foreground="White"
-                                               VerticalAlignment="Center" />
-                                </Border>
-                            </Grid>
+                                    <!-- 右下：集数（服务端原话「68集全」，不自拼） -->
+                                    <Border Margin="0,0,10,10"
+                                            Padding="7,3"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Bottom"
+                                            Background="{StaticResource SeriesMediaBadgeBrush}"
+                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                            IsHitTestVisible="False"
+                                            Visibility="{x:Bind EpisodeVisibility}">
+                                        <TextBlock Text="{x:Bind EpisodeText}"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="White"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+                                </Grid>
+                            </controls:AspectRatioPanel>
                         </Border>
 
                         <!-- 信息块：剧名两行 + 分类·作者（82 = 上 8 + 标题 40 + 距 4 + 副行 20 + 下 10） -->
@@ -427,22 +432,26 @@
                             Background="{ThemeResource TextFillColorTertiaryBrush}"
                             Opacity="0.24"
                             CornerRadius="{ThemeResource ControlCornerRadius}">
-                        <Grid>
-                            <StackPanel Margin="12,0,12,12"
-                                        VerticalAlignment="Bottom"
-                                        Spacing="8">
-                                <Border Height="12"
-                                        CornerRadius="4"
-                                        Background="{ThemeResource TextFillColorTertiaryBrush}"
-                                        Opacity="0.5" />
-                                <Border Width="150"
-                                        Height="12"
-                                        HorizontalAlignment="Left"
-                                        CornerRadius="4"
-                                        Background="{ThemeResource TextFillColorTertiaryBrush}"
-                                        Opacity="0.5" />
-                            </StackPanel>
-                        </Grid>
+                        <!-- 与真卡同一枚 AspectRatioPanel：骨架这一拍也按宽度撑出海报位（1.5＝海报 2:3），
+                             数据到达换真卡时格子高度才是同一个数。 -->
+                        <controls:AspectRatioPanel Ratio="1.5">
+                            <Grid>
+                                <StackPanel Margin="12,0,12,12"
+                                            VerticalAlignment="Bottom"
+                                            Spacing="8">
+                                    <Border Height="12"
+                                            CornerRadius="4"
+                                            Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                            Opacity="0.5" />
+                                    <Border Width="150"
+                                            Height="12"
+                                            HorizontalAlignment="Left"
+                                            CornerRadius="4"
+                                            Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                            Opacity="0.5" />
+                                </StackPanel>
+                            </Grid>
+                        </controls:AspectRatioPanel>
                     </Border>
 
                     <StackPanel Grid.Row="1"

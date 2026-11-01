@@ -13,10 +13,30 @@
          名字放不下时在代码里截成"前缀…"，右侧"· 时间"整段永远完整。
          底边距取 16（与底部面板的 16 底边距同一档）：面板收起时标题沉到底，
          面板上浮时由 VideoStageControl.InfoLift 把整块抬到面板顶缘之上，所以这里不再预留控条高度。
-         图文切换按钮是这块里唯一的可点元素；其余文本不吃指针，滚轮照常冒泡给换台。 -->
-    <Grid Margin="16,0,16,16"
+         图文切换按钮是这块里唯一的可点元素；文本自己不吃指针（在这块里铺一层 Transparent 只是为了悬停背景板能命中），
+         滚轮照常冒泡给换台。 -->
+    <Grid x:Name="InfoHost"
+          Margin="16,0,16,16"
           HorizontalAlignment="Left"
-          VerticalAlignment="Bottom">
+          VerticalAlignment="Bottom"
+          Background="Transparent"
+          PointerEntered="OnInfoPointerEntered"
+          PointerExited="OnInfoPointerExited">
+        <!-- 悬停背景板：挂在这块信息区的外面一层，鼠标进到作者行或标题任一截都算进来，滑走才淡回去。
+             命中靠这层 Grid 铺的 Transparent（没背景的层不可命中）；板子自己不吃指针。
+             负 Margin 把板子从文字块往外撑一圈（上下 4、左右 8）：这层没有 ClipToBounds，
+             撑出去照样画得出来，而字一个都不挪（第一帧与没有这块板时逐像素一致）。
+             底色不垫纯色：用系统给浮层自己那支 AcrylicInAppFillColorDefaultBrush
+             （FlyoutPresenter 就指向它，全仓浮层/面板统一这一支），配同一套卡片描边。 -->
+        <Border x:Name="InfoBackdrop"
+                Margin="-8,-4,-8,-4"
+                CornerRadius="{ThemeResource ControlCornerRadius}"
+                Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                Opacity="0"
+                IsHitTestVisible="False" />
+
         <StackPanel MaxWidth="300">
             <StackPanel Orientation="Horizontal">
                 <TextBlock x:Name="AuthorLine"
@@ -96,18 +116,33 @@
             <!--
                 标题默认收三行：超出时末尾出省略号。右边那 26（键 22 + 4 间隙）只在真溢出时才由
                 code-behind 让出来（SyncDescTrim）：没裁的标题一行宽都不少，折行与没有这枚键时一样。
+                展开档有固定上限、超了在块里滚（见下面的 DescScroller）。
                 展开/收起与按钮的文案见 VideoInfoControl.xaml.cs 的 ApplyDescMode。
             -->
             <Grid>
-                <TextBlock x:Name="DescBlock"
-                           FontFamily="Microsoft YaHei"
-                           FontSize="14"
-                           LineHeight="22.4"
-                           Margin="0,4,0,0"
-                           TextWrapping="Wrap"
-                           MaxLines="3"
-                           TextTrimming="CharacterEllipsis"
-                           IsHitTestVisible="False" />
+                <!-- 展开档限高 + 可滚：标题再长也不让信息区无限往上长（上限见 code-behind 的 DescExpandedMaxHeight）。
+                     收起档把这一层整段关掉（限高撤掉、滚动关掉、也不吃指针）：没东西可滚，
+                     滚轮照旧冒泡给换台；展开且真溢出时才接管滚轮。
+                     Background 必须铺 Transparent：正文自己不吃指针（IsHitTestVisible=False），
+                     没这层底色整个滚动层就不可命中，滚轮永远轮不到它。 -->
+                <ScrollViewer x:Name="DescScroller"
+                              Background="Transparent"
+                              IsTabStop="False"
+                              VerticalScrollBarVisibility="Disabled"
+                              VerticalScrollMode="Disabled"
+                              HorizontalScrollBarVisibility="Disabled"
+                              HorizontalScrollMode="Disabled"
+                              IsHitTestVisible="False">
+                    <TextBlock x:Name="DescBlock"
+                               FontFamily="Microsoft YaHei"
+                               FontSize="14"
+                               LineHeight="22.4"
+                               Margin="0,4,0,0"
+                               TextWrapping="Wrap"
+                               MaxLines="3"
+                               TextTrimming="CharacterEllipsis"
+                               IsHitTestVisible="False" />
+                </ScrollViewer>
 
                 <Button x:Name="DescExpandButton"
                         Style="{StaticResource SubtleButtonStyle}"

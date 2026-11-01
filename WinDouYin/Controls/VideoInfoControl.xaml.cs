@@ -5,7 +5,9 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Windows.Foundation;
 using Windows.UI;
 
@@ -39,17 +41,25 @@ public sealed partial class VideoInfoControl : UserControl
     // 标题收起档：与 XAML 里的 MaxLines 同一个数（正文 14 / 行高 22.4）
     private const int DescCollapsedMaxLines = 3;
 
+    // 标题展开档的限高：六行（正文行高 22.4 × 6）再加正文顶上那 4。再长就在这块里滚，不让信息区无限往上长
+    private const double DescExpandedMaxHeight = 22.4 * 6 + 4;
+
     // 展开键 22 + 4 间隙：只在标题真被裁时才从行宽里让出来
     private const double DescKeyGutter = 26;
 
     // 标题与上面那行（朋友推荐/作者行）的间距，与 XAML 里的 Margin 顶边一致
     private const double DescTopMargin = 4;
 
+    // 悬停背景板的淡变时长：规范那两条曲线的两档（进来"点到点"、退出"直接退出"）
+    private const int BackdropInMilliseconds = 167;
+    private const int BackdropOutMilliseconds = 250;
+
     private static readonly FontFamily YaHei = new("Microsoft YaHei");
     private static TextBlock? _probe;
 
     private bool _descExpanded;
     private bool _descOverflows;
+    private bool _infoHovered;
     private string _descSeen = string.Empty;
 
     public static readonly DependencyProperty AuthorProperty = DependencyProperty.Register(
@@ -165,6 +175,52 @@ public sealed partial class VideoInfoControl : UserControl
 
     private void OnImageNextClick(object sender, RoutedEventArgs e) => ImageStepRequested?.Invoke(this, 1);
 
+    /// <summary>鼠标进到整块信息区（作者行 + 标题）：亮背景板。滑走淡回去。
+    /// 只认"从外面进来"和"从这一块出去"这两拍，账上一次——指针在块内从作者行挪到标题、或挪到展开键上，
+    /// 不该重演一遍。</summary>
+    private void OnInfoPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (_infoHovered)
+        {
+            return;
+        }
+
+        _infoHovered = true;
+        FadeInfoBackdrop(entering: true);
+    }
+
+    private void OnInfoPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_infoHovered)
+        {
+            return;
+        }
+
+        _infoHovered = false;
+        FadeInfoBackdrop(entering: false);
+    }
+
+    /// <summary>
+    /// 背景板那一发的淡变：Visibility 是二值的插不了值，所以打 <c>Opacity</c>（板子常驻、只是透明与否），
+    /// 曲线与时长吃全站同一双手（<see cref="HoverGrowKit.Timeline"/>：进来 167ms 的"点到点"、出去 250ms 的"直接退出"）。
+    /// </summary>
+    private void FadeInfoBackdrop(bool entering)
+    {
+        Timeline fade = HoverGrowKit.Timeline(
+            entering ? 0 : 1,
+            entering ? 1 : 0,
+            entering ? BackdropInMilliseconds : BackdropOutMilliseconds,
+            0,
+            entering);
+
+        Storyboard.SetTarget(fade, InfoBackdrop);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+
+        var board = new Storyboard();
+        board.Children.Add(fade);
+        board.Begin();
+    }
+
     /// <summary>标题那枚展开/收起键：只在右下角换箭头与文案，文字本身原地长高/收回。</summary>
     private void OnDescExpandClick(object sender, RoutedEventArgs e)
     {
@@ -223,8 +279,10 @@ public sealed partial class VideoInfoControl : UserControl
     }
 
     /// <summary>
-    /// 标题两档：收起 = 三行 + 省略号 + 下箭头（只溢出才露键）；展开 = 不限行 + 上箭头。
+    /// 标题两档：收起 = 三行 + 省略号 + 下箭头（只溢出才露键）；展开 = 不限行、但整块钉在
+    /// <see cref="DescExpandedMaxHeight"/> 这一档（超了在那块里滚）+ 上箭头。
     /// 键摆在右下角：收起时正好接在省略号后面；展开时跟着信息区底边（这块本来就贴底往上长）。
+    /// 滚动那层只在展开档打开：收起档没东西可滚，留着它会把滚轮（换台）吃掉。
     /// </summary>
     private void ApplyDescMode()
     {
@@ -232,6 +290,10 @@ public sealed partial class VideoInfoControl : UserControl
         {
             DescBlock.MaxLines = 0;
             DescBlock.TextTrimming = TextTrimming.None;
+            DescScroller.MaxHeight = DescExpandedMaxHeight;
+            DescScroller.VerticalScrollMode = ScrollMode.Auto;
+            DescScroller.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            DescScroller.IsHitTestVisible = true;
             DescExpandGlyph.Glyph = "\uE70E";
             DescExpandButton.Visibility = Visibility.Visible;
         }
@@ -239,6 +301,13 @@ public sealed partial class VideoInfoControl : UserControl
         {
             DescBlock.MaxLines = DescCollapsedMaxLines;
             DescBlock.TextTrimming = TextTrimming.CharacterEllipsis;
+            DescScroller.MaxHeight = double.PositiveInfinity;
+            DescScroller.VerticalScrollMode = ScrollMode.Disabled;
+            DescScroller.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            DescScroller.IsHitTestVisible = false;
+
+            // 收起把读到的位置送回顶上：下次展开还是从头读，不接着上次滚到的地方
+            DescScroller.ChangeView(null, 0, null, true);
             DescExpandGlyph.Glyph = "\uE70D";
             DescExpandButton.Visibility = _descOverflows ? Visibility.Visible : Visibility.Collapsed;
         }

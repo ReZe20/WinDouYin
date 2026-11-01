@@ -29,6 +29,10 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
         Stage.DragDelta += (_, e) => DragDelta?.Invoke(this, e);
         Stage.DragCompleted += (_, e) => DragCompleted?.Invoke(this, e);
         Stage.CommentsPaneChanged += (_, open) => CommentsPaneChanged?.Invoke(this, open);
+
+        // 刻度条现在画在页面之外（宿主的 Host 上），它看不见舞台里的清屏那一档，
+        // 所以清屏状态照其它舞台事件一样原样往上抛，由宿主拿去收/放自己那一列。
+        Stage.ClearedChanged += (_, cleared) => ClearedChanged?.Invoke(this, cleared);
     }
 
     /// <summary>这一页装的是哪条；x:Bind 靠这里的 PropertyChanged 重新取值。</summary>
@@ -85,6 +89,20 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
 
     /// <summary>评论面板展开宽度。</summary>
     public double CommentsPaneWidth => Stage.CommentsPaneWidth;
+
+    /// <summary>这一页是否处于清屏态（信息区与右侧竖排都收掉了）。宿主把刻度条摆在页面之外，
+    /// 画面外不该留任何程序的东西，所以它拿这个值决定那一列收不收。</summary>
+    public bool IsCleared => Stage.IsCleared;
+
+    /// <summary>清屏状态变了：与 <see cref="IsCleared"/> 配对，让页面之外的宿主跟着收放。</summary>
+    public event EventHandler<bool>? ClearedChanged;
+
+    /// <summary>宿主给右缘刻度条递的账，原样转给舞台（宿主不直接碰 <c>MfStageControl</c>，
+    /// 那一台在 Windows 档与 Uno 档是两份实现，公共面在这儿对齐）。
+    /// 这两枚按视频 id 问本会话赞没赞、藏没藏。</summary>
+    public static bool IsLikedInSession(string id) => Controls.MfStageControl.IsLikedInSession(id);
+
+    public static bool IsCollectedInSession(string id) => Controls.MfStageControl.IsCollectedInSession(id);
 
     /// <summary>这一页正在放哪条的 id：宿主靠它避免把同一条重复装一次。</summary>
     public string ItemId => Stage.ItemId ?? string.Empty;
