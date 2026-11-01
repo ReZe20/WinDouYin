@@ -148,6 +148,9 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
     /// <summary>拖拽落位/取邻居用：当前下标与前后各一条。</summary>
     public int CurrentIndex => _index;
 
+    /// <summary>已取到几条：视频页右侧那列播放列表刻度条按它摆。</summary>
+    public int Count => _videos.Count;
+
     public VideoItem? ItemAt(int direction)
     {
         int index = _index + direction;
@@ -661,7 +664,7 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
         card.Id, card.Desc, card.Author, card.Play, card.Cover, card.CreateTime,
         card.SecUid, card.AuthorId, card.Avatar, card.Digg, card.Comment, card.Collect, card.Share,
         card.Width, card.Height, card.Qualities, card.Music, card.FriendRecommender,
-        MusicId: card.MusicId, MusicCover: card.MusicCover);
+        MusicId: card.MusicId, MusicCover: card.MusicCover, DurationMs: card.DurationMs, Liked: card.Liked);
 
     private void Raise([CallerMemberName] string name = "") =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));

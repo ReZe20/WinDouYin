@@ -105,6 +105,28 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         StageA.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
         StageB.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
 
+        // 右缘那列播放列表刻度条：钉在本页上（不跟着两页滑），所以只有一枚，点一杠直接交给宿主。
+        // 第一个参数点名写死（不叫 _）：这里要扔掉 SwitchToIndex 那发 Task，`_ =` 得是真丢弃、不能撞上同名参数。
+        Playlist.MarkClicked += (object? origin, int index) => _ = SwitchToIndex(index);
+
+        // 清屏只有舞台知道，这一列画在舞台之外看不见，得跟着收。只认前台那页的：
+        // 幕外页留的是它上一次上场时的旧档，拿它说话会把正在放的那一页摆错。
+        // 评论面板的开合不用递：面板在缩进后的舞台里挤压，碰不到这一列。
+        StageA.ClearedChanged += (_, cleared) =>
+        {
+            if (ReferenceEquals(_frontStage, StageA))
+            {
+                Playlist.ChromeHidden = cleared;
+            }
+        };
+        StageB.ClearedChanged += (_, cleared) =>
+        {
+            if (ReferenceEquals(_frontStage, StageB))
+            {
+                Playlist.ChromeHidden = cleared;
+            }
+        };
+
         Host.SizeChanged += (_, _) =>
         {
             if (_board is not null)
@@ -194,6 +216,8 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
             _backStage.CloseCommentsPanel();
         }
 
+        UpdatePlaylistRail();
+
         _ = PrepareBackAsync(1);
 
         // 等 DPs 落下去再开评论，否则 MfStageControl 还拿着空 ItemId。
@@ -272,6 +296,28 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         });
     }
 
+    /// <summary>右缘那列播放列表刻度条：这一组共几条、在放第几条。这一枚钉在页面上、不在两张视频页里，
+    /// 所以一次只刷一处。上下文里只带 <c>VideoId</c>：没有作者与标题，短名不给（杠上只报「第 N 条」，不编名字）；
+    /// 也没有封面与播放地址，悬停那张卡就不摆（缺项比假项好）。
+    /// 赞与藏按 id 问得到本会话那两本账，照递。</summary>
+    private void UpdatePlaylistRail()
+    {
+        // 换条了就把手里的卡收掉（这一页没有卡，把刻度条的悬停账清干净就够）
+        Playlist.CancelHover();
+        Playlist.SetPlaylist(
+            _context.Count,
+            _index,
+            liked: i => VideoPage.IsLikedInSession(_context[i].VideoId),
+            collected: i => VideoPage.IsCollectedInSession(_context[i].VideoId));
+    }
+
+    /// <summary>刻度条那一杠 = 上下文里第 index 条。本页只有相对切换，绝对落位换算成方向差递给它；
+    /// 同值与越界在这里挡掉——SwitchAsync 拿到 0 会"切到自己"那一发白走一遍。</summary>
+    private Task SwitchToIndex(int index) =>
+        index >= 0 && index < _context.Count && index != _index
+            ? SwitchAsync(index - _index)
+            : Task.CompletedTask;
+
     /// <summary>连播（Stage.Ended 只在开了连播时抛）和滚轮都走这里：在消息上下文里前后切。</summary>
     private async Task SwitchAsync(int direction)
     {
@@ -307,6 +353,7 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
             }
 
             _index = target;
+            UpdatePlaylistRail();
             Args = new SharedVideoArgs(video, reference.ReviewArgs, _context) { OpenComments = Args.OpenComments };
             ReportHistory(video);
             sliding = StartSwitch(direction);
@@ -492,6 +539,10 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         // 幕后那页停在台下（朝下的那一侧——朝上会探进上面的来源评论行）
         ParkBack(1);
         SetStageClip(false);
+
+        // 刻度条钉在页面上，两张页轮流上场：落位之后按新前台那一页的清屏档重摆一次
+        // （幕外页留的是它上次上场的旧档，那一发事件不该说话）。
+        Playlist.ChromeHidden = _frontStage.IsCleared;
         _ = PrepareBackAsync(direction);
     }
 

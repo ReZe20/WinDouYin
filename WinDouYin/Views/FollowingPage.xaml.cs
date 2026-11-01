@@ -100,6 +100,37 @@ public sealed partial class FollowingPage : Page
         PageB.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
         PageA.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
         PageB.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
+
+        // 右缘那列播放列表刻度条：钉在本页上（不跟着两页滑），所以只有一枚，点一杠直接交给宿主。
+        Playlist.MarkClicked += (_, index) =>
+        {
+            Playlist.CancelHover();
+            JumpToPlaylistIndex(index);
+        };
+
+        // 悬停弹卡：刻度条问数据、报"该弹在哪一格"，卡自己摆自己播；两边互报落点/离开，收与不收由这一对接说定。
+        Playlist.HoverStarted += (_, e) => GrowCard.Show(e.Info, e.CenterY);
+        Playlist.HoverEnded += (_, _) => GrowCard.Hide();
+        GrowCard.Landed += (_, _) => Playlist.HoldCard();
+        GrowCard.Left += (_, _) => Playlist.CancelHover();
+
+        // 清屏把舞台里的 chrome 收掉了，画在舞台之外这一列也得跟着收。只认前台那一页的：
+        // 幕外页留的是它上一次上场时的旧档，拿它说话会把正在放的那一页的杠误放出来。
+        PageA.ClearedChanged += (_, cleared) =>
+        {
+            if (ReferenceEquals(_front, PageA))
+            {
+                Playlist.ChromeHidden = cleared;
+            }
+        };
+        PageB.ClearedChanged += (_, cleared) =>
+        {
+            if (ReferenceEquals(_front, PageB))
+            {
+                Playlist.ChromeHidden = cleared;
+            }
+        };
+
         UserList.Loaded += OnUserListLoaded;
         RailList.Loaded += OnRailListLoaded;
     }
@@ -119,6 +150,9 @@ public sealed partial class FollowingPage : Page
     {
         base.OnNavigatedTo(e);
         ResumePlayback();
+
+        // 第一发的 Current 通知有可能早于本页订阅（VM 构造就把取数踢出去），进场这里补一发对齐
+        UpdatePlaylistRail();
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -217,6 +251,9 @@ public sealed partial class FollowingPage : Page
 
         DispatcherQueue.TryEnqueue(() =>
         {
+            // 离场期间列表照常推进（连播/预取），回场先把刻度条的账对齐——下面要不要补一发滑页另说
+            UpdatePlaylistRail();
+
             VideoItem? item = ViewModel.Current;
             if (_suspended || item is null || IsShowing(_front, item))
             {
@@ -247,13 +284,61 @@ public sealed partial class FollowingPage : Page
             return;
         }
 
+        // 刻度条那一发要在 UI 线程才碰（它重铺那列杠）：续体不在 UI 线程时跟换页一起转回去
         if (!DispatcherQueue.HasThreadAccess)
         {
-            DispatcherQueue.TryEnqueue(Advance);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                UpdatePlaylistRail();
+                Advance();
+            });
             return;
         }
 
+        // 刻度条跟着账面索引走：拖拽落位那一路（_suppressAdvance）也发这一发，不然亮的是上一条。
+        UpdatePlaylistRail();
+
         Advance();
+    }
+
+    /// <summary>右缘那列播放列表刻度条的账：这一组共几条、当下在放第几条，杠上的短名取那条的作者，
+    /// 动作档取赞与藏，悬停弹卡取那条的封面/标题/播放地址。这一枚钉在页面上、不在两张视频页里，所以一次只刷一处；
+    /// 列表变长（续页回来）要等下一次换条才带上——少画的那几根只是还没露出来，序号本身不会错位。</summary>
+    private void UpdatePlaylistRail()
+    {
+        // 换条了就把手里的卡收掉：卡上播的是上一条，留着会响着两条
+        Playlist.CancelHover();
+
+        // 刻度条只问绝对序号，ViewModel.ItemAt 按偏移取——换算写在这一个闭包里，
+        // 而且是每次调用才现读 CurrentIndex，所以刷过一次之后窗口挪到哪儿都对得上。
+        VideoItem? At(int index) => ViewModel.ItemAt(index - ViewModel.CurrentIndex);
+        string Label(int index) => At(index)?.Author ?? string.Empty;
+
+        // 赞：报文带的 user_digged 是本列表的初值，本会话点过的那本账补上"刚点完这一下"（写链有滞后一拍，回执绿不等于落账）
+        bool Liked(int index) => At(index) is VideoItem v && (v.Liked || VideoPage.IsLikedInSession(v.Id));
+
+        // 藏：只认本会话那本账——服务端态没有已实测的字段（写回执的 collects_flag 两向都是 false），不拿没验的凑
+        bool Collected(int index) => At(index) is VideoItem v && VideoPage.IsCollectedInSession(v.Id);
+
+        // 弹卡的数据：VideoItem 手里封面、标题、播放地址、时长都是现成的，不用再去解一次直链
+        Controls.PlaylistCardInfo? Card(int index) => At(index) is not VideoItem v
+            ? null
+            : new Controls.PlaylistCardInfo(v.Desc, v.Author, v.CoverUrl, v.PlayUrl, v.DurationMs);
+
+        Playlist.SetPlaylist(ViewModel.Count, ViewModel.CurrentIndex, Label, Liked, Collected, Card);
+    }
+
+    /// <summary>点了一杠：把账面索引挪过去，换台照旧走 Current 通知 → Advance 那套滑页（与滚轮、连播同一条路）。
+    /// 方向按序号差给：往下跳从下面进、往上跳从上面进；越界与同值由 GoToIndex 自己挡。</summary>
+    private void JumpToPlaylistIndex(int index)
+    {
+        if (index == ViewModel.CurrentIndex)
+        {
+            return;
+        }
+
+        _direction = index > ViewModel.CurrentIndex ? 1 : -1;
+        ViewModel.GoToIndex(index);
     }
 
     private void Advance()
@@ -399,6 +484,11 @@ public sealed partial class FollowingPage : Page
         (_front, _back) = (incoming, outgoing);
         PrepareBack();
         SetStageClip(false);
+
+        // 刻度条钉在页面上，两张页轮流上场：落位之后按新前台那一页的清屏档重摆一次
+        // （幕外页留的是它上次上场的旧档，那一发事件不该说话）。
+        Playlist.ChromeHidden = _front.IsCleared;
+
         ApplyDeferred();
     }
 

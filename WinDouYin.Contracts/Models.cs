@@ -8,7 +8,7 @@ public sealed record VideoCard(
     string Id, string Kind, string Desc, string Author, string Cover, string Play, string Stats, long CreateTime,
     string SecUid, string AuthorId, string Avatar, int Digg, int Comment, int Collect, int Share, int Width, int Height,
     VideoQualitySet Qualities, string Music = "", bool Pinned = false, int DurationMs = 0, string FriendRecommender = "",
-    string MusicId = "", string MusicCover = "");
+    string MusicId = "", string MusicCover = "", bool Liked = false);
 
 /// <summary>一条音乐的详情（音乐页头部与播放器用）；时长单位线上不稳，界面以播放器实测为准。</summary>
 public sealed record MusicTrack(string Id, string Title, string Author, string Cover, string Audio, int DurationMs);
@@ -190,7 +190,7 @@ public sealed record LiveRoom(
     string WebRid, string RoomId, string Title,
     string OwnerUid, string OwnerSecUid, string OwnerName, string OwnerAvatar,
     int UserCount, string Cover, string HlsUrl, int Status,
-    string PreviewHlsUrl = "")
+    string PreviewHlsUrl = "", IReadOnlyList<LiveQuality>? Qualities = null)
 {
     /// <summary>能起播的判据：在播（status=2）且拿到了 HLS 地址。</summary>
     public bool IsPlayable => Status == 2 && HlsUrl.Length > 0;

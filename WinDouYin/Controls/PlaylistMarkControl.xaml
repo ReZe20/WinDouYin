@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="WinDouYin.Controls.PlaylistMarkControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <!-- 刻度条上的一根杠，三层叠着（从下往上）：
+         · 底槽：常态灰，整根 12×3；
+         · 亮档：强调色整根，只淡它的 Opacity 表示"正在放这一条"；
+         · 动作档：整根压在亮档之上，赞=红、藏=黄（既赞又藏走黄），没动作就两枚都收着。
+         色一律走属性位上的 ThemeResource（仓里证明过的用法），不拿代码去查资源袋——
+         TryFindResource 在 Uno 没有，自造 SolidColorBrush 又要自己跟主题。
+         本体不铺背景：没背景的层不可命中，点击要落到外面那枚 Button 上。 -->
+    <Grid Width="12"
+          Height="3"
+          VerticalAlignment="Center">
+        <Border CornerRadius="1.5"
+                Background="{ThemeResource TextFillColorDisabledBrush}" />
+        <Border x:Name="Lit"
+                CornerRadius="1.5"
+                Opacity="0"
+                Background="{ThemeResource AccentFillColorDefaultBrush}" />
+        <Border x:Name="Liked"
+                CornerRadius="1.5"
+                Visibility="Collapsed"
+                Background="{ThemeResource SystemFillColorCriticalBrush}" />
+        <Border x:Name="Collected"
+                CornerRadius="1.5"
+                Visibility="Collapsed"
+                Background="{ThemeResource SystemFillColorCautionBrush}" />
+    </Grid>
+</UserControl>

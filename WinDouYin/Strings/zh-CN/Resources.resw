@@ -1231,6 +1231,108 @@
   <data name="Live_Unmute" xml:space="preserve">
     <value>取消静音</value>
   </data>
+  <data name="Live_Join" xml:space="preserve">
+    <value>{0} 来了</value>
+  </data>
+  <data name="Live_GiftFallback" xml:space="preserve">
+    <value>{0} 送出了礼物</value>
+  </data>
+  <data name="Live_LikeOne" xml:space="preserve">
+    <value>{0} 点赞了</value>
+  </data>
+  <data name="Live_LikeMany" xml:space="preserve">
+    <value>{0} 点赞 ×{1}</value>
+  </data>
+  <data name="Live_Likes" xml:space="preserve">
+    <value>{0} 赞</value>
+  </data>
+  <data name="Live_Quality" xml:space="preserve">
+    <value>清晰度</value>
+  </data>
+  <data name="Live_Connecting.Text" xml:space="preserve">
+    <value>正在连接直播…</value>
+  </data>
+  <data name="Live_ChatTitle.Text" xml:space="preserve">
+    <value>聊天</value>
+  </data>
+  <data name="Live_CollapseChat.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>收起聊天</value>
+  </data>
+  <data name="Live_CollapseChat.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>收起聊天</value>
+  </data>
+  <data name="Live_ExpandChat.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>展开聊天</value>
+  </data>
+  <data name="Live_ExpandChat.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>展开聊天</value>
+  </data>
+  <data name="Live_ChatInput.PlaceholderText" xml:space="preserve">
+    <value>说点什么…</value>
+  </data>
+  <data name="Live_ChatSend.Content" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="Live_ChatSend.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>发送弹幕</value>
+  </data>
+  <data name="Live_SendPending" xml:space="preserve">
+    <value>直播间发言的写接口还没接通，这版先把输入与表情做好了，发出功能随后补上</value>
+  </data>
+  <data name="Live_ClearScreen.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>清屏</value>
+  </data>
+  <data name="Live_ClearScreen.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>清屏（点画面恢复界面）</value>
+  </data>
+  <data name="Live_Fullscreen" xml:space="preserve">
+    <value>全屏</value>
+  </data>
+  <data name="Live_ExitFullscreen" xml:space="preserve">
+    <value>退出全屏</value>
+  </data>
+  <data name="Live_Immersive" xml:space="preserve">
+    <value>窗口内全屏</value>
+  </data>
+  <data name="Live_ExitImmersive" xml:space="preserve">
+    <value>退出窗口内全屏</value>
+  </data>
+  <data name="Live_OpenProfile" xml:space="preserve">
+    <value>进 {0} 的主页</value>
+  </data>
+  <data name="Live_OpenProfileHint" xml:space="preserve">
+    <value>查看主页</value>
+  </data>
+  <data name="Live_CardWorks" xml:space="preserve">
+    <value>作品</value>
+  </data>
+  <data name="Live_CardFollowers" xml:space="preserve">
+    <value>粉丝</value>
+  </data>
+  <data name="Live_CardLikes" xml:space="preserve">
+    <value>获赞</value>
+  </data>
+  <data name="Live_CardLiving" xml:space="preserve">
+    <value>直播中</value>
+  </data>
+  <data name="Live_CardLoading" xml:space="preserve">
+    <value>正在读取资料…</value>
+  </data>
+  <data name="Live_CardUnavailable" xml:space="preserve">
+    <value>资料没读出来</value>
+  </data>
+  <data name="Live_JoinSuffix" xml:space="preserve">
+    <value> 来了</value>
+  </data>
+  <data name="Live_LikeOneSuffix" xml:space="preserve">
+    <value> 点赞了</value>
+  </data>
+  <data name="Live_LikeManySuffix" xml:space="preserve">
+    <value> 点赞 ×{0}</value>
+  </data>
+  <data name="Live_GiftSuffix" xml:space="preserve">
+    <value> 送出了礼物</value>
+  </data>
   <data name="Ai_ComposerInput.PlaceholderText" xml:space="preserve">
     <value>问AI、找答案</value>
   </data>

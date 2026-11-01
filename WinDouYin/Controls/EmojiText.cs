@@ -46,6 +46,34 @@ public static class EmojiText
 
     public static void SetText(DependencyObject obj, string value) => obj.SetValue(TextProperty, value);
 
+    /// <summary>
+    /// 行首挂一枚真实控件（直播聊天里的用户名按钮就挂这儿）。
+    /// 它作为 <see cref="InlineUIContainer"/> 排在正文之前，正文照旧从它右边接着排、照旧自然折行——
+    /// 这是"名字可点、但正文不吃缩进"的唯一走法（拆成两列的话，长消息每一折行都会被挤到名字右边）。
+    /// 由代码建控件再灌进来（XAML 属性里写不出一个带绑定的控件实例）；换表情表重建时一并带走。
+    /// </summary>
+    public static readonly DependencyProperty PrefixProperty = DependencyProperty.RegisterAttached(
+        "Prefix", typeof(UIElement), typeof(EmojiText), new PropertyMetadata(null, OnPrefixChanged));
+
+    public static UIElement? GetPrefix(DependencyObject obj) => (UIElement?)obj.GetValue(PrefixProperty);
+
+    public static void SetPrefix(DependencyObject obj, UIElement? value) => obj.SetValue(PrefixProperty, value);
+
+    /// <summary>
+    /// 每个正文块上一次挂行首控件的那只容器。重建时要先把它松开：
+    /// 元素还挂在旧容器上时再塞进新容器会抛"已经是别的元素的子级"。
+    /// 用弱键表，页面拆掉时不会把这些块留在表里。
+    /// </summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<RichTextBlock, InlineUIContainer> PrefixHosts = [];
+
+    private static void OnPrefixChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is RichTextBlock block)
+        {
+            Build(block, GetText(block));
+        }
+    }
+
     private static void OnTextChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is RichTextBlock block)
@@ -58,12 +86,30 @@ public static class EmojiText
     {
         Track(block);
         block.Blocks.Clear();
-        if (text.Length == 0)
+
+        // 上一轮那只容器先松手（同一个控件实例要挪到新容器里，旧父级得先放掉）
+        if (PrefixHosts.TryGetValue(block, out InlineUIContainer? stale))
+        {
+            PrefixHosts.Remove(block);
+            stale.Child = null;
+        }
+
+        UIElement? prefix = GetPrefix(block);
+        if (text.Length == 0 && prefix is null)
         {
             return;
         }
 
         var paragraph = new Paragraph();
+
+        if (prefix is not null)
+        {
+            var host = new InlineUIContainer { Child = prefix };
+            paragraph.Inlines.Add(host);
+            PrefixHosts.Remove(block);
+            PrefixHosts.Add(block, host);
+        }
+
         var run = new StringBuilder();
 
         void Flush()

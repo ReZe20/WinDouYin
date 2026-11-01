@@ -63,6 +63,15 @@ public interface IDouyinFeed
     /// <summary>按网页端 web_rid 进房，拿最新的 HLS 地址与房间信息。</summary>
     Task<LiveRoomResult> LiveRoomEnterAsync(string webRid, CancellationToken ct = default);
 
+    /// <summary>
+    /// 直播间聊天（<c>webcast/im/fetch/</c> 长轮询，protobuf）。
+    /// 首页 <paramref name="cursor"/> 与 <paramref name="internalExt"/> 传空串；之后每一发都用上一发
+    /// <see cref="LiveChatFrame.Cursor"/> 与 <see cref="LiveChatFrame.InternalExt"/> 原样回传。
+    /// 一次只覆盖"从上个游标到现在"，页面按 <see cref="LiveChatFrame.FetchIntervalMs"/> 接着轮。
+    /// </summary>
+    Task<LiveChatFrame> LiveChatAsync(
+        string roomId, string cursor, string internalExt, CancellationToken ct = default);
+
     // ── AI 抖音（so-landing 的 SSE）────────────────────────────────
     /// <summary>空态推荐问题（官方 aisearch/start）。拿不到就回空表，页面用自带那组兜底。</summary>
     Task<IReadOnlyList<AiPrompt>> AiPromptsAsync(CancellationToken ct = default);
