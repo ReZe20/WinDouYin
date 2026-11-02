@@ -20,7 +20,9 @@
         <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="25,10,25,24">
 
-                <controls:SettingsCard x:Uid="Settings_McpEnable" Margin="0,0,0,10">
+                <controls:SettingsCard x:Name="McpEnableCard"
+                                       x:Uid="Settings_McpEnable"
+                                       Margin="0,0,0,10">
                     <controls:SettingsCard.HeaderIcon>
                         <FontIcon Glyph="&#xE7E8;" />
                     </controls:SettingsCard.HeaderIcon>
@@ -28,7 +30,8 @@
                 </controls:SettingsCard>
 
                 <!-- 接入配置：路径要整行可读，卡片用整宽布局；外观与 SettingsCard 同一套主题色。 -->
-                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                <Border x:Name="McpAccessConfigCard"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1" CornerRadius="4" Padding="16">
                     <Grid ColumnSpacing="16">

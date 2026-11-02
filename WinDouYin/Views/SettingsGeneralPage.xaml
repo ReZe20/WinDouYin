@@ -17,7 +17,9 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="25,10,25,0">
 
-            <controls:SettingsCard x:Uid="Settings_StartupPage" Margin="0,0,0,10">
+            <controls:SettingsCard x:Name="StartupPageCard"
+                                   x:Uid="Settings_StartupPage"
+                                   Margin="0,0,0,10">
                 <controls:SettingsCard.HeaderIcon>
                     <FontIcon Glyph="&#xE8A1;" />
                 </controls:SettingsCard.HeaderIcon>
@@ -35,7 +37,9 @@
                 </ComboBox>
             </controls:SettingsCard>
 
-            <controls:SettingsCard x:Uid="Settings_Theme" Margin="0,0,0,10">
+            <controls:SettingsCard x:Name="ThemeCard"
+                                   x:Uid="Settings_Theme"
+                                   Margin="0,0,0,10">
                 <controls:SettingsCard.HeaderIcon>
                     <FontIcon Glyph="&#xE790;" />
                 </controls:SettingsCard.HeaderIcon>
@@ -55,7 +59,8 @@
             </controls:SettingsCard>
 
             <TextBlock x:Uid="Settings_ResetHeader" Margin="5,10,0,10" />
-            <Button x:Uid="Settings_ResetButton"
+            <Button x:Name="ResetButton"
+                    x:Uid="Settings_ResetButton"
                     Click="ResetSettingsButton_Click"
                     Margin="5,10,0,110" />
         </StackPanel>

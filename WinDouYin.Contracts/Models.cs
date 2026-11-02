@@ -129,8 +129,11 @@ public sealed record PlayletEpisode(VideoCard Card, int Number, string NumberTex
 /// <summary>短剧逐集一页。<see cref="Cursor"/> 是下一发的集序号，不是时间戳。</summary>
 public sealed record PlayletEpisodePage(IReadOnlyList<PlayletEpisode> Items, long Cursor, bool HasMore);
 
-/// <summary>「喜欢 → 音乐」一条。</summary>
-public sealed record MusicCard(string Id, string Title, string Author, string Cover);
+/// <summary>
+/// 「收藏 → 音乐」一条。<see cref="Play"/> 是回包自带的音频直链（<c>mc_list[].play_url.url_list[0]</c>，
+/// 实测 9/9 条都有、206 audio/mpeg 可播）——「原声」的 <c>music/detail</c> 反而不给地址，所以这条得跟着卡片走。
+/// </summary>
+public sealed record MusicCard(string Id, string Title, string Author, string Cover, string Play = "");
 
 /// <summary>收藏音乐一页（实测一发取全，字段仍在）。</summary>
 public sealed record MusicPage(IReadOnlyList<MusicCard> Items, long Cursor, bool HasMore);

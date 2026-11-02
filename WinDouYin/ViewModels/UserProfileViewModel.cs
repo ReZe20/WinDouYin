@@ -251,8 +251,8 @@ public sealed class UserProfileMixRow
 }
 
 /// <summary>
-/// 收藏音乐卡的一行：方封面 + 曲名 + 作者。官方这条只是「原声」，播放链我们没验过，
-/// 所以卡面不做成按钮——能摆形状，不能给动作。
+/// 收藏音乐卡的一行：方封面 + 曲名 + 作者。回包 mc_list 只给这三样，但 <see cref="Id"/> 就是
+/// music/detail 要的 music_id（实测回包 id_str 与它逐字同值），所以卡面可点、进音乐页。
 /// </summary>
 public sealed class UserProfileMusicRow
 {
@@ -271,7 +271,19 @@ public sealed class UserProfileMusicRow
     public string Id { get; }
 
     /// <summary>落盘缓存用的原始条目。</summary>
-    public MusicCard Music { get; }
+    public MusicCard Music { get; private set; }
+
+    /// <summary>
+    /// 补上这条音乐的音频直链。缓存里的旧行、以及 <c>music/listcollection</c> 当时没给 play_url 的行，
+    /// 都靠这一支事后补齐：条目是 record，换一份带 Play 的即可，其余字段原样。
+    /// </summary>
+    public void SetPlay(string play)
+    {
+        if (play.Length > 0 && !string.Equals(Music.Play, play, StringComparison.Ordinal))
+        {
+            Music = Music with { Play = play };
+        }
+    }
 
     public string Title { get; }
 
@@ -1563,8 +1575,22 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                         break;
                     }
 
-                    if (one.Id.Length == 0 || !state.Ids.Add(one.Id))
+                    if (one.Id.Length == 0)
                     {
+                        continue;
+                    }
+
+                    if (!state.Ids.Add(one.Id))
+                    {
+                        // 这一行已经在（多来自硬盘缓存）：行不重换，只把当时没取到的音频直链补上。
+                        // 不补的话旧行会一直空着 Play，刷新多少次都还是「读不到音频」。
+                        if (one.Play.Length > 0)
+                        {
+                            UserProfileMusicRow? dup = state.Musics.FirstOrDefault(
+                                r => string.Equals(r.Id, one.Id, StringComparison.Ordinal));
+                            dup?.SetPlay(one.Play);
+                        }
+
                         continue;
                     }
 

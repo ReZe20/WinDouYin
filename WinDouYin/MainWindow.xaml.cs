@@ -118,6 +118,9 @@ public sealed partial class MainWindow : Window
             }
 
             SyncTitleBarBack();
+            // 换站就是换搜索口径：占位文案跟着改，开着的面板先收，别让上一站的候选挂在这一站上
+            ApplySearchScope();
+            CloseSuggestions();
         };
 
         var startup = AppPages.Find(((App)Application.Current).ViewModel.AppSettingsVM.StartupPage)
@@ -189,6 +192,21 @@ public sealed partial class MainWindow : Window
         TitleBarSearchBox.PreviewKeyDown += OnSearchBoxPreviewKeyDown;
         SuggestFlyout.Closed += (_, _) => ClearSuggestionRows();
         RootLayout.Loaded += (_, _) => _ = EnsureSuggestionDataAsync();
+        // 占位文案的口径跟着页面走，这一句是搜索框唯一的文案来源（XAML 那枚 x:Uid 已经摘掉：
+        // 带点的资源名在代码里取要写斜杠，不如一开始就由这一句按当下那一站给）
+        ApplySearchScope();
+
+        // 切页动画那一档的账：XAML 挂好的那套官方预设先收下来，开关改档时在这套与空集合之间来回换
+        // （消费点只有这一处，12 个 Frame.Navigate 入口不用各写一句；页签内层 Frame 的转场不归这里管）
+        _documentedTransitions = ContentFrame.ContentTransitions;
+        App.Settings.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(AppSettingsViewModel.PageTransitions))
+            {
+                ApplyPageTransitions();
+            }
+        };
+        ApplyPageTransitions();
 
         // 预输入补全的合拍器：官方是每敲一下发一发，我们敲字停 220ms 才发（一发 20KB，且回包按字轮转）
         _sugDebounce = DispatcherQueue.CreateTimer();
@@ -391,11 +409,10 @@ public sealed partial class MainWindow : Window
         // 页面在缓存里复用时不会因为这行重建，但账面已经清空，OnPageLoaded 会重新铺。
         string featuredUid = Douyin.Feed.MyUid.Length > 0 ? Douyin.Feed.MyUid : Douyin.Feed.CurrentAccountUid;
         FeaturedViewModel.Shared.ResetForAccount(featuredUid);
-        if (Douyin.Feed.IsLoggedIn)
-        {
-            FeaturedViewModel.Shared.PrefetchAfter(
-                FeaturedViewModel.CategoryTable[0], TimeSpan.FromSeconds(2));
-        }
+
+        // 换号之后重来一轮预读取：勾着哪几类由设置页「页面」那一档说了算，
+        // 登录与不然各页自己判（精选要登录，直播/短剧匿名也回数据）。
+        PagePrefetch.RunAfter(TimeSpan.FromSeconds(2));
 
         // 搜索历史也按号分本；标脏一次，下次聚焦搜索框重新读当前那本。
         _historyUid = null;
@@ -561,6 +578,29 @@ public sealed partial class MainWindow : Window
     private const double SuggestPanelChromeWidth = 34;
     private const double SuggestPanelMinWidth = 126;
 
+    // ── 搜索口径跟着页面走（2026-11-02 拍板）：设置页只搜设置项、用户主页只搜本页已加载的卡，
+    //    其余页维持原来的抖音全局搜索。限定范围那两面不发网络请求、不写搜索历史、也不进搜索页。
+    private enum SearchScope
+    {
+        Douyin,
+        Settings,
+        Profile,
+    }
+
+    // 落点圈的账：那一格排版晚到（切页签有滑动转场、滚进视口之后才量得出），所以量得到才亮、亮了还跟着补拍
+    private FrameworkElement? _locatingTarget;
+    private string _locatingLabel = string.Empty;
+    private DispatcherQueueTimer? _locateRepositionTimer;
+    private Storyboard? _locateFlashStory;
+    private bool _locateFlashStarted;
+    private int _locateTicks;
+
+    /// <summary>补拍要看够多少拍：70ms × 32 ≈ 2.2 秒，正好盖住那一下闪的 1.98 秒。</summary>
+    private const int LocateWatchTicks = 32;
+
+    /// <summary>XAML 里给主 Frame 挂好的那套官方页转场，构造时收下来，「切页动画」关掉就换空集合顶掉它。</summary>
+    private TransitionCollection? _documentedTransitions;
+
     /// <summary>
     /// 面板只认「指针落进输入框」这一下。焦点本身不等于想搜索：按下返回键时那颗键要出树（退回根页面
     /// <c>CanGoBack</c> 就假了），导航也会把正拿着焦点的那棵子树拆掉——这两种情况下 XAML 按 tab 序把焦点
@@ -595,6 +635,13 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private async Task EnsureSuggestionDataAsync()
     {
+        // 限定范围那两面（设置 / 用户主页）不发这一发：热搜与猜你想搜是全局搜索的料，摆进设置页没意义
+        if (CurrentSearchScope() != SearchScope.Douyin)
+        {
+            ShowSearchSuggestions(TitleBarSearchBox.Text);
+            return;
+        }
+
         string uid = CurrentSearchUid();
         if (_historyUid != uid || _history.Count == 0)
         {
@@ -663,6 +710,20 @@ public sealed partial class MainWindow : Window
 
         sender.Text = keyword;
         CloseSuggestions();
+
+        // 限定范围那两面：回车＝走当下这个顺序的第一条命中，跳过去、不写搜索历史、也不进搜索页
+        SearchScope scope = CurrentSearchScope();
+        if (scope != SearchScope.Douyin)
+        {
+            List<ScopedSearchHit> hits = ScopedHits(scope, keyword);
+            if (hits.Count > 0)
+            {
+                ApplyScopedHit(hits[0]);
+            }
+
+            return;
+        }
+
         OpenSearch(keyword);
     }
 
@@ -746,9 +807,11 @@ public sealed partial class MainWindow : Window
     {
         _suggestionsShown = false;
         Composite.Visibility = Visibility.Collapsed;
+        ScopedPanel.Visibility = Visibility.Collapsed;
         HistoryList.ItemsSource = null;
         GuessList.ItemsSource = null;
         HotList.ItemsSource = null;
+        ScopedList.ItemsSource = null;
     }
 
     /// <summary>
@@ -765,6 +828,15 @@ public sealed partial class MainWindow : Window
         }
 
         string query = (text ?? string.Empty).Trim();
+
+        // 设置页与用户主页各自端自己那一本候选，抖音那两面无条件维持原样
+        SearchScope scope = CurrentSearchScope();
+        if (scope != SearchScope.Douyin)
+        {
+            ShowScopedSuggestions(scope, query);
+            return;
+        }
+
         if (query.Length == 0)
         {
             ShowCompositePanel();
@@ -784,6 +856,231 @@ public sealed partial class MainWindow : Window
         TitleBarSearchBox.IsSuggestionListOpen = items.Count > 0;
 
         RequestSug(query);
+    }
+
+    /// <summary>
+    /// 眼下这一站该搜什么：设置页搜设置项、用户主页搜本页已经加载的卡，其余站维持抖音全局搜索。
+    /// 本人页与他人主页共用同一个页类型，判站只看类型就够；只有占位文案要分「我的」与「该用户」。
+    /// </summary>
+    private SearchScope CurrentSearchScope()
+    {
+        if (ContentFrame.CurrentSourcePageType == typeof(SettingsPage))
+        {
+            return SearchScope.Settings;
+        }
+
+        return ContentFrame.Content is UserProfilePage ? SearchScope.Profile : SearchScope.Douyin;
+    }
+
+    /// <summary>
+    /// 按「切页动画」那一档给主 Frame 换转场集合：开＝XAML 里挂好的那套官方预设，关＝空集合（换页直接落定）。
+    /// 换的是集合本身，不是每次 Navigate 传的转场——所以页面那头那 12 处 <c>Frame.Navigate</c> 一个字都不用改。
+    /// Uno 档的 XAML 没挂这套（官方预设在那一档是 Uno0001 未实现），取回来是空集合，换回去照样是空：开关在这一档没有对象可管。
+    /// </summary>
+    private void ApplyPageTransitions()
+    {
+        ContentFrame.ContentTransitions = App.Settings.PageTransitions
+            ? _documentedTransitions ?? []
+            : [];
+    }
+
+    /// <summary>占位文案跟着口径换（口径只在换站与构造时变，面板不跟着重摆——词没变，候选也没变）。</summary>
+    private void ApplySearchScope()
+    {
+        TitleBarSearchBox.PlaceholderText = CurrentSearchScope() switch
+        {
+            SearchScope.Settings => Strings.Get("Search_ScopeSettings_Placeholder"),
+            SearchScope.Profile when ContentFrame.Content is UserProfilePage { IsSelfProfile: true } =>
+                Strings.Get("Search_ScopeSelf_Placeholder"),
+            SearchScope.Profile => Strings.Get("Search_ScopeUser_Placeholder"),
+            _ => Strings.Get("Search_Default_Placeholder"),
+        };
+    }
+
+    /// <summary>
+    /// 限定范围那一面的候选：设置页端 <see cref="SettingsSearchIndex"/> 那张登记表，
+    /// 用户主页端本页已经加载进来的四本账（作品/合集短剧/收藏音乐/收藏夹）。
+    /// </summary>
+    private List<ScopedSearchHit> ScopedHits(SearchScope scope, string query) => scope switch
+    {
+        SearchScope.Settings => SettingsSearchIndex.Search(query),
+        SearchScope.Profile when ContentFrame.Content is UserProfilePage page => page.SearchLoaded(query),
+        _ => [],
+    };
+
+    /// <summary>候选池的大小，给段标题那句「××（共 N 条）」——这一面的边界就该在用的那一下看得见。</summary>
+    private int ScopedPoolSize(SearchScope scope) => scope switch
+    {
+        SearchScope.Settings => SettingsSearchIndex.Count,
+        SearchScope.Profile when ContentFrame.Content is UserProfilePage page => page.LoadedCount,
+        _ => 0,
+    };
+
+    /// <summary>
+    /// 限定范围那一面的面板：空词在设置页端整张登记表（那就是全部设置项），在用户主页没得端（不开面板）；
+    /// 一条都没命中就收，不摆「没有结果」的空壳。输词那面的原生下拉在这里一律断源，两层不叠着出。
+    /// </summary>
+    private void ShowScopedSuggestions(SearchScope scope, string query)
+    {
+        TitleBarSearchBox.ItemsSource = null;
+        TitleBarSearchBox.IsSuggestionListOpen = false;
+
+        List<ScopedSearchHit> hits = ScopedHits(scope, query);
+        if (hits.Count == 0)
+        {
+            ScopedPanel.Visibility = Visibility.Collapsed;
+            ScopedList.ItemsSource = null;
+            CloseSuggestions();
+            return;
+        }
+
+        ScopedHeader.Text = string.Format(
+            Strings.Get("Search_SectionCount_Format"),
+            Strings.Get(scope == SearchScope.Settings ? "Search_SectionSettings" : "Search_SectionLoaded"),
+            ScopedPoolSize(scope));
+        ScopedList.ItemsSource = hits;
+
+        // 复合面板那三段是抖音全局搜索的料，这一面不留着它们的显隐账：整段收掉再开
+        Composite.Visibility = Visibility.Collapsed;
+        ScopedPanel.Visibility = Visibility.Visible;
+        OpenPanel();
+    }
+
+    /// <summary>限定范围那一面的一行被点中：Tag 挂的就是整条命中（模板根的 DataContext 不可赌，第 62 条）。</summary>
+    private void OnScopedRowClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: ScopedSearchHit hit })
+        {
+            CloseSuggestions();
+            ApplyScopedHit(hit);
+        }
+    }
+
+    /// <summary>点一条命中：设置页切页签找回那颗控件、用户主页滚到那一格，两头都在落点上闪一下强调色描边。</summary>
+    private void ApplyScopedHit(ScopedSearchHit hit)
+    {
+        SearchScope scope = CurrentSearchScope();
+        FrameworkElement? target = scope switch
+        {
+            SearchScope.Settings when ContentFrame.Content is SettingsPage settings && hit.Target is string key =>
+                settings.LocateSetting(key),
+            SearchScope.Profile when ContentFrame.Content is UserProfilePage page => page.LocateLoadedHit(hit.Target),
+            _ => null,
+        };
+
+        if (target is null)
+        {
+            // 「面板里有这一条、点了没反应」与「登记表根本没认这个键」是两种病，先在日志里分开
+            MfLog.Write("app: 搜索落点取不到 · " + scope + " · " + hit.Title);
+        }
+
+        FlashLocateTarget(target, hit.Title);
+    }
+
+    /// <summary>
+    /// 在落点那一格外闪一下：圈按它当下的矩形摆好，再演 XAML 里那条 <c>LocateFlashStory</c>
+    /// （淡入 180ms → 停 1.1s → 淡出 700ms，动画本体不在代码里）。
+    /// 摆位与开演都交给一把 70ms 的补拍表：切页签有滑动转场、滚进视口之后那一格才排版，
+    /// 当场量的矩形会落在半路上（第 98 条那条账），所以量得到才亮、量不到就一直跟着。
+    /// </summary>
+    private void FlashLocateTarget(FrameworkElement? target, string label)
+    {
+        if (target is null)
+        {
+            HideLocateRing();
+            return;
+        }
+
+        _locatingTarget = target;
+        _locatingLabel = label;
+        _locateFlashStarted = false;
+        _locateTicks = 0;
+
+        if (_locateRepositionTimer is null)
+        {
+            DispatcherQueueTimer timer = DispatcherQueue.CreateTimer();
+            timer.Interval = TimeSpan.FromMilliseconds(70);
+            timer.IsRepeating = true;
+            timer.Tick += (_, _) => OnLocateTick(timer);
+            _locateRepositionTimer = timer;
+        }
+
+        _locateRepositionTimer.Stop();
+        _locateRepositionTimer.Start();
+        OnLocateTick(_locateRepositionTimer);
+    }
+
+    /// <summary>
+    /// 补拍的一拍：量得到就把圈摆好，第一拍顺带开演；到点（2.2 秒）收表，动画本身已经把圈淡回全透明。
+    /// 中间某拍量不到（那一格被换批甩出可视树）不当失败——下一拍还可能又回来，一直量不到才在超时时记一笔。
+    /// </summary>
+    private void OnLocateTick(DispatcherQueueTimer timer)
+    {
+        _locateTicks++;
+
+        if (_locatingTarget is null || _locateTicks >= LocateWatchTicks)
+        {
+            timer.Stop();
+            if (!_locateFlashStarted)
+            {
+                // 跳是跳到了、圈一直没亮：那一格在这 2.2 秒里始终量不出矩形（多半是没进可视树）
+                MfLog.Write("app: 落点圈量不到 · " + _locatingLabel);
+            }
+
+            // 这一笔账到此为止：别把某一格界面元素攥在手里带到下一次跳转之后
+            _locatingTarget = null;
+            return;
+        }
+
+        if (!PlaceLocateRing(_locatingTarget))
+        {
+            return;
+        }
+
+        LocateRing.Visibility = Visibility.Visible;
+        if (_locateFlashStarted)
+        {
+            return;
+        }
+
+        _locateFlashStory ??= (Storyboard)RootLayout.Resources["LocateFlashStory"];
+        _locateFlashStory.Stop();
+        _locateFlashStory.Begin();
+        _locateFlashStarted = true;
+    }
+
+    /// <summary>把圈摆成那一格当下的矩形（外扩 2px，让那条 2px 描边套在卡外缘）；量不到回 false。</summary>
+    private bool PlaceLocateRing(FrameworkElement target)
+    {
+        if (target.ActualWidth <= 0 || target.ActualHeight <= 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            Windows.Foundation.Point origin = target.TransformToVisual(LocateLayer).TransformPoint(new Windows.Foundation.Point(0, 0));
+            Canvas.SetLeft(LocateRing, origin.X - 2);
+            Canvas.SetTop(LocateRing, origin.Y - 2);
+            LocateRing.Width = target.ActualWidth + 4;
+            LocateRing.Height = target.ActualHeight + 4;
+            return true;
+        }
+        catch (Exception)
+        {
+            // 那一格已经不在树上（列表换批、二级页重建）：TransformToVisual 会裸抛，别把一次跳转演成崩溃
+            return false;
+        }
+    }
+
+    /// <summary>收圈并停掉补拍：切回不亮那一下不靠动画，代码直接停表、藏圈。</summary>
+    private void HideLocateRing()
+    {
+        _locateRepositionTimer?.Stop();
+        _locatingTarget = null;
+        _locateFlashStory?.Stop();
+        _locateFlashStarted = false;
+        LocateRing.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>
@@ -927,6 +1224,8 @@ public sealed partial class MainWindow : Window
         // 原生那面断源，免得两层建议叠着出
         TitleBarSearchBox.ItemsSource = null;
         TitleBarSearchBox.IsSuggestionListOpen = false;
+        ScopedPanel.Visibility = Visibility.Collapsed;
+        ScopedList.ItemsSource = null;
 
         // 历史整罐倒进去（本机存 20 条）：四行是可视档，剩下的由这一段自己滚，面板那层不再跟着长高
         var history = new List<SearchSuggestion>();
@@ -962,10 +1261,10 @@ public sealed partial class MainWindow : Window
         OpenPanel();
     }
 
-    /// <summary>自绘弹层该不该在：三段有内容就开、全空就收。</summary>
+    /// <summary>自绘弹层该不该在：三段复合面板与限定范围那一面都没内容才收，任一面有货就开。</summary>
     private void OpenPanel()
     {
-        if (Composite.Visibility != Visibility.Visible)
+        if (Composite.Visibility != Visibility.Visible && ScopedPanel.Visibility != Visibility.Visible)
         {
             CloseSuggestions();
             return;

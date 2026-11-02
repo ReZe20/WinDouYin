@@ -23,6 +23,12 @@ namespace WinDouYin
         /// </summary>
         public static Window? Shell => ((App)Application.Current)._window;
 
+        /// <summary>
+        /// 共享设置账的静态入口（<see cref="ViewModel"/> 那条快捷路）：给没有 ViewModel 字段的调用点用，
+        /// 与各页头自己取的那份是同一个实例——设置依旧只有一本账，这里不多存任何东西。
+        /// </summary>
+        public static AppSettingsViewModel Settings => ((App)Application.Current).ViewModel.AppSettingsVM;
+
         private static readonly string StartupLogPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin", "startup.log");
 
@@ -300,12 +306,12 @@ namespace WinDouYin
                 {
                     Douyin.Feed.PrefetchCollects();
                     Douyin.Feed.PrefetchMessages();
-
-                    // 精选第一页要三四秒（3MB 上下）且要排取数节拍：先让它在后台跑，
-                    // 用户点到「精选」时账面已经有内容；若点得更早就等同一发，不重复取。
-                    FeaturedViewModel.Shared.PrefetchAfter(
-                        FeaturedViewModel.CategoryTable[0], TimeSpan.FromSeconds(3));
                 }
+
+                // 页面预读取：设置页「页面」那一档勾着哪几类，就在这后台一发一发补进各自的账本
+                // （默认只有精选「全部」，正是这条链一直以来的行为）。第一页要三四秒、3MB 上下，
+                // 还要排 900ms 的取数节拍：先让它在后台跑，用户点到时账面已经有内容。
+                PagePrefetch.RunAfter(TimeSpan.FromSeconds(3));
 
                 // 首帧到底画没画出来，只能事后问一句布局有没有发生
                 if (_window.Content is Microsoft.UI.Xaml.FrameworkElement root)

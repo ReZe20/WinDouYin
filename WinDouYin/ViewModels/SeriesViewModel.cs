@@ -290,9 +290,10 @@ public sealed class SeriesCategoryState : INotifyPropertyChanged
         PlayletFeedPage page;
         try
         {
-            page = Category.IsHot
-                ? await Douyin.Feed.PlayletHotAsync(CancellationToken.None)
-                : await Douyin.Feed.PlayletFeedAsync(Category.ContentType, offset, CancellationToken.None);
+            // 与直播同一口径：取数与解码进池线程，下面写 Rows 那一段才回 UI 线程
+            page = await Task.Run(() => Category.IsHot
+                ? Douyin.Feed.PlayletHotAsync(CancellationToken.None)
+                : Douyin.Feed.PlayletFeedAsync(Category.ContentType, offset, CancellationToken.None));
         }
         catch (Exception ex)
         {
@@ -432,6 +433,9 @@ public sealed class SeriesViewModel : INotifyPropertyChanged
 
     private readonly Dictionary<string, SeriesCategoryState> _states = new(StringComparer.Ordinal);
 
+    /// <summary>各本账「最近再用」的顺序（队首最久没碰）：给 <see cref="TrimLedgers"/> 决定先挤掉谁。</summary>
+    private readonly List<string> _ledgerOrder = [];
+
     private SeriesCategoryState _current;
     private bool _opening;
     private string _selectedTag = "recommend";
@@ -507,7 +511,49 @@ public sealed class SeriesViewModel : INotifyPropertyChanged
             _states[category.Tag] = state;
         }
 
+        TouchLedger(category.Tag);
+        TrimLedgers(state);
         return state;
+    }
+
+    /// <summary>刚用上手的这本挪到队尾：将来账本挤人，最后才轮到它。</summary>
+    private void TouchLedger(string tag)
+    {
+        _ledgerOrder.Remove(tag);
+        _ledgerOrder.Add(tag);
+    }
+
+    /// <summary>与精选同一条账本上限（设置页「页面」那枚开关与大小预设）：超了按<b>最久没再用</b>挤掉，
+    /// 正看着的这一本和手上压着一发在飞的那本不动。</summary>
+    private void TrimLedgers(SeriesCategoryState keep)
+    {
+        int limit = PageCachePolicy.MaxLedgers;
+        foreach (string tag in _ledgerOrder.ToArray())
+        {
+            if (_states.Count <= limit)
+            {
+                return;
+            }
+
+            if (string.Equals(tag, keep.Category.Tag, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (!_states.TryGetValue(tag, out SeriesCategoryState? old))
+            {
+                _ledgerOrder.Remove(tag);
+                continue;
+            }
+
+            if (ReferenceEquals(old, _current) || old.IsBusy)
+            {
+                continue;
+            }
+
+            _states.Remove(tag);
+            _ledgerOrder.Remove(tag);
+        }
     }
 
     /// <summary>二级页进场时调用：把当前账换到它，并记住分类供下次进来落位。</summary>

@@ -58,8 +58,26 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
-  <data name="SearchBox.PlaceholderText" xml:space="preserve">
+  <data name="Search_Default_Placeholder" xml:space="preserve">
     <value>搜索感兴趣的内容</value>
+  </data>
+  <data name="Search_ScopeSettings_Placeholder" xml:space="preserve">
+    <value>搜索设置项</value>
+  </data>
+  <data name="Search_ScopeSelf_Placeholder" xml:space="preserve">
+    <value>搜索我的主页内容</value>
+  </data>
+  <data name="Search_ScopeUser_Placeholder" xml:space="preserve">
+    <value>搜索该用户主页内容</value>
+  </data>
+  <data name="Search_SectionSettings" xml:space="preserve">
+    <value>设置项</value>
+  </data>
+  <data name="Search_SectionLoaded" xml:space="preserve">
+    <value>本页已加载的内容</value>
+  </data>
+  <data name="Search_SectionCount_Format" xml:space="preserve">
+    <value>{0}（共 {1} 条）</value>
   </data>
   <data name="Nav_Featured" xml:space="preserve">
     <value>精选</value>
@@ -132,6 +150,54 @@
   </data>
   <data name="Settings_ThemeDark" xml:space="preserve">
     <value>深色</value>
+  </data>
+  <data name="Settings_Pages.Text" xml:space="preserve">
+    <value>页面</value>
+  </data>
+  <data name="Settings_PageTransitions.Header" xml:space="preserve">
+    <value>页面切换动画</value>
+  </data>
+  <data name="Settings_PageTransitions.Description" xml:space="preserve">
+    <value>切换页面时播放系统自带的那套进场动效；关闭后直接落定。只影响整窗这一层，各页内层页签的滑动不受它管。改动即时生效。</value>
+  </data>
+  <data name="Settings_PageTransitionsToggle.Content" xml:space="preserve">
+    <value>切换页面时播放动画</value>
+  </data>
+  <data name="Settings_PageCache.Header" xml:space="preserve">
+    <value>页面缓存</value>
+  </data>
+  <data name="Settings_PageCache.Description" xml:space="preserve">
+    <value>切走再回到那一页时，已经取到的分类内容还留着，直接铺开；关闭后每次回去都重新取一遍（精选一个分类约 3MB、三到四秒）。改动从下一次切换分类开始生效。</value>
+  </data>
+  <data name="Settings_PageCacheToggle.Content" xml:space="preserve">
+    <value>保留已加载的页面内容</value>
+  </data>
+  <data name="Settings_PageCacheSize.Header" xml:space="preserve">
+    <value>页面缓存大小</value>
+  </data>
+  <data name="Settings_PageCacheSize.Description" xml:space="preserve">
+    <value>最多同时保留几个分类的内容，超出时先挤掉最久没看的那一个。关闭页面缓存时此项不生效。</value>
+  </data>
+  <data name="Settings_PageCacheSizeSmall" xml:space="preserve">
+    <value>较少（3 个分类）</value>
+  </data>
+  <data name="Settings_PageCacheSizeMedium" xml:space="preserve">
+    <value>适中（8 个分类）</value>
+  </data>
+  <data name="Settings_PageCacheSizeAll" xml:space="preserve">
+    <value>全部（不限制）</value>
+  </data>
+  <data name="Settings_Prefetch.Text" xml:space="preserve">
+    <value>页面预读取</value>
+  </data>
+  <data name="Settings_PrefetchDescription.Text" xml:space="preserve">
+    <value>在启动、登录或切换账号之后，于后台先把勾选分类的第一页取回来，切换过去直接铺已经存好的内容，不再空等取数。程序启动时显示的那一页不预读——那一页一进场就自己取好了。每一发都排在程序统一的取数节拍之后，勾得越多排队越久。</value>
+  </data>
+  <data name="Settings_PrefetchSelectAll.Content" xml:space="preserve">
+    <value>全选</value>
+  </data>
+  <data name="Settings_PrefetchCount_Format" xml:space="preserve">
+    <value>已选 {0} 项</value>
   </data>
   <data name="Settings_Playback.Text" xml:space="preserve">
     <value>播放与缓存</value>

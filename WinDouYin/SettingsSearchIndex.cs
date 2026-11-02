@@ -1,0 +1,87 @@
+using Microsoft.UI.Xaml;
+using WinDouYin.ViewModels;
+
+namespace WinDouYin;
+
+/// <summary>
+/// 设置二级页交出「这一条设置归哪个元素」的那道门：顶栏搜索框在设置页里只搜设置，
+/// 命中后由 <see cref="Views.SettingsPage"/> 切到对应页签、按这张登记表的键来这一页找回那颗控件。
+/// </summary>
+public interface ISettingsLocateTarget
+{
+    /// <summary>按登记键取这一页上的那颗元素；这一页没有这个键就回 null。</summary>
+    FrameworkElement? FindLocateTarget(string key);
+}
+
+/// <summary>一条能搜到的设置项：落在哪个二级页签、标题与描述读哪两条 resw、点它要找回哪个键。</summary>
+public sealed record SettingsSearchEntry(string Key, int Tab, string TitleKey, string DescriptionKey, string TabKey);
+
+/// <summary>
+/// 顶栏搜索框在设置页里的那张登记表。
+///
+/// 表是手工登记的：加一条设置要在这一行登记，同时在对应的二级页给那颗控件挂 <c>x:Name</c>、
+/// 在它的 <see cref="ISettingsLocateTarget.FindLocateTarget"/> 里认这个键——三处少一处，
+/// 表现就是"搜得到但跳不过去"或"根本没进候选"。
+/// 标题与描述不在这里抄一份文案，直接指设置页自己那两条 resw 键，改设置文案时不会两头对不上；
+/// 代码取带点的资源名要写成斜杠（MRT 口径，见 <see cref="Strings"/> 与 SettingsGeneralPage 里重置确认框那几行）。
+/// </summary>
+public static class SettingsSearchIndex
+{
+    public static readonly IReadOnlyList<SettingsSearchEntry> Entries =
+    [
+        new("startup-page", 0, "Settings_StartupPage/Header", "Settings_StartupPage/Description", "Settings_Program/Text"),
+        new("theme", 0, "Settings_Theme/Header", "Settings_Theme/Description", "Settings_Program/Text"),
+        new("reset", 0, "Settings_ResetHeader/Text", "Settings_ResetButton/Content", "Settings_Program/Text"),
+        new("page-transitions", 1, "Settings_PageTransitions/Header", "Settings_PageTransitions/Description", "Settings_Pages/Text"),
+        new("page-cache", 1, "Settings_PageCache/Header", "Settings_PageCache/Description", "Settings_Pages/Text"),
+        new("page-cache-size", 1, "Settings_PageCacheSize/Header", "Settings_PageCacheSize/Description", "Settings_Pages/Text"),
+        new("page-prefetch", 1, "Settings_Prefetch/Text", "Settings_PrefetchDescription/Text", "Settings_Pages/Text"),
+        new("video-cache", 2, "Settings_VideoCacheToggle/Content", "Settings_VideoCache/Description", "Settings_Playback/Text"),
+        new("mcp-enable", 3, "Settings_McpEnable/Header", "Settings_McpEnable/Description", "Settings_Mcp/Text"),
+        new("mcp-access-config", 3, "Settings_McpAccessHeader/Text", "Settings_McpPerClientConfig/Text", "Settings_Mcp/Text"),
+        new("mcp-access-list", 3, "Settings_McpAccessListHeader/Text", "Settings_McpAccessListDescription/Text", "Settings_Mcp/Text"),
+    ];
+
+    /// <summary>可搜条目的总数，给段标题那句「设置项（共 N 条）」用。</summary>
+    public static int Count => Entries.Count;
+
+    public static SettingsSearchEntry? Find(string key)
+    {
+        foreach (SettingsSearchEntry entry in Entries)
+        {
+            if (string.Equals(entry.Key, key, StringComparison.Ordinal))
+            {
+                return entry;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// 按词筛一遍登记表：标题、描述、所属页签名任一命中就算命中（所以「播放」「缓存」都能领到那一条磁盘缓存）。
+    /// 空词不过滤，整表端出来当空输入那一面的候选。
+    /// </summary>
+    public static List<ScopedSearchHit> Search(string query)
+    {
+        string word = (query ?? string.Empty).Trim();
+        var hits = new List<ScopedSearchHit>();
+
+        foreach (SettingsSearchEntry entry in Entries)
+        {
+            string title = Strings.Get(entry.TitleKey);
+            string description = Strings.Get(entry.DescriptionKey);
+            if (word.Length > 0
+                && !title.Contains(word, StringComparison.OrdinalIgnoreCase)
+                && !description.Contains(word, StringComparison.OrdinalIgnoreCase)
+                && !Strings.Get(entry.TabKey).Contains(word, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            hits.Add(new ScopedSearchHit(title, description, entry.Key));
+        }
+
+        return hits;
+    }
+}

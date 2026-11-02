@@ -184,6 +184,12 @@ public interface IDouyinFeed
     /// <summary>这条音乐下的作品列表（music/aweme）；首页 cursor=0，后续回包带下一发 cursor。</summary>
     Task<MusicAwemePage> MusicAwemesAsync(string musicId, int cursor, CancellationToken ct);
 
+    /// <summary>
+    /// 只要这条音乐那支音频的直链（<c>music/aweme</c> 首条作品的 <c>music.play_url</c>）：
+    /// 「原声」的 <c>music/detail</c> 不给地址，音乐页在没有入口直链时用它兜底；拿不到回空串。
+    /// </summary>
+    Task<string> MusicAudioFallbackAsync(string musicId, CancellationToken ct);
+
     Task<MixDetail> MixDetailAsync(string mixId, CancellationToken ct);
 
     Task<MixEpisodePage> MixEpisodesAsync(string mixId, long cursor, int count, CancellationToken ct);

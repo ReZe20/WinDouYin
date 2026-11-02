@@ -17,9 +17,18 @@ namespace WinDouYin.Views;
 /// 策略（权限真值）在机器级目录，只有管理员能写；这里只读。
 /// 批准 / 重新生成 / 撤销 / 移除都经 <see cref="McpAdminClient"/> 以 UAC 拉起管理员 CLI。
 /// </summary>
-public sealed partial class SettingsMcpPage : Page
+public sealed partial class SettingsMcpPage : Page, ISettingsLocateTarget
 {
     public SettingsViewModel ViewModel { get; }
+
+    /// <summary>顶栏搜索框在设置页里命中这一条时来这儿找回那颗控件（键见 <see cref="SettingsSearchIndex"/>）。</summary>
+    FrameworkElement? ISettingsLocateTarget.FindLocateTarget(string key) => key switch
+    {
+        "mcp-enable" => McpEnableCard,
+        "mcp-access-config" => McpAccessConfigCard,
+        "mcp-access-list" => AccessCard,
+        _ => null,
+    };
 
     /// <summary>接入记录行；进页面、点刷新、或盘上那两份文件变了之后重读。</summary>
     public ObservableCollection<McpAccessRow> AccessRows { get; } = [];

@@ -19,6 +19,31 @@ public class AppSettings
     /// </summary>
     public string Theme { get; set; } = "Default";
 
+    /// <summary>
+    /// 切页动画：开＝主 Frame 用官方那套页转场（ContentTransitions 里的 NavigationThemeTransition），
+    /// 关＝整层转场撤下、换页直接落定。只管整窗这一层；页签内层那几个 Frame 自己的滑动转场不受它管。
+    /// </summary>
+    public bool PageTransitions { get; set; } = true;
+
+    /// <summary>
+    /// 页面缓存：各页的**分类账**（每一类已取到的行、下一页指针、有没有更多）在切走之后留不留。
+    /// 开＝按 <see cref="PageCacheSize"/> 那一档留着，切回那一类直接铺；关＝只留正看着的这一本，
+    /// 切走再回来重新取（精选那一发实测 3MB、三四秒，还要排 900ms 的取数节拍）。
+    /// </summary>
+    public bool PageCache { get; set; } = true;
+
+    /// <summary>页面缓存大小：同时允许留几本的分类账，取值就是 <see cref="PageCacheSizes.Choices"/> 那三枚 Tag。
+    /// <see cref="PageCache"/> 关掉时这一枚不起作用（那时上限固定是一页）。</summary>
+    public string PageCacheSize { get; set; } = "All";
+
+    /// <summary>
+    /// 页面预读取：启动、登录、切号之后，在后台把哪几类的第一页先取回来（消费方 <c>PagePrefetch</c>）。
+    /// <see cref="StartupPage"/> 那一页整页跳过——它一进场自己就会取。存的是一串"页/分类"组合键
+    /// （<c>Featured/all</c>、<c>Live/chat</c>、<c>Series/1957</c>…），一个都没勾就是空数组＝不预取。
+    /// 默认只有精选「全部」，正是这条链一直以来的行为。
+    /// </summary>
+    public List<string> PrefetchPages { get; set; } = ["Featured/all"];
+
     /// <summary>播放音量，0~100 的整数百分比，和音量滑块的档位一致。</summary>
     public int Volume { get; set; } = 100;
 
