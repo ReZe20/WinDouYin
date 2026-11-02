@@ -194,6 +194,32 @@ public sealed class SearchGuessPair
 }
 
 /// <summary>
+/// 「搜索口径跟着页面走」那一面的命中行：设置页给设置项，用户主页给本页已经加载的卡。
+/// <see cref="Target"/> 是点这一行要定位的那个东西——设置页交的是登记表的键（字符串），
+/// 用户主页交的是那一行的数据对象本身（页面按引用回四本账里找回它的格号）。
+/// 与抖音全局搜索的两面（原生下拉 / 三段复合面板）不同源：这一面不走网络，也不写搜索历史。
+/// </summary>
+public sealed class ScopedSearchHit
+{
+    public ScopedSearchHit(string title, string subtitle, object target)
+    {
+        Title = title;
+        Subtitle = subtitle;
+        // 次要那行空了要整行收掉：留着会占一行高，面板下面白空一截
+        SubtitleVisibility = subtitle.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        Target = target;
+    }
+
+    public string Title { get; }
+
+    public string Subtitle { get; }
+
+    public Visibility SubtitleVisibility { get; }
+
+    public object Target { get; }
+}
+
+/// <summary>
 /// 「用户」页签的一行，照官方整宽行卡实测：头像 62 圆（1px 描边）+ 昵称 16/24 半粗，
 /// 下面 12/20 一行「抖音号｜获赞｜粉丝」用竖线分隔，再下面 12/20 六成白简介。官方那颗「关注」是写操作，这里不放。
 /// </summary>

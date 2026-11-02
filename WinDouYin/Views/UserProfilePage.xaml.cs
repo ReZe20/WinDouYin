@@ -10,6 +10,8 @@ using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Navigation;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
+using Windows.Media.Core;
+using Windows.Media.Playback;
 using WinDouYin.Contracts;
 using WinDouYin.Controls;
 using WinDouYin.ViewModels;
@@ -60,6 +62,106 @@ public sealed partial class UserProfilePage : Page
     public UserProfileViewModel ViewModel { get; } = new();
 
     /// <summary>
+    /// 顶栏搜索框停在本页时只搜「已经加载进来的这些卡」（2026-11-02 拍板 1甲：滤本地，不发服务端那一发；
+    /// 官方也只在本人页工具行摆「搜索 Ta 的作品」，他人页根本没有这一枚，那一发的端点我们还没逆向）。
+    /// 四本账按当下页签各亮一本：作品 / 喜欢 / 观看历史 / 收藏视频共用 <see cref="UserProfileViewModel.Posts"/>，
+    /// 合集与短剧共用 <see cref="UserProfileViewModel.Mixes"/>，收藏音乐一份，收藏夹格一份——
+    /// 所以搜得到的范围就是眼下这一档翻到的那些条，没翻到的页不在候选里。
+    /// </summary>
+    internal List<ScopedSearchHit> SearchLoaded(string query)
+    {
+        string word = (query ?? string.Empty).Trim();
+        var hits = new List<ScopedSearchHit>();
+        if (word.Length == 0)
+        {
+            return hits;
+        }
+
+        void Add(string haystack, string title, string subtitle, object row)
+        {
+            if (hits.Count >= ScopedHitCap)
+            {
+                return;   // 面板封顶十二行：号上翻了几百条、又搜个「1」这种短词时，弹层不该长成一面墙
+            }
+
+            if (title.Length > 0 && haystack.Contains(word, StringComparison.OrdinalIgnoreCase))
+            {
+                hits.Add(new ScopedSearchHit(title, subtitle, row));
+            }
+        }
+
+        foreach (UserProfilePostRow row in ViewModel.Posts)
+        {
+            Add(row.Desc + " " + row.Card.Author, row.Desc, Join(
+                row.WatchedAtText.Length > 0 ? row.WatchedAtText : row.PublishedText,
+                row.LikeText.Length > 0 ? row.LikeText + "赞" : string.Empty), row);
+        }
+
+        foreach (UserProfileMixRow row in ViewModel.Mixes)
+        {
+            Add(row.Name + " " + row.Desc, row.Name, Join(row.BadgeText, row.EpisodeText), row);
+        }
+
+        foreach (UserProfileMusicRow row in ViewModel.Musics)
+        {
+            Add(row.Title + " " + row.Author, row.Title, row.Author, row);
+        }
+
+        foreach (UserProfileCollectFolderRow row in ViewModel.CollectFolders)
+        {
+            Add(row.Name, row.Name, row.CountText, row);
+        }
+
+        return hits;
+    }
+
+    /// <summary>眼下能搜的条数（四本账之和）：段标题那句「本页已加载的内容（共 N 条）」用它，让人看得见这一面的边界在哪。</summary>
+    internal int LoadedCount => ViewModel.Posts.Count + ViewModel.Mixes.Count + ViewModel.Musics.Count + ViewModel.CollectFolders.Count;
+
+    /// <summary>
+    /// 把命中的那一条滚进视口，并交出它当下那一格元素——宿主窗口按它的矩形摆落点圈。
+    /// 行对象按引用回四本账找格号（这四类行都是普通 class，不是 record，<c>IndexOf</c> 走的正是引用相等）。
+    /// </summary>
+    internal FrameworkElement? LocateLoadedHit(object row)
+    {
+        ItemsRepeater? owner = null;
+        int index = -1;
+
+        switch (row)
+        {
+            case UserProfilePostRow post:
+                (owner, index) = (PostsList, ViewModel.Posts.IndexOf(post));
+                break;
+            case UserProfileMixRow mix:
+                (owner, index) = (MixesList, ViewModel.Mixes.IndexOf(mix));
+                break;
+            case UserProfileMusicRow music:
+                (owner, index) = (MusicsList, ViewModel.Musics.IndexOf(music));
+                break;
+            case UserProfileCollectFolderRow folder:
+                (owner, index) = (FoldersList, ViewModel.CollectFolders.IndexOf(folder));
+                break;
+        }
+
+        if (owner is null || index < 0 || owner.ActualWidth <= 0)
+        {
+            return null;
+        }
+
+        if (owner.GetOrCreateElement(index) is not FrameworkElement target)
+        {
+            return null;
+        }
+
+        // AnimationDesired=false：滚动作还没停就量落点会量到半路上的位置，瞬时到位再由宿主补拍
+        target.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+        return target;
+    }
+
+    /// <summary>副文案那几段按有没有货拼，空段不留分隔点（否则会看见「 · 」开头的一截）。</summary>
+    private static string Join(params string[] parts) => string.Join(" · ", parts.Where(p => p.Length > 0));
+
+    /// <summary>
     /// 骨架屏的占位格子（模板不读内容，只用来撑出 8 格）：列数与卡宽不由这里管，
     /// 四台替身各挂一套与真列表同参数的 UniformGridLayout，窗口多宽就排几列。
     /// </summary>
@@ -70,6 +172,9 @@ public sealed partial class UserProfilePage : Page
     /// 1600 是为了跟精选页那枚骨架屏同拍（它 800ms 一腿、AutoReverse 回来也是 1600）。
     /// </summary>
     private const int SkeletonPulseCycleMs = 1600;
+
+    /// <summary>顶栏搜索框在本页最多端几条命中（与抖音那一面的十条同量级，本页还要多给两条因为一行只装一条）。</summary>
+    private const int ScopedHitCap = 12;
 
     private Storyboard? _skeletonPulse;
     private bool _skeletonActive;
@@ -163,6 +268,40 @@ public sealed partial class UserProfilePage : Page
     private FrameworkElement? _hoverGrowCard;
     private FrameworkElement? _growCard;
 
+    // ===== 收藏 → 音乐那套展卡：与作品卡/精选页同一套约定（等比放大 + 下面撑开 + 替身交接） =====
+
+    /// <summary>指针离开卡面到挪进浮卡之间的宽限：不给就会在"正要移过去"的那一下把卡收掉。</summary>
+    private const int MusicGrowHideGraceMilliseconds = 220;
+
+    private readonly DispatcherQueueTimer _musicGrowTimer;
+    private readonly DispatcherQueueTimer _musicGrowHideTimer;
+    private readonly DispatcherQueueTimer _musicTick;
+
+    /// <summary>展卡里试听用的那枚播放器：全页一枚，换卡换源、收起停住。</summary>
+    private readonly MediaPlayer _musicGrowAudio = new();
+
+    /// <summary>悬停中的那张音乐卡（判"同一张"）、它对应的行，以及浮层此刻压在谁身上（含正在收缩的那张）。</summary>
+    private FrameworkElement? _musicGrowFace;
+    private UserProfileMusicRow? _musicGrowRow;
+    private FrameworkElement? _musicGrowCard;
+    private FrameworkElement? _musicClosingCard;
+
+    /// <summary>指针此刻在浮卡里（卡面 exit 与浮卡 enter 的先后不定，靠它决定宽限到点要不要真收）。</summary>
+    private bool _musicGrowPointerInside;
+
+    /// <summary>这一发浮层动画；以及撑开到位时整张要不要往左挪（顶出窗口那截）。</summary>
+    private Storyboard? _musicGrowBoard;
+    private Point _musicGrowShift;
+
+    /// <summary>换卡时旧浮层的替身：浮卡只有一枚，被新卡占用就演不出"上一张收回去"这一动。</summary>
+    private Storyboard? _musicGhostBoard;
+    private FrameworkElement? _musicGhostCard;
+    private int _musicGhostVersion;
+    private int _musicAnimVersion;
+    private bool _musicShowing;
+    private bool _musicClosing;
+    private bool _musicSeeking;
+
     /// <summary>这一发浮层动画（展开/收起共用，换卡时先停掉上一发）。</summary>
     private Storyboard? _growBoard;
 
@@ -220,6 +359,66 @@ public sealed partial class UserProfilePage : Page
 
         // 浮层封面底边那条进度标尺跟着预览走（标尺在模板里，数值由这一支送过去）
         _growVideo.ProgressChanged += OnGrowVideoProgressChanged;
+
+        // 收藏 → 音乐那套展卡：悬停等待（同一枚 0.5 秒口径）+ 离开宽限（给指针挪进浮卡的时间）+ 播放心跳
+        _musicGrowTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _musicGrowTimer.Interval = TimeSpan.FromMilliseconds(HoverGrowDelayMilliseconds);
+        _musicGrowTimer.IsRepeating = false;
+        _musicGrowTimer.Tick += OnMusicGrowTimerTick;
+
+        _musicGrowHideTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _musicGrowHideTimer.Interval = TimeSpan.FromMilliseconds(MusicGrowHideGraceMilliseconds);
+        _musicGrowHideTimer.IsRepeating = false;
+        _musicGrowHideTimer.Tick += (_, _) =>
+        {
+            // 宽限到点：指针已经落进浮卡就继续放着，否则收起
+            if (_musicGrowPointerInside)
+            {
+                return;
+            }
+
+            HideMusicGrowCard();
+        };
+
+        _musicTick = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _musicTick.Interval = TimeSpan.FromMilliseconds(250);
+        _musicTick.Tick += (_, _) => UpdateMusicGrowProgress();
+
+        // 音频只有这一枚播放器：换卡先换源，收起就停（不 Disposed——页面是 Required 缓存，来回都复用它）
+        // 媒体这几枚事件**不在 UI 线程上**（Media Foundation 的线程回调）。回调里要按名字去浮层那棵
+        // 可视树里取控件，跨线程一碰就是 0x8001010E（RPC_E_WRONG_THREAD）——所以一律切回本线程再动。
+        _musicGrowAudio.MediaOpened += (_, _) => OnUi(UpdateMusicGrowProgress);
+        _musicGrowAudio.MediaFailed += (_, args) =>
+        {
+            // 参数先在回调线程上读完（args 出了这一发就不能再用），再整块切回 UI 线程
+            string detail = $"{args.Error} · {args.ErrorMessage} · {(args.ExtendedErrorCode?.Message ?? "-")}";
+            OnUi(() =>
+            {
+                _musicTick.Stop();
+                SetMusicGrowTime("无法读取到对应音频");
+                SetMusicGrowGlyph();
+
+                // 地址在、但播放器打不开（CDN 4xx/5xx、格式不认、断网）：把原因留进日志，便于区分是「没地址」还是「地址废了」
+                MfLog.Write("app: 音乐试听打不开 " + detail);
+            });
+        };
+        _musicGrowAudio.PlaybackSession.PlaybackStateChanged += (_, _) => OnUi(SetMusicGrowGlyph);
+    }
+
+    /// <summary>
+    /// 把一件事切到本页所在的 UI 线程上做：媒体那几枚事件是后台线程回调的，
+    /// 而浮层元素（找按钮字形、改进度条）只能在 UI 线程上碰。
+    /// 页已经不在树上时 <c>TryEnqueue</c> 会落空，正好连"改完再找元素"的竞态一起躲掉。
+    /// </summary>
+    private void OnUi(Action action)
+    {
+        if (DispatcherQueue.HasThreadAccess)
+        {
+            action();
+            return;
+        }
+
+        DispatcherQueue.TryEnqueue(() => action());
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -447,6 +646,7 @@ public sealed partial class UserProfilePage : Page
     {
         // 浮层与替身都不在滚动面里：列表一动就补一次位，收缩的那一秒才跟着卡片走，不会收在半空
         RepositionGrowOverlays();
+        RepositionMusicGrowOverlays();
 
         // 滚动即收：指针未必还压在哪张卡上，悬停态与浮卡一起归位
         ClearHoveredCard();
@@ -514,6 +714,28 @@ public sealed partial class UserProfilePage : Page
 
     /// <summary>夹内列表退回收藏夹格子：账面还在，不重取。</summary>
     private void OnFolderBackClick(object sender, RoutedEventArgs e) => ViewModel.CloseFolder();
+
+    /// <summary>
+    /// 点收藏音乐卡进音乐页：只认一个参数 music_id，卡上的 <see cref="UserProfileMusicRow.Id"/> 就是它
+    /// （mc_list 的 id_str 与 music/detail 回包的 id_str 实测逐字同值）。
+    /// 封面与音频一起带过去：封面当垫图，音频是 mc_list 每枚自带的 play_url ——「原声」的 music/detail
+    /// 不给播放地址，没这一枚进页就只有壳没声。
+    /// </summary>
+    private void OnMusicClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string id } || id.Length == 0)
+        {
+            return;
+        }
+
+        UserProfileMusicRow? row = ViewModel.Musics.FirstOrDefault(r => string.Equals(r.Id, id, StringComparison.Ordinal));
+        if (row is null)
+        {
+            return;
+        }
+
+        MusicDetailPage.Open(Frame, row.Id, row.Music.Cover, row.Music.Play);
+    }
 
     /// <summary>点作品卡进视频页：上下文就用主页已经翻到的这批，滚轮能在里头前后切（照搜索页那条）。</summary>
     private void OnPostClick(object sender, RoutedEventArgs e)
@@ -770,6 +992,8 @@ public sealed partial class UserProfilePage : Page
     {
         CancelPendingGrow();
         HideGrowCard();
+        HideMusicGrowCard();
+        ResetMusicGrowGhost();
 
         _hoveredCard = null;
     }
@@ -1889,6 +2113,786 @@ public sealed partial class UserProfilePage : Page
     /// 封面钉在原地，只有下面与两侧长出去；拿不到封面（模板没实例化）就退回整张的中心。</summary>
     private Point CoverCenterOrigin(double floatHeight) =>
         HoverGrowKit.CoverCenterOrigin(GrowFloat, FindByName(GrowFloat, "GrowCover"), floatHeight);
+
+    // ===== 收藏 → 音乐：悬停横向展卡（封面原地不动，右边一栏从 0 撑开，展开即开声） =====
+    // 与作品卡/精选页共用同一套浮层骨架：两层底 crossfade、替身交接、滑移、滚轮转发、滚动补位；
+    // 差别只在撑开的维度 —— 那两枚是等比放大 + 向下长，这一枚只往右长：卡宽从 W 撑到 W + 196。
+
+    /// <summary>右边那一栏撑开后的宽（播放键 + 进度 + 时间）。与模板里那块定宽内容同值。</summary>
+    private const double MusicGrowPanelWidth = 196;
+
+    /// <summary>撑开/收回的时长：与"多出来那几截"同一档（Fluent 的"点到点"曲线，布局属性走依赖动画）。</summary>
+    private const int MusicGrowExpandMilliseconds = HoverGrowKit.ExtraOpenMilliseconds;
+
+    /// <summary>
+    /// 悬停事件拿到的模板根，<c>Tag</c> 挂的是这一行的数据对象（<c>Tag="{x:Bind}"</c>）；
+    /// 卡面 Button 上那份 <c>Tag</c> 才是音乐 id（点卡进页用它）。两种都认，免得两处口径打架。
+    /// </summary>
+    private UserProfileMusicRow? MusicRowOf(FrameworkElement card) => card.Tag switch
+    {
+        UserProfileMusicRow row => row,
+        string id when id.Length > 0 => ViewModel.Musics.FirstOrDefault(
+            r => string.Equals(r.Id, id, StringComparison.Ordinal)),
+        _ => null,
+    };
+
+    private void OnMusicCardPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement card)
+        {
+            return;
+        }
+
+        _musicGrowHideTimer.Stop();
+        _musicGrowPointerInside = false;
+
+        // 同一张卡又进来（指针在浮卡与卡面之间来回）：已经在放了，别再重来一遍
+        if (_musicGrowRow is not null && ReferenceEquals(_musicGrowFace, card))
+        {
+            return;
+        }
+
+        // 作品那张详情卡让位；换到另一张音乐卡时，旧浮层在这里开始收（新卡起浮时再交给替身）
+        bool wasGrown = _musicShowing || _musicClosing;
+        ClearHoveredCard();
+
+        if (MusicRowOf(card) is null)
+        {
+            return;
+        }
+
+        _musicGrowFace = card;
+        _musicGrowTimer.Stop();
+        _musicGrowTimer.Interval = TimeSpan.FromMilliseconds(
+            wasGrown ? HoverGrowSwitchDelayMilliseconds : HoverGrowDelayMilliseconds);
+        _musicGrowTimer.Start();
+    }
+
+    private void OnMusicCardPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement card || !ReferenceEquals(_musicGrowFace, card))
+        {
+            return;
+        }
+
+        _musicGrowTimer.Stop();
+
+        // 指针很可能正是"从卡面挪进浮卡"：给一小段宽限，浮卡那边 PointerEntered 会把它撤掉
+        if (_musicGrowRow is not null)
+        {
+            _musicGrowHideTimer.Start();
+        }
+    }
+
+    private void OnMusicGrowTimerTick(DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        if (_musicGrowFace is not { } card || MusicRowOf(card) is not { } row)
+        {
+            return;
+        }
+
+        ShowMusicGrowCard(card, row);
+    }
+
+    /// <summary>
+    /// 浮起展卡：框压在卡面那一格（等大同位），第一帧栏宽 0、帘子在窗外 —— 盒子正好等于卡面；
+    /// 随后整张往右撑到"卡宽 + 196"，帘子同步拉开，露出播放/进度/时间。
+    /// </summary>
+    private void ShowMusicGrowCard(FrameworkElement card, UserProfileMusicRow row)
+    {
+        if (card.ActualWidth <= 0 || card.ActualHeight <= 0)
+        {
+            return;
+        }
+
+        // 上一张还浮着（或正在收）：先把它交给替身去演完，这一枚才腾出来装新卡
+        FrameworkElement? live = _musicGrowCard ?? _musicClosingCard;
+        if ((_musicShowing || _musicClosing) && live is not null && !ReferenceEquals(live, card))
+        {
+            RetireIntoMusicGhost();
+        }
+        else
+        {
+            _musicGrowBoard?.Stop();
+            _musicGrowBoard = null;
+        }
+
+        MusicGrowFloat.Content = row;
+        MusicGrowFloat.Width = card.ActualWidth;
+
+        if (HoverGrowKit.ShiftOf(MusicGrowFloat) is { } restShift)
+        {
+            restShift.X = 0;
+            restShift.Y = 0;
+        }
+
+        MusicGrowFloat.Clip = null;
+        MusicGrowHost.Visibility = Visibility.Visible;
+        MusicGrowFloat.UpdateLayout();
+
+        // 卡面那一份的宽 = 卡宽 − 2（模板里那层 1px 描边），与底下那张卡逐像素同宽；展开栏此刻宽 0
+        if (MusicPart<FrameworkElement>(MusicGrowFloat, "GrowBody") is { } body)
+        {
+            body.Width = Math.Max(1, card.ActualWidth - 2);
+        }
+
+        // 帘子先关到底：定宽内容此刻全在窗外，第一帧与卡面重合的那一拍看不见它。
+        // 复用同一棵模板树（同一张卡又浮起来）时帘子保持当下位置，动画从那儿接着开，不闪一下。
+        if (MusicPart<FrameworkElement>(MusicGrowFloat, "GrowPanelContent") is { } panelContent &&
+            panelContent.Clip is not RectangleGeometry)
+        {
+            ArmMusicPanelClip(panelContent, closed: true);
+        }
+
+        // 浮层打开的那一眼 = 悬停高亮：常态层收起、高亮层满上
+        var (restFill, highlightFill) = GrowFills(MusicGrowFloat);
+        if (restFill is not null)
+        {
+            restFill.Opacity = 0;
+        }
+
+        if (highlightFill is not null)
+        {
+            highlightFill.Opacity = 1;
+        }
+
+        MusicGrowFloat.UpdateLayout();
+
+        Rect slot = card.TransformToVisual(PreviewHost)
+            .TransformBounds(new Rect(0, 0, card.ActualWidth, card.ActualHeight));
+        Canvas.SetLeft(MusicGrowFloat, slot.X);
+        Canvas.SetTop(MusicGrowFloat, slot.Y);
+
+        // 撑开到位的整张比窗口多出多少：顶出右边时由展开动画顺带往左挪进去（第一帧位移为 0）
+        _musicGrowShift = MusicSlideShift(slot, card.ActualWidth + MusicGrowPanelWidth);
+
+        _musicGrowCard = card;
+        _musicGrowRow = row;
+        _musicShowing = true;
+        _musicClosing = false;
+        _musicClosingCard = null;
+        MusicGrowHost.IsHitTestVisible = true;
+
+        StartMusicGrowAudio(row);   // 展开即试听
+        AnimateMusicGrow(show: true);
+
+        // 卡面那一层收掉：浮卡压在它上面又比它大，两层一起画就是重影
+        if (FindByName(card, "CardFace") is { } face)
+        {
+            face.Opacity = 0;
+        }
+    }
+
+    /// <summary>
+    /// 给展开栏那块定宽内容装"帘子"：矩形裁窗 196 宽、可以左右平移。
+    /// 平移到 −196 = 整栏在窗外（第一帧看不见），到 0 = 全开。动画直接改这枚平移的 X。
+    /// </summary>
+    private static void ArmMusicPanelClip(FrameworkElement content, bool closed)
+    {
+        content.Clip = new RectangleGeometry
+        {
+            Rect = new Rect(0, 0, MusicGrowPanelWidth, 4096),
+            Transform = new TranslateTransform { X = closed ? -MusicGrowPanelWidth : 0 },
+        };
+    }
+
+    /// <summary>展开到位后整张比可见区多出多少：正数就往左挪（右边被切），塞得下就是 0。</summary>
+    private Point MusicSlideShift(Rect slot, double width)
+    {
+        Rect page = GrowPageBounds();
+        double overflow = Math.Max(0, slot.X + width - (page.X + page.Width));
+        return new Point(-overflow, 0);
+    }
+
+    /// <summary>
+    /// 换卡时把当前这一枚浮层原样交给 <c>MusicGrowGhost</c>，让旧的那张把"收回"演完：
+    /// 宽度、帘子位置、平移都按当下的值接过去。读值必须在停动画之前——一停手就撒回基准值了。
+    /// </summary>
+    private void RetireIntoMusicGhost()
+    {
+        if (HoverGrowKit.ShiftOf(MusicGrowFloat) is not { } liveShift)
+        {
+            return;
+        }
+
+        Point shiftNow = new(liveShift.X, liveShift.Y);
+        double widthNow = MusicGrowFloat.ActualWidth;
+        double curtainNow = MusicPart<FrameworkElement>(MusicGrowFloat, "GrowPanelContent")?.Clip
+            is RectangleGeometry { Transform: TranslateTransform liveCurtain }
+                ? liveCurtain.X
+                : -MusicGrowPanelWidth;
+
+        var (liveRest, liveHighlight) = GrowFills(MusicGrowFloat);
+        double restNow = liveRest?.Opacity ?? 1;
+        double highlightNow = liveHighlight?.Opacity ?? 0;
+
+        _musicGrowBoard?.Stop();
+        _musicGrowBoard = null;
+        _musicGhostBoard?.Stop();
+        _musicGhostBoard = null;
+
+        MusicGrowGhost.Content = MusicGrowFloat.Content;
+        MusicGrowGhost.Width = widthNow;
+        Canvas.SetLeft(MusicGrowGhost, Canvas.GetLeft(MusicGrowFloat));
+        Canvas.SetTop(MusicGrowGhost, Canvas.GetTop(MusicGrowFloat));
+        _musicGhostCard = _musicGrowCard ?? _musicClosingCard;
+        MusicGrowGhost.Visibility = Visibility.Visible;
+
+        // 卡面那一份的宽照抄：替身这边是同一张模板，得自己摆一次
+        if (MusicPart<FrameworkElement>(MusicGrowGhost, "GrowBody") is { } ghostBody &&
+            MusicPart<FrameworkElement>(MusicGrowFloat, "GrowBody") is { } liveBody)
+        {
+            ghostBody.Width = liveBody.Width;
+        }
+
+        // 替身的帘子按当下位置摆好，别一搬就整栏撑满
+        if (MusicPart<FrameworkElement>(MusicGrowGhost, "GrowPanelContent") is { } ghostPanel)
+        {
+            ArmMusicPanelClip(ghostPanel, closed: false);
+            if (ghostPanel.Clip is RectangleGeometry { Transform: TranslateTransform ghostCurtain })
+            {
+                ghostCurtain.X = curtainNow;
+            }
+        }
+
+        MusicGrowGhost.UpdateLayout();
+
+        var (ghostRest, ghostHighlight) = GrowFills(MusicGrowGhost);
+        if (ghostRest is not null)
+        {
+            ghostRest.Opacity = restNow;
+        }
+
+        if (ghostHighlight is not null)
+        {
+            ghostHighlight.Opacity = highlightNow;
+        }
+
+        if (HoverGrowKit.ShiftOf(MusicGrowGhost) is { } ghostShift)
+        {
+            ghostShift.X = shiftNow.X;
+            ghostShift.Y = shiftNow.Y;
+        }
+
+        // 收回到"卡面那一份"的宽：按替身自己的 GrowBody 算，别拿当下宽度减 196——
+        // 撑到一半就换卡时，当下宽度还不到"满宽"，减出来会是个更窄的数。
+        double ghostBodyWidth = MusicPart<FrameworkElement>(MusicGrowGhost, "GrowBody")?.Width ?? 0;
+        double closedWidth = ghostBodyWidth > 0 ? ghostBodyWidth + 2 : Math.Max(1, widthNow - MusicGrowPanelWidth);
+        int version = ++_musicGhostVersion;
+        var board = new Storyboard();
+
+        Timeline close = DependentTimeline(widthNow, closedWidth, MusicGrowExpandMilliseconds, 0);
+        Storyboard.SetTarget(close, MusicGrowGhost);
+        Storyboard.SetTargetProperty(close, "Width");
+        board.Children.Add(close);
+
+        if (MusicPart<FrameworkElement>(MusicGrowGhost, "GrowPanelContent")?.Clip
+            is RectangleGeometry { Transform: TranslateTransform ghostSlide })
+        {
+            Timeline hide = GrowTimeline(curtainNow, -MusicGrowPanelWidth, MusicGrowExpandMilliseconds, 0, entering: false);
+            Storyboard.SetTarget(hide, ghostSlide);
+            Storyboard.SetTargetProperty(hide, "X");
+            board.Children.Add(hide);
+        }
+
+        if (HoverGrowKit.ShiftOf(MusicGrowGhost) is { } ghostSlideBack && Math.Abs(shiftNow.X) > 0.5)
+        {
+            Timeline slide = GrowTimeline(shiftNow.X, 0, MusicGrowExpandMilliseconds, 0, entering: false);
+            Storyboard.SetTarget(slide, ghostSlideBack);
+            Storyboard.SetTargetProperty(slide, "X");
+            board.Children.Add(slide);
+        }
+
+        AddGrowFillFade(board, ghostRest, ghostHighlight, restNow, highlightNow);
+
+        board.Completed += (_, _) =>
+        {
+            if (version != _musicGhostVersion)
+            {
+                return;
+            }
+
+            MusicGrowGhost.Visibility = Visibility.Collapsed;
+            _musicGhostBoard = null;
+            _musicGhostCard = null;
+            CollapseMusicGrowHostWhenIdle();
+        };
+
+        _musicGhostBoard = board;
+        board.Begin();
+    }
+
+    /// <summary>
+    /// 撑开/收回那一发：卡宽（布局属性，依赖动画）与帘子平移同步走同一条曲线，
+    /// 顶出窗口时再带上那一截平移。整层透明度不动——浮层是实心卡片，淡入会让底下的邻卡透上来。
+    /// </summary>
+    private void AnimateMusicGrow(bool show)
+    {
+        _musicGrowBoard?.Stop();
+
+        double bodyWidth = MusicPart<FrameworkElement>(MusicGrowFloat, "GrowBody")?.Width ?? 0;
+        if (bodyWidth <= 0)
+        {
+            return;
+        }
+
+        double closedWidth = bodyWidth + 2;
+        double openWidth = closedWidth + MusicGrowPanelWidth;
+        double fromWidth = MusicGrowFloat.ActualWidth > 0 ? MusicGrowFloat.ActualWidth : closedWidth;
+        double toWidth = show ? openWidth : closedWidth;
+
+        TranslateTransform? curtain = MusicPart<FrameworkElement>(MusicGrowFloat, "GrowPanelContent")?.Clip
+            is RectangleGeometry { Transform: TranslateTransform panelCurtain }
+                ? panelCurtain
+                : null;
+        double curtainTo = show ? 0 : -MusicGrowPanelWidth;
+
+        TranslateTransform? shift = HoverGrowKit.ShiftOf(MusicGrowFloat);
+        double shiftFrom = shift?.X ?? 0;
+        double shiftTo = show ? _musicGrowShift.X : 0;
+
+        int version = ++_musicAnimVersion;
+        int ms = MusicGrowExpandMilliseconds;
+
+        // 基准值先钉在起点：动画一停手（HoldEnd）不会闪回
+        MusicGrowFloat.Width = fromWidth;
+        double curtainFrom = curtain?.X ?? (show ? -MusicGrowPanelWidth : 0);
+        if (curtain is not null)
+        {
+            curtain.X = curtainFrom;
+        }
+
+        if (shift is not null)
+        {
+            shift.X = shiftFrom;
+            shift.Y = 0;
+        }
+
+        var board = new Storyboard();
+
+        Timeline grow = DependentTimeline(fromWidth, toWidth, ms, 0);
+        Storyboard.SetTarget(grow, MusicGrowFloat);
+        Storyboard.SetTargetProperty(grow, "Width");
+        board.Children.Add(grow);
+
+        if (curtain is not null)
+        {
+            Timeline reveal = GrowTimeline(curtainFrom, curtainTo, ms, 0, show);
+            Storyboard.SetTarget(reveal, curtain);
+            Storyboard.SetTargetProperty(reveal, "X");
+            board.Children.Add(reveal);
+        }
+
+        if (shift is not null && Math.Abs(shiftTo - shiftFrom) > 0.5)
+        {
+            Timeline slide = GrowTimeline(shiftFrom, shiftTo, ms, 0, show);
+            Storyboard.SetTarget(slide, shift);
+            Storyboard.SetTargetProperty(slide, "X");
+            board.Children.Add(slide);
+        }
+
+        if (!show)
+        {
+            var (restFill, highlightFill) = GrowFills(MusicGrowFloat);
+            double restNow = restFill?.Opacity ?? 1;
+            double highlightNow = highlightFill?.Opacity ?? 0;
+
+            if (restFill is not null)
+            {
+                restFill.Opacity = restNow;
+            }
+
+            if (highlightFill is not null)
+            {
+                highlightFill.Opacity = highlightNow;
+            }
+
+            AddGrowFillFade(board, restFill, highlightFill, restNow, highlightNow);
+        }
+
+        board.Completed += (_, _) =>
+        {
+            if (version != _musicAnimVersion)
+            {
+                return;
+            }
+
+            MusicGrowFloat.Width = toWidth;
+
+            if (curtain is not null)
+            {
+                curtain.X = curtainTo;
+            }
+
+            if (shift is not null)
+            {
+                shift.X = shiftTo;
+            }
+
+            _musicGrowBoard = null;
+
+            if (!show)
+            {
+                _musicClosing = false;
+                _musicClosingCard = null;
+                CollapseMusicGrowHostWhenIdle();
+            }
+        };
+
+        _musicGrowBoard = board;
+        board.Begin();
+    }
+
+    /// <summary>浮层与替身都收完了才关这一层：替身还在收的时候先别把它切了。</summary>
+    private void CollapseMusicGrowHostWhenIdle()
+    {
+        if (_musicShowing || _musicClosing || MusicGrowGhost.Visibility == Visibility.Visible)
+        {
+            return;
+        }
+
+        MusicGrowHost.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>按卡片当下的格子摆一枚浮层；浮层停着时顺手重算一次"要不要往左挪"。</summary>
+    private void PlaceMusicOverlay(ContentPresenter presenter, FrameworkElement? card)
+    {
+        if (card is null || card.ActualWidth <= 0 || VisualTreeHelper.GetParent(card) is null)
+        {
+            return;
+        }
+
+        Rect slot = card.TransformToVisual(PreviewHost)
+            .TransformBounds(new Rect(0, 0, card.ActualWidth, card.ActualHeight));
+        Canvas.SetLeft(presenter, slot.X);
+        Canvas.SetTop(presenter, slot.Y);
+
+        if (ReferenceEquals(presenter, MusicGrowFloat) && _musicGrowBoard is null &&
+            MusicGrowFloat.ActualWidth > 0 && HoverGrowKit.ShiftOf(MusicGrowFloat) is { } shift)
+        {
+            _musicGrowShift = MusicSlideShift(slot, MusicGrowFloat.ActualWidth);
+            shift.X = _musicGrowShift.X;
+        }
+    }
+
+    /// <summary>列表一动就补一次位：收回那一秒里浮层跟着卡片走，终点还是那张卡的格子。</summary>
+    private void RepositionMusicGrowOverlays()
+    {
+        PlaceMusicOverlay(MusicGrowFloat, _musicGrowCard ?? _musicClosingCard);
+        PlaceMusicOverlay(MusicGrowGhost, _musicGhostCard);
+    }
+
+    /// <summary>换档、离页这种"整页瞬态作废"的场合：替身直接切掉，不等它演完。</summary>
+    private void ResetMusicGrowGhost()
+    {
+        _musicGhostVersion++;
+        _musicGhostBoard?.Stop();
+        _musicGhostBoard = null;
+        _musicGhostCard = null;
+        MusicGrowGhost.Visibility = Visibility.Collapsed;
+
+        if (HoverGrowKit.ShiftOf(MusicGrowGhost) is { } shift)
+        {
+            shift.X = 0;
+            shift.Y = 0;
+        }
+    }
+
+    /// <summary>收起：停声、把那一栏的宽度与帘子一起收回去，演完才隐层。</summary>
+    private void HideMusicGrowCard()
+    {
+        _musicGrowTimer.Stop();
+        _musicGrowHideTimer.Stop();
+
+        FrameworkElement? source = _musicGrowCard;
+        if (source is null && !_musicShowing)
+        {
+            return;
+        }
+
+        _musicGrowCard = null;
+        _musicGrowRow = null;
+        _musicGrowFace = null;
+        _musicGrowPointerInside = false;
+        _musicSeeking = false;
+
+        // 收起这一秒演的是封面：声音先停，别在看不见的地方接着播
+        _musicTick.Stop();
+        _musicGrowAudio.Pause();
+        _musicGrowAudio.Source = null;
+
+        if (source is not null && FindByName(source, "CardFace") is { } face)
+        {
+            face.Opacity = 1;   // 被浮卡压住的那一层先归位，收回动画里就能看见它回来
+        }
+
+        _musicShowing = false;
+        _musicClosing = true;
+        _musicClosingCard = source;
+
+        MusicGrowHost.IsHitTestVisible = false;
+        AnimateMusicGrow(show: false);
+    }
+
+    /// <summary>展开即试听：<c>mc_list</c> 自带的 play_url 直接喂播放器；没有地址就先说"正在读取"，补一发再起播。</summary>
+    private void StartMusicGrowAudio(UserProfileMusicRow row)
+    {
+        _musicTick.Stop();
+        _musicGrowAudio.Pause();
+        _musicGrowAudio.Source = null;
+
+        SetMusicGrowProgress(0);
+        SetMusicGrowTime("0:00 / 0:00");
+
+        string audio = row.Music.Play;
+        if (audio.Length > 0)
+        {
+            PlayMusicGrowAudio(audio);
+            return;
+        }
+
+        if (MusicPart<Button>(MusicGrowFloat, "GrowPlayButton") is { } button)
+        {
+            button.IsEnabled = false;
+        }
+
+        SetMusicGrowTime("正在读取音频…");
+        SetMusicGrowGlyph();
+        _ = FetchMusicGrowAudioAsync(row);
+    }
+
+    /// <summary>
+    /// 给没有地址的那一行补一发：走 music/aweme 首条作品的 music.play_url（原声这一档最稳的一路，
+    /// 详情端点对「原声」多半不给 play_url）。补到的地址写回行里，随缓存一起落盘，下次不再多发。
+    /// </summary>
+    private async Task FetchMusicGrowAudioAsync(UserProfileMusicRow row)
+    {
+        string audio = string.Empty;
+        try
+        {
+            audio = await Task.Run(() => Douyin.Feed.MusicAudioFallbackAsync(row.Id, CancellationToken.None));
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 音乐音频读取失败 " + ex.Message);
+        }
+
+        if (audio.Length == 0)
+        {
+            OnUi(() =>
+            {
+                if (!ReferenceEquals(_musicGrowRow, row))
+                {
+                    return;
+                }
+
+                if (MusicPart<Button>(MusicGrowFloat, "GrowPlayButton") is { } button)
+                {
+                    button.IsEnabled = false;
+                }
+
+                SetMusicGrowTime("无法读取到对应音频");
+            });
+
+            return;
+        }
+
+        // 不管卡还在不在，这一行都补上：缓存下次落盘就带着它
+        row.SetPlay(audio);
+
+        // 回来时浮卡已经换了/收了：只补行，不起播
+        OnUi(() =>
+        {
+            if (!ReferenceEquals(_musicGrowRow, row))
+            {
+                return;
+            }
+
+            PlayMusicGrowAudio(audio);
+        });
+    }
+
+    private void PlayMusicGrowAudio(string audio)
+    {
+        if (MusicPart<Button>(MusicGrowFloat, "GrowPlayButton") is { } button)
+        {
+            button.IsEnabled = true;
+        }
+
+        _musicGrowAudio.Source = MediaSource.CreateFromUri(new Uri(audio));
+        _musicGrowAudio.Play();
+        _musicTick.Start();
+        SetMusicGrowGlyph();
+    }
+
+    private void OnMusicGrowPlayClick(object sender, RoutedEventArgs e)
+    {
+        if (_musicGrowAudio.Source is null)
+        {
+            return;
+        }
+
+        if (_musicGrowAudio.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
+        {
+            _musicGrowAudio.Pause();
+        }
+        else
+        {
+            _musicGrowAudio.Play();
+        }
+
+        SetMusicGrowGlyph();
+    }
+
+    private void UpdateMusicGrowProgress()
+    {
+        MediaPlaybackSession session = _musicGrowAudio.PlaybackSession;
+        double total = session.NaturalDuration.TotalSeconds;
+        double position = session.Position.TotalSeconds;
+
+        SetMusicGrowProgress(total > 0 ? Math.Clamp(position / total, 0, 1) : 0);
+        SetMusicGrowTime(FormatClock(position) + " / " + FormatClock(total));
+        SetMusicGrowGlyph();
+    }
+
+    private void SetMusicGrowTime(string text)
+    {
+        if (MusicPart<TextBlock>(MusicGrowFloat, "GrowTime") is { } label)
+        {
+            label.Text = text;
+        }
+    }
+
+    private void SetMusicGrowProgress(double ratio)
+    {
+        if (MusicPart<ProgressBar>(MusicGrowFloat, "GrowSeekBar") is { } bar)
+        {
+            bar.Value = ratio;
+        }
+    }
+
+    /// <summary>秒 → m:ss（过一小时补到 h:mm:ss）；时长还没量出来时（0）照 0:00 说。</summary>
+    private static string FormatClock(double seconds) =>
+        seconds <= 0
+            ? "0:00"
+            : TimeSpan.FromSeconds(seconds).ToString(seconds >= 3600 ? @"h\:mm\:ss" : @"m\:ss");
+
+    private void SetMusicGrowGlyph()
+    {
+        bool playing = _musicGrowAudio.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
+        if (MusicPart<FontIcon>(MusicGrowFloat, "GrowPlayGlyph") is { } glyph)
+        {
+            glyph.Glyph = playing ? "\uE769" : "\uE768";
+        }
+    }
+
+    /// <summary>点展卡（不是播放按钮/进度条）进音乐页，与点卡面同一条路。</summary>
+    private void OnMusicGrowTapped(object sender, TappedRoutedEventArgs e)
+    {
+        // 播放按钮的 Tapped 也会冒上来：从原始命中点往上走，碰到按钮就当作"只按了按钮"
+        for (DependencyObject? node = e.OriginalSource as DependencyObject; node is not null;
+             node = VisualTreeHelper.GetParent(node))
+        {
+            if (node is Button)
+            {
+                return;
+            }
+
+            if (ReferenceEquals(node, MusicGrowFloat))
+            {
+                break;
+            }
+        }
+
+        if (_musicGrowRow is not { } row)
+        {
+            return;
+        }
+
+        HideMusicGrowCard();
+        MusicDetailPage.Open(Frame, row.Id, row.Music.Cover, row.Music.Play);
+    }
+
+    private void OnMusicGrowPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        _musicGrowPointerInside = true;
+        _musicGrowHideTimer.Stop();
+    }
+
+    /// <summary>指针离开浮卡：先给一段宽限（可能正要挪回卡面），到点还没回来才收。</summary>
+    private void OnMusicGrowPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _musicGrowPointerInside = false;
+        if (_musicGrowRow is not null)
+        {
+            _musicGrowHideTimer.Start();
+        }
+    }
+
+    // ---- 播进度条：按下即定位、按住跟手；点/拖都截住，不冒到"点卡进音乐页" ----
+
+    private void OnMusicGrowSeekPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement host)
+        {
+            return;
+        }
+
+        _musicSeeking = true;
+        host.CapturePointer(e.Pointer);
+        SeekMusicGrow(host, e);
+        e.Handled = true;
+    }
+
+    private void OnMusicGrowSeekMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_musicSeeking || sender is not FrameworkElement host)
+        {
+            return;
+        }
+
+        SeekMusicGrow(host, e);
+        e.Handled = true;
+    }
+
+    private void OnMusicGrowSeekReleased(object sender, PointerRoutedEventArgs e)
+    {
+        _musicSeeking = false;
+        if (sender is FrameworkElement host)
+        {
+            host.ReleasePointerCapture(e.Pointer);
+        }
+
+        e.Handled = true;
+    }
+
+    private void OnMusicGrowSeekCaptureLost(object sender, PointerRoutedEventArgs e) => _musicSeeking = false;
+
+    private void OnMusicGrowSeekTapped(object sender, TappedRoutedEventArgs e) => e.Handled = true;
+
+    private void SeekMusicGrow(FrameworkElement host, PointerRoutedEventArgs e)
+    {
+        MediaPlaybackSession session = _musicGrowAudio.PlaybackSession;
+        double total = session.NaturalDuration.TotalSeconds;
+        if (total <= 0 || host.ActualWidth <= 0)
+        {
+            return;
+        }
+
+        double x = Math.Clamp(e.GetCurrentPoint(host).Position.X, 0, host.ActualWidth);
+        session.Position = TimeSpan.FromSeconds(total * (x / host.ActualWidth));
+        UpdateMusicGrowProgress();
+    }
+
+    /// <summary>
+    /// 按名字从浮层这棵模板树里取一件（模板实例没有字段，每次现找）。
+    /// 不在 UI 线程上时直接回空：可视树只能在 UI 线程上走，跨线程一碰就是 0x8001010E。
+    /// 调用方本来就按"取不到就跳过"写的，所以这里退空是安全的兜底。
+    /// </summary>
+    private T? MusicPart<T>(DependencyObject root, string name)
+        where T : FrameworkElement =>
+        DispatcherQueue.HasThreadAccess ? FindByName(root, name) as T : null;
 
     /// <summary>按 x:Name 在子树里找一件浮卡部件（两层底、撑开那几截、视频占位都靠名字拿）。
     /// 浮层与替身共用同一张模板，所以每次都得从各自那棵子树里现找，不能记账——实现共用 <see cref="HoverGrowKit"/>。</summary>

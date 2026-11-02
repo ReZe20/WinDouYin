@@ -36,6 +36,7 @@
                      Margin="25,0,25,0"
                      SelectionChanged="OnTabSelectionChanged">
             <SelectorBarItem x:Uid="Settings_Program" IsSelected="True" />
+            <SelectorBarItem x:Uid="Settings_Pages" />
             <SelectorBarItem x:Uid="Settings_Playback" />
             <SelectorBarItem x:Uid="Settings_Mcp" />
         </SelectorBar>

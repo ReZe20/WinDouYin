@@ -18,7 +18,9 @@
 
             <!-- 二值开关按本页规范放 Header 槽，文案由 CheckBox 自己带；卡片只补描述。
                  EE94 = 扫描/缓存字形。 -->
-            <controls:SettingsCard x:Uid="Settings_VideoCache" Margin="0,0,0,10">
+            <controls:SettingsCard x:Name="VideoCacheCard"
+                                   x:Uid="Settings_VideoCache"
+                                   Margin="0,0,0,10">
                 <controls:SettingsCard.HeaderIcon>
                     <FontIcon Glyph="&#xEE94;" />
                 </controls:SettingsCard.HeaderIcon>

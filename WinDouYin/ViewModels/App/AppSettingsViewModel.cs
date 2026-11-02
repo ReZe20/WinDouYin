@@ -56,6 +56,135 @@ public partial class AppSettingsViewModel : ObservableObject
         set => Theme = value.Tag;
     }
 
+    // ==== 页面行为（设置页「页面」那一档）====
+
+    /// <summary>切页动画：整窗主 Frame 那套官方页转场开不开。改它当场生效，消费方见 MainWindow.ApplyPageTransitions。</summary>
+    [ObservableProperty]
+    public partial bool PageTransitions { get; set; } = true;
+
+    /// <summary>
+    /// 页面缓存：精选/直播/短剧三页各自的分类账在切走之后留不留。关＝上限收到一本，
+    /// 切走再回来重新取（精选那一发实测 3MB、三四秒，还要排 900ms 的取数节拍）。
+    /// 消费方是 <see cref="PageCachePolicy.MaxLedgers"/>，三个 VM 在开新账那一刻按它挤掉最旧的几本。
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPageCacheSizeEnabled))]
+    public partial bool PageCache { get; set; } = true;
+
+    /// <summary>缓存关掉时「大小」那一档不起作用，下拉跟着灰掉——XAML 里不写多值判断，绑这一枚计算属性。</summary>
+    public bool IsPageCacheSizeEnabled => PageCache;
+
+    /// <summary>「页面缓存大小」下拉数据源：灌成 <see cref="ObservableCollection{T}"/> 的理由与 <see cref="ThemeOptions"/> 同一条。</summary>
+    public ObservableCollection<PageCacheSize> PageCacheSizeOptions { get; } = [.. PageCacheSizes.Choices];
+
+    /// <summary>当前那一档（对象口径照 <see cref="SelectedTheme"/>：落盘的仍是 Tag 字符串）。</summary>
+    [ObservableProperty]
+    public partial PageCacheSize SelectedPageCacheSize { get; set; } = PageCacheSizes.Find("All");
+
+    // ==== 页面预读取（一级页面 → 二级页的勾选树）====
+
+    /// <summary>勾上的键集合就是事实源；勾选树上的叶子只是它的一副面孔，而那副面孔要等设置页真打开才搭起来。</summary>
+    private readonly List<string> _prefetchKeys = ["Featured/all"];
+
+    private bool _applyingPrefetchKeys;
+    private PrefetchGroupViewModel? _featuredPrefetch;
+    private PrefetchGroupViewModel? _livePrefetch;
+    private PrefetchGroupViewModel? _seriesPrefetch;
+
+    /// <summary>预取驱动（<see cref="PagePrefetch"/>）读这一串键；勾选树建没建都不影响它。</summary>
+    public IReadOnlyList<string> PrefetchKeys => _prefetchKeys;
+
+    /// <summary>精选那一组（17 类）。第一次被绑定问到才把叶子搭起来——搭叶子要解 resw，不能发生在主窗之前。</summary>
+    public PrefetchGroupViewModel FeaturedPrefetch => _featuredPrefetch ??= BuildPrefetchGroup("Featured");
+
+    /// <summary>直播那一组（9 类）。</summary>
+    public PrefetchGroupViewModel LivePrefetch => _livePrefetch ??= BuildPrefetchGroup("Live");
+
+    /// <summary>短剧那一组（21 类）。</summary>
+    public PrefetchGroupViewModel SeriesPrefetch => _seriesPrefetch ??= BuildPrefetchGroup("Series");
+
+    /// <summary>已选几项（"已选 12 项"）：叶子每动一次报一次，卡片下面那行小字绑它。</summary>
+    public string PrefetchCountText =>
+        string.Format(Strings.Get("Settings_PrefetchCount_Format"), _prefetchKeys.Count);
+
+    private PrefetchGroupViewModel BuildPrefetchGroup(string pageTag)
+    {
+        var group = new PrefetchGroupViewModel(
+            Strings.Get("Nav_" + pageTag),
+            PagePrefetch.KeyOrder
+                .Where(key => key.StartsWith(pageTag + "/", StringComparison.Ordinal))
+                .Select(key => new PrefetchItemViewModel(key, PagePrefetch.LabelOf(key), OnPrefetchItemChecked)));
+
+        ApplyGroup(group);
+        return group;
+    }
+
+    private void OnPrefetchItemChecked(string key, bool checkedNow)
+    {
+        if (_applyingPrefetchKeys)
+        {
+            // 整盘回写（装载、重置、刚搭好那一下）：键集合本身就是事实源，别让叶子反过来改它
+            return;
+        }
+
+        if (checkedNow)
+        {
+            if (!_prefetchKeys.Contains(key))
+            {
+                _prefetchKeys.Add(key);
+            }
+        }
+        else
+        {
+            _prefetchKeys.Remove(key);
+        }
+
+        OnPropertyChanged(nameof(PrefetchKeys));
+        OnPropertyChanged(nameof(PrefetchCountText));
+
+        // 勾完就开始补，不用等下次启动；已经有一轮在跑就记成"跑完再补一轮"（见 PagePrefetch.RunAfter）
+        PagePrefetch.RunAfter(TimeSpan.FromSeconds(1));
+    }
+
+    private void ApplyGroup(PrefetchGroupViewModel group)
+    {
+        _applyingPrefetchKeys = true;
+        group.Apply(key => _prefetchKeys.Contains(key));
+        _applyingPrefetchKeys = false;
+    }
+
+    /// <summary>从盘上认领键集合；已经搭出来的三组叶子跟着重刷一遍（没搭的下次搭时自然照着新键来）。</summary>
+    private void ApplyPrefetchKeys(IEnumerable<string>? keys)
+    {
+        _prefetchKeys.Clear();
+        foreach (string key in keys ?? [])
+        {
+            if (key.Length > 0 && !_prefetchKeys.Contains(key))
+            {
+                _prefetchKeys.Add(key);
+            }
+        }
+
+        _applyingPrefetchKeys = true;
+        _featuredPrefetch?.Apply(key => _prefetchKeys.Contains(key));
+        _livePrefetch?.Apply(key => _prefetchKeys.Contains(key));
+        _seriesPrefetch?.Apply(key => _prefetchKeys.Contains(key));
+        _applyingPrefetchKeys = false;
+
+        OnPropertyChanged(nameof(PrefetchKeys));
+        OnPropertyChanged(nameof(PrefetchCountText));
+    }
+
+    /// <summary>落盘口径：照 <see cref="PagePrefetch.KeyOrder"/> 排一遍，settings.json 里才不会每存一次换个序。</summary>
+    private List<string> OrderedPrefetchKeys()
+    {
+        List<string> ordered = [.. PagePrefetch.KeyOrder.Where(_prefetchKeys.Contains)];
+
+        // 表里还没有的键（手改的 json、或者以后加了分类而盘上是旧值）留着，别悄悄丢掉
+        ordered.AddRange(_prefetchKeys.Where(key => !PagePrefetch.KeyOrder.Contains(key)));
+        return ordered;
+    }
+
     /// <summary>播放音量（0~100）。播放组件按这个值同时设两个声道，换台才不会掉回 100%。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(VolumeText))]
@@ -170,6 +299,10 @@ public partial class AppSettingsViewModel : ObservableObject
     {
         StartupPage = string.IsNullOrEmpty(settings.StartupPage) ? "Featured" : settings.StartupPage;
         Theme = AppThemes.Find(settings.Theme).Tag;
+        PageTransitions = settings.PageTransitions;
+        PageCache = settings.PageCache;
+        SelectedPageCacheSize = PageCacheSizes.Find(settings.PageCacheSize);
+        ApplyPrefetchKeys(settings.PrefetchPages);
         Volume = Math.Clamp(settings.Volume, 0, 100);
         AutoPlay = settings.AutoPlay;
         ImageAutoPlay = settings.ImageAutoPlay;
@@ -205,6 +338,10 @@ public partial class AppSettingsViewModel : ObservableObject
     {
         settings.StartupPage = StartupPage;
         settings.Theme = Theme;
+        settings.PageTransitions = PageTransitions;
+        settings.PageCache = PageCache;
+        settings.PageCacheSize = SelectedPageCacheSize.Tag;
+        settings.PrefetchPages = OrderedPrefetchKeys();
         settings.Volume = Volume;
         settings.AutoPlay = AutoPlay;
         settings.ImageAutoPlay = ImageAutoPlay;

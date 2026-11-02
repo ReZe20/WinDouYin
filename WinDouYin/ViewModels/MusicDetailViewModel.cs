@@ -18,6 +18,7 @@ public sealed class MusicDetailViewModel : INotifyPropertyChanged
     private string _status = string.Empty;
     private MusicTrack _track = new(string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, 0);
     private string _musicId = string.Empty;
+    private string _previewAudio = string.Empty;
     private int _worksCursor;
     private bool _worksHasMore;
     private bool _worksLoading;
@@ -68,6 +69,12 @@ public sealed class MusicDetailViewModel : INotifyPropertyChanged
         Raise(nameof(CoverImage));
     }
 
+    /// <summary>
+    /// 入口块带来的音频直链（收藏 → 音乐的 <c>mc_list[]</c> 每枚自带 <c>play_url</c>）：
+    /// <c>music/detail</c> 不给地址时就用它，进页即有声音；详情带了地址则以详情为准。
+    /// </summary>
+    public void SetPreviewAudio(string audio) => _previewAudio = audio ?? string.Empty;
+
     /// <summary>取一发详情。已在放的歌不重复取（同 id 直接复用上次结果）；换歌时作品列表整个重开。</summary>
     public async Task LoadAsync(string musicId)
     {
@@ -114,14 +121,45 @@ public sealed class MusicDetailViewModel : INotifyPropertyChanged
         {
             _status = "音乐详情没读回来：" + error;
         }
-        else if (track.Audio.Length == 0)
-        {
-            _status = "这条音乐没给音频地址";
-        }
         else
         {
-            _status = string.Empty;
-            _track = track;
+            if (track.Id.Length > 0)
+            {
+                // 没给音频也别把这一发带回来的曲名/作者/封面丢掉；「原声」常常不给 play_url，
+                // 先退回入口带来的那条直链（收藏 → 音乐 mc_list[] 每枚自带 play_url）。
+                _track = track.Audio.Length > 0 || _previewAudio.Length == 0
+                    ? track
+                    : track with { Audio = _previewAudio };
+            }
+            else if (_previewAudio.Length > 0 && !HasAudio)
+            {
+                // 回包只回壳：曲名/封面还是入口垫着的那几张，音频至少别让入口带来的那条白瞎
+                _track = _track with { Audio = _previewAudio };
+            }
+
+            if (!HasAudio)
+            {
+                // 连入口直链也没有（从视频页转过来、或旧缓存里没存 Play）：往音乐作品列表捞一发，
+                // 首条作品自带的 music.play_url 就是这支原声。只在真没地址时才多发这一次。
+                string fallback = string.Empty;
+                try
+                {
+                    fallback = await Task.Run(() => Douyin.Feed.MusicAudioFallbackAsync(musicId, CancellationToken.None));
+                }
+                catch (Exception ex)
+                {
+                    MfLog.Write("app: 音乐音频兜底失败 " + ex.Message);
+                }
+
+                if (fallback.Length > 0)
+                {
+                    _track = _track with { Audio = fallback };
+                }
+            }
+
+            _status = HasAudio
+                ? string.Empty
+                : track.Id.Length == 0 ? "音乐详情没读回来" : "无法读取到对应音频";
         }
 
         Raise(nameof(StatusText));

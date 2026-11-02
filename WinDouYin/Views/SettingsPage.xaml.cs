@@ -17,6 +17,7 @@ public sealed partial class SettingsPage : Page
     private static readonly Type[] Pages =
     [
         typeof(SettingsGeneralPage),
+        typeof(SettingsPagesPage),
         typeof(SettingsPlaybackPage),
         typeof(SettingsMcpPage),
     ];
@@ -63,6 +64,46 @@ public sealed partial class SettingsPage : Page
         }
 
         ShowPage(index, animate: true);
+    }
+
+    /// <summary>
+    /// 顶栏搜索框在设置页里命中一条设置项之后走这儿：把二级页宿主翻到登记表指的那一页，
+    /// 再把那一页上那颗控件交出去（滚进视口与闪高亮由宿主窗口做）。找不到就回 null。
+    /// </summary>
+    internal FrameworkElement? LocateSetting(string key)
+    {
+        SettingsSearchEntry? entry = SettingsSearchIndex.Find(key);
+        if (entry is null)
+        {
+            return null;
+        }
+
+        SelectTab(entry.Tab);
+        return (PageHost.Content as ISettingsLocateTarget)?.FindLocateTarget(key);
+    }
+
+    /// <summary>
+    /// 翻到第 <paramref name="index"/> 个二级页。页签选中项与 PageHost 两处都要对得上：
+    /// 「接入记录」是从 MCP 那一页往里钻的（<c>SettingsMcpPage</c> 请的是 PageHost 这枚内层 Frame），
+    /// 光改选中项不会把宿主从钻进去的那一页翻回来。
+    /// </summary>
+    private void SelectTab(int index)
+    {
+        if (index < 0 || index >= Tabs.Items.Count)
+        {
+            return;
+        }
+
+        if (Tabs.Items[index] is SelectorBarItem item && !ReferenceEquals(Tabs.SelectedItem, item))
+        {
+            // 选中项一改，OnTabSelectionChanged 会带着滑动转场把二级页打开
+            Tabs.SelectedItem = item;
+        }
+
+        if (PageHost.CurrentSourcePageType != Pages[index])
+        {
+            ShowPage(index, animate: false);
+        }
     }
 
     /// <summary>程序化改选中项时吞掉 SelectionChanged（首屏与以后可能的重置走这里）。</summary>

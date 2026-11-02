@@ -189,6 +189,9 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
 
     private readonly ObservableCollection<FeaturedRow> _items = [];
     private readonly Dictionary<string, CategoryState> _states = new(StringComparer.Ordinal);
+
+    /// <summary>各本账「最近再用」的顺序（队首最久没碰）：给 <see cref="TrimLedgers"/> 决定先挤掉谁。</summary>
+    private readonly List<string> _ledgerOrder = [];
     private readonly DispatcherQueue? _ui = DispatcherQueue.GetForCurrentThread();
     private CancellationTokenSource _accountCts = new();
     private CategoryState? _shown;
@@ -553,6 +556,7 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
         _accountCts = new CancellationTokenSource();
 
         _states.Clear();
+        _ledgerOrder.Clear();
         _prefetching = false;
         _prefetchQueued = null;
         Current = null;
@@ -617,6 +621,17 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
         }
 
         _ = PrefetchCoreAsync(state, _epoch);
+    }
+
+    /// <summary>
+    /// 预读取那一发：把这一类的第一页取进账本，把可等的 Task 交回调用方。
+    /// 与 <see cref="Prefetch"/> 的差别在排队由谁管：那条服务"鼠标扫过一排页签"（同一时间只放一发，
+    /// 后来的把前一发顶成唯一待办），这一条服务设置里勾好的一串，调用方自己一发落地再下一发。
+    /// </summary>
+    public Task WarmAsync(FeaturedCategory category)
+    {
+        AdoptCurrentAccount();
+        return EnsureFirstAsync(StateOf(category.Tag)) ?? Task.CompletedTask;
     }
 
     private async Task PrefetchAfterCoreAsync(FeaturedCategory category, TimeSpan delay, int epoch)
@@ -704,7 +719,56 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
             _states[tag] = state;
         }
 
+        TouchLedger(tag);
+        TrimLedgers(state);
         return state;
+    }
+
+    /// <summary>刚用上手的这本挪到队尾：将来账本挤人，最后才轮到它。</summary>
+    private void TouchLedger(string tag)
+    {
+        _ledgerOrder.Remove(tag);
+        _ledgerOrder.Add(tag);
+    }
+
+    /// <summary>
+    /// 「页面缓存」这一档只留得住这么多本账（设置页「页面」里那枚开关与大小预设，见 <see cref="PageCachePolicy"/>）。
+    /// 超了就按<b>最久没再用</b>的顺序挤掉——正在展示的、有人正等着切过去的、手上还压着一发在飞的一律不动，
+    /// 抽走它们等于把结果丢在半路。被挤掉的那一类下次点开来重新取第一页，这是这枚开关的代价。
+    /// </summary>
+    private void TrimLedgers(CategoryState keep)
+    {
+        int limit = PageCachePolicy.MaxLedgers;
+        foreach (string tag in _ledgerOrder.ToArray())
+        {
+            if (_states.Count <= limit)
+            {
+                return;
+            }
+
+            if (string.Equals(tag, keep.Tag, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (!_states.TryGetValue(tag, out CategoryState? old))
+            {
+                _ledgerOrder.Remove(tag);   // 换号之后账已经清了，这条是旧记录
+                continue;
+            }
+
+            // 动不得的三种：正在展示的、有人正排队切过来的、手上压着一发还没回来的
+            if (ReferenceEquals(old, _shown)
+                || old.SelectWaiters > 0
+                || old.FirstTask is { IsCompleted: false }
+                || old.MoreTask is { IsCompleted: false })
+            {
+                continue;
+            }
+
+            _states.Remove(tag);
+            _ledgerOrder.Remove(tag);
+        }
     }
 
     private Task? EnsureFirstAsync(CategoryState state)
@@ -736,7 +800,10 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
         CancellationToken ct = _accountCts.Token;
         try
         {
-            FeaturedFeedPage page = await Douyin.Feed.FeaturedFeedAsync(state.Tag, 1, ct);
+            // 整发取数连同解码一起发进池线程：Task.Run 那一段里没有同步上下文，取数链上每一段续体
+            // 都留在池线程跑完（3MB 那一发不再占 UI 线程）；外层这个 await 是在 UI 上下文挂起的，
+            // 所以下面落账那一段照旧回到 UI 线程动 ObservableCollection。
+            FeaturedFeedPage page = await Task.Run(() => Douyin.Feed.FeaturedFeedAsync(state.Tag, 1, ct));
             if (epoch != _epoch || generation != state.Generation)
             {
                 return;   // 已经切号/被刷新取代
@@ -808,7 +875,8 @@ public sealed class FeaturedViewModel : INotifyPropertyChanged
         CancellationToken ct = _accountCts.Token;
         try
         {
-            FeaturedFeedPage page = await Douyin.Feed.FeaturedFeedAsync(state.Tag, index, ct);
+            // 与首发同一条：取数与解码进池线程，落账那一段回 UI 线程（见 LoadFirstAsync 那段注释）
+            FeaturedFeedPage page = await Task.Run(() => Douyin.Feed.FeaturedFeedAsync(state.Tag, index, ct));
             if (epoch != _epoch || generation != state.Generation)
             {
                 return;

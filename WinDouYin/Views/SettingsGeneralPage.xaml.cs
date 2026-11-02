@@ -10,9 +10,18 @@ namespace WinDouYin.Views;
 /// 设置二级页：程序。页名与页签由 <see cref="SettingsPage"/> 外壳负责。
 /// 页面实例由 Frame 按 <c>NavigationCacheMode="Required"</c> 缓存。
 /// </summary>
-public sealed partial class SettingsGeneralPage : Page
+public sealed partial class SettingsGeneralPage : Page, ISettingsLocateTarget
 {
     public SettingsViewModel ViewModel { get; }
+
+    /// <summary>顶栏搜索框在设置页里命中这一条时来这儿找回那颗控件（键见 <see cref="SettingsSearchIndex"/>）。</summary>
+    FrameworkElement? ISettingsLocateTarget.FindLocateTarget(string key) => key switch
+    {
+        "startup-page" => StartupPageCard,
+        "theme" => ThemeCard,
+        "reset" => ResetButton,
+        _ => null,
+    };
 
     public SettingsGeneralPage()
     {

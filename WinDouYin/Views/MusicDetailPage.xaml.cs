@@ -15,8 +15,12 @@ using WinDouYin.ViewModels;
 
 namespace WinDouYin.Views;
 
-/// <summary>音乐页入口参数：music_id 必带；封面是入口块顺手垫的那张（详情没回来前先有图）。</summary>
-public sealed record MusicDetailArgs(string MusicId, string Cover = "");
+/// <summary>
+/// 音乐页入口参数：music_id 必带；封面是入口块顺手垫的那张（详情没回来前先有图）；
+/// 音频是入口块自己带的直链（收藏 → 音乐的 <c>mc_list[]</c> 每枚都有 <c>play_url</c>，
+/// 「原声」的 <c>music/detail</c> 反而不给地址），详情带了地址就以详情为准。
+/// </summary>
+public sealed record MusicDetailArgs(string MusicId, string Cover = "", string Audio = "");
 
 /// <summary>
 /// 音乐页：封面/曲名/作者 + 播放（裸 MediaPlayer，音频没有画面可挂）+ 复制音频链接。
@@ -222,10 +226,10 @@ public sealed partial class MusicDetailPage : Page
         _ = DispatcherQueue.TryEnqueue(() => SetGlyph(playing));
     }
 
-    /// <summary>宿主导航入口（与其他二级页同款静态 Open）。</summary>
-    public static void Open(Frame frame, string musicId, string cover = "")
+    /// <summary>宿主导航入口（与其他二级页同款静态 Open）。<paramref name="audio"/> 是入口块自带的直链，没有就留空。</summary>
+    public static void Open(Frame frame, string musicId, string cover = "", string audio = "")
     {
-        if (!frame.Navigate(typeof(MusicDetailPage), new MusicDetailArgs(musicId, cover)))
+        if (!frame.Navigate(typeof(MusicDetailPage), new MusicDetailArgs(musicId, cover, audio)))
         {
             MfLog.Write("app: 音乐页导航失败 " + musicId);
         }
@@ -241,6 +245,7 @@ public sealed partial class MusicDetailPage : Page
         }
 
         ViewModel.SetPreviewCover(args.Cover);
+        ViewModel.SetPreviewAudio(args.Audio);
         _ = StartAsync(args.MusicId);
 
         // 二次进页是同一个实例：列表还停在走开时的那个偏移上，ViewChanged 不会自己补一发，

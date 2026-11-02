@@ -63,6 +63,20 @@
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
             </Style>
+            <!-- 顶栏搜索框「按页限定范围」那一面的落点圈：淡入 180ms → 停 1.1s → 淡出 700ms，
+                 与消息页引用跳转的 Flashed 同一组数。四拍必须打在一条关键帧动画上——
+                 同一个 Storyboard 里两条动画指同一元素的同一属性会被 XAML 当场拒掉（0x800F1000）。
+                 代码只在落点那一拍递一句 Begin（见 MainWindow.xaml.cs 的 OnLocateTick），动画整个留在这层。 -->
+            <Storyboard x:Key="LocateFlashStory">
+                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="LocateRing"
+                                               Storyboard.TargetProperty="Opacity"
+                                               Duration="0:0:1.980">
+                    <LinearDoubleKeyFrame Value="0" KeyTime="0:0:0" />
+                    <LinearDoubleKeyFrame Value="1" KeyTime="0:0:0.180" />
+                    <LinearDoubleKeyFrame Value="1" KeyTime="0:0:1.280" />
+                    <LinearDoubleKeyFrame Value="0" KeyTime="0:0:1.980" />
+                </DoubleAnimationUsingKeyFrames>
+            </Storyboard>
             <!-- 名次 | 放大镜 | 词 | 热度。两份模板内容一致、只差外层那颗钮（原生面靠列表项吃点击），
                  改一处记得改另一处。两头那两列都**空了就整列收掉**：MinWidth 挂在子元素上、不挂在列上，
                  否则没名次/没热度的行左边白占 18+12、右边白占 72+12，词没到右沿就提前折行；
@@ -260,7 +274,6 @@
                     </Button>
 
                     <AutoSuggestBox x:Name="TitleBarSearchBox"
-                                    x:Uid="SearchBox"
                                     Grid.Column="2"
                                     Margin="0,0,0,0"
                                     VerticalAlignment="Center"
@@ -421,6 +434,38 @@
                                                 </Grid>
                                                 <ItemsRepeater x:Name="HotList"
                                                                ItemTemplate="{StaticResource SuggestWordRowTemplate}" />
+                                            </StackPanel>
+
+                                            <!-- ── 搜索口径跟着页面走的那一面：设置页端设置项、用户主页端本页已加载的卡。
+                                                 这一面不走网络（不发 search/sug，也不碰热搜与猜你想搜），点一行是「跳到那一格」
+                                                 而不是「进搜索页」，所以行数据是 ScopedSearchHit（主文案 + 次要文案 + 落点）。 ── -->
+                                            <StackPanel x:Name="ScopedPanel" Visibility="Collapsed">
+                                                <TextBlock x:Name="ScopedHeader"
+                                                           Margin="16,10,12,2"
+                                                           Style="{StaticResource SuggestHeaderStyle}" />
+                                                <ItemsRepeater x:Name="ScopedList">
+                                                    <ItemsRepeater.ItemTemplate>
+                                                        <DataTemplate x:DataType="vm:ScopedSearchHit">
+                                                            <!-- Tag 挂整条命中对象：模板根 DataContext 不可赌，取行从 Tag 找 -->
+                                                            <Button Style="{StaticResource SuggestRowStyle}"
+                                                                    Tag="{x:Bind}"
+                                                                    Click="OnScopedRowClick">
+                                                                <StackPanel VerticalAlignment="Center" Spacing="1">
+                                                                    <TextBlock Text="{x:Bind Title}"
+                                                                               Style="{StaticResource BodyTextBlockStyle}"
+                                                                               MaxLines="1"
+                                                                               TextTrimming="CharacterEllipsis" />
+                                                                    <TextBlock Text="{x:Bind Subtitle}"
+                                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                               MaxLines="1"
+                                                                               TextTrimming="CharacterEllipsis"
+                                                                               Visibility="{x:Bind SubtitleVisibility}" />
+                                                                </StackPanel>
+                                                            </Button>
+                                                        </DataTemplate>
+                                                    </ItemsRepeater.ItemTemplate>
+                                                </ItemsRepeater>
                                             </StackPanel>
 
                                         </StackPanel>
@@ -656,7 +701,24 @@
                                             CloseRequested="OnMessagesCloseClick" />
                 </SplitView.Pane>
                 <SplitView.Content>
-                    <Frame x:Name="ContentFrame" />
+                    <!-- 切页那一发的动画交回官方预设：`NavigationThemeTransition` 就是包里那句
+                         "Provides page navigation animations"（Microsoft.WinUI.xml 实测有这一枚），
+                         整窗这一枚 Frame 挂它＝官方 NavigationView 示例里 ContentFrame 的那套做法。
+                         默认转场在这里点名为 Entrance（内容进场那一套：淡入 + 上移，不手搓 Storyboard、
+                         不自己算方向；DrillIn/Slide 是另两套预设，要按"从哪来"分档才用得着，本轮不分）。
+                         页签内层的 Frame（设置二级页与精选/直播/合集的 FeedHost）各自已经有方向感知的
+                         SlideNavigationTransitionInfo，那一层不动、也不会被这里盖掉。 -->
+                    <Frame x:Name="ContentFrame">
+                        <Frame.ContentTransitions>
+                            <TransitionCollection>
+                                <NavigationThemeTransition>
+                                    <NavigationThemeTransition.DefaultNavigationTransitionInfo>
+                                        <EntranceNavigationTransitionInfo />
+                                    </NavigationThemeTransition.DefaultNavigationTransitionInfo>
+                                </NavigationThemeTransition>
+                            </TransitionCollection>
+                        </Frame.ContentTransitions>
+                    </Frame>
                 </SplitView.Content>
             </SplitView>
         </NavigationView>
@@ -684,6 +746,23 @@
                 <KeyboardAccelerator Key="Escape" Invoked="OnImmersiveEscInvoked" />
             </Button.KeyboardAccelerators>
         </Button>
+
+        <!-- 顶栏搜索框「按页限定范围」那一面的落点圈：整窗一层，画在页面之上、登录框之下。
+             为什么不做进卡片模板里——设置项是页面上的静态元素、用户主页的卡是 ItemsRepeater 的模板根（Grid，
+             不是 Control），两头都递不进 GoToState；这一层只按落点元素当下的矩形摆一圈强调色描边，
+             两档页面共用一只手。IsHitTestVisible=False：浮层不吃滚轮也不吞点击（第 72 条踩过的那条账）。
+             这一层自己常亮、圈自己藏看：TransformToVisual 要往这层换算，层收掉了就量不出落点。 -->
+        <Canvas x:Name="LocateLayer"
+                Grid.RowSpan="2"
+                IsHitTestVisible="False">
+            <Border x:Name="LocateRing"
+                    CornerRadius="8"
+                    BorderThickness="2"
+                    Opacity="0"
+                    Visibility="Collapsed"
+                    Background="{ThemeResource AccentFillColorTertiaryBrush}"
+                    BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" />
+        </Canvas>
 
         <!-- 登录面板 = WinUI3 默认样式的 ContentDialog：遮罩、居中浮动卡片都吃系统那一套，不自己刷底色/圆角/投影。
              内容就是 LoginPanel；登录成功面板会自己请宿主 Hide；Esc 兜底收起。
