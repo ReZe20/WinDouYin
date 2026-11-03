@@ -1681,6 +1681,12 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
 #endif
 
     /// <summary>取输入框正文：标签字符换回表情码，图片占位符与段落符丢掉（与评论/弹幕取文同一手）。</summary>
+#if HAS_UNO
+    // Skia 档 RichEditBox.Document 取值即抛（InsertChatEmojiAsync 那边的注释记过这条账），
+    // 这里不再碰 Document：返回空串，TrySendChat 的空文检查自己把发送拦下——不假装能发，
+    // 也不假装取到了正文。等这档把输入框换成 TextBox 替身（MessagesPanel 的 ChatInputBox 那一手）再接真链。
+    private string ChatComposerText() => string.Empty;
+#else
     private string ChatComposerText()
     {
         ChatInput.Document.GetText(TextGetOptions.None, out string raw);
@@ -1704,12 +1710,20 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
 
         return text.ToString();
     }
+#endif
 
     /// <summary>
     /// 一次退格删掉一枚表情（弹幕框、评论框、这里三处共用这一手）：图（U+FFFC）与紧跟它右边那枚
     /// 1px 透明标签是两枚字符，控件自己只会先吃掉看不见的那枚——第一下画面一动不动，看着像没反应。
     /// 这里只把两枚一起圈进选区、不拦事件，删除交给控件（自己 SetText("") 盖不住对象字符）。
     /// </summary>
+#if HAS_UNO
+    // Skia 档 Document 取值即抛，"图＋标签"这一对在 Uno 档根本插不进去（InsertChatEmojiAsync
+    // 是空实现），退格也就永远碰不上这对字符——整个钩子空转即可，普通退格交控件自己吃。
+    private void OnChatInputPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+    }
+#else
     private void OnChatInputPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key != Windows.System.VirtualKey.Back)
@@ -1733,6 +1747,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
 
         selection.SetRange(caret - 2, caret);
     }
+#endif
 
     /// <summary>离场：停摆骨架、暂停并松掉播放源（页实例不再缓存，下一次进来重新建）。</summary>
     private void Release()
