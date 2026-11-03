@@ -132,6 +132,14 @@ public class AppSettings
     public string QualityKey { get; set; } = string.Empty;
 
     /// <summary>
+    /// 要不要优先用显卡硬解视频（默认开）。关掉 = 只用 CPU 软解，兼容性优先。
+    /// <b>当前播放核（MfStageControl 的 MediaPlayerElement）仍由 Windows 自己指派解码方式</b>：
+    /// 这一枚只落盘与展示，等播放内核接入按卡解码后才会真正生效，设置卡描述里如实写了这一点。
+    /// 旧键 <c>VideoDecoder</c>（Auto / 显卡 LUID / Software）已废弃，老配置里残留的这一格会被忽略。
+    /// </summary>
+    public bool UseHardwareDecoding { get; set; } = true;
+
+    /// <summary>
     /// 评论面板开合：null = 用户还没手动开/关过，按各入口的默认（消息分享卡展开、其余收起）；
     /// true/false = 用户最后一次手动开/关，跨启动记住并覆盖入口默认。
     /// </summary>

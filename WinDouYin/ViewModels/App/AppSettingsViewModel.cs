@@ -358,6 +358,16 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial string QualityKey { get; set; } = string.Empty;
 
+    // ==== 硬解开关（设置 → 播放与缓存）====
+
+    /// <summary>
+    /// 要不要优先用显卡硬解视频（默认开）：改它即防抖落盘。
+    /// <b>当前播放核（MediaPlayerElement）尚未消费这一枚</b>，Windows 仍在自己指派解码方式，
+    /// 生效待播放内核接入；设置卡描述里如实写了这一点。
+    /// </summary>
+    [ObservableProperty]
+    public partial bool UseHardwareDecoding { get; set; } = true;
+
     /// <summary>
     /// 评论面板开合：null = 还没手动开/关过（按入口默认），true/false = 跨启动记住用户最后一次选择。
     /// 只有用户亲手点的那两下（评论按钮 / 面板 ×）会写它，宿主同步与进场默认都不写。
@@ -417,14 +427,16 @@ public partial class AppSettingsViewModel : ObservableObject
         // 统一音量的联动扇出在变更钩子里做；成批灌值时不扇（各读各的盘上值，谁也不顶谁），
         // VolumeLinked 放到最后赋——从下一发用户调整起才恢复跟随
         _suppressVolumeLink = true;
-        SoundOn = settings.SoundOn;
+        // 界面已不摆总闸与三路副开关：四枚一律按开处理。老配置里若存过 false，
+        // 系数会被压成 0、滑块也被 IsEnabled 灰掉，而界面再没有开关能打开——这里直接自愈。
+        SoundOn = true;
+        VideoSoundOn = true;
+        LiveSoundOn = true;
+        MusicSoundOn = true;
         MasterVolume = Math.Clamp(settings.MasterVolume, 0, 100);
-        VideoSoundOn = settings.VideoSoundOn;
         // 旧文件没有新键时按旧的那枚 Volume 迁移（视频直播原本共一枚，两路各领一份）
         VideoVolume = Math.Clamp(settings.VideoVolume ?? settings.Volume, 0, 100);
-        LiveSoundOn = settings.LiveSoundOn;
         LiveVolume = Math.Clamp(settings.LiveVolume ?? settings.Volume, 0, 100);
-        MusicSoundOn = settings.MusicSoundOn;
         MusicVolume = Math.Clamp(settings.MusicVolume, 0, 100);
         _suppressVolumeLink = false;
         VolumeLinked = settings.VolumeLinked;
@@ -440,6 +452,7 @@ public partial class AppSettingsViewModel : ObservableObject
         DanmakuSpeed = Math.Clamp(settings.DanmakuSpeed, 0, 2);
         VideoDiskCache = settings.VideoDiskCache;
         QualityKey = settings.QualityKey ?? string.Empty;
+        UseHardwareDecoding = settings.UseHardwareDecoding;
         CommentsPaneOpen = settings.CommentsPaneOpen;
         AiEnterSends = settings.AiEnterSends;
         AiPaneOpen = settings.AiPaneOpen;
@@ -466,14 +479,15 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.PageCache = PageCache;
         settings.PageCacheSize = SelectedPageCacheSize.Tag;
         settings.PrefetchPages = OrderedPrefetchKeys();
-        settings.SoundOn = SoundOn;
+        // 四枚闸在界面上已经没有开关，写回 true 让老配置自愈（见 LoadFrom 那段注释）
+        settings.SoundOn = true;
         settings.VolumeLinked = VolumeLinked;
         settings.MasterVolume = MasterVolume;
-        settings.VideoSoundOn = VideoSoundOn;
+        settings.VideoSoundOn = true;
         settings.VideoVolume = VideoVolume;
-        settings.LiveSoundOn = LiveSoundOn;
+        settings.LiveSoundOn = true;
         settings.LiveVolume = LiveVolume;
-        settings.MusicSoundOn = MusicSoundOn;
+        settings.MusicSoundOn = true;
         settings.MusicVolume = MusicVolume;
         settings.Volume = VideoVolume;   // 旧键镜像：视频那路同步回 Volume，旧版读它不脱节
         settings.AutoPlay = AutoPlay;
@@ -488,6 +502,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.DanmakuSpeed = DanmakuSpeed;
         settings.VideoDiskCache = VideoDiskCache;
         settings.QualityKey = QualityKey;
+        settings.UseHardwareDecoding = UseHardwareDecoding;
         settings.CommentsPaneOpen = CommentsPaneOpen;
         settings.AiEnterSends = AiEnterSends;
         settings.AiPaneOpen = AiPaneOpen;
