@@ -24,7 +24,7 @@
           CardStrokeColorDefaultBrush），深浅主题各自成立，不写死任何十六进制色；
         · 顶栏信息、右侧聊天、底部控制条是三块同规格的面（12px 外边距、8px 圆角、1px 描边）；
         · 按钮一律系统件：清晰度用 DropDownButton + MenuFlyout，音量用普通 Button + 悬停亮出的竖向 Slider
-          （点图标在静音/上一次音量之间来回，数与视频页共享 AppSettings.Volume），重连用普通 Button + 图标，
+          （点图标在静音/上一次音量之间来回，数存 AppSettings.LiveVolume，总闸另算），重连用普通 Button + 图标，
           提示文案走 ToolTipService 与 AutomationProperties；
         · 聊天栏可收起：标题行右侧一颗箭头收起整栏，收起后右缘留一颗按钮叫回来（长轮询照跑，展开即满）；
         · 底栏右侧还带清屏 / 窗口内全屏 / 全屏：清屏只留画面（点画面任意处回来）；窗口内全屏只收栏（Chrome 的沉浸位）；
@@ -368,7 +368,7 @@
                             PointerExited="OnVolumePointerExited"
                             PointerWheelChanged="OnVolumeWheelChanged">
                         <FontIcon FontSize="16"
-                                  Glyph="{x:Bind Settings.AppSettingsVM.Volume, Mode=OneWay, Converter={StaticResource VolumeGlyph}}" />
+                                  Glyph="{x:Bind Settings.AppSettingsVM.LiveVolume, Mode=OneWay, Converter={StaticResource VolumeGlyph}}" />
                         <!-- 用 AttachedFlyout 手动 ShowAt：给 Button.Flyout 的话，点一下会先被框架开合一次，
                              与"点图标＝静音"撞在一起。视频页那条同理，只是写成了 Button.Flyout + Transient。 -->
                         <FlyoutBase.AttachedFlyout>
@@ -398,7 +398,7 @@
                                             HorizontalAlignment="Center"
                                             ValueChanged="OnVolumeSliderChanged"
                                             PointerWheelChanged="OnVolumeWheelChanged" />
-                                    <TextBlock Text="{x:Bind Settings.AppSettingsVM.VolumeText, Mode=OneWay}"
+                                    <TextBlock Text="{x:Bind Settings.AppSettingsVM.LiveVolumeText, Mode=OneWay}"
                                                FontSize="11"
                                                HorizontalAlignment="Center"
                                                Margin="0,4,0,0" />

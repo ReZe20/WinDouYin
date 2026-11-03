@@ -16,6 +16,98 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="25,10,25,0">
 
+            <!-- 统一音量这一组（2026-11-03）：一张可展开的卡——卡面放全局三件（总开关/总音量/统一音量），
+                 展开区里才是视频、直播、音乐三路各自的副开关与音量。原先是四张平铺卡，一个功能占了
+                 半屏，用户点名要收进 SettingsExpander。
+                 生效口径 = 总开关 × 总音量 × 该路开关 × 该路音量，四枚连乘（系数见 AppSettingsViewModel）；
+                 各播放器页面上的音量条读写的是"该路音量"那一枚，总闸三枚只在这一页出现。 -->
+            <controls:SettingsExpander x:Name="SoundCard"
+                                       x:Uid="Settings_Sound"
+                                       Margin="0,0,0,10">
+                <controls:SettingsExpander.HeaderIcon>
+                    <FontIcon Glyph="&#xE767;" />
+                </controls:SettingsExpander.HeaderIcon>
+                <controls:SettingsExpander.Header>
+                    <CheckBox x:Uid="Settings_SoundMasterToggle"
+                              IsChecked="{x:Bind ViewModel.AppSettingsVM.SoundOn, Mode=TwoWay}" />
+                </controls:SettingsExpander.Header>
+                <controls:SettingsExpander.Content>
+                    <StackPanel Orientation="Horizontal" Spacing="16">
+                        <Slider Minimum="0"
+                                Maximum="100"
+                                StepFrequency="1"
+                                Width="180"
+                                IsEnabled="{x:Bind ViewModel.AppSettingsVM.SoundOn, Mode=OneWay}"
+                                Value="{x:Bind ViewModel.AppSettingsVM.MasterVolume, Mode=TwoWay}" />
+                        <!-- 统一音量：开着时任意一处调音量三路一起跟；关掉后各路用各的（联动扇出在 VM 层） -->
+                        <CheckBox x:Uid="Settings_SoundLinkedToggle"
+                                  IsChecked="{x:Bind ViewModel.AppSettingsVM.VolumeLinked, Mode=TwoWay}"
+                                  IsEnabled="{x:Bind ViewModel.AppSettingsVM.SoundOn, Mode=OneWay}"
+                                  VerticalAlignment="Center" />
+                    </StackPanel>
+                </controls:SettingsExpander.Content>
+
+                <!-- 展开区：三路子项。开关仍放 Header 槽、滑块放内容槽，该路被闸掉就整枚暗下去。 -->
+                <controls:SettingsExpander.Items>
+                    <controls:SettingsCard x:Name="SoundVideoCard"
+                                           x:Uid="Settings_SoundVideo">
+                        <controls:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE714;" />
+                        </controls:SettingsCard.HeaderIcon>
+                        <controls:SettingsCard.Header>
+                            <CheckBox x:Uid="Settings_SoundVideoToggle"
+                                      IsChecked="{x:Bind ViewModel.AppSettingsVM.VideoSoundOn, Mode=TwoWay}" />
+                        </controls:SettingsCard.Header>
+                        <controls:SettingsCard.Content>
+                            <Slider Minimum="0"
+                                    Maximum="100"
+                                    StepFrequency="1"
+                                    Width="180"
+                                    IsEnabled="{x:Bind ViewModel.AppSettingsVM.VideoOutOn, Mode=OneWay}"
+                                    Value="{x:Bind ViewModel.AppSettingsVM.VideoVolume, Mode=TwoWay}" />
+                        </controls:SettingsCard.Content>
+                    </controls:SettingsCard>
+
+                    <controls:SettingsCard x:Name="SoundLiveCard"
+                                           x:Uid="Settings_SoundLive">
+                        <controls:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE720;" />
+                        </controls:SettingsCard.HeaderIcon>
+                        <controls:SettingsCard.Header>
+                            <CheckBox x:Uid="Settings_SoundLiveToggle"
+                                      IsChecked="{x:Bind ViewModel.AppSettingsVM.LiveSoundOn, Mode=TwoWay}" />
+                        </controls:SettingsCard.Header>
+                        <controls:SettingsCard.Content>
+                            <Slider Minimum="0"
+                                    Maximum="100"
+                                    StepFrequency="1"
+                                    Width="180"
+                                    IsEnabled="{x:Bind ViewModel.AppSettingsVM.LiveOutOn, Mode=OneWay}"
+                                    Value="{x:Bind ViewModel.AppSettingsVM.LiveVolume, Mode=TwoWay}" />
+                        </controls:SettingsCard.Content>
+                    </controls:SettingsCard>
+
+                    <controls:SettingsCard x:Name="SoundMusicCard"
+                                           x:Uid="Settings_SoundMusic">
+                        <controls:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE8D6;" />
+                        </controls:SettingsCard.HeaderIcon>
+                        <controls:SettingsCard.Header>
+                            <CheckBox x:Uid="Settings_SoundMusicToggle"
+                                      IsChecked="{x:Bind ViewModel.AppSettingsVM.MusicSoundOn, Mode=TwoWay}" />
+                        </controls:SettingsCard.Header>
+                        <controls:SettingsCard.Content>
+                            <Slider Minimum="0"
+                                    Maximum="100"
+                                    StepFrequency="1"
+                                    Width="180"
+                                    IsEnabled="{x:Bind ViewModel.AppSettingsVM.MusicOutOn, Mode=OneWay}"
+                                    Value="{x:Bind ViewModel.AppSettingsVM.MusicVolume, Mode=TwoWay}" />
+                        </controls:SettingsCard.Content>
+                    </controls:SettingsCard>
+                </controls:SettingsExpander.Items>
+            </controls:SettingsExpander>
+
             <!-- 二值开关按本页规范放 Header 槽，文案由 CheckBox 自己带；卡片只补描述。
                  EE94 = 扫描/缓存字形。 -->
             <controls:SettingsCard x:Name="VideoCacheCard"

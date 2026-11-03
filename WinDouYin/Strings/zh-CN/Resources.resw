@@ -202,6 +202,33 @@
   <data name="Settings_Playback.Text" xml:space="preserve">
     <value>播放与缓存</value>
   </data>
+  <data name="Settings_Sound.Description" xml:space="preserve">
+    <value>所有声音的总开关与总音量；展开后可单独调视频、直播、音乐三路。打开「统一音量」时，任意一处调音量，三路一起变。</value>
+  </data>
+  <data name="Settings_SoundMasterToggle.Content" xml:space="preserve">
+    <value>声音总开关</value>
+  </data>
+  <data name="Settings_SoundLinkedToggle.Content" xml:space="preserve">
+    <value>统一音量</value>
+  </data>
+  <data name="Settings_SoundVideo.Description" xml:space="preserve">
+    <value>视频与图文背景音乐的音量，与视频页的音量条是同一个值。</value>
+  </data>
+  <data name="Settings_SoundVideoToggle.Content" xml:space="preserve">
+    <value>视频副开关</value>
+  </data>
+  <data name="Settings_SoundLive.Description" xml:space="preserve">
+    <value>直播的音量，与直播间里的音量条是同一个值。</value>
+  </data>
+  <data name="Settings_SoundLiveToggle.Content" xml:space="preserve">
+    <value>直播副开关</value>
+  </data>
+  <data name="Settings_SoundMusic.Description" xml:space="preserve">
+    <value>音乐页与收藏里音乐卡试听的音量，这两处没有自己的音量条。</value>
+  </data>
+  <data name="Settings_SoundMusicToggle.Content" xml:space="preserve">
+    <value>音乐副开关</value>
+  </data>
   <data name="Settings_VideoCache.Description" xml:space="preserve">
     <value>将观看过的视频分块缓存到本机，重新打开时可更快开始播放；关闭后不再读写磁盘，已有缓存仍会保留。</value>
   </data>

@@ -45,7 +45,7 @@
                                   ShareRaw="{x:Bind Entry.Share, Mode=OneWay}"
                                   AutoPlay="{x:Bind Settings.AppSettingsVM.AutoPlay, Mode=TwoWay}"
                                   DanmakuOn="{x:Bind Settings.AppSettingsVM.DanmakuOn, Mode=TwoWay}"
-                                  Volume="{x:Bind Settings.AppSettingsVM.Volume, Mode=TwoWay}"
+                                  Volume="{x:Bind Settings.AppSettingsVM.VideoVolume, Mode=TwoWay}"
                                   QualityKey="{x:Bind Settings.AppSettingsVM.QualityKey, Mode=TwoWay}" />
         <TextBlock Text="{x:Bind StatusText, Mode=OneWay}"
                    Foreground="#FFFFFFFF"
