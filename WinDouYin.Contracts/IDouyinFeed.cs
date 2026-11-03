@@ -371,7 +371,12 @@ public interface IDouyinFeed
 
     string DecodeGuardScript(string raw);
 
-    bool AdoptGuardMaterials(string pageJson);
+    /// <summary>
+    /// 采用登录页采回的材料。<paramref name="serverDataCookie"/> 是同一拍种下的
+    /// <c>bd_ticket_guard_server_data</c> cookie（一次性材料，base64 JSON）；有它就把里面的新票并进来——
+    /// localStorage 那份可能还是上一次登录的旧票（2026-11-02 23:32 实录）。
+    /// </summary>
+    bool AdoptGuardMaterials(string pageJson, string serverDataCookie = "");
 
     string GuardSummary { get; }
 

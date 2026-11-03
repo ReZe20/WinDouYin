@@ -291,6 +291,17 @@ public sealed record ImStickerPage(IReadOnlyList<ImSticker> Items, long NextCurs
 /// </summary>
 public readonly record struct SessionCookie(string Name, string Value, string Domain, string Path, long ExpiresUnix);
 
+/// <summary>
+/// 守卫材料要认的 cookie 名。登录交割那一拍服务端种下 <see cref="ServerData"/>（一次性材料：
+/// base64 JSON 的 ticket/ts_sign/client_cert/log_id/create_time），页面 JS 约 0.5 秒后删掉；
+/// 登录框（界面侧）与材料解析（取数侧）都得认这个名字，放这里免得各写一份。
+/// 2026-11-02 23:32 实录：localStorage 里可能还是上一次登录的旧票，新票只在这枚 cookie 里。
+/// </summary>
+public static class GuardCookies
+{
+    public const string ServerData = "bd_ticket_guard_server_data";
+}
+
 /// <summary>交接/切号那一趟的结果。<see cref="Expired"/> = 服务端明说这个号没登着，档案已抹掉；
 /// <see cref="Failed"/> = 问不出结论（网络断了/回包不像 JSON），会话回滚到上一个号。</summary>
 public enum AccountOutcome

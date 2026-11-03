@@ -369,6 +369,13 @@ public sealed partial class LoginWebView : UserControl
 
     private HashSet<string> _knownCookies = new();
 
+    /// <summary>
+    /// 登录交割那一拍种下的一次性材料 cookie（<c>bd_ticket_guard_server_data</c>）。
+    /// 页面 JS 约 0.5 秒后就会删掉它，而它带的才是这一趟的新票——每拍见到就先留住，交会话时一并采用。
+    /// 值不落日志；每次重新开登录框时清空，别把上一次登录的一次一用材料带进下一次。
+    /// </summary>
+    private string _serverDataOnce = string.Empty;
+
     /// <summary>抖音登录卡片的自然尺寸（日志实测）；裁剪脚本对别的尺寸也能兜底，但面板比例按它走。</summary>
     private const double PanelWidth = 726;
 
@@ -464,6 +471,7 @@ public sealed partial class LoginWebView : UserControl
             // 每次打开重开计数与罐子快照；监听线只挂一次（Restart 反复进这里，重复订阅会打重影）
             _ticks = 0;
             _knownCookies.Clear();
+            _serverDataOnce = string.Empty;
             WireTelemetry(core);
 
             // 页面内取证钩子：每次新建文档（含跳转后的新文档）都会先跑它，把 passport 应答原文记下来
@@ -689,6 +697,21 @@ public sealed partial class LoginWebView : UserControl
 
         IReadOnlyList<SessionCookie> seeds = await ReadCookiesAsync(core);
 
+        // 一次一用材料只活 ~0.5 秒：每拍见到就先留一份。它带的才是这一趟登录的**新票**，
+        // 而页面 localStorage 里那份可能还是上一次登录留下的旧票（2026-11-02 23:32 实录）。
+        foreach (SessionCookie c in seeds)
+        {
+            if (c.Name == GuardCookies.ServerData && c.Value.Length > 0)
+            {
+                if (_serverDataOnce.Length == 0)
+                {
+                    WebLog.Write("guard 材料：见到服务端一次一用材料（" + c.Value.Length + " 字符，值不落日志）");
+                }
+
+                _serverDataOnce = c.Value;
+            }
+        }
+
         // 罐子每有变化都留痕：sessionid 这类关键 cookie 一到，日志第一时间见分晓
         var now = new HashSet<string>(seeds.Select(static s => s.Name + "@" + s.Domain));
         if (_knownCookies.Count > 0 && !now.SetEquals(_knownCookies))
@@ -707,7 +730,7 @@ public sealed partial class LoginWebView : UserControl
 
             // 交会话**之前**先把 guard 材料捞回来：写接口（发弹幕）要用页面那把真钥匙，
             // 而这个页面马上就不再是"活页面"了（面板一收，谁也读不到 localStorage 里那份）。见 CaptureGuardAsync。
-            await CaptureGuardAsync(core);
+            await CaptureGuardAsync(core, _serverDataOnce);
 
             SessionLanded?.Invoke(seeds);
         }
@@ -730,8 +753,23 @@ public sealed partial class LoginWebView : UserControl
     /// 自产钥匙签名会被丢成 200 空包（2026-10-15 判定实验钉死）。这几样必须在登录这一刻
     /// 从页面里带走——页面一关，就只剩 profile 目录里的 leveldb 副本，掏不出干净的了。
     /// </summary>
-    private static async Task CaptureGuardAsync(CoreWebView2 core)
+    private static async Task CaptureGuardAsync(CoreWebView2 core, string serverDataCookie)
     {
+        // 兜一手：交会话那一拍没在罐子里看见它时再看一眼（页面 JS 大约 0.5 秒后就会删掉，通常是空的）。
+        if (serverDataCookie.Length == 0)
+        {
+            try
+            {
+                IReadOnlyList<CoreWebView2Cookie> jar = await core.CookieManager.GetCookiesAsync(LoginUrl);
+                serverDataCookie = jar.FirstOrDefault(static c =>
+                    c.Name == GuardCookies.ServerData && c.Value.Length > 0)?.Value ?? string.Empty;
+            }
+            catch
+            {
+                // 读罐偶尔会抛（导航中途），当没有这一手
+            }
+        }
+
         string json = string.Empty;
         try
         {
@@ -760,7 +798,7 @@ public sealed partial class LoginWebView : UserControl
             return;
         }
 
-        if (!Douyin.Feed.AdoptGuardMaterials(json))
+        if (!Douyin.Feed.AdoptGuardMaterials(json, serverDataCookie))
         {
             WebLog.Write("guard 材料：解析不到私钥（" + Douyin.Feed.GuardSummary + "）");
             return;
