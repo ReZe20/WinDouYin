@@ -388,7 +388,7 @@ public sealed class StubFeed : IDouyinFeed
 
     public string DecodeGuardScript(string raw) => string.Empty;
 
-    public bool AdoptGuardMaterials(string pageJson) => false;
+    public bool AdoptGuardMaterials(string pageJson, string serverDataCookie = "") => false;
 
     public string GuardSummary => Msg;
 
