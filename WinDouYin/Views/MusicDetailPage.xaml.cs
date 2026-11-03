@@ -235,9 +235,33 @@ public sealed partial class MusicDetailPage : Page
         }
     }
 
+    /// <summary>共享设置 VM（统一音量的音乐那路就读它）。</summary>
+    private static ViewModels.AppSettingsViewModel AppSettings() =>
+        ((App)Application.Current).ViewModel.AppSettingsVM;
+
+    /// <summary>音乐页没有音量条：播放器音量直接吃音乐路的生效系数（总闸 × 副开关 × 音乐音量）。</summary>
+    private void ApplyMusicVolume() => _player.Volume = Math.Clamp(AppSettings().MusicFactor, 0.0, 1.0);
+
+    /// <summary>设置页改了总闸/音乐副开关/音乐音量：实时补给还在响的这一路。</summary>
+    private void OnSoundSettingsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ViewModels.AppSettingsViewModel.SoundOn)
+            or nameof(ViewModels.AppSettingsViewModel.MasterVolume)
+            or nameof(ViewModels.AppSettingsViewModel.MusicSoundOn)
+            or nameof(ViewModels.AppSettingsViewModel.MusicVolume))
+        {
+            ApplyMusicVolume();
+        }
+    }
+
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+
+        // 统一音量：进页先按当前设置定音，页内随时监听设置页的改动；离页成对解挂（页面被 Frame 缓存，别拉常驻）
+        ApplyMusicVolume();
+        AppSettings().PropertyChanged += OnSoundSettingsChanged;
+
         if (e.Parameter is not MusicDetailArgs args || args.MusicId.Length == 0)
         {
             StatusText.Text = "没有带上音乐 id，开不了";
@@ -256,6 +280,7 @@ public sealed partial class MusicDetailPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        AppSettings().PropertyChanged -= OnSoundSettingsChanged;
         _tick.Stop();
         _player.Pause();
         _hoverGrowTimer.Stop();

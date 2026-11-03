@@ -14,12 +14,30 @@ public sealed partial class SettingsPlaybackPage : Page, ISettingsLocateTarget
 {
     public SettingsViewModel ViewModel { get; }
 
-    /// <summary>顶栏搜索框在设置页里命中这一条时来这儿找回那颗控件（键见 <see cref="SettingsSearchIndex"/>）。</summary>
-    FrameworkElement? ISettingsLocateTarget.FindLocateTarget(string key) => key switch
+    /// <summary>
+    /// 顶栏搜索框在设置页里命中这一条时来这儿找回那颗控件（键见 <see cref="SettingsSearchIndex"/>）。
+    /// 音量四卡已收进一张 <see cref="SoundCard"/> 展开卡：总开关/总音量/统一音量在卡面上，
+    /// 三路子项在展开区里——定位子项时顺手替用户展开，不然滚过去只看到一张收着的卡。
+    /// </summary>
+    FrameworkElement? ISettingsLocateTarget.FindLocateTarget(string key)
     {
-        "video-cache" => VideoCacheCard,
-        _ => null,
-    };
+        switch (key)
+        {
+            case "sound-master":
+            case "sound-linked":
+                SoundCard.IsExpanded = false;
+                return SoundCard;
+            case "sound-video":
+            case "sound-live":
+            case "sound-music":
+                SoundCard.IsExpanded = true;
+                return SoundCard;
+            case "video-cache":
+                return VideoCacheCard;
+            default:
+                return null;
+        }
+    }
 
     public SettingsPlaybackPage()
     {

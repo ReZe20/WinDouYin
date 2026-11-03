@@ -1142,7 +1142,7 @@
                                 PointerEntered="OnVolumePointerEntered"
                                 PointerExited="OnVolumePointerExited">
                             <StackPanel Orientation="Horizontal">
-                                <FontIcon Glyph="{x:Bind Settings.Volume, Mode=OneWay, Converter={StaticResource VolumeGlyphConverter}}"
+                                <FontIcon Glyph="{x:Bind Settings.VideoVolume, Mode=OneWay, Converter={StaticResource VolumeGlyphConverter}}"
                                           FontSize="16"
                                           Foreground="#CCFFFFFF" />
                                 <TextBlock x:Name="VolumeCaption"
@@ -1176,7 +1176,7 @@
                                                 SmallChange="1"
                                                 LargeChange="10"
                                                 HorizontalAlignment="Center" />
-                                        <TextBlock Text="{x:Bind Settings.VolumeText, Mode=OneWay}"
+                                        <TextBlock Text="{x:Bind Settings.VideoVolumeText, Mode=OneWay}"
                                                    FontSize="11"
                                                    Foreground="#FFFFFFFF"
                                                    HorizontalAlignment="Center"

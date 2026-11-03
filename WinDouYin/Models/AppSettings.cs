@@ -44,8 +44,50 @@ public class AppSettings
     /// </summary>
     public List<string> PrefetchPages { get; set; } = ["Featured/all"];
 
-    /// <summary>播放音量，0~100 的整数百分比，和音量滑块的档位一致。</summary>
+    /// <summary>
+    /// <b>旧键，别再往它读业务。</b>统一音量改制之前，视频与直播共用这一枚音量（0~100）。
+    /// 改制后拆成 <see cref="VideoVolume"/> 与 <see cref="LiveVolume"/> 两枚（读入时盘上还没有新键
+    /// 就按这里的值迁移，见那两枚的注释）；保存时设置 VM 把视频那路的值镜像回这里，
+    /// 旧版程序与外部工具读它不脱节。
+    /// </summary>
     public int Volume { get; set; } = 100;
+
+    /// <summary>声音总开关：关掉之后所有出声的地方（视频/图文 BGM/直播）一律静音。跨启动记住。</summary>
+    public bool SoundOn { get; set; } = true;
+
+    /// <summary>
+    /// 统一音量：开着时在任意一处调音量（视频页/直播间的音量条、静音图标、滚轮、设置页的各路滑块），
+    /// 三路音量一起跟（扇出在 <see cref="ViewModels.AppSettingsViewModel"/> 的变更钩子里做）；
+    /// 关掉后各路用各的，互不牵连。默认开。副开关（视频/直播/音乐那三枚）不参与联动，各管各的。
+    /// </summary>
+    public bool VolumeLinked { get; set; } = true;
+
+    /// <summary>总音量（0~100 的整数百分比）：乘在各路音量前面的那一枚总旋钮。</summary>
+    public int MasterVolume { get; set; } = 100;
+
+    /// <summary>视频副开关：只关视频与图文 BGM 那一路，直播不受它管。</summary>
+    public bool VideoSoundOn { get; set; } = true;
+
+    /// <summary>
+    /// 视频音量（0~100）。null = 盘上还没有这一枚（旧结构的文件）：读入时按旧键
+    /// <see cref="Volume"/> 迁移；第一次保存起就落成具体数——WhenWritingNull 只为迁移前
+    /// 不往盘上写 null 键，见 <see cref="StickerPane"/> 同一口径。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? VideoVolume { get; set; }
+
+    /// <summary>直播副开关：只关直播观看页那一路。</summary>
+    public bool LiveSoundOn { get; set; } = true;
+
+    /// <summary>直播音量（0~100）。迁移口径同 <see cref="VideoVolume"/>。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? LiveVolume { get; set; }
+
+    /// <summary>音乐副开关：只管音乐页播放与收藏/主页音乐卡展开试听这一路。</summary>
+    public bool MusicSoundOn { get; set; } = true;
+
+    /// <summary>音乐音量（0~100）。音乐路没有旧键可迁移（改制前音乐页恒满量），默认 100 起步。</summary>
+    public int MusicVolume { get; set; } = 100;
 
     /// <summary>自动连播：一条播完自动放列表里的下一条。跨启动记住（用户 2026-10-13 点名要持久化）。</summary>
     public bool AutoPlay { get; set; }

@@ -566,9 +566,32 @@ public sealed partial class UserProfilePage : Page
         ViewModel.Heatmap.SetAvailableWidth(e.NewSize.Width);
     }
 
+    /// <summary>共享设置 VM（统一音量的音乐那路就读它）。</summary>
+    private static ViewModels.AppSettingsViewModel AppSettings() =>
+        ((App)Application.Current).ViewModel.AppSettingsVM;
+
+    /// <summary>音乐卡展开试听没有音量条：试听播放器直接吃音乐路的生效系数（总闸 × 副开关 × 音乐音量）。</summary>
+    private void ApplyMusicGrowVolume() => _musicGrowAudio.Volume = Math.Clamp(AppSettings().MusicFactor, 0.0, 1.0);
+
+    /// <summary>设置页改了总闸/音乐副开关/音乐音量：展开卡正在响的话实时跟上。</summary>
+    private void OnSoundSettingsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ViewModels.AppSettingsViewModel.SoundOn)
+            or nameof(ViewModels.AppSettingsViewModel.MasterVolume)
+            or nameof(ViewModels.AppSettingsViewModel.MusicSoundOn)
+            or nameof(ViewModels.AppSettingsViewModel.MusicVolume))
+        {
+            ApplyMusicGrowVolume();
+        }
+    }
+
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+
+        // 统一音量：进页按当前设置定音，页内监听设置页改动；离页成对解挂（页面被 Frame 缓存，别拉常驻）
+        ApplyMusicGrowVolume();
+        AppSettings().PropertyChanged += OnSoundSettingsChanged;
 
         if (e.Parameter is UserProfileArgs { Self: true })
         {
@@ -615,6 +638,7 @@ public sealed partial class UserProfilePage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        AppSettings().PropertyChanged -= OnSoundSettingsChanged;
 
         // 浮卡是"会自己跑"的那几样之一：离页时把等待、浮层、替身与预览源一起收干净，
         // 否则缓存页（NavigationCacheMode=Required）回场时屏上还挂着上一趟那张卡。
@@ -2721,6 +2745,7 @@ public sealed partial class UserProfilePage : Page
         }
 
         _musicGrowAudio.Source = MediaSource.CreateFromUri(new Uri(audio));
+        ApplyMusicGrowVolume();   // 每次起播前按当前设置定音，免得上一页改了总闸这里还拿旧值
         _musicGrowAudio.Play();
         _musicTick.Start();
         SetMusicGrowGlyph();

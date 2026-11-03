@@ -370,7 +370,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
     /// 音量钮的提示：静音时说"取消静音"，有声时说"静音"（按一下在两者之间来回）。
     /// 图标本身由共享设置里的音量经 <c>VolumeGlyphConverter</c> 给，不在这儿算。
     /// </summary>
-    public string VolumeTooltip => Strings.Get(Settings.AppSettingsVM.Volume > 0 ? "Live_Mute" : "Live_Unmute");
+    public string VolumeTooltip => Strings.Get(Settings.AppSettingsVM.LiveFactor > 0 ? "Live_Mute" : "Live_Unmute");
 
     /// <summary>窗口内全屏（沉浸）现在是不是开着：那颗 ToggleButton 的勾由它表达。</summary>
     public bool IsImmersive
@@ -1332,23 +1332,28 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
     }
 
     // ── 音量（悬停亮条） ──────────────────────────────────────────
-    // 与视频页同一套：数存在共享设置里（AppSettings.Volume，0~100 整数），播放器吃 0~1 浮点。
+    // 与视频页同一套：这一路自己的数存在 AppSettings.LiveVolume（0~100 整数），播放器吃 0~1 浮点；
+    // 播放器真正出声还要再乘总闸门（总开关×总音量×直播副开关，见 AppSettingsViewModel.LiveOutFactor）。
     // 悬停展开必须用 Transient（默认那档会把焦点抓进浮出层，而这一发是从悬停发起的，当场就会被收掉）；
     // 收条交给 _volumeHoverTimer，指针在图标与小窗之间移动不闪。
 
     private void OnAppSettingsChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (string.Equals(e.PropertyName, nameof(ViewModels.AppSettingsViewModel.Volume), StringComparison.Ordinal))
+        if (e.PropertyName is nameof(ViewModels.AppSettingsViewModel.LiveVolume)
+            or nameof(ViewModels.AppSettingsViewModel.LiveSoundOn)
+            or nameof(ViewModels.AppSettingsViewModel.SoundOn)
+            or nameof(ViewModels.AppSettingsViewModel.MasterVolume))
         {
             ApplyVolume();
         }
     }
 
-    /// <summary>把设置里的音量落到播放器与滑块上（滑块只在值真的不同才写，免得反冲设置）。</summary>
+    /// <summary>把设置里的音量落到播放器与滑块上（滑块只在值真的不同才写，免得反冲设置）。
+    /// 滑块表现的是直播这一路自己的音量；播放器真正吃的还要乘总闸门 LiveOutFactor。</summary>
     private void ApplyVolume()
     {
-        int percent = Math.Clamp(Settings.AppSettingsVM.Volume, 0, 100);
-        _player.Volume = percent / 100.0;
+        int percent = Math.Clamp(Settings.AppSettingsVM.LiveVolume, 0, 100);
+        _player.Volume = percent / 100.0 * Settings.AppSettingsVM.LiveOutFactor;
 
         if (VolumeSlider is not null && Math.Abs(VolumeSlider.Value - percent) > 0.5)
         {
@@ -1375,7 +1380,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
     /// <summary>点图标＝在"静音 / 上一次的音量"之间来回；解静音时记住的那个数是 0 就给回 100。</summary>
     private void OnVolumeClick(object sender, RoutedEventArgs e)
     {
-        int now = Math.Clamp(Settings.AppSettingsVM.Volume, 0, 100);
+        int now = Math.Clamp(Settings.AppSettingsVM.LiveVolume, 0, 100);
         if (now > 0)
         {
             _volumeBeforeMute = now;
@@ -1386,8 +1391,8 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
         CommitVolume(_volumeBeforeMute > 0 ? _volumeBeforeMute : 100);
     }
 
-    /// <summary>音量只有一个源头：共享设置。播放器与滑块都由它的变更那一发驱动（见 ApplyVolume）。</summary>
-    private void CommitVolume(int percent) => Settings.AppSettingsVM.Volume = Math.Clamp(percent, 0, 100);
+    /// <summary>音量只有一个源头：共享设置的 LiveVolume 那一枚。播放器与滑块都由它的变更那一发驱动（见 ApplyVolume）。</summary>
+    private void CommitVolume(int percent) => Settings.AppSettingsVM.LiveVolume = Math.Clamp(percent, 0, 100);
 
     /// <summary>滚一格音量走多少（100 的整数档里取 5：二十格到底，滑起来不肉也不飘）。</summary>
     private const int VolumeWheelStep = 5;
@@ -1412,7 +1417,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
 
         e.Handled = true;
         int step = delta > 0 ? VolumeWheelStep : -VolumeWheelStep;
-        CommitVolume(Settings.AppSettingsVM.Volume + step);
+        CommitVolume(Settings.AppSettingsVM.LiveVolume + step);
     }
 
     private void OnCardOpenTick(DispatcherQueueTimer sender, object args) => ShowUserCard();

@@ -659,6 +659,11 @@ public sealed partial class MfStageControl : UserControl
         Video.SetMediaPlayer(_player);
         Video.Loaded += (_, _) => MfLog.Write($"app: 舞台 Loaded {Video.ActualWidth:F0}x{Video.ActualHeight:F0}");
 
+        // 统一音量的总闸那三枚（总开关/总音量/视频副开关）变了要重算播放器音量；
+        // 挂/解随本控件 Loaded/Unloaded 成对走——页面实例不常驻，别给设置 VM 拉常驻引用
+        Loaded += (_, _) => AppSettings().PropertyChanged += OnSoundSettingsChanged;
+        Unloaded += (_, _) => AppSettings().PropertyChanged -= OnSoundSettingsChanged;
+
         // MediaPlayer 的事件从媒体线程抛出，一律转回 UI 线程再碰 XAML
         _player.MediaOpened += (_, _) => _ui.TryEnqueue(OnMediaOpened);
         _player.MediaFailed += (_, e) => _ui.TryEnqueue(() => OnMediaFailed(e));
@@ -680,7 +685,7 @@ public sealed partial class MfStageControl : UserControl
             }
         });
         _bgm.PlaybackSession.PlaybackStateChanged += (s, _) => MfLog.Write($"app: 图文 BGM 状态 {s.PlaybackState}");
-        _bgm.Volume = Math.Clamp(Volume, 0, 100) / 100.0;
+        _bgm.Volume = Math.Clamp(Volume, 0, 100) / 100.0 * AppSettings().VideoOutFactor;   // 总闸（总开关×总音量×视频副开关）乘在里面，详见 ApplyVolume
 
         // 面板尺寸变化记一笔就够——拖拽缩放时它每帧都来，逐条同步落盘会把 resize 循环拖慢
         Video.SizeChanged += (_, e) =>
@@ -9134,25 +9139,44 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>
     /// 把音量落实：依赖属性（播放器 + 页面那条绑定）与共享设置 VM（落盘）一起写。
     /// 滑块拖动、点图标静音/解静音都走这一条，别各自写一套。
+    /// 落盘写的是视频那路自己的 <see cref="ViewModels.AppSettingsViewModel.VideoVolume"/>；
+    /// 总闸（总开关/总音量/副开关）不归这条管，它们变了走 <see cref="OnSoundSettingsChanged"/>。
     /// </summary>
     private void CommitVolume(int percent)
     {
         percent = Math.Clamp(percent, 0, 100);
         Volume = percent;
-        AppSettings().Volume = percent;
+        AppSettings().VideoVolume = percent;
     }
 
-    /// <summary>MF 的音量是 0~1 浮点，设置里存的是 0~100 整数百分比，这里换算；候场那条一律静音。</summary>
+    /// <summary>MF 的音量是 0~1 浮点：该路自己的百分比（0~100）乘上总闸门
+    /// （总开关×总音量×视频副开关，见 AppSettingsViewModel.VideoOutFactor），候场那条一律静音。
+    /// 页面上的滑块只表现“该路音量”那一枚，总闸不在这枚控件上出面。</summary>
     private void ApplyVolume()
     {
         int percent = Math.Clamp(Volume, 0, 100);
-        _player.Volume = _standby ? 0 : percent / 100.0;
-        _bgm.Volume = _standby ? 0 : percent / 100.0;   // 图文 BGM 跟主播放器同一份音量
+        double gate = AppSettings().VideoOutFactor;
+        _player.Volume = _standby ? 0 : percent / 100.0 * gate;
+        _bgm.Volume = _standby ? 0 : percent / 100.0 * gate;   // 图文 BGM 跟主播放器同一份音量
 
         // 这条灌下去不会再被当成用户操作：ValueChanged 直接丢（见 OnVolumeSliderChanged），写设置走滑块或点图标
         if (VolumeSlider.Value != percent)
         {
             VolumeSlider.Value = percent;
+        }
+    }
+
+    /// <summary>设置页改了总闸三枚（总开关/总音量/视频副开关），或统一音量联动下别处改了 VideoVolume：
+    /// 它们不经过本控件自己的提交路径，走 VM 的 PropertyChanged 补一发 ApplyVolume（顺带把滑块灌回同步）。
+    /// 挂/解随 Loaded/Unloaded 成对走，不占常驻。</summary>
+    private void OnSoundSettingsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ViewModels.AppSettingsViewModel.SoundOn)
+            or nameof(ViewModels.AppSettingsViewModel.MasterVolume)
+            or nameof(ViewModels.AppSettingsViewModel.VideoSoundOn)
+            or nameof(ViewModels.AppSettingsViewModel.VideoVolume))
+        {
+            ApplyVolume();
         }
     }
 

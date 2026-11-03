@@ -185,16 +185,127 @@ public partial class AppSettingsViewModel : ObservableObject
         return ordered;
     }
 
-    /// <summary>播放音量（0~100）。播放组件按这个值同时设两个声道，换台才不会掉回 100%。</summary>
+    // ── 统一音量（设置 → 播放与缓存）：总开关 / 总音量 / 视频、直播、音乐三路各自的开关与音量 ──
+    // 生效口径：某一路真正出声 = 总开关 × 总音量 × 该路开关 × 该路音量，四枚连乘（0~1 系数）。
+    // 各播放器页面上的音量条读写的是"该路音量"那一枚；总闸那三枚只在设置页出现。
+    // 联动（VolumeLinked，默认开）：任意一处调音量三路一起跟——扇出集中在下面三枚变更钩子里做，
+    // 页面的提交代码（写自己那路）一行不用改；关掉后各写各的，互不牵连。副开关不参与联动。
+
+    /// <summary>声音总开关：关了之后所有出声的地方一律静音（播放与缓存页的总闸）。</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(VolumeText))]
-    public partial int Volume { get; set; } = 100;
+    [NotifyPropertyChangedFor(nameof(MasterFactor), nameof(VideoOutFactor), nameof(LiveOutFactor), nameof(MusicOutFactor),
+        nameof(VideoOutOn), nameof(LiveOutOn), nameof(MusicOutOn), nameof(VideoFactor), nameof(LiveFactor), nameof(MusicFactor))]
+    public partial bool SoundOn { get; set; } = true;
+
+    /// <summary>总音量（0~100）：乘在各路音量前面的那一枚总旋钮。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MasterFactor), nameof(VideoOutFactor), nameof(LiveOutFactor), nameof(MusicOutFactor),
+        nameof(VideoOutOn), nameof(LiveOutOn), nameof(MusicOutOn), nameof(VideoFactor), nameof(LiveFactor), nameof(MusicFactor))]
+    public partial int MasterVolume { get; set; } = 100;
+
+    /// <summary>视频副开关：只管视频与图文 BGM 那一路。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(VideoOutFactor), nameof(VideoOutOn), nameof(VideoFactor))]
+    public partial bool VideoSoundOn { get; set; } = true;
 
     /// <summary>
-    /// 音量条上那行百分比文字（"80%"）：由 Volume 派生，XAML 里 x:Bind 它。
+    /// 视频音量（0~100）。视频页与音量条读写的就是它（MfStageControl.Volume DP 双向绑这一枚），
+    /// 总闸三枚另算——见 <see cref="VideoOutFactor"/>。
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(VideoFactor), nameof(VideoVolumeText))]
+    public partial int VideoVolume { get; set; } = 100;
+
+    /// <summary>直播副开关：只管直播观看页那一路。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LiveOutFactor), nameof(LiveOutOn), nameof(LiveFactor))]
+    public partial bool LiveSoundOn { get; set; } = true;
+
+    /// <summary>直播音量（0~100）。直播间那条音量条读写的就是它。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LiveFactor), nameof(LiveVolumeText))]
+    public partial int LiveVolume { get; set; } = 100;
+
+    /// <summary>音乐副开关：只管音乐页播放与收藏/主页音乐卡展开试听这一路。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MusicOutFactor), nameof(MusicOutOn), nameof(MusicFactor))]
+    public partial bool MusicSoundOn { get; set; } = true;
+
+    /// <summary>音乐音量（0~100）。音乐页与音乐卡上没有音量条，只在这枚卡上改。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MusicFactor))]
+    public partial int MusicVolume { get; set; } = 100;
+
+    /// <summary>
+    /// 统一音量：开着时任意一处调音量三路一起跟（扇出见 <see cref="FollowVolume"/>），
+    /// 关掉后各路用各的。重新打开时不强并三路的现值——从下一次调整起恢复跟随，不覆写用户已调开的数。
+    /// </summary>
+    [ObservableProperty]
+    public partial bool VolumeLinked { get; set; } = true;
+
+    /// <summary>联动扇出的重入闸：LoadFrom 成批灌值与扇出写回另两路时抬起。</summary>
+    private bool _suppressVolumeLink;
+
+    partial void OnVideoVolumeChanged(int value) => FollowVolume(value, nameof(VideoVolume));
+
+    partial void OnLiveVolumeChanged(int value) => FollowVolume(value, nameof(LiveVolume));
+
+    partial void OnMusicVolumeChanged(int value) => FollowVolume(value, nameof(MusicVolume));
+
+    /// <summary>统一音量开着：把这一发扇给另两路（写自己的那发被重入闸挡住不会递归）。
+    /// 关掉则各写各的。这样页面的提交点、设置页滑块、静音图标、滚轮全链路自动跟随，不用各自改。</summary>
+    private void FollowVolume(int value, string source)
+    {
+        if (_suppressVolumeLink || !VolumeLinked)
+        {
+            return;
+        }
+
+        _suppressVolumeLink = true;
+        if (source != nameof(VideoVolume)) VideoVolume = value;
+        if (source != nameof(LiveVolume)) LiveVolume = value;
+        if (source != nameof(MusicVolume)) MusicVolume = value;
+        _suppressVolumeLink = false;
+    }
+
+    /// <summary>总闸系数（0~1）：总开关 × 总音量。所有出声的路都乘在它后面。</summary>
+    public double MasterFactor => SoundOn ? Math.Clamp(MasterVolume, 0, 100) / 100.0 : 0.0;
+
+    /// <summary>视频那路的总闸门（0~1）：总闸 × 视频副开关，<b>不含</b>该路自己的音量滑块。</summary>
+    public double VideoOutFactor => MasterFactor * (VideoSoundOn ? 1.0 : 0.0);
+
+    /// <summary>直播那路的总闸门（0~1）：总闸 × 直播副开关，<b>不含</b>该路自己的音量滑块。</summary>
+    public double LiveOutFactor => MasterFactor * (LiveSoundOn ? 1.0 : 0.0);
+
+    /// <summary>音乐那路的总闸门（0~1）：总闸 × 音乐副开关，<b>不含</b>该路自己的音量。</summary>
+    public double MusicOutFactor => MasterFactor * (MusicSoundOn ? 1.0 : 0.0);
+
+    /// <summary>总闸之下视频那路还出不出声：设置页拿它决定视频滑块亮不亮。</summary>
+    public bool VideoOutOn => VideoOutFactor > 0;
+
+    /// <summary>总闸之下直播那路还出不出声。</summary>
+    public bool LiveOutOn => LiveOutFactor > 0;
+
+    /// <summary>总闸之下音乐那路还出不出声。</summary>
+    public bool MusicOutOn => MusicOutFactor > 0;
+
+    /// <summary>视频那路的生效音量系数（0~1）：总闸 × 副开关 × 该路音量。</summary>
+    public double VideoFactor => VideoOutFactor * Math.Clamp(VideoVolume, 0, 100) / 100.0;
+
+    /// <summary>直播那路的生效音量系数（0~1）：总闸 × 副开关 × 该路音量。</summary>
+    public double LiveFactor => LiveOutFactor * Math.Clamp(LiveVolume, 0, 100) / 100.0;
+
+    /// <summary>音乐那路的生效音量系数（0~1）：总闸 × 副开关 × 该路音量。音乐页与音乐卡直接把它灌给播放器（那边没有音量条）。</summary>
+    public double MusicFactor => MusicOutFactor * Math.Clamp(MusicVolume, 0, 100) / 100.0;
+
+    /// <summary>
+    /// 视频音量条上那行百分比文字（"80%"）：由 VideoVolume 派生，XAML 里 x:Bind 它。
     /// 显示值就该跟着数据走——不要在代码里 <c>VolumeText.Text = …</c> 去戳控件。
     /// </summary>
-    public string VolumeText => Volume + "%";
+    public string VideoVolumeText => VideoVolume + "%";
+
+    /// <summary>直播音量条上那行百分比文字：由 LiveVolume 派生，口径同上。</summary>
+    public string LiveVolumeText => LiveVolume + "%";
 
     /// <summary>自动连播：改成这个值就自动落盘（SettingsViewModel 防抖 500ms），视频页的开关直接绑它。</summary>
     [ObservableProperty]
@@ -303,7 +414,20 @@ public partial class AppSettingsViewModel : ObservableObject
         PageCache = settings.PageCache;
         SelectedPageCacheSize = PageCacheSizes.Find(settings.PageCacheSize);
         ApplyPrefetchKeys(settings.PrefetchPages);
-        Volume = Math.Clamp(settings.Volume, 0, 100);
+        // 统一音量的联动扇出在变更钩子里做；成批灌值时不扇（各读各的盘上值，谁也不顶谁），
+        // VolumeLinked 放到最后赋——从下一发用户调整起才恢复跟随
+        _suppressVolumeLink = true;
+        SoundOn = settings.SoundOn;
+        MasterVolume = Math.Clamp(settings.MasterVolume, 0, 100);
+        VideoSoundOn = settings.VideoSoundOn;
+        // 旧文件没有新键时按旧的那枚 Volume 迁移（视频直播原本共一枚，两路各领一份）
+        VideoVolume = Math.Clamp(settings.VideoVolume ?? settings.Volume, 0, 100);
+        LiveSoundOn = settings.LiveSoundOn;
+        LiveVolume = Math.Clamp(settings.LiveVolume ?? settings.Volume, 0, 100);
+        MusicSoundOn = settings.MusicSoundOn;
+        MusicVolume = Math.Clamp(settings.MusicVolume, 0, 100);
+        _suppressVolumeLink = false;
+        VolumeLinked = settings.VolumeLinked;
         AutoPlay = settings.AutoPlay;
         ImageAutoPlay = settings.ImageAutoPlay;
         ImageLoop = settings.ImageLoop;
@@ -342,7 +466,16 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.PageCache = PageCache;
         settings.PageCacheSize = SelectedPageCacheSize.Tag;
         settings.PrefetchPages = OrderedPrefetchKeys();
-        settings.Volume = Volume;
+        settings.SoundOn = SoundOn;
+        settings.VolumeLinked = VolumeLinked;
+        settings.MasterVolume = MasterVolume;
+        settings.VideoSoundOn = VideoSoundOn;
+        settings.VideoVolume = VideoVolume;
+        settings.LiveSoundOn = LiveSoundOn;
+        settings.LiveVolume = LiveVolume;
+        settings.MusicSoundOn = MusicSoundOn;
+        settings.MusicVolume = MusicVolume;
+        settings.Volume = VideoVolume;   // 旧键镜像：视频那路同步回 Volume，旧版读它不脱节
         settings.AutoPlay = AutoPlay;
         settings.ImageAutoPlay = ImageAutoPlay;
         settings.ImageLoop = ImageLoop;
