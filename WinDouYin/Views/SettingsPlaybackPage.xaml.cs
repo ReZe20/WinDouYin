@@ -16,22 +16,27 @@ public sealed partial class SettingsPlaybackPage : Page, ISettingsLocateTarget
 
     /// <summary>
     /// 顶栏搜索框在设置页里命中这一条时来这儿找回那颗控件（键见 <see cref="SettingsSearchIndex"/>）。
-    /// 音量四卡已收进一张 <see cref="SoundCard"/> 展开卡：总开关/总音量/统一音量在卡面上，
-    /// 三路子项在展开区里——定位子项时顺手替用户展开，不然滚过去只看到一张收着的卡。
+    /// 音量设置收在一张 <see cref="SoundCard"/> 展开卡里：卡面上是主音量条，展开区第一张是
+    /// 统一音量、后面三路各自的音量条；定位展开区里的项时先替用户展开，否则滚过去只看到一张收着的卡。
+    /// 总闸与三路副开关只留在 VM 里（生效系数仍按它们算），界面不再摆开关。
     /// </summary>
     FrameworkElement? ISettingsLocateTarget.FindLocateTarget(string key)
     {
         switch (key)
         {
             case "sound-master":
-            case "sound-linked":
                 SoundCard.IsExpanded = false;
                 return SoundCard;
+            case "sound-linked":
+                SoundCard.IsExpanded = true;
+                return SoundLinkedCard;
             case "sound-video":
             case "sound-live":
             case "sound-music":
                 SoundCard.IsExpanded = true;
                 return SoundCard;
+            case "hardware-decoding":
+                return HardwareDecodingCard;
             case "video-cache":
                 return VideoCacheCard;
             default:
