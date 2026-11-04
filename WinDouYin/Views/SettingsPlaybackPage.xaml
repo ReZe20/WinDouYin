@@ -101,7 +101,7 @@
                        Style="{StaticResource BodyStrongTextBlockStyle}"
                        Margin="4,24,0,4" />
 
-            <!-- 硬解：一枚开关就够，不写 Description（标题已说清，别再挂一串说明）。 -->
+            <!-- 硬解：一枚开关 + 一行生效提示，Description 由 x:Uid 自动取 resw 里的同名键。 -->
             <controls:SettingsCard x:Name="HardwareDecodingCard"
                                    x:Uid="Settings_HardwareDecoding">
                 <controls:SettingsCard.HeaderIcon>

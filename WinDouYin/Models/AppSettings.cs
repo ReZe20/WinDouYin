@@ -132,9 +132,13 @@ public class AppSettings
     public string QualityKey { get; set; } = string.Empty;
 
     /// <summary>
-    /// 要不要优先用显卡硬解视频（默认开）。关掉 = 只用 CPU 软解，兼容性优先。
-    /// <b>当前播放核（MfStageControl 的 MediaPlayerElement）仍由 Windows 自己指派解码方式</b>：
-    /// 这一枚只落盘与展示，等播放内核接入按卡解码后才会真正生效，设置卡描述里如实写了这一点。
+    /// 要不要用显卡硬解视频（默认开）。
+    /// 开：MediaPlayerElement + Media Foundation 自己渲染，系统可以走 DXVA 硬解；
+    /// 关：整条播放链换成 libVLC（--avcodec-hw=none）纯 CPU 解码，MF 的源当场清掉，
+    /// 帧经 vmem 回调交给 VlcFramePresenter 用 XAML Image 显示，声音也由 libVLC 出。
+    /// 启动时按这枚值定一次，运行期改开关会热切换并重新加载当前视频（设置卡已写明）。
+    /// WinRT MediaPlayer 没有公开的硬解开关（Microsoft Q&A 534095 官方答复），所以只能换内核，
+    /// 不是给解码器下一条软解指令。代价：随包多带 libVLC 的运行库与插件，首次启用要初始化一次。
     /// 旧键 <c>VideoDecoder</c>（Auto / 显卡 LUID / Software）已废弃，老配置里残留的这一格会被忽略。
     /// </summary>
     public bool UseHardwareDecoding { get; set; } = true;

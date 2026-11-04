@@ -1,5 +1,6 @@
 
 using WinDouYin.Contracts;
+using WinDouYin.Controls;
 using System.Diagnostics;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
@@ -31,7 +32,7 @@ public sealed partial class MiniPlayerWindow : Window
     public static MiniPlayerWindow? Current { get; private set; }
 
     /// <summary>这条小窗放的是哪条播放器：舞台靠它认"小窗是不是自己开的"（是的话换台不该把它收掉）。</summary>
-    public MediaPlayer Player => _player;
+    public StagePlayer Player => _player;
 
     /// <summary>客户区尺寸的兜底值：设置里没记过就用它。</summary>
     private const int ClientWidth = 400;
@@ -50,7 +51,7 @@ public sealed partial class MiniPlayerWindow : Window
     /// <summary>控制条收起时往下让开的距离（够它滑出画面）。</summary>
     private const double HiddenOffset = 46;
 
-    private readonly MediaPlayer _player;
+    private readonly StagePlayer _player;
     private readonly Action _returnToHost;
 
     /// <summary>尺寸变了报给宿主记住（宿主写进设置，随设置落盘）。</summary>
@@ -68,7 +69,7 @@ public sealed partial class MiniPlayerWindow : Window
     /// <summary>鼠标不动这么久就把控制条收起来。</summary>
     private readonly DispatcherQueueTimer _idle;
 
-    private readonly TypedEventHandler<MediaPlaybackSession, object> _stateChanged;
+    private readonly Action _stateChanged;
 
     /// <summary>控制条现在露着吗。</summary>
     private bool _chromeShown;
@@ -91,7 +92,7 @@ public sealed partial class MiniPlayerWindow : Window
     private string? _adoptedTemp;
 
     public MiniPlayerWindow(
-        MediaPlayer player,
+        StagePlayer player,
         string author,
         int initialWidth,
         int initialHeight,
@@ -106,7 +107,17 @@ public sealed partial class MiniPlayerWindow : Window
         Title = string.IsNullOrWhiteSpace(author)
             ? Strings.Get("Mini_Title")
             : string.Format(Strings.Get("Mini_TitleWithAuthor"), author);
-        Video.SetMediaPlayer(player);
+        Video.SetMediaPlayer(player.Mf);
+
+        // 关硬解时画面由 libVLC 的软帧出口出；主舞台与小窗共用同一枚解码器，换手只换 sink。
+        // 模式是启动时定死的，直接问门面，别再读 VM——运行期改过设置但没重启时两者会不一致。
+        bool software = player.Software;
+        if (software)
+        {
+            player.AttachSink(SoftwareFrame);
+        }
+
+        Video.Visibility = software ? Visibility.Collapsed : Visibility.Visible;
 
         AppWindow window = AppWindow;
         if (window.Presenter is OverlappedPresenter presenter)
@@ -152,8 +163,8 @@ public sealed partial class MiniPlayerWindow : Window
 #endif
 
         // 播放状态变了就刷一次图标（事件从媒体线程来，转回 UI）
-        _stateChanged = (_, _) => DispatcherQueue.TryEnqueue(Refresh);
-        player.PlaybackSession.PlaybackStateChanged += _stateChanged;
+        _stateChanged = () => DispatcherQueue.TryEnqueue(Refresh);
+        player.StateChanged += _stateChanged;
 
         // 进度不靠媒体事件：按 250ms 主动读，和舞台那边一个节奏
         _tick = DispatcherQueue.CreateTimer();
@@ -207,10 +218,12 @@ public sealed partial class MiniPlayerWindow : Window
 
         Closed += (_, _) =>
         {
+            player.AttachSink(null);
+            SoftwareFrame.Clear();
             _tick.Stop();
             _watchLastMs = 0;
             UsageStore.Flush();   // 小窗关掉这一下把还没落盘的观看秒数写掉
-            player.PlaybackSession.PlaybackStateChanged -= _stateChanged;
+            player.StateChanged -= _stateChanged;
             if (Current == this)
             {
                 Current = null;
@@ -315,7 +328,7 @@ public sealed partial class MiniPlayerWindow : Window
             return;
         }
 
-        MediaPlaybackSession session = _player.PlaybackSession;
+        var session = _player.PlaybackSession;
         AccumulateWatchTime(session);
         double total = session.NaturalDuration.TotalSeconds;
         double seconds = session.Position.TotalSeconds;
@@ -340,7 +353,7 @@ public sealed partial class MiniPlayerWindow : Window
     /// 使用账本：小窗里实际播放了多久。舞台把小窗开着时自己不计时（见 MfStageControl.AccumulateWatchTime），
     /// 页面拆掉、播放器整套交给小窗之后也由这里接着记——不然挂在小窗看一小时，热力图上会是空的。
     /// </summary>
-    private void AccumulateWatchTime(MediaPlaybackSession session)
+    private void AccumulateWatchTime(StageSession session)
     {
         if (_closed || session.PlaybackState != MediaPlaybackState.Playing)
         {

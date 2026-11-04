@@ -41,8 +41,8 @@ public static class SettingsSearchIndex
         new("sound-video", 2, "Settings_SoundVideo/Header", "Settings_SoundVideo/Description", "Settings_Playback/Text"),
         new("sound-live", 2, "Settings_SoundLive/Header", "Settings_SoundLive/Description", "Settings_Playback/Text"),
         new("sound-music", 2, "Settings_SoundMusic/Header", "Settings_SoundMusic/Description", "Settings_Playback/Text"),
-        // 硬解这枚卡不写 Description：给空串，搜索候选会把次要那行整行收掉（见 ScopedSearchHit）
-        new("hardware-decoding", 2, "Settings_HardwareDecoding/Header", string.Empty, "Settings_Playback/Text"),
+        // 硬解这枚卡只挂一行生效提示，搜索候选也把它带上（见 ScopedSearchHit）
+        new("hardware-decoding", 2, "Settings_HardwareDecoding/Header", "Settings_HardwareDecoding/Description", "Settings_Playback/Text"),
         new("video-cache", 2, "Settings_VideoCache/Header", "Settings_VideoCache/Description", "Settings_Playback/Text"),
         new("mcp-enable", 3, "Settings_McpEnable/Header", "Settings_McpEnable/Description", "Settings_Mcp/Text"),
         new("mcp-access-config", 3, "Settings_McpAccessHeader/Text", "Settings_McpPerClientConfig/Text", "Settings_Mcp/Text"),

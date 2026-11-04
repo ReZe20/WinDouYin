@@ -297,10 +297,10 @@ public sealed partial class MfStageControl : UserControl
     internal static void NoteWindowResize() => _lastWindowResizeMs = Environment.TickCount64;
 
     /// <summary>
-    /// WinUI3 自带的播放核：MediaPlayerElement + Windows.Media.Playback.MediaPlayer（Media Foundation）。
-    /// 合成与交换链的拼装由 MediaPlayerElement 自己管，应用侧不参与。
+    /// 播放核门面：开硬解走 MediaPlayerElement（Media Foundation），关硬解走 libVLC 纯 CPU 软解。
+    /// 业务侧一律读写 <see cref="StagePlayer.PlaybackSession"/>，两种后端的差异由门面抹平。
     /// </summary>
-    private readonly MediaPlayer _player = new();
+    private readonly StagePlayer _player = new();
 
     /// <summary>
     /// 图文帖的 BGM 专用播放器：纯音频，不挂任何元素。**不能借上面那个 <see cref="_player"/> 放**——
@@ -655,20 +655,34 @@ public sealed partial class MfStageControl : UserControl
 
         MfLog.Open();
 
+        // 启动时先按设置定一次模式（XAML 装载期间就要有正确状态）；
+        // 运行期改开关由 ApplyDecodingMode 负责热切换。
+        _player.SetMode(!AppSettings().UseHardwareDecoding);
+
         // 播放核现在就建：MediaPlayerElement 不等任何初始化回调，组合它自己管
-        Video.SetMediaPlayer(_player);
+        Video.SetMediaPlayer(_player.Mf);
         Video.Loaded += (_, _) => MfLog.Write($"app: 舞台 Loaded {Video.ActualWidth:F0}x{Video.ActualHeight:F0}");
 
         // 统一音量的总闸那三枚（总开关/总音量/视频副开关）变了要重算播放器音量；
         // 挂/解随本控件 Loaded/Unloaded 成对走——页面实例不常驻，别给设置 VM 拉常驻引用
-        Loaded += (_, _) => AppSettings().PropertyChanged += OnSoundSettingsChanged;
-        Unloaded += (_, _) => AppSettings().PropertyChanged -= OnSoundSettingsChanged;
+        Loaded += (_, _) =>
+        {
+            AppSettings().PropertyChanged += OnSoundSettingsChanged;
+            // 切页签回来只是把软帧出口接回；模式没变就不必重开正在播的流
+            ApplyDecodingMode(reloadOnChange: false);
+        };
+        Unloaded += (_, _) =>
+        {
+            AppSettings().PropertyChanged -= OnSoundSettingsChanged;
+            _player.AttachSink(null);
+            SoftwareFrame.Clear();
+        };
 
-        // MediaPlayer 的事件从媒体线程抛出，一律转回 UI 线程再碰 XAML
-        _player.MediaOpened += (_, _) => _ui.TryEnqueue(OnMediaOpened);
-        _player.MediaFailed += (_, e) => _ui.TryEnqueue(() => OnMediaFailed(e));
-        _player.MediaEnded += (_, _) => _ui.TryEnqueue(OnEndReached);
-        _player.PlaybackSession.PlaybackStateChanged += (_, _) => _ui.TryEnqueue(OnPlaybackState);
+        // 两个后端的媒体事件都由门面统一转回 UI 线程再碰 XAML
+        _player.Opened += () => _ui.TryEnqueue(OnMediaOpened);
+        _player.Failed += detail => _ui.TryEnqueue(() => OnError(detail));
+        _player.Ended += () => _ui.TryEnqueue(OnEndReached);
+        _player.StateChanged += () => _ui.TryEnqueue(OnPlaybackState);
 
         // BGM：整首循环（图文帖可能比一首歌长），失败只记一行——图上不该为此弹任何东西
         _bgm.IsLoopingEnabled = true;
@@ -1755,7 +1769,7 @@ public sealed partial class MfStageControl : UserControl
 
         // 主视频在图文里已经卸了源（见 Load），整块收起来：图文层现在是透明的，
         // 别让它那块没有画面的元素垫在底下（有没有底色不该靠猜）
-        Video.Visibility = image ? Visibility.Collapsed : Visibility.Visible;
+        SyncVideoVisibility(image);
 
         // 图文帖没有弹幕：开关、输入框、表情、发送、设置（含弹幕列表）与右侧「清屏」整组收起
         Visibility danmaku = image ? Visibility.Collapsed : Visibility.Visible;
@@ -2927,7 +2941,7 @@ public sealed partial class MfStageControl : UserControl
         _tempPath = tempPath;
         _stayPaused = stayPaused;   // 暂停着换的档：交给 Playing 那一档收尾（位置跳完再停画面）
         MfLog.Write("app: Play " + UrlStub(url));
-        _player.Source = media;
+        _player.Open(media, url);
 
         // 期限从"源落下"起算：装载自己花掉的网络时间不该吃掉这一跳的窗口
         _resumeDeadlineMs = Environment.TickCount64 + ResumeDeadlineMs;
@@ -3050,6 +3064,7 @@ public sealed partial class MfStageControl : UserControl
         var session = _player.PlaybackSession;
         MfLog.Write($"app: MediaOpened 总长 {session.NaturalDuration.TotalSeconds:F1}s · 画面 {session.NaturalVideoWidth}x{session.NaturalVideoHeight}");
 
+        // 软解模式下画布由 vmem 的 OnFormat 按真实帧尺寸建，不在这里按 session 的自然尺寸猜
         // 媒体开出来 = 可以跳了：换档那条路的第二次机会（管线咽掉的那一跳在这里补上）
         _resumeMediaOpened = true;
         ApplyResumeSeek("MediaOpened");
@@ -3130,6 +3145,16 @@ public sealed partial class MfStageControl : UserControl
 
         if (state == MediaPlaybackState.Playing)
         {
+            // 候场：媒体开出来、首帧解好就停住。这一步必须放在 _opening 判断之前——
+            // libVLC 缓冲恢复会重复抛 Playing，那时 _opening 已是 false，下面那条
+            // 「!_opening → return」会把候场流放过去：它便一直解码、一直占着 aout，
+            // 还周期性把音量压成 0（§41：软解播放一会没音频）。
+            if (_standby)
+            {
+                _player.Pause();
+                return;
+            }
+
             // 不管是新装载落地，还是从暂停/候场恢复：250ms 刷表这一拍都必须活着。
             // 它被 Paused 停过表，这里不拉回来就是"进度条有概率不动"——恢复播放永远会走到这一档。
             _transport.Start();
@@ -3159,12 +3184,6 @@ public sealed partial class MfStageControl : UserControl
             if (_stayPaused)
             {
                 _stayPaused = false;
-                _player.Pause();
-            }
-
-            // 候场：媒体已经开出来、首帧解好了，停在这一帧上等上场
-            if (_standby)
-            {
                 _player.Pause();
             }
 
@@ -3621,17 +3640,24 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        MediaPlaybackSession session = _player.PlaybackSession;
-        double position = session.Position.TotalSeconds;
-        double total = session.NaturalDuration.TotalSeconds;
+        Toast("正在重新加载视频…");
+        ReloadCurrent();
+    }
+
+    /// <summary>记住位置与播/停状态后重开一遍当前地址（右键重载、硬解热切换都走它）。</summary>
+    private void ReloadCurrent(double? positionOverride = null, double? totalOverride = null, bool? pausedOverride = null)
+    {
+        string url = _playing;
+        var session = _player.PlaybackSession;
+        double position = positionOverride ?? session.Position.TotalSeconds;
+        double total = totalOverride ?? session.NaturalDuration.TotalSeconds;
         if (position > 0 && total > 0.5)
         {
             RememberProgress(url, position, total);
         }
 
-        _pauseNextLoad = session.PlaybackState == MediaPlaybackState.Paused;
+        _pauseNextLoad = pausedOverride ?? (session.PlaybackState == MediaPlaybackState.Paused);
         _playing = string.Empty;
-        Toast("正在重新加载视频…");
         Load(url);
     }
 
@@ -6213,7 +6239,7 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private void SwitchTo(string url)
     {
-        MediaPlaybackSession session = _player.PlaybackSession;
+        var session = _player.PlaybackSession;
         string wasStub = _playing.Length > 0 ? UrlStub(_playing) : string.Empty;
         bool sameVideo = wasStub.Contains("video_id=", StringComparison.Ordinal) && wasStub == UrlStub(url);
         double position = session.Position.TotalSeconds;
@@ -6418,6 +6444,10 @@ public sealed partial class MfStageControl : UserControl
                 AppSettings().MiniHeight = height;
             });
 
+        // 软帧出口换手：主舞台先摘掉 sink，小窗构造里挂上自己的那枚（播放器模式不动）
+        _player.AttachSink(null);
+        SoftwareFrame.Clear();
+
         try
         {
             // MediaPlayer 这个属性在 WinUI 里是只读的，松手得走 SetMediaPlayer；
@@ -6443,7 +6473,8 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        Video.SetMediaPlayer(_player);
+        Video.SetMediaPlayer(_player.Mf);
+        ApplyDecodingMode(reloadOnChange: false);   // 只是把软帧出口接回来，不必重开流
         UpdatePipIcon();
     }
 
@@ -9171,12 +9202,73 @@ public sealed partial class MfStageControl : UserControl
     /// 挂/解随 Loaded/Unloaded 成对走，不占常驻。</summary>
     private void OnSoundSettingsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        // 硬解开关热切换：换后端 + 重开当前流（位置/时长/播停由 ApplyDecodingMode 先捞出来）
         if (e.PropertyName is nameof(ViewModels.AppSettingsViewModel.SoundOn)
             or nameof(ViewModels.AppSettingsViewModel.MasterVolume)
             or nameof(ViewModels.AppSettingsViewModel.VideoSoundOn)
             or nameof(ViewModels.AppSettingsViewModel.VideoVolume))
         {
             ApplyVolume();
+        }
+        else if (e.PropertyName == nameof(ViewModels.AppSettingsViewModel.UseHardwareDecoding))
+        {
+            ApplyDecodingMode();
+        }
+    }
+
+    /// <summary>
+    /// 视频层的可见性由两处共同决定：图文帖盖着它、关硬解时软帧出口接手，都得收起来。
+    /// 参数给的是「正在切到图文/视频」；不给就读图文层当下的状态。
+    /// </summary>
+    private void SyncVideoVisibility(bool? imageMode = null)
+    {
+        bool image = imageMode ?? (ImageGallery.Visibility == Visibility.Visible);
+        Video.Visibility = _player.Software || image
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+    }
+
+    /// <summary>
+    /// 解码模式落地：开 → MediaPlayerElement 自己渲染（系统可以走 DXVA）；
+    /// 关 → 整条播放链换成 libVLC --avcodec-hw=none，MF 的源当场清掉（不清就还在后台硬解）。
+    /// 启动时构造里已按设置定过一次，这里 changed=false 时只把画面出口接回，不打断播放；
+    /// 运行期改开关（changed=true）才换内核并重开当前流。
+    /// </summary>
+    private void ApplyDecodingMode(bool reloadOnChange = true)
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        bool software = !AppSettings().UseHardwareDecoding;
+        bool changed = _player.Software != software;
+        // 切模式会把 PlaybackSession 指向另一套后端，先把旧后端的位置/时长/播停捞出来
+        double position = 0;
+        double total = 0;
+        bool paused = false;
+        if (changed)
+        {
+            var before = _player.PlaybackSession;
+            position = before.Position.TotalSeconds;
+            total = before.NaturalDuration.TotalSeconds;
+            paused = before.PlaybackState != MediaPlaybackState.Playing;
+        }
+
+        _player.SetMode(software);
+        _player.AttachSink(software ? SoftwareFrame : null);
+        if (!software)
+        {
+            SoftwareFrame.Clear();
+        }
+
+        SyncVideoVisibility();
+
+        // 换的是解码内核：重开当前地址，把捞出来的现场传进去，续播点和播/停都不丢
+        if (reloadOnChange && changed && _player.Source is not null && _playing.Length > 0
+            && !_playing.StartsWith(ImageScheme, StringComparison.Ordinal))
+        {
+            ReloadCurrent(position, total, paused);
         }
     }
 
