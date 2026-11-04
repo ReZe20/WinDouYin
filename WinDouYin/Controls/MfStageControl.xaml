@@ -501,6 +501,9 @@
                                     Stretch="Uniform"
                                     HorizontalAlignment="Stretch"
                                     VerticalAlignment="Stretch" />
+                <!-- 关硬解时整条播放链换成 libVLC 软解，画面由它接手出画 -->
+                <controls:VlcFramePresenter x:Name="SoftwareFrame"
+                                            Visibility="Collapsed" />
             </Grid>
 
             <!-- 图文层：图文帖（imagepost://）不走 MF 播放器，图铺满整层显示。

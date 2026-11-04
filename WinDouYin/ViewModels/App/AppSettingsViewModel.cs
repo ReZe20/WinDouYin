@@ -361,9 +361,8 @@ public partial class AppSettingsViewModel : ObservableObject
     // ==== 硬解开关（设置 → 播放与缓存）====
 
     /// <summary>
-    /// 要不要优先用显卡硬解视频（默认开）：改它即防抖落盘。
-    /// <b>当前播放核（MediaPlayerElement）尚未消费这一枚</b>，Windows 仍在自己指派解码方式，
-    /// 生效待播放内核接入；设置卡描述里如实写了这一点。
+    /// 要不要用显卡硬解视频（默认开）：改它即防抖落盘，并触发舞台热切换解码内核
+    /// （换后端 + 重新加载当前视频，位置与播/停都留着）。设置卡已写明这条提示。
     /// </summary>
     [ObservableProperty]
     public partial bool UseHardwareDecoding { get; set; } = true;

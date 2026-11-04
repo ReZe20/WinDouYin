@@ -247,6 +247,9 @@
   <data name="Settings_HardwareDecoding.Header" xml:space="preserve">
     <value>用显卡硬解视频</value>
   </data>
+  <data name="Settings_HardwareDecoding.Description" xml:space="preserve">
+    <value>切换后会重新加载当前视频</value>
+  </data>
   <data name="Settings_ResetHeader.Text" xml:space="preserve">
     <value>重置设置</value>
   </data>

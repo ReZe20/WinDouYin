@@ -114,6 +114,14 @@
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="CommunityToolkit.WinUI.Controls.SettingsControls" Version="8.2.251219" />
+    <!--
+      真软解后端：只用 LibVLCSharp 的 Core API + vmem 回调自己上屏。
+      **故意不引 LibVLCSharp.WinUI**：§5 记过它的 VideoView 会另开顶层窗口盖住 XAML 弹幕层，
+      且拖进 SharpDX 一串 dll（当年 AOT 包 236MB→344MB、5 条裁剪警告都来自它）。
+      VideoLAN.LibVLC.Windows 只提供 libvlc.dll / libvlccore.dll / plugins，由 vmem 取帧。
+    -->
+    <PackageReference Include="LibVLCSharp" Version="3.10.1" />
+    <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2705" />
     <!--
