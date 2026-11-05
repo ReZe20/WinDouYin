@@ -147,10 +147,26 @@ internal static unsafe class ManagedIStream
             Stream stream = StreamOf(self);
             lock (stream)
             {
-                int read = stream.Read(new Span<byte>(pv, checked((int)cb)));
+                // Stream.Read 只承诺「最多读 count 字节」，网络 Range 流经常一次只给一块。
+                // COM IStream::Read 的契约是尽量读满 cb（只有 EOF 才允许短读），
+                // MF 的 IMFByteStream 会把短读当成「数据不足」，mp4 索引直接解析失败
+                // （实测 0xC00D36E5 MF_E_UNSUPPORTED_BYTESTREAM_TYPE）。所以这里必须循环拼满。
+                var target = new Span<byte>(pv, checked((int)cb));
+                int total = 0;
+                while (total < target.Length)
+                {
+                    int read = stream.Read(target[total..]);
+                    if (read <= 0)
+                    {
+                        break;   // EOF
+                    }
+
+                    total += read;
+                }
+
                 if (pcbRead is not null)
                 {
-                    *pcbRead = (uint)read;
+                    *pcbRead = (uint)total;
                 }
             }
 

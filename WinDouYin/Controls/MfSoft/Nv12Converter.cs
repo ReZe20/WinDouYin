@@ -78,18 +78,22 @@ internal static unsafe class Nv12Converter
     /// <summary>
     /// UV 平面相对 buffer 起点的字节偏移。
     ///
-    /// 坑：MF 的 NV12 缓冲**不是紧凑布局**。1080p 实测 Y 平面占 1088 行（1080 按 16 行向上对齐），
-    /// 1080–1087 是 8 行零填充，UV 从第 1088 行才开始；UV 平面本身也按 16 行对齐（540 → 544）。
-    /// 按「Y 后面紧跟 UV」去读，顶部几行色度会读成 0，画面表现为一条纯绿横条。
+    /// 坑：MF 的 NV12 缓冲**不是紧凑布局**。Y 平面按 16 行对齐，UV 从对齐后的那一行开始：
+    /// 1080p 实测 Y 占 1088 行（1080–1087 是零填充）、整块缓冲 1632 行；
+    /// 640x360 实测 Y 占 368 行、整块缓冲 552 行。两者都是「紧凑 1.5h 行 + 12 行」。
+    /// 按「Y 后面紧跟 UV」去读，色度会读进 Y 的零填充区（U=V=0），画面顶部一条纯绿横条。
     ///
-    /// 兜底：若对齐后的布局装不进 buffer（说明这个解码器给的是紧凑缓冲），退回 height*stride。
+    /// 判定只看「对齐后的 Y 起点 + 紧凑 UV 行数」能否装进 buffer。
+    /// 不能拿「UV 也按 16 行对齐」去算总行数：360p 的 UV 是 184 行（按 8 对齐）而非 192，
+    /// 那样会把真实缓冲误判成紧凑布局、退回 height*stride，正好踩中上面那个坑。
+    /// 真装不下（说明这个解码器给的是紧凑缓冲）才退回 height*stride。
     /// </summary>
     public static long UvOffset(int height, int stride, long bufferLength)
     {
         long aligned = (height + 15) & ~15;
-        long uvRows = (((height + 1) / 2) + 15) & ~15;
+        long uvRowsMin = (height + 1) / 2;
         long offset = aligned * stride;
-        return offset + uvRows * stride <= bufferLength ? offset : (long)height * stride;
+        return offset + uvRowsMin * stride <= bufferLength ? offset : (long)height * stride;
     }
 
     /// <summary>整帧转换。<paramref name="bufferLength"/> 用来判定 UV 平面是否按 16 行对齐。</summary>
@@ -99,9 +103,27 @@ internal static unsafe class Nv12Converter
         nint dst, int dstStride,
         YuvMatrix matrix, bool fullRange)
     {
+        // 防越界：NV12 的宽高必须是偶数，UV 行与 Y 行同宽。
+        // 调用方（ConfigureNv12）已校验过，这里再挡一道：本函数直接写非托管指针，
+        // 少了这道检查，非法尺寸会静默越界读写而不是报错。
+        if (width <= 0 || height <= 0 || (width & 1) != 0 || (height & 1) != 0
+            || srcStride < width || dstStride < width * 4)
+        {
+            throw new ArgumentOutOfRangeException(nameof(width),
+                $"非法 NV12 尺寸 {width}x{height} srcStride={srcStride} dstStride={dstStride}");
+        }
+
+        long uvOffset = UvOffset(height, srcStride, bufferLength);
+        long uvNeeded = uvOffset + (long)((height + 1) / 2) * srcStride;
+        if (uvNeeded > bufferLength)
+        {
+            throw new ArgumentOutOfRangeException(nameof(bufferLength),
+                $"NV12 缓冲不足：需要 {uvNeeded} 字节，实际 {bufferLength}");
+        }
+
         Coef coef = Coef.Create(matrix, fullRange);
         nint yPlane = buffer;
-        nint uvPlane = buffer + (nint)UvOffset(height, srcStride, bufferLength);
+        nint uvPlane = buffer + (nint)uvOffset;
 
         for (int row = 0; row < height; row++)
         {

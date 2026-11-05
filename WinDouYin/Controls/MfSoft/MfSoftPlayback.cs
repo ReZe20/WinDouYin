@@ -63,6 +63,8 @@ public sealed partial class MfSoftPlayback : IDisposable
     private VlcFramePresenter? _sink;
     private int _width;
     private int _height;
+    /// <summary>当前这一版画帧所需的字节数。UI 回调归还帧缓冲时要按它过滤旧尺寸的数组。</summary>
+    private volatile int _frameLength;
     private double _durationSeconds;
     private double _positionSeconds;
     private long _clockWall;
@@ -165,6 +167,7 @@ public sealed partial class MfSoftPlayback : IDisposable
             _durationSeconds = 0;
             _width = 0;
             _height = 0;
+            _frameLength = 0;
             _frameSeq = 0;
             _freeFrames.Clear();
             _state = MediaPlaybackState.Opening;
@@ -230,6 +233,9 @@ public sealed partial class MfSoftPlayback : IDisposable
         Interlocked.Exchange(ref _pendingSeek, target);
         Volatile.Write(ref _discardBefore, target);
         _positionSeconds = target;
+        // 播放钟必须一起拨过去。只改 _positionSeconds 的话，非暂停态的 Position getter
+        // 会走 CurrentMediaSeconds() 按旧钟重新算一遍，seek 后进度条立刻弹回原处。
+        ResetClock(target);
     }
 
     public void Dispose()
@@ -359,7 +365,7 @@ public sealed partial class MfSoftPlayback : IDisposable
                 Opened?.Invoke();
             });
 
-            PrepareFramePool(width, height);
+            PrepareFramePool(width, height, token);
             ReadLoop(reader, width, height, stride, matrix, fullRange, token);
         }
         catch (Exception ex)
@@ -508,9 +514,15 @@ public sealed partial class MfSoftPlayback : IDisposable
         return width > 0 && height > 0 && width % 2 == 0 && height % 2 == 0;
     }
 
-    private void PrepareFramePool(int width, int height)
+    private void PrepareFramePool(int width, int height, RunToken token)
     {
+        if (token.Stop)
+        {
+            return;   // 已被下一次 Open 取代，别把旧尺寸的数组塞进新池
+        }
+
         int length = width * height * 4;
+        _frameLength = length;
         for (int i = 0; i < FramePoolSize; i++)
         {
             _freeFrames.Add(new byte[length]);
@@ -520,6 +532,16 @@ public sealed partial class MfSoftPlayback : IDisposable
     private unsafe void ReadLoop(
         nint reader, int width, int height, int stride, YuvMatrix matrix, bool fullRange, RunToken token)
     {
+        // 归还时按「当前这一版」的长度过滤：上一次 Open 的 UI 回调晚到时，
+        // 不能把旧尺寸的数组放进新池（TryTake 那边还有一道同样的检查）。
+        void ReturnFrame(byte[] buffer)
+        {
+            if (buffer.Length == _frameLength)
+            {
+                _freeFrames.Add(buffer);
+            }
+        }
+
         bool first = true;
         while (!token.Stop)
         {
@@ -543,6 +565,14 @@ public sealed partial class MfSoftPlayback : IDisposable
             if (hr < 0)
             {
                 ReportFailure(token, $"ReadSample 失败 {MfNative.HResult(hr)}");
+                return;
+            }
+
+            if ((flags & MfNative.ReaderFlagError) != 0)
+            {
+                // 0x1 是 ERROR 不是 EOS：以前把它当播完，真错误会被静默吞掉
+                Release(ref sample);
+                ReportFailure(token, $"Source Reader 报告流错误（flags 0x{flags:X}）");
                 return;
             }
 
@@ -603,6 +633,14 @@ public sealed partial class MfSoftPlayback : IDisposable
                 continue;   // UI 还没画完，丢这一帧，不堆积
             }
 
+            if (frame.Length != _frameLength)
+            {
+                // 快速换台且前后分辨率不同时，上一次 Open 的 UI 回调可能刚把旧尺寸数组还进池。
+                // 拿它当新尺寸的 dst 会让 Nv12Converter 直接写越界，必须丢掉且不归还。
+                Release(ref sample);
+                continue;
+            }
+
             bool drawn = false;
             if (MfNative.ConvertToContiguousBuffer(sample, out nint buffer) >= 0 && buffer != 0)
             {
@@ -629,7 +667,7 @@ public sealed partial class MfSoftPlayback : IDisposable
 
             if (!drawn)
             {
-                _freeFrames.Add(frame);
+                ReturnFrame(frame);
                 continue;
             }
 
@@ -642,10 +680,10 @@ public sealed partial class MfSoftPlayback : IDisposable
                         sink.DrawFrame(frame, width, height);
                     }
 
-                    _freeFrames.Add(frame);
+                    ReturnFrame(frame);
                 }))
             {
-                _freeFrames.Add(frame);
+                ReturnFrame(frame);
             }
 
             if (first)
