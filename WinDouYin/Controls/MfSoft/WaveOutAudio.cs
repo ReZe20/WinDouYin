@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 
 namespace WinDouYin.Controls.MfSoft;
 
@@ -96,6 +96,8 @@ internal sealed unsafe partial class WaveOutAudio : IDisposable
         public bool InFlight;
     }
 
+    private static int _nextId;
+    private readonly int _id = Interlocked.Increment(ref _nextId);
     private readonly Chunk[] _chunks = new Chunk[ChunkCount];
     private nint _handle;
     private uint _bytesPerSecond;
@@ -151,7 +153,7 @@ internal sealed unsafe partial class WaveOutAudio : IDisposable
         uint hr = waveOutOpen(out _handle, WaveMapper, ref format, 0, 0, 0);
         if (hr != 0 || _handle == 0)
         {
-            MfLog.Write($"mfsoft: waveOutOpen 失败 0x{hr:X}（{channels}ch/{sampleRate}Hz）");
+            MfLog.Write($"mfsoft: #{_id} waveOutOpen 失败 0x{hr:X}（{channels}ch/{sampleRate}Hz）");
             _handle = 0;
             return false;
         }
@@ -159,7 +161,7 @@ internal sealed unsafe partial class WaveOutAudio : IDisposable
         _bytesPerSecond = format.AvgBytesPerSec;
         _startMedia = startMediaSeconds;
         _startBytes = 0;
-        uint capacity = Math.Max(_bytesPerSecond / 10, 4096);   // 每块约 100ms
+        uint capacity = Math.Max(_bytesPerSecond / 8, 16384);   // 每块约 125ms，且不小于 16KB（44.1kHz 立体声一个样本就可能 16KB）
         for (int i = 0; i < ChunkCount; i++)
         {
             nint data = (nint)NativeMemory.AllocZeroed(capacity);
@@ -169,7 +171,7 @@ internal sealed unsafe partial class WaveOutAudio : IDisposable
         }
 
         ApplyVolume();
-        MfLog.Write($"mfsoft: 音频已开 {channels}ch/{sampleRate}Hz/16bit · 缓冲 {ChunkCount}×{capacity} 字节");
+        MfLog.Write($"mfsoft: #{_id} 音频已开 {channels}ch/{sampleRate}Hz/16bit · 缓冲 {ChunkCount}×{capacity} 字节 · 起始增益 {_volume:F2}");
         return true;
     }
 
@@ -196,10 +198,16 @@ internal sealed unsafe partial class WaveOutAudio : IDisposable
         }
 
         uint hr = waveOutSetVolume(_handle, 0xFFFFFFFF);
-        MfLog.Write($"mfsoft: waveOutSetVolume 100% hr=0x{hr:X}（音量走软件增益）");
+        MfLog.Write($"mfsoft: #{_id} waveOutSetVolume 100% hr=0x{hr:X}（音量走软件增益）");
     }
 
-    /// <summary>把一段 PCM 写进空闲缓冲。返回 false 表示缓冲全忙，调用方稍后重试。</summary>
+    /// <summary>
+    /// 把一段 PCM 写进空闲缓冲。返回 false 表示一个空块都没拿到，调用方稍后重试。
+    ///
+    /// 样本可能比单块容量大（44.1kHz 立体声一个 4096 帧样本就是 16KB），
+    /// 所以这里按块循环切分；早先「一次只写 min(length, 容量)」会把超出部分直接丢掉，
+    /// 表现为持续的噼啪声与「送出的字节少于实时所需」。
+    /// </summary>
     public bool Write(nint source, uint length)
     {
         if (_handle == 0 || source == 0 || length == 0)
@@ -207,29 +215,63 @@ internal sealed unsafe partial class WaveOutAudio : IDisposable
             return false;
         }
 
-        Reclaim();
-        Chunk? free = null;
-        foreach (Chunk chunk in _chunks)
+        uint remaining = length;
+        nint cursor = source;
+        bool wroteAny = false;
+
+        while (remaining > 0)
         {
-            if (!chunk.InFlight)
+            Reclaim();
+            Chunk? free = null;
+            foreach (Chunk chunk in _chunks)
             {
-                free = chunk;
+                if (!chunk.InFlight)
+                {
+                    free = chunk;
+                    break;
+                }
+            }
+
+            if (free is null)
+            {
+                break;   // 8 块都在飞：先返回，调用方稍后重试剩下的
+            }
+
+            uint take = Math.Min(remaining, free.Capacity);
+            Fill(free, cursor, take);
+
+            if (!Enqueue(free, take))
+            {
                 break;
+            }
+
+            BytesWritten += take;
+            wroteAny = true;
+            remaining -= take;
+            cursor += (nint)take;
+
+            if (++_writes % 40 == 0)
+            {
+                int busy = 0;
+                foreach (Chunk chunk in _chunks)
+                {
+                    busy += chunk.InFlight ? 1 : 0;
+                }
+
+                MfLog.Write($"mfsoft: #{_id} 音频进度 {BytesWritten} 字节 · 钟 {MediaSeconds:F2}s · 音量 {_volume:F2} "
+                    + $"· 在途 {busy}/{ChunkCount} · RMS={_lastRms:F0} 峰值={_peakAllTime}"
+                    + (remaining > 0 ? $" · 本样本余 {remaining} 字节未送" : string.Empty));
             }
         }
 
-        if (free is null)
-        {
-            return false;
-        }
+        return wroteAny;
+    }
 
-        uint take = Math.Min(length, free.Capacity);
-
-        // 音量在这里做软件增益，而不是 waveOutSetVolume（那是进程级会话音量，
-        // 两台舞台会互相打架，见 ApplyVolume 的注释）。顺带算这一块的 RMS/峰值，
-        // 用来分辨「解码没出数据」和「系统那侧听不到」。
+    /// <summary>把 <paramref name="take"/> 字节做软件增益后填进缓冲，并统计这一块的电平。</summary>
+    private void Fill(Chunk chunk, nint source, uint take)
+    {
         short* src = (short*)source;
-        short* dst = (short*)free.Data;
+        short* dst = (short*)chunk.Data;
         int sampleCount = (int)(take / 2);
         double gain = _volume;
         double sumSquares = 0;
@@ -254,14 +296,17 @@ internal sealed unsafe partial class WaveOutAudio : IDisposable
 
         if ((take & 1) != 0)
         {
-            ((byte*)free.Data)[take - 1] = ((byte*)source)[take - 1];   // 16bit PCM 不会出现奇数尾，兜底
+            ((byte*)chunk.Data)[take - 1] = ((byte*)source)[take - 1];   // 16bit PCM 不会出现奇数尾，兜底
         }
 
         _lastRms = Math.Sqrt(sumSquares / Math.Max(sampleCount, 1));
         _peakAllTime = Math.Max(_peakAllTime, peak);
+    }
 
-        WaveHdr* header = (WaveHdr*)free.Header;
-        header->Data = free.Data;
+    private bool Enqueue(Chunk chunk, uint take)
+    {
+        WaveHdr* header = (WaveHdr*)chunk.Header;
+        header->Data = chunk.Data;
         header->BufferLength = take;
         header->BytesRecorded = 0;
         header->User = 0;
@@ -270,32 +315,19 @@ internal sealed unsafe partial class WaveOutAudio : IDisposable
         header->Next = 0;
         header->Reserved = 0;
 
-        uint hr = waveOutPrepareHeader(_handle, free.Header, HeaderSize);
+        uint hr = waveOutPrepareHeader(_handle, chunk.Header, HeaderSize);
         if (hr != 0)
         {
             return false;
         }
 
-        free.InFlight = true;
-        hr = waveOutWrite(_handle, free.Header, HeaderSize);
+        chunk.InFlight = true;
+        hr = waveOutWrite(_handle, chunk.Header, HeaderSize);
         if (hr != 0)
         {
-            waveOutUnprepareHeader(_handle, free.Header, HeaderSize);
-            free.InFlight = false;
+            waveOutUnprepareHeader(_handle, chunk.Header, HeaderSize);
+            chunk.InFlight = false;
             return false;
-        }
-
-        BytesWritten += take;
-        if (++_writes % 40 == 0)
-        {
-            int busy = 0;
-            foreach (Chunk chunk in _chunks)
-            {
-                busy += chunk.InFlight ? 1 : 0;
-            }
-
-            MfLog.Write($"mfsoft: 音频进度 {BytesWritten} 字节 · 钟 {MediaSeconds:F2}s · 音量 {_volume:F2} "
-                + $"· 在途 {busy}/{ChunkCount} · RMS={_lastRms:F0} 峰值={_peakAllTime}");
         }
 
         return true;
@@ -315,9 +347,23 @@ internal sealed unsafe partial class WaveOutAudio : IDisposable
         }
     }
 
-    public void Pause() => waveOutPause(_handle);
+    public void Pause()
+    {
+        if (_handle != 0)
+        {
+            MfLog.Write($"mfsoft: #{_id} 音频暂停（已送 {BytesWritten} 字节）");
+            waveOutPause(_handle);
+        }
+    }
 
-    public void Resume() => waveOutRestart(_handle);
+    public void Resume()
+    {
+        if (_handle != 0)
+        {
+            MfLog.Write($"mfsoft: #{_id} 音频恢复（已送 {BytesWritten} 字节）");
+            waveOutRestart(_handle);
+        }
+    }
 
     /// <summary>seek：丢掉所有在途音频，把呈现钟基准拨到新位置。</summary>
     public void Reset(double startMediaSeconds)
@@ -327,6 +373,7 @@ internal sealed unsafe partial class WaveOutAudio : IDisposable
             return;
         }
 
+        MfLog.Write($"mfsoft: #{_id} 音频重置到 {startMediaSeconds:F2}s（已送 {BytesWritten} 字节）");
         waveOutReset(_handle);
         foreach (Chunk chunk in _chunks)
         {
@@ -381,6 +428,7 @@ internal sealed unsafe partial class WaveOutAudio : IDisposable
         _disposed = true;
         if (_handle != 0)
         {
+            MfLog.Write($"mfsoft: #{_id} 音频关闭（共送 {BytesWritten} 字节 · 丢块 {DroppedSamples}）");
             waveOutReset(_handle);
             foreach (Chunk? chunk in _chunks)
             {
