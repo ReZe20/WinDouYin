@@ -103,6 +103,15 @@ internal static class VlcRuntime
             args.Add("--verbose=" + verbosity);
         }
 
+        // 软解线程数默认 4：VLC 不指定时按核数开，每线程一套帧池。§42 实测同一条
+        // 1080p HEVC，默认线程私有内存 334MB、4 线程 261MB（-22%），帧数一模一样；
+        // 2 线程还能到 237MB，但 4K/高码率余量太小，不作默认。WDY_VLC_THREADS=0 恢复自动。
+        string threads = Environment.GetEnvironmentVariable("WDY_VLC_THREADS") ?? "4";
+        if (threads != "0")
+        {
+            args.Add("--avcodec-threads=" + threads);
+        }
+
         // 真机排查软解无声时现场切音频输出模块：wasapi / mmdevice / directsound / waveout。
         // 默认不指定，交给 VLC 自动选（包里 audio_output 这几枚插件都在）。
         if (Environment.GetEnvironmentVariable("WDY_VLC_AOUT") is { Length: > 0 } aout)

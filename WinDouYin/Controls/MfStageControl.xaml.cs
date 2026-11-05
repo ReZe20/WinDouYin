@@ -2941,7 +2941,9 @@ public sealed partial class MfStageControl : UserControl
         _tempPath = tempPath;
         _stayPaused = stayPaused;   // 暂停着换的档：交给 Playing 那一档收尾（位置跳完再停画面）
         MfLog.Write("app: Play " + UrlStub(url));
-        _player.Open(media, url);
+        // 软解档：MF 实验后端要复用这条已 PrimeAsync 的 Range 流（自己发 http 会 403），
+        // Range 失败时的整段落地文件则作为本地兜底地址；libVLC 两条都不用，仍吃原 url。
+        _player.Open(media, url, stream, tempPath);
 
         // 期限从"源落下"起算：装载自己花掉的网络时间不该吃掉这一跳的窗口
         _resumeDeadlineMs = Environment.TickCount64 + ResumeDeadlineMs;
@@ -3225,6 +3227,10 @@ public sealed partial class MfStageControl : UserControl
 
         if (_autoPlay)
         {
+            // 播完就算看过：先把这一条的续播点归零，再交给宿主换下一条。
+            // 不开连播那条走 LoopBack，位置当场回 0 秒、续播表跟着从零记起，本来就不用这一步；
+            // 开了连播直接换台，位置停在末尾没人清，所以只能在这儿补一刀。
+            ResetResumePoint(_playing);
             Ended?.Invoke(this, EventArgs.Empty);   // 连播：交给宿主推列表，换下一条
             return;
         }
@@ -3339,6 +3345,21 @@ public sealed partial class MfStageControl : UserControl
         if (total > 0)
         {
             _duration[url] = total;
+        }
+    }
+
+    /// <summary>
+    /// 这条播到底了：续播点归零。只改账不动画面——离场那页保持尾帧，新地址自己从零起播。
+    /// 不归零的话续播表停在总时长上，下次再轮到这一条（往上滚回去、或者列表里重复出现）时
+    /// LoadAsync 会按它跳到末尾，落到位又是一发 Ended：连播开着就成了自动跳过，像这条没播过。
+    /// 这里不摘键而是置零：<see cref="RememberProgress"/> 按 ContainsKey 判"新地址"入队，
+    /// 摘了下次再看会重复入队，白白吃掉 <see cref="SeenCap"/> 的名额。
+    /// </summary>
+    private void ResetResumePoint(string url)
+    {
+        if (url.Length > 0 && _progress.ContainsKey(url))
+        {
+            _progress[url] = 0;
         }
     }
 
@@ -9187,8 +9208,13 @@ public sealed partial class MfStageControl : UserControl
     {
         int percent = Math.Clamp(Volume, 0, 100);
         double gate = AppSettings().VideoOutFactor;
-        _player.Volume = _standby ? 0 : percent / 100.0 * gate;
-        _bgm.Volume = _standby ? 0 : percent / 100.0 * gate;   // 图文 BGM 跟主播放器同一份音量
+        double applied = _standby ? 0 : percent / 100.0 * gate;
+        _player.Volume = applied;
+        _bgm.Volume = applied;   // 图文 BGM 跟主播放器同一份音量
+
+        // 音量这条链横跨两套后端，且「候场那条一律 0」很容易把正在播的那条也压成 0。
+        // 这行日志是排查「视频没声音」的第一现场：档位、总闸、候场三样一次看全。
+        MfLog.Write($"app: 音量 → {applied:F2}（档 {percent} · 闸 {gate:F2} · 候场 {( _standby ? "是" : "否")}）");
 
         // 这条灌下去不会再被当成用户操作：ValueChanged 直接丢（见 OnVolumeSliderChanged），写设置走滑块或点图标
         if (VolumeSlider.Value != percent)
