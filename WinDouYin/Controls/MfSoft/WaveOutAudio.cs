@@ -102,6 +102,9 @@ internal sealed unsafe partial class WaveOutAudio : IDisposable
     private long _startBytes;
     private double _startMedia;
     private double _volume = 1.0;
+    private int _writes;
+    private double _lastRms;
+    private int _peakAllTime;
     private bool _disposed;
 
     public bool IsOpen => _handle != 0;
@@ -172,13 +175,19 @@ internal sealed unsafe partial class WaveOutAudio : IDisposable
 
     public double Volume
     {
-        set
-        {
-            _volume = Math.Clamp(value, 0, 1);
-            ApplyVolume();
-        }
+        set => _volume = Math.Clamp(value, 0, 1);
     }
 
+    /// <summary>
+    /// 把会话音量钉在 100%，音量一律在软件里做（见 <see cref="Write"/>）。
+    ///
+    /// 为什么不能用 waveOutSetVolume 调音量：它设的是**进程级音频会话**的音量，
+    /// 不是这个 waveOut 句柄的音量。App 有两台舞台（候场那台音量 0），
+    /// 候场一设 0 就把整个进程的会话音量压到 0——正在播的那台跟着哑掉，
+    /// 而日志里它的 PCM、波形、呈现钟全都正常，极难查。实测会话列表里
+    /// 本进程长期停在「活动 · 音量 0%」正是这个原因。
+    /// 这里只在开设备时把它拉回 100%，之后不再碰。
+    /// </summary>
     private void ApplyVolume()
     {
         if (_handle == 0)
@@ -186,8 +195,8 @@ internal sealed unsafe partial class WaveOutAudio : IDisposable
             return;
         }
 
-        uint level = (uint)(_volume * 0xFFFF);
-        waveOutSetVolume(_handle, (level << 16) | level);
+        uint hr = waveOutSetVolume(_handle, 0xFFFFFFFF);
+        MfLog.Write($"mfsoft: waveOutSetVolume 100% hr=0x{hr:X}（音量走软件增益）");
     }
 
     /// <summary>把一段 PCM 写进空闲缓冲。返回 false 表示缓冲全忙，调用方稍后重试。</summary>
@@ -215,8 +224,41 @@ internal sealed unsafe partial class WaveOutAudio : IDisposable
         }
 
         uint take = Math.Min(length, free.Capacity);
-        new ReadOnlySpan<byte>((void*)source, (int)take)
-            .CopyTo(new Span<byte>((void*)free.Data, (int)free.Capacity));
+
+        // 音量在这里做软件增益，而不是 waveOutSetVolume（那是进程级会话音量，
+        // 两台舞台会互相打架，见 ApplyVolume 的注释）。顺带算这一块的 RMS/峰值，
+        // 用来分辨「解码没出数据」和「系统那侧听不到」。
+        short* src = (short*)source;
+        short* dst = (short*)free.Data;
+        int sampleCount = (int)(take / 2);
+        double gain = _volume;
+        double sumSquares = 0;
+        int peak = 0;
+        for (int k = 0; k < sampleCount; k++)
+        {
+            int v = src[k];
+            if (gain < 0.999)
+            {
+                v = (int)(v * gain);
+                v = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
+            }
+
+            dst[k] = (short)v;
+            sumSquares += (double)v * v;
+            int abs = v < 0 ? -v : v;
+            if (abs > peak)
+            {
+                peak = abs;
+            }
+        }
+
+        if ((take & 1) != 0)
+        {
+            ((byte*)free.Data)[take - 1] = ((byte*)source)[take - 1];   // 16bit PCM 不会出现奇数尾，兜底
+        }
+
+        _lastRms = Math.Sqrt(sumSquares / Math.Max(sampleCount, 1));
+        _peakAllTime = Math.Max(_peakAllTime, peak);
 
         WaveHdr* header = (WaveHdr*)free.Header;
         header->Data = free.Data;
@@ -244,6 +286,18 @@ internal sealed unsafe partial class WaveOutAudio : IDisposable
         }
 
         BytesWritten += take;
+        if (++_writes % 40 == 0)
+        {
+            int busy = 0;
+            foreach (Chunk chunk in _chunks)
+            {
+                busy += chunk.InFlight ? 1 : 0;
+            }
+
+            MfLog.Write($"mfsoft: 音频进度 {BytesWritten} 字节 · 钟 {MediaSeconds:F2}s · 音量 {_volume:F2} "
+                + $"· 在途 {busy}/{ChunkCount} · RMS={_lastRms:F0} 峰值={_peakAllTime}");
+        }
+
         return true;
     }
 
