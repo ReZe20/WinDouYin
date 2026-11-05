@@ -289,11 +289,14 @@
                              （ShowGrowCard / AnimateGrowFloat），盒子涨到哪儿这两行就露到哪儿。 -->
                         <StackPanel x:Name="GrowExtra">
                             <!-- 计数行：图标 + 数字，字形与舞台右侧那一排同源（赞 EB51 / 评论 E8BD / 收藏 E734 / 分享 E72D），
-                                 不另开文案，省得为这四个词再补一批 resw 键。 -->
-                            <StackPanel x:Name="GrowCounts"
-                                        Orientation="Horizontal"
-                                        Spacing="16"
-                                        Margin="0,6,0,0">
+                                 不另开文案，省得为这四个词再补一批 resw 键。
+                                 容器用 WrapCountsPanel 而不是横向 StackPanel：四枚数字一长（「203.9万」那种）
+                                 横向摆就顶出卡沿，最后一枚（转发）被圆角裁掉半个。这枚面板先压档距、
+                                 再把这四枚**均分**成两行，宽度够时仍是原来那一行、逐像素不变。 -->
+                            <controls:WrapCountsPanel x:Name="GrowCounts"
+                                                      Spacing="16"
+                                                      RowSpacing="6"
+                                                      Margin="0,6,0,0">
                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                     <FontIcon FontSize="12"
                                               Glyph="&#xEB51;"
@@ -337,7 +340,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                VerticalAlignment="Center" />
                                 </StackPanel>
-                            </StackPanel>
+                            </controls:WrapCountsPanel>
                         </StackPanel>
                     </StackPanel>
                 </Grid>

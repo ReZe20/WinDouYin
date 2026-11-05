@@ -25,7 +25,7 @@ public sealed record SeriesCategory(string Tag, string Label, string ContentType
 /// 没有 video，所以预览地址得单条详情换一次（<c>multi/aweme/detail</c>）。取过就记在这行上，
 /// 同一张卡再悬停不重发；取不到（下架/付费挡住）就把 <c>PreviewFailed</c> 钉上，也不再重试。
 /// </summary>
-public sealed class SeriesRow : INotifyPropertyChanged
+public sealed partial class SeriesRow : INotifyPropertyChanged
 {
     private string _preview = string.Empty;
     private bool _previewChecked;
@@ -163,7 +163,7 @@ public sealed class SeriesRow : INotifyPropertyChanged
 /// 一枚分类的一本账：行、翻页指针、状态文案与滚动位置。页面被重建不影响账面
 /// （与直播页 <c>LiveSectionState</c> 同一口径）。
 /// </summary>
-public sealed class SeriesCategoryState : INotifyPropertyChanged
+public sealed partial class SeriesCategoryState : INotifyPropertyChanged
 {
     private bool _busy;
     private bool _hasMore = true;
@@ -403,7 +403,7 @@ public sealed class SeriesCategoryState : INotifyPropertyChanged
 /// 账不按账号分：这条链实测匿名也回数据（2026-10-26 内置浏览器没登录照样出卡），
 /// 所以没有精选页那套 <c>ResetForAccount</c>——换号不该把已经翻到的海报清掉。
 /// </summary>
-public sealed class SeriesViewModel : INotifyPropertyChanged
+public sealed partial class SeriesViewModel : INotifyPropertyChanged
 {
     /// <summary>顶栏 21 枚（官方顺序）。「推荐」不带 content_type，「热榜」走 hot/list。</summary>
     public static readonly IReadOnlyList<SeriesCategory> CategoryTable =

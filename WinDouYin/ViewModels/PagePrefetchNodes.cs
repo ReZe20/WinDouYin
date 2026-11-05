@@ -35,7 +35,7 @@ public sealed partial class PrefetchItemViewModel : ObservableObject
 /// 全选那枚是三态的——底下全勾上才亮勾、一个都没勾就是空、勾了一半显示横杠。
 /// 横杠不是用户点出来的（点一下只会落到"全勾"或"全不勾"），它只由这一组的实际勾选算出来。
 /// </summary>
-public sealed class PrefetchGroupViewModel : ObservableObject
+public sealed partial class PrefetchGroupViewModel : ObservableObject
 {
     public PrefetchGroupViewModel(string title, IEnumerable<PrefetchItemViewModel> items)
     {

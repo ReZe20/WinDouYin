@@ -14,8 +14,14 @@ using VlcPlayer = LibVLCSharp.Shared.MediaPlayer;
 namespace WinDouYin.Controls;
 
 /// <summary>
-/// 全进程共享的一枚 libVLC 实例。吸收 Uno 版 VlcRuntime 的教训：每个舞台各 new 一枚会把
+/// 全进程共享的一枚 libVLC 实例。吸收 Uno 档早先的教训：每个舞台各 new 一枚会把
 /// RSS 顶到 667MB / CPU 113%，实例必须共享、随进程活到退出。
+///
+/// **两个档共用这一个定义**，别再各抄一份：本文件在 Uno 档也由 glob 吃进去，而
+/// <c>Platform\VlcFrameHost</c> 原先自己又写了一个同名同命名空间的 VlcRuntime，直接 CS0101
+/// 编不过；更麻烦的是两份参数表（连 UA 串都各写一遍）要走"那边改了这里跟着改"，迟早对不齐。
+/// 现在：Windows 档的 <see cref="VlcPlayback"/> 走异步 <see cref="GetAsync"/>，Uno 档的
+/// VlcFrameHost 走同步 <see cref="Get"/>，实例只有一枚。
 ///
 /// 另吸收 WinUI3 本文档 §5 的血泪：`new LibVLC(...)` 第一次要扫 422 个插件且包里没有
 /// plugins.dat，实测冷启 78 秒 / 热起 12 秒。所以这里**惰性 + 后台线程**：只有用户真的关了
@@ -24,7 +30,7 @@ namespace WinDouYin.Controls;
 internal static class VlcRuntime
 {
     // 与 WinDouYin.Douyin/Native/DouyinClient.cs 的两枚常量逐字一致：那个类在另一个程序集里
-    // 是 internal，取不到。Uno 档 VlcFrameHost 也是抄一份。抖音 CDN 裸 UA 一律 403，
+    // 是 internal，取不到。抖音 CDN 裸 UA 一律 403，
     // 那边改了这里要跟着改，否则取数还通、播放会 403。
     private const string Origin = "https://www.douyin.com/";
     private const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36 Edg/154.0.0.0";
@@ -36,15 +42,34 @@ internal static class VlcRuntime
     {
         lock (Gate)
         {
-            return _init ??= Task.Run(() =>
+            // 上一次失败（插件目录没就位、包没落地）不把后续调用一起钉死：Uno 的 VlcFrameHost
+            // 是构造里同步取的，一枚已经 faulted 的任务放在那儿，重试只会重复抛同一个旧异常。
+            if (_init is null || _init.IsFaulted || _init.IsCanceled)
             {
-                Core.Initialize();   // 按 VideoLAN.LibVLC.Windows 的约定找 libvlc\win-x64\libvlc.dll
-                var sw = Stopwatch.StartNew();
-                Vlc vlc = new(Arguments());
-                MfLog.Write($"vlc[core]: 共享实例已建 · 耗时 {sw.ElapsedMilliseconds}ms · 后台线程");
-                return vlc;
-            });
+                _init = Task.Run(Create);
+            }
+
+            return _init;
         }
+    }
+
+    /// <summary>
+    /// 同步档：Uno 的 VlcFrameHost 在构造里就要一枚实例（那一版原本就是同步 new 出来的）。
+    /// 初始化仍在后台线程跑，这里只是等它 —— 不要从 UI 线程的热路径调它。
+    /// </summary>
+    public static Vlc Get() => GetAsync().GetAwaiter().GetResult();
+
+    private static Vlc Create()
+    {
+#if !HAS_UNO
+        // 只有 VideoLAN.LibVLC.Windows 这枚包需要指路（libvlc\win-x64\libvlc.dll）；
+        // desktop 档（Linux/macOS）由系统装好的 libvlc 走 LibVLCSharp 默认探测，多调这一发反而抛。
+        Core.Initialize();
+#endif
+        var sw = Stopwatch.StartNew();
+        Vlc vlc = new(Arguments());
+        MfLog.Write($"vlc[core]: 共享实例已建 · 耗时 {sw.ElapsedMilliseconds}ms · 后台线程");
+        return vlc;
     }
 
     /// <summary>
@@ -53,8 +78,12 @@ internal static class VlcRuntime
     /// </summary>
     private static string[] Arguments()
     {
-        // 默认强制软解。WDY_VLC_HW=any|d3d11va|dxva2 可现场切档做对照（Uno 档 WDY_HW 同口径）。
-        string hw = Environment.GetEnvironmentVariable("WDY_VLC_HW") ?? "none";
+        // 默认强制软解。WDY_VLC_HW=any|d3d11va|dxva2 可现场切档做对照。
+        // Uno 档历史上用的是 WDY_HW（vaapi|vdpau|any|none），合并后两个名字都认，
+        // 免得照旧文档设了 WDY_HW 却发现不起作用。
+        string hw = Environment.GetEnvironmentVariable("WDY_VLC_HW")
+            ?? Environment.GetEnvironmentVariable("WDY_HW")
+            ?? "none";
         List<string> args =
         [
             $"--avcodec-hw={hw}",

@@ -133,6 +133,66 @@
   </ItemGroup>
 
   <!--
+      ===== libVLC 负载瘦身（2026-11-05）=====
+      VideoLAN.LibVLC.Windows 3.0.24 把整棵 libvlc/win-x64 平铺进输出目录：422 文件 / 106MB，
+      占 AOT 包 128.7MB 的 82.7%。本应用只用它做一件事：**把 https 直链解成 BGRA 帧交给 vmem 回调**。
+      编码、封装、推流、转码、局域网发现、media library、lua 接口这些能力一次都走不到。
+
+      做法：这枚包在 CollectVlcFilesToCopyWindows 里把目录树塞成 Content（带 Link 元数据），
+      我们在它紧接着的时机按下面的正则摘掉不需要的项——**Debug/F5 与 publish 用同一份规则**，
+      不会出现"本地能播、发出去不能播"的分叉。被摘掉的文件根本不会进输出目录，不用事后删。
+
+      留下的能力边界（也是删错时的第一排查点）：
+        · 取流：http / https / filesystem（抖音直链全是 https，file:// 只给本地调试）
+        · 解封装：demux 整棵全留（mp4 / ts / mkv / adaptive(HLS·DASH) / flv 等都在里面，才 9MB，不动）
+        · 解码：avcodec(H.264/H.265) + dav1d(AV1) + dxva2/d3d11va(硬解切档)；
+                音频 mp3/vorbis/opus/flac/lpcm；字幕 subsdec/webvtt/cc；png/jpeg 给封面兜底
+        · 音视频输出：audio_output 全留；video_output 只留 vmem(本项目就靠它取帧) + direct3d11/direct3d9
+        · 网络：plugins\misc 里只留 gnutls(HTTPS 握手，**删了直链全挂**) + xml(解析播放列表/MPD)
+        · 其余 filter/chroma/packetizer/stream_filter/spu/text_renderer 全留——它们是解码链路过路件，
+          单个几十 KB，删它们的收益远小于排障成本
+
+      明确不保留的（真需要时按名字加回 keep 名单即可）：
+        libass（ASS/SSA 字幕渲染，抖音视频是硬字幕，用不到，3.4MB）、x264/aom 等编码器、
+        qsv/crystalhd 硬解、zvbi 图文电视、lua 与 hrtfs、access_output/stream_out/mux（推流转码）、
+        services_discovery/meta_engine/visualization/video_splitter/stream_extractor、
+        以及 libvlc.lib / libvlccore.lib 两个开发用导入库。
+      预计：libvlc 106.4MB → 约 54MB，整包 128.7MB → 约 77MB。
+    -->
+
+  <PropertyGroup>
+    <!-- 整棵不要的目录：lua 脚本接口 / HRTF 空间音频 / 推流·转码·封装输出链 / 局域网发现 / 元数据引擎 / 频谱可视化 / 画面分割 / 压缩包提取 -->
+    <VlcDirDropRegex>^libvlc[\\/]win-x64[\\/](?:lua[\\/]|hrtfs[\\/]|plugins[\\/](?:access_output|stream_out|mux|services_discovery|meta_engine|visualization|video_splitter|stream_extractor)[\\/])</VlcDirDropRegex>
+    <!-- 以下四条是"白名单式"摘除：同目录下不在名单里的全删 -->
+    <VlcAccessDropRegex>^libvlc[\\/]win-x64[\\/]plugins[\\/]access[\\/](?!lib(?:http|https|filesystem)_plugin\.dll$)</VlcAccessDropRegex>
+    <VlcCodecDropRegex>^libvlc[\\/]win-x64[\\/]plugins[\\/]codec[\\/](?!lib(?:avcodec|dav1d|dxva2|d3d11va|mpg123|vorbis|opus|flac|lpcm|png|jpeg|subsdec|webvtt|cc)_plugin\.dll$)</VlcCodecDropRegex>
+    <VlcVoutDropRegex>^libvlc[\\/]win-x64[\\/]plugins[\\/]video_output[\\/](?!lib(?:vmem|direct3d11|direct3d9)_plugin\.dll$)</VlcVoutDropRegex>
+    <VlcMiscDropRegex>^libvlc[\\/]win-x64[\\/]plugins[\\/]misc[\\/](?!lib(?:gnutls|xml)_plugin\.dll$)</VlcMiscDropRegex>
+  </PropertyGroup>
+
+  <Target Name="PruneVlcPayload" AfterTargets="CollectVlcFilesToCopyWindows">
+    <ItemGroup>
+      <!-- 只挑本工程自己的 Content（LibVLC 包注入的那批都带 Link；Assets\** 那批没有，硬引用 %(Link) 会报 MSB4096） -->
+      <_VlcCandidate Include="@(Content)" Condition="'%(Content.Link)' != ''" />
+      <_VlcDrop Include="@(_VlcCandidate)"
+                Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Link)', '$(VlcDirDropRegex)')) or $([System.Text.RegularExpressions.Regex]::IsMatch('%(Link)', '$(VlcAccessDropRegex)')) or $([System.Text.RegularExpressions.Regex]::IsMatch('%(Link)', '$(VlcCodecDropRegex)')) or $([System.Text.RegularExpressions.Regex]::IsMatch('%(Link)', '$(VlcVoutDropRegex)')) or $([System.Text.RegularExpressions.Regex]::IsMatch('%(Link)', '$(VlcMiscDropRegex)'))" />
+      <!-- libvlc.lib / libvlccore.lib：包里的 include 通配是 libvlc.* / libvlccore.*，把导入库也带上了；运行期只认 dll -->
+      <_VlcLibDrop Include="@(_VlcCandidate)"
+                   Condition="'%(Extension)' == '.lib' and ('%(Filename)' == 'libvlc' or '%(Filename)' == 'libvlccore')" />
+      <Content Remove="@(_VlcDrop)" />
+      <Content Remove="@(_VlcLibDrop)" />
+    </ItemGroup>
+    <!--
+      Content 摘掉只是"不再拷"，上一轮构建已经拷进 bin 的那批还躺在里面（PreserveNewest 不会删源）。
+      这里顺手按同一份清单把输出目录里的旧副本删掉，否则本地 bin 一直挂着 106MB 的老树，
+      和真实包对不对得上根本看不出来。
+    -->
+    <Delete Files="@(_VlcDrop->'$(OutDir)%(Link)')" ContinueOnError="true" />
+    <Delete Files="@(_VlcLibDrop->'$(OutDir)%(Link)')" ContinueOnError="true" />
+    <Message Importance="high" Text="PruneVlcPayload：libvlc 负载摘掉 @(_VlcDrop->Count()) 个插件/资源 + @(_VlcLibDrop->Count()) 个导入库" />
+  </Target>
+
+  <!--
     发布瘦身：把"随包但永不加载"的负载从发布清单里摘掉。只作用于 dotnet publish，Debug/F5 不受影响。
     判据不是猜的——这些 dll 各自只服务一个 API 命名空间，全仓 grep 过：应用一次都没调
     （Microsoft.Windows.AI.* / .Search / .Widgets / onnxruntime / DirectML 零引用；WinUI、MF 播放、

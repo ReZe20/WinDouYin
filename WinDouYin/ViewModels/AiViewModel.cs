@@ -15,7 +15,7 @@ namespace WinDouYin.ViewModels;
 /// 图片走 <see cref="BlurCover"/> 那条取图管线（带媒体头、webp 自动退 jpeg），
 /// 不像裸 BitmapImage 那样依赖图床公开可读。
 /// </summary>
-public sealed class AiTurnVideo : INotifyPropertyChanged
+public sealed partial class AiTurnVideo : INotifyPropertyChanged
 {
     private ImageSource? _cover;
     private ImageSource? _avatar;
@@ -80,7 +80,7 @@ public sealed class AiTurnVideo : INotifyPropertyChanged
 /// 一问一答。正文按到达顺序拼在 <see cref="Answer"/> 里，视频卡整组换、追问整组换，
 /// 与取数层的事件语义一致。界面只订阅这一个对象，不碰 SSE 报文。
 /// </summary>
-public sealed class AiTurn : INotifyPropertyChanged
+public sealed partial class AiTurn : INotifyPropertyChanged
 {
     private readonly AiViewModel _owner;
     private readonly StringBuilder _answer = new();
@@ -363,7 +363,7 @@ public sealed record AiGrowArgs(
 /// 切回来时 <see cref="Turns"/> 原样接回界面，会话身份三件套一起带回——
 /// 接着问还是同一段服务端会话（conversation_id / pre_search_id / rank 都不重置）。
 /// </summary>
-public sealed class AiConversation : INotifyPropertyChanged
+public sealed partial class AiConversation : INotifyPropertyChanged
 {
     private readonly List<AiTurn> _turns;
     private bool _isActive;
@@ -675,7 +675,7 @@ public sealed class AiConversation : INotifyPropertyChanged
 /// 把序号清零。<see cref="ResetForAccount"/> 在换号时把整段对话清掉——上一号的回答不该
 /// 挂在新号名下，换号后也直接按新 cookie 重取一组推荐问题。
 /// </summary>
-public sealed class AiViewModel : INotifyPropertyChanged
+public sealed partial class AiViewModel : INotifyPropertyChanged
 {
     /// <summary>侧栏最多留这么多段；再多就挤掉最旧的，内存里不留无底洞。</summary>
     private const int MaxHistory = 30;

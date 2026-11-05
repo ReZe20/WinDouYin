@@ -74,9 +74,9 @@
                             CornerRadius="{ThemeResource ControlCornerRadius}">
                         <controls:AspectRatioPanel Ratio="1.335">
                             <Grid>
-                                <Image Source="{x:Bind Cover, Mode=OneWay}"
+                                <Image Source="{x:Bind Cover, Mode=OneTime}"
                                        Stretch="UniformToFill"
-                                       AutomationProperties.Name="{x:Bind Title, Mode=OneWay}" />
+                                       AutomationProperties.Name="{x:Bind Title, Mode=OneTime}" />
 
                                 <ContentPresenter x:Name="GrowVideoHost"
                                                   IsHitTestVisible="False" />
@@ -95,7 +95,7 @@
                                               Foreground="White"
                                               HorizontalAlignment="Center"
                                               VerticalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind LikeText, Mode=OneWay}"
+                                    <TextBlock Text="{x:Bind LikeText, Mode=OneTime}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="White"
                                                VerticalAlignment="Center" />
@@ -111,7 +111,7 @@
                                         Background="{StaticResource MusicMediaBadgeBrush}"
                                         CornerRadius="{ThemeResource ControlCornerRadius}"
                                         IsHitTestVisible="False"
-                                        Visibility="{x:Bind ImageBadgeVisibility, Mode=OneWay}">
+                                        Visibility="{x:Bind ImageBadgeVisibility, Mode=OneTime}">
                                     <TextBlock x:Uid="Profile_ImagePost"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{StaticResource MusicMediaBadgeTextBrush}"
@@ -127,8 +127,8 @@
                                         Background="{StaticResource MusicMediaBadgeBrush}"
                                         CornerRadius="{ThemeResource ControlCornerRadius}"
                                         IsHitTestVisible="False"
-                                        Visibility="{x:Bind DurationVisibility, Mode=OneWay}">
-                                    <TextBlock Text="{x:Bind DurationText, Mode=OneWay}"
+                                        Visibility="{x:Bind DurationVisibility, Mode=OneTime}">
+                                    <TextBlock Text="{x:Bind DurationText, Mode=OneTime}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{StaticResource MusicMediaBadgeTextBrush}"
                                                VerticalAlignment="Center" />
@@ -184,7 +184,7 @@
                     <StackPanel Grid.Row="1"
                                 Margin="12,8,12,10">
                         <TextBlock x:Name="GrowTitle"
-                                   Text="{x:Bind Title, Mode=OneWay}"
+                                   Text="{x:Bind Title, Mode=OneTime}"
                                    Style="{StaticResource BodyTextBlockStyle}"
                                    TextWrapping="Wrap"
                                    TextTrimming="CharacterEllipsis" />
@@ -201,12 +201,12 @@
                                      Height="20"
                                      VerticalAlignment="Center">
                                 <Ellipse.Fill>
-                                    <ImageBrush ImageSource="{x:Bind Avatar, Mode=OneWay}" Stretch="UniformToFill" />
+                                    <ImageBrush ImageSource="{x:Bind Avatar, Mode=OneTime}" Stretch="UniformToFill" />
                                 </Ellipse.Fill>
                             </Ellipse>
 
                             <TextBlock Grid.Column="1"
-                                       Text="{x:Bind Author, Mode=OneWay}"
+                                       Text="{x:Bind Author, Mode=OneTime}"
                                        Style="{StaticResource CaptionTextBlockStyle}"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                        TextTrimming="CharacterEllipsis"
@@ -214,17 +214,20 @@
                                        VerticalAlignment="Center" />
                         </Grid>
 
-                        <!-- 卡面上没有的那一行包在 GrowExtra 里，高度由代码从 0 撑到实测值 -->
+                        <!-- 卡面上没有的那一行包在 GrowExtra 里，高度由代码从 0 撑到实测值。
+                             容器是 WrapCountsPanel：音乐卡最窄（168 宽，内容宽只剩 144），四枚长数字
+                             横着摆必顶出卡沿、把转发那枚裁掉半截；这枚面板压不住档距时把四枚均分成两行。 -->
                         <StackPanel x:Name="GrowExtra">
-                            <StackPanel Orientation="Horizontal"
-                                        Spacing="16"
-                                        Margin="0,6,0,0">
+                            <controls:WrapCountsPanel x:Name="GrowCounts"
+                                                      Spacing="16"
+                                                      RowSpacing="6"
+                                                      Margin="0,6,0,0">
                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                     <FontIcon FontSize="12"
                                               Glyph="&#xEB51;"
                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                               VerticalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind LikeText, Mode=OneWay}"
+                                    <TextBlock Text="{x:Bind LikeText, Mode=OneTime}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                VerticalAlignment="Center" />
@@ -235,7 +238,7 @@
                                               Glyph="&#xE8BD;"
                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                               VerticalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind CommentText, Mode=OneWay}"
+                                    <TextBlock Text="{x:Bind CommentText, Mode=OneTime}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                VerticalAlignment="Center" />
@@ -246,7 +249,7 @@
                                               Glyph="&#xE734;"
                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                               VerticalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind CollectText, Mode=OneWay}"
+                                    <TextBlock Text="{x:Bind CollectText, Mode=OneTime}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                VerticalAlignment="Center" />
@@ -257,12 +260,12 @@
                                               Glyph="&#xE72D;"
                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                               VerticalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind ShareText, Mode=OneWay}"
+                                    <TextBlock Text="{x:Bind ShareText, Mode=OneTime}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                VerticalAlignment="Center" />
                                 </StackPanel>
-                            </StackPanel>
+                            </controls:WrapCountsPanel>
                         </StackPanel>
                     </StackPanel>
                 </Grid>
@@ -369,10 +372,40 @@
                                Grid.Column="2"
                                VerticalAlignment="Center"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <Button Grid.Column="3"
+
+                    <!-- 复制音频链接：与左边那枚播放钮同一套面板钮（透明底 / 无边框 / 内缩 8），
+                         只留图标、文字进 ToolTip —— 播放行是一横条媒体控制，图标钮才是这条的常规语言。
+                         反馈也走符号、不往下面那行状态写话：按下后演 WE Tool 那套勾动画
+                         （复制图标淡出 → 换成勾、勾从左往右扫出并淡入 → 停 0.9 秒 → 勾淡出 → 换回复制图标淡入，
+                         时间线与 easing 逐段对齐 WE Tool/Views/Papers.xaml.cs 的 PlayCopyCheckAnimationAsync）。
+                         两枚图标叠在同一格（20×20 的定尺盒子）轮着显示：只动透明度与裁剪，
+                         按钮宽高与这条播放行的高度全程一个像素都不变。
+                         没地址时按钮禁用并整枚淡化 —— 那一档由 .cs 的 SyncCopyButtonState 管，不写在 XAML：
+                         字形图标自带前景色，模板的禁用态改不到它。 -->
+                    <Button x:Name="CopyButton"
+                            Grid.Column="3"
                             x:Uid="MusicDetail_CopyButton"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Padding="8"
                             VerticalAlignment="Center"
-                            Click="OnCopyClick" />
+                            Click="OnCopyClick">
+                        <Grid Width="20" Height="20">
+                            <FontIcon x:Name="CopyGlyphIcon"
+                                      FontSize="18"
+                                      Glyph="&#xE8C8;"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center" />
+                            <!-- 勾：与复制图标同色同字号（WE Tool 里那枚勾也不另上色，就是图标本来的墨色），
+                                 平时折叠，只在勾动画那 1.5 秒里露面。 -->
+                            <FontIcon x:Name="CopyDoneIcon"
+                                      FontSize="18"
+                                      Glyph="&#xE73E;"
+                                      Visibility="Collapsed"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center" />
+                        </Grid>
+                    </Button>
                 </Grid>
 
                 <TextBlock x:Name="StatusText"
