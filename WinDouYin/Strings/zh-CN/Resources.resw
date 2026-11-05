@@ -248,7 +248,7 @@
     <value>用显卡硬解视频</value>
   </data>
   <data name="Settings_HardwareDecoding.Description" xml:space="preserve">
-    <value>切换后会重新加载当前视频</value>
+    <value>关闭后改用 libVLC 软解，兼容性更好、更吃内存和 CPU；切换会重新加载当前视频</value>
   </data>
   <data name="Settings_ResetHeader.Text" xml:space="preserve">
     <value>重置设置</value>
@@ -414,6 +414,30 @@
   </data>
   <data name="MfStageUno_InfoLink.Text" xml:space="preserve">
     <value>链接</value>
+  </data>
+  <data name="MfStageUno_DanmakuInput.PlaceholderText" xml:space="preserve">
+    <value>请输入弹幕内容</value>
+  </data>
+  <data name="MfStageUno_DanmakuSendButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>发送弹幕</value>
+  </data>
+  <data name="MfStageUno_DanmakuSendText.Text" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="MfStageUno_ClearToolTip.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>清屏</value>
+  </data>
+  <data name="MfStageUno_ClearText.Text" xml:space="preserve">
+    <value>清屏</value>
+  </data>
+  <data name="MfStageUno_WatchLaterButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>添加到稍后再看</value>
+  </data>
+  <data name="MfStageUno_ImmersiveButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>应用内全屏</value>
+  </data>
+  <data name="MfStageUno_FullscreenButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>全屏</value>
   </data>
   <data name="Collect_SaveToCollection.Text" xml:space="preserve">
     <value>收藏至</value>
