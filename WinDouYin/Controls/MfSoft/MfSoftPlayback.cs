@@ -27,10 +27,14 @@ namespace WinDouYin.Controls.MfSoft;
 /// 所有对外事件与 DrawFrame 都 Post 回 UI 线程。帧缓冲 3 块轮转，UI 画完归还，
 /// 不每帧 new 8MB 数组冲 LOH。
 ///
-/// **当前边界（实验档，别当正式软解用）**：
-///   · 无音频输出。音频要走 MFCreateAudioRenderer + SAR 呈现钟，尚未接。
+/// 音频：Source Reader 把音频流输出钉成 16-bit PCM（默认是压缩 AAC），交给 Win32 waveOut；
+/// waveOutGetPosition 返回「已播放字节数」，拿它当呈现钟，视频按这个钟走，A/V 同步不用另写。
+///
+/// **当前边界（实验档）**：
+///   · 有音频时倍速不生效（呈现钟按真实播放速度走，waveOut 不做重采样）。
+///   · 音频格式目前只验过 AAC → 44.1kHz / 立体声 / 16bit PCM；其它源自动按声道与采样率开设备。
 ///   · seek 只到关键帧（SetCurrentPosition 官方就不保证精确），目标前的帧由播放器丢弃。
-///   · 播放中真换分辨率只报错，不重建位图。
+///   · 播放中换分辨率：宏块对齐补齐只换 stride；真换分辨率会重新协商 NV12 并重建帧池/位图。
 /// </summary>
 /// <remarks>投影派生类必须 partial：CsWinRT 的裁剪/AOT 生成器要往里写接口实现（CsWinRT1028）。</remarks>
 public sealed partial class MfSoftPlayback : IDisposable
@@ -61,6 +65,7 @@ public sealed partial class MfSoftPlayback : IDisposable
     private volatile MediaPlaybackState _state = MediaPlaybackState.None;
 
     private VlcFramePresenter? _sink;
+    private WaveOutAudio? _audio;
     private int _width;
     private int _height;
     /// <summary>当前这一版画帧所需的字节数。UI 回调归还帧缓冲时要按它过滤旧尺寸的数组。</summary>
@@ -70,7 +75,6 @@ public sealed partial class MfSoftPlayback : IDisposable
     private long _clockWall;
     private double _clockMedia;
     private int _frameSeq;
-    private bool _reportedNoAudio;
     private bool _disposed;
 
     public MfSoftPlayback(DispatcherQueue ui)
@@ -117,11 +121,12 @@ public sealed partial class MfSoftPlayback : IDisposable
     {
         set
         {
-            _volume = Math.Clamp(value, 0, 1);
-            if (!_reportedNoAudio)
+            double next = Math.Clamp(value, 0, 1);
+            _volume = next;
+            WaveOutAudio? audio = _audio;
+            if (audio is { IsOpen: true })
             {
-                _reportedNoAudio = true;
-                MfLog.Write("mfsoft: 实验后端当前无音频输出（SAR 未接），音量只记账");
+                audio.Volume = next;
             }
         }
     }
@@ -131,6 +136,9 @@ public sealed partial class MfSoftPlayback : IDisposable
     public uint VideoHeight => (uint)Math.Max(_height, 0);
 
     public bool CanSeek => _durationSeconds > 0;
+
+    /// <summary>调试/回归用：本条源已交给 waveOut 的 PCM 字节数（0 = 没音轨或没送出去）。</summary>
+    internal long AudioBytesWritten => _audio?.BytesWritten ?? 0;
 
     /// <summary>没有需要后台预热的东西：MFStartup 是毫秒级，工作线程里做即可。</summary>
     public System.Threading.Tasks.Task EnsureAsync() => System.Threading.Tasks.Task.CompletedTask;
@@ -197,6 +205,7 @@ public sealed partial class MfSoftPlayback : IDisposable
                 _state = MediaPlaybackState.Playing;
             }
 
+            _audio?.Resume();
             Post(StateChanged);
         }
     }
@@ -215,6 +224,7 @@ public sealed partial class MfSoftPlayback : IDisposable
             _state = MediaPlaybackState.Paused;
         }
 
+        _audio?.Pause();
         Post(StateChanged);
     }
 
@@ -233,9 +243,9 @@ public sealed partial class MfSoftPlayback : IDisposable
         Interlocked.Exchange(ref _pendingSeek, target);
         Volatile.Write(ref _discardBefore, target);
         _positionSeconds = target;
-        // 播放钟必须一起拨过去。只改 _positionSeconds 的话，非暂停态的 Position getter
-        // 会走 CurrentMediaSeconds() 按旧钟重新算一遍，seek 后进度条立刻弹回原处。
+        // 播放钟必须一起拨过去；有音频时同步把在途 PCM 丢掉、重设呈现钟基准。
         ResetClock(target);
+        _audio?.Reset(target);
     }
 
     public void Dispose()
@@ -262,6 +272,16 @@ public sealed partial class MfSoftPlayback : IDisposable
         if (_paused)
         {
             return _positionSeconds;
+        }
+
+        // 有音频时以 waveOut 的「已播放字节」当呈现钟，视频跟着它走，A/V 天然同步；
+        // 无声视频才回退到 Stopwatch 自走钟。
+        WaveOutAudio? audio = _audio;
+        if (audio is { IsOpen: true })
+        {
+            double played = audio.MediaSeconds;
+            _positionSeconds = played;
+            return played;
         }
 
         double elapsed = Stopwatch.GetElapsedTime(_clockWall).TotalSeconds;
@@ -291,6 +311,9 @@ public sealed partial class MfSoftPlayback : IDisposable
             Thread? t = _thread;
             _thread = null;
             _state = MediaPlaybackState.None;
+            WaveOutAudio? audio = _audio;
+            _audio = null;
+            audio?.Dispose();   // 立刻停声，不等解码线程收尾（Dispose 幂等）
             return t;
         }
     }
@@ -318,6 +341,7 @@ public sealed partial class MfSoftPlayback : IDisposable
         }
 
         nint istream = 0, byteStream = 0, attributes = 0, reader = 0, targetType = 0, currentType = 0;
+        WaveOutAudio? audio = null;
         try
         {
             MfNative.EnsureStarted();
@@ -336,15 +360,49 @@ public sealed partial class MfSoftPlayback : IDisposable
                 return;
             }
 
+            // ReadSample(ANY_STREAM) 报回的是 0 起始的具体流索引，先把音视频认出来
+            (uint videoStream, int audioIndex) = FindStreams(reader);
             MfNative.SetStreamSelection(reader, MfNative.AllStreams, false);
-            MfNative.SetStreamSelection(reader, MfNative.FirstVideoStream, true);
+            MfNative.SetStreamSelection(reader, videoStream, true);
+            if (audioIndex >= 0)
+            {
+                MfNative.SetStreamSelection(reader, (uint)audioIndex, true);
+            }
+
             MfLog.Write("mfsoft: 数据入口 " + Describe(url, rangeStream));
 
-            if (!ConfigureNv12(reader, ref targetType, ref currentType, out int width, out int height,
-                    out int stride, out YuvMatrix matrix, out bool fullRange))
+            if (!ConfigureNv12(reader, videoStream, ref targetType, ref currentType,
+                    out int width, out int height, out int stride,
+                    out YuvMatrix matrix, out bool fullRange))
             {
                 ReportFailure(token, "设 NV12 输出类型失败（这条流系统里可能没有解码器）");
                 return;
+            }
+
+            if (audioIndex >= 0
+                && ConfigurePcm(reader, (uint)audioIndex, out uint channels, out uint sampleRate))
+            {
+                var candidate = new WaveOutAudio();
+                if (candidate.Open(channels, sampleRate, Math.Max(startSeconds, 0)))
+                {
+                    audio = candidate;
+                    audio.Volume = _volume;
+                    lock (_gate)
+                    {
+                        _audio = audio;
+                    }
+                }
+                else
+                {
+                    candidate.Dispose();
+                    MfLog.Write("mfsoft: waveOut 打开失败，本次静音播放");
+                }
+            }
+            else
+            {
+                MfLog.Write(audioIndex >= 0
+                    ? "mfsoft: 音频输出类型设 PCM 失败，本次静音播放"
+                    : "mfsoft: 这条源没有音轨，按无声处理");
             }
 
             _width = width;
@@ -355,7 +413,7 @@ public sealed partial class MfSoftPlayback : IDisposable
             if (startSeconds > 0.01)
             {
                 MfNative.SetCurrentPosition(reader, (long)(startSeconds * TicksPerSecond));
-                MfNative.Flush(reader, MfNative.FirstVideoStream);
+                MfNative.Flush(reader, MfNative.AllStreams);
                 ResetClock(startSeconds);
             }
 
@@ -366,7 +424,9 @@ public sealed partial class MfSoftPlayback : IDisposable
             });
 
             PrepareFramePool(width, height, token);
-            ReadLoop(reader, width, height, stride, matrix, fullRange, token);
+            ReadLoop(reader, videoStream, audio is not null ? (uint)audioIndex : uint.MaxValue, audio,
+                ref targetType, ref currentType,
+                width, height, stride, matrix, fullRange, token);
         }
         catch (Exception ex)
         {
@@ -374,6 +434,16 @@ public sealed partial class MfSoftPlayback : IDisposable
         }
         finally
         {
+            audio?.Drain(400);   // 把队列里最后一点音频播完，别在结尾 abrupt 掐掉
+            audio?.Dispose();
+            lock (_gate)
+            {
+                if (ReferenceEquals(_audio, audio))
+                {
+                    _audio = null;
+                }
+            }
+
             Release(ref currentType);
             Release(ref targetType);
             Release(ref reader);
@@ -444,7 +514,7 @@ public sealed partial class MfSoftPlayback : IDisposable
     }
 
     private static unsafe bool ConfigureNv12(
-        nint reader, ref nint targetType, ref nint currentType,
+        nint reader, uint videoStream, ref nint targetType, ref nint currentType,
         out int width, out int height, out int stride,
         out YuvMatrix matrix, out bool fullRange)
     {
@@ -452,9 +522,13 @@ public sealed partial class MfSoftPlayback : IDisposable
         matrix = YuvMatrix.Bt709;
         fullRange = false;
 
+        // 播放中真换分辨率会再调一次本方法：先把上一套媒体类型对象放掉，别漏 COM 引用
+        Release(ref currentType);
+        Release(ref targetType);
+
         // 半成品媒体类型（只给 major+subtype）在本机会被拒：可靠写法是
         // GetNativeMediaType 取原生类型 → CopyAllItems 克隆 → 只把 subtype 改成 NV12。
-        if (MfNative.GetNativeMediaType(reader, MfNative.FirstVideoStream, 0, out nint native) < 0)
+        if (MfNative.GetNativeMediaType(reader, videoStream, 0, out nint native) < 0)
         {
             return false;
         }
@@ -471,12 +545,12 @@ public sealed partial class MfSoftPlayback : IDisposable
         Guid subKey = MfNative.SubTypeKey;
         Guid nv12 = MfNative.VideoFormatNv12;
         MfNative.SetGuid(targetType, ref subKey, ref nv12);
-        if (MfNative.SetCurrentMediaType(reader, MfNative.FirstVideoStream, targetType) < 0)
+        if (MfNative.SetCurrentMediaType(reader, videoStream, targetType) < 0)
         {
             return false;
         }
 
-        if (MfNative.GetCurrentMediaType(reader, MfNative.FirstVideoStream, out currentType) < 0)
+        if (MfNative.GetCurrentMediaType(reader, videoStream, out currentType) < 0)
         {
             return false;
         }
@@ -514,6 +588,89 @@ public sealed partial class MfSoftPlayback : IDisposable
         return width > 0 && height > 0 && width % 2 == 0 && height % 2 == 0;
     }
 
+    /// <summary>
+    /// 认出音视频的具体流索引。ReadSample(ANY_STREAM) 报回的是 0 起始索引，
+    /// 不能用 FIRST_VIDEO_STREAM / FIRST_AUDIO_STREAM 这两个 0xFFFFFFFx 常量去比。
+    /// 探测不到视频时保留特殊常量（只走视频的旧路径），探测不到音频就按无声处理。
+    /// </summary>
+    private static (uint Video, int Audio) FindStreams(nint reader)
+    {
+        uint video = MfNative.FirstVideoStream;
+        int audio = -1;
+        Guid majorKey = MfNative.MajorTypeKey;
+        for (uint i = 0; i < 8; i++)
+        {
+            if (MfNative.GetCurrentMediaType(reader, i, out nint type) < 0 || type == 0)
+            {
+                break;
+            }
+
+            MfNative.GetGuid(type, ref majorKey, out Guid major);
+            MfNative.Release(type);
+            if (major == MfNative.MediaTypeAudio && audio < 0)
+            {
+                audio = (int)i;
+            }
+            else if (major == MfNative.MediaTypeVideo && video == MfNative.FirstVideoStream)
+            {
+                video = i;
+            }
+        }
+
+        return (video, audio);
+    }
+
+    /// <summary>
+    /// 把音频流输出类型钉成 16-bit PCM。Source Reader 默认给的是压缩 AAC
+    /// （实测 1.37s 才 22KB，改成 PCM 后是 245760 字节，正好 1.39s×44100×4），
+    /// waveOut 只吃未压缩 PCM。
+    /// </summary>
+    private static bool ConfigurePcm(nint reader, uint stream, out uint channels, out uint sampleRate)
+    {
+        channels = sampleRate = 0;
+        nint native = 0, target = 0;
+        try
+        {
+            if (MfNative.GetNativeMediaType(reader, stream, 0, out native) < 0
+                || MfNative.MFCreateMediaType(out target) < 0)
+            {
+                return false;
+            }
+
+            MfNative.CopyAllItems(native, target);
+            Guid majorKey = MfNative.MajorTypeKey;
+            Guid audio = MfNative.MediaTypeAudio;
+            Guid subKey = MfNative.SubTypeKey;
+            Guid pcm = MfNative.AudioFormatPcm;
+            MfNative.SetGuid(target, ref majorKey, ref audio);
+            MfNative.SetGuid(target, ref subKey, ref pcm);
+
+            Guid chKey = MfNative.AudioNumChannelsKey;
+            Guid rateKey = MfNative.AudioSamplesPerSecondKey;
+            MfNative.GetUint32(target, ref chKey, out channels);
+            MfNative.GetUint32(target, ref rateKey, out sampleRate);
+            channels = channels is 1 or 2 ? channels : 2;
+            sampleRate = sampleRate is >= 8000 and <= 192000 ? sampleRate : 44100;
+
+            Guid bitsKey = MfNative.AudioBitsPerSampleKey;
+            Guid blockKey = MfNative.AudioBlockAlignmentKey;
+            Guid avgKey = MfNative.AudioAvgBytesPerSecondKey;
+            uint block = channels * 2u;
+            MfNative.SetUint32(target, ref chKey, channels);
+            MfNative.SetUint32(target, ref rateKey, sampleRate);
+            MfNative.SetUint32(target, ref bitsKey, 16);
+            MfNative.SetUint32(target, ref blockKey, block);
+            MfNative.SetUint32(target, ref avgKey, sampleRate * block);
+
+            return MfNative.SetCurrentMediaType(reader, stream, target) >= 0;
+        }
+        finally
+        {
+            Release(ref target);
+            Release(ref native);
+        }
+    }
+
     private void PrepareFramePool(int width, int height, RunToken token)
     {
         if (token.Stop)
@@ -521,17 +678,43 @@ public sealed partial class MfSoftPlayback : IDisposable
             return;   // 已被下一次 Open 取代，别把旧尺寸的数组塞进新池
         }
 
+        RebuildFramePool(width, height);
+    }
+
+    /// <summary>
+    /// 按新尺寸重建帧池、帧出口与对外尺寸。首帧装载和播放中真换分辨率都走这里。
+    /// 旧尺寸的帧缓冲不主动回收：UI 回调归还时会用新的 <see cref="_frameLength"/> 过滤掉它们。
+    /// </summary>
+    internal void RebuildFramePool(int width, int height)
+    {
         int length = width * height * 4;
-        _frameLength = length;
-        for (int i = 0; i < FramePoolSize; i++)
+        lock (_gate)
         {
-            _freeFrames.Add(new byte[length]);
+            _freeFrames.Clear();
+            _frameLength = length;
+            _width = width;
+            _height = height;
+            for (int i = 0; i < FramePoolSize; i++)
+            {
+                _freeFrames.Add(new byte[length]);
+            }
         }
+
+        // SetFrameSize 碰的是 WriteableBitmap，必须在 UI 线程
+        Post(() => _sink?.SetFrameSize(width, height));
+        MfLog.Write($"mfsoft: 帧池重建 {width}x{height} · 每帧 {length / 1024}KB");
     }
 
     private unsafe void ReadLoop(
-        nint reader, int width, int height, int stride, YuvMatrix matrix, bool fullRange, RunToken token)
+        nint reader, uint videoStream, uint audioStream, WaveOutAudio? audio,
+        ref nint targetType, ref nint currentType,
+        int width, int height, int stride, YuvMatrix matrix, bool fullRange, RunToken token)
     {
+        // 这些参数在播放中真换分辨率时会被重新赋值；每次投递上屏都把自己的尺寸复制一份，
+        // 免得旧回调读到新尺寸、拿旧数组配新尺寸去画。
+        int rebuilds = 0;
+        bool reportedPadding = false;
+        bool reportedAudio = false;
         // 归还时按「当前这一版」的长度过滤：上一次 Open 的 UI 回调晚到时，
         // 不能把旧尺寸的数组放进新池（TryTake 那边还有一道同样的检查）。
         void ReturnFrame(byte[] buffer)
@@ -556,12 +739,12 @@ public sealed partial class MfSoftPlayback : IDisposable
             if (!double.IsNaN(seek))
             {
                 MfNative.SetCurrentPosition(reader, (long)(seek * TicksPerSecond));
-                MfNative.Flush(reader, MfNative.FirstVideoStream);
+                MfNative.Flush(reader, MfNative.AllStreams);
                 ResetClock(seek);
             }
 
-            int hr = MfNative.ReadSample(reader, MfNative.FirstVideoStream,
-                out _, out uint flags, out long timestamp, out nint sample);
+            int hr = MfNative.ReadSample(reader, MfNative.AnyStream,
+                out uint actual, out uint flags, out long timestamp, out nint sample);
             if (hr < 0)
             {
                 ReportFailure(token, $"ReadSample 失败 {MfNative.HResult(hr)}");
@@ -593,22 +776,92 @@ public sealed partial class MfSoftPlayback : IDisposable
 
             if ((flags & MfNative.ReaderFlagCurrentMediaTypeChanged) != 0)
             {
-                // 首帧以及 seek/Flush 之后都会来一发 0x20，是解码器敲定输出类型的正常通知，
-                // 不是错误（探针里"标志位 0x20"就是它）。只有尺寸真的变了才需要重建位图。
-                // 注意 H.264 会把 1080 报成 1088（宏块对齐），NV12 缓冲本来也按 16 行对齐，
-                // 所以 ≤16 行的高度差不是真的换了分辨率，别误判成失败。
-                if (MfNative.TryGetFrameSize(reader, out int nw, out int nh, out int ns)
-                    && (nw != width || nh < height || nh - height > 16 || ns != stride))
+                // 首帧以及 seek/Flush 之后都会来一发 0x20，是解码器敲定输出类型的正常通知。
+                // 真机最常见的不是「换分辨率」，而是 H.264 把裁剪尺寸补齐到 16 的宏块边界：
+                // 旧判据只容忍高度差，宽度或 stride 一变就报「本版未支持动态重建位图」，
+                // 于是 810x576 / 1080x1920 / 1518x1080 这类视频一开播就被判播不出、直接换台。
+                if (MfNative.TryGetFrameSize(reader, out int nw, out int nh, out int ns))
                 {
-                    Release(ref sample);
-                    ReportFailure(token, $"播放中尺寸变化 {width}x{height}/{stride} → {nw}x{nh}/{ns}，本版未支持动态重建位图");
-                    return;
+                    if (IsAlignmentOnly(width, height, stride, nw, nh, ns))
+                    {
+                        // 最常见：H.264 把裁剪尺寸补齐到 16 的宏块边界。
+                        // 宽高仍按裁剪尺寸画（多出来的是填充行），但 stride 必须换成新值，
+                        // 否则 NV12 每行按错行宽读，画面会斜、色度会错位。
+                        stride = ns;
+                        if (!reportedPadding)
+                        {
+                            reportedPadding = true;
+                            MfLog.Write($"mfsoft: 宏块对齐补齐 → {nw}x{nh}/stride {ns}，按新 stride 读帧");
+                        }
+                    }
+                    else
+                    {
+                        Release(ref sample);
+                        int oldW = width, oldH = height;
+                        // 真换分辨率：重新协商 NV12 输出类型，重建帧池与帧出口，然后接着播。
+                        // 设个上限，防止某些源反复抖动媒体类型把线程拖进死循环。
+                        if (++rebuilds > 8 || !ConfigureNv12(reader, videoStream, ref targetType, ref currentType,
+                                out int rw, out int rh, out int rs, out YuvMatrix rm, out bool rf)
+                            || rw <= 0 || rh <= 0)
+                        {
+                            ReportFailure(token, $"分辨率重建失败 {oldW}x{oldH} → {nw}x{nh}/{ns}");
+                            return;
+                        }
+
+                        width = rw;
+                        height = rh;
+                        stride = rs;
+                        matrix = rm;
+                        fullRange = rf;
+                        RebuildFramePool(width, height);
+                        MfLog.Write($"mfsoft: 分辨率重建 {oldW}x{oldH} → {width}x{height}/stride {stride}");
+                        continue;
+                    }
                 }
             }
 
             if (sample == 0)
             {
                 continue;   // STREAMTICK：这一刻没有样本
+            }
+
+            if (audio is not null && actual == audioStream)
+            {
+                // 音频样本：seek 目标之前的照丢，其余交给 waveOut。
+                // 缓冲全忙时短暂等待重试，不直接丢——丢一块就是一声爆音。
+                double audioAt = timestamp / (double)TicksPerSecond;
+                if (audioAt >= Volatile.Read(ref _discardBefore) - 0.001)
+                {
+                    if (MfNative.ConvertToContiguousBuffer(sample, out nint audioBuffer) >= 0
+                        && audioBuffer != 0)
+                    {
+                        if (MfNative.Lock(audioBuffer, out nint pcm, out _, out uint pcmLength) >= 0)
+                        {
+                            for (int retry = 0; retry < 40 && !token.Stop; retry++)
+                            {
+                                if (audio.Write(pcm, pcmLength))
+                                {
+                                    if (!reportedAudio)
+                                    {
+                                        reportedAudio = true;
+                                        MfLog.Write($"mfsoft: 音频已送 {audio.BytesWritten} 字节 PCM · 呈现钟 {audio.MediaSeconds:F2}s");
+                                    }
+
+                                    break;
+                                }
+
+                                Thread.Sleep(5);
+                            }
+
+                            MfNative.Unlock(audioBuffer);
+                        }
+
+                        MfNative.Release(audioBuffer);
+                    }
+                }
+
+                Release(ref sample);
+                continue;
             }
 
             // SetCurrentPosition 只保证跳到「目标前最近的关键帧」，短视频常常直接回落到 0。
@@ -672,15 +925,19 @@ public sealed partial class MfSoftPlayback : IDisposable
             }
 
             int seq = ++_frameSeq;
+            // 每帧把自己的尺寸与缓冲复制进闭包：播放中重建位图后，
+            // 已投递但还没执行的旧回调不能读到新尺寸（否则旧数组 + 新尺寸会越界）
+            int drawWidth = width, drawHeight = height;
+            byte[] capturedFrame = frame;
             if (!_ui.TryEnqueue(() =>
                 {
                     VlcFramePresenter? sink = _sink;
                     if (sink is not null && !token.Stop)
                     {
-                        sink.DrawFrame(frame, width, height);
+                        sink.DrawFrame(capturedFrame, drawWidth, drawHeight);
                     }
 
-                    ReturnFrame(frame);
+                    ReturnFrame(capturedFrame);
                 }))
             {
                 ReturnFrame(frame);
@@ -702,6 +959,26 @@ public sealed partial class MfSoftPlayback : IDisposable
     }
 
     // ===== 辅助 =====
+
+    /// <summary>
+    /// 判断 <c>CURRENTMEDIATYPECHANGED</c> 报上来的尺寸是否只是 H.264 宏块对齐补齐，
+    /// 而不是真的换了分辨率。真机样本：
+    /// 810x576/810 → 816x576/816、1080x1920/1080 → 1088x1920/1088、
+    /// 1518x1080/1518 → 1520x1088/1520。宽高各补 ≤16，stride 同步补齐。
+    /// 这种情况下画面仍按裁剪尺寸画，只要把 stride 换成新值即可。
+    /// </summary>
+    internal static bool IsAlignmentOnly(
+        int width, int height, int stride, int newWidth, int newHeight, int newStride)
+    {
+        if (newWidth <= 0 || newHeight <= 0 || newStride < newWidth)
+        {
+            return false;
+        }
+
+        return newWidth >= width && newWidth - width <= 16
+            && newHeight >= height && newHeight - height <= 16
+            && newStride >= stride && newStride - stride <= 16;
+    }
 
     private void ReportFailure(RunToken token, string detail)
     {

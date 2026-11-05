@@ -26,6 +26,8 @@ internal static unsafe class MfNative
     public const uint MfStartupFull = 0;
 
     public const uint AllStreams = 0xFFFFFFFE;
+    public const uint AnyStream = 0xFFFFFFFE;         // MF_SOURCE_READER_ANY_STREAM
+    public const uint FirstAudioStream = 0xFFFFFFFD;  // MF_SOURCE_READER_FIRST_AUDIO_STREAM
     public const uint FirstVideoStream = 0xFFFFFFFC;
     public const uint MediaSource = 0xFFFFFFFF;   // MF_SOURCE_READER_MEDIASOURCE
 
@@ -46,7 +48,14 @@ internal static unsafe class MfNative
     public static readonly Guid DefaultStrideKey = new("644b4e48-1e02-4516-b0eb-c01ca9d49ac6");
     public static readonly Guid MediaTypeVideo = new("73646976-0000-0010-8000-00aa00389b71");
     public static readonly Guid VideoFormatNv12 = new("3231564e-0000-0010-8000-00aa00389b71");
+    public static readonly Guid MediaTypeAudio = new("73647561-0000-0010-8000-00aa00389b71");
+    public static readonly Guid AudioFormatPcm = new("00000001-0000-0010-8000-00aa00389b71");
     public static readonly Guid YuvMatrixKey = new("3e23d450-2c75-4d25-a00e-b91670d12327");
+    public static readonly Guid AudioNumChannelsKey = new("37e48bf5-645e-4c5b-89de-ada9e29b696a");
+    public static readonly Guid AudioSamplesPerSecondKey = new("5faeeae7-0290-4c31-9e8a-c534f68d9dba");
+    public static readonly Guid AudioBitsPerSampleKey = new("f2deb57f-40fa-4764-aa33-ed4f2d1ff669");
+    public static readonly Guid AudioBlockAlignmentKey = new("322de230-9eeb-43bd-ab7a-ff412251541d");
+    public static readonly Guid AudioAvgBytesPerSecondKey = new("1aab75c8-cfef-451c-ab95-ac034b8e1731");
     public static readonly Guid NominalRangeKey = new("c21b8ee5-b956-4071-8daf-325edf5cab11");
     public static readonly Guid PdDurationKey = new("6c990d33-bb8e-477a-8598-0d5d96fcd88a");
 
