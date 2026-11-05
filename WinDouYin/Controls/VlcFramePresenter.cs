@@ -36,6 +36,16 @@ public sealed partial class VlcFramePresenter : Grid
         Visibility = Visibility.Collapsed;
     }
 
+    /// <summary>
+    /// 帧的缩放口径：舞台整幅不裁（Uniform），卡片封面要铺满不露边（UniformToFill）。
+    /// 位图本身按视频真实尺寸建，缩放交给 XAML。
+    /// </summary>
+    public Stretch Stretch
+    {
+        get => _image.Stretch;
+        set => _image.Stretch = value;
+    }
+
     /// <summary>vmem 报出视频尺寸时调（已在 UI 线程）。尺寸没变就不重建位图。</summary>
     public void SetFrameSize(int width, int height)
     {

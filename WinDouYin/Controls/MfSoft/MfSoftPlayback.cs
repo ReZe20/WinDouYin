@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
@@ -19,15 +19,18 @@ namespace WinDouYin.Controls.MfSoft;
 /// 输出类型钉成 NV12（不是 RGB32），色度转换由 <see cref="Nv12Converter"/> 自己做，
 /// 省掉 XVP 那条 110MB 的 RGB32 输出队列。
 ///
+/// 数据入口优先用装载链已经建好的 <c>HttpRangeStream</c>（自带 UA/Referer、已 PrimeAsync、
+/// 命中 MediaCache），由 <see cref="ManagedIStream"/> 包成 COM IStream 交给 MF；
+/// 没传流时才退回本地文件或无鉴权 URL。
+///
 /// 线程模型：一条工作线程独占 IMFSourceReader（COM 对象不做跨线程封送），
 /// 所有对外事件与 DrawFrame 都 Post 回 UI 线程。帧缓冲 3 块轮转，UI 画完归还，
 /// 不每帧 new 8MB 数组冲 LOH。
 ///
 /// **当前边界（实验档，别当正式软解用）**：
 ///   · 无音频输出。音频要走 MFCreateAudioRenderer + SAR 呈现钟，尚未接。
-///   · 网络流走 MFCreateSourceReaderFromURL，带不了 UA/Referer，抖音 CDN 会 403；
-///     正式接入要走 CreateStreamOverRandomAccessStream 把自家 HttpRangeStream 桥成 IStream。
-///   · seek 只到关键帧（SetCurrentPosition 官方就不保证精确），之后由时间戳走钟自然对齐。
+///   · seek 只到关键帧（SetCurrentPosition 官方就不保证精确），目标前的帧由播放器丢弃。
+///   · 播放中真换分辨率只报错，不重建位图。
 /// </summary>
 /// <remarks>投影派生类必须 partial：CsWinRT 的裁剪/AOT 生成器要往里写接口实现（CsWinRT1028）。</remarks>
 public sealed partial class MfSoftPlayback : IDisposable
@@ -40,8 +43,17 @@ public sealed partial class MfSoftPlayback : IDisposable
     private readonly ConcurrentBag<byte[]> _freeFrames = new();
 
     private Thread? _thread;
-    private volatile bool _stop;
+    private RunToken? _token;
     private volatile bool _paused;
+
+    /// <summary>
+    /// 每次 Open 换一枚停止标志。用单一 bool 会有竞态：快速换台时新线程把它设回 false，
+    /// 旧线程（可能卡在网络 ReadSample 上）醒过来会以为自己还活着，继续往旧 reader 里读。
+    /// </summary>
+    private sealed class RunToken
+    {
+        public volatile bool Stop;
+    }
     private double _pendingSeek = double.NaN;   // 用 Interlocked.Exchange 原子「取走」
     private double _discardBefore;              // seek 后丢掉目标位置之前的帧，不快进追赶
     private double _rate = 1.0;                 // volatile 不能修饰 double，用 Volatile.Read/Write
@@ -62,6 +74,7 @@ public sealed partial class MfSoftPlayback : IDisposable
     public MfSoftPlayback(DispatcherQueue ui)
     {
         _ui = ui;
+        ManagedIStream.Diagnostic = MfLog.Write;
     }
 
     // ===== 对外面：逐项对齐 VlcPlayback =====
@@ -134,13 +147,17 @@ public sealed partial class MfSoftPlayback : IDisposable
         }
     }
 
-    public void Open(string url, double startSeconds = 0)
+    /// <param name="url">地址或本地文件路径；传了流时它只用于日志。</param>
+    /// <param name="startSeconds">起播位置。</param>
+    /// <param name="rangeStream">装载链建好的 HttpRangeStream；由本后端借用它，不负责 Dispose。</param>
+    public void Open(string url, double startSeconds = 0, Stream? rangeStream = null)
     {
-        StopThread();
+        Thread? previous = StopThreadCore();
+        RunToken token = new();
 
         lock (_gate)
         {
-            _stop = false;
+            _token = token;
             _paused = false;
             Interlocked.Exchange(ref _pendingSeek, double.NaN);
             Volatile.Write(ref _discardBefore, Math.Max(startSeconds, 0));
@@ -153,7 +170,9 @@ public sealed partial class MfSoftPlayback : IDisposable
             _state = MediaPlaybackState.Opening;
             ResetClock(_positionSeconds);
 
-            _thread = new Thread(() => DecodeLoop(url, startSeconds))
+            // 旧线程的收尾放到新线程里等，不占 UI；它自己的 finally 会释放上一套 COM 对象，
+            // 之后本线程才碰新的 Range 流，避免两条管线同时读同一个 Stream。
+            _thread = new Thread(() => DecodeLoop(url, startSeconds, rangeStream, token, previous))
             {
                 IsBackground = true,
                 Name = "MfSoftDecode",
@@ -249,59 +268,76 @@ public sealed partial class MfSoftPlayback : IDisposable
 
     private void StopThread()
     {
-        Thread? t;
-        lock (_gate)
-        {
-            t = _thread;
-            _thread = null;
-            _stop = true;
-            _state = MediaPlaybackState.None;
-        }
-
-        if (t is not null && t.IsAlive)
-        {
-            // ReadSample 可能卡在网络读上，不能无限等；线程是 background，退出后自己收干净
-            t.Join(300);
-        }
-
+        StopThreadCore();
         Post(StateChanged);
     }
 
-    private unsafe void DecodeLoop(string url, double startSeconds)
+    /// <summary>只发停止信号并返回旧线程，不在这里 Join（UI 线程不能被网络读卡住）。</summary>
+    private Thread? StopThreadCore()
     {
-        int co = MfNative.CoInitializeEx(0, MfNative.CoInitMultithreaded);
-        if (co < 0 && co != 1)   // 1 = S_FALSE，已在别的模式初始化过，照样能用
+        lock (_gate)
         {
-            ReportFailure($"CoInitializeEx 失败 {MfNative.HResult(co)}");
+            if (_token is not null)
+            {
+                _token.Stop = true;
+            }
+
+            Thread? t = _thread;
+            _thread = null;
+            _state = MediaPlaybackState.None;
+            return t;
+        }
+    }
+
+    private unsafe void DecodeLoop(
+        string url, double startSeconds, Stream? rangeStream, RunToken token, Thread? previous)
+    {
+        // 等上一条管线彻底收干净（它自己的 finally 会 Release IStream / IMFByteStream，
+        // 那时才会松开对上一条 HttpRangeStream 的 GCHandle）。最多等 2 秒。
+        if (previous is { IsAlive: true })
+        {
+            previous.Join(2000);
+        }
+
+        if (token.Stop)
+        {
             return;
         }
 
-        nint stream = 0, byteStream = 0, attributes = 0, reader = 0, targetType = 0, currentType = 0;
+        int co = MfNative.CoInitializeEx(0, MfNative.CoInitMultithreaded);
+        if (co < 0 && co != 1)   // 1 = S_FALSE，已在别的模式初始化过，照样能用
+        {
+            ReportFailure(token, $"CoInitializeEx 失败 {MfNative.HResult(co)}");
+            return;
+        }
+
+        nint istream = 0, byteStream = 0, attributes = 0, reader = 0, targetType = 0, currentType = 0;
         try
         {
             MfNative.EnsureStarted();
             if (MfNative.MFCreateAttributes(out attributes, 4) < 0)
             {
-                ReportFailure("MFCreateAttributes 失败");
+                ReportFailure(token, "MFCreateAttributes 失败");
                 return;
             }
 
             // 注意：**不设** MF_SOURCE_READER_D3D_MANAGER —— 这一句"什么都不做"就是纯软解。
             // 也不设 ENABLE_ADVANCED_VIDEO_PROCESSING，免得插 XVP 又建一条 RGB32 队列。
-            int hr = CreateReader(url, attributes, ref stream, ref byteStream, out reader);
+            int hr = CreateReader(url, rangeStream, attributes, ref istream, ref byteStream, out reader);
             if (hr < 0)
             {
-                ReportFailure($"建 SourceReader 失败 {MfNative.HResult(hr)} · {Describe(url)}");
+                ReportFailure(token, $"建 SourceReader 失败 {MfNative.HResult(hr)} · {Describe(url, rangeStream)}");
                 return;
             }
 
             MfNative.SetStreamSelection(reader, MfNative.AllStreams, false);
             MfNative.SetStreamSelection(reader, MfNative.FirstVideoStream, true);
+            MfLog.Write("mfsoft: 数据入口 " + Describe(url, rangeStream));
 
             if (!ConfigureNv12(reader, ref targetType, ref currentType, out int width, out int height,
                     out int stride, out YuvMatrix matrix, out bool fullRange))
             {
-                ReportFailure("设 NV12 输出类型失败（这条流系统里可能没有解码器）");
+                ReportFailure(token, "设 NV12 输出类型失败（这条流系统里可能没有解码器）");
                 return;
             }
 
@@ -324,11 +360,11 @@ public sealed partial class MfSoftPlayback : IDisposable
             });
 
             PrepareFramePool(width, height);
-            ReadLoop(reader, width, height, stride, matrix, fullRange);
+            ReadLoop(reader, width, height, stride, matrix, fullRange, token);
         }
         catch (Exception ex)
         {
-            ReportFailure("解码线程异常 " + ex.GetType().Name + " " + ex.Message);
+            ReportFailure(token, "解码线程异常 " + ex.GetType().Name + " " + ex.Message);
         }
         finally
         {
@@ -336,7 +372,7 @@ public sealed partial class MfSoftPlayback : IDisposable
             Release(ref targetType);
             Release(ref reader);
             Release(ref byteStream);
-            Release(ref stream);
+            Release(ref istream);
             Release(ref attributes);
             if (co >= 0)
             {
@@ -345,16 +381,36 @@ public sealed partial class MfSoftPlayback : IDisposable
         }
     }
 
-    private static string Describe(string url) =>
-        url.StartsWith("http", StringComparison.OrdinalIgnoreCase)
-            ? "网络流未带 UA/Referer，抖音 CDN 大概率 403（正式接入要走 HttpRangeStream 桥接）"
-            : "本地文件";
+    private static string Describe(string url, Stream? rangeStream) =>
+        rangeStream is not null
+            ? "Range 流桥接（IStream）"
+            : url.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                ? "裸 URL 未带 UA/Referer，抖音 CDN 大概率 403（应传 Range 流）"
+                : "本地文件";
 
-    private static int CreateReader(string url, nint attributes, ref nint stream, ref nint byteStream, out nint reader)
+    /// <summary>
+    /// 三种入口按优先级：① 装载链给的 Range 流（自带 UA/Referer，走 ManagedIStream 桥）；
+    /// ② 本地文件（SHCreateStreamOnFileEx）；③ 裸 http（无鉴权，只给公开 URL 用）。
+    /// </summary>
+    private static int CreateReader(
+        string url, Stream? rangeStream, nint attributes,
+        ref nint istream, ref nint byteStream, out nint reader)
     {
         reader = 0;
-        bool isHttp = url.StartsWith("http", StringComparison.OrdinalIgnoreCase);
-        if (isHttp)
+        int hr;
+        if (rangeStream is not null)
+        {
+            istream = ManagedIStream.Create(rangeStream);
+            hr = MfNative.MFCreateMFByteStreamOnStream(istream, out byteStream);
+            if (hr < 0)
+            {
+                return hr;
+            }
+
+            return MfNative.MFCreateSourceReaderFromByteStream(byteStream, attributes, out reader);
+        }
+
+        if (url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
         {
             return MfNative.MFCreateSourceReaderFromURL(url, attributes, out reader);
         }
@@ -365,14 +421,14 @@ public sealed partial class MfSoftPlayback : IDisposable
             path = uri.LocalPath;
         }
 
-        int hr = MfNative.SHCreateStreamOnFileEx(
-            Path.GetFullPath(path), MfNative.StgmRead | MfNative.StgmShareDenyWrite, 0, false, 0, out stream);
+        hr = MfNative.SHCreateStreamOnFileEx(
+            Path.GetFullPath(path), MfNative.StgmRead | MfNative.StgmShareDenyWrite, 0, false, 0, out istream);
         if (hr < 0)
         {
             return hr;
         }
 
-        hr = MfNative.MFCreateMFByteStreamOnStream(stream, out byteStream);
+        hr = MfNative.MFCreateMFByteStreamOnStream(istream, out byteStream);
         if (hr < 0)
         {
             return hr;
@@ -462,10 +518,10 @@ public sealed partial class MfSoftPlayback : IDisposable
     }
 
     private unsafe void ReadLoop(
-        nint reader, int width, int height, int stride, YuvMatrix matrix, bool fullRange)
+        nint reader, int width, int height, int stride, YuvMatrix matrix, bool fullRange, RunToken token)
     {
         bool first = true;
-        while (!_stop)
+        while (!token.Stop)
         {
             if (_paused)
             {
@@ -486,14 +542,14 @@ public sealed partial class MfSoftPlayback : IDisposable
                 out _, out uint flags, out long timestamp, out nint sample);
             if (hr < 0)
             {
-                ReportFailure($"ReadSample 失败 {MfNative.HResult(hr)}");
+                ReportFailure(token, $"ReadSample 失败 {MfNative.HResult(hr)}");
                 return;
             }
 
             if ((flags & MfNative.ReaderFlagEndOfStream) != 0)
             {
                 Release(ref sample);
-                _stop = true;
+                token.Stop = true;
                 lock (_gate)
                 {
                     _state = MediaPlaybackState.None;
@@ -515,7 +571,7 @@ public sealed partial class MfSoftPlayback : IDisposable
                     && (nw != width || nh < height || nh - height > 16 || ns != stride))
                 {
                     Release(ref sample);
-                    ReportFailure($"播放中尺寸变化 {width}x{height}/{stride} → {nw}x{nh}/{ns}，本版未支持动态重建位图");
+                    ReportFailure(token, $"播放中尺寸变化 {width}x{height}/{stride} → {nw}x{nh}/{ns}，本版未支持动态重建位图");
                     return;
                 }
             }
@@ -581,7 +637,7 @@ public sealed partial class MfSoftPlayback : IDisposable
             if (!_ui.TryEnqueue(() =>
                 {
                     VlcFramePresenter? sink = _sink;
-                    if (sink is not null && !_stop)
+                    if (sink is not null && !token.Stop)
                     {
                         sink.DrawFrame(frame, width, height);
                     }
@@ -609,10 +665,10 @@ public sealed partial class MfSoftPlayback : IDisposable
 
     // ===== 辅助 =====
 
-    private void ReportFailure(string detail)
+    private void ReportFailure(RunToken token, string detail)
     {
         MfLog.Write("mfsoft: " + detail);
-        _stop = true;
+        token.Stop = true;
         lock (_gate)
         {
             _state = MediaPlaybackState.None;
