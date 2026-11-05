@@ -29,7 +29,11 @@ namespace WinDouYin;
 public sealed partial class MiniPlayerWindow : Window
 {
     /// <summary>当前开着的小窗（同一时刻只留一个）；主窗口关掉时要把它一起收掉。</summary>
-    public static MiniPlayerWindow? Current { get; private set; }
+    /// <remarks>
+    /// <c>new</c> 是必须的：它遮蔽了基类 <c>Window.Current</c> 这个静态成员。全仓用的是
+    /// <c>MiniPlayerWindow.Current</c>，没有一处依赖 <c>Window.Current</c>（MS 自己也在废弃后者）。
+    /// </remarks>
+    public static new MiniPlayerWindow? Current { get; private set; }
 
     /// <summary>这条小窗放的是哪条播放器：舞台靠它认"小窗是不是自己开的"（是的话换台不该把它收掉）。</summary>
     public StagePlayer Player => _player;

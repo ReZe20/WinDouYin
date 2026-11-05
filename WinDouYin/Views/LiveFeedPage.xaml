@@ -202,9 +202,9 @@
                             Background="{ThemeResource ControlFillColorSecondaryBrush}"
                             CornerRadius="{ThemeResource ControlCornerRadius}">
                         <Grid>
-                            <Image Source="{x:Bind Cover, Mode=OneWay}"
+                            <Image Source="{x:Bind Cover, Mode=OneTime}"
                                    Stretch="UniformToFill"
-                                   AutomationProperties.Name="{x:Bind Title, Mode=OneWay}" />
+                                   AutomationProperties.Name="{x:Bind Title, Mode=OneTime}" />
 
                             <!-- 直播预览落这一格：不吃命中测试，滚轮/移出/点进观看页全归浮层自己。 -->
                             <ContentPresenter x:Name="GrowVideoHost"
@@ -232,13 +232,13 @@
                                     Background="{StaticResource LiveMediaBadgeBrush}"
                                     CornerRadius="{ThemeResource ControlCornerRadius}"
                                     IsHitTestVisible="False"
-                                    Visibility="{x:Bind ViewerVisibility, Mode=OneWay}">
+                                    Visibility="{x:Bind ViewerVisibility, Mode=OneTime}">
                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                     <FontIcon FontSize="11"
                                               Glyph="&#xE7B3;"
                                               Foreground="White"
                                               VerticalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind ViewerText, Mode=OneWay}"
+                                    <TextBlock Text="{x:Bind ViewerText, Mode=OneTime}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="White"
                                                VerticalAlignment="Center" />
@@ -246,7 +246,7 @@
                             </Border>
 
                             <TextBlock x:Name="GrowCoverTitle"
-                                       Text="{x:Bind Title, Mode=OneWay}"
+                                       Text="{x:Bind Title, Mode=OneTime}"
                                        Canvas.ZIndex="2"
                                        Margin="12,0,12,10"
                                        VerticalAlignment="Bottom"
@@ -273,12 +273,12 @@
                                      Height="28"
                                      VerticalAlignment="Center">
                                 <Ellipse.Fill>
-                                    <ImageBrush ImageSource="{x:Bind Avatar, Mode=OneWay}" Stretch="UniformToFill" />
+                                    <ImageBrush ImageSource="{x:Bind Avatar, Mode=OneTime}" Stretch="UniformToFill" />
                                 </Ellipse.Fill>
                             </Ellipse>
 
                             <TextBlock Grid.Column="1"
-                                       Text="{x:Bind OwnerName, Mode=OneWay}"
+                                       Text="{x:Bind OwnerName, Mode=OneTime}"
                                        Style="{StaticResource BodyTextBlockStyle}"
                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                        MaxLines="1"
@@ -295,7 +295,7 @@
                     <StackPanel x:Name="GrowExtra"
                                 Grid.Row="2"
                                 Margin="12,0,12,0">
-                        <TextBlock Text="{x:Bind Title, Mode=OneWay}"
+                        <TextBlock Text="{x:Bind Title, Mode=OneTime}"
                                    Style="{StaticResource BodyStrongTextBlockStyle}"
                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                    TextWrapping="Wrap"
@@ -339,13 +339,13 @@
                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                           VerticalAlignment="Center" />
                                 <TextBlock Grid.Column="1"
-                                           Text="{x:Bind ViewerLine, Mode=OneWay}"
+                                           Text="{x:Bind ViewerLine, Mode=OneTime}"
                                            Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                            MaxLines="1"
                                            TextTrimming="CharacterEllipsis"
                                            VerticalAlignment="Center"
-                                           Visibility="{x:Bind ViewerVisibility, Mode=OneWay}" />
+                                           Visibility="{x:Bind ViewerVisibility, Mode=OneTime}" />
                             </Grid>
 
                             <!-- 进房提示：整张浮层都能点，这行只是把去处写出来（强调色与链接同一档） -->
@@ -365,8 +365,8 @@
                         </Grid>
 
                         <!-- 房间号：没有 web_rid 就不摆这一行 -->
-                        <TextBlock Text="{x:Bind RoomLine, Mode=OneWay}"
-                                   Visibility="{x:Bind RoomLineVisibility, Mode=OneWay}"
+                        <TextBlock Text="{x:Bind RoomLine, Mode=OneTime}"
+                                   Visibility="{x:Bind RoomLineVisibility, Mode=OneTime}"
                                    Margin="0,4,0,0"
                                    Style="{StaticResource CaptionTextBlockStyle}"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

@@ -13,7 +13,7 @@ namespace WinDouYin.ViewModels;
 /// 下半屏的"这条音乐下的作品"走 music/aweme 分页（cursor 是条数偏移）。
 /// 取失败只把原话放进状态栏，不弹窗。
 /// </summary>
-public sealed class MusicDetailViewModel : INotifyPropertyChanged
+public sealed partial class MusicDetailViewModel : INotifyPropertyChanged
 {
     private string _status = string.Empty;
     private MusicTrack _track = new(string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, 0);

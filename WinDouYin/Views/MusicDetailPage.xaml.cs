@@ -36,6 +36,34 @@ public sealed partial class MusicDetailPage : Page
     private bool _seeking;
     private bool _starting;
 
+    // ==== 复制音频链接的符号反馈（不写字：状态行只留给"音频打不开""详情没读回来"这类话）====
+    // 时间线照 WE Tool/Views/Papers.xaml.cs 的 PlayCopyCheckAnimationAsync 逐段搬过来，连 easing 都是同一条
+    // cubic-bezier(0.17, 0.67, 0.83, 0.67)：
+    //   复制图标淡出 150 → 换成勾、勾从左往右扫出（InsetClip RightInset 20→0）并淡入 300
+    //   → 停留 900 → 勾淡出 150 → 换回复制图标淡入 150。
+    // 与 WE Tool 只差两处，都是因为这儿没有可换的 Lottie 图标槽：勾不是换 Icon、而是同一格里两枚 FontIcon
+    // 轮着显示；也不用记"按下/松开两段播完"的时刻（这枚按钮没有那两段 Lottie）。
+    private const int CopyFadeMilliseconds = 150;
+    private const int CopyCheckRevealMilliseconds = 300;
+    private const int CopyCheckDwellMilliseconds = 900;
+
+    /// <summary>勾扫出的备用起点（整格宽 20）：字形还没量过实测宽时按它起手；扫到 0 就是"整枚露出来"。</summary>
+    private const float CopyCheckSweepInset = 20f;
+
+    /// <summary>
+    /// 反馈的代次。连按、离页都 +1：在飞的 await 续体看到代次不符就直接收手，
+    /// 不会出现两轮动画叠着演（WE Tool 里同一处也是这么守的）。
+    /// </summary>
+    private int _copyFeedbackGeneration;
+
+#if !HAS_UNO
+    /// <summary>勾扫出时挂在那枚图标上的裁剪；换态与离页都要停掉再摘下来。</summary>
+    private Microsoft.UI.Composition.InsetClip? _copyCheckClip;
+#else
+    /// <summary>Uno 档只有透明度补间（没有 Composition 的裁剪扫出），这条 Storyboard 留着好停。</summary>
+    private Storyboard? _copyBoard;
+#endif
+
     public MusicDetailViewModel ViewModel { get; } = new();
 
     // ===== 悬停展开卡（曲线/平移/渐裁的算法都在 HoverGrowKit，形状照 FeaturedGrowCardTemplate）=====
@@ -187,6 +215,10 @@ public sealed partial class MusicDetailPage : Page
         _hoverGrowTimer.IsRepeating = false;   // 一次性等待：到点浮起后不必再自己敲第二下
         _hoverGrowTimer.Tick += OnHoverGrowTimerTick;
 
+        // 复制钮的可用档跟着"有没有音频地址"走（进页时还没有，先按禁用摆着）
+        ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        SyncCopyButtonState();
+
         _growVideo.ProgressChanged += OnGrowVideoProgressChanged;
 
         // 换歌是同一实例被派去开另一条音乐：详情里 Works.Clear() 报一次 Reset，
@@ -196,6 +228,7 @@ public sealed partial class MusicDetailPage : Page
         // 本页 NavigationCacheMode=Required：离页时缓存页整棵树还活着，浮层与预览源不收干净的话，
         // 回场时屏上挂着上一趟那张卡、播放器还在看不见的地方连着网。
         Unloaded += OnPageUnloaded;
+        Loaded += OnPageLoaded;
     }
 
     /// <summary>作品整批换新（换歌走的 Clear）：把锚在旧那批上的浮层与替身收掉。</summary>
@@ -208,8 +241,17 @@ public sealed partial class MusicDetailPage : Page
     }
 
     /// <summary>缓存页从树上卸下来（导航离开、主窗口切走这一页）：与 OnNavigatedFrom 同一收尾，
-    /// 两条路都留着是因为换 Frame 卸载时未必有导航事件。</summary>
-    private void OnPageUnloaded(object sender, RoutedEventArgs e) => CollapseGrowOverlays();
+    /// 两条路都留着是因为换 Frame 卸载时未必有导航事件。
+    /// 复制反馈这里只把代次推一格 —— 在飞的 await 续体当场作废，不会再往一枚已经离树的图标上写状态；
+    /// 半截动画留在图标上的那点透明度，等回场的 <see cref="OnPageLoaded"/> 再收拾（那时才动得到 Composition）。</summary>
+    private void OnPageUnloaded(object sender, RoutedEventArgs e)
+    {
+        CollapseGrowOverlays();
+        _copyFeedbackGeneration++;
+    }
+
+    /// <summary>回场（首次进场也走这条）：把复制钮摆回"可以复制"的静止态，顺手清掉上一趟可能留下的半截动画。</summary>
+    private void OnPageLoaded(object sender, RoutedEventArgs e) => ResetCopyFeedback();
 
     private void OnMediaFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args)
     {
@@ -504,19 +546,219 @@ public sealed partial class MusicDetailPage : Page
         _player.Position = TimeSpan.FromSeconds(ProgressSlider.Value);
     }
 
+    /// <summary>
+    /// 复制音频直链。反馈只走符号、不往下面那行状态写字：按钮里那枚勾动画
+    /// （<see cref="PlayCopyCheckFeedbackAsync"/>）演完自己落回复制图标 —— 播放行那一横条的高度全程不动，
+    /// 状态行只留给"音频打不开""详情没读回来"这类真需要读一句话的场合。
+    /// 没地址时按钮本身就是禁用的（<see cref="SyncCopyButtonState"/> 跟着 <see cref="MusicDetailViewModel.HasAudio"/> 拨），
+    /// 这里再挡一道只为兜住"详情回来了但地址被抽走"的极端时序。
+    /// 与 WE Tool 有一处不同：那边动画不看复制结果（菜单/快捷键没有按钮可演，只能挂在图标上），
+    /// 这里挂在按钮自己身上，复制没成就不演勾 —— 演了才是骗人。
+    /// </summary>
     private void OnCopyClick(object sender, RoutedEventArgs e)
     {
         string audio = ViewModel.Track.Audio;
         if (audio.Length == 0)
         {
-            StatusText.Text = "还没有音频地址可复制";
             return;
         }
 
-        var package = new DataPackage();
-        package.SetText(audio);
-        Clipboard.SetContent(package);
-        StatusText.Text = "音频链接已复制";
+        try
+        {
+            var package = new DataPackage();
+            package.SetText(audio);
+            Clipboard.SetContent(package);
+        }
+        catch (Exception ex)
+        {
+            // 剪贴板被别的进程占着（某些剪贴板管理器、远程会话）会抛：这时候不能演"已复制"，那是骗人。
+            MfLog.Write("app: 复制音频链接失败 " + ex.Message);
+            return;
+        }
+
+        _ = PlayCopyCheckFeedbackAsync();
+    }
+
+    /// <summary>
+    /// 复制成功后的整条勾动画，时间线照 WE Tool 的 <c>PlayCopyCheckAnimationAsync</c>：
+    /// 复制图标淡出 150 → 换成勾、勾从左往右扫出并淡入 300 → 停 900 → 勾淡出 150 → 换回复制图标淡入 150。
+    /// 全程只动透明度与裁剪，按钮宽高与播放行高度一动不动。
+    /// 连按或离页时，旧的一轮由代次守卫当场作废，不会两轮叠着演。
+    /// </summary>
+    private async Task PlayCopyCheckFeedbackAsync()
+    {
+        int generation = ++_copyFeedbackGeneration;
+
+        // 点击这一帧里有剪贴板这类同步变更，Composition 在这一帧起的动画会被丢掉或推迟
+        // （WE Tool 那边踩过并定位过根因），所以整条动画排到下一拍再起跑。
+        await NextTickAsync();
+        if (generation != _copyFeedbackGeneration)
+        {
+            return;
+        }
+
+        StartCopyFade(CopyGlyphIcon, from: 1f, to: 0f, CopyFadeMilliseconds);
+        await Task.Delay(CopyFadeMilliseconds);
+        if (generation != _copyFeedbackGeneration)
+        {
+            return;
+        }
+
+        // 画面交给勾：先从"整枚被裁掉"起手，边扫出边淡入
+        CopyGlyphIcon.Visibility = Visibility.Collapsed;
+        CopyDoneIcon.Visibility = Visibility.Visible;
+        StartCopyCheckReveal();
+
+        await Task.Delay(CopyCheckRevealMilliseconds + CopyCheckDwellMilliseconds);
+        if (generation != _copyFeedbackGeneration)
+        {
+            return;
+        }
+
+        StartCopyFade(CopyDoneIcon, from: 1f, to: 0f, CopyFadeMilliseconds);
+        await Task.Delay(CopyFadeMilliseconds);
+        if (generation != _copyFeedbackGeneration)
+        {
+            return;
+        }
+
+        CopyDoneIcon.Visibility = Visibility.Collapsed;
+        CopyGlyphIcon.Visibility = Visibility.Visible;
+        StartCopyFade(CopyGlyphIcon, from: 0f, to: 1f, CopyFadeMilliseconds);
+    }
+
+    /// <summary>把一段 UI 工作排到下一拍（Composition 动画在点击那一帧起跑会被丢或推迟）。</summary>
+    private Task NextTickAsync()
+    {
+        var completion = new TaskCompletionSource();
+        if (!DispatcherQueue.TryEnqueue(() => completion.TrySetResult()))
+        {
+            completion.TrySetResult();
+        }
+
+        return completion.Task;
+    }
+
+#if HAS_UNO
+    // Uno 的 Skia 档没有 Composition 那套裁剪扫出（InsetClip 不参与画面），这一档退化成纯透明度：
+    // 段长与停留仍照 WE Tool 那套，只是少了"从左往右扫出"那一截。
+    private void StartCopyFade(UIElement element, float from, float to, int milliseconds)
+    {
+        _copyBoard?.Stop();
+        element.Opacity = from;
+
+        var fade = new DoubleAnimation
+        {
+            From = from,
+            To = to,
+            Duration = new Duration(TimeSpan.FromMilliseconds(milliseconds)),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+        };
+        Storyboard.SetTarget(fade, element);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+
+        var board = new Storyboard();
+        board.Children.Add(fade);
+        _copyBoard = board;
+        board.Begin();
+    }
+
+    private void StartCopyCheckReveal() => StartCopyFade(CopyDoneIcon, from: 0f, to: 1f, CopyCheckRevealMilliseconds);
+#else
+    /// <summary>cubic-bezier(0.17, 0.67, 0.83, 0.67)：与 WE Tool 那条逐字同值，勾与淡出淡入共用一条曲线。</summary>
+    private static readonly System.Numerics.Vector2 CopyEasePoint1 = new(0.17f, 0.67f);
+    private static readonly System.Numerics.Vector2 CopyEasePoint2 = new(0.83f, 0.67f);
+
+    /// <summary>透明度补间：写在这枚元素的 Composition visual 上（XAML 的 Opacity 就是它，两者同一份值）。</summary>
+    private static void StartCopyFade(UIElement element, float from, float to, int milliseconds)
+    {
+        var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(element);
+        visual.StopAnimation("Opacity");
+        visual.Opacity = from;
+
+        var compositor = visual.Compositor;
+        var fade = compositor.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(0f, from);
+        fade.InsertKeyFrame(1f, to, compositor.CreateCubicBezierEasingFunction(CopyEasePoint1, CopyEasePoint2));
+        fade.Duration = TimeSpan.FromMilliseconds(milliseconds);
+        visual.StartAnimation("Opacity", fade);
+    }
+
+    /// <summary>
+    /// 勾从左往右扫出：裁剪装在勾自己的 visual 上，右内缩从整枚图标宽收到 0 —— 露出来的那一截宽度跟着
+    /// 曲线走，就是"扫"。同时把这枚勾从透明淡到全可见，两条并行（与 WE Tool 完全一致）。
+    /// </summary>
+    private void StartCopyCheckReveal()
+    {
+        var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(CopyDoneIcon);
+        var compositor = visual.Compositor;
+
+        _copyCheckClip?.StopAnimation("RightInset");
+        var clip = compositor.CreateInsetClip();
+
+        // 起手那一档要盖住整枚图标：字形没占满格子时按实测宽收，拿不到实测才退回格子宽 20
+        float sweep = CopyDoneIcon.ActualWidth > 0 ? (float)CopyDoneIcon.ActualWidth : CopyCheckSweepInset;
+        clip.RightInset = sweep;
+        visual.Clip = clip;
+        _copyCheckClip = clip;
+
+        var reveal = compositor.CreateScalarKeyFrameAnimation();
+        reveal.InsertKeyFrame(0f, sweep);
+        reveal.InsertKeyFrame(1f, 0f, compositor.CreateCubicBezierEasingFunction(CopyEasePoint1, CopyEasePoint2));
+        reveal.Duration = TimeSpan.FromMilliseconds(CopyCheckRevealMilliseconds);
+        clip.StartAnimation("RightInset", reveal);
+
+        StartCopyFade(CopyDoneIcon, from: 0f, to: 1f, CopyCheckRevealMilliseconds);
+    }
+#endif
+
+    /// <summary>把反馈收干净（回场时）：代次 +1 让在飞的续体作废，停动画、摘裁剪、摆回复制图标。</summary>
+    private void ResetCopyFeedback()
+    {
+        _copyFeedbackGeneration++;
+
+#if HAS_UNO
+        _copyBoard?.Stop();
+        _copyBoard = null;
+        CopyDoneIcon.Opacity = 1;
+        CopyGlyphIcon.Opacity = 1;
+#else
+        _copyCheckClip?.StopAnimation("RightInset");
+        _copyCheckClip = null;
+
+        var done = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(CopyDoneIcon);
+        done.StopAnimation("Opacity");
+        done.Clip = null;
+        done.Opacity = 1f;
+
+        var copy = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(CopyGlyphIcon);
+        copy.StopAnimation("Opacity");
+        copy.Clip = null;
+        copy.Opacity = 1f;
+#endif
+
+        CopyDoneIcon.Visibility = Visibility.Collapsed;
+        CopyGlyphIcon.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>详情到货（HasAudio 会跟着报一次）：顺手把复制钮的可用档拨过去。</summary>
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MusicDetailViewModel.HasAudio) or null)
+        {
+            SyncCopyButtonState();
+        }
+    }
+
+    /// <summary>
+    /// 复制钮的可用档：没音频地址时禁用，并整枚按 0.4 淡化（Fluent 禁用那一档的观感）。
+    /// 淡化写在按钮自己身上、而不是指望模板的禁用态 —— 里面两枚字形图标自带前景色，
+    /// 模板改的是 ContentPresenter.Foreground，改不到它们；整枚 Opacity 才盖得住。
+    /// </summary>
+    private void SyncCopyButtonState()
+    {
+        CopyButton.IsEnabled = ViewModel.HasAudio;
+        CopyButton.Opacity = ViewModel.HasAudio ? 1 : 0.4;
     }
 
     /// <summary>作品行点开：进播放页（SharedVideoPage），整份已取到的列表当上下文，能左右翻。</summary>

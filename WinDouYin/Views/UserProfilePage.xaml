@@ -87,9 +87,9 @@
                             CornerRadius="{ThemeResource ControlCornerRadius}">
                         <controls:AspectRatioPanel Ratio="1.335">
                             <Grid>
-                                <Image Source="{x:Bind Cover, Mode=OneWay}"
+                                <Image Source="{x:Bind Cover, Mode=OneTime}"
                                        Stretch="UniformToFill"
-                                       AutomationProperties.Name="{x:Bind Title, Mode=OneWay}" />
+                                       AutomationProperties.Name="{x:Bind Title, Mode=OneTime}" />
 
                                 <ContentPresenter x:Name="GrowVideoHost"
                                                   IsHitTestVisible="False" />
@@ -105,7 +105,7 @@
                                         Background="{StaticResource ProfileMediaBadgeBrush}"
                                         CornerRadius="{ThemeResource ControlCornerRadius}"
                                         IsHitTestVisible="False"
-                                        Visibility="{x:Bind PinnedVisibility, Mode=OneWay}">
+                                        Visibility="{x:Bind PinnedVisibility, Mode=OneTime}">
                                     <TextBlock x:Uid="Profile_Pinned"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
@@ -121,7 +121,7 @@
                                         Background="{StaticResource ProfileMediaBadgeBrush}"
                                         CornerRadius="{ThemeResource ControlCornerRadius}"
                                         IsHitTestVisible="False"
-                                        Visibility="{x:Bind ImageBadgeVisibility, Mode=OneWay}">
+                                        Visibility="{x:Bind ImageBadgeVisibility, Mode=OneTime}">
                                     <TextBlock x:Uid="Profile_ImagePost"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
@@ -137,8 +137,8 @@
                                         Background="{StaticResource ProfileMediaBadgeBrush}"
                                         CornerRadius="{ThemeResource ControlCornerRadius}"
                                         IsHitTestVisible="False"
-                                        Visibility="{x:Bind DurationVisibility, Mode=OneWay}">
-                                    <TextBlock Text="{x:Bind DurationText, Mode=OneWay}"
+                                        Visibility="{x:Bind DurationVisibility, Mode=OneTime}">
+                                    <TextBlock Text="{x:Bind DurationText, Mode=OneTime}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
                                                VerticalAlignment="Center" />
@@ -194,7 +194,7 @@
                     <StackPanel Grid.Row="1"
                                 Margin="12">
                         <TextBlock x:Name="GrowTitle"
-                                   Text="{x:Bind Title, Mode=OneWay}"
+                                   Text="{x:Bind Title, Mode=OneTime}"
                                    Style="{StaticResource BodyTextBlockStyle}"
                                    TextWrapping="Wrap"
                                    TextTrimming="CharacterEllipsis" />
@@ -210,18 +210,18 @@
                                           Glyph="&#xEB51;"
                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                           VerticalAlignment="Center" />
-                                <TextBlock Text="{x:Bind LikeText, Mode=OneWay}"
+                                <TextBlock Text="{x:Bind LikeText, Mode=OneTime}"
                                            Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                            VerticalAlignment="Center" />
                             </StackPanel>
 
-                            <TextBlock Text="{x:Bind PublishedText, Mode=OneWay}"
+                            <TextBlock Text="{x:Bind PublishedText, Mode=OneTime}"
                                        HorizontalAlignment="Right"
                                        VerticalAlignment="Center"
                                        Style="{StaticResource CaptionTextBlockStyle}"
                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                       Visibility="{x:Bind PublishedVisibility, Mode=OneWay}" />
+                                       Visibility="{x:Bind PublishedVisibility, Mode=OneTime}" />
                         </Grid>
 
                         <!-- 历史档"什么时候看过"那一行卡面上也有（同值同位），作品/喜欢两档自然收起 -->
@@ -230,12 +230,12 @@
                                     Height="20"
                                     Spacing="6"
                                     Margin="0,6,0,0"
-                                    Visibility="{x:Bind WatchedAtVisibility, Mode=OneWay}">
+                                    Visibility="{x:Bind WatchedAtVisibility, Mode=OneTime}">
                             <FontIcon FontSize="14"
                                       Glyph="&#xE81C;"
                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                       VerticalAlignment="Center" />
-                            <TextBlock Text="{x:Bind WatchedAtText, Mode=OneWay}"
+                            <TextBlock Text="{x:Bind WatchedAtText, Mode=OneTime}"
                                        Style="{StaticResource CaptionTextBlockStyle}"
                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                        VerticalAlignment="Center" />
@@ -257,12 +257,12 @@
                                          Height="20"
                                          VerticalAlignment="Center">
                                     <Ellipse.Fill>
-                                        <ImageBrush ImageSource="{x:Bind Avatar, Mode=OneWay}" Stretch="UniformToFill" />
+                                        <ImageBrush ImageSource="{x:Bind Avatar, Mode=OneTime}" Stretch="UniformToFill" />
                                     </Ellipse.Fill>
                                 </Ellipse>
 
                                 <TextBlock Grid.Column="1"
-                                           Text="{x:Bind AuthorLine, Mode=OneWay}"
+                                           Text="{x:Bind AuthorLine, Mode=OneTime}"
                                            Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                            TextTrimming="CharacterEllipsis"
@@ -270,17 +270,20 @@
                                            VerticalAlignment="Center" />
                             </Grid>
 
-                            <!-- 计数行：字形与舞台右侧那一排同源（赞 EB51 / 评论 E8BD / 收藏 E734 / 分享 E72D） -->
-                            <StackPanel x:Name="GrowCounts"
-                                        Orientation="Horizontal"
-                                        Spacing="16"
-                                        Margin="0,6,0,0">
+                            <!-- 计数行：字形与舞台右侧那一排同源（赞 EB51 / 评论 E8BD / 收藏 E734 / 分享 E72D）。
+                                 这一档的卡最窄（UniformGridLayout 的 MinItemWidth 218，内容宽只剩 194），
+                                 四枚「203.9万」横向一摆就要 260 往上，转发那一枚会被圆角裁掉半截——
+                                 所以容器用 WrapCountsPanel：放得下就原来那一行，放不下就均分成两行。 -->
+                            <controls:WrapCountsPanel x:Name="GrowCounts"
+                                                      Spacing="16"
+                                                      RowSpacing="6"
+                                                      Margin="0,6,0,0">
                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                     <FontIcon FontSize="12"
                                               Glyph="&#xEB51;"
                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                               VerticalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind LikeText, Mode=OneWay}"
+                                    <TextBlock Text="{x:Bind LikeText, Mode=OneTime}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                VerticalAlignment="Center" />
@@ -291,7 +294,7 @@
                                               Glyph="&#xE8BD;"
                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                               VerticalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind CommentText, Mode=OneWay}"
+                                    <TextBlock Text="{x:Bind CommentText, Mode=OneTime}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                VerticalAlignment="Center" />
@@ -302,7 +305,7 @@
                                               Glyph="&#xE734;"
                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                               VerticalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind CollectText, Mode=OneWay}"
+                                    <TextBlock Text="{x:Bind CollectText, Mode=OneTime}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                VerticalAlignment="Center" />
@@ -313,12 +316,12 @@
                                               Glyph="&#xE72D;"
                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                               VerticalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind ShareText, Mode=OneWay}"
+                                    <TextBlock Text="{x:Bind ShareText, Mode=OneTime}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                VerticalAlignment="Center" />
                                 </StackPanel>
-                            </StackPanel>
+                            </controls:WrapCountsPanel>
                         </StackPanel>
                     </StackPanel>
                 </Grid>
@@ -390,28 +393,28 @@
                                           HorizontalAlignment="Center"
                                           VerticalAlignment="Center"
                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                <Image Source="{x:Bind Cover, Mode=OneWay}"
+                                <Image Source="{x:Bind Cover, Mode=OneTime}"
                                        Stretch="UniformToFill"
-                                       AutomationProperties.Name="{x:Bind Title, Mode=OneWay}" />
+                                       AutomationProperties.Name="{x:Bind Title, Mode=OneTime}" />
                             </Grid>
                         </Border>
 
                         <!-- 信息区内缩 12 与卡面那块 Padding="12" 同档；不写 Spacing 的理由见作品卡那张 -->
                         <StackPanel Grid.Row="1" Padding="12">
                             <TextBlock x:Name="GrowTitle"
-                                       Text="{x:Bind Title, Mode=OneWay}"
+                                       Text="{x:Bind Title, Mode=OneTime}"
                                        Style="{StaticResource BodyStrongTextBlockStyle}"
                                        MaxLines="1"
                                        TextTrimming="CharacterEllipsis" />
 
                             <TextBlock x:Name="GrowAuthor"
                                        Margin="0,6,0,0"
-                                       Text="{x:Bind Author, Mode=OneWay}"
+                                       Text="{x:Bind Author, Mode=OneTime}"
                                        Style="{StaticResource CaptionTextBlockStyle}"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                        MaxLines="1"
                                        TextTrimming="CharacterEllipsis"
-                                       Visibility="{x:Bind AuthorVisibility, Mode=OneWay}" />
+                                       Visibility="{x:Bind AuthorVisibility, Mode=OneTime}" />
                         </StackPanel>
                     </Grid>
 

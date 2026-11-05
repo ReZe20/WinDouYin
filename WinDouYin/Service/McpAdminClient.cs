@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace WinDouYin.Service;
 
@@ -69,15 +70,19 @@ internal static class McpAdminClient
         try
         {
             Directory.CreateDirectory(TempFolder);
-            string json = JsonSerializer.Serialize(
-                groups.Select(static g => new
-                {
+
+            // 走源生成（见文件末尾的 McpAdminJsonContext）：工程默认 PublishAot=true，
+            // 反射式 JsonSerializer.Serialize 会报 IL2026/IL3050，AOT 包里有的是行为差异而不是编译错。
+            // 落盘形状与改造前逐字一致：顶层数组、四个键 PascalCase、两空格缩进。
+            McpAdminGroupDto[] payload =
+            [
+                .. groups.Select(static g => new McpAdminGroupDto(
                     g.Name,
-                    Accounts = g.Accounts,
-                    Capabilities = g.Capabilities,
-                    Scopes = g.Scopes,
-                }),
-                new JsonSerializerOptions { WriteIndented = true });
+                    [.. g.Accounts],
+                    [.. g.Capabilities],
+                    [.. g.Scopes])),
+            ];
+            string json = JsonSerializer.Serialize(payload, McpAdminJsonContext.Default.McpAdminGroupDtoArray);
             File.WriteAllText(groupsFile, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -268,4 +273,28 @@ internal static class McpAdminClient
             // 临时文件删不掉不影响结果；系统清理会收走。
         }
     }
+}
+
+/// <summary>
+/// <c>--groups-file</c> 的落盘形状。刻意单独定义，不复用 <see cref="McpAccessGroup"/>：
+/// 这份是**给别人读的线上契约**（WinDouYin.Mcp.exe 解析它），加字段时要显式想清楚，
+/// 不能因为那个 record 多了一列就悄悄改掉了文件格式。
+/// 键名与改造前的匿名对象逐字一致（PascalCase、四列、数组用 string[]）。
+/// </summary>
+internal sealed record McpAdminGroupDto(
+    string Name,
+    string[] Accounts,
+    string[] Capabilities,
+    string[] Scopes);
+
+/// <summary>
+/// 写 JSON 的源生成上下文。本工程默认 <c>PublishAot=true</c>，反射式
+/// <c>JsonSerializer.Serialize(object, JsonSerializerOptions)</c> 在 AOT 下拿不到运行时元数据
+/// （编译期就是 IL2026/IL3050 两条警告，真机上则是静默的空对象或直接异常）。
+/// 全仓只有这一处写 JSON，收在这里一枚上下文里即可；读的那侧用的是 <see cref="JsonDocument"/>，本来就是安全的。
+/// </summary>
+[JsonSourceGenerationOptions(WriteIndented = true)]
+[JsonSerializable(typeof(McpAdminGroupDto[]))]
+internal sealed partial class McpAdminJsonContext : JsonSerializerContext
+{
 }

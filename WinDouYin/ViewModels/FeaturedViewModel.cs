@@ -14,7 +14,7 @@ public sealed record FeaturedCategory(string Label, string Tag);
 /// 一张精选卡。底层是 feed 那条 <see cref="VideoCard"/>，这里只补"视图要的两副面孔"：
 /// 大卡（标题/作者压在封面上）与小卡（信息在封面下）。同一份模板切换，避免两套封面重复下载。
 /// </summary>
-public sealed class FeaturedRow : INotifyPropertyChanged
+public sealed partial class FeaturedRow : INotifyPropertyChanged
 {
     private bool _isHero;
 
@@ -111,7 +111,7 @@ public sealed class FeaturedRow : INotifyPropertyChanged
 /// 那时页面往往还没被创建。缓存只在内存里，按账号重置（<see cref="ResetForAccount"/>），
 /// 不落盘、不跨号复用。
 /// </summary>
-public sealed class FeaturedViewModel : INotifyPropertyChanged
+public sealed partial class FeaturedViewModel : INotifyPropertyChanged
 {
     public const int PageSize = 20;
     public const int MaxItems = 240;

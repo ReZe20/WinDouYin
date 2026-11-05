@@ -6,6 +6,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:vm="using:WinDouYin.ViewModels"
+    xmlns:controls="using:WinDouYin.Controls"
     mc:Ignorable="d"
     NavigationCacheMode="Required">
 
@@ -85,7 +86,7 @@
                             Background="{ThemeResource ControlFillColorSecondaryBrush}"
                             CornerRadius="{ThemeResource ControlCornerRadius}">
                         <Grid>
-                            <Image Source="{x:Bind Cover, Mode=OneWay}" Stretch="UniformToFill" />
+                            <Image Source="{x:Bind Cover, Mode=OneTime}" Stretch="UniformToFill" />
 
                             <ContentPresenter x:Name="GrowVideoHost"
                                               IsHitTestVisible="False" />
@@ -105,7 +106,7 @@
                                           Foreground="White"
                                           HorizontalAlignment="Center"
                                           VerticalAlignment="Center" />
-                                <TextBlock Text="{x:Bind LikeText, Mode=OneWay}"
+                                <TextBlock Text="{x:Bind LikeText, Mode=OneTime}"
                                            Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="White"
                                            VerticalAlignment="Center" />
@@ -120,8 +121,8 @@
                                     Background="#B3000000"
                                     CornerRadius="{ThemeResource ControlCornerRadius}"
                                     IsHitTestVisible="False"
-                                    Visibility="{x:Bind DurationVisibility, Mode=OneWay}">
-                                <TextBlock Text="{x:Bind DurationText, Mode=OneWay}"
+                                    Visibility="{x:Bind DurationVisibility, Mode=OneTime}">
+                                <TextBlock Text="{x:Bind DurationText, Mode=OneTime}"
                                            Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="White"
                                            VerticalAlignment="Center" />
@@ -137,7 +138,7 @@
                                     Background="#B3000000"
                                     CornerRadius="{ThemeResource ControlCornerRadius}"
                                     IsHitTestVisible="False"
-                                    Visibility="{x:Bind ImageBadgeVisibility, Mode=OneWay}">
+                                    Visibility="{x:Bind ImageBadgeVisibility, Mode=OneTime}">
                                 <TextBlock x:Uid="Search_ImagePost"
                                            Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="White"
@@ -190,7 +191,7 @@
                     <StackPanel Grid.Row="1"
                                 Margin="12">
                         <TextBlock x:Name="GrowTitle"
-                                   Text="{x:Bind Title, Mode=OneWay}"
+                                   Text="{x:Bind Title, Mode=OneTime}"
                                    Style="{StaticResource BodyTextBlockStyle}"
                                    TextWrapping="Wrap"
                                    TextTrimming="CharacterEllipsis" />
@@ -203,32 +204,35 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <TextBlock Text="{x:Bind Author, Mode=OneWay}"
+                            <TextBlock Text="{x:Bind Author, Mode=OneTime}"
                                        Style="{StaticResource CaptionTextBlockStyle}"
                                        TextTrimming="CharacterEllipsis"
                                        VerticalAlignment="Center"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             <TextBlock Grid.Column="1"
-                                       Text="{x:Bind DateText, Mode=OneWay}"
+                                       Text="{x:Bind DateText, Mode=OneTime}"
                                        Style="{StaticResource CaptionTextBlockStyle}"
                                        VerticalAlignment="Center"
-                                       Visibility="{x:Bind DateVisibility, Mode=OneWay}"
+                                       Visibility="{x:Bind DateVisibility, Mode=OneTime}"
                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                         </Grid>
 
                         <!-- 卡面上没有的那一截（计数行）包在 GrowExtra 里，高度由代码从 0 撑到实测值。
-                             字形与舞台右侧那一排同源（赞 EB51 / 评论 E8BD / 收藏 E734 / 分享 E72D）。 -->
+                             字形与舞台右侧那一排同源（赞 EB51 / 评论 E8BD / 收藏 E734 / 分享 E72D）。
+                             容器是 WrapCountsPanel：这一档的卡只有 220（内容宽 196），四枚长数字排不进一行，
+                             横向 StackPanel 会顶出卡沿把转发那枚裁掉——这枚面板先把档距压到 8，
+                             还放不下就把四枚均分成两行。 -->
                         <StackPanel x:Name="GrowExtra">
-                            <StackPanel x:Name="GrowCounts"
-                                        Orientation="Horizontal"
-                                        Spacing="16"
-                                        Margin="0,6,0,0">
+                            <controls:WrapCountsPanel x:Name="GrowCounts"
+                                                      Spacing="16"
+                                                      RowSpacing="6"
+                                                      Margin="0,6,0,0">
                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                     <FontIcon FontSize="12"
                                               Glyph="&#xEB51;"
                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                               VerticalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind LikeText, Mode=OneWay}"
+                                    <TextBlock Text="{x:Bind LikeText, Mode=OneTime}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                VerticalAlignment="Center" />
@@ -239,7 +243,7 @@
                                               Glyph="&#xE8BD;"
                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                               VerticalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind CommentText, Mode=OneWay}"
+                                    <TextBlock Text="{x:Bind CommentText, Mode=OneTime}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                VerticalAlignment="Center" />
@@ -250,7 +254,7 @@
                                               Glyph="&#xE734;"
                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                               VerticalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind CollectText, Mode=OneWay}"
+                                    <TextBlock Text="{x:Bind CollectText, Mode=OneTime}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                VerticalAlignment="Center" />
@@ -261,12 +265,12 @@
                                               Glyph="&#xE72D;"
                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                               VerticalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind ShareText, Mode=OneWay}"
+                                    <TextBlock Text="{x:Bind ShareText, Mode=OneTime}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                VerticalAlignment="Center" />
                                 </StackPanel>
-                            </StackPanel>
+                            </controls:WrapCountsPanel>
                         </StackPanel>
                     </StackPanel>
                 </Grid>

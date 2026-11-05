@@ -1491,7 +1491,8 @@ public sealed partial class FeaturedFeedPage : Page
         }
     }
 
-    private void HideGrowCard()
+    /// <param name="caller">调用者方法名，只为那行取证日志；由编译器填，不走栈回溯。</param>
+    private void HideGrowCard([System.Runtime.CompilerServices.CallerMemberName] string caller = "")
     {
         FrameworkElement? source = _growCard;
         if (source is null && !_growShowing)
@@ -1521,7 +1522,9 @@ public sealed partial class FeaturedFeedPage : Page
         _growFace = null;
 
         // 临时取证（浮层这一轮定位完就拆）：谁把浮卡收掉的，一眼看出是不是"刚浮起就被顺路收"。
-        App.Log($"[grow] hide ← {new System.Diagnostics.StackTrace().GetFrame(1)?.GetMethod()?.Name}");
+        // 名字由 [CallerMemberName] 由编译器填 —— 原来那发 StackTrace().GetFrame(1).GetMethod()
+        // 在 AOT 下是 IL2026（RequiresUnreferencedCode，裁剪掉元数据后拿不到方法名），换掉正好也省一次栈回溯。
+        App.Log($"[grow] hide ← {caller}");
 
         _growShowing = false;
         _growClosing = true;

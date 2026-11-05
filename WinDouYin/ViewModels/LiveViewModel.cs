@@ -65,7 +65,7 @@ public sealed record LiveSection(string Tag, string LabelKey, string Partition, 
 /// 一个分类页的账面：分页、空态/错误态、滚动位置。
 /// 二级页可能被缓存复用，也可能每次重建；账放在这里，两种口径下的内容都不丢。
 /// </summary>
-public sealed class LiveSectionState : INotifyPropertyChanged
+public sealed partial class LiveSectionState : INotifyPropertyChanged
 {
     private bool _busy;
     private bool _hasMore = true;
@@ -321,7 +321,7 @@ public sealed class LiveSectionState : INotifyPropertyChanged
 /// 二级账按分类缓存，和页面是否被缓存无关：页面被重建也直接用账上已取到的行，
 /// 滚动位置由页面在离开时回写、回来时恢复。
 /// </summary>
-public sealed class LiveViewModel : INotifyPropertyChanged
+public sealed partial class LiveViewModel : INotifyPropertyChanged
 {
     private readonly Dictionary<string, LiveSectionState> _states = new(StringComparer.Ordinal);
 
