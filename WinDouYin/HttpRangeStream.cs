@@ -442,7 +442,8 @@ internal sealed partial class HttpRangeStream : Stream
                 bool taskSettled = false;
                 try
                 {
-                    Task<BlockFetch> fetch = FetchBlockAsync(blockStart, buffer, budget);
+                    // 知道总长就拆段并发（高分辨率单连接只有 1× 实时，整块等不起）；首块还不知道总长，走单条探长度
+                    Task<BlockFetch> fetch = FetchBlockAsync(blockStart, buffer, budget, _length > 0 ? _length : 0);
 
                     // 关键：**不在这里等 socket**。异步那边本身可取消，这一句等只是兜底——
                     // 实测取消令牌并不能叫醒一个已经卡住的同步读，所以必须有这道"有期限的等"，
@@ -541,11 +542,39 @@ internal sealed partial class HttpRangeStream : Stream
     private readonly record struct BlockFetch(int Got, long Total);
 
     /// <summary>
+    /// 一块拆几条子区间并行取。这枚开关是给"高分辨率卡顿"留的：
+    /// 抖音走的是 PCDN，视频分片放在一堆边缘设备上，每个节点上行就 2~3Mbps（实测一条连接 285KB/s
+    /// ≈ 2.3Mbps，正好是家宽上行）。整块 1MB 从**一条**连接拿要 3.5 秒，而 2160P 正好 3.6 秒吃掉一块——
+    /// 一点余量都没有。拆成三段各 0.33MB，最慢那段也只要 1.2 秒，解码线程等的时间才降到可接受。
+    /// 真机可现场调：<c>WDY_SPLIT</c>（1 关闭拆分）。
+    /// </summary>
+    private static readonly int SplitPerBlock = EnvInt("WDY_SPLIT", 3, 1, 8);
+
+    /// <summary>小尾巴不值得拆：末块常常只有几百 KB，拆了反而多三份请求头。</summary>
+    private const int MinSplitBytes = 128 * 1024;
+
+    /// <summary>
     /// 把一块取进 <paramref name="buffer"/>。全程异步 + 可取消：取消令牌到期时
     /// <c>ReadAsync</c> 会当场抛出（异步读认这个令牌，同步读不认——这正是这里不复用同步读的原因）。
     /// </summary>
-    private async Task<BlockFetch> FetchBlockAsync(long blockStart, byte[] buffer, CancellationTokenSource budget)
+    /// <param name="knownTotal">
+    /// 已知总长时走拆段并发（0 表示还不知道，走单条整块——首块就是这种情况，要先从响应头里探长度）。
+    /// </param>
+    private Task<BlockFetch> FetchBlockAsync(long blockStart, byte[] buffer, CancellationTokenSource budget)
+        => FetchBlockAsync(blockStart, buffer, budget, 0);
+
+    private async Task<BlockFetch> FetchBlockAsync(long blockStart, byte[] buffer, CancellationTokenSource budget, long knownTotal)
     {
+        if (knownTotal > 0 && SplitPerBlock > 1)
+        {
+            int want = (int)Math.Min(MediaCache.BlockSize, knownTotal - blockStart);
+            int parts = Math.Clamp(want / MinSplitBytes, 1, SplitPerBlock);
+            if (parts > 1)
+            {
+                return await FetchSplitAsync(blockStart, want, parts, buffer, budget, knownTotal).ConfigureAwait(false);
+            }
+        }
+
         using HttpResponseMessage response = await Http.SendAsync(
             NewRequest(_url, blockStart, blockStart + MediaCache.BlockSize - 1),
             HttpCompletionOption.ResponseHeadersRead,
@@ -579,6 +608,78 @@ internal sealed partial class HttpRangeStream : Stream
         }
 
         return new BlockFetch(got, total);
+    }
+
+    /// <summary>
+    /// 把一块拆成 <paramref name="parts"/> 段并行取，各段写进 buffer 的对应偏移。
+    /// 少一段就等于块里有个洞——那比慢更糟，所以只要有一段没取满就整体判失败，交给重试。
+    /// </summary>
+    private async Task<BlockFetch> FetchSplitAsync(long blockStart, int want, int parts, byte[] buffer, CancellationTokenSource budget, long total)
+    {
+        int per = (want + parts - 1) / parts;
+        Task<int>[] jobs = new Task<int>[parts];
+        for (int i = 0; i < parts; i++)
+        {
+            int offset = i * per;
+            int length = Math.Min(per, want - offset);
+            if (length <= 0)
+            {
+                jobs[i] = Task.FromResult(0);
+                continue;
+            }
+
+            long from = blockStart + offset;
+            jobs[i] = FetchRangeAsync(from, from + length - 1, buffer, offset, length, budget.Token);
+        }
+
+        int[] got = await Task.WhenAll(jobs).ConfigureAwait(false);
+        int sum = 0;
+        foreach (int n in got)
+        {
+            sum += n;
+        }
+
+        if (sum != want)
+        {
+            throw new IOException($"取块 {blockStart / MediaCache.BlockSize} 拆 {parts} 段只拿到 {sum}/{want}B");
+        }
+
+        return new BlockFetch(sum, total);
+    }
+
+    /// <summary>取一段字节写进 <paramref name="buffer"/> 的 <paramref name="at"/> 处。</summary>
+    private async Task<int> FetchRangeAsync(long from, long to, byte[] buffer, int at, int length, CancellationToken outer)
+    {
+        // 每段各带一份"无字节就放弃"的期限：共享一个的话，快的那段会替停摆的那段一直续命
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(outer);
+        idle.CancelAfter(IdleTimeoutMs);
+
+        using HttpResponseMessage response = await Http.SendAsync(
+            NewRequest(_url, from, to),
+            HttpCompletionOption.ResponseHeadersRead,
+            idle.Token).ConfigureAwait(false);
+
+        response.EnsureSuccessStatusCode();
+        if (response.StatusCode != HttpStatusCode.PartialContent)
+        {
+            throw new InvalidOperationException("服务端未按 Range 返回，状态 " + (int)response.StatusCode);
+        }
+
+        int got = 0;
+        using Stream body = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false);
+        while (got < length)
+        {
+            idle.CancelAfter(IdleTimeoutMs);
+            int n = await body.ReadAsync(buffer.AsMemory(at + got, length - got), idle.Token).ConfigureAwait(false);
+            if (n <= 0)
+            {
+                break;
+            }
+
+            got += n;
+        }
+
+        return got;
     }
 
     /// <summary>停摆/断连这类"换条连接可能就好"的失败；403/404 与格式问题不算。</summary>
