@@ -15,7 +15,7 @@ public enum PlaybackBackend
     /// <summary>libVLC --avcodec-hw=none，功能齐全（音频/seek/倍速），代价是随包 106MB。</summary>
     VlcSoftware,
 
-    /// <summary>MF Source Reader + NV12 自转换。无额外依赖，实验档（暂无音频/网络 header）。</summary>
+    /// <summary>MF Source Reader + NV12 自转换。无额外依赖，实验档（音频走 waveOut PCM）。</summary>
     MfSoftware,
 }
 
@@ -285,7 +285,7 @@ public sealed class StagePlayer
         {
             Vlc.Stop();
             _ = MfSoft.EnsureAsync();
-            MfLog.Write("app: 解码模式 → MF Source Reader 软解（实验档，无音频）");
+            MfLog.Write("app: 解码模式 → MF Source Reader 软解（实验档，waveOut 音频）");
         }
         else
         {
