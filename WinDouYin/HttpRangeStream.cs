@@ -35,7 +35,27 @@ internal sealed partial class HttpRangeStream : Stream
 
     // 出过一次事就彻底收手：解码器还在轮询读数，再抛第二次就是第二次存根异常
     private bool _dead;
+    private string _deadReason = string.Empty;
     private bool _released;
+
+    /// <summary>
+    /// 一次取块的"没数据就放弃"时限：每读到一次字节就往后推，只罚真正停摆的连接。
+    ///
+    /// 没有这道线时，CDN 偶发某条连接建起来却不再回字节，这里的读就会一直挂着——
+    /// 挂的是 Media Foundation 的读线程 / 软解的 Source Reader 线程，界面那枚加载圈于是永远转，
+    /// 任务管理器里却看不到任何流量（正是"显示加载中但没有网络占用"）。10 秒对 1MB 的分段足够宽松，
+    /// 真慢的链路会被正常续期，只有彻底没动静的才判死。
+    /// </summary>
+    private static readonly int IdleTimeoutMs = EnvMs("WDY_NET_IDLE_MS", 10_000);
+
+    /// <summary>
+    /// 等待取块的余量：异步那一发本身会在 <see cref="IdleTimeoutMs"/> 到期时抛出，
+    /// 这里再给几秒收场时间。超过就说明连取消都没生效，只能放弃这一次等待（不能把线程也搭进去）。
+    /// </summary>
+    private const int AbortGraceMs = 3_000;
+
+    /// <summary>首块的时限更紧：它挡在起播前面，慢到这一步不如早点回退整段落地。</summary>
+    private static readonly int PrimeTimeoutMs = EnvMs("WDY_NET_PRIME_MS", 10_000);
 
     // 读前向同一时刻只允许一根链在跑：视频与音频两条读线程都在填块，不然会各发一份重复请求
     private int _warmBusy;
@@ -184,8 +204,46 @@ internal sealed partial class HttpRangeStream : Stream
     /// </summary>
     private void MarkDead(Exception ex)
     {
+        // 只在第一次判死时记一行：之后的每次读都会再进来，重复记只会把日志淹没
+        bool first = !_dead;
         _dead = true;
+        if (first)
+        {
+            _deadReason = ex.GetType().Name + " · " + ex.Message;
+            MfLog.Write($"net: 流判死（此后按 EOF 收）{_deadReason} · 位置 {_position / 1048576.0:F1}MB · {UrlStub()}");
+        }
+
         System.Diagnostics.Debug.WriteLine("[HttpRangeStream] 取数失败，按 EOF 收：" + ex.Message + " | " + _url);
+    }
+
+    /// <summary>
+    /// 看门狗用：这一行同时回答"流死没死"和"读到哪儿了"。
+    ///
+    /// 刻意不取 <see cref="_gate"/>：这条是在 UI 线程的看门狗里调的，而取数线程很可能正持着那把锁
+    /// 卡在一个停摆的连接上——为了打一行诊断把界面也一起锁住，正是要查的毛病本身。
+    /// 这几个字段都是 64 位对齐读，最坏的结果是某次读数差一拍。
+    /// </summary>
+    internal string Describe()
+    {
+        string pos = (_position / 1048576.0).ToString("F1") + "MB";
+        string len = _length < 0 ? "未知" : (_length / 1048576.0).ToString("F1") + "MB";
+        string chunk = _chunkStart < 0 ? "无" : (_chunkStart / MediaCache.BlockSize).ToString() + " 块 " + _chunkLength + "B";
+        return _dead
+            ? $"流已判死（{_deadReason}）· 位置 {pos}"
+            : $"流 位置 {pos} / 总长 {len} · 当前块 {chunk}";
+    }
+
+    /// <summary>去掉签名参数，日志里只留能认人的那截（整条签名地址既长又每次换）。</summary>
+    private string UrlStub()
+    {
+        int cut = _url.IndexOf('?');
+        return cut > 0 ? _url[..cut] : _url;
+    }
+
+    private static int EnvMs(string name, int fallback)
+    {
+        string? raw = Environment.GetEnvironmentVariable(name);
+        return int.TryParse(raw, out int ms) && ms >= 1000 ? ms : fallback;
     }
 
     /// <summary>已经死了就没法再去探长度，能给多少报多少。</summary>
@@ -244,6 +302,9 @@ internal sealed partial class HttpRangeStream : Stream
     /// <summary>
     /// 回退路径：有些 CDN 节点不吃 Range，那就整段落到临时文件再播本地 mp4。
     /// 这条路径实测能拿到 200，代价是要等整个文件下完。
+    ///
+    /// 整段下载本身可能要好几分钟（长视频），所以这里不设总额，只设"多久没收到字节就放弃"：
+    /// 回退这条路挡在起播前面，它挂住同样是"一枚永远转的加载圈 + 零流量"。
     /// </summary>
     public static async Task<string> DownloadToTempFileAsync(string url)
     {
@@ -252,13 +313,35 @@ internal sealed partial class HttpRangeStream : Stream
         string path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".mp4");
 
         using var request = NewRequest(url, null, null);
-        using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+        using var idle = new CancellationTokenSource();
+        idle.CancelAfter(IdleTimeoutMs);
+        using HttpResponseMessage response = await Http
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, idle.Token)
+            .ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 
-        await using (Stream body = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+        await using (Stream body = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false))
         await using (FileStream file = File.Create(path))
         {
-            await body.CopyToAsync(file).ConfigureAwait(false);
+            byte[] buffer = MediaCache.RentBuffer();
+            try
+            {
+                int n;
+                while (true)
+                {
+                    idle.CancelAfter(IdleTimeoutMs);   // 有字节就续期，只罚停摆
+                    if ((n = await body.ReadAsync(buffer, idle.Token).ConfigureAwait(false)) <= 0)
+                    {
+                        break;
+                    }
+
+                    await file.WriteAsync(buffer.AsMemory(0, n), idle.Token).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                MediaCache.ReturnBuffer(buffer);
+            }
         }
 
         return path;
@@ -299,14 +382,130 @@ internal sealed partial class HttpRangeStream : Stream
             return;
         }
 
-        using HttpResponseMessage response = Http.SendAsync(
-                NewRequest(_url, blockStart, blockStart + MediaCache.BlockSize - 1),
-                HttpCompletionOption.ResponseHeadersRead)
-            .GetAwaiter()
-            .GetResult();
-        FillFromResponse(response, blockStart);
-        WarmAhead(blockStart, _length);
+        // 停摆的连接换一条重来一次就够：第二次还不行就不是这条连接的事，交给调用方按 EOF 收。
+        // 不重试的话，一次空转就会把整条流判死（解码器此后一直读到 EOF，看着像"播完了"）。
+        Exception? failure = null;
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            long started = Environment.TickCount64;
+
+            // 缓冲每发一份新的：等待超时后那一发可能还挂在 socket 上，
+            // 它手里那根数组不能立刻还池子（还了就会被另一处租走、被这一发写脏）。
+            // 停摆是罕见事件，漏一根 1MB 换"解码线程绝不跟着卡死"是划算的。
+            byte[] buffer = MediaCache.RentBuffer();
+            var budget = new CancellationTokenSource();
+            budget.CancelAfter(IdleTimeoutMs);
+            NetTrace.Begin();
+            bool taskSettled = false;
+            try
+            {
+                Task<BlockFetch> fetch = FetchBlockAsync(blockStart, buffer, budget);
+
+                // 关键：**不在这里等 socket**。异步那边本身可取消，这一句等只是兜底——
+                // 实测取消令牌并不能叫醒一个已经卡住的同步读，所以必须有这道"有期限的等"，
+                // 否则 Media Foundation 的读线程就是那条被钉死的线程。
+                // 用 WaitAny 而不是 Wait：任务自己抛错时 Wait 会包一层 AggregateException，
+                // 既看不出真正的原因，也会让 Retryable 认不出"这是次停摆"。
+                if (Task.WaitAny([fetch], IdleTimeoutMs + AbortGraceMs) != 0)
+                {
+                    budget.Cancel();
+                    throw new TimeoutException($"取块 {block} 在 {IdleTimeoutMs + AbortGraceMs}ms 内没有拿到完整数据");
+                }
+
+                taskSettled = true;
+                BlockFetch got = fetch.GetAwaiter().GetResult();   // 已完成的任务，取结果不阻塞
+                _length = got.Total;
+                _chunkStart = blockStart;
+                Array.Copy(buffer, 0, _chunk, 0, got.Got);
+                _chunkLength = got.Got;
+                NetTrace.Done(got.Got, Environment.TickCount64 - started);
+
+                // 只有拿满这一块才进缓存：短读的块留着会让后续读取吃到空洞
+                if (got.Got == Math.Min(MediaCache.BlockSize, got.Total - blockStart))
+                {
+                    MediaCache.Put(_url, block, buffer, got.Got, got.Total);
+                    VideoDiskCache.RequestWrite(_diskKey, block, buffer, got.Got, got.Total);
+                }
+
+                WarmAhead(blockStart, _length);
+                return;
+            }
+            catch (Exception ex)
+            {
+                NetTrace.Fail(Environment.TickCount64 - started);
+                failure = ex;
+                if (attempt > 0 || !Retryable(ex))
+                {
+                    break;
+                }
+
+                MfLog.Write($"net: 取块 {block} 失败，换连接重试（{ex.GetType().Name} · {Environment.TickCount64 - started}ms）· {UrlStub()}");
+            }
+            finally
+            {
+                // 任务已经收场才敢还：超时那一发还在写这根数组
+                if (taskSettled)
+                {
+                    MediaCache.ReturnBuffer(buffer);
+                }
+            }
+        }
+
+        throw failure!;
     }
+
+    /// <summary>一次取块的结果：拿到多少字节、这条地址总长多少。</summary>
+    private readonly record struct BlockFetch(int Got, long Total);
+
+    /// <summary>
+    /// 把一块取进 <paramref name="buffer"/>。全程异步 + 可取消：取消令牌到期时
+    /// <c>ReadAsync</c> 会当场抛出（异步读认这个令牌，同步读不认——这正是这里不复用同步读的原因）。
+    /// </summary>
+    private async Task<BlockFetch> FetchBlockAsync(long blockStart, byte[] buffer, CancellationTokenSource budget)
+    {
+        using HttpResponseMessage response = await Http.SendAsync(
+            NewRequest(_url, blockStart, blockStart + MediaCache.BlockSize - 1),
+            HttpCompletionOption.ResponseHeadersRead,
+            budget.Token).ConfigureAwait(false);
+
+        response.EnsureSuccessStatusCode();
+
+        // 不是 206 就说明服务端根本没理 Range，再按 from 记偏移会把后面的读取整体错位
+        if (response.StatusCode != HttpStatusCode.PartialContent)
+        {
+            throw new InvalidOperationException("服务端未按 Range 返回，状态 " + (int)response.StatusCode);
+        }
+
+        long total = response.Content.Headers.ContentRange?.Length
+            ?? response.Content.Headers.ContentLength
+            ?? throw new InvalidOperationException("响应里没有视频长度");
+
+        int got = 0;
+        using Stream body = await response.Content.ReadAsStreamAsync(budget.Token).ConfigureAwait(false);
+        while (got < MediaCache.BlockSize)
+        {
+            // 每读到一次字节就把期限往后推：罚的是停摆，不是慢
+            budget.CancelAfter(IdleTimeoutMs);
+            int n = await body.ReadAsync(buffer.AsMemory(got, MediaCache.BlockSize - got), budget.Token).ConfigureAwait(false);
+            if (n <= 0)
+            {
+                break;
+            }
+
+            got += n;
+        }
+
+        return new BlockFetch(got, total);
+    }
+
+    /// <summary>停摆/断连这类"换条连接可能就好"的失败；403/404 与格式问题不算。</summary>
+    private static bool Retryable(Exception ex) => ex switch
+    {
+        OperationCanceledException or IOException or System.Net.Sockets.SocketException => true,
+        HttpRequestException { StatusCode: null } => true,
+        AggregateException { InnerException: { } inner } => Retryable(inner),
+        _ => false,
+    };
 
     /// <summary>
     /// 读前向：刚服务完一块，就顺手把后面三块用异步路径取进缓存（约 3MB，按常见码率够垫 10~30 秒）。
@@ -392,10 +591,18 @@ internal sealed partial class HttpRangeStream : Stream
             }
 
             int got = 0;
-            using Stream body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            using CancellationTokenSource idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using Stream body = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false);
             int n;
-            while (got < MediaCache.BlockSize && (n = await body.ReadAsync(buffer.AsMemory(got, MediaCache.BlockSize - got), ct).ConfigureAwait(false)) > 0)
+            while (got < MediaCache.BlockSize)
             {
+                // 预取是顺手活：一条不回字节的连接不该把预取链一直占着（_warmBusy 是单飞）
+                idle.CancelAfter(IdleTimeoutMs);
+                if ((n = await body.ReadAsync(buffer.AsMemory(got, MediaCache.BlockSize - got), idle.Token).ConfigureAwait(false)) <= 0)
+                {
+                    break;
+                }
+
                 got += n;
             }
 
@@ -434,6 +641,7 @@ internal sealed partial class HttpRangeStream : Stream
                 _chunkStart = 0;
                 _chunkLength = length;
                 _length = totalLength;
+                MfLog.Write($"cache: 首块内存命中 {length}B/{totalLength}B");
                 return;
             }
 
@@ -449,53 +657,61 @@ internal sealed partial class HttpRangeStream : Stream
             }
         }
 
-        using HttpResponseMessage response = await Http.SendAsync(NewRequest(_url, 0, MediaCache.BlockSize - 1), HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
-        lock (_gate)
+        // 起播唯一一次"必须等完"的网络请求：这一发挂住，界面就是一枚永远转的加载圈。
+        // 所以给它两条线——连头带体 10 秒的总额，之后按 IdleTimeoutMs 逐次续期；
+        // 超时就换条连接重试一次，两次都不成才抛给装载链（那里会回退整段落地）。
+        //
+        // 这一发是 async 的，取消真能生效（实测同步读不认令牌）：装载链是 await 等它，
+        // 到期就抛，不会像同步读那样把界面线程一直吊着。
+        Exception? failure = null;
+        for (int attempt = 0; attempt < 2; attempt++)
         {
-            if (_length >= 0)
+            long started = Environment.TickCount64;
+            using var budget = new CancellationTokenSource(PrimeTimeoutMs);
+            byte[] buffer = MediaCache.RentBuffer();
+            NetTrace.Begin();
+            try
             {
+                BlockFetch got = await FetchBlockAsync(0, buffer, budget).ConfigureAwait(false);
+                lock (_gate)
+                {
+                    if (_length < 0)
+                    {
+                        _length = got.Total;
+                        Array.Copy(buffer, 0, _chunk, 0, got.Got);
+                        _chunkStart = 0;
+                        _chunkLength = got.Got;
+
+                        if (got.Got == Math.Min(MediaCache.BlockSize, got.Total))
+                        {
+                            MediaCache.Put(_url, 0, buffer, got.Got, got.Total);
+                            VideoDiskCache.RequestWrite(_diskKey, 0, buffer, got.Got, got.Total);
+                        }
+                    }
+                }
+
+                NetTrace.Done(got.Got, Environment.TickCount64 - started);
+                MfLog.Write($"net: 首块 {Environment.TickCount64 - started}ms · {got.Got}B / {got.Total}B · {UrlStub()}");
                 return;
             }
+            catch (Exception ex)
+            {
+                NetTrace.Fail(Environment.TickCount64 - started);
+                failure = ex;
+                if (attempt > 0 || !Retryable(ex))
+                {
+                    break;
+                }
 
-            FillFromResponse(response, 0);
-        }
-    }
-
-    private void FillFromResponse(HttpResponseMessage response, long blockStart)
-    {
-        response.EnsureSuccessStatusCode();
-
-        // 不是 206 就说明服务端根本没理 Range，再按 from 记偏移会把后面的读取整体错位，
-        // 所以这里直接判失败，让调用方回退到整段下载。
-        if (response.StatusCode != HttpStatusCode.PartialContent)
-        {
-            throw new InvalidOperationException("服务端未按 Range 返回，状态 " + (int)response.StatusCode);
-        }
-
-        if (_length < 0)
-        {
-            _length = response.Content.Headers.ContentRange?.Length
-                ?? response.Content.Headers.ContentLength
-                ?? throw new InvalidOperationException("响应里没有视频长度");
+                MfLog.Write($"net: 首块失败，换连接重试（{ex.GetType().Name} · {Environment.TickCount64 - started}ms）· {UrlStub()}");
+            }
+            finally
+            {
+                MediaCache.ReturnBuffer(buffer);   // 这一发是 await 等的，抛了也代表它已经收场
+            }
         }
 
-        int got = 0;
-        using Stream body = response.Content.ReadAsStream();
-        int n;
-        while (got < MediaCache.BlockSize && (n = body.Read(_chunk, got, MediaCache.BlockSize - got)) > 0)
-        {
-            got += n;
-        }
-
-        _chunkStart = blockStart;
-        _chunkLength = got;
-
-        // 只有拿满这一块才进缓存：短读的块留着会让后续读取吃到空洞。Put 是拷进槽，_chunk 之后照旧归本流用
-        if (got == Math.Min(MediaCache.BlockSize, _length - blockStart))
-        {
-            MediaCache.Put(_url, blockStart / MediaCache.BlockSize, _chunk, got, _length);
-            VideoDiskCache.RequestWrite(_diskKey, blockStart / MediaCache.BlockSize, _chunk, got, _length);
-        }
+        throw failure!;
     }
 
     private static HttpRequestMessage NewRequest(string url, long? from, long? to)
