@@ -72,6 +72,8 @@ public sealed class StagePlayer
     private bool _suppressMf;
     private bool _hasSource;
     private string _url = string.Empty;
+    private Stream? _rangeStream;
+    private string? _localFallback;
 
     /// <summary>硬解档那枚真正的 WinRT 播放器；MediaPlayerElement 只认它。</summary>
     public MediaPlayer Mf { get; } = new();
@@ -153,23 +155,28 @@ public sealed class StagePlayer
             }
             else if (value is MediaSource media)
             {
-                Open(media, _url);
+                Open(media, _url, _rangeStream, _localFallback);
             }
         }
     }
 
     /// <summary>
-    /// 装一条源。软解档只认地址（两条后端都自己取流），<paramref name="media"/> 给 null 即可——
-    /// 硬解档必须给源，给了 null 就等于没装（<see cref="Source"/> 仍读作空）。
+    /// 装一条源。软解档只认地址（libVLC 自己取流）+ 可选的 Range 流（MF 软解桥接用），
+    /// <paramref name="media"/> 给 null 即可——硬解档必须给源。
+    /// <paramref name="localFallback"/> 是 Range 失败时整段落地的临时文件路径，只给 MF 软解用
+    /// （libVLC 有 UA/Referer，仍走原地址）。
     /// </summary>
-    public void Open(MediaSource? media, string url)
+    public void Open(MediaSource? media, string url, Stream? rangeStream = null, string? localFallback = null)
     {
         _url = url;
+        _rangeStream = rangeStream;
+        _localFallback = localFallback;
         switch (Backend)
         {
             case PlaybackBackend.MfSoftware:
                 _hasSource = true;
-                MfSoft.Open(url);
+                // Range 成功 → 桥那条流；Range 失败走了整段落地 → 只用本地文件，别再碰那条坏流
+                MfSoft.Open(localFallback ?? url, 0, localFallback is null ? rangeStream : null);
                 return;
 
             case PlaybackBackend.VlcSoftware:
@@ -193,6 +200,8 @@ public sealed class StagePlayer
     {
         _hasSource = false;
         _url = string.Empty;
+        _rangeStream = null;   // 只是借用，不 Dispose；装载链自己在换台时收
+        _localFallback = null;
         switch (Backend)
         {
             case PlaybackBackend.MfSoftware:
