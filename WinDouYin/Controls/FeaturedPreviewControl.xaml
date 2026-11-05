@@ -2,7 +2,8 @@
 <UserControl
     x:Class="WinDouYin.Controls.FeaturedPreviewControl"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:WinDouYin.Controls">
 
     <!-- 网格里的静音预览：画面 + 时间 + 2px 进度条。
          没有播放器控件条（官方悬停态那排按钮在这里会抢走指针、把预览打断），
@@ -14,6 +15,11 @@
             <MediaPlayerElement x:Name="Video"
                                 AreTransportControlsEnabled="False"
                                 Stretch="UniformToFill" />
+
+            <!-- 关硬解时整条播放链换成 libVLC 软解，画面由它接手出帧（与舞台同一套，见 StagePlayer） -->
+            <controls:VlcFramePresenter x:Name="SoftwareFrame"
+                                        Stretch="UniformToFill"
+                                        Visibility="Collapsed" />
 
             <TextBlock x:Name="TimeText"
                        Margin="16,0,0,10"
