@@ -9208,8 +9208,13 @@ public sealed partial class MfStageControl : UserControl
     {
         int percent = Math.Clamp(Volume, 0, 100);
         double gate = AppSettings().VideoOutFactor;
-        _player.Volume = _standby ? 0 : percent / 100.0 * gate;
-        _bgm.Volume = _standby ? 0 : percent / 100.0 * gate;   // 图文 BGM 跟主播放器同一份音量
+        double applied = _standby ? 0 : percent / 100.0 * gate;
+        _player.Volume = applied;
+        _bgm.Volume = applied;   // 图文 BGM 跟主播放器同一份音量
+
+        // 音量这条链横跨两套后端，且「候场那条一律 0」很容易把正在播的那条也压成 0。
+        // 这行日志是排查「视频没声音」的第一现场：档位、总闸、候场三样一次看全。
+        MfLog.Write($"app: 音量 → {applied:F2}（档 {percent} · 闸 {gate:F2} · 候场 {( _standby ? "是" : "否")}）");
 
         // 这条灌下去不会再被当成用户操作：ValueChanged 直接丢（见 OnVolumeSliderChanged），写设置走滑块或点图标
         if (VolumeSlider.Value != percent)
