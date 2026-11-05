@@ -60,6 +60,34 @@ internal sealed partial class HttpRangeStream : Stream
     // 读前向同一时刻只允许一根链在跑：视频与音频两条读线程都在填块，不然会各发一份重复请求
     private int _warmBusy;
 
+    /// <summary>
+    /// 正在被某条连接取着的块。4K 单连接实测只给到 ~285KB/s，恰好等于播放码率——
+    /// 这种时候"同一条块被两条连接各取一遍"不是浪费一点带宽，而是把本来就不够的带宽再对折。
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, byte> _fetching = new();
+
+    /// <summary>
+    /// 读前向一次垫几块：6 块 ≈ 6 秒 4K 素材（1MB 一块按 285KB/s 要 3.5 秒才到手）。
+    /// 真机上可以现场调：<c>WDY_WARM_DEPTH</c>。
+    /// </summary>
+    private static readonly int WarmDepth = EnvInt("WDY_WARM_DEPTH", 6, 1, 24);
+
+    /// <summary>
+    /// 读前向的并发连接数。抖音 CDN 对单条连接限速（4K 实测 1MB 要 3.5~3.8 秒 ≈ 285KB/s），
+    /// 而 2160P 这条流本身就要 284KB/s —— 一条连接等于"刚好 1× 实时"，永远攒不下缓冲，
+    /// 于是每隔十几秒就 Buffering 一次。并发三条把总带宽抬上去，缓冲才攒得住。
+    /// </summary>
+    private static readonly int WarmParallel = EnvInt("WDY_WARM_PARALLEL", 3, 1, 8);
+
+    /// <summary>等别人（预取链）把这一块取回来最多等多久；等不到就自己另开一条，绝不把解码线程挂住。</summary>
+    private const int WarmWaitMs = 1500;
+
+    private static int EnvInt(string name, int fallback, int min, int max)
+    {
+        string? raw = Environment.GetEnvironmentVariable(name);
+        return int.TryParse(raw, out int value) ? Math.Clamp(value, min, max) : fallback;
+    }
+
     public HttpRangeStream(string url)
     {
         _url = url;
@@ -382,76 +410,131 @@ internal sealed partial class HttpRangeStream : Stream
             return;
         }
 
+        // 预取链正在取这一块：先等它。同一块只让一条连接跑——4K 时代单连接就那么点带宽，
+        // 两条连接抢同一块等于把本来就"刚好 1× 实时"的速度对折。
+        // 等不到就不等了：解码器这一读必须有人伺候，重复取一块也比把画面挂住强。
+        if (WaitFetchedElsewhere(block, out int sharedLength, out long sharedTotal))
+        {
+            _chunkStart = blockStart;
+            _chunkLength = sharedLength;
+            _length = sharedTotal;
+            WarmAhead(blockStart, sharedTotal);
+            return;
+        }
+
         // 停摆的连接换一条重来一次就够：第二次还不行就不是这条连接的事，交给调用方按 EOF 收。
         // 不重试的话，一次空转就会把整条流判死（解码器此后一直读到 EOF，看着像"播完了"）。
         Exception? failure = null;
-        for (int attempt = 0; attempt < 2; attempt++)
+        bool claimed = _fetching.TryAdd(block, 0);   // 占住这一块，预取链看见就不会重复取
+        try
         {
-            long started = Environment.TickCount64;
-
-            // 缓冲每发一份新的：等待超时后那一发可能还挂在 socket 上，
-            // 它手里那根数组不能立刻还池子（还了就会被另一处租走、被这一发写脏）。
-            // 停摆是罕见事件，漏一根 1MB 换"解码线程绝不跟着卡死"是划算的。
-            byte[] buffer = MediaCache.RentBuffer();
-            var budget = new CancellationTokenSource();
-            budget.CancelAfter(IdleTimeoutMs);
-            NetTrace.Begin();
-            bool taskSettled = false;
-            try
+            for (int attempt = 0; attempt < 2; attempt++)
             {
-                Task<BlockFetch> fetch = FetchBlockAsync(blockStart, buffer, budget);
+                long started = Environment.TickCount64;
 
-                // 关键：**不在这里等 socket**。异步那边本身可取消，这一句等只是兜底——
-                // 实测取消令牌并不能叫醒一个已经卡住的同步读，所以必须有这道"有期限的等"，
-                // 否则 Media Foundation 的读线程就是那条被钉死的线程。
-                // 用 WaitAny 而不是 Wait：任务自己抛错时 Wait 会包一层 AggregateException，
-                // 既看不出真正的原因，也会让 Retryable 认不出"这是次停摆"。
-                if (Task.WaitAny([fetch], IdleTimeoutMs + AbortGraceMs) != 0)
+                // 缓冲每发一份新的：等待超时后那一发可能还挂在 socket 上，
+                // 它手里那根数组不能立刻还池子（还了就会被另一处租走、被这一发写脏）。
+                // 停摆是罕见事件，漏一根 1MB 换"解码线程绝不跟着卡死"是划算的。
+                byte[] buffer = MediaCache.RentBuffer();
+                var budget = new CancellationTokenSource();
+                budget.CancelAfter(IdleTimeoutMs);
+                NetTrace.Begin();
+                bool taskSettled = false;
+                try
                 {
-                    budget.Cancel();
-                    throw new TimeoutException($"取块 {block} 在 {IdleTimeoutMs + AbortGraceMs}ms 内没有拿到完整数据");
+                    Task<BlockFetch> fetch = FetchBlockAsync(blockStart, buffer, budget);
+
+                    // 关键：**不在这里等 socket**。异步那边本身可取消，这一句等只是兜底——
+                    // 实测取消令牌并不能叫醒一个已经卡住的同步读，所以必须有这道"有期限的等"，
+                    // 否则 Media Foundation 的读线程就是那条被钉死的线程。
+                    // 用 WaitAny 而不是 Wait：任务自己抛错时 Wait 会包一层 AggregateException，
+                    // 既看不出真正的原因，也会让 Retryable 认不出"这是次停摆"。
+                    if (Task.WaitAny([fetch], IdleTimeoutMs + AbortGraceMs) != 0)
+                    {
+                        budget.Cancel();
+                        throw new TimeoutException($"取块 {block} 在 {IdleTimeoutMs + AbortGraceMs}ms 内没有拿到完整数据");
+                    }
+
+                    taskSettled = true;
+                    BlockFetch got = fetch.GetAwaiter().GetResult();   // 已完成的任务，取结果不阻塞
+                    _length = got.Total;
+                    _chunkStart = blockStart;
+                    Array.Copy(buffer, 0, _chunk, 0, got.Got);
+                    _chunkLength = got.Got;
+                    NetTrace.Done(got.Got, Environment.TickCount64 - started);
+
+                    // 只有拿满这一块才进缓存：短读的块留着会让后续读取吃到空洞
+                    if (got.Got == Math.Min(MediaCache.BlockSize, got.Total - blockStart))
+                    {
+                        MediaCache.Put(_url, block, buffer, got.Got, got.Total);
+                        VideoDiskCache.RequestWrite(_diskKey, block, buffer, got.Got, got.Total);
+                    }
+
+                    WarmAhead(blockStart, _length);
+                    return;
                 }
-
-                taskSettled = true;
-                BlockFetch got = fetch.GetAwaiter().GetResult();   // 已完成的任务，取结果不阻塞
-                _length = got.Total;
-                _chunkStart = blockStart;
-                Array.Copy(buffer, 0, _chunk, 0, got.Got);
-                _chunkLength = got.Got;
-                NetTrace.Done(got.Got, Environment.TickCount64 - started);
-
-                // 只有拿满这一块才进缓存：短读的块留着会让后续读取吃到空洞
-                if (got.Got == Math.Min(MediaCache.BlockSize, got.Total - blockStart))
+                catch (Exception ex)
                 {
-                    MediaCache.Put(_url, block, buffer, got.Got, got.Total);
-                    VideoDiskCache.RequestWrite(_diskKey, block, buffer, got.Got, got.Total);
-                }
+                    NetTrace.Fail(Environment.TickCount64 - started);
+                    failure = ex;
+                    if (attempt > 0 || !Retryable(ex))
+                    {
+                        break;
+                    }
 
-                WarmAhead(blockStart, _length);
-                return;
+                    MfLog.Write($"net: 取块 {block} 失败，换连接重试（{ex.GetType().Name} · {Environment.TickCount64 - started}ms）· {UrlStub()}");
+                }
+                finally
+                {
+                    // 任务已经收场才敢还：超时那一发还在写这根数组
+                    if (taskSettled)
+                    {
+                        MediaCache.ReturnBuffer(buffer);
+                    }
+                }
             }
-            catch (Exception ex)
+        }
+        finally
+        {
+            if (claimed)
             {
-                NetTrace.Fail(Environment.TickCount64 - started);
-                failure = ex;
-                if (attempt > 0 || !Retryable(ex))
-                {
-                    break;
-                }
-
-                MfLog.Write($"net: 取块 {block} 失败，换连接重试（{ex.GetType().Name} · {Environment.TickCount64 - started}ms）· {UrlStub()}");
-            }
-            finally
-            {
-                // 任务已经收场才敢还：超时那一发还在写这根数组
-                if (taskSettled)
-                {
-                    MediaCache.ReturnBuffer(buffer);
-                }
+                _fetching.TryRemove(block, out _);
             }
         }
 
         throw failure!;
+    }
+
+    /// <summary>
+    /// 这一块正被预取链取着：最多等 <see cref="WarmWaitMs"/>，等到就直接从缓存拿。
+    /// 返回 true 表示拿到了（长度与总长也一起给出）。等不到返回 false，调用方自己开连接——绝不无限等。
+    /// </summary>
+    private bool WaitFetchedElsewhere(long block, out int length, out long total)
+    {
+        length = 0;
+        total = 0;
+        if (!_fetching.ContainsKey(block))
+        {
+            return false;
+        }
+
+        long until = Environment.TickCount64 + WarmWaitMs;
+        while (Environment.TickCount64 < until)
+        {
+            if (MediaCache.TryGet(_url, block, _chunk, out length, out total))
+            {
+                return true;
+            }
+
+            if (!_fetching.ContainsKey(block))
+            {
+                break;   // 那条连接收场了：再查一眼缓存，没有就自己上
+            }
+
+            Thread.Sleep(20);
+        }
+
+        return MediaCache.TryGet(_url, block, _chunk, out length, out total);
     }
 
     /// <summary>一次取块的结果：拿到多少字节、这条地址总长多少。</summary>
@@ -501,6 +584,9 @@ internal sealed partial class HttpRangeStream : Stream
     /// <summary>停摆/断连这类"换条连接可能就好"的失败；403/404 与格式问题不算。</summary>
     private static bool Retryable(Exception ex) => ex switch
     {
+        // 超时必须算"可重试"：4K 真机上就出现过取块 13 秒没到手，一次就把整条流判死、
+        // 画面直接停住（状态 None）。换条连接重来一次，多半就过去了。
+        TimeoutException => true,
         OperationCanceledException or IOException or System.Net.Sockets.SocketException => true,
         HttpRequestException { StatusCode: null } => true,
         AggregateException { InnerException: { } inner } => Retryable(inner),
@@ -525,7 +611,7 @@ internal sealed partial class HttpRangeStream : Stream
         {
             try
             {
-                await WarmRangeAsync(from, Math.Min(total, from + 3L * MediaCache.BlockSize), CancellationToken.None).ConfigureAwait(false);
+                await WarmRangeAsync(from, Math.Min(total, from + (long)WarmDepth * MediaCache.BlockSize), CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -542,6 +628,7 @@ internal sealed partial class HttpRangeStream : Stream
     /// <summary>
     /// 装载阶段主动预热一段字节：调用方知道这条地址上次停在哪（秒），按比例换成字节偏移，
     /// 在把流交给 Media Foundation 之前先把落点那几块取进内存——否则 seek 落点的第一读就是同步 HTTP，那一下就是掉帧。
+    /// 这里**不抛**：预热纯属优化，失败了就当没预热过，别让装载链把它当成取流失败去回退整段落地。
     /// </summary>
     public async Task WarmAsync(long fromByte, CancellationToken ct)
     {
@@ -552,24 +639,79 @@ internal sealed partial class HttpRangeStream : Stream
         }
 
         long start = fromByte / MediaCache.BlockSize * MediaCache.BlockSize;
-        await WarmRangeAsync(start, Math.Min(total, start + 3L * MediaCache.BlockSize), ct).ConfigureAwait(false);
-    }
-
-    private async Task WarmRangeAsync(long from, long to, CancellationToken ct)
-    {
-        for (long start = from; start < to; start += MediaCache.BlockSize)
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            if (!MediaCache.Has(_url, start / MediaCache.BlockSize))
-            {
-                await CacheBlockAsync(start, ct).ConfigureAwait(false);
-            }
+            await WarmRangeAsync(start, Math.Min(total, start + (long)WarmDepth * MediaCache.BlockSize), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write($"net: 续播预热没成（不影响起播）{ex.GetType().Name} · {ex.Message} · {UrlStub()}");
         }
     }
 
-    private async Task CacheBlockAsync(long blockStart, CancellationToken ct)
+    /// <summary>
+    /// 把一段块预取进缓存。**并发抓**：抖音 CDN 对单连接限速，4K 单连接实测 ≈ 1× 实时码率，
+    /// 串行预取等于原地踏步（一块 3.5 秒，垫 3 块要 10 秒，而播放 10 秒正好吃掉 3 块——缓冲永远攒不起来）。
+    /// 三条并行把总带宽抬上去，缓冲才追得过播放。失败只记一行，不影响播放本身。
+    /// </summary>
+    private async Task WarmRangeAsync(long from, long to, CancellationToken ct)
+    {
+        List<long> pending = [];
+        for (long start = from; start < to; start += MediaCache.BlockSize)
+        {
+            if (!MediaCache.Has(_url, start / MediaCache.BlockSize))
+            {
+                pending.Add(start);
+            }
+        }
+
+        if (pending.Count == 0)
+        {
+            return;
+        }
+
+        long began = Environment.TickCount64;
+        int ok = 0;
+        try
+        {
+            await Parallel.ForEachAsync(
+                pending,
+                new ParallelOptions { MaxDegreeOfParallelism = WarmParallel, CancellationToken = ct },
+                async (start, token) =>
+                {
+                    if (await CacheBlockAsync(start, token).ConfigureAwait(false))
+                    {
+                        Interlocked.Increment(ref ok);
+                    }
+                }).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine("[HttpRangeStream] 预取失败：" + ex.Message + " | " + _url);
+        }
+
+        long cost = Environment.TickCount64 - began;
+
+        // 每段预取记一行：真机上"缓冲追不追得上"就看这一行——6 块 3 秒 vs 6 块 21 秒，是两种命运
+        MfLog.Write($"net: 预取 {pending.Count} 块 成功 {ok} 用时 {cost}ms（并发 {WarmParallel}）· {UrlStub()}");
+    }
+
+    /// <summary>预取一块。返回 true 表示这一块确实落进了缓存（磁盘命中也算）。</summary>
+    private async Task<bool> CacheBlockAsync(long blockStart, CancellationToken ct)
     {
         long block = blockStart / MediaCache.BlockSize;
+
+        // 解码线程正在取这一块（或已经在缓存里）：不重复开连接。4K 单连接的带宽就那么点，
+        // 重复取一块等于把速度再对折一次——真机上"卡顿频繁"就是这个对折的结果。
+        if (MediaCache.Has(_url, block) || !_fetching.TryAdd(block, 0))
+        {
+            return false;
+        }
+
         byte[] buffer = MediaCache.RentBuffer();
         try
         {
@@ -577,7 +719,7 @@ internal sealed partial class HttpRangeStream : Stream
             if (VideoDiskCache.TryRead(_diskKey, block, buffer, out int diskLength, out long diskTotal))
             {
                 MediaCache.Put(_url, block, buffer, diskLength, diskTotal);
-                return;
+                return true;
             }
 
             using HttpResponseMessage response = await Http.SendAsync(
@@ -587,36 +729,53 @@ internal sealed partial class HttpRangeStream : Stream
 
             if (response.StatusCode != HttpStatusCode.PartialContent)
             {
-                return;
+                return false;
             }
 
             int got = 0;
+            long started = Environment.TickCount64;
+            NetTrace.Begin();
             using CancellationTokenSource idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            using Stream body = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false);
-            int n;
-            while (got < MediaCache.BlockSize)
+            try
             {
-                // 预取是顺手活：一条不回字节的连接不该把预取链一直占着（_warmBusy 是单飞）
-                idle.CancelAfter(IdleTimeoutMs);
-                if ((n = await body.ReadAsync(buffer.AsMemory(got, MediaCache.BlockSize - got), idle.Token).ConfigureAwait(false)) <= 0)
+                using Stream body = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false);
+                int n;
+                while (got < MediaCache.BlockSize)
                 {
-                    break;
-                }
+                    // 预取是顺手活：一条不回字节的连接不该把预取链一直占着（_warmBusy 是单飞）
+                    idle.CancelAfter(IdleTimeoutMs);
+                    if ((n = await body.ReadAsync(buffer.AsMemory(got, MediaCache.BlockSize - got), idle.Token).ConfigureAwait(false)) <= 0)
+                    {
+                        break;
+                    }
 
-                got += n;
+                    got += n;
+                }
             }
+            catch (Exception ex)
+            {
+                NetTrace.Fail(Environment.TickCount64 - started);
+                System.Diagnostics.Debug.WriteLine($"[HttpRangeStream] 预取块 {block} 失败：{ex.GetType().Name} {ex.Message}");
+                return false;
+            }
+
+            NetTrace.Done(got, Environment.TickCount64 - started);
 
             long total = response.Content.Headers.ContentRange?.Length ?? -1;
 
             // 和同步路径同一条规矩：只有拿满这一块才进缓存，短读的块留着会让后续读取吃到空洞
-            if (total > 0 && got == Math.Min((long)MediaCache.BlockSize, total - blockStart))
+            if (total <= 0 || got != Math.Min((long)MediaCache.BlockSize, total - blockStart))
             {
-                MediaCache.Put(_url, block, buffer, got, total);
-                VideoDiskCache.RequestWrite(_diskKey, block, buffer, got, total);
+                return false;
             }
+
+            MediaCache.Put(_url, block, buffer, got, total);
+            VideoDiskCache.RequestWrite(_diskKey, block, buffer, got, total);
+            return true;
         }
         finally
         {
+            _fetching.TryRemove(block, out _);
             MediaCache.ReturnBuffer(buffer);
         }
     }

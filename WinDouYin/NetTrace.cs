@@ -46,6 +46,12 @@ internal static class NetTrace
         Interlocked.Decrement(ref _inflight);
     }
 
+    /// <summary>累计取到多少块（含预取）。真机上看"追不追得上播放"就靠这两个数。</summary>
+    public static long Blocks => Interlocked.Read(ref _blocks);
+
+    /// <summary>累计取到多少字节。</summary>
+    public static long Bytes => Interlocked.Read(ref _bytes);
+
     /// <summary>最近 <paramref name="windowMs"/> 毫秒里既没有在飞的请求、也没有完成的块。</summary>
     public static bool Quiet(int windowMs)
     {
