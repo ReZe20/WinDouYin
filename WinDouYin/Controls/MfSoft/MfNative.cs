@@ -29,7 +29,11 @@ internal static unsafe class MfNative
     public const uint FirstVideoStream = 0xFFFFFFFC;
     public const uint MediaSource = 0xFFFFFFFF;   // MF_SOURCE_READER_MEDIASOURCE
 
-    public const uint ReaderFlagEndOfStream = 0x1;
+    // mfreadwrite.h: ERROR=0x1, ENDOFSTREAM=0x2, NEWSTREAM=0x4, ...
+    // 曾把 EOS 抄成 0x1（其实是 ERROR），结果真到末尾不触发 Ended、解码线程空转，
+    // 真出错时反倒被当成"播完"静默吞掉。
+    public const uint ReaderFlagError = 0x1;
+    public const uint ReaderFlagEndOfStream = 0x2;
     public const uint ReaderFlagNewStream = 0x4;
     public const uint ReaderFlagNativeMediaTypeChanged = 0x10;
     public const uint ReaderFlagCurrentMediaTypeChanged = 0x20;
