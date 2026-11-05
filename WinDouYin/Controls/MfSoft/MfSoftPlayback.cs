@@ -122,6 +122,11 @@ public sealed partial class MfSoftPlayback : IDisposable
         set
         {
             double next = Math.Clamp(value, 0, 1);
+            if (Math.Abs(_volume - next) > 0.001)
+            {
+                MfLog.Write($"mfsoft: 音量设 {next:F2}（音频{(Volatile.Read(ref _audio) is { IsOpen: true } ? "已开" : "未开")}）");
+            }
+
             _volume = next;
             WaveOutAudio? audio = _audio;
             if (audio is { IsOpen: true })
@@ -713,6 +718,7 @@ public sealed partial class MfSoftPlayback : IDisposable
         // 这些参数在播放中真换分辨率时会被重新赋值；每次投递上屏都把自己的尺寸复制一份，
         // 免得旧回调读到新尺寸、拿旧数组配新尺寸去画。
         int rebuilds = 0;
+        int audioDrops = 0;
         bool reportedPadding = false;
         bool reportedAudio = false;
         // 归还时按「当前这一版」的长度过滤：上一次 Open 的 UI 回调晚到时，
@@ -837,10 +843,12 @@ public sealed partial class MfSoftPlayback : IDisposable
                     {
                         if (MfNative.Lock(audioBuffer, out nint pcm, out _, out uint pcmLength) >= 0)
                         {
+                            bool delivered = false;
                             for (int retry = 0; retry < 40 && !token.Stop; retry++)
                             {
                                 if (audio.Write(pcm, pcmLength))
                                 {
+                                    delivered = true;
                                     if (!reportedAudio)
                                     {
                                         reportedAudio = true;
@@ -851,6 +859,11 @@ public sealed partial class MfSoftPlayback : IDisposable
                                 }
 
                                 Thread.Sleep(5);
+                            }
+
+                            if (!delivered && ++audioDrops % 20 == 1)
+                            {
+                                MfLog.Write($"mfsoft: 音频缓冲满，累计丢 {audioDrops} 块 PCM");
                             }
 
                             MfNative.Unlock(audioBuffer);
