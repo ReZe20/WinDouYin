@@ -601,6 +601,37 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>弹幕动作面板开着没（开着的时候点住的那条一直停着，指针划过也不换）。</summary>
     private bool _danmakuFlyoutOpen;
 
+    // ===== 装载看门狗 =====
+    /// <summary>加载圈现在是亮的吗（只在跳变时写日志，避免 250ms 那拍反复重复）。</summary>
+    private bool _loading;
+
+    /// <summary>这一轮加载是什么时候亮的（TickCount64）。</summary>
+    private long _loadSinceMs;
+
+    /// <summary>看门狗拍数（1 秒一拍）。</summary>
+    private int _loadTicks;
+
+    /// <summary>上一拍看到的播放位置：位置不往前走 + 网络不进货，才叫真卡住。</summary>
+    private double _loadLastPos = -1;
+
+    /// <summary>这一轮已经自动重开过几次（每次新的装载清零）。</summary>
+    private int _loadRetries;
+
+    /// <summary>这一轮已经放弃等待、把话摆到界面上了（只摆一次）。</summary>
+    private bool _loadGaveUp;
+
+    /// <summary>这一次 ReloadCurrent 是看门狗自己发起的（不是用户点的）。</summary>
+    private bool _loadAutoRetry;
+
+    /// <summary>看门狗：加载圈亮着时每秒看一次现场，卡住就自动重开一次。</summary>
+    private DispatcherQueueTimer? _loadWatch;
+
+    /// <summary>多久才算"该看一眼了"：30 秒还没播起来，一定不是正常起播该有的时长。</summary>
+    private const int LoadStallMs = 30_000;
+
+    /// <summary>"网络安静"的判定窗口：这么久没进过一个块、也没有在飞的请求。</summary>
+    private const int NetQuietMs = 10_000;
+
     /// <summary>一句话提示的计时器（加入稍后再看的结果、小窗切换都走它）。</summary>
     private readonly DispatcherQueueTimer _toastTimer;
 
@@ -742,6 +773,14 @@ public sealed partial class MfStageControl : UserControl
         _watch.Interval = TimeSpan.FromSeconds(1);
         _watch.Tick += (_, _) => AccumulateWatchTime();
         _watch.Start();
+
+        // 装载看门狗：只在加载圈亮着时跑（SetLoading 里起停）。
+        // 它存在的理由是一条一直查不动的现场问题：加载圈转着，任务管理器却没有网络。
+        // 那一行日志把"播放器状态 / 取流账 / 流位置"三样摆在一起，是停摆还是解码饿死一眼就分得开；
+        // 顺带在彻底没动静时自动重开一次——重开走的是新连接，停摆的那条就此丢掉。
+        _loadWatch = _ui.CreateTimer();
+        _loadWatch.Interval = TimeSpan.FromSeconds(1);
+        _loadWatch.Tick += (_, _) => OnLoadWatchTick();
 
         // 弹幕的运动不在这儿起表：每条弹幕上屏时自己带一条合成器动画（见 PushDanmaku），
         // 暂停/拖拽/倍速靠 SyncDanmakuMotion 与 SeekDanmaku 对回去。
@@ -984,6 +1023,7 @@ public sealed partial class MfStageControl : UserControl
         _housekeep.Stop();
         _watch.Stop();
         _watchLastMs = 0;
+        _loadWatch?.Stop();
 
         // 使用账本：离场这一下把内存里还没落盘的秒数写掉（小窗接管那条也在下面提前返回之前落）
         UsageStore.Flush();
@@ -2851,7 +2891,13 @@ public sealed partial class MfStageControl : UserControl
 
         StageError.Visibility = Visibility.Collapsed;
         SetLoading(true);
+        RestartLoadWatch();   // 加载圈本来就是亮的时候（连着换台），SetLoading 会直接返回，这里得补一次
         ProgressSlider.Value = 0;
+
+        // 装载起点：后面要取首块（可能走网络）。这一行必须在取流之前——首块要是挂住了，
+        // "app: Play" 那行根本不会出现，日志里就只剩一枚亮着的加载圈和一条来路不明的地址。
+        long loadStarted = Environment.TickCount64;
+        MfLog.Write($"load: 起 · {UrlStub(url)}");
 
         // 续播点先算出来（切档那条是按**新地址**记的、回看那条是上次看到哪儿）：
         // 一路上它既要喂给 WarmAsync 预取，也要在装载落地后真跳过去。
@@ -2940,6 +2986,7 @@ public sealed partial class MfStageControl : UserControl
         _stream = stream;
         _tempPath = tempPath;
         _stayPaused = stayPaused;   // 暂停着换的档：交给 Playing 那一档收尾（位置跳完再停画面）
+        MfLog.Write($"load: 源就绪 {Environment.TickCount64 - loadStarted}ms · {(tempPath is null ? "分段流" : "整段落地")} · {UrlStub(url)}");
         MfLog.Write("app: Play " + UrlStub(url));
         // 软解档：MF 实验后端要复用这条已 PrimeAsync 的 Range 流（自己发 http 会 403），
         // Range 失败时的整段落地文件则作为本地兜底地址；libVLC 两条都不用，仍吃原 url。
@@ -3153,6 +3200,9 @@ public sealed partial class MfStageControl : UserControl
             // 还周期性把音量压成 0（§41：软解播放一会没音频）。
             if (_standby)
             {
+                // 候场这条是幕外的：它的加载圈没有任何人看得见，留着只会变成"上台后还挂着一枚圈"的隐患。
+                // 这里必须显式收灯——下面的 `_opening` 收尾在 return 之后，走不到。
+                SetLoading(false);
                 _player.Pause();
                 return;
             }
@@ -3165,6 +3215,7 @@ public sealed partial class MfStageControl : UserControl
             {
                 // 暂停后续播：不该把续播点、倍速这些"起播时才做一次"的事再走一遍
                 SetLoading(false);
+                StageError.Visibility = Visibility.Collapsed;   // 真放起来了：之前那句"取不到数据"收掉
                 UpdatePlayPauseGlyph();
                 RefreshTransport();
                 return;
@@ -3729,10 +3780,141 @@ public sealed partial class MfStageControl : UserControl
             : string.Format("{0:00}:{1:00}", span.Minutes, span.Seconds);
     }
 
-    private void SetLoading(bool on)
+    /// <summary>
+    /// 加载圈的唯一开关。只在状态跳变时记日志（同一个状态会被 250ms 那拍反复报到这儿）。
+    /// <paramref name="from"/> 由编译器填调用方方法名：下一行日志就能看出是谁点的灯。
+    /// </summary>
+    private void SetLoading(bool on, [System.Runtime.CompilerServices.CallerMemberName] string from = "")
     {
+        if (_loading == on)
+        {
+            return;
+        }
+
+        _loading = on;
         StageLoading.IsActive = on;
         StageLoading.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+
+        if (on)
+        {
+            _loadSinceMs = Environment.TickCount64;
+            _loadTicks = 0;
+            _loadLastPos = -1;
+            _loadGaveUp = false;
+            _loadWatch?.Start();
+            MfLog.Write($"load: 亮 · {from} · {_player.Backend} · {_player.PlaybackSession.PlaybackState} · {NetTrace.Snapshot()}");
+            return;
+        }
+
+        _loadWatch?.Stop();
+
+        // 这一轮已经起来了（或已判失败）：自救名额给回下一轮。
+        // 名额只在"收灯"时发还——重开过一次仍旧卡住的那一轮，名额已经用掉，不会变成无限重开。
+        _loadRetries = 0;
+
+        long cost = Environment.TickCount64 - _loadSinceMs;
+        if (cost >= 300)
+        {
+            MfLog.Write($"load: 收 · {from} · 亮了 {cost}ms · {NetTrace.Snapshot()}");
+        }
+    }
+
+    /// <summary>
+    /// 看门狗一拍：把"播放器状态 + 取流账 + 流位置"写进日志；彻底没动静就自动重开一次。
+    ///
+    /// 判据刻意用两条一起：位置不往前走，**并且**取流层这段时间既没在飞、也没完成过块。
+    /// 只看位置的话，一条正在被下载的视频会被误判（首块就要等好几秒）；
+    /// 只看网络的话，libVLC 那条链根本不走我们的取流层，永远"安静"。
+    /// </summary>
+    private void OnLoadWatchTick()
+    {
+        if (!_loading || _tornDown)
+        {
+            _loadWatch?.Stop();
+            return;
+        }
+
+        // 这是个诊断用的表：它自己出任何岔子都不许把播放页带走（定时器回调里的异常会直接掀掉调度队列）
+        try
+        {
+            LoadWatchCore();
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("load: 看门狗自己抛了 " + ex.GetType().Name + " · " + ex.Message);
+            _loadWatch?.Stop();
+        }
+    }
+
+    private void LoadWatchCore()
+    {
+        _loadTicks++;
+        long elapsed = Environment.TickCount64 - _loadSinceMs;
+        MediaPlaybackState state = _player.PlaybackSession.PlaybackState;
+        double pos = _player.PlaybackSession.Position.TotalSeconds;
+        bool moved = _loadLastPos >= 0 && Math.Abs(pos - _loadLastPos) > 0.05;
+        _loadLastPos = pos;
+
+        // 前 40 秒每 5 秒一行，之后每 15 秒一行：够看清走势，又不至于把日志刷满
+        int every = elapsed < 40_000 ? 5 : 15;
+        if (_loadTicks % every == 0)
+        {
+            string stream = _stream is null ? "无分段流（后端自取）" : _stream.Describe();
+            MfLog.Write($"load: 已 {elapsed / 1000}s · 状态 {state} · 位置 {pos:F1}s{(moved ? " 在走" : " 不动")} · {NetTrace.Snapshot()} · {stream}");
+        }
+
+        if (elapsed < LoadStallMs || moved || !NetTrace.Quiet(NetQuietMs))
+        {
+            return;
+        }
+
+        if (_loadRetries >= 1)
+        {
+            // 重开过一次还是这样：不再自作主张。把加载圈收掉、把话说明白——
+            // 一枚永远转的圈是最糟的形态，它既不告诉用户出了什么事，也不给出路。
+            if (!_loadGaveUp)
+            {
+                _loadGaveUp = true;
+                MfLog.Write($"load: 放弃等待 · 卡住 {(elapsed / 1000)}s · 自动重开过一次仍未起来 · 状态 {state} · {NetTrace.Snapshot()}");
+                _opening = false;
+                SetLoading(false);
+                StageError.Text = "这条视频一直没取到数据（连接停摆），右键「重新加载」可以再试一次";
+                StageError.Visibility = Visibility.Visible;
+            }
+
+            return;
+        }
+
+        _loadRetries++;
+        MfLog.Write($"load: 卡住 {(elapsed / 1000)}s 且取流已停摆 {NetQuietMs / 1000}s · 自动重开一次 · 状态 {state} · {NetTrace.Snapshot()}");
+        _loadAutoRetry = true;
+        try
+        {
+            ReloadCurrent();
+        }
+        finally
+        {
+            _loadAutoRetry = false;
+        }
+    }
+
+    /// <summary>
+    /// 看门狗的账跟着"这一发装载"重来。用户连着换台时加载圈一直亮着，
+    /// 时钟要是接着上一发算，新视频还没到该等的时间就会被判成卡住。
+    /// 自救名额只有用户发起的装载才补满——自动重开那一发要是也补满，就成了无限重开。
+    /// </summary>
+    private void RestartLoadWatch()
+    {
+        _loadSinceMs = Environment.TickCount64;
+        _loadTicks = 0;
+        _loadLastPos = -1;
+        _loadGaveUp = false;
+        if (!_loadAutoRetry)
+        {
+            _loadRetries = 0;
+        }
+
+        _loadWatch?.Start();
     }
 
     /// <summary>把视频宿主裁到自身边界：拖拽期间视频元素冻结在旧尺寸，裁一刀防止它探进信息区。</summary>
