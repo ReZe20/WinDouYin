@@ -32,6 +32,14 @@ public sealed partial class ForYouPage : Page
 
     private const double SwitchMilliseconds = 250;
 
+    /// <summary>
+    /// 「作者作品」那一栏的宽度（DIP，固定这一枚）。与 <c>ForYouPage.xaml</c> 里 <c>Works</c> 的 Width 是一对：
+    /// 开着时 Pane 的宽度 = 设置里的带宽（26/36）+ 这一枚，收起时只剩带宽。
+    /// 440 是为放下三列竖封面算的（3×120 封面 + 2×10 列距 + 左右各 12 内边 + 滚动条 ~12），
+    /// 每格 ~128；条目几何见 AuthorWorksPane.xaml。
+    /// </summary>
+    private const double WorksPaneWidth = 440;
+
     private int _wheelAccumulator;
     private long _lastSwitchMs;
     private int _direction = 1;
@@ -41,6 +49,10 @@ public sealed partial class ForYouPage : Page
 
     /// <summary>上一条报过历史的 id：history/write 的 pre_item_id 串链用它（照页面实录的连播链）。</summary>
     private string _historyPrevId = string.Empty;
+
+    /// <summary>「作者作品」栏是不是开着。开合只走 <see cref="SetWorksOpen"/>：那里同时管可见性、
+    /// Pane 宽度、悬停弹卡与播放列表那本账，别在别处直接改 Works.Visibility。</summary>
+    private bool _worksOpen;
 
     /// <summary>场上的那条。</summary>
     private VideoPage _front;
@@ -108,12 +120,25 @@ public sealed partial class ForYouPage : Page
         PageA.CommentsPaneChanged += OnCommentsPaneChanged;
         PageB.CommentsPaneChanged += OnCommentsPaneChanged;
 
-        // 点作者头像 → 用本页的 Frame 开用户主页。离场停播由既有的 OnNavigatedFrom/Suspend 那条管，
-        // 这儿只负责把导航发出去（两页轮流上场，所以两边都挂）。
-        PageA.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
-        PageB.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
+        // 点作者头像 → 右侧展开「作者作品」那一栏（不是跳主页）。要开主页走栏头那一行，见 OnWorksProfileRequested。
+        // 两页轮流上场，所以两边都挂。
+        PageA.AuthorOpenRequested += (_, e) => ToggleAuthorWorks(e.SecUid, e.Nickname);
+        PageB.AuthorOpenRequested += (_, e) => ToggleAuthorWorks(e.SecUid, e.Nickname);
         PageA.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
         PageB.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
+
+        // 作者作品栏：点一条＝在同一条舞台上换条，栏头＝进主页，×＝收起。
+        Works.WorkSelected += OnWorkSelected;
+        Works.ProfileRequested += OnWorksProfileRequested;
+        Works.CloseRequested += (_, _) => SetWorksOpen(false);
+
+        // 带宽（设置里那条带）变了要重算 Pane：作者栏开着时它是「带宽 + 440」，
+        // OpenPaneLength 已经不在 XAML 里绑定，这笔账只此一处算（见 ApplyPaneLength）。
+        Settings.AppSettingsVM.PropertyChanged += OnSettingsChanged;
+        ApplyPaneLength();
+
+        // Esc 收栏：方向键是舞台的（它在 Preview 里先看），Esc 只归这一栏用。
+        AddHandler(PreviewKeyDownEvent, new KeyEventHandler(OnHostKeyDown), true);
 
         // 右缘那列播放列表刻度条：钉在本页上（不跟着两页滑），所以只有一枚，点一杠直接交给宿主。
         // 右侧「上下按钮」那一档：两枚箭头只报方向，换台仍走下面那条滚轮/键盘路径。
@@ -149,10 +174,16 @@ public sealed partial class ForYouPage : Page
     }
 
     /// <summary>推荐条目摊平给标准舞台页。</summary>
+    /// <remarks>
+    /// <c>AuthorId</c>/<c>AuthorSecUid</c> 一定要带上：点右侧竖排那枚作者头像要开「作者作品」栏，
+    /// 而 <c>aweme/post</c> 只认 sec_user_id。这两格早前漏了，头像点下去只会得到一句
+    /// "这条没带上作者的 sec_uid"（阶段探针在 2026-11-06 复现）。
+    /// </remarks>
     private static VideoEntry ToEntry(VideoItem item) => new(
         item.Id, item.PlayUrl, item.CoverUrl, item.Width, item.Height,
         item.Author, item.Desc, item.Avatar, RelativeTime.Format(item.CreateTime),
         item.Digg, item.Comment, item.Collect, item.Share, item.Qualities, item.Music,
+        item.AuthorId, item.SecUid, item.FriendRecommender,
         MusicId: item.MusicId, MusicCover: item.MusicCover);
 
     private static bool IsShowing(VideoPage page, VideoItem item) =>
@@ -366,6 +397,12 @@ public sealed partial class ForYouPage : Page
             return;
         }
 
+        // 滚到别人家的视频了：这一栏列的是上一个作者的作品，留着就是在指错人
+        if (_worksOpen && !Works.IsShowing(item.SecUid))
+        {
+            SetWorksOpen(false);
+        }
+
         // 拖拽落位：两页在拖拽动效里已经摆到位了，这里只记历史。
         // 不拦的话 GoToIndex 触发的这发通知会再起一次整页滑页，画面连滑两遍。
         if (_suppressAdvance)
@@ -385,6 +422,9 @@ public sealed partial class ForYouPage : Page
         }
 
         ReportHistory(item);
+
+        // 作者作品栏里"播放中"那一格跟着走（栏没开时是个空转）
+        Works.SetPlaying(item.Id);
 
         if (!_started)
         {
@@ -709,6 +749,133 @@ public sealed partial class ForYouPage : Page
     {
         Playlist.ChromeHidden = cleared;
         Steps.ChromeHidden = cleared;
+
+        // 清屏是"画面之外什么都不留"那一档：作者作品栏也是一列程序的东西，跟着收
+        if (cleared)
+        {
+            SetWorksOpen(false);
+        }
+    }
+
+    // ===== 作者作品右栏（点右侧竖排那枚作者头像） =====
+
+    /// <summary>
+    /// 点作者头像：同一个人再点一次＝收起来，换个人＝整栏换成他的作品。
+    /// 拿不到 sec_uid 时不硬开——舞台那边已经吐过一句"这条没带上作者的 sec_uid"，
+    /// <c>aweme/post</c> 只认 sec_user_id，拿 uid 去问只会得到一页空。
+    /// </summary>
+    private void ToggleAuthorWorks(string secUid, string nickname)
+    {
+        if (secUid.Length == 0)
+        {
+            return;
+        }
+
+        if (_worksOpen && Works.IsShowing(secUid))
+        {
+            SetWorksOpen(false);
+            return;
+        }
+
+        // 头像先用当前这条的（同一作者，图上就是同一个人），资料那一发回来再校正昵称/粉丝/作品数
+        VideoItem? current = ViewModel.Current;
+        Works.Open(secUid, nickname, current?.Avatar ?? string.Empty, current?.Id ?? string.Empty);
+        SetWorksOpen(true);
+    }
+
+    /// <summary>
+    /// 开合那一处。三件事绑在一起改，别在别处单独动它们：
+    /// ① 作者栏的显隐；② Pane 的宽度（带宽 + 440，见 <see cref="ApplyPaneLength"/>）；
+    /// ③ 刻度条的悬停弹卡——它按"带左缘"往左弹，作者栏开着时会整张压在列表上，所以这一档里不许弹。
+    /// </summary>
+    private void SetWorksOpen(bool open)
+    {
+        if (_worksOpen == open)
+        {
+            return;
+        }
+
+        _worksOpen = open;
+        Works.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+
+        if (open)
+        {
+            Playlist.CancelHover();
+            GrowCard.Hide();
+        }
+        else
+        {
+            Works.Close();
+        }
+
+        ApplyPaneLength();
+    }
+
+    /// <summary>
+    /// Pane 的唯一宽度口径：设置里那条带的宽度（列表 / 关闭 26，上下按钮 36）＋ 作者栏开着时的 440。
+    /// <c>ForYouPage.xaml</c> 里 OpenPaneLength / IsPaneOpen 都不再 x:Bind（要让位给这笔加法，
+    /// 而且「关闭」档里点作者头像仍得把 Pane 撑开），所以三件事都收到这里：
+    /// 折起来时带宽（或 0）、开不开、悬停弹卡能不能弹。构造函数、设置变更、<see cref="SetWorksOpen"/> 三处调用。
+    /// </summary>
+    private void ApplyPaneLength()
+    {
+        ViewModels.AppSettingsViewModel settings = Settings.AppSettingsVM;
+        double band = settings.PlaylistPaneLength;
+        bool bandOpen = settings.PlaylistPaneOpen;
+
+        PlaylistSplit.OpenPaneLength = _worksOpen
+            ? WorksPaneWidth + (bandOpen ? band : 0)
+            : band;
+
+        // 「关闭」档里设置把 Pane 收掉了，但作者栏是用户当场点的，得先把 Pane 撑开（只带作者栏那 440）
+        PlaylistSplit.IsPaneOpen = _worksOpen || bandOpen;
+
+        // x:Bind 会在设置变更时把 GrowCard.Visibility 写回"按档位"，这里补一手"作者栏开着就不弹"
+        GrowCard.Visibility = _worksOpen
+            ? Visibility.Collapsed
+            : settings.PlaylistCardVisibility;
+    }
+
+    private void OnSettingsChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ViewModels.AppSettingsViewModel.PlaylistPaneLength)
+            || e.PropertyName == nameof(ViewModels.AppSettingsViewModel.PlaylistPaneOpen))
+        {
+            ApplyPaneLength();
+        }
+    }
+
+    /// <summary>栏里点了一条：在同一个舞台上换过去（不走 Frame，也不新建页面）。</summary>
+    private void OnWorkSelected(object? sender, VideoCard card)
+    {
+        _direction = 1;   // 与"下一条"同一个手感：从下方入
+        VideoItem? item = ViewModel.PlayExternal(card);
+        if (item is not null)
+        {
+            Works.SetPlaying(item.Id);
+        }
+    }
+
+    /// <summary>栏头那一行（头像 + 昵称）：还是原来那条路——用本页的 Frame 开主页。</summary>
+    private void OnWorksProfileRequested(object? sender, EventArgs e)
+    {
+        string secUid = Works.SecUid;
+        if (secUid.Length == 0)
+        {
+            return;
+        }
+
+        UserProfilePage.Open(Frame, secUid, Works.Nickname);
+    }
+
+    /// <summary>Esc 收起作者栏。方向键归舞台（它在 Preview 里先看），这一手只认 Esc。</summary>
+    private void OnHostKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Escape && _worksOpen)
+        {
+            e.Handled = true;
+            SetWorksOpen(false);
+        }
     }
 
     // ===== 鼠标跟手拖拽换台 =====

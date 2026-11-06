@@ -229,6 +229,21 @@
   <data name="PlaylistStepDown.Text" xml:space="preserve">
     <value>下一条</value>
   </data>
+  <data name="AuthorWorks_Title.Text" xml:space="preserve">
+    <value>作者作品</value>
+  </data>
+  <data name="AuthorWorks_Pinned.Text" xml:space="preserve">
+    <value>置顶</value>
+  </data>
+  <data name="AuthorWorks_Playing.Text" xml:space="preserve">
+    <value>播放中</value>
+  </data>
+  <data name="AuthorWorks_Close.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>收起作者作品</value>
+  </data>
+  <data name="AuthorWorks_OpenProfile.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>打开作者主页</value>
+  </data>
   <data name="Settings_StageBackdrop.Header" xml:space="preserve">
     <value>播放页背景板</value>
   </data>
