@@ -23,6 +23,7 @@
                                   MusicId="{x:Bind Entry.MusicId, Mode=OneWay}"
                                   MusicCover="{x:Bind Entry.MusicCover, Mode=OneWay}"
                                   Source="{x:Bind Entry.Source, Mode=OneWay}"
+                                  Article="{x:Bind Entry.Article, Mode=OneWay}"
                                   Cover="{x:Bind Entry.Cover, Mode=OneWay}"
                                   VideoWidth="{x:Bind Entry.Width, Mode=OneWay}"
                                   VideoHeight="{x:Bind Entry.Height, Mode=OneWay}"

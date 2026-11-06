@@ -19,6 +19,7 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
     public VideoPage()
     {
         InitializeComponent();
+
         Stage.Ended += (_, _) =>
         {
             MfLog.Write("app: 舞台 Ended 冒泡到 VideoPage");   // 临时探针（查"动图播完不推进"）
@@ -42,8 +43,19 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
         private set
         {
             _entry = value;
+            ApplyStageInset();
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Entry)));
         }
+    }
+
+    /// <summary>
+    /// 舞台的右边距：一直让出 34 给页面右缘那条播放列表刻度条（与视频同口径），
+    /// 右侧竖排才不会被挤进刻度条那一列。阅读层自己不铺底，那一条和视频页一样透出窗口的亚克力。
+    /// 34 = 刻度条 18 宽 + 左右各 8（见 VideoPage.xaml 的注释与 PlaylistRail.RightEdgeInset）。
+    /// </summary>
+    private void ApplyStageInset()
+    {
+        Stage.Margin = new Thickness(0, 0, 34, 0);
     }
 
     /// <summary>左上角的诊断状态文本（推荐页显示会话/序号，分享页留空）。</summary>
