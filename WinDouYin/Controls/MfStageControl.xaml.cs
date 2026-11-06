@@ -95,6 +95,17 @@ public sealed partial class MfStageControl : UserControl
         typeof(MfStageControl),
         new PropertyMetadata(null));
 
+    /// <summary>
+    /// 长文正文（<c>article_info.article_content.markdown</c>，见 NativeFeed.TryBuildCard）。
+    /// 只有 <see cref="Source"/> 是 <c>article://</c> 时才上台；空串表示这条不是文章。
+    /// 依赖属性可能比 Source 先到、也可能后到，两处都走 <see cref="ShowArticle"/> 补一次。
+    /// </summary>
+    public static readonly DependencyProperty ArticleProperty = DependencyProperty.Register(
+        nameof(Article),
+        typeof(string),
+        typeof(MfStageControl),
+        new PropertyMetadata(null, OnArticleChanged));
+
     /// <summary>这条作品的 BGM（music.play_url）：图文帖的画面没有声轨，出声就靠它；视频条目不用。</summary>
     public static readonly DependencyProperty MusicProperty = DependencyProperty.Register(
         nameof(Music),
@@ -356,6 +367,9 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>图文那两枚开关的勾是程序摆的（启动回灌）：这一路别写回设置。</summary>
     private bool _imagePlaybackSyncing;
     private bool _cleared;
+
+    /// <summary>这一页正在读文章：清屏那一路要据此决定信息区收不收（文章与清屏都收，别互相点亮）。</summary>
+    private bool _articleMode;
 
     /// <summary>当前倍速（0.1 起、3 封顶）。播放会话级：换台后新源会回到 1x，起播那一拍由 ApplyRate 再补一遍。</summary>
     private double _rate = 1;
@@ -1173,6 +1187,13 @@ public sealed partial class MfStageControl : UserControl
         set => SetValue(CoverProperty, value);
     }
 
+    /// <summary>长文正文（markdown）；只有 Source 是 article:// 时上台，其余为空串。</summary>
+    public string? Article
+    {
+        get => (string?)GetValue(ArticleProperty);
+        set => SetValue(ArticleProperty, value);
+    }
+
     /// <summary>画面原始宽度（像素）。</summary>
     public int VideoWidth
     {
@@ -1378,6 +1399,23 @@ public sealed partial class MfStageControl : UserControl
 
     private static bool IsImagePostSource(string? source) =>
         source is not null && source.StartsWith(ImageScheme, StringComparison.Ordinal);
+
+    /// <summary>长文（文章）源的 scheme 前缀；与 NativeFeed.TryBuildCard 里编码的那条是一对，改一处要同时改另一处。</summary>
+    internal const string ArticleScheme = "article://";
+
+    /// <summary>这一条是不是长文（<c>article://</c>，见 NativeFeed.TryBuildCard）。</summary>
+    private static bool IsArticleSource(string? source) =>
+        source is not null && source.StartsWith(ArticleScheme, StringComparison.Ordinal);
+
+    /// <summary>正文到了：正停在文章页就重铺一次。播放源先到、正文后到是常态（x:Bind 顺序不保证）。</summary>
+    private static void OnArticleChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var stage = (MfStageControl)d;
+        if (stage.ArticleView is not null && IsArticleSource(stage.Source))
+        {
+            stage.ShowArticle();
+        }
+    }
 
     // 档位表到了（或换了一条）：按记住的档重挑一次；已经在放这一档就是个空转
     private static void OnQualitiesChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
@@ -1841,6 +1879,62 @@ public sealed partial class MfStageControl : UserControl
         }
 
         UpdateBarOverflow();   // 两组的项数变了（图文多两枚、弹幕区整组收起）：重新算一遍放不放得下
+    }
+
+    /// <summary>
+    /// 文章页的控件脸：先按图文那一档收（进度条/播放键/时间/弹幕整组），再把图文专有的
+    /// 「自动播放/循环」与播放相关的那几枚（倍速/清晰度）一并收掉，信息区也让位给正文——
+    /// 标题、作者、时间在阅读层里已经有了，再叠一层信息区就是同一段字压两遍。
+    /// </summary>
+    private void SetArticleModeChrome(bool article)
+    {
+        SetImageModeChrome(article);
+
+        Visibility more = article ? Visibility.Collapsed : Visibility.Visible;
+        // 图文那两枚（自动播放/循环）在文章页也收：文章不翻页，摆着只会让人以为能点什么。
+        // 它们本来只在图文档可见，这里两档都收成 Collapsed 是安全的（视频档由 SetImageModeChrome(false) 收过一遍）。
+        ImageAutoGroup.Visibility = Visibility.Collapsed;
+        ImageLoopGroup.Visibility = Visibility.Collapsed;
+        SpeedButton.Visibility = more;
+        QualityButton.Visibility = more;
+
+        _articleMode = article;
+        Info.Visibility = article || _cleared ? Visibility.Collapsed : Visibility.Visible;
+        UpdateBarOverflow();
+    }
+
+    /// <summary>把这一篇铺到阅读层。正文空着（列表流里没有 article_info）只显示标题与署名，不装成有正文。</summary>
+    private void ShowArticle()
+    {
+        if (ArticleView is null)
+        {
+            return;
+        }
+
+        // 栏头三行分开给：来源单独一色（红字小标），时间走署名行。原来把两者拼成一句，
+        // 阅读器就没法把"哪个是刊物、哪个是时间"分出来排。
+        ArticleView.Render(
+            Desc ?? string.Empty,
+            Author ?? string.Empty,
+            TimeText ?? string.Empty,
+            Article ?? string.Empty);
+        ArticleView.Visibility = Visibility.Visible;
+        SetArticleModeChrome(true);
+
+        // 长文自带的原声：阅读层上台这一拍才起（Music 常常先到，那时 _articleMode 还是 false 会被劝退）
+        ApplyImageMusic();
+    }
+
+    /// <summary>收掉阅读层：交给下一条上台，顺便把正文里那些图从树上摘掉。</summary>
+    private void HideArticle()
+    {
+        if (ArticleView is null || ArticleView.Visibility == Visibility.Collapsed)
+        {
+            return;
+        }
+
+        ArticleView.Visibility = Visibility.Collapsed;
+        ArticleView.Clear();
     }
 
     /// <summary>底栏右侧那一组，按栏内顺序排；放不下时从尾巴开始收进「更多」。</summary>
@@ -2311,25 +2405,30 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>当前图文页第几张（翻页指示与切实况用）。</summary>
     private int CurrentImagePage => _imagePage;
 
-    // ===== 图文帖的 BGM =====
+    // ===== 图文帖 / 长文的 BGM =====
     // 抖音的图文帖是"图 + 一首 BGM"：画面本身没有声轨，出声全在 music.play_url 上
     // （feed 与 detail 两路都带，静态 CDN 地址、不用签名——NativeCheck --music-scan 实测）。
+    // 长文同理：article_info 那篇没有声轨，但作品自带的 music 是一首完整的原声（实测 243 秒的 mp3），
+    // 读文章时该有声音——2026-11-06 补。
     // 翻图不重头放：整帖一首歌，切到下一张接着放。
 
-    /// <summary>Music 依赖属性到齐（或换了条作品）：图文帖在图上就换歌，视频条目不碰。</summary>
+    /// <summary>Music 依赖属性到齐（或换了条作品）：图文/文章在台上就换歌，视频条目不碰。</summary>
     private static void OnMusicChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
         ((MfStageControl)d).ApplyImageMusic();
 
     /// <summary>
-    /// 把这条图文帖的 BGM 放起来。同一地址不重开（翻页/换帖都走这里）；不在图文模式、没有地址、
+    /// 把这条的 BGM 放起来。同一地址不重开（翻页/换帖都走这里）；不在图文/文章模式、没有地址、
     /// 或已拆台就收摊。候场那条只装不上声——上台那一拍由 <see cref="Standby"/> 接上。
     /// </summary>
     private void ApplyImageMusic()
     {
         string url = Music ?? string.Empty;
-        if (_tornDown || ImageGallery.Visibility != Visibility.Visible || url.Length == 0)
+
+        // 文章页的 ImageGallery 是收着的（台上只有阅读层），所以"在不在台上"要连 _articleMode 一起看。
+        bool onStage = ImageGallery.Visibility == Visibility.Visible || _articleMode;
+        if (_tornDown || !onStage || url.Length == 0)
         {
-            MfLog.Write($"app: 图文 BGM 不适用 torn={_tornDown} vis={ImageGallery.Visibility} len={url.Length}");
+            MfLog.Write($"app: 图文/文章 BGM 不适用 torn={_tornDown} vis={ImageGallery.Visibility} article={_articleMode} len={url.Length}");
             StopImageMusic();
             return;
         }
@@ -2343,8 +2442,10 @@ public sealed partial class MfStageControl : UserControl
         try
         {
             _bgm.Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(url));
-            _bgm.Volume = _standby ? 0 : Math.Clamp(Volume, 0, 100) / 100.0;
-            MfLog.Write($"app: 图文 BGM 起播 vol={_bgm.Volume:F2} standby={_standby} · {UrlStub(url)}");
+            // 与 ApplyVolume 同一口径：该路百分比 × 总闸（总开关×总音量×视频副开关），候场一律静音。
+            // 早先这里只乘了百分比，用户把"视频出声"关掉后图文 BGM 还会响——长文也吃这条链，一并修。
+            _bgm.Volume = _standby ? 0 : Math.Clamp(Volume, 0, 100) / 100.0 * AppSettings().VideoOutFactor;
+            MfLog.Write($"app: 图文/文章 BGM 起播 vol={_bgm.Volume:F2} standby={_standby} · {UrlStub(url)}");
             if (!_standby)
             {
                 _bgm.Play();
@@ -2814,6 +2915,9 @@ public sealed partial class MfStageControl : UserControl
         CancelImageSlide();
         StopLiveVideo();
 
+        // 换条先把阅读层收了：后面谁上台谁再露，别让上一篇文章盖在新视频上
+        HideArticle();
+
         // 图文帖：Source 编码成 imagepost://url1|url2|…（见 NativeFeed.ParseCards）。
         // 不进 MF（它只吃 mp4），解出来铺到图文层，播放器停下来。
         if (url.StartsWith(ImageScheme, StringComparison.Ordinal))
@@ -2834,12 +2938,39 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        // 长文（文章）：Source 编码成 article://<id>（见 NativeFeed.TryBuildCard）。这类帖没有可播的
+        // 视频流，正文随卡片带在 Article 这个依赖属性上，铺到文章层让用户读。播放器与图文层一律收掉。
+        if (IsArticleSource(url))
+        {
+            _playing = url;
+            _opening = false;
+            SetLoading(false);
+            StageError.Visibility = Visibility.Collapsed;
+            if (ImageGallery is not null && ImageGallery.Visibility == Visibility.Visible)
+            {
+                ImageGallery.Visibility = Visibility.Collapsed;
+            }
+
+            _player.Source = null;
+            _player.Pause();
+
+            // 同上：文章上台，上一条视频的源物当场退役
+            Retire(_media, _tempPath);
+            _media = null;
+            _stream = null;
+            _tempPath = null;
+
+            ShowArticle();
+            return;
+        }
+
         if (ImageGallery is not null && ImageGallery.Visibility == Visibility.Visible)
         {
             ImageGallery.Visibility = Visibility.Collapsed;   // 实况在上面那发 StopLiveVideo 里已经收了
         }
 
-        SetImageModeChrome(false);
+        HideArticle();          // 从文章换到视频/图文：阅读层收掉，正文也别挂在树上
+        SetArticleModeChrome(false);
 
         // 别的舞台开着小窗在放它那条：这边要开始播了，先把那个小窗收掉——
         // 两条声音一起响不是谁想要的。本页自己开的小窗（同一个播放器）不动，它会跟着换台一起变
@@ -6493,7 +6624,7 @@ public sealed partial class MfStageControl : UserControl
     private void OnClearScreenToggled(object sender, RoutedEventArgs e)
     {
         _cleared = ((ToggleSwitch)sender).IsOn;
-        Info.Visibility = _cleared ? Visibility.Collapsed : Visibility.Visible;
+        Info.Visibility = _cleared || _articleMode ? Visibility.Collapsed : Visibility.Visible;
         RightRail.Visibility = _cleared ? Visibility.Collapsed : Visibility.Visible;
         MusicTileHost.Visibility = _cleared ? Visibility.Collapsed : Visibility.Visible;
         ClearedChanged?.Invoke(this, _cleared);   // 画在舞台之外的那几样（页面右缘刻度条）跟着收

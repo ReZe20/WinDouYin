@@ -172,7 +172,7 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
                     5 => ChatKind.Sticker,
                     27 => ChatKind.Photo,
                     7 or 714 => ChatKind.Text,
-                    8 or 68 or 77 or 105 or 110 => ChatKind.Share,
+                    8 or 68 or 77 or 105 or 110 or 168 => ChatKind.Share,
                     136 => ChatKind.Merge,
                     _ => ChatKind.Plain,
                 };
@@ -618,6 +618,7 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
                 8 or 77 => "[分享]",
                 105 => "[视频]",
                 27 => "[图片]",
+                168 => "[分享]",
                 _ => Douyin.Feed.ImTypeLabel(message.MessageType),
             });
             return;
@@ -724,6 +725,20 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
                         ShareVideoId = ShareVideoIdOf(info);
                     }
 
+                    break;
+
+                case 168:
+                    // 文章（长文）分享卡：content_title 是标题、content_name 是来源（"新湖南"这种），
+                    // 作品 id 落在 itemId 上（ShareVideoIdOf 已经覆盖）。字段与视频分享卡同源，只是没有播放源。
+                    ShareTitle = Str(root, "content_title");
+                    if (ShareTitle.Length == 0)
+                    {
+                        ShareTitle = Str(root, "content_name");
+                    }
+
+                    ShareSubtitle = "分享文章";
+                    ShareCover = MessageRow.ImageOf(UrlOf(root, "cover_url"));
+                    ShareVideoId = ShareVideoIdOf(root);
                     break;
 
                 case 68:

@@ -634,6 +634,16 @@
             <Canvas x:Name="DanmakuLayer" />
         </controls:HandCursorLayer>
 
+        <!-- 文章层：长文（article://）不是视频也不是图文帖，整块盖在舞台上当阅读器用。
+             四边不留边距——底色要铺满整个舞台，否则右/下会露出一条窗后的亚克力，
+             文章像块黑方片浮在灰底上。让位不再靠外框：控件内部给右侧竖排留了 RailInset，
+             滚动条落在竖排左边，正文也不钻到按钮底下。
+             摆在手势层之后：滚轮/拖动直接落到正文的 ScrollViewer 上，不用再经手势层转一手；
+             又在右侧竖排/底栏之前：那几枚照样浮在阅读层之上，点得到。
+             平时 Collapsed：不挡视频的命中，也不参与换台。 -->
+        <controls:ArticleReader x:Name="ArticleView"
+                                Visibility="Collapsed" />
+
         <!-- 信息区：不参与浮动面板显隐，常驻；但有自己的位移变换，面板上浮时跟着一起上浮 -->
         <controls:VideoInfoControl x:Name="Info">
             <controls:VideoInfoControl.RenderTransform>
