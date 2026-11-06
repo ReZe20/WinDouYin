@@ -120,6 +120,35 @@ public class AppSettings
     public int DanmakuSpeed { get; set; } = 1;
 
     /// <summary>
+    /// 播放页背景板：视频黑边那圈铺什么底，取值见 <see cref="StageBackdrops.Choices"/> 的 Tag。
+    /// 默认 <c>Window</c>＝什么都不铺、透出主窗那层桌面亚克力，也就是加这枚设置之前的样子。
+    /// 消费方是 <c>Controls/StageBackdropLayer</c>（推荐 / 关注 / 朋友 / 分享四个播放页各摆一份），改它当场生效。
+    /// </summary>
+    public string StageBackdrop { get; set; } = StageBackdrops.DefaultTag;
+
+    /// <summary>
+    /// 「纯色」那一档用的颜色，形如 <c>#AARRGGBB</c>。只有 <see cref="StageBackdrops.CustomTag"/>
+    /// 被选中时才起作用；用户没动过调色板就是默认的黑（也就是老的"纯黑"那一档）。
+    /// </summary>
+    public string StageBackdropColor { get; set; } = "#FF000000";
+
+    /// <summary>
+    /// 「图片」那一档用的图片（绝对路径）。空串＝还没选过，那一档显示成一块底、等用户去挑图。
+    /// 只存路径不复制文件：用户挪走/删掉就当作没有，播放页回落到不铺底。
+    /// </summary>
+    public string StageBackdropImage { get; set; } = string.Empty;
+
+    /// <summary>「图片」那一档的填充方式，取值见 <see cref="StageBackdrops.ImageFills"/>。</summary>
+    public string StageBackdropImageMode { get; set; } = "Uniform";
+
+    /// <summary>
+    /// 播放页右侧那条 26 宽的带显示什么，取值见 <see cref="PlaylistEdgeModes.Choices"/> 的 Tag：
+    /// <c>List</c>＝视频列表刻度条（默认，加这枚设置之前的样子）、<c>Buttons</c>＝上下按钮、<c>Off</c>＝关闭。
+    /// 消费方是四个播放页的 <c>PlaylistSplit</c>：Pane 开合与两层内容的可见性都按它 x:Bind，改完立刻生效。
+    /// </summary>
+    public string PlaylistEdgeMode { get; set; } = PlaylistEdgeModes.DefaultTag;
+
+    /// <summary>
     /// 视频磁盘缓存：把看过的视频分块落到本机（上限 512MB、低 IO 优先级、写限速），
     /// 重新打开时起播更快。关掉后不再读写磁盘，已有缓存留着不删。
     /// </summary>

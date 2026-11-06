@@ -16,8 +16,9 @@ namespace WinDouYin.Controls;
 /// <b>悬停满时长弹的是卡，不是 tooltip</b>：卡的数据由宿主按序号现给，控件只抛 <see cref="HoverStarted"/>
 /// 与那一格的竖向中心，卡本体与播放都在 <see cref="PlaylistGrowCard"/>（宿主摆在刻度条之后）。
 /// <b>摆位归宿主，不放进 VideoPage</b>：两张视频页是轮流对滑的，杠挂在页面里就会跟着滑、还得两份各铺一遍。
-/// 宿主把它摆在 Host 里、两张视频页之后（盖在它们上面、不参与滑页），站的是页面右缘那条专属带：
-/// 标准页给舞台那层让了 34 的右边距，所以评论面板开合、控制条抬起都碰不到这一列，位置不需要跟着挪。
+/// 宿主把它摆在 <c>PlaylistSplit</c>（右侧 Inline Pane 的 SplitView）里，不参与滑页；
+/// Pane 宽 26，Content（两张视频页）被真挤掉这一条，所以评论面板开合、控制条抬起都碰不到它，
+/// 位置不需要跟着挪。这枚让位已不在 VideoPage 的 Margin 上，别再回那边找。
 /// <b>杠由代码逐枚建，不走 ItemsControl</b>：那一套要等布局那一拍才生成容器，进场淡入没地方起动画；
 /// 而换条时整列 Clear 重铺会把容器全拆掉，"加进来/退出去"根本演不出来。逐枚建之后每根的 Button 一直在手里，
 /// 淡入淡出与亮档切换都能直接打；拆人得等淡出演完（先拆会把下面那截当场顶上去）。
@@ -35,9 +36,14 @@ public sealed partial class PlaylistRail : UserControl
     /// 间距与顶距都按这一枚算、不按进窗条数算——靠头靠尾时进窗的少，拿少的当尺子会把亮条挤离中心。</summary>
     private const int SlotCount = 2 * MarksAroundCurrent + 1;
 
-    /// <summary>这一列离窗口右缘的空档。带是视频标准页让出来的（Views\VideoPage.xaml 给舞台那层加 34 的右边距），
-    /// 列本身 18 宽，右留 8 所以左边也正好剩 8 → 带 = 8 + 18 + 8 = 34，两处要对得上。</summary>
-    private const double RightEdgeInset = 8;
+    /// <summary>这一列在宿主页那枚 <c>PlaylistSplit</c>（右侧 Inline Pane）挤出的 26 宽带里水平居中：
+    /// 列本身 18 宽，左右各留 (26 - 18) / 2 = 4。上一版只给右 8、左 0（贴住 Pane 左缘），
+    /// 带上就明显偏左（用户："没有水平居中"）。居中由宿主页的 <c>HorizontalAlignment="Center"</c>
+    /// 兜住，这里再补一对对称 margin，Pane 以后改宽也仍是居中。
+    /// 带宽按档给：列表档 26（这一层才露出来）、上下按钮档 36（那一档这层已折起），
+    /// 绑的是宿主页 <c>PlaylistSplit.OpenPaneLength</c> → VM 的 <c>PlaylistPaneLength</c>。
+    /// 已不再是 VideoPage 里的 Margin。</summary>
+    private const double SideInset = 4;
 
     /// <summary>整列挪位那一发的时长，与换台对滑同值（<c>ForYouPage.SwitchMilliseconds</c>）：
     /// 杠滑到位和画面滑到位落在同一拍上，看着是一件事。</summary>
@@ -83,8 +89,9 @@ public sealed partial class PlaylistRail : UserControl
     {
         InitializeComponent();
 
-        // 站进页面让出的那条带：只贴右缘留 8，上下不留白（信息区、交互列、控制条都在缩进后的舞台里，碰不到这一列）
-        Margin = new Thickness(0, 0, RightEdgeInset, 0);
+        // 站进页面让出的那条带：左右对称各 4（18 列 + 4 + 4 = 26 带），上下不留白；
+        // 宿主页另给 HorizontalAlignment=Center，整列与带共中心（信息区、交互列、控制条都在缩进后的舞台里）。
+        Margin = new Thickness(SideInset, 0, SideInset, 0);
 
         // 高度变了间距就得重算（条数一定，可用高度越矮杠挤得越紧）
         SizeChanged += (_, _) => Rebuild();

@@ -19,8 +19,11 @@ namespace WinDouYin.Controls;
 /// </summary>
 public sealed partial class PlaylistGrowCard : UserControl
 {
-    /// <summary>卡片右缘离窗口右缘的空档 = 页面让给刻度条那条带 34 + 10 的缝。</summary>
-    private const double RightGap = 44;
+    /// <summary>卡片右缘离窗口右缘的空档 = SplitView 右侧 Pane 那条带 26 + 10 的缝。
+    /// 按「带左缘」定位，不按刻度条那一列定位：刻度条在带内水平居中后左右各 4，卡不跟着挪。
+    /// 只有「视频列表」档（带 26）会弹卡；「上下按钮」档带 36，但那一档这枚卡已整枚折起，不受影响。
+    /// 弹卡仍铺满宿主页整层（不在 SplitView.Content 里），所以 ActualWidth 是整页宽。</summary>
+    private const double RightGap = 36;
 
     /// <summary>上下各留这么多：不贴窗口边。</summary>
     private const double EdgeInset = 8;

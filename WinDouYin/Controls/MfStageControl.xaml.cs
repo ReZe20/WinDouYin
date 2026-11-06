@@ -759,6 +759,13 @@ public sealed partial class MfStageControl : UserControl
             MfLog.Write($"app: 面板 {e.PreviousSize.Width:F0}x{e.PreviousSize.Height:F0} → {e.NewSize.Width:F0}x{e.NewSize.Height:F0}");
         };
 
+        // 弹幕层是 Canvas，默认不裁子元素：每条弹幕都从右边界外进场（PushDanmaku 把起点摆到
+        // DanmakuLayer.ActualWidth），没进场那一截会画到舞台之外。右侧 SplitView 的 Pane 是透明的，
+        // 那一截就直接落在面板上（用户 2026-11-06 截图："弹幕错误的出现在右侧面板上"）。
+        // 给这枚 Canvas 装矩形 Clip，与 UpdateVideoHostClip 同一口径；尺寸变了就地改同一枚。
+        DanmakuLayer.SizeChanged += (_, _) => UpdateDanmakuClip();
+        UpdateDanmakuClip();
+
         // 可用区尺寸变了：先裁 VideoHost 防溢，再决定视频元素动不动。
         // 量尺结论：拖拽缩放时应用代码自占 0ms、帧率却只有 20~40——大头在"视频面逐帧重配"这类帧成本上，
         // 所以骤发期间冻结视频元素，停下 220ms 由合拍器落一次最终位置。
@@ -4048,6 +4055,31 @@ public sealed partial class MfStageControl : UserControl
         _loadWatch?.Start();
     }
 
+    /// <summary>
+    /// 把弹幕 Canvas 裁到自身边界：弹幕从右边界外进场，未进场的那一截不该探进右侧透明 Pane。
+    /// WinUI 3 的 <c>UIElement.Clip</c> 只认 <see cref="RectangleGeometry"/>；尺寸变了就地改同一枚，
+    /// 不每帧新建（与 <see cref="UpdateVideoHostClip"/> 同一套写法）。
+    /// </summary>
+    private void UpdateDanmakuClip()
+    {
+        double w = DanmakuLayer.ActualWidth;
+        double h = DanmakuLayer.ActualHeight;
+        if (w <= 0 || h <= 0)
+        {
+            DanmakuLayer.Clip = null;
+            return;
+        }
+
+        if (DanmakuLayer.Clip is RectangleGeometry clip)
+        {
+            clip.Rect = new Rect(0, 0, w, h);
+        }
+        else
+        {
+            DanmakuLayer.Clip = new RectangleGeometry { Rect = new Rect(0, 0, w, h) };
+        }
+    }
+
     /// <summary>把视频宿主裁到自身边界：拖拽期间视频元素冻结在旧尺寸，裁一刀防止它探进信息区。</summary>
     private void UpdateVideoHostClip()
     {
@@ -4204,6 +4236,50 @@ public sealed partial class MfStageControl : UserControl
         SeekDanmaku(ProgressSlider.Value);
     }
 
+    /// <summary>
+    /// 键盘左右键：在当前播放点上前后拨 <paramref name="seconds"/> 秒（夹在 0..总长之间）。
+    /// 只拨视频——图文帖/长文没有主播放源，直播没有总长，都直接不动。落点与拖进度条那一发同一个：
+    /// 进度条、时间字、弹幕表一起对齐；换档还没落地的那笔续播账当场销掉（用户亲手给的落点优先）。
+    /// </summary>
+    public void SeekBy(double seconds)
+    {
+        if (_tornDown || seconds == 0 || _player.Source is null)
+        {
+            return;
+        }
+
+        var session = _player.PlaybackSession;
+        double total = session.NaturalDuration.TotalSeconds;
+        if (total <= 0 || !session.CanSeek)
+        {
+            return;
+        }
+
+        double from = session.Position.TotalSeconds;
+        double target = Math.Clamp(from + seconds, 0, Math.Max(0, total - 0.25));
+        if (Math.Abs(target - from) < 0.05)
+        {
+            return;   // 已经在头/尾上了：不动，也不弹那句假话
+        }
+
+        _resumeTarget = 0;
+
+        try
+        {
+            session.Position = TimeSpan.FromSeconds(target);
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 键盘跳转失败 " + ex.GetType().Name + " · " + ex.Message);
+            return;
+        }
+
+        ProgressSlider.Value = target;
+        UpdateTimeLabel();
+        SeekDanmaku(target);
+        Toast(target > from ? $"快进 {target - from:0} 秒" : $"后退 {from - target:0} 秒");
+    }
+
     // ===== 底部面板显隐 =====
 
     private void OnGesturePressed(object sender, PointerRoutedEventArgs e)
@@ -4215,6 +4291,10 @@ public sealed partial class MfStageControl : UserControl
         {
             return;
         }
+
+        // 点在画面上＝把键盘收回这一页：从评论框里点回视频时焦点要跟着回来，
+        // 不然后面敲的方向键还在输入框里当光标用（见 Views\VideoPage.xaml.cs 的 OnPreviewKeyDown）。
+        Focus(FocusState.Pointer);
 
         // 正在等第二次点击时又按下了：这是双击序列，先掐掉单击计时
         if (_clickCount == 1)

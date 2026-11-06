@@ -8,7 +8,9 @@
     mc:Ignorable="d">
 
     <!--
-        播放列表刻度条：一杠 = 这一组里的一条视频，站进页面最右那条带（标准页给舞台让出 34 的右边距）。
+        播放列表刻度条：一杠 = 这一组里的一条视频，站进宿主页 SplitView 右侧 Pane 挤出的那条带
+        （列表档 26 宽；上下按钮档给 36，但那一档这一层不显示）。
+        18 宽这一列在 26 带里水平居中（左右各 4），由宿主页的 HorizontalAlignment=Center 与控件自己的对称 margin 一起兜住。
         取值与 AI 抖音主面板那枚刻度条逐项同源（Views\AiPage.xaml 450 起 / AiPage.xaml.cs 84 起）：
         条宽 18、杠 12×3、圆角 1.5、常态 TextFillColorDisabledBrush、亮档 AccentFillColorDefaultBrush、
         杠与杠的间距上限 16，条数多了按可用高度收窄；不足两条整条收起（一根杠没得跳）。
