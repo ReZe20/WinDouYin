@@ -3,6 +3,8 @@ using WinDouYin.Contracts;
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 
 namespace WinDouYin.Views;
 
@@ -13,12 +15,19 @@ namespace WinDouYin.Views;
 /// </summary>
 public sealed partial class VideoPage : Page, INotifyPropertyChanged
 {
+    /// <summary>键盘左右键一次拨多少秒（按住会连发，跟系统按键重复走）。</summary>
+    private const double SeekStepSeconds = 5;
+
     private VideoEntry _entry = VideoEntry.Empty;
     private string _statusText = string.Empty;
 
     public VideoPage()
     {
         InitializeComponent();
+
+        // 方向键在这一层先拦：Preview 一路从根往焦点元素走，先经过本页（见 OnPreviewKeyDown）。
+        // 两页乒乓时两页都挂着这一手，谁在台上由 Standby 挡（幕外那页不说话）。
+        AddHandler(PreviewKeyDownEvent, new KeyEventHandler(OnPreviewKeyDown), true);
 
         Stage.Ended += (_, _) =>
         {
@@ -43,20 +52,14 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
         private set
         {
             _entry = value;
-            ApplyStageInset();
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Entry)));
         }
     }
 
-    /// <summary>
-    /// 舞台的右边距：一直让出 34 给页面右缘那条播放列表刻度条（与视频同口径），
-    /// 右侧竖排才不会被挤进刻度条那一列。阅读层自己不铺底，那一条和视频页一样透出窗口的亚克力。
-    /// 34 = 刻度条 18 宽 + 左右各 8（见 VideoPage.xaml 的注释与 PlaylistRail.RightEdgeInset）。
-    /// </summary>
-    private void ApplyStageInset()
-    {
-        Stage.Margin = new Thickness(0, 0, 34, 0);
-    }
+    // 舞台不再自己挂右边距：那条带由宿主页的 SplitView（右侧 Inline Pane，OpenPaneLength=26）
+    // 一次性挤出 Content。早前这里在 Entry 落定时仍跑 ApplyStageInset() 挂 34 的历史边距，
+    // 与 Pane 叠成 26 + 34 = 60 的双重让位（用户看到的就是"改了 Pane 还是太宽"）。
+    // XAML 与 code-behind 都不许再设 Stage.Margin，让位只算一次；详见 VideoPage.xaml 顶部注释。
 
     /// <summary>左上角的诊断状态文本（推荐页显示会话/序号，分享页留空）。</summary>
     public string StatusText
@@ -82,6 +85,10 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
 
     /// <summary>图文帖被手势层截下的那发滚轮（舞台不认翻图，只当换台）：参数是滚轮增量，宿主照自己那条滚轮路处理。</summary>
     public event EventHandler<int>? WheelRolled;
+
+    /// <summary>键盘上下键要求换条：+1 = 下一条、-1 = 上一条。宿主照自己那条换台路走
+    /// （与滚轮同一个节奏：攒格、冷却、方向、动效都在宿主手里，这里只报意图）。</summary>
+    public event EventHandler<int>? SwitchRequested;
 
     /// <summary>在视频上按住并竖向拖动：舞台只报偏移，两页怎么跟手由宿主摆。</summary>
     public event EventHandler? DragStarted;
@@ -123,7 +130,81 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
     public bool Standby
     {
         get => Stage.Standby;
-        set => Stage.Standby = value;
+        set
+        {
+            bool was = Stage.Standby;
+            Stage.Standby = value;
+
+            // 幕外那页停在场下，但它还在树上：Tab 不许落过去（看不见的焦点等于丢了键盘）。
+            // 反过来，台上一页的舞台要能接焦点——点在画面上时那一发 Focus 靠它（见 MfStageControl.OnGesturePressed）。
+            IsTabStop = !value;
+            Stage.IsTabStop = !value;
+
+            // 这一页刚上场（幕外 → 台上）：把键盘接过来。宿主换台只改两页的 Standby，
+            // 焦点不会自己跟着走，不接这一手的话换完一条方向键就落到幕外那页手里了。
+            // 正在打字的时候不抢：评论写到一半，连播换条不该把手从输入框里拽出来。
+            if (was && !value && IsLoaded && !IsTextInputFocused())
+            {
+                Focus(FocusState.Programmatic);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 方向键：上下换条、左右拨进度（一次 <see cref="SeekStepSeconds"/> 秒）。
+    ///
+    /// 走 Preview 一路，不用 KeyDown：焦点停在按钮或右侧竖排上时，方向键会先被 XY 焦点导航
+    /// 当成"挪焦点"吃掉，等它冒泡到这一层已经来不及。Preview 是从根往下走，本页先看一眼。
+    /// 输入框例外——光标移动、输入法候选都要方向键，见到文字输入控件整段放手。
+    /// </summary>
+    private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        // 幕外那页也在这条树上（两页乒乓都挂着同一手），它不说话；台上那页才认。
+        if (Standby || IsTextInputFocused())
+        {
+            return;
+        }
+
+        switch (e.Key)
+        {
+            case Windows.System.VirtualKey.Up:
+                e.Handled = true;
+                SwitchRequested?.Invoke(this, -1);
+                break;
+
+            case Windows.System.VirtualKey.Down:
+                e.Handled = true;
+                SwitchRequested?.Invoke(this, 1);
+                break;
+
+            case Windows.System.VirtualKey.Left:
+                e.Handled = true;
+                Stage.SeekBy(-SeekStepSeconds);
+                break;
+
+            case Windows.System.VirtualKey.Right:
+                e.Handled = true;
+                Stage.SeekBy(SeekStepSeconds);
+                break;
+        }
+    }
+
+    /// <summary>焦点是不是落在打字的地方（输入框/富文本框）：是的话方向键归光标，这一页不抢。</summary>
+    private static bool IsTextInputFocused()
+    {
+        // 无参这枚在 WinUI 投影里回的是 object（Uno 投影同样是 object），先收成 DependencyObject 再往上走。
+        DependencyObject? node = FocusManager.GetFocusedElement() as DependencyObject;
+        for (int depth = 0; node is not null && depth < 32; depth++)
+        {
+            if (node is TextBox or RichEditBox)
+            {
+                return true;
+            }
+
+            node = VisualTreeHelper.GetParent(node);
+        }
+
+        return false;
     }
 
     /// <summary>换成本条：舞台上会去装载新地址；起播与静音由 <see cref="Standby"/> 决定。

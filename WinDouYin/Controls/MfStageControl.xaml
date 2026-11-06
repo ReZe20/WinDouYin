@@ -8,7 +8,11 @@
     xmlns:vm="using:WinDouYin.ViewModels"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    mc:Ignorable="d">
+    mc:Ignorable="d"
+    IsTabStop="True">
+
+    <!-- IsTabStop 只为键盘控制：点画面时要把焦点收回这一台（见 OnGesturePressed 里的 Focus），
+         VideoPage 那层的 PreviewKeyDown 才有键可收。UserControl 模板里没有焦点框，不会画出框来。 -->
 
     <UserControl.Resources>
         <!-- 音量图标的字形换算：VM 只给"音量是多少"，图标是视图的事（x:Bind 经它转字形） -->
@@ -630,7 +634,9 @@
 
             <!-- 弹幕层：盖在画面上。**留白处不吃鼠标**（Canvas 没有 Background，命中测试只落在字上），
                  所以点空白照旧穿透到视频、面板；点在字上则开那条弹幕的操作（复制/屏蔽）。
-                 运动是每条一个合成器动画（见 PushDanmaku），暂停/拖拽/倍速都跟着视频时间走。 -->
+                 运动是每条一个合成器动画（见 PushDanmaku），暂停/拖拽/倍速都跟着视频时间走。
+                 **这枚 Canvas 由 code-behind 装矩形 Clip**：每条弹幕从右边界外进场，不裁的话
+                 未进场那一截会透到右侧透明的 SplitView.Pane 上（见 UpdateDanmakuClip）。 -->
             <Canvas x:Name="DanmakuLayer" />
         </controls:HandCursorLayer>
 

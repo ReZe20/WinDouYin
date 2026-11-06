@@ -88,6 +88,8 @@ public sealed partial class FollowingPage : Page
         PageB.Ended += OnFrontEnded;
         PageA.WheelRolled += OnFrontWheelRolled;
         PageB.WheelRolled += OnFrontWheelRolled;
+        PageA.SwitchRequested += OnFrontSwitchRequested;
+        PageB.SwitchRequested += OnFrontSwitchRequested;
         PageA.DragStarted += OnDragStarted;
         PageB.DragStarted += OnDragStarted;
         PageA.DragDelta += OnDragDelta;
@@ -102,6 +104,8 @@ public sealed partial class FollowingPage : Page
         PageB.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
 
         // 右缘那列播放列表刻度条：钉在本页上（不跟着两页滑），所以只有一枚，点一杠直接交给宿主。
+        // 右侧「上下按钮」那一档：两枚箭头只报方向，换台仍走下面那条滚轮/键盘路径。
+        Steps.DirectionRequested += OnPlaylistStepRequested;
         Playlist.MarkClicked += (_, index) =>
         {
             Playlist.CancelHover();
@@ -120,14 +124,14 @@ public sealed partial class FollowingPage : Page
         {
             if (ReferenceEquals(_front, PageA))
             {
-                Playlist.ChromeHidden = cleared;
+                SyncEdgeChrome(cleared);
             }
         };
         PageB.ClearedChanged += (_, cleared) =>
         {
             if (ReferenceEquals(_front, PageB))
             {
-                Playlist.ChromeHidden = cleared;
+                SyncEdgeChrome(cleared);
             }
         };
 
@@ -136,6 +140,12 @@ public sealed partial class FollowingPage : Page
     }
 
     public FollowingViewModel ViewModel { get; } = new();
+
+    /// <summary>
+    /// 全应用共享的设置视图模型：播放页背景板那层材质经它 x:Bind（与推荐页、<see cref="VideoPage.Settings"/>
+    /// 同一个实例）。本页只把值接到 <see cref="Controls.StageBackdropLayer"/>。
+    /// </summary>
+    public ViewModels.SettingsViewModel Settings { get; } = ((App)Application.Current).ViewModel;
 
     private static VideoEntry ToEntry(VideoItem item) => new(
         item.Id, item.PlayUrl, item.CoverUrl, item.Width, item.Height,
@@ -153,6 +163,15 @@ public sealed partial class FollowingPage : Page
 
         // 第一发的 Current 通知有可能早于本页订阅（VM 构造就把取数踢出去），进场这里补一发对齐
         UpdatePlaylistRail();
+
+        // 进页把键盘交给场上那页（方向键换条/拨进度要它拿住焦点）；等布局这一拍再点。
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_suspended)
+            {
+                _front.Focus(FocusState.Programmatic);
+            }
+        });
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -487,7 +506,7 @@ public sealed partial class FollowingPage : Page
 
         // 刻度条钉在页面上，两张页轮流上场：落位之后按新前台那一页的清屏档重摆一次
         // （幕外页留的是它上次上场的旧档，那一发事件不该说话）。
-        Playlist.ChromeHidden = _front.IsCleared;
+        SyncEdgeChrome(_front.IsCleared);
 
         ApplyDeferred();
     }
@@ -589,6 +608,35 @@ public sealed partial class FollowingPage : Page
         {
             RollWheel(delta);
         }
+    }
+
+    /// <summary>键盘上下键换条：与滚轮同一条（攒格/冷却/方向/换台路全复用），一格滚轮当一格给。
+    /// 只认场上那页——幕外那页也挂着这一手。</summary>
+    private void OnFrontSwitchRequested(object? sender, int direction)
+    {
+        if (!ReferenceEquals(sender, _front))
+        {
+            return;
+        }
+
+        // 键盘这一发是整格：先把鼠标攒了一半的那点滚轮清掉，别让它跟这一格拼成两格
+        _wheelAccumulator = 0;
+        RollWheel(direction > 0 ? -WheelNotch : WheelNotch);
+    }
+
+    /// <summary>右侧「上下按钮」档：与键盘上下键同一条换台路，但不带 sender 守卫——
+    /// 按钮挂在宿主页的 Pane 里、不是 VideoPage，OnFrontSwitchRequested 只认前台那一页。</summary>
+    private void OnPlaylistStepRequested(object? sender, int direction)
+    {
+        _wheelAccumulator = 0;
+        RollWheel(direction > 0 ? -WheelNotch : WheelNotch);
+    }
+
+    /// <summary>清屏那一档：刻度条与上下按钮一起收；两层容器的显隐仍由 VM 按档位管。</summary>
+    private void SyncEdgeChrome(bool cleared)
+    {
+        Playlist.ChromeHidden = cleared;
+        Steps.ChromeHidden = cleared;
     }
 
     // ===== 鼠标跟手拖拽换台：与推荐页同一套（阈值/甩速/到头阻尼都一样） =====

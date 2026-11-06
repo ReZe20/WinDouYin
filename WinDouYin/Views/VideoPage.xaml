@@ -6,17 +6,22 @@
     xmlns:controls="using:WinDouYin.Controls"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    mc:Ignorable="d">
+    mc:Ignorable="d"
+    IsTabStop="True">
 
     <!-- 一条视频一整页的标准层：视频舞台 + 信息区 + 右侧竖排 + 控制条都在 MfStageControl 里，
          页面只负责把一条 VideoEntry 接上去。推荐页和消息分享页都放两份轮流上场。
          放映与释放由宿主管：Suspend/Resume 松掉/重架播放源，不靠页面缓存与否。 -->
+    <!-- IsTabStop 只为键盘控制（见 VideoPage.xaml.cs 的 OnPreviewKeyDown）：这一页自己得拿得住焦点，
+         方向键才会从根一路 Tunnel 到它这里。Page 没有焦点框模板，焦点落在页上不会画出框来。 -->
     <Grid>
-        <!-- 右边让出 34 的一条带（= 刻度条那 18 宽 + 左右各 8）：宿主把播放列表刻度条钉在页面右缘，
-             这一列就不压在视频画面上，评论面板开合、控制条抬起也都碰不到它（那些都在缩进后的舞台里）。
-             34 与 Controls\PlaylistRail.xaml.cs 的 RightEdgeInset 是一对，改一处要同时改另一处。 -->
+        <!-- 右边那条播放列表带由宿主页的 SplitView（右侧 Inline Pane）挤出来，宽度按档给：
+             列表 / 关闭 26、上下按钮 36（OpenPaneLength 绑 VM 的 PlaylistPaneLength）。
+             这一页自身铺满 Content，XAML 与 code-behind 都不再加 Margin——让位只算一次
+             （VideoPage.xaml.cs 的 ApplyStageInset 已删：它原先挂的 34 会与 Pane 叠成 60 双重让位）。
+             舞台里的评论面板开合、控制条抬起都在 Content 之内，碰不到 Pane 那一条。
+             列表档 26 = 18 宽刻度条 + 左右各 4，与 Controls\PlaylistRail.xaml.cs 的 SideInset=4 是一对。 -->
         <controls:MfStageControl x:Name="Stage"
-                                  Margin="0,0,34,0"
                                   ItemId="{x:Bind Entry.Id, Mode=OneWay}"
                                   Qualities="{x:Bind Entry.Qualities, Mode=OneWay}"
                                   Music="{x:Bind Entry.Music, Mode=OneWay}"

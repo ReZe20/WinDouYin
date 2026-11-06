@@ -16,27 +16,80 @@
     <!-- 舞台底不再铺黑，跟主窗那层亚克力走（视频本体仍旧不透明，只有黑边那圈改透出 backdrop）。
          留 Background="Transparent" 而不是整个删掉：没背景的 Grid 不可命中，滚轮换台与拖拽会当场断。 -->
     <Grid x:Name="Host" Background="Transparent">
-        <views:VideoPage x:Name="PageA">
-            <views:VideoPage.RenderTransform>
-                <TranslateTransform />
-            </views:VideoPage.RenderTransform>
-        </views:VideoPage>
+        <!-- 播放页背景板：铺在两页之下、刻度条之下的那一层材质（设置 → 播放与缓存里选）。
+             默认档什么都不铺＝「跟随窗口」，透出主窗那层桌面亚克力。
+             摆在 Host 里而不是 VideoPage 里：换台是两页对滑，板子钉在页面上才不跟着走，
+             两张卡之间那一线 12 的缝看到的也才是同一块底。 -->
+        <controls:StageBackdropLayer Backdrop="{x:Bind Settings.AppSettingsVM.StageBackdrop, Mode=OneWay}"
+                                     BackdropColor="{x:Bind Settings.AppSettingsVM.StageBackdropColor, Mode=OneWay}"
+                                     BackdropImage="{x:Bind Settings.AppSettingsVM.StageBackdropImageSource, Mode=OneWay}"
+                                     BackdropImageMode="{x:Bind Settings.AppSettingsVM.StageBackdropImageMode, Mode=OneWay}" />
 
-        <views:VideoPage x:Name="PageB">
-            <views:VideoPage.RenderTransform>
-                <TranslateTransform />
-            </views:VideoPage.RenderTransform>
-        </views:VideoPage>
+        <!-- 右侧播放列表刻度条 = SplitView 的 Pane：Inline + IsPaneOpen=True 会把 Content 真挤掉 26，
+             舞台不再靠 VideoPage 内部那枚 Margin 让位。PaneBackground / Background 都透明，
+             底下那层背景板一路透到这一列；Pane 开合由「右侧列表条」那一档管（关闭档整个收掉；Inline 没有 Overlay 那层
+             LightDismissLayer，滚轮换台与拖拽的命中链不受影响）。
+             刻度条仍钉在宿主页而不是 VideoPage 里：换台两页对滑它不跟着走，一笔列表账也只有一份杠。
+            带宽按档给：列表 / 关闭 26（18 宽刻度条水平居中，左右各 4），上下按钮 36（26 见方按钮左右各 5）；
+            宿主页把 PlaylistRail 的 HorizontalAlignment 给 Center，控件不再挂不对称的右 margin；
+            PlaylistGrowCard 的 RightGap=36（带 26 + 10 缝）仍按带左缘定位，不跟着杠挪。 -->
+        <SplitView x:Name="PlaylistSplit"
+                   DisplayMode="Inline"
+                   PanePlacement="Right"
+                   OpenPaneLength="{x:Bind Settings.AppSettingsVM.PlaylistPaneLength, Mode=OneWay}"
+                   IsPaneOpen="{x:Bind Settings.AppSettingsVM.PlaylistPaneOpen, Mode=OneWay}"
+                   PaneBackground="Transparent"
+                   Background="Transparent"
+                   BorderThickness="0">
+            <SplitView.Pane>
+                <!-- 三档共一条 26 宽带：视频列表＝刻度条，上下按钮＝两枚箭头，关闭＝Pane 整个收掉。
+                     两层各罩一个容器，Visibility 由 VM 的派生量 x:Bind；不直接改 Playlist 自己的
+                     Visibility（它 Rebuild 时会按清屏状态覆写，见 PlaylistRail.xaml.cs）。 -->
+                <Grid>
+                    <!-- 右侧 Pane 与视频之间的分界线：贴 Pane 左缘、贯穿整高。放在 Pane 里，
+                         关闭档 Pane 一收起线就跟着消失；不吃命中，滚轮换台/拖拽照旧。 -->
+                    <Border x:Name="PaneDivider"
+                            Width="1"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Stretch"
+                            IsHitTestVisible="False"
+                            Background="{ThemeResource CardStrokeColorDefaultBrush}" />
 
-        <!-- 播放列表刻度条：一杠 = 这一组里的一条视频，站进页面最右那条带（标准页给舞台让出 34 的右边距，边距控件自己给）。
-             摆在这里而不是 VideoPage 里：换台是两页对滑，这一列钉在页面上不跟着走；
-             而且一笔列表账只有一份杠，不用两页各刷一遍。 -->
-        <controls:PlaylistRail x:Name="Playlist"
-                               HorizontalAlignment="Right"
-                               VerticalAlignment="Stretch" />
+                    <Grid x:Name="RailBox"
+                          Visibility="{x:Bind Settings.AppSettingsVM.PlaylistListVisibility, Mode=OneWay}">
+                        <controls:PlaylistRail x:Name="Playlist"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Stretch" />
+                    </Grid>
+
+                    <Grid x:Name="StepBox"
+                          Visibility="{x:Bind Settings.AppSettingsVM.PlaylistStepsVisibility, Mode=OneWay}">
+                        <controls:PlaylistStepButtons x:Name="Steps"
+                                                      HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center" />
+                    </Grid>
+                </Grid>
+            </SplitView.Pane>
+            <SplitView.Content>
+                <Grid Background="Transparent">
+                    <views:VideoPage x:Name="PageA">
+                        <views:VideoPage.RenderTransform>
+                            <TranslateTransform />
+                        </views:VideoPage.RenderTransform>
+                    </views:VideoPage>
+
+                    <views:VideoPage x:Name="PageB">
+                        <views:VideoPage.RenderTransform>
+                            <TranslateTransform />
+                        </views:VideoPage.RenderTransform>
+                    </views:VideoPage>
+                </Grid>
+            </SplitView.Content>
+        </SplitView>
 
         <!-- 悬停弹卡：铺满这一层（自己不铺背景，收着时不吃任何命中），卡在代码里按那一杠的高度摆到左边 -->
         <controls:PlaylistGrowCard x:Name="GrowCard"
+                                   Visibility="{x:Bind Settings.AppSettingsVM.PlaylistCardVisibility, Mode=OneWay}"
                                    HorizontalAlignment="Stretch"
                                    VerticalAlignment="Stretch" />
     </Grid>

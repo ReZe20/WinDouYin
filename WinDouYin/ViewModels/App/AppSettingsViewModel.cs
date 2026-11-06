@@ -1,6 +1,13 @@
 
 using WinDouYin.Contracts;
 using System.Collections.ObjectModel;
+using System.Globalization;
+using System.IO;
+using Microsoft.UI;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.UI;
 using CommunityToolkit.Mvvm.ComponentModel;
 using WinDouYin.Models;
 using WinDouYin.Service;
@@ -351,6 +358,93 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool VideoDiskCache { get; set; } = true;
 
+    /// <summary>播放页背景板：取值为 <see cref="StageBackdrops.Choices"/> 的 Tag，改它即防抖落盘。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedStageBackdrop))]
+    public partial string StageBackdrop { get; set; } = StageBackdrops.DefaultTag;
+
+    /// <summary>
+    /// 「纯色」那一档的颜色（默认黑，也就是原来那档"纯黑"）：调色板写它，预览与四个播放页跟着换，
+    /// 落盘走同一条防抖。存 <see cref="Color"/> 是为了直接接 <c>ColorPicker.Color</c>，
+    /// 进 json 时由 <see cref="ToHex"/> 转成 <c>#AARRGGBB</c>。
+    /// </summary>
+    [ObservableProperty]
+    public partial Color StageBackdropColor { get; set; } = Colors.Black;
+
+    /// <summary>「图片」那一档用的图片（绝对路径）；空串＝还没选过。</summary>
+    [ObservableProperty]
+    public partial string StageBackdropImage { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 上面那张图解码后的画刷源，直接给 <c>StageBackdropLayer.BackdropImage</c>。
+    /// 路径变化时重解一次；文件不在了就置空（那层透明，等于不铺底），不抛。
+    /// </summary>
+    [ObservableProperty]
+    public partial ImageSource? StageBackdropImageSource { get; set; }
+
+    /// <summary>「图片」那一档的填充方式（Tag 见 <see cref="StageBackdrops.ImageFills"/>）。</summary>
+    [ObservableProperty]
+    public partial string StageBackdropImageMode { get; set; } = "Uniform";
+
+    /// <summary>路径变了就重解一次；解不出来（文件没了、不是图片）就当没有。</summary>
+    partial void OnStageBackdropImageChanged(string value) =>
+        StageBackdropImageSource = LoadBackdropImage(value);
+
+    /// <summary>
+    /// 下拉那格实际选中的档：读按 <see cref="StageBackdrops.Find"/>，写回落成 <see cref="StageBackdrop"/>
+    /// 那枚 Tag（落盘口径不变，也避开 ComboBox 的 SelectedValuePath 反射路径），与 <see cref="SelectedTheme"/> 同形。
+    /// </summary>
+    public StageBackdrop SelectedStageBackdrop
+    {
+        get => StageBackdrops.Find(StageBackdrop);
+        set => StageBackdrop = value.Tag;
+    }
+
+    // ==== 播放页右侧列表条（设置 → 播放与缓存）====
+
+    /// <summary>下拉数据源：与 <see cref="StartupPageOptions"/> 同一口径（WinRT 向量那道口只认 ObservableCollection）。</summary>
+    public ObservableCollection<PlaylistEdgeMode> PlaylistEdgeModeOptions { get; } = [.. PlaylistEdgeModes.Choices];
+
+    /// <summary>
+    /// 右侧那条 26 宽带显示什么（Tag 见 <see cref="PlaylistEdgeModes.Choices"/>）：改它即防抖落盘，
+    /// 四个播放页的 SplitView 与两层内容都 x:Bind 到下面三枚派生量，当场生效。
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedPlaylistEdgeMode),
+        nameof(PlaylistPaneOpen), nameof(PlaylistPaneLength), nameof(PlaylistListVisibility),
+        nameof(PlaylistStepsVisibility), nameof(PlaylistCardVisibility))]
+    public partial string PlaylistEdgeMode { get; set; } = PlaylistEdgeModes.DefaultTag;
+
+    /// <summary>下拉那格选中的档：读按 Find 收敛脏值，写回落到那枚 Tag 字符串。</summary>
+    public PlaylistEdgeMode SelectedPlaylistEdgeMode
+    {
+        get => PlaylistEdgeModes.Find(PlaylistEdgeMode);
+        set => PlaylistEdgeMode = value.Tag;
+    }
+
+    /// <summary>「关闭」档把 Pane 一起收掉，Content 拿回整宽；另外两档恒开。</summary>
+    public bool PlaylistPaneOpen => PlaylistEdgeMode != PlaylistEdgeModes.OffTag;
+
+    /// <summary>右侧 Pane 的宽度：列表 / 关闭档 26，上下按钮档 36（正方形圆角按钮要放得开）。
+    /// 四个宿主页的 <c>OpenPaneLength</c> 都 x:Bind 到这一枚，换档当场改带子宽度。</summary>
+    public double PlaylistPaneLength =>
+        PlaylistEdgeMode == PlaylistEdgeModes.ButtonsTag
+            ? PlaylistEdgeModes.ButtonsWidth
+            : PlaylistEdgeModes.ListWidth;
+
+    /// <summary>刻度条那一层：只在「视频列表」档露出来。</summary>
+    public Visibility PlaylistListVisibility =>
+        PlaylistEdgeMode == PlaylistEdgeModes.ListTag ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>上下按钮那一层：只在「上下按钮」档露出来（清屏时控件自己再收一次）。</summary>
+    public Visibility PlaylistStepsVisibility =>
+        PlaylistEdgeMode == PlaylistEdgeModes.ButtonsTag ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>悬停预览卡：只有刻度条会抛 HoverStarted，另外两档把整枚浮层折掉，
+    /// 顺手也收掉可能还留在画面上的那一张（切档发生在设置页，页面不会自己收卡）。</summary>
+    public Visibility PlaylistCardVisibility =>
+        PlaylistEdgeMode == PlaylistEdgeModes.ListTag ? Visibility.Visible : Visibility.Collapsed;
+
     /// <summary>
     /// 清晰度档（空串=默认）：面板上那枚「清晰度」写它即防抖落盘，换台时新上场那页从这儿读。
     /// 存的是分辨率数字（"1080"/"720"…），这条视频没有那一档就自动降档（逻辑在舞台控件里）。
@@ -450,6 +544,12 @@ public partial class AppSettingsViewModel : ObservableObject
         DanmakuFont = Math.Clamp(settings.DanmakuFont, 0, 2);
         DanmakuSpeed = Math.Clamp(settings.DanmakuSpeed, 0, 2);
         VideoDiskCache = settings.VideoDiskCache;
+        // 盘上认不出来的 Tag（手改的 json、以后删掉的档）在这儿就收敛成默认档，别让它一路透到控件里
+        StageBackdrop = StageBackdrops.Find(settings.StageBackdrop).Tag;
+        StageBackdropColor = ParseColor(settings.StageBackdropColor);
+        StageBackdropImage = settings.StageBackdropImage ?? string.Empty;
+        StageBackdropImageMode = StageBackdrops.FindFill(settings.StageBackdropImageMode).Tag;
+        PlaylistEdgeMode = PlaylistEdgeModes.Find(settings.PlaylistEdgeMode).Tag;
         QualityKey = settings.QualityKey ?? string.Empty;
         UseHardwareDecoding = settings.UseHardwareDecoding;
         CommentsPaneOpen = settings.CommentsPaneOpen;
@@ -500,6 +600,11 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.DanmakuFont = DanmakuFont;
         settings.DanmakuSpeed = DanmakuSpeed;
         settings.VideoDiskCache = VideoDiskCache;
+        settings.StageBackdrop = StageBackdrop;
+        settings.StageBackdropColor = ToHex(StageBackdropColor);
+        settings.StageBackdropImage = StageBackdropImage;
+        settings.StageBackdropImageMode = StageBackdropImageMode;
+        settings.PlaylistEdgeMode = PlaylistEdgeMode;
         settings.QualityKey = QualityKey;
         settings.UseHardwareDecoding = UseHardwareDecoding;
         settings.CommentsPaneOpen = CommentsPaneOpen;
@@ -510,5 +615,58 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.PickerHeight = PickerHeight;
         settings.CommentPickerTab = CommentPickerTab;
         settings.CommentPickerHeight = CommentPickerHeight;
+    }
+
+    /// <summary>
+    /// <c>#AARRGGBB</c> / <c>#RRGGBB</c> → <see cref="Color"/>。认不出来的一律回黑：
+    /// 盘上是手改的脏值时，宁可是纯黑也别给一块透明的底（那等于"跟随窗口"）。
+    /// </summary>
+    private static Color ParseColor(string? hex)
+    {
+        if (string.IsNullOrWhiteSpace(hex))
+        {
+            return Colors.Black;
+        }
+
+        string text = hex.TrimStart('#');
+
+        if (text.Length == 8
+            && uint.TryParse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint argb))
+        {
+            return Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
+        }
+
+        if (text.Length == 6
+            && uint.TryParse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint rgb))
+        {
+            return Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
+        }
+
+        return Colors.Black;
+    }
+
+    /// <summary>写回 json 用；补零到两位，<c>Color</c> 自身没有可用的 ToString 口径。</summary>
+    private static string ToHex(Color color) => $"#{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}";
+
+    /// <summary>
+    /// 绝对路径 → <see cref="BitmapImage"/>。用 <c>file:///</c> 拼而不是把路径直接丢给 Uri：
+    /// <c>C:/x.png</c> 这种单字母前缀会被当成 scheme，跨平台档更容易踩。文件不在就返回 null。
+    /// </summary>
+    private static ImageSource? LoadBackdropImage(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            return new BitmapImage(new Uri("file:///" + path.Replace('\\', '/')));
+        }
+        catch (Exception)
+        {
+            // 坏路径、不支持的格式：当成没选图，别让设置页在装载时炸掉
+            return null;
+        }
     }
 }

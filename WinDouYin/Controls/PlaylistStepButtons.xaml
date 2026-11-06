@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="WinDouYin.Controls.PlaylistStepButtons"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <!--
+        「上下按钮」那一档：右侧那条带在这一档给 36 宽（列表档是 26），里面只摆这两枚
+        26 见方的圆角块，竖向居中、与带共一条中心、左右各留 5。
+        字形与 AiPage 查找条的上一处/下一处同源（E70E 上、E70D 下），不另画图标。
+        不写死文案：ToolTip 与无障碍名在 code-behind 里走 Strings.Get，跟设置页同一份 resw。
+        清屏（舞台的 Cleared 那一档）跟着一起收，ChromeHidden 由宿主页与 PlaylistRail 同步给。
+    -->
+    <UserControl.Resources>
+        <!-- 正方形圆角块：26 见方、圆角 6，底色/描边吃系统卡片那两支（与评论卡、设置卡同族），
+             深色浅色都自己跟主题；不铺透明底，否则圆角根本看不出来。带子在「上下按钮」档给 36，
+             这枚居左右各 5。默认 Button 模板的悬停/按下反馈照旧留着。 -->
+        <Style x:Key="PlaylistStepButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+    </UserControl.Resources>
+
+    <StackPanel x:Name="Buttons"
+                Spacing="8"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center">
+        <Button x:Name="UpButton"
+                Style="{StaticResource PlaylistStepButtonStyle}"
+                Click="OnUpClick">
+            <FontIcon Glyph="&#xE70E;"
+                      FontSize="14"
+                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Button>
+        <Button x:Name="DownButton"
+                Style="{StaticResource PlaylistStepButtonStyle}"
+                Click="OnDownClick">
+            <FontIcon Glyph="&#xE70D;"
+                      FontSize="14"
+                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Button>
+    </StackPanel>
+</UserControl>

@@ -42,6 +42,8 @@ public static class SettingsSearchIndex
         new("sound-live", 2, "Settings_SoundLive/Header", "Settings_SoundLive/Description", "Settings_Playback/Text"),
         new("sound-music", 2, "Settings_SoundMusic/Header", "Settings_SoundMusic/Description", "Settings_Playback/Text"),
         // 硬解这枚卡只挂一行生效提示，搜索候选也把它带上（见 ScopedSearchHit）
+        new("stage-backdrop", 2, "Settings_StageBackdrop/Header", "Settings_StageBackdrop/Description", "Settings_Playback/Text"),
+        new("playlist-edge-mode", 2, "Settings_PlaylistEdgeMode/Header", "Settings_PlaylistEdgeMode/Description", "Settings_Playback/Text"),
         new("hardware-decoding", 2, "Settings_HardwareDecoding/Header", "Settings_HardwareDecoding/Description", "Settings_Playback/Text"),
         new("video-cache", 2, "Settings_VideoCache/Header", "Settings_VideoCache/Description", "Settings_Playback/Text"),
         new("mcp-enable", 3, "Settings_McpEnable/Header", "Settings_McpEnable/Description", "Settings_Mcp/Text"),

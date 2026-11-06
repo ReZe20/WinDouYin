@@ -4,12 +4,158 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:root="using:WinDouYin"
+    xmlns:stage="using:WinDouYin.Controls"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:viewmodels="using:WinDouYin.ViewModels"
     d:DataContext="{d:DesignInstance Type=viewmodels:SettingsViewModel}"
     mc:Ignorable="d"
     NavigationCacheMode="Required">
+
+
+    <Page.Resources>
+        <!-- 展开区里的一格：缩略图 + 档名，整块可点，语义上就是一枚单选（不画箭头、不套卡片）。
+             选中环与角标由模板自己画：CheckStates 里两条 DoubleAnimation 切两层的不透明度——
+             Storyboard 里放 {ThemeResource} 的 ObjectAnimation 不保险（主题画刷要在运行时再解析一次），
+             切 Opacity 是唯一稳的路子，也让"选中色跟着强调色走"这事只由画刷本身负责。 -->
+        <Style x:Key="StageBackdropTileStyle" TargetType="RadioButton">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <!-- RadioButton 的默认样式带 MinWidth=120（要摆圆点 + 文本），不归零的话格子宽会卡在 120，
+                 星号列的等分根本不生效（离屏探针量到的就是这个 120）。 -->
+            <Setter Property="MinWidth" Value="0" />
+            <!-- RadioButton 的默认样式还把它摆成左对齐（实测 HorizontalAlignment=Left），
+                 不显式拉回来，格子就只占文字那么宽，星号列白均分。 -->
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="4" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Top" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Grid x:Name="Root"
+                              Background="{TemplateBinding Background}"
+                              CornerRadius="{TemplateBinding CornerRadius}"
+                              Padding="{TemplateBinding Padding}">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverLayer"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             To="0" Duration="0" />
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="PointerOver">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverLayer"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             To="1" Duration="0" />
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverLayer"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             To="1" Duration="0" />
+                                            <DoubleAnimation Storyboard.TargetName="Root"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             To="0.85" Duration="0" />
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Root"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             To="0.4" Duration="0" />
+                                        </Storyboard>
+                                    </VisualState>
+                                </VisualStateGroup>
+                                <VisualStateGroup x:Name="CheckStates">
+                                    <VisualState x:Name="Checked">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Ring"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             To="1" Duration="0" />
+                                            <DoubleAnimation Storyboard.TargetName="CheckBadge"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             To="1" Duration="0" />
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="Unchecked">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Ring"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             To="0" Duration="0" />
+                                            <DoubleAnimation Storyboard.TargetName="CheckBadge"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             To="0" Duration="0" />
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="Indeterminate">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Ring"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             To="0" Duration="0" />
+                                            <DoubleAnimation Storyboard.TargetName="CheckBadge"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             To="0" Duration="0" />
+                                        </Storyboard>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+
+                            <Border x:Name="HoverLayer"
+                                    Opacity="0"
+                                    CornerRadius="6"
+                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}" />
+
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+
+                            <!-- 选中环与缩略图**逐值相同**（高 92 / 圆角 4 / 零边距）：Root 这层 Grid 自带
+                                 Padding=4，环和缩略图的起点本来就都在那 4 之内，所以三个值抄成一样就正好重合。
+                                 别写 Margin=2 之类去"外扩"——那会在 padding 之上再加，上下左右会一边多一边少。
+                                 想调粗只动 BorderThickness（现在 2）。 -->
+                            <Border x:Name="Ring"
+                                    Opacity="0"
+                                    Height="92"
+                                    Margin="0"
+                                    CornerRadius="4"
+                                    BorderThickness="2"
+                                    BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                                    HorizontalAlignment="Stretch"
+                                    VerticalAlignment="Top"
+                                    IsHitTestVisible="False" />
+
+                            <!-- 选中角标：一枚强调色圆底 + 白色勾。写成 Grid 而不是带圆角的 Border——
+                                 底色是 Border.Background 时那枚勾在离屏渲染里出不来（试过 FontIcon E73E 与
+                                 普通字符 &#x2713; 都一样），拆成 Ellipse 与 TextBlock 两层就正常。 -->
+                            <Grid x:Name="CheckBadge"
+                                  Opacity="0"
+                                  Width="18"
+                                  Height="18"
+                                  Margin="0,6,8,0"
+                                  HorizontalAlignment="Right"
+                                  VerticalAlignment="Top"
+                                  IsHitTestVisible="False">
+                                <Ellipse Fill="{ThemeResource AccentFillColorDefaultBrush}" />
+                                <TextBlock Text="&#x2713;"
+                                           FontSize="11"
+                                           Foreground="White"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" />
+                            </Grid>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Page.Resources>
 
     <!-- 设置的二级页：播放与缓存。页名与页签由 SettingsPage 外壳负责，这里只摆内容。
          Windows 11 设置口径：分组标题（BodyStrongTextBlockStyle）→ 连续堆叠的卡片
@@ -100,6 +246,840 @@
             <TextBlock x:Uid="Settings_PlaybackGroup"
                        Style="{StaticResource BodyStrongTextBlockStyle}"
                        Margin="4,24,0,4" />
+
+            <!-- 播放页背景板：视频黑边那圈铺什么底。卡面是"当前档的预览 + 档名"，展开区是网格缩略图。
+                 画刷与各档的对应关系见 Controls\StageBackdropLayer.xaml；改它当场生效——推荐 / 关注 / 朋友 / 分享
+                 四个播放页各自把这枚 Tag x:Bind 给那一层，落盘交防抖。 -->
+            <controls:SettingsExpander x:Name="StageBackdropCard"
+                                       x:Uid="Settings_StageBackdrop">
+                <controls:SettingsExpander.HeaderIcon>
+                    <FontIcon Glyph="&#xE790;" />
+                </controls:SettingsExpander.HeaderIcon>
+
+                <!-- 卡面：预览直接交给同一支 StageBackdropLayer（与播放页同一个控件），所以看到的就是真铺上去的
+                     样子，换档、换肤都跟着动；中间那道深色小竖条是"视频"，四周才是背景板。 -->
+                <controls:SettingsExpander.Content>
+                    <StackPanel Orientation="Horizontal"
+                                Spacing="10"
+                                VerticalAlignment="Center">
+                        <Border Width="72"
+                                Height="40"
+                                CornerRadius="4"
+                                BorderThickness="1"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                            <Grid>
+                                <stage:StageBackdropLayer Backdrop="{x:Bind ViewModel.AppSettingsVM.StageBackdrop, Mode=OneWay}"
+                                                              BackdropColor="{x:Bind ViewModel.AppSettingsVM.StageBackdropColor, Mode=OneWay}"
+                                                              BackdropImage="{x:Bind ViewModel.AppSettingsVM.StageBackdropImageSource, Mode=OneWay}"
+                                                              BackdropImageMode="{x:Bind ViewModel.AppSettingsVM.StageBackdropImageMode, Mode=OneWay}"
+                                                              CornerRadius="4" />
+                                <Border Width="14"
+                                        Height="34"
+                                        CornerRadius="2"
+                                        Background="#FF151619"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+                        <TextBlock VerticalAlignment="Center"
+                                   Text="{x:Bind ViewModel.AppSettingsVM.SelectedStageBackdrop.DisplayName, Mode=OneWay}" />
+                    </StackPanel>
+                </controls:SettingsExpander.Content>
+
+                <controls:SettingsExpander.Items>
+                    <!-- 展开区：4 × 4 的缩略图网格（照 Windows「个性化 → 主题」那排方块的排法），
+                         第五行是「图片」那一档的上传 + 填充方案，选中它才展开。
+                         一格 = 同一支 StageBackdropLayer 的缩略预览（中间那道深色竖片当"视频"）+ 档名。
+                         预览是真控件真画刷，换肤会跟着变，看到的就是播放页里铺上去的样子；
+                         点哪一格选哪一档，互斥由 RadioButton 的 GroupName 管（键盘方向键也走它）。
+
+                         三条踩过的坑，别再改回去：
+                         ① 展开区只能是一张 SettingsCard（Items 会给每个条目强套这个样式，塞别的东西直接抛）；
+                         ② ContentAlignment 必须是 Vertical——只有这个状态会把 Content 挪到 Header 那列（* 宽）
+                            并设成 Stretch，网格才拿得到确定宽度；默认的 Right 状态里 Content 在 Auto 列，
+                            测量时给的是无限宽，星号列全部退化成 Auto（探针实测每格 56/34/65，按档名长短）；
+                         ③ 没用 ItemsRepeater + UniformGridLayout：在这儿 MinItemWidth / ItemsStretch 都不把
+                            格子拉开（两种枚举都试过，item 宽一个像素没变），手写 Grid 反而最稳。 -->
+                    <controls:SettingsCard Padding="12,12,12,14"
+                                           ContentAlignment="Vertical"
+                                           HorizontalContentAlignment="Stretch">
+                        <Grid x:Name="BackdropGrid"
+                              ColumnSpacing="12"
+                              RowSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <RadioButton Grid.Row="0"
+                                         Grid.Column="0"
+                                         Style="{StaticResource StageBackdropTileStyle}"
+                                         GroupName="StageBackdrop"
+                                         Tag="Window"
+                                         AutomationProperties.LabeledBy="{x:Bind TileWindow}"
+                                         Checked="OnBackdropChecked"
+                                         Loaded="OnBackdropTileLoaded">
+                                <StackPanel Spacing="6">
+                                    <!-- 缩略图：材质铺满，中间一条深色竖片当"视频"，四周就是背景板。 -->
+                                    <Border Height="92"
+                                            CornerRadius="4"
+                                            BorderThickness="1"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                        <Grid>
+                                            <stage:StageBackdropLayer Backdrop="Window"
+                                                                      CornerRadius="4" />
+                                            <Border Width="16"
+                                                    Height="52"
+                                                    CornerRadius="2"
+                                                    Background="#FF151619"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock x:Name="TileWindow"
+                                               x:Uid="Settings_StageBackdropWindow"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               HorizontalAlignment="Center"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton Grid.Row="0"
+                                         Grid.Column="1"
+                                         Style="{StaticResource StageBackdropTileStyle}"
+                                         GroupName="StageBackdrop"
+                                         Tag="Custom"
+                                         AutomationProperties.LabeledBy="{x:Bind TileCustom}"
+                                         Checked="OnBackdropChecked"
+                                         Loaded="OnBackdropTileLoaded"
+                                         Click="OnCustomTileClick">
+                                <!-- 纯色这一档点开调色板：RadioButton 继承 ButtonBase，没有自带的 Flyout 属性，
+                                     所以走 FlyoutBase.AttachedFlyout；已经选中时再点也会弹（Checked 不会重复抬）。 -->
+                                <FlyoutBase.AttachedFlyout>
+                                    <Flyout Placement="Bottom">
+                                        <ColorPicker IsAlphaEnabled="False"
+                                                     Color="{x:Bind ViewModel.AppSettingsVM.StageBackdropColor, Mode=TwoWay}" />
+                                    </Flyout>
+                                </FlyoutBase.AttachedFlyout>
+                                <StackPanel Spacing="6">
+                                    <!-- 缩略图：材质铺满，中间一条深色竖片当"视频"，四周就是背景板。 -->
+                                    <Border Height="92"
+                                            CornerRadius="4"
+                                            BorderThickness="1"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                        <Grid>
+                                            <stage:StageBackdropLayer Backdrop="Custom"
+                                                                      BackdropColor="{x:Bind ViewModel.AppSettingsVM.StageBackdropColor, Mode=OneWay}"
+                                                                      CornerRadius="4" />
+                                            <Border Width="16"
+                                                    Height="52"
+                                                    CornerRadius="2"
+                                                    Background="#FF151619"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock x:Name="TileCustom"
+                                               x:Uid="Settings_StageBackdropCustom"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               HorizontalAlignment="Center"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton Grid.Row="0"
+                                         Grid.Column="2"
+                                         Style="{StaticResource StageBackdropTileStyle}"
+                                         GroupName="StageBackdrop"
+                                         Tag="CardDefault"
+                                         AutomationProperties.LabeledBy="{x:Bind TileCardDefault}"
+                                         Checked="OnBackdropChecked"
+                                         Loaded="OnBackdropTileLoaded">
+                                <StackPanel Spacing="6">
+                                    <!-- 缩略图：材质铺满，中间一条深色竖片当"视频"，四周就是背景板。 -->
+                                    <Border Height="92"
+                                            CornerRadius="4"
+                                            BorderThickness="1"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                        <Grid>
+                                            <stage:StageBackdropLayer Backdrop="CardDefault"
+                                                                      CornerRadius="4" />
+                                            <Border Width="16"
+                                                    Height="52"
+                                                    CornerRadius="2"
+                                                    Background="#FF151619"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock x:Name="TileCardDefault"
+                                               x:Uid="Settings_StageBackdropCardDefault"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               HorizontalAlignment="Center"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton Grid.Row="0"
+                                         Grid.Column="3"
+                                         Style="{StaticResource StageBackdropTileStyle}"
+                                         GroupName="StageBackdrop"
+                                         Tag="CardSecondary"
+                                         AutomationProperties.LabeledBy="{x:Bind TileCardSecondary}"
+                                         Checked="OnBackdropChecked"
+                                         Loaded="OnBackdropTileLoaded">
+                                <StackPanel Spacing="6">
+                                    <!-- 缩略图：材质铺满，中间一条深色竖片当"视频"，四周就是背景板。 -->
+                                    <Border Height="92"
+                                            CornerRadius="4"
+                                            BorderThickness="1"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                        <Grid>
+                                            <stage:StageBackdropLayer Backdrop="CardSecondary"
+                                                                      CornerRadius="4" />
+                                            <Border Width="16"
+                                                    Height="52"
+                                                    CornerRadius="2"
+                                                    Background="#FF151619"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock x:Name="TileCardSecondary"
+                                               x:Uid="Settings_StageBackdropCardSecondary"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               HorizontalAlignment="Center"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton Grid.Row="1"
+                                         Grid.Column="0"
+                                         Style="{StaticResource StageBackdropTileStyle}"
+                                         GroupName="StageBackdrop"
+                                         Tag="CardTertiary"
+                                         AutomationProperties.LabeledBy="{x:Bind TileCardTertiary}"
+                                         Checked="OnBackdropChecked"
+                                         Loaded="OnBackdropTileLoaded">
+                                <StackPanel Spacing="6">
+                                    <!-- 缩略图：材质铺满，中间一条深色竖片当"视频"，四周就是背景板。 -->
+                                    <Border Height="92"
+                                            CornerRadius="4"
+                                            BorderThickness="1"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                        <Grid>
+                                            <stage:StageBackdropLayer Backdrop="CardTertiary"
+                                                                      CornerRadius="4" />
+                                            <Border Width="16"
+                                                    Height="52"
+                                                    CornerRadius="2"
+                                                    Background="#FF151619"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock x:Name="TileCardTertiary"
+                                               x:Uid="Settings_StageBackdropCardTertiary"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               HorizontalAlignment="Center"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton Grid.Row="1"
+                                         Grid.Column="1"
+                                         Style="{StaticResource StageBackdropTileStyle}"
+                                         GroupName="StageBackdrop"
+                                         Tag="Smoke"
+                                         AutomationProperties.LabeledBy="{x:Bind TileSmoke}"
+                                         Checked="OnBackdropChecked"
+                                         Loaded="OnBackdropTileLoaded">
+                                <StackPanel Spacing="6">
+                                    <!-- 缩略图：材质铺满，中间一条深色竖片当"视频"，四周就是背景板。 -->
+                                    <Border Height="92"
+                                            CornerRadius="4"
+                                            BorderThickness="1"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                        <Grid>
+                                            <stage:StageBackdropLayer Backdrop="Smoke"
+                                                                      CornerRadius="4" />
+                                            <Border Width="16"
+                                                    Height="52"
+                                                    CornerRadius="2"
+                                                    Background="#FF151619"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock x:Name="TileSmoke"
+                                               x:Uid="Settings_StageBackdropSmoke"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               HorizontalAlignment="Center"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton Grid.Row="1"
+                                         Grid.Column="2"
+                                         Style="{StaticResource StageBackdropTileStyle}"
+                                         GroupName="StageBackdrop"
+                                         Tag="LayerDefault"
+                                         AutomationProperties.LabeledBy="{x:Bind TileLayerDefault}"
+                                         Checked="OnBackdropChecked"
+                                         Loaded="OnBackdropTileLoaded">
+                                <StackPanel Spacing="6">
+                                    <!-- 缩略图：材质铺满，中间一条深色竖片当"视频"，四周就是背景板。 -->
+                                    <Border Height="92"
+                                            CornerRadius="4"
+                                            BorderThickness="1"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                        <Grid>
+                                            <stage:StageBackdropLayer Backdrop="LayerDefault"
+                                                                      CornerRadius="4" />
+                                            <Border Width="16"
+                                                    Height="52"
+                                                    CornerRadius="2"
+                                                    Background="#FF151619"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock x:Name="TileLayerDefault"
+                                               x:Uid="Settings_StageBackdropLayerDefault"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               HorizontalAlignment="Center"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton Grid.Row="1"
+                                         Grid.Column="3"
+                                         Style="{StaticResource StageBackdropTileStyle}"
+                                         GroupName="StageBackdrop"
+                                         Tag="LayerAlt"
+                                         AutomationProperties.LabeledBy="{x:Bind TileLayerAlt}"
+                                         Checked="OnBackdropChecked"
+                                         Loaded="OnBackdropTileLoaded">
+                                <StackPanel Spacing="6">
+                                    <!-- 缩略图：材质铺满，中间一条深色竖片当"视频"，四周就是背景板。 -->
+                                    <Border Height="92"
+                                            CornerRadius="4"
+                                            BorderThickness="1"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                        <Grid>
+                                            <stage:StageBackdropLayer Backdrop="LayerAlt"
+                                                                      CornerRadius="4" />
+                                            <Border Width="16"
+                                                    Height="52"
+                                                    CornerRadius="2"
+                                                    Background="#FF151619"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock x:Name="TileLayerAlt"
+                                               x:Uid="Settings_StageBackdropLayerAlt"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               HorizontalAlignment="Center"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton Grid.Row="2"
+                                         Grid.Column="0"
+                                         Style="{StaticResource StageBackdropTileStyle}"
+                                         GroupName="StageBackdrop"
+                                         Tag="SolidBase"
+                                         AutomationProperties.LabeledBy="{x:Bind TileSolidBase}"
+                                         Checked="OnBackdropChecked"
+                                         Loaded="OnBackdropTileLoaded">
+                                <StackPanel Spacing="6">
+                                    <!-- 缩略图：材质铺满，中间一条深色竖片当"视频"，四周就是背景板。 -->
+                                    <Border Height="92"
+                                            CornerRadius="4"
+                                            BorderThickness="1"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                        <Grid>
+                                            <stage:StageBackdropLayer Backdrop="SolidBase"
+                                                                      CornerRadius="4" />
+                                            <Border Width="16"
+                                                    Height="52"
+                                                    CornerRadius="2"
+                                                    Background="#FF151619"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock x:Name="TileSolidBase"
+                                               x:Uid="Settings_StageBackdropSolidBase"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               HorizontalAlignment="Center"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton Grid.Row="2"
+                                         Grid.Column="1"
+                                         Style="{StaticResource StageBackdropTileStyle}"
+                                         GroupName="StageBackdrop"
+                                         Tag="SolidSecondary"
+                                         AutomationProperties.LabeledBy="{x:Bind TileSolidSecondary}"
+                                         Checked="OnBackdropChecked"
+                                         Loaded="OnBackdropTileLoaded">
+                                <StackPanel Spacing="6">
+                                    <!-- 缩略图：材质铺满，中间一条深色竖片当"视频"，四周就是背景板。 -->
+                                    <Border Height="92"
+                                            CornerRadius="4"
+                                            BorderThickness="1"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                        <Grid>
+                                            <stage:StageBackdropLayer Backdrop="SolidSecondary"
+                                                                      CornerRadius="4" />
+                                            <Border Width="16"
+                                                    Height="52"
+                                                    CornerRadius="2"
+                                                    Background="#FF151619"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock x:Name="TileSolidSecondary"
+                                               x:Uid="Settings_StageBackdropSolidSecondary"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               HorizontalAlignment="Center"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton Grid.Row="2"
+                                         Grid.Column="2"
+                                         Style="{StaticResource StageBackdropTileStyle}"
+                                         GroupName="StageBackdrop"
+                                         Tag="SolidTertiary"
+                                         AutomationProperties.LabeledBy="{x:Bind TileSolidTertiary}"
+                                         Checked="OnBackdropChecked"
+                                         Loaded="OnBackdropTileLoaded">
+                                <StackPanel Spacing="6">
+                                    <!-- 缩略图：材质铺满，中间一条深色竖片当"视频"，四周就是背景板。 -->
+                                    <Border Height="92"
+                                            CornerRadius="4"
+                                            BorderThickness="1"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                        <Grid>
+                                            <stage:StageBackdropLayer Backdrop="SolidTertiary"
+                                                                      CornerRadius="4" />
+                                            <Border Width="16"
+                                                    Height="52"
+                                                    CornerRadius="2"
+                                                    Background="#FF151619"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock x:Name="TileSolidTertiary"
+                                               x:Uid="Settings_StageBackdropSolidTertiary"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               HorizontalAlignment="Center"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton Grid.Row="2"
+                                         Grid.Column="3"
+                                         Style="{StaticResource StageBackdropTileStyle}"
+                                         GroupName="StageBackdrop"
+                                         Tag="SolidQuarternary"
+                                         AutomationProperties.LabeledBy="{x:Bind TileSolidQuarternary}"
+                                         Checked="OnBackdropChecked"
+                                         Loaded="OnBackdropTileLoaded">
+                                <StackPanel Spacing="6">
+                                    <!-- 缩略图：材质铺满，中间一条深色竖片当"视频"，四周就是背景板。 -->
+                                    <Border Height="92"
+                                            CornerRadius="4"
+                                            BorderThickness="1"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                        <Grid>
+                                            <stage:StageBackdropLayer Backdrop="SolidQuarternary"
+                                                                      CornerRadius="4" />
+                                            <Border Width="16"
+                                                    Height="52"
+                                                    CornerRadius="2"
+                                                    Background="#FF151619"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock x:Name="TileSolidQuarternary"
+                                               x:Uid="Settings_StageBackdropSolidQuarternary"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               HorizontalAlignment="Center"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton Grid.Row="3"
+                                         Grid.Column="0"
+                                         Style="{StaticResource StageBackdropTileStyle}"
+                                         GroupName="StageBackdrop"
+                                         Tag="Acrylic"
+                                         AutomationProperties.LabeledBy="{x:Bind TileAcrylic}"
+                                         Checked="OnBackdropChecked"
+                                         Loaded="OnBackdropTileLoaded">
+                                <StackPanel Spacing="6">
+                                    <!-- 缩略图：材质铺满，中间一条深色竖片当"视频"，四周就是背景板。 -->
+                                    <Border Height="92"
+                                            CornerRadius="4"
+                                            BorderThickness="1"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                        <Grid>
+                                            <stage:StageBackdropLayer Backdrop="Acrylic"
+                                                                      CornerRadius="4" />
+                                            <Border Width="16"
+                                                    Height="52"
+                                                    CornerRadius="2"
+                                                    Background="#FF151619"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock x:Name="TileAcrylic"
+                                               x:Uid="Settings_StageBackdropAcrylic"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               HorizontalAlignment="Center"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton Grid.Row="3"
+                                         Grid.Column="1"
+                                         Style="{StaticResource StageBackdropTileStyle}"
+                                         GroupName="StageBackdrop"
+                                         Tag="AcrylicBase"
+                                         AutomationProperties.LabeledBy="{x:Bind TileAcrylicBase}"
+                                         Checked="OnBackdropChecked"
+                                         Loaded="OnBackdropTileLoaded">
+                                <StackPanel Spacing="6">
+                                    <!-- 缩略图：材质铺满，中间一条深色竖片当"视频"，四周就是背景板。 -->
+                                    <Border Height="92"
+                                            CornerRadius="4"
+                                            BorderThickness="1"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                        <Grid>
+                                            <stage:StageBackdropLayer Backdrop="AcrylicBase"
+                                                                      CornerRadius="4" />
+                                            <Border Width="16"
+                                                    Height="52"
+                                                    CornerRadius="2"
+                                                    Background="#FF151619"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock x:Name="TileAcrylicBase"
+                                               x:Uid="Settings_StageBackdropAcrylicBase"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               HorizontalAlignment="Center"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton Grid.Row="3"
+                                         Grid.Column="2"
+                                         Style="{StaticResource StageBackdropTileStyle}"
+                                         GroupName="StageBackdrop"
+                                         Tag="Accent"
+                                         AutomationProperties.LabeledBy="{x:Bind TileAccent}"
+                                         Checked="OnBackdropChecked"
+                                         Loaded="OnBackdropTileLoaded">
+                                <StackPanel Spacing="6">
+                                    <!-- 缩略图：材质铺满，中间一条深色竖片当"视频"，四周就是背景板。 -->
+                                    <Border Height="92"
+                                            CornerRadius="4"
+                                            BorderThickness="1"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                        <Grid>
+                                            <stage:StageBackdropLayer Backdrop="Accent"
+                                                                      CornerRadius="4" />
+                                            <Border Width="16"
+                                                    Height="52"
+                                                    CornerRadius="2"
+                                                    Background="#FF151619"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock x:Name="TileAccent"
+                                               x:Uid="Settings_StageBackdropAccent"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               HorizontalAlignment="Center"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton Grid.Row="3"
+                                         Grid.Column="3"
+                                         Style="{StaticResource StageBackdropTileStyle}"
+                                         GroupName="StageBackdrop"
+                                         Tag="Image"
+                                         AutomationProperties.LabeledBy="{x:Bind TileImage}"
+                                         Checked="OnBackdropChecked"
+                                         Loaded="OnBackdropTileLoaded">
+                                <StackPanel Spacing="6">
+                                    <!-- 缩略图：材质铺满，中间一条深色竖片当"视频"，四周就是背景板。 -->
+                                    <Border Height="92"
+                                            CornerRadius="4"
+                                            BorderThickness="1"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                        <Grid>
+                                            <stage:StageBackdropLayer Backdrop="Image"
+                                                                      BackdropImage="{x:Bind ViewModel.AppSettingsVM.StageBackdropImageSource, Mode=OneWay}"
+                                                                      BackdropImageMode="{x:Bind ViewModel.AppSettingsVM.StageBackdropImageMode, Mode=OneWay}"
+                                                                      CornerRadius="4" />
+                                            <Border Width="16"
+                                                    Height="52"
+                                                    CornerRadius="2"
+                                                    Background="#FF151619"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                            <TextBlock x:Name="BackdropImagePlaceholder"
+                                                       x:Uid="Settings_StageBackdropImagePlaceholder"
+                                                       FontSize="11"
+                                                       TextAlignment="Center"
+                                                       TextWrapping="Wrap"
+                                                       Margin="6,0,6,5"
+                                                       VerticalAlignment="Bottom"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock x:Name="TileImage"
+                                               x:Uid="Settings_StageBackdropImage"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               HorizontalAlignment="Center"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <!-- ── 图片档的设置面板：只在选中「图片」那一格时展开（Visibility 见后台
+                                 SyncBackdropImageOptions）。上传好图之后才把下面四种填充方案亮出来，
+                                 每种都是同一支 StageBackdropLayer 的真预览，差别一眼能看出来。 ── -->
+                            <StackPanel x:Name="BackdropImageOptions"
+                                        Grid.Row="4"
+                                        Grid.ColumnSpan="4"
+                                        Visibility="Collapsed"
+                                        Spacing="8"
+                                        Margin="0,4,0,0">
+                                <Border Padding="12"
+                                        CornerRadius="6"
+                                        BorderThickness="1"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                    <StackPanel Spacing="10">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button x:Uid="Settings_StageBackdropPickImage"
+                                                    Click="OnPickBackdropImage" />
+                                            <Button x:Name="ClearBackdropImageButton"
+                                                    x:Uid="Settings_StageBackdropClearImage"
+                                                    Click="OnClearBackdropImage" />
+                                            <TextBlock x:Name="BackdropImageName"
+                                                       VerticalAlignment="Center"
+                                                       Margin="8,0,0,0"
+                                                       MaxLines="1"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+
+                                        <TextBlock x:Name="BackdropImageHint"
+                                                   x:Uid="Settings_StageBackdropImageHint"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                                        <StackPanel x:Name="BackdropFillChoices" Spacing="8">
+                                            <TextBlock x:Uid="Settings_StageBackdropFillGroup"
+                                                       Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                            <Grid x:Name="BackdropFillGrid" ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+
+                                    <RadioButton Grid.Column="0"
+                                                 Style="{StaticResource StageBackdropTileStyle}"
+                                                 GroupName="BackdropImageFill"
+                                                 Tag="Uniform"
+                                                 Checked="OnBackdropFillChecked">
+                                        <StackPanel Spacing="6">
+                                            <Border Height="92"
+                                                    CornerRadius="4"
+                                                    BorderThickness="1"
+                                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                                <Grid>
+                                                    <stage:StageBackdropLayer Backdrop="Image"
+                                                                              BackdropImage="{x:Bind ViewModel.AppSettingsVM.StageBackdropImageSource, Mode=OneWay}"
+                                                                              BackdropImageMode="Uniform"
+                                                                              CornerRadius="4" />
+                                                    <Border Width="16"
+                                                            Height="52"
+                                                            CornerRadius="2"
+                                                            Background="#FF151619"
+                                                            HorizontalAlignment="Center"
+                                                            VerticalAlignment="Center" />
+                                                </Grid>
+                                            </Border>
+                                            <TextBlock x:Uid="Settings_StageBackdropFillUniform"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       HorizontalAlignment="Center"
+                                                       MaxLines="1"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </RadioButton>
+
+                                    <RadioButton Grid.Column="1"
+                                                 Style="{StaticResource StageBackdropTileStyle}"
+                                                 GroupName="BackdropImageFill"
+                                                 Tag="UniformToFill"
+                                                 Checked="OnBackdropFillChecked">
+                                        <StackPanel Spacing="6">
+                                            <Border Height="92"
+                                                    CornerRadius="4"
+                                                    BorderThickness="1"
+                                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                                <Grid>
+                                                    <stage:StageBackdropLayer Backdrop="Image"
+                                                                              BackdropImage="{x:Bind ViewModel.AppSettingsVM.StageBackdropImageSource, Mode=OneWay}"
+                                                                              BackdropImageMode="UniformToFill"
+                                                                              CornerRadius="4" />
+                                                    <Border Width="16"
+                                                            Height="52"
+                                                            CornerRadius="2"
+                                                            Background="#FF151619"
+                                                            HorizontalAlignment="Center"
+                                                            VerticalAlignment="Center" />
+                                                </Grid>
+                                            </Border>
+                                            <TextBlock x:Uid="Settings_StageBackdropFillUniformToFill"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       HorizontalAlignment="Center"
+                                                       MaxLines="1"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </RadioButton>
+
+                                    <RadioButton Grid.Column="2"
+                                                 Style="{StaticResource StageBackdropTileStyle}"
+                                                 GroupName="BackdropImageFill"
+                                                 Tag="Fill"
+                                                 Checked="OnBackdropFillChecked">
+                                        <StackPanel Spacing="6">
+                                            <Border Height="92"
+                                                    CornerRadius="4"
+                                                    BorderThickness="1"
+                                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                                <Grid>
+                                                    <stage:StageBackdropLayer Backdrop="Image"
+                                                                              BackdropImage="{x:Bind ViewModel.AppSettingsVM.StageBackdropImageSource, Mode=OneWay}"
+                                                                              BackdropImageMode="Fill"
+                                                                              CornerRadius="4" />
+                                                    <Border Width="16"
+                                                            Height="52"
+                                                            CornerRadius="2"
+                                                            Background="#FF151619"
+                                                            HorizontalAlignment="Center"
+                                                            VerticalAlignment="Center" />
+                                                </Grid>
+                                            </Border>
+                                            <TextBlock x:Uid="Settings_StageBackdropFillFill"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       HorizontalAlignment="Center"
+                                                       MaxLines="1"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </RadioButton>
+
+                                    <RadioButton Grid.Column="3"
+                                                 Style="{StaticResource StageBackdropTileStyle}"
+                                                 GroupName="BackdropImageFill"
+                                                 Tag="Tile"
+                                                 Checked="OnBackdropFillChecked">
+                                        <StackPanel Spacing="6">
+                                            <Border Height="92"
+                                                    CornerRadius="4"
+                                                    BorderThickness="1"
+                                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                                <Grid>
+                                                    <stage:StageBackdropLayer Backdrop="Image"
+                                                                              BackdropImage="{x:Bind ViewModel.AppSettingsVM.StageBackdropImageSource, Mode=OneWay}"
+                                                                              BackdropImageMode="Tile"
+                                                                              CornerRadius="4" />
+                                                    <Border Width="16"
+                                                            Height="52"
+                                                            CornerRadius="2"
+                                                            Background="#FF151619"
+                                                            HorizontalAlignment="Center"
+                                                            VerticalAlignment="Center" />
+                                                </Grid>
+                                            </Border>
+                                            <TextBlock x:Uid="Settings_StageBackdropFillTile"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       HorizontalAlignment="Center"
+                                                       MaxLines="1"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </RadioButton>
+                                            </Grid>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                    </controls:SettingsCard>
+                </controls:SettingsExpander.Items>
+            </controls:SettingsExpander>
+
+            <!-- 右侧列表条：三档。落盘只存 Tag（见 PlaylistEdgeModes），四个播放页把 Pane 开合
+                 与两层内容的 Visibility x:Bind 到 VM 的三枚派生量，所以在这一页改完当场生效。
+                 下拉仍走「ObservableCollection + SelectedItem 绑对象」那套（避开 AOT 后的反射路径）。 -->
+            <controls:SettingsCard x:Name="PlaylistEdgeModeCard"
+                                   x:Uid="Settings_PlaylistEdgeMode">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE8FD;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ComboBox MinWidth="150"
+                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.PlaylistEdgeModeOptions}"
+                          SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedPlaylistEdgeMode, Mode=TwoWay}">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="root:PlaylistEdgeMode">
+                            <TextBlock Text="{x:Bind DisplayName}" />
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+            </controls:SettingsCard>
 
             <!-- 硬解：一枚开关 + 一行生效提示，Description 由 x:Uid 自动取 resw 里的同名键。 -->
             <controls:SettingsCard x:Name="HardwareDecodingCard"

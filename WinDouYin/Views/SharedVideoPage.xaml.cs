@@ -78,6 +78,12 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
     /// <summary>历史链上的上一条：pre_item_id 照本次来访的浏览顺序串。</summary>
     private string _historyPrevId = "";
 
+    /// <summary>
+    /// 全应用共享的设置视图模型：播放页背景板那层材质经它 x:Bind（与推荐页、<see cref="VideoPage.Settings"/>
+    /// 同一个实例）。本页自己不写这枚值，只把它接到 <see cref="Controls.StageBackdropLayer"/>。
+    /// </summary>
+    public ViewModels.SettingsViewModel Settings { get; } = ((App)Application.Current).ViewModel;
+
     public SharedVideoPage()
     {
         InitializeComponent();
@@ -98,6 +104,8 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         StageB.Ended += OnFrontEnded;
         StageA.WheelRolled += OnFrontWheelRolled;
         StageB.WheelRolled += OnFrontWheelRolled;
+        StageA.SwitchRequested += OnFrontSwitchRequested;
+        StageB.SwitchRequested += OnFrontSwitchRequested;
 
         // 点作者头像 → 用本页的 Frame 开用户主页（两页轮流上场，所以两边都挂）
         StageA.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
@@ -107,6 +115,8 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
         // 右缘那列播放列表刻度条：钉在本页上（不跟着两页滑），所以只有一枚，点一杠直接交给宿主。
         // 第一个参数点名写死（不叫 _）：这里要扔掉 SwitchToIndex 那发 Task，`_ =` 得是真丢弃、不能撞上同名参数。
+        // 右侧「上下按钮」那一档：两枚箭头只报方向，换台仍走下面那条滚轮/键盘路径。
+        Steps.DirectionRequested += OnPlaylistStepRequested;
         Playlist.MarkClicked += (object? origin, int index) => _ = SwitchToIndex(index);
 
         // 清屏只有舞台知道，这一列画在舞台之外看不见，得跟着收。只认前台那页的：
@@ -116,14 +126,14 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         {
             if (ReferenceEquals(_frontStage, StageA))
             {
-                Playlist.ChromeHidden = cleared;
+                SyncEdgeChrome(cleared);
             }
         };
         StageB.ClearedChanged += (_, cleared) =>
         {
             if (ReferenceEquals(_frontStage, StageB))
             {
-                Playlist.ChromeHidden = cleared;
+                SyncEdgeChrome(cleared);
             }
         };
 
@@ -222,6 +232,15 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
         // 等 DPs 落下去再开评论，否则 MfStageControl 还拿着空 ItemId。
         DispatcherQueue.TryEnqueue(TryOpenComments);
+
+        // 进页把键盘交给场上那页：焦点落在 VideoPage 上，方向键才会经过它的 PreviewKeyDown。
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_left)
+            {
+                _frontStage.Focus(FocusState.Programmatic);
+            }
+        });
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -542,7 +561,7 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
         // 刻度条钉在页面上，两张页轮流上场：落位之后按新前台那一页的清屏档重摆一次
         // （幕外页留的是它上次上场的旧档，那一发事件不该说话）。
-        Playlist.ChromeHidden = _frontStage.IsCleared;
+        SyncEdgeChrome(_frontStage.IsCleared);
         _ = PrepareBackAsync(direction);
     }
 
@@ -589,6 +608,48 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         }
 
         RollWheel(delta);
+    }
+
+    /// <summary>
+    /// 键盘上下键换条：与滚轮同一套护栏（换台动效里、条与条之间那点冷却都不接），
+    /// 但方向是明确的——上键 = 上一条，下键 = 下一条，不攒格。
+    /// </summary>
+    private void OnFrontSwitchRequested(object? sender, int direction)
+    {
+        if (!ReferenceEquals(sender, _frontStage))
+        {
+            return;
+        }
+
+        if (_switching || _board is not null || _frontStage.IsSwitching
+            || Environment.TickCount64 - _lastSwitchMs < WheelCooldownMs)
+        {
+            return;
+        }
+
+        _lastSwitchMs = Environment.TickCount64;
+        _ = SwitchAsync(direction);
+    }
+
+    /// <summary>右侧「上下按钮」档：与键盘上下键同一条换台路，但不带 sender 守卫——
+    /// 按钮挂在宿主页的 Pane 里、不是 VideoPage，OnFrontSwitchRequested 只认前台那一页。</summary>
+    private void OnPlaylistStepRequested(object? sender, int direction)
+    {
+        if (_switching || _board is not null || _frontStage.IsSwitching
+            || Environment.TickCount64 - _lastSwitchMs < WheelCooldownMs)
+        {
+            return;
+        }
+
+        _lastSwitchMs = Environment.TickCount64;
+        _ = SwitchAsync(direction);
+    }
+
+    /// <summary>清屏那一档：刻度条与上下按钮一起收；两层容器的显隐仍由 VM 按档位管。</summary>
+    private void SyncEdgeChrome(bool cleared)
+    {
+        Playlist.ChromeHidden = cleared;
+        Steps.ChromeHidden = cleared;
     }
 
     /// <summary>滚轮在视频区上下翻消息上下文里的分享视频；右侧评论面板上的滚轮留给评论列表。</summary>
