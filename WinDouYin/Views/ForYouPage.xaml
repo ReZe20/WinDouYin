@@ -31,31 +31,40 @@
              LightDismissLayer，滚轮换台与拖拽的命中链不受影响）。
              刻度条仍钉在宿主页而不是 VideoPage 里：换台两页对滑它不跟着走，一笔列表账也只有一份杠。
             带宽按档给：列表 / 关闭 26（18 宽刻度条水平居中，左右各 4），上下按钮 36（26 见方按钮左右各 5）；
-            宿主页把 PlaylistRail 的 HorizontalAlignment 给 Center，控件不再挂不对称的右 margin；
-            PlaylistGrowCard 的 RightGap=36（带 26 + 10 缝）仍按带左缘定位，不跟着杠挪。 -->
+            PlaylistGrowCard 的 RightGap=36（带 26 + 10 缝）仍按带左缘定位，不跟着杠挪。
+
+            2026-11-06 追加「作者作品」栏：点视频右侧竖排那枚作者头像，Pane 从 26/36 变成 26/36 + 440，
+            窄带内侧多出一列作者作品（见 Controls\AuthorWorksPane）；收起后又回到原带宽。
+            因此 OpenPaneLength 与 IsPaneOpen 都不再 x:Bind（要让位给"基础带宽 + 作者栏"这笔账，
+            并且「关闭」档里点作者头像也得把 Pane 撑开），改成 code-behind 的 ApplyPaneLength() 一处算——
+            设置里换档与作者栏开合都走它。另外三页（关注 / 朋友 / 分享）没有这栏，仍照旧 x:Bind。
+            Pane 里三层都要按"右缘那条带"定位：刻度条/上下按钮自己声明宽度贴右，
+            作者栏贴左；分隔线仍压在 Pane 最左缘（作者栏开着时就是作者栏与视频之间那条）。 -->
         <SplitView x:Name="PlaylistSplit"
                    DisplayMode="Inline"
                    PanePlacement="Right"
-                   OpenPaneLength="{x:Bind Settings.AppSettingsVM.PlaylistPaneLength, Mode=OneWay}"
-                   IsPaneOpen="{x:Bind Settings.AppSettingsVM.PlaylistPaneOpen, Mode=OneWay}"
                    PaneBackground="Transparent"
                    Background="Transparent"
                    BorderThickness="0">
             <SplitView.Pane>
-                <!-- 三档共一条 26 宽带：视频列表＝刻度条，上下按钮＝两枚箭头，关闭＝Pane 整个收掉。
+                <!-- 三档共一条 26/36 宽带：视频列表＝刻度条，上下按钮＝两枚箭头，关闭＝Pane 整个收掉。
                      两层各罩一个容器，Visibility 由 VM 的派生量 x:Bind；不直接改 Playlist 自己的
                      Visibility（它 Rebuild 时会按清屏状态覆写，见 PlaylistRail.xaml.cs）。 -->
                 <Grid>
-                    <!-- 右侧 Pane 与视频之间的分界线：贴 Pane 左缘、贯穿整高。放在 Pane 里，
-                         关闭档 Pane 一收起线就跟着消失；不吃命中，滚轮换台/拖拽照旧。 -->
-                    <Border x:Name="PaneDivider"
-                            Width="1"
-                            HorizontalAlignment="Left"
-                            VerticalAlignment="Stretch"
-                            IsHitTestVisible="False"
-                            Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                    <!-- 作者作品栏：贴 Pane 左缘，宽 440（宿主 code-behind 的 WorksPaneWidth 与它是一对；
+                         440 是"放下三列竖封面"算出来的：3×120 封面 + 2×10 列距 + 左右各 12 内边 + 滚动条）。
+                         收起时整块 Collapsed，带宽回到 26/36，看起来与没有它时一模一样。 -->
+                    <controls:AuthorWorksPane x:Name="Works"
+                                              Width="440"
+                                              HorizontalAlignment="Left"
+                                              VerticalAlignment="Stretch"
+                                              Visibility="Collapsed" />
 
+                    <!-- 刻度条与上下按钮仍钉在 Pane 右缘：Pane 被作者栏撑宽时它们不许跟着往中间跑，
+                         所以这里显式声明宽度（＝设置里那条带的宽度），而不是吃满整格再居中。 -->
                     <Grid x:Name="RailBox"
+                          Width="{x:Bind Settings.AppSettingsVM.PlaylistPaneLength, Mode=OneWay}"
+                          HorizontalAlignment="Right"
                           Visibility="{x:Bind Settings.AppSettingsVM.PlaylistListVisibility, Mode=OneWay}">
                         <controls:PlaylistRail x:Name="Playlist"
                                                HorizontalAlignment="Center"
@@ -63,11 +72,22 @@
                     </Grid>
 
                     <Grid x:Name="StepBox"
+                          Width="{x:Bind Settings.AppSettingsVM.PlaylistPaneLength, Mode=OneWay}"
+                          HorizontalAlignment="Right"
                           Visibility="{x:Bind Settings.AppSettingsVM.PlaylistStepsVisibility, Mode=OneWay}">
                         <controls:PlaylistStepButtons x:Name="Steps"
                                                       HorizontalAlignment="Center"
                                                       VerticalAlignment="Center" />
                     </Grid>
+
+                    <!-- 右侧 Pane 与视频之间的分界线：贴 Pane 左缘、贯穿整高。放在 Pane 里最后画，
+                         作者栏开着时也压在它左缘之上；关闭档 Pane 一收起线就跟着消失；不吃命中。 -->
+                    <Border x:Name="PaneDivider"
+                            Width="1"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Stretch"
+                            IsHitTestVisible="False"
+                            Background="{ThemeResource CardStrokeColorDefaultBrush}" />
                 </Grid>
             </SplitView.Pane>
             <SplitView.Content>
