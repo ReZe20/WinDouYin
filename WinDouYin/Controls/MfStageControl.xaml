@@ -154,16 +154,36 @@
                                                         <ColumnDefinition Width="Auto" />
                                                         <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
-                                                    <!-- 头像：avatar_thumb（100×100）；没有图就摆昵称首字 -->
-                                                    <PersonPicture Width="36"
-                                                                   Height="36"
-                                                                   VerticalAlignment="Top"
-                                                                   ProfilePicture="{x:Bind Avatar}"
-                                                                   Initials="{x:Bind Initials}" />
+                                                    <!-- 头像：avatar_thumb（100×100）；没有图就摆昵称首字。
+                                                         头像与昵称都是进作者主页的入口，控件自己没有 Frame，
+                                                         点上去回抛给宿主（CommentUserOpenRequested）。
+                                                         按钮比头像大一圈（Padding 4 / Margin -4，占位不变），
+                                                         CornerRadius 给到半径：悬停底色是**正圆**、四周露 4px 当光圈，
+                                                         不会再是贴着圆图的方框。 -->
+                                                    <controls:PressScaleButton Style="{StaticResource CommentAuthorButtonStyle}"
+                                                                               VerticalAlignment="Top"
+                                                                               Padding="4"
+                                                                               Margin="-4"
+                                                                               CornerRadius="22"
+                                                                               x:Uid="MfStage_CommentAuthorAvatar"
+                                                                               Click="OnCommentAuthorClick"
+                                                                               PointerEntered="OnCommentAuthorPointerEntered"
+                                                                               PointerExited="OnCommentAuthorPointerExited">
+                                                        <PersonPicture Width="36"
+                                                                       Height="36"
+                                                                       ProfilePicture="{x:Bind Avatar}"
+                                                                       Initials="{x:Bind Initials}" />
+                                                    </controls:PressScaleButton>
                                                     <StackPanel Grid.Column="1" Spacing="4">
-                                                        <TextBlock Text="{x:Bind Author}"
-                                                                   Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                        <controls:HandCursorButton Style="{StaticResource CommentAuthorButtonStyle}"
+                                                                                   HorizontalAlignment="Left"
+                                                                                   Click="OnCommentAuthorClick"
+                                                                                   PointerEntered="OnCommentAuthorPointerEntered"
+                                                                                   PointerExited="OnCommentAuthorPointerExited">
+                                                            <TextBlock Text="{x:Bind Author}"
+                                                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                        </controls:HandCursorButton>
                                                         <!-- 正文：官方表情码在同一段文字里换成图（见 EmojiText） -->
                                                         <RichTextBlock controls:EmojiText.Text="{x:Bind Text}"
                                                                        FontSize="14"
@@ -320,6 +340,9 @@
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate x:DataType="vm:CommentReplyRowViewModel">
                                                             <controls:ReplyCardControl ImageTapped="OnCommentImageTapped"
+                                                                                       AuthorTapped="OnReplyAuthorTapped"
+                                                                                       AuthorPointerEntered="OnReplyAuthorPointerEntered"
+                                                                                       AuthorPointerExited="OnReplyAuthorPointerExited"
                                                                                        ShareTapped="OnReplyShareTapped" />
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>

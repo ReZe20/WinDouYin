@@ -96,6 +96,9 @@ public sealed partial class FriendsPage : Page
         PageB.CommentsPaneChanged += OnCommentsPaneChanged;
         PageA.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
         PageB.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
+        // 评论区里点头像/昵称：评论里的人没有「作者作品栏」，一律进主页（两页轮流上场，两边都挂）
+        PageA.CommentUserOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
+        PageB.CommentUserOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
         PageA.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
         PageB.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
 

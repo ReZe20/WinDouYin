@@ -1044,7 +1044,12 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         ReviewText = text;
         ReviewAuthor = Str(root, "comment_user_name");
         ReviewImage = commentImage;
-        ReviewArgs = new SharedReviewArgs(ReviewText, ReviewAuthor, Str(root, "comment_id"), commentUrl);
+        ReviewArgs = new SharedReviewArgs(
+            ReviewText,
+            ReviewAuthor,
+            Str(root, "comment_id"),
+            commentUrl,
+            Str(root, "comment_secuid"));
     }
 
     private static string Str(JsonElement e, string name) =>

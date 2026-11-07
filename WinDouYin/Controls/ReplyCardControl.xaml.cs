@@ -2,6 +2,7 @@
 using WinDouYin.Contracts;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using WinDouYin.ViewModels;
 
 namespace WinDouYin.Controls;
@@ -20,8 +21,43 @@ public sealed partial class ReplyCardControl : UserControl
     /// <summary>点了卡里的图片/表情包：把原图地址抛给宿主（评论面板那边负责弹大图）。</summary>
     public event EventHandler<string>? ImageTapped;
 
+    /// <summary>点了头像或昵称：把这一行的 VM 抛给宿主（宿主拿它的 sec_uid 去开主页）。
+    /// 与 <see cref="ImageTapped"/> 同一套：卡片自己不认识 Frame，只负责把"谁被点了"传出去。</summary>
+    public event EventHandler<CommentReplyRowViewModel>? AuthorTapped;
+
+    /// <summary>指针进了头像/昵称：宿主拿它排"停够时间才弹"的那张资料卡（锚点是真正悬停的那枚元素）。</summary>
+    public event EventHandler<AuthorHoverEventArgs>? AuthorPointerEntered;
+
+    /// <summary>指针离开头像/昵称：宿主起收卡表（移进卡片本身不算离开，那一段由卡片自己报）。</summary>
+    public event EventHandler<AuthorHoverEventArgs>? AuthorPointerExited;
+
     /// <summary>点了"分享"：把这张卡与它所在元素一起抛给宿主（分享浮层要锚在按钮边上）。</summary>
     public event EventHandler<CommentReplyRowViewModel>? ShareTapped;
+
+    private void OnAuthorClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is CommentReplyRowViewModel reply)
+        {
+            AuthorTapped?.Invoke(this, reply);
+        }
+    }
+
+    /// <summary>指针进/出头像或昵称：连同"悬停的是哪一枚元素"一起抛给宿主，宿主那边只管起停悬停表。</summary>
+    private void OnAuthorPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: CommentReplyRowViewModel reply } anchor)
+        {
+            AuthorPointerEntered?.Invoke(this, new AuthorHoverEventArgs(reply, anchor));
+        }
+    }
+
+    private void OnAuthorPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: CommentReplyRowViewModel reply } anchor)
+        {
+            AuthorPointerExited?.Invoke(this, new AuthorHoverEventArgs(reply, anchor));
+        }
+    }
 
     private void OnExpandClick(object sender, RoutedEventArgs e)
     {
@@ -87,7 +123,25 @@ public sealed partial class ReplyCardControl : UserControl
     /// <summary>子回复卡里的图：逐层往上传（子卡不会自己冒到宿主控件）。</summary>
     private void OnChildImageTapped(object? sender, string url) => ImageTapped?.Invoke(this, url);
 
+    /// <summary>子回复卡上的头像/昵称：同样逐层往上传，宿主只看"点了谁"。</summary>
+    private void OnChildAuthorTapped(object? sender, CommentReplyRowViewModel reply) => AuthorTapped?.Invoke(this, reply);
+
+    /// <summary>子卡（含更深几层）的悬停：锚点原样带上——弹的卡片要贴着真正被悬停的那枚头像/昵称。</summary>
+    private void OnChildAuthorPointerEntered(object? sender, AuthorHoverEventArgs e) =>
+        AuthorPointerEntered?.Invoke(this, e);
+
+    private void OnChildAuthorPointerExited(object? sender, AuthorHoverEventArgs e) =>
+        AuthorPointerExited?.Invoke(this, e);
+
     /// <summary>子回复卡上的"分享"：锚点换成子卡自己（浮层贴着点的那张卡弹）。</summary>
     private void OnChildShareTapped(object? sender, CommentReplyRowViewModel reply) =>
         ShareTapped?.Invoke(sender as ReplyCardControl ?? this, reply);
+
+    /// <summary>指针进出卡里的头像/昵称：行 + 真正悬停的那枚元素（宿主的资料卡贴着它弹）。</summary>
+    public sealed class AuthorHoverEventArgs(CommentReplyRowViewModel row, FrameworkElement anchor) : EventArgs
+    {
+        public CommentReplyRowViewModel Row { get; } = row;
+
+        public FrameworkElement Anchor { get; } = anchor;
+    }
 }

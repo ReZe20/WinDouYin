@@ -36,6 +36,7 @@
                                   AuthorId="{x:Bind Entry.AuthorId, Mode=OneWay}"
                                   AuthorSecUid="{x:Bind Entry.AuthorSecUid, Mode=OneWay}"
                                   AuthorOpenRequested="OnAuthorOpen"
+                                  CommentUserOpenRequested="OnCommentUserOpen"
                                   MusicOpenRequested="OnMusicOpen"
                                   TimeText="{x:Bind Entry.TimeText, Mode=OneWay}"
                                   Desc="{x:Bind Entry.Desc, Mode=OneWay}"

@@ -904,6 +904,12 @@
   <data name="MfStage_AuthorAvatarButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>作者个人主页</value>
   </data>
+  <data name="MfStage_CommentAuthorAvatar.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>进入主页</value>
+  </data>
+  <data name="ReplyCard_AuthorAvatar.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>进入主页</value>
+  </data>
   <data name="MfStage_LikeButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>点赞</value>
   </data>
@@ -1561,28 +1567,28 @@
   <data name="Live_ExitImmersive" xml:space="preserve">
     <value>退出窗口内全屏</value>
   </data>
-  <data name="Live_OpenProfile" xml:space="preserve">
+  <data name="UserCard_OpenProfile" xml:space="preserve">
     <value>进 {0} 的主页</value>
   </data>
-  <data name="Live_OpenProfileHint" xml:space="preserve">
+  <data name="UserCard_OpenProfileHint" xml:space="preserve">
     <value>查看主页</value>
   </data>
-  <data name="Live_CardWorks" xml:space="preserve">
+  <data name="UserCard_Works" xml:space="preserve">
     <value>作品</value>
   </data>
-  <data name="Live_CardFollowers" xml:space="preserve">
+  <data name="UserCard_Followers" xml:space="preserve">
     <value>粉丝</value>
   </data>
-  <data name="Live_CardLikes" xml:space="preserve">
+  <data name="UserCard_Likes" xml:space="preserve">
     <value>获赞</value>
   </data>
-  <data name="Live_CardLiving" xml:space="preserve">
+  <data name="UserCard_Living" xml:space="preserve">
     <value>直播中</value>
   </data>
-  <data name="Live_CardLoading" xml:space="preserve">
+  <data name="UserCard_Loading" xml:space="preserve">
     <value>正在读取资料…</value>
   </data>
-  <data name="Live_CardUnavailable" xml:space="preserve">
+  <data name="UserCard_Unavailable" xml:space="preserve">
     <value>资料没读出来</value>
   </data>
   <data name="Live_JoinSuffix" xml:space="preserve">

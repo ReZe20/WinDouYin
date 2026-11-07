@@ -24,6 +24,24 @@
                 <Setter Property="BorderThickness" Value="2" />
                 <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
             </Style>
+
+            <!--
+              评论卡里的"人"（头像 / 昵称）专用的裸按钮：自己不画底、不占边，只剩系统模板那层悬停底色当
+              "这里能点"的提示（§68 一度把这条底色整个去掉，用户否掉了——见 §69）。
+              一级评论卡与回复卡共用（前者在 MfStageControl.xaml、后者在 ReplyCardControl.xaml）。
+              头像那枚按钮做得比头像大一圈（Padding 4 / Margin -4），CornerRadius 给到半径
+              （44→22、32→16、顶栏 42→21），悬停底色才是一圈**正圆**的光圈而不是方框；
+              按下不走系统那层底色，改成整体缩小（见 PressScaleButton）。
+            -->
+            <Style x:Key="CommentAuthorButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="HorizontalContentAlignment" Value="Left" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

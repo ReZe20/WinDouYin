@@ -11,7 +11,7 @@ using WinDouYin.Service;
 
 namespace WinDouYin.Views;
 
-public sealed record SharedReviewArgs(string Text, string Author, string CommentId, string ImageUrl = "");
+public sealed record SharedReviewArgs(string Text, string Author, string CommentId, string ImageUrl = "", string AuthorSecUid = "");
 
 /// <summary>消息上下文里的一条分享视频：详情页的上一/下一列表按它走（ReviewArgs 只对 105 评论分享卡非空）。</summary>
 public sealed record SharedVideoRef(string VideoId, SharedReviewArgs? ReviewArgs);
@@ -132,6 +132,9 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         // 点作者头像 → 用本页的 Frame 开用户主页（两页轮流上场，所以两边都挂）
         StageA.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
         StageB.AuthorOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
+        // 评论区里点头像/昵称 → 同一个主页入口
+        StageA.CommentUserOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
+        StageB.CommentUserOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
         StageA.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
         StageB.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
 
@@ -653,7 +656,7 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         }
         else
         {
-            stage.SetPinnedComment(review.CommentId, review.Author, review.Text, review.ImageUrl);
+            stage.SetPinnedComment(review.CommentId, review.Author, review.Text, review.ImageUrl, review.AuthorSecUid);
         }
     }
 
