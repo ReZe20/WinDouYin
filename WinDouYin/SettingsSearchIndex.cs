@@ -31,7 +31,6 @@ public static class SettingsSearchIndex
     [
         new("startup-page", 0, "Settings_StartupPage/Header", "Settings_StartupPage/Description", "Settings_Program/Text"),
         new("theme", 0, "Settings_Theme/Header", "Settings_Theme/Description", "Settings_Program/Text"),
-        new("reset", 0, "Settings_ResetHeader/Text", "Settings_ResetButton/Content", "Settings_Program/Text"),
         new("page-transitions", 1, "Settings_PageTransitions/Header", "Settings_PageTransitions/Description", "Settings_Pages/Text"),
         new("page-cache", 1, "Settings_PageCache/Header", "Settings_PageCache/Description", "Settings_Pages/Text"),
         new("page-cache-size", 1, "Settings_PageCacheSize/Header", "Settings_PageCacheSize/Description", "Settings_Pages/Text"),
@@ -54,7 +53,6 @@ public static class SettingsSearchIndex
         // 全局组只在 Windows 档摆（Skia 档没有系统热键），搜索项也只在那一档进表
         new("shortcut-global", 3, "Settings_ShortcutGlobalGroup/Text", "Settings_ShortcutGlobalHint/Text", "Settings_Shortcuts/Text"),
 #endif
-        new("shortcut-reset", 3, "Settings_ShortcutResetButton/Content", "Settings_ShortcutResetHint/Text", "Settings_Shortcuts/Text"),
         new("mcp-enable", 4, "Settings_McpEnable/Header", "Settings_McpEnable/Description", "Settings_Mcp/Text"),
         new("mcp-access-config", 4, "Settings_McpAccessHeader/Text", "Settings_McpPerClientConfig/Text", "Settings_Mcp/Text"),
         new("mcp-access-list", 4, "Settings_McpAccessListHeader/Text", "Settings_McpAccessListDescription/Text", "Settings_Mcp/Text"),

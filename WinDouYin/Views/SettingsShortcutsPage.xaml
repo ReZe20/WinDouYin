@@ -69,7 +69,8 @@
     </Page.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="25,10,25,0">
+        <!-- 恢复默认已并入右上角的「默认」预设，这一页不再单独摆重置按钮 -->
+        <StackPanel Margin="25,10,25,24">
 
             <TextBlock x:Uid="Settings_ShortcutInteractionGroup"
                        Style="{StaticResource BodyStrongTextBlockStyle}"
@@ -105,11 +106,6 @@
                               ItemContainerStyle="{StaticResource ShortcutRowContainerStyle}"
                               ItemTemplate="{StaticResource ShortcutRowTemplate}" />
             </StackPanel>
-
-            <Button x:Name="ResetButton"
-                    x:Uid="Settings_ShortcutResetButton"
-                    Click="OnResetClick"
-                    Margin="5,10,0,110" />
         </StackPanel>
     </ScrollViewer>
 </Page>

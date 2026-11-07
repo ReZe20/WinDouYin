@@ -80,7 +80,7 @@ public sealed partial class SettingsPlaybackPage : Page, ISettingsLocateTarget
     private void OnUnloaded(object sender, RoutedEventArgs e) =>
         ViewModel.AppSettingsVM.PropertyChanged -= OnAppSettingsChanged;
 
-    /// <summary>别处改了这枚值（装载、恢复默认、以后别处再添入口）就把单选摆回去；空名字是整盘刷新。</summary>
+    /// <summary>别处改了这枚值（装载、切换预设、以后别处再添入口）就把单选摆回去；空名字是整盘刷新。</summary>
     private void OnAppSettingsChanged(object? sender, PropertyChangedEventArgs e)
     {
         bool all = string.IsNullOrEmpty(e.PropertyName);

@@ -15,7 +15,7 @@
     <!-- 设置的二级页：页面。这一档只管"页面本身怎么留、怎么提前备好"，写的还是各页本来就在用的那本账。
          页名与页签由 SettingsPage 外壳负责；Required 让 Frame 缓存页面实例，切回来滚动位置与控件状态都还在。 -->
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <!-- 底部 24 与 MCP 那一页同口径（这一页末尾没有「重置设置」那颗，靠面板自己的下留白呼吸） -->
+        <!-- 底部 24 与 MCP 那一页同口径（靠面板自己的下留白呼吸） -->
         <StackPanel Margin="25,10,25,24">
 
             <!-- 二值开关按本页规范放 Header 槽，文案由 CheckBox 自己带；卡片只补描述。E73F = 窗口字形。 -->

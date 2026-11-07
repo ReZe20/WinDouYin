@@ -15,7 +15,8 @@
     <!-- 设置的二级页：程序。页名与页签由 SettingsPage 外壳负责，这里只摆本组内容。
          Required 让 Frame 缓存页面实例：切到别的页签再回来，滚动位置与控件状态都保留。 -->
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="25,10,25,0">
+        <!-- 恢复默认设置已经并入右上角的「默认」预设，这一页不再单独摆重置块 -->
+        <StackPanel Margin="25,10,25,24">
 
             <controls:SettingsCard x:Name="StartupPageCard"
                                    x:Uid="Settings_StartupPage"
@@ -58,13 +59,6 @@
                 </ComboBox>
             </controls:SettingsCard>
 
-            <TextBlock x:Uid="Settings_ResetHeader"
-                       Style="{StaticResource BodyStrongTextBlockStyle}"
-                       Margin="5,10,0,10" />
-            <Button x:Name="ResetButton"
-                    x:Uid="Settings_ResetButton"
-                    Click="ResetSettingsButton_Click"
-                    Margin="5,10,0,110" />
         </StackPanel>
     </ScrollViewer>
 </Page>

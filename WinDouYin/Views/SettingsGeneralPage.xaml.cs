@@ -19,7 +19,6 @@ public sealed partial class SettingsGeneralPage : Page, ISettingsLocateTarget
     {
         "startup-page" => StartupPageCard,
         "theme" => ThemeCard,
-        "reset" => ResetButton,
         _ => null,
     };
 
@@ -30,25 +29,5 @@ public sealed partial class SettingsGeneralPage : Page, ISettingsLocateTarget
         ViewModel = app?.ViewModel ?? new SettingsViewModel(new ConfigService());
         InitializeComponent();
         DataContext = this;
-    }
-
-    private async void ResetSettingsButton_Click(object sender, RoutedEventArgs e)
-    {
-        var dialog = new ContentDialog
-        {
-            // 代码取带点资源名要把点换成斜杠（MRT 口径）；按字面传 "X.Y" 会抛。
-            Title = Strings.Get("Settings_ResetConfirm/Title"),
-            Content = Strings.Get("Settings_ResetConfirm/Content"),
-            PrimaryButtonText = Strings.Get("Settings_ResetConfirm/PrimaryButtonText"),
-            CloseButtonText = Strings.Get("Settings_ResetConfirm/CloseButtonText"),
-            DefaultButton = ContentDialogButton.Close,
-            RequestedTheme = App.GetPopupTheme(),
-            XamlRoot = XamlRoot
-        };
-
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-        {
-            await ViewModel.ResetAllSettingsAsync();
-        }
     }
 }
