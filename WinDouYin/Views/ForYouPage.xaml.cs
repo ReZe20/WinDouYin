@@ -127,10 +127,16 @@ public sealed partial class ForYouPage : Page
         PageA.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
         PageB.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
 
-        // 作者作品栏：点一条＝在同一条舞台上换条，栏头＝进主页，×＝收起。
+        // 作者作品栏：点一条作品 / 栏头那枚「播放作者作品列表」＝ push 二级页（视频列表换成该作者的作品）；
+        // 栏头作者那一行＝进主页，×＝收栏。
         Works.WorkSelected += OnWorkSelected;
+        Works.ChannelRequested += (_, _) => OpenAuthorChannel();
         Works.ProfileRequested += OnWorksProfileRequested;
         Works.CloseRequested += (_, _) => SetWorksOpen(false);
+
+        // 悬停预览大卡挂在页面根层的 Canvas 上：栏只负责"什么时候弹、弹哪一条"，
+        // 位置与可见性由它自己按这一层的坐标摆（Popup 那套相对父容器的偏移会跑到右侧被栏挡住）。
+        Works.PreviewHost = PreviewCard;
 
         // 带宽（设置里那条带）变了要重算 Pane：作者栏开着时它是「带宽 + 440」，
         // OpenPaneLength 已经不在 XAML 里绑定，这笔账只此一处算（见 ApplyPaneLength）。
@@ -771,16 +777,66 @@ public sealed partial class ForYouPage : Page
             return;
         }
 
-        if (_worksOpen && Works.IsShowing(secUid))
+        if (_worksOpen)
         {
-            SetWorksOpen(false);
-            return;
+            if (Works.IsShowing(secUid))
+            {
+                SetWorksOpen(false);
+                return;
+            }
+
+            // 换人：整栏换成他的作品（第二次点别人的头像，栏不闪、只换内容）
         }
 
         // 头像先用当前这条的（同一作者，图上就是同一个人），资料那一发回来再校正昵称/粉丝/作品数
         VideoItem? current = ViewModel.Current;
         Works.Open(secUid, nickname, current?.Avatar ?? string.Empty, current?.Id ?? string.Empty);
         SetWorksOpen(true);
+    }
+
+    // ===== 进「作者作品」二级页（栏顶那枚按钮 / 点栏里某一条作品） =====
+
+    /// <summary>
+    /// 栏顶那枚「播放作者作品列表」：从**正在放的这一条**进二级页。
+    /// 二级页的视频列表换成该作者的作品（<see cref="SharedVideoPage"/> 的作者模式），
+    /// 本页照旧 Suspend，退回来自动接着播原来这条（<see cref="ResumePlayback"/>）。
+    /// </summary>
+    private void OpenAuthorChannel()
+    {
+        if (Works.SecUid.Length == 0 || ViewModel.Current is not { } current)
+        {
+            return;
+        }
+
+        NavigateAuthorChannel(ToEntry(current), null);
+    }
+
+    /// <summary>
+    /// 栏里点了一条作品：同一套逻辑，只是从**那一条**进二级页（它不一定正在放）。
+    /// 整卡直接当 <see cref="VideoEntry"/> 递过去，二级页第一页取回来之前就能先播起来。
+    /// </summary>
+    private void OnWorkSelected(object? sender, VideoCard card)
+    {
+        if (card.Play.Length == 0)
+        {
+            return;
+        }
+
+        NavigateAuthorChannel(VideoEntry.From(card), null);
+    }
+
+    /// <summary>两条入口合流：带上作者身份 push 一页标准视频页；那一页的刻度条按作者作品铺。</summary>
+    private void NavigateAuthorChannel(VideoEntry entry, SharedReviewArgs? review)
+    {
+        var args = new SharedVideoArgs(entry, review)
+        {
+            AuthorSecUid = Works.SecUid,
+        };
+
+        if (!Frame.Navigate(typeof(SharedVideoPage), args))
+        {
+            MfLog.Write("app: 作者作品页导航失败 " + Works.SecUid);
+        }
     }
 
     /// <summary>
@@ -805,6 +861,8 @@ public sealed partial class ForYouPage : Page
         }
         else
         {
+            // 收栏：作者作品栏只在本页当"预览/选择器"，刻度条一直是推荐流那本账，
+            // 所以这里除了藏栏没有别的账要还（真正的二级页是 push 出去的那一页，退出由它自己 GoBack）
             Works.Close();
         }
 
@@ -842,17 +900,6 @@ public sealed partial class ForYouPage : Page
             || e.PropertyName == nameof(ViewModels.AppSettingsViewModel.PlaylistPaneOpen))
         {
             ApplyPaneLength();
-        }
-    }
-
-    /// <summary>栏里点了一条：在同一个舞台上换过去（不走 Frame，也不新建页面）。</summary>
-    private void OnWorkSelected(object? sender, VideoCard card)
-    {
-        _direction = 1;   // 与"下一条"同一个手感：从下方入
-        VideoItem? item = ViewModel.PlayExternal(card);
-        if (item is not null)
-        {
-            Works.SetPlaying(item.Id);
         }
     }
 

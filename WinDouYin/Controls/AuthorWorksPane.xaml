@@ -8,7 +8,9 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <!-- 视频页「作者作品」右栏：点右侧竖排那枚作者头像后从右缘展开，宽度由宿主页的 Pane 给（固定 440，为三列竖封面算的）。
+    <!-- 「作者作品」右栏：点右侧竖排那枚作者头像后从右缘展开，宽度由宿主页的 Pane 给（固定 440，为三列竖封面算的）。
+         这一栏在推荐页只是**预览 / 选择器**：栏顶一枚「播放作者作品列表」，点它或点下面任意一条作品，
+         都由宿主 push 一页标准视频页（那一页的视频列表换成该作者的作品）；本栏自己不换台。
          材质与舞台里那块评论面板同口径——亚克力底 + 左缘 1px 分隔线，透出播放页背景板与画面；
          不套圆角卡，因为它是一整列而不是浮层。
          条目是**竖封面卡三列**（与主页「作品」页签同一套控件与同一个封面比）：
@@ -16,7 +18,8 @@
          封面下面不再单开文字行；置顶角标左上，右上「播放中（强调色）+ 时长」一排。
          三列各 ~128 宽（440 − 左右各 12 − 滚动条 ~12 ≈ 404，UniformGridLayout 自己分），列间/行间各 10。
          卡面（圆角/描边/底/悬停浅色）由 Button 那层承担，模板里不套第二层卡。
-         点一条 = 在同一个舞台上换条（宿主接 WorkSelected），点作者那一行 = 开主页（ProfileRequested）。 -->
+         点一条作品 / 栏顶那枚按钮 = 进二级页（宿主接 WorkSelected / ChannelRequested），
+         点作者那一行 = 开主页（ProfileRequested），× = 收栏（CloseRequested）。 -->
     <UserControl.Resources>
         <!-- 与主页 ProfileCardButtonStyle 同一张：Padding/MinSize 清零，卡面交给按钮自己，
              悬停/按下就是 DefaultButtonStyle 那层浅色（卡面在模板里再套一层就把它盖住了）。 -->
@@ -41,16 +44,22 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <!-- 头：作者那一行整块可点（回主页），右边一枚收起 -->
-            <Grid Grid.Row="0"
+            <!-- 头：作者那一行整块可点（回主页），右边一枚收起。
+                 往下滚作者作品列表时整块逐像素折叠（与音乐页 `SyncHeaderWithScroll` 同一套做法）：
+                 头像 40→22、昵称 15→12、粉丝/获赞那行淡出并收掉行高，小节标题与按钮的内边距一起收。
+                 折到底这一档另换一副骨架：小节标题与整幅按钮收起，动作缩成头像右侧一枚小字按钮
+                 （见下面的 CompactChannelButton），栏头就剩一行：头像 + 昵称 + 这个 + ×。 -->
+            <Grid x:Name="AuthorHeader"
+                  Grid.Row="0"
                   Margin="8,10,8,0"
                   ColumnSpacing="4">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
@@ -62,7 +71,8 @@
                         Background="Transparent"
                         BorderThickness="0"
                         Click="OnAuthorClick">
-                    <Grid ColumnSpacing="10">
+                    <Grid x:Name="AuthorButtonGrid"
+                          ColumnSpacing="10">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
@@ -75,11 +85,13 @@
                                     VerticalAlignment="Center"
                                     Spacing="2">
                             <TextBlock x:Name="AuthorNameText"
+                                       FontSize="15"
                                        Style="{StaticResource BodyStrongTextBlockStyle}"
                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                        MaxLines="1"
                                        TextTrimming="CharacterEllipsis" />
                             <TextBlock x:Name="AuthorStatsText"
+                                       FontSize="12"
                                        Style="{StaticResource CaptionTextBlockStyle}"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                        MaxLines="1"
@@ -89,7 +101,38 @@
                     </Grid>
                 </Button>
 
-                <Button Grid.Column="1"
+                <!-- 折叠态的动作：和整幅那枚同一发（OnChannelClick），位置在头像/昵称右侧。
+                     它的宽度跟折叠进度走（展开时 0、折到底才让出自然宽，见 SyncHeaderWithScroll）：
+                     展开时这一列不占位，昵称才能一直排到右边那枚 ×；折起来时它才挤进来。
+                     透明度与整幅那枚交叉淡入淡出，见 SetCompact / SyncHeaderWithScroll。 -->
+                <Button x:Name="CompactChannelButton"
+                        Grid.Column="1"
+                        x:Uid="AuthorWorks_ChannelCompact"
+                        MinWidth="0"
+                        Padding="8,2"
+                        Margin="0,0,2,0"
+                        VerticalAlignment="Center"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Opacity="0"
+                        IsHitTestVisible="False"
+                        IsTabStop="False"
+                        Click="OnChannelClick">
+                    <StackPanel Orientation="Horizontal"
+                                Spacing="4">
+                        <TextBlock x:Uid="AuthorWorks_ChannelCompactText"
+                                   FontSize="12"
+                                   VerticalAlignment="Center"
+                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                        <FontIcon FontSize="10"
+                                  Glyph="&#xE72A;"
+                                  VerticalAlignment="Center"
+                                  Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                    </StackPanel>
+                </Button>
+
+                <!-- 收起这一栏（刻度条一直是推荐流那本账，收栏不改变它） -->
+                <Button Grid.Column="2"
                         x:Uid="AuthorWorks_Close"
                         Width="28"
                         Height="28"
@@ -104,15 +147,19 @@
                 </Button>
             </Grid>
 
-            <!-- 小节标题：左边「作者作品」，右边作者的作品总数（取到资料才有） -->
-            <Grid Grid.Row="1"
+            <!-- 小节标题：左边「作者作品」，右边作者的作品总数（取到资料才有）。
+                 与作者行一起折叠：字号 14→12、上下留白 14/10→4/4。 -->
+            <Grid x:Name="SectionRow"
+                  Grid.Row="1"
                   Margin="16,14,16,10"
                   ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Uid="AuthorWorks_Title"
+                <TextBlock x:Name="SectionTitle"
+                           x:Uid="AuthorWorks_Title"
+                           FontSize="14"
                            Style="{StaticResource BodyStrongTextBlockStyle}"
                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                            VerticalAlignment="Center" />
@@ -124,14 +171,40 @@
                            Visibility="Collapsed" />
             </Grid>
 
+            <!-- 进二级页：栏里这份只当预览/选择器，按这枚才把「视频列表换成该作者的作品」那一页打开
+                 （点下面的作品卡也是同一个去处，只是从那条起播）。 -->
+            <Button x:Name="ChannelButton"
+                    Grid.Row="2"
+                    x:Uid="AuthorWorks_Channel"
+                    Margin="12,0,12,10"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch"
+                    Click="OnChannelClick">
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Uid="AuthorWorks_ChannelText"
+                               VerticalAlignment="Center" />
+                    <FontIcon Grid.Column="1"
+                              FontSize="11"
+                              Glyph="&#xE72A;"
+                              VerticalAlignment="Center"
+                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Grid>
+            </Button>
+
             <!-- 作品墙：竖封面卡片三列（与主页「作品」页签同一套控件——ItemsRepeater + UniformGridLayout，
                  同一个 3:4 封面比 1.335）。ListView 那版是横向 16:9 大卡，320 宽的栏里一屏只放得下两张，
                  封面还是竖视频裁出来的横条，这一版换掉。
                  栏宽随后按用户要求加到 440 好放下三列：三列标题压在封面渐变上仍看得清（每格 ~128）。
                  卡面（圆角/描边/底）交给 Button 那层，悬停才是系统那层浅色反馈（与主页 ProfileCardButtonStyle 同源）。 -->
-            <Grid Grid.Row="2">
+            <Grid Grid.Row="3">
+                <!-- 列表贴到底：底边不留内边距，也不再有「正在往下取…」那一行（2026-11-07 用户要求去掉）。
+                     续页仍在滚到离底 240 时静默进行，到头就停，不写字。 -->
                 <ScrollViewer x:Name="Scroll"
-                              Padding="12,0,12,4"
+                              Padding="12,0,12,0"
                               HorizontalScrollBarVisibility="Disabled"
                               VerticalScrollBarVisibility="Auto">
                     <ItemsRepeater x:Name="List">
@@ -149,7 +222,8 @@
                                     <Button Style="{StaticResource AuthorWorkCardStyle}"
                                             Tag="{x:Bind}"
                                             Click="OnCardClick"
-                                            ToolTipService.ToolTip="{x:Bind Title}">
+                                            PointerEntered="OnCardPointerEntered"
+                                            PointerExited="OnCardPointerExited">
                                         <!-- 封面即整张卡：标题直接压在封面底部的渐变上（2026-11-06 用户定的形态），
                                              封面下面不再单开两行字。白字压图得有层底，不然浅色封面看不清；
                                              渐变从透明到 80% 黑，最上面 14 留给字的第一行透气。 -->
@@ -267,26 +341,11 @@
                 </StackPanel>
             </Grid>
 
-            <!-- 底：续页那一格。取着时是环 + 一句话，取完了就是一句「没有更多了」 -->
-            <Grid Grid.Row="3"
-                  Height="32"
-                  Margin="16,0,16,8">
-                <StackPanel x:Name="MoreRow"
-                            Orientation="Horizontal"
-                            Spacing="6"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
-                            Visibility="Collapsed">
-                    <ProgressRing x:Name="MoreRing"
-                                  Width="14"
-                                  Height="14"
-                                  IsActive="False" />
-                    <TextBlock x:Name="MoreText"
-                               Style="{StaticResource CaptionTextBlockStyle}"
-                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                               VerticalAlignment="Center" />
-                </StackPanel>
-            </Grid>
+            <!-- 悬停预览大卡不摆在这一栏里：它挂在宿主页（ForYouPage）根层的 Canvas 上，
+                 由 .cs 通过 PreviewHost 拿到引用后按「栏左边缘 − 卡宽 − 间隙」定位。
+                 这栏本身是被 SplitView.Pane 装着的一列，任何放在这里的浮层都会以栏为原点定位，
+                 往左摆不出去（Popup 的 HorizontalOffset 就是相对直接父容器，实测被推到右侧被栏挡住）。
+                 指针事件在 PreviewHost 的 setter 里挂，滚轮由 OnGrowWheel 转给列表的 ScrollViewer。 -->
         </Grid>
     </Border>
 </UserControl>

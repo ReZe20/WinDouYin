@@ -241,6 +241,21 @@
   <data name="AuthorWorks_Close.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>收起作者作品</value>
   </data>
+  <data name="AuthorWorks_ChannelText.Text" xml:space="preserve">
+    <value>播放作者作品列表</value>
+  </data>
+  <data name="AuthorWorks_Channel.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>播放作者作品列表，视频列表换成该作者的作品</value>
+  </data>
+  <data name="AuthorWorks_ChannelCompactText.Text" xml:space="preserve">
+    <value>播放作者作品列表</value>
+  </data>
+  <data name="AuthorWorks_ChannelCompact.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>播放作者作品列表，视频列表换成该作者的作品</value>
+  </data>
+  <data name="AuthorWorks_ChannelCompact.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>播放作者作品列表，视频列表换成该作者的作品</value>
+  </data>
   <data name="AuthorWorks_OpenProfile.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>打开作者主页</value>
   </data>
