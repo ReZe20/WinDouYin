@@ -63,6 +63,13 @@ public partial class SettingsViewModel : ObservableObject
         }
 
         if (_isBatchUpdating) return;
+
+        // 在默认 / 游戏下动了设置：派生一份「自定义」把改动装进去（见 SettingsViewModel.Presets）
+        if (IsPresetSettingProperty(e.PropertyName))
+        {
+            OnPresetSettingChanged();
+        }
+
         _ = SaveAsync();
     }
 
@@ -74,6 +81,7 @@ public partial class SettingsViewModel : ObservableObject
 
         _isBatchUpdating = true;
         _settings = await _configService.LoadAsync();
+        await LoadPresetsAsync();
         ApplySettingsToViewModels();
         _isBatchUpdating = false;
 
@@ -81,19 +89,7 @@ public partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(string.Empty);
     }
 
-    /// <summary>恢复默认：装载默认模型后统一存一次，并全量刷新级联项。</summary>
-    public async Task ResetAllSettingsAsync()
-    {
-        _isBatchUpdating = true;
-        _settings = new AppSettings();
-        ApplySettingsToViewModels();
-        _isBatchUpdating = false;
-
-        await SaveAsync();
-        OnPropertyChanged(string.Empty);
-    }
-
-    /// <summary>把 _settings 的当前值填充到所有子 VM（InitializeAsync 与 ResetAllSettingsAsync 共用）。</summary>
+    /// <summary>把 _settings 的当前值填充到所有子 VM。</summary>
     private void ApplySettingsToViewModels()
     {
         AppSettingsVM.LoadFrom(_settings);
@@ -133,6 +129,9 @@ public partial class SettingsViewModel : ObservableObject
             {
                 _saveSemaphore.Release();
             }
+
+            // 当前选中的是自定义配置时，同一拍把它的快照也刷掉
+            await PersistActiveCustomPresetAsync();
         }
         finally
         {

@@ -53,7 +53,6 @@ public sealed partial class SettingsShortcutsPage : Page, ISettingsLocateTarget
         "shortcut-function" => FunctionRows,
         "shortcut-playback" => PlaybackRows,
         "shortcut-global" => GlobalRows,
-        "shortcut-reset" => ResetButton,
         _ => null,
     };
 
@@ -126,26 +125,6 @@ public sealed partial class SettingsShortcutsPage : Page, ISettingsLocateTarget
         {
             row.IsCapturing = false;
             _capturing = null;
-        }
-    }
-
-    private async void OnResetClick(object sender, RoutedEventArgs e)
-    {
-        var dialog = new ContentDialog
-        {
-            // 代码取带点资源名要把点换成斜杠（MRT 口径）
-            Title = Strings.Get("Settings_ShortcutResetConfirm/Title"),
-            Content = Strings.Get("Settings_ShortcutResetConfirm/Content"),
-            PrimaryButtonText = Strings.Get("Settings_ShortcutResetConfirm/PrimaryButtonText"),
-            CloseButtonText = Strings.Get("Settings_ShortcutResetConfirm/CloseButtonText"),
-            DefaultButton = ContentDialogButton.Close,
-            RequestedTheme = App.GetPopupTheme(),
-            XamlRoot = XamlRoot,
-        };
-
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-        {
-            ViewModel.AppSettingsVM.ResetShortcutKeys();
         }
     }
 }

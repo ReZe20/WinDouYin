@@ -10,7 +10,7 @@
 
     <!--
         设置页现在是两级结构：
-        · 一级：页名（设置）；
+        · 一级：页名（设置）＋ 右上角的设置配置（默认 / 游戏 / 自建，改内置档会自动派生自定义）；
         · 二级：SelectorBar 选页 + 下方 Frame 打开具体二级页。
         SelectorBarItem 只当表头用、不挂内容；二级页是真正的 Page（NavigationCacheMode=Required），
         由 Frame 缓存实例，切页签回来时控件与滚动位置都还在。
@@ -30,6 +30,54 @@
                    VerticalAlignment="Bottom"
                    Margin="30,0,0,6" />
 
+        <!-- 右上角：设置配置（预设）。内置默认 / 游戏只读，改任一格会自动派生一份「自定义」 -->
+        <StackPanel Grid.Row="0"
+                    Orientation="Horizontal"
+                    Spacing="8"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Bottom"
+                    Margin="0,0,25,6">
+            <TextBlock x:Uid="Settings_PresetLabel"
+                       VerticalAlignment="Center"
+                       Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <DropDownButton x:Name="PresetButton" MinWidth="112">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon Glyph="&#xE74E;" FontSize="14" VerticalAlignment="Center" />
+                    <TextBlock Text="{x:Bind ViewModel.ActivePresetName, Mode=OneWay}"
+                               MaxWidth="180"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+                <DropDownButton.Flyout>
+                    <MenuFlyout Opening="OnPresetMenuOpening" Opened="ThemeRefresh_Opened" />
+                </DropDownButton.Flyout>
+            </DropDownButton>
+
+            <!-- 功能性动作不进预设菜单：新建独立一颗，重命名/删除收在「更多」里 -->
+            <Button x:Name="PresetAddButton" Padding="7" Click="OnPresetAdd">
+                <FontIcon Glyph="&#xE710;" FontSize="14" />
+                <ToolTipService.ToolTip>
+                    <ToolTip>
+                        <TextBlock x:Uid="Settings_PresetAddTip" />
+                    </ToolTip>
+                </ToolTipService.ToolTip>
+            </Button>
+            <Button x:Name="PresetMoreButton"
+                    Padding="7"
+                    IsEnabled="{x:Bind ViewModel.ActivePresetIsCustom, Mode=OneWay}">
+                <FontIcon Glyph="&#xE712;" FontSize="14" />
+                <ToolTipService.ToolTip>
+                    <ToolTip>
+                        <TextBlock x:Uid="Settings_PresetMoreTip" />
+                    </ToolTip>
+                </ToolTipService.ToolTip>
+                <Button.Flyout>
+                    <MenuFlyout Opening="OnPresetActionsOpening" Opened="ThemeRefresh_Opened" />
+                </Button.Flyout>
+            </Button>
+        </StackPanel>
+
         <!-- 左侧与内容 25 对齐；表头字阶/间距交给系统 SelectorBar -->
         <SelectorBar x:Name="Tabs"
                      Grid.Row="1"
@@ -44,5 +92,24 @@
 
         <!-- 二级页宿主：页类型由 SelectorBar 选择，Required 缓存实例 -->
         <Frame x:Name="PageHost" Grid.Row="2" />
+
+        <!-- 新建 / 重命名配置共用的命名框；重名与空名在 PrimaryButtonClick 里拦下 -->
+        <ContentDialog x:Name="PresetNameDialog"
+                       Grid.RowSpan="3"
+                       x:Uid="Settings_PresetNameDialog"
+                       DefaultButton="Primary"
+                       PrimaryButtonClick="OnPresetNameDialogPrimary">
+            <StackPanel MinWidth="300" Spacing="10">
+                <TextBox x:Name="PresetNameBox"
+                         x:Uid="Settings_PresetNameBox"
+                         MaxLength="24"
+                         TextChanged="OnPresetNameBoxChanged" />
+                <TextBlock x:Name="PresetNameError"
+                           x:Uid="Settings_PresetNameInvalid"
+                           Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                           Visibility="Collapsed" />
+            </StackPanel>
+        </ContentDialog>
     </Grid>
 </Page>

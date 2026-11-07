@@ -40,7 +40,7 @@ public static class Strings
             return text;
         }
 
-        // WinUI 档的取串点用 "/" 表示 resw 里的点分子树（如 Settings_ResetConfirm/Title），
+        // WinUI 档的取串点用 "/" 表示 resw 里的点分子树（如 Settings_PresetNameDialog/Title），
         // Uno 这张表按原始 name 存键，这里补一次分隔符换算，两档共用同一批调用点。
         return Table.TryGetValue(key.Replace('/', '.'), out text) ? text : key;
     }

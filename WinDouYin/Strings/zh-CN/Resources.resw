@@ -340,24 +340,6 @@
   <data name="Settings_ShortcutConflict_Format" xml:space="preserve">
     <value>与「{0}」共用同一个键，这一改没有生效。</value>
   </data>
-  <data name="Settings_ShortcutResetButton.Content" xml:space="preserve">
-    <value>恢复默认</value>
-  </data>
-  <data name="Settings_ShortcutResetHint.Text" xml:space="preserve">
-    <value>把这张表上的键位全部退回默认（官网那几组照抖音网页版推荐页）。</value>
-  </data>
-  <data name="Settings_ShortcutResetConfirm.Title" xml:space="preserve">
-    <value>恢复默认快捷键</value>
-  </data>
-  <data name="Settings_ShortcutResetConfirm.Content" xml:space="preserve">
-    <value>这张表上的键位会全部退回默认，改过的键不保留。这一步立即写入设置。</value>
-  </data>
-  <data name="Settings_ShortcutResetConfirm.PrimaryButtonText" xml:space="preserve">
-    <value>恢复默认</value>
-  </data>
-  <data name="Settings_ShortcutResetConfirm.CloseButtonText" xml:space="preserve">
-    <value>取消</value>
-  </data>
   <data name="Settings_SoundGroup.Text" xml:space="preserve">
     <value>声音</value>
   </data>
@@ -537,24 +519,6 @@
   </data>
   <data name="Settings_HardwareDecoding.Description" xml:space="preserve">
     <value>关闭后改用 libVLC 软解，兼容性更好、更吃内存和 CPU；切换会重新加载当前视频</value>
-  </data>
-  <data name="Settings_ResetHeader.Text" xml:space="preserve">
-    <value>重置设置</value>
-  </data>
-  <data name="Settings_ResetButton.Content" xml:space="preserve">
-    <value>恢复默认设置</value>
-  </data>
-  <data name="Settings_ResetConfirm.Title" xml:space="preserve">
-    <value>恢复所有默认设置？</value>
-  </data>
-  <data name="Settings_ResetConfirm.Content" xml:space="preserve">
-    <value>所有设置将回到默认值，此操作无法撤销。</value>
-  </data>
-  <data name="Settings_ResetConfirm.PrimaryButtonText" xml:space="preserve">
-    <value>重置</value>
-  </data>
-  <data name="Settings_ResetConfirm.CloseButtonText" xml:space="preserve">
-    <value>取消</value>
   </data>
   <data name="TitleBar_Account" xml:space="preserve">
     <value>账号</value>
@@ -2395,5 +2359,71 @@
   </data>
   <data name="Settings_McpAdminFailedNoDetail" xml:space="preserve">
     <value>操作失败（退出码 {0}），没有可用说明。</value>
+  </data>
+  <data name="Settings_PresetLabel.Text" xml:space="preserve">
+    <value>预设</value>
+  </data>
+  <data name="Settings_PresetDefault" xml:space="preserve">
+    <value>默认</value>
+  </data>
+  <data name="Settings_PresetGame" xml:space="preserve">
+    <value>游戏</value>
+  </data>
+  <data name="Settings_PresetAutoName" xml:space="preserve">
+    <value>自定义</value>
+  </data>
+  <data name="Settings_PresetAutoNameFormat" xml:space="preserve">
+    <value>自定义 {0}</value>
+  </data>
+  <data name="Settings_PresetAddTip.Text" xml:space="preserve">
+    <value>新建配置</value>
+  </data>
+  <data name="Settings_PresetMoreTip.Text" xml:space="preserve">
+    <value>重命名或删除当前配置</value>
+  </data>
+  <data name="Settings_PresetAddTitle" xml:space="preserve">
+    <value>新建配置</value>
+  </data>
+  <data name="Settings_PresetRename" xml:space="preserve">
+    <value>重命名当前配置…</value>
+  </data>
+  <data name="Settings_PresetRenameTitle" xml:space="preserve">
+    <value>重命名配置</value>
+  </data>
+  <data name="Settings_PresetDelete" xml:space="preserve">
+    <value>删除当前配置</value>
+  </data>
+  <data name="Settings_PresetDeleteTitle" xml:space="preserve">
+    <value>删除当前配置？</value>
+  </data>
+  <data name="Settings_PresetDeleteContent" xml:space="preserve">
+    <value>删除后将回到「默认」配置，此操作无法撤销。</value>
+  </data>
+  <data name="Settings_PresetDeleteAction" xml:space="preserve">
+    <value>删除</value>
+  </data>
+  <data name="Settings_PresetCancel" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="Settings_PresetToolTip" xml:space="preserve">
+    <value>切换设置配置；在默认或游戏下修改设置会自动生成一份自定义配置</value>
+  </data>
+  <data name="Settings_PresetNameDialog.Title" xml:space="preserve">
+    <value>新建配置</value>
+  </data>
+  <data name="Settings_PresetNameDialog.PrimaryButtonText" xml:space="preserve">
+    <value>确定</value>
+  </data>
+  <data name="Settings_PresetNameDialog.CloseButtonText" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="Settings_PresetNameBox.Header" xml:space="preserve">
+    <value>配置名称</value>
+  </data>
+  <data name="Settings_PresetNameBox.PlaceholderText" xml:space="preserve">
+    <value>例如：夜间、专注</value>
+  </data>
+  <data name="Settings_PresetNameInvalid.Text" xml:space="preserve">
+    <value>请输入不与现有配置重复的名称。</value>
   </data>
 </root>

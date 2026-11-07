@@ -599,19 +599,6 @@ public partial class AppSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(ShortcutKeys));
     }
 
-    /// <summary>恢复默认：清掉改键账，已经搭出来的行整盘回写；落盘交给外层那套防抖。</summary>
-    public void ResetShortcutKeys()
-    {
-        _shortcutKeys.Clear();
-        _shortcutRepairNotes.Clear();
-        ApplyShortcutGroup(_shortcutInteraction);
-        ApplyShortcutGroup(_shortcutFunction);
-        ApplyShortcutGroup(_shortcutPlayback);
-        ApplyShortcutGroup(_shortcutGlobal);
-
-        OnPropertyChanged(nameof(ShortcutKeys));
-    }
-
     /// <summary>
     /// 主窗注册系统热键时来取这一份：动作 Tag + 当前生效的组合串。
     /// 只认「账里有且合法」的值，别的都被 <see cref="EffectiveShortcutKey"/> 收敛回默认。
