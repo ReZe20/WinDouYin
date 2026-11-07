@@ -34,7 +34,10 @@
             PlaylistGrowCard 的 RightGap=36（带 26 + 10 缝）仍按带左缘定位，不跟着杠挪。
 
             2026-11-06 追加「作者作品」栏：点视频右侧竖排那枚作者头像，Pane 从 26/36 变成 26/36 + 440，
-            窄带内侧多出一列作者作品（见 Controls\AuthorWorksPane）；收起后又回到原带宽。
+            窄带内侧多出一列作者作品（见 Controls\AuthorWorksPane）。
+            2026-11-07 定稿：这一栏在本页只是**预览 / 选择器**——刻度条始终是推荐流那本账；
+            栏顶那枚「播放作者作品列表」或点栏里某条作品才 push 一页标准视频页（SharedVideoPage 的作者模式，
+            那一页的视频列表＝该作者的作品），退回来自动接着播本页原来那条。
             因此 OpenPaneLength 与 IsPaneOpen 都不再 x:Bind（要让位给"基础带宽 + 作者栏"这笔账，
             并且「关闭」档里点作者头像也得把 Pane 撑开），改成 code-behind 的 ApplyPaneLength() 一处算——
             设置里换档与作者栏开合都走它。另外三页（关注 / 朋友 / 分享）没有这栏，仍照旧 x:Bind。
@@ -112,5 +115,15 @@
                                    Visibility="{x:Bind Settings.AppSettingsVM.PlaylistCardVisibility, Mode=OneWay}"
                                    HorizontalAlignment="Stretch"
                                    VerticalAlignment="Stretch" />
+
+        <!-- 「作者作品」栏的悬停预览大卡：放在 Host 根层最后（Z 序最高），用 Canvas 定位到侧栏左边。
+             不用 Popup：它的 HorizontalOffset 是相对**直接父容器**（栏内那层 Grid）算的，
+             拿窗口坐标去摆会被推到栏内右侧、被栏挡住。Canvas 与 Host 同一坐标系，
+             AuthorWorksPane 用 TransformToVisual(这一层) 换算，位置就不会跑偏。
+             Canvas 不铺底色，卡片收起时空白区不吃命中，滚轮换台与拖拽不受影响。 -->
+        <Canvas x:Name="PreviewLayer">
+            <controls:AuthorWorkGrowCard x:Name="PreviewCard"
+                                         Visibility="Collapsed" />
+        </Canvas>
     </Grid>
 </Page>

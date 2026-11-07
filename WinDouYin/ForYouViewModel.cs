@@ -157,43 +157,6 @@ public sealed partial class ForYouViewModel : ObservableObject
         PrefetchIfNearEnd();
     }
 
-    /// <summary>
-    /// 从「作者作品」栏点进来的一条：不在推荐流里就插到当前条后面再跳过去，已经在流里就直接跳。
-    ///
-    /// 为什么不直接 <c>Bind</c> 到舞台上：<see cref="Current"/> 是这一页唯一的账本，
-    /// 舞台、右缘刻度条、下一条预载、浏览历史全按它走；绕开它换条，下一次滚轮就会跳回原来的位置。
-    /// 插在当前条后面（而不是塞到队尾）是让"上一条 / 下一条"贴着用户刚才看的地方。
-    /// 返回落下的是哪一条；这条没有可播地址就什么都不做，返回 null。
-    /// </summary>
-    public VideoItem? PlayExternal(VideoCard card)
-    {
-        if (card.Play.Length == 0)
-        {
-            return null;
-        }
-
-        int existing = _items.FindIndex(v => string.Equals(v.Id, card.Id, StringComparison.Ordinal));
-        if (existing >= 0)
-        {
-            GoToIndex(existing);
-            return _items[existing];
-        }
-
-        VideoItem item = ItemOf(card);
-        int at = Math.Clamp(_index + 1, 0, _items.Count);
-        _items.Insert(at, item);
-
-        // 与取数那一路同口径：进过流就算看过，下次服务端别再把它当新条目推回来
-        _seenIds.Add(card.Id);
-        _history.Add(card.Id);
-        SaveHistory();
-
-        _index = at;
-        Current = item;
-        PrefetchIfNearEnd();
-        return item;
-    }
-
     // 播放层没有可订阅的失败事件，那就在状态文本里带上方括号位置：
     // 黑屏但方括号有数字 = 地址已下发、是播放器的问题；没有数字 = 压根没取到可播条目
     partial void OnCurrentChanged(VideoItem? value)

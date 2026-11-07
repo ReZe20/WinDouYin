@@ -28,6 +28,13 @@ public sealed record SharedVideoArgs(
     /// 用户手动开/关过之后以共享设置里的记忆为准，手动选择覆盖入口默认。
     /// </summary>
     public bool OpenComments { get; init; }
+
+    /// <summary>
+    /// 作者作品入口：非空＝这一页是「作者作品」二级页，右缘刻度条与换台上下文都换成该作者的作品
+    /// （<c>aweme/post</c>，一页 18、走到末尾续页）。空串＝普通入口（消息分享 / 搜索 / 主页 / 音乐 / 短剧），
+    /// 行为与以前一模一样。
+    /// </summary>
+    public string AuthorSecUid { get; init; } = string.Empty;
 }
 
 /// <summary>面板向宿主请求打开分享卡时携带的数据；Context 是当前会话里已加载的分享视频顺序。</summary>
@@ -78,6 +85,21 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
     /// <summary>历史链上的上一条：pre_item_id 照本次来访的浏览顺序串。</summary>
     private string _historyPrevId = "";
 
+    /// <summary>「作者作品」二级页：非空时播放列表按这个人的作品走（推荐页作者作品栏 push 进来的那一趟）。</summary>
+    private string _authorSecUid = string.Empty;
+
+    /// <summary>作者作品的第一页一进来连取几页：尽量把"正在放的那条"对上号，刻度条一亮就在正确的位置。</summary>
+    private const int AuthorFirstPages = 3;
+
+    private const int AuthorPageSize = 18;
+
+    private long _authorCursor;
+    private bool _authorHasMore;
+    private bool _authorLoading;
+
+    /// <summary>滚到已取到的末尾时记下方向：续页回来接上了就补这一格（0＝没有待补的）。</summary>
+    private int _authorMorePending;
+
     /// <summary>
     /// 全应用共享的设置视图模型：播放页背景板那层材质经它 x:Bind（与推荐页、<see cref="VideoPage.Settings"/>
     /// 同一个实例）。本页自己不写这枚值，只把它接到 <see cref="Controls.StageBackdropLayer"/>。
@@ -118,6 +140,9 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         // 右侧「上下按钮」那一档：两枚箭头只报方向，换台仍走下面那条滚轮/键盘路径。
         Steps.DirectionRequested += OnPlaylistStepRequested;
         Playlist.MarkClicked += (object? origin, int index) => _ = SwitchToIndex(index);
+
+        // Esc 退回上一级：只在作者作品二级页认（普通入口的 Esc 不归本页）
+        AddHandler(PreviewKeyDownEvent, new KeyEventHandler(OnPageKeyDown), true);
 
         // 清屏只有舞台知道，这一列画在舞台之外看不见，得跟着收。只认前台那页的：
         // 幕外页留的是它上一次上场时的旧档，拿它说话会把正在放的那一页摆错。
@@ -184,6 +209,13 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         _switching = false;
         Args = args;
 
+        // 作者作品二级页：这一趟的播放列表按该作者的作品走（普通入口是空串，后面一切照旧）
+        _authorSecUid = args.AuthorSecUid;
+        _authorCursor = 0;
+        _authorHasMore = args.AuthorSecUid.Length > 0;
+        _authorLoading = false;
+        _authorMorePending = 0;
+
         // 视频列表 = 这条消息所在的会话里已加载的分享视频（按聊天时间顺序）；
         // 没有上下文就退化成"只有这一条"。
         _cache.Clear();
@@ -229,6 +261,13 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         UpdatePlaylistRail();
 
         _ = PrepareBackAsync(1);
+
+        // 作者作品二级页：把播放列表整本换成该作者的作品（先连取几页，让正在放的那条对上号）。
+        // 舞台已经在放 Args.Video 了，这一发只在后面铺列表，不挡画面。
+        if (_authorSecUid.Length > 0)
+        {
+            _ = LoadAuthorWorksAsync(_authorSecUid, reset: true, AuthorFirstPages);
+        }
 
         // 等 DPs 落下去再开评论，否则 MfStageControl 还拿着空 ItemId。
         DispatcherQueue.TryEnqueue(TryOpenComments);
@@ -330,6 +369,140 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
             collected: i => VideoPage.IsCollectedInSession(_context[i].VideoId));
     }
 
+    // ===== 作者作品二级页：视频列表换成该作者的作品 =====
+
+    /// <summary>
+    /// 取该作者的作品铺进上下文（<c>aweme/post</c>，一页 18）。
+    /// <para><paramref name="reset"/>＝刚进页：新建一本，连取 <paramref name="maxPages"/> 页，
+    /// 直到把"正在放的那条"对上号（对上了刻度条一亮就在正确位置），**取齐了再一次性换掉**旧账——
+    /// 中途用户滚轮换台，走的还是原来那本，不会出现"账已清空、索引悬空"的那一拍。</para>
+    /// <para>不 reset＝滚到已取到的末尾时续一页，直接接在账尾；整卡顺手塞进 <see cref="_cache"/>，
+    /// 换台不必再为每一条打一发详情（这一发已经把播放地址给全了）。</para>
+    /// </summary>
+    private async Task LoadAuthorWorksAsync(string secUid, bool reset, int maxPages)
+    {
+        if (_authorLoading || _left)
+        {
+            return;
+        }
+
+        _authorLoading = true;
+        try
+        {
+            List<SharedVideoRef> fresh = reset ? [] : _context;
+            if (reset)
+            {
+                _authorCursor = 0;
+                _authorHasMore = true;
+            }
+
+            for (int page = 0; page < maxPages && _authorHasMore; page++)
+            {
+                long cursor = _authorCursor;
+                UserPostPage result = await Task.Run(
+                    () => Douyin.Feed.UserPostsAsync(secUid, cursor, AuthorPageSize, CancellationToken.None));
+
+                // 页面被别的入口复用、或者人已经走开：这一发作废（作者换了 / 页面离场）
+                if (_left || !string.Equals(_authorSecUid, secUid, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                _authorCursor = result.MaxCursor;
+                _authorHasMore = result.HasMore;
+
+                foreach (VideoCard card in result.Items)
+                {
+                    // 这一本账要"点一下就播"：没有直链的（图文帖）列进来只会点了没反应
+                    if (card.Id.Length == 0 || card.Play.Length == 0 || FindRef(fresh, card.Id) >= 0)
+                    {
+                        continue;
+                    }
+
+                    _cache[card.Id] = VideoEntry.From(card);
+                    fresh.Add(new SharedVideoRef(card.Id, null));
+                }
+
+                if (FindRef(fresh, Args.Video.Id) >= 0)
+                {
+                    break;   // 正在放的那条已经对上号，后面的等续页
+                }
+            }
+
+            int at = FindRef(fresh, Args.Video.Id);
+            if (at < 0 && reset)
+            {
+                // 老视频不在这几页里（作者作品多、它排在后面）：顶到最前，画面不动、刻度条亮第一根
+                fresh.Insert(0, new SharedVideoRef(Args.Video.Id, Args.Review));
+                at = 0;
+            }
+
+            if (reset)
+            {
+                _context.Clear();
+                _context.AddRange(fresh);
+            }
+
+            if (at >= 0)
+            {
+                _index = at;
+            }
+
+            UpdatePlaylistRail();
+
+            // 幕外那页照新上下文预热下一条（正在滑页/切条时让那次收尾自己算）
+            if (!_switching && _board is null)
+            {
+                _ = PrepareBackAsync(1);
+            }
+
+            // 上一次滚到末尾那一下，用户其实是想换条：这一页接上了就补给他，不用再滚第二下
+            if (_authorMorePending != 0)
+            {
+                int direction = _authorMorePending;
+                _authorMorePending = 0;
+                if (_index + direction >= 0 && _index + direction < _context.Count)
+                {
+                    _ = SwitchAsync(direction);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 作者作品取数抛了 " + ex.GetType().Name + " · " + ex.Message);
+        }
+        finally
+        {
+            _authorLoading = false;
+        }
+    }
+
+    private static int FindRef(List<SharedVideoRef> list, string id)
+    {
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (string.Equals(list[i].VideoId, id, StringComparison.Ordinal))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>Esc 退回上一级（只在作者作品二级页认；别的入口 Esc 仍归舞台/别处）。</summary>
+    private void OnPageKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (_authorSecUid.Length > 0 && e.Key == Windows.System.VirtualKey.Escape)
+        {
+            e.Handled = true;
+            if (Frame.CanGoBack)
+            {
+                Frame.GoBack();
+            }
+        }
+    }
+
     /// <summary>刻度条那一杠 = 上下文里第 index 条。本页只有相对切换，绝对落位换算成方向差递给它；
     /// 同值与越界在这里挡掉——SwitchAsync 拿到 0 会"切到自己"那一发白走一遍。</summary>
     private Task SwitchToIndex(int index) =>
@@ -346,8 +519,20 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         }
 
         int target = _index + direction;
-        if (target < 0 || target >= _context.Count)
+        if (target < 0)
         {
+            return;
+        }
+
+        if (target >= _context.Count)
+        {
+            // 作者作品二级页：走到已取到的末尾就再取一页，回来补这一格
+            if (_authorSecUid.Length > 0 && _authorHasMore && !_authorLoading)
+            {
+                _authorMorePending = direction;
+                _ = LoadAuthorWorksAsync(_authorSecUid, reset: false, maxPages: 1);
+            }
+
             return;
         }
 
@@ -373,7 +558,13 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
             _index = target;
             UpdatePlaylistRail();
-            Args = new SharedVideoArgs(video, reference.ReviewArgs, _context) { OpenComments = Args.OpenComments };
+            Args = new SharedVideoArgs(video, reference.ReviewArgs, _context)
+            {
+                OpenComments = Args.OpenComments,
+
+                // 作者身份要跟着走：作者作品二级页里换条只是换视频，播放列表还是这个人的
+                AuthorSecUid = _authorSecUid,
+            };
             ReportHistory(video);
             sliding = StartSwitch(direction);
         }
