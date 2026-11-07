@@ -245,4 +245,11 @@ public class AppSettings
 
     /// <summary>MCP 总开关：关掉后 AI 客户端拉起的 MCP 会直接退出；客户端里已有的配置不删。</summary>
     public bool McpEnabled { get; set; } = true;
+
+    /// <summary>
+    /// 快捷键改键账：动作 Tag（见 <see cref="ShortcutActions"/>）→ 新键，<b>只存与官网默认不同的那几条</b>。
+    /// 空字典＝整张表照官网默认走，这样以后默认键调整了老配置不会被钉在旧值上。
+    /// 官网钉死的那四枚（音量/上下翻页/快进快退/暂停）不进这本账。
+    /// </summary>
+    public Dictionary<string, string> ShortcutKeys { get; set; } = [];
 }

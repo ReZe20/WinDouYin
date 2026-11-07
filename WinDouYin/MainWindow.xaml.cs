@@ -8,7 +8,9 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Navigation;
 using Windows.Graphics;
+using Windows.Media.Playback;
 using WinDouYin.Controls;
 using WinDouYin.Contracts;
 using WinDouYin.Service;
@@ -129,6 +131,18 @@ public sealed partial class MainWindow : Window
         NavigateTo(startup);
         App.Log("MW: 起始站已导航 " + startup.Tag);
         Nav.ItemInvoked += Nav_ItemInvoked;
+
+#if !HAS_UNO
+        // 系统级热键：挂主窗 HWND 之后按当前设置注册一轮；页面里改键/恢复默认再整盘重注册
+        GlobalHotkeys.Attach(this);
+        GlobalHotkeys.Pressed += OnGlobalHotkeyPressed;
+        App.Settings.PropertyChanged += OnShortcutKeysChanged;
+        ContentFrame.Navigated += OnContentFrameNavigatedForShortcutSettings;
+        ApplyGlobalHotkeys(initial: true);
+
+        // 启动那轮有注册失败的，等首屏落定后像微信那样提示一次，并给一个"去重设"入口
+        RootLayout.Loaded += OnRootLayoutLoadedForHotkeyPrompt;
+#endif
 
 #if HAS_UNO
         // Skia 档不开这条：Uno 的 X11 后端会随扩展标题栏把 Motif 的 decorations 下成 0（本机实测
@@ -275,6 +289,13 @@ public sealed partial class MainWindow : Window
         // 当前号的会话与 guard 材料也在这儿落一次——切号过程中攒的新 cookie 不该只留在内存里。
         Closed += (_, _) =>
         {
+#if !HAS_UNO
+            GlobalHotkeys.Pressed -= OnGlobalHotkeyPressed;
+            App.Settings.PropertyChanged -= OnShortcutKeysChanged;
+            ContentFrame.Navigated -= OnContentFrameNavigatedForShortcutSettings;
+            RootLayout.Loaded -= OnRootLayoutLoadedForHotkeyPrompt;
+            GlobalHotkeys.Dispose();
+#endif
             VideoDiskCache.Flush();
             Douyin.Feed.PersistCurrentAccountNow();
             MiniPlayerWindow.Current?.CloseWithoutReturn();
@@ -330,6 +351,262 @@ public sealed partial class MainWindow : Window
         ContentFrame.BackStack.Clear();
         SyncTitleBarBack();
     }
+
+#if !HAS_UNO
+
+    private IReadOnlyList<HotkeyFailure> _startupHotkeyFailures = [];
+    private bool _hotkeyConflictPromptShown;
+    private bool _pendingShortcutSettings;
+
+    private void OnShortcutKeysChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AppSettingsViewModel.ShortcutKeys))
+        {
+            ApplyGlobalHotkeys();
+        }
+    }
+
+    /// <summary>把当前这 4 条组合整盘交给系统重注册；失败的类型/错误码挂回设置页那几行。</summary>
+    private void ApplyGlobalHotkeys(bool initial = false)
+    {
+        IReadOnlyList<HotkeyFailure> failures = GlobalHotkeys.Apply(App.Settings.EffectiveGlobalShortcuts());
+        App.Settings.MarkGlobalHotkeyFailures(failures);
+
+        if (initial)
+        {
+            _startupHotkeyFailures = failures;
+        }
+
+        if (failures.Count > 0)
+        {
+            App.Log("MW: 系统热键注册失败 " + string.Join(",", failures.Select(failure => failure.Tag)));
+        }
+    }
+
+    /// <summary>
+    /// 启动首屏落定后弹一次冲突提示（与微信「检测到你以下的快捷键被占用」同一形态）：
+    /// 只提示启动那一轮的失败，之后用户在设置页改键时看行内红三角，不再反复弹。
+    /// </summary>
+    private void OnRootLayoutLoadedForHotkeyPrompt(object sender, RoutedEventArgs e)
+    {
+        RootLayout.Loaded -= OnRootLayoutLoadedForHotkeyPrompt;
+
+        if (_hotkeyConflictPromptShown || _startupHotkeyFailures.Count == 0)
+        {
+            return;
+        }
+
+        _hotkeyConflictPromptShown = true;
+        DispatcherQueue.TryEnqueue(() => _ = ShowHotkeyConflictDialogAsync());
+    }
+
+    private async Task ShowHotkeyConflictDialogAsync()
+    {
+        if (RootLayout.XamlRoot is not { } xamlRoot)
+        {
+            return;
+        }
+
+        var lines = new List<string>
+        {
+            Strings.Get("Settings_ShortcutConflictDialog/Content"),
+            string.Empty,
+        };
+
+        foreach (HotkeyFailure failure in _startupHotkeyFailures)
+        {
+            ShortcutAction? action = ShortcutActions.Find(failure.Tag);
+            lines.Add(string.Format(
+                Strings.Get("Settings_ShortcutConflictDialog/Item_Format"),
+                action is null ? failure.Tag : Strings.Get(action.TitleKey),
+                failure.Combo));
+        }
+
+        var dialog = new ContentDialog
+        {
+            Title = Strings.Get("Settings_ShortcutConflictDialog/Title"),
+            Content = new TextBlock
+            {
+                Text = string.Join("\n", lines),
+                TextWrapping = TextWrapping.Wrap,
+            },
+            PrimaryButtonText = Strings.Get("Settings_ShortcutConflictDialog/PrimaryButtonText"),
+            CloseButtonText = Strings.Get("Settings_ShortcutConflictDialog/CloseButtonText"),
+            DefaultButton = ContentDialogButton.Primary,
+            RequestedTheme = App.GetPopupTheme(),
+            XamlRoot = xamlRoot,
+        };
+
+        try
+        {
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            {
+                OpenShortcutSettings();
+            }
+        }
+        catch (Exception ex)
+        {
+            // 启动当口已经有别的 ContentDialog 开着时 ShowAsync 会抛；提示错过就错过，别拖累启动
+            App.Log("MW: 热键冲突提示打不开：" + ex.Message);
+        }
+    }
+
+    /// <summary>「去重设」：换到设置页并落到快捷键页签的「全局」组。</summary>
+    private void OpenShortcutSettings()
+    {
+        if (ContentFrame.Content is SettingsPage current)
+        {
+            ShowShortcutTabWhenLoaded(current);
+            return;
+        }
+
+        _pendingShortcutSettings = true;
+        if (ContentFrame.CurrentSourcePageType != typeof(SettingsPage)
+            && !ContentFrame.Navigate(typeof(SettingsPage)))
+        {
+            _pendingShortcutSettings = false;
+            return;
+        }
+
+        Nav.SelectedItem = FindNavItem("Settings");
+        ContentFrame.BackStack.Clear();
+        SyncTitleBarBack();
+    }
+
+    private void OnContentFrameNavigatedForShortcutSettings(object sender, NavigationEventArgs e)
+    {
+        if (_pendingShortcutSettings && e.Content is SettingsPage settings)
+        {
+            _pendingShortcutSettings = false;
+            ShowShortcutTabWhenLoaded(settings);
+        }
+    }
+
+    /// <summary>
+    /// 设置页刚导航出来时 Tabs/PageHost 还没在 Loaded 里摆好：等它 Loaded 再切页签；
+    /// 缓存页已经 Loaded 的直接下一拍切。落点圈交给既有那套补拍表，量不到也不会歪。
+    /// </summary>
+    private void ShowShortcutTabWhenLoaded(SettingsPage settings)
+    {
+        void Locate()
+        {
+            FrameworkElement? target = settings.LocateSetting("shortcut-global");
+            FlashLocateTarget(target, Strings.Get("Settings_ShortcutGlobalGroup/Text"));
+        }
+
+        if (settings.IsLoaded)
+        {
+            DispatcherQueue.TryEnqueue(Locate);
+            return;
+        }
+
+        void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            settings.Loaded -= OnLoaded;
+            DispatcherQueue.TryEnqueue(Locate);
+        }
+
+        settings.Loaded += OnLoaded;
+    }
+
+    /// <summary>
+    /// 系统热键按下：这几条只碰"窗口"与"当前播放位"，不经过焦点，也不管程序在不在前台。
+    /// </summary>
+    private void OnGlobalHotkeyPressed(string tag)
+    {
+        switch (tag)
+        {
+            case "global-toggle-window":
+                ToggleMainWindow();
+                break;
+
+            case "global-play-pause":
+                ToggleGlobalPlayback();
+                break;
+
+            case "global-prev":
+                SkipGlobalVideo(-1);
+                break;
+
+            case "global-next":
+                SkipGlobalVideo(1);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// 最小化/还原主窗口。这里不收成 Hide：主窗没有托盘图标，真藏掉就只能靠这枚热键捞回来，
+    /// 万一热键被别的程序抢走就没路可走了；最小化留在任务栏，手也能点回来。
+    /// 热键按下的这一拍前台权限归本进程，所以 Activate 不会被前台锁挡掉。
+    /// </summary>
+    private void ToggleMainWindow()
+    {
+        if (!AppWindow.IsVisible
+            || AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })
+        {
+            AppWindow.Show();
+            // 只把"最小化"捞回来：还原前若是最大化，Restore 会把窗口缩成普通大小
+            if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
+            {
+                presenter.Restore();
+            }
+
+            Activate();
+            return;
+        }
+
+        // 全屏/沉浸那几档不是 OverlappedPresenter，热键这一下不动它
+        if (AppWindow.Presenter is OverlappedPresenter overlapped)
+        {
+            overlapped.Minimize();
+        }
+    }
+
+    /// <summary>
+    /// 播放/暂停：小窗开着就先管小窗（声音在它那儿）；否则找主窗台前那一页（视频页或直播页）。
+    /// 都没有播放位（比如停在精选列表上）就什么都不做，不装作按到了。
+    /// </summary>
+    private void ToggleGlobalPlayback()
+    {
+        if (MiniPlayerWindow.Current is { } mini)
+        {
+            if (mini.Player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
+            {
+                mini.Player.Pause();
+            }
+            else
+            {
+                mini.Player.Play();
+            }
+
+            return;
+        }
+
+        if (VideoPage.FrontPage is { } video)
+        {
+            video.TogglePlayback();
+            return;
+        }
+
+        // 直播不走舞台那套播放器（自己一枚 MediaPlayer），台前没视频页时问它
+        LiveRoomPage.FrontLivePage?.TogglePlayback();
+    }
+
+    /// <summary>
+    /// 上一条/下一条：与方向键同一条宿主换台路。小窗占着播放器时不接——
+    /// 那一台的换台会把小窗里正在放的源整条掐掉。
+    /// </summary>
+    private void SkipGlobalVideo(int direction)
+    {
+        if (MiniPlayerWindow.Current is not null)
+        {
+            return;
+        }
+
+        VideoPage.FrontPage?.RequestSwitch(direction);
+    }
+
+#endif
 
     /// <summary>
     /// 顶栏那颗返回键（模板里的 <c>PART_BackButton</c>）要不要进场。<b>true = 照常按 <c>CanGoBack</c> 亮/藏</b>。
@@ -593,6 +870,7 @@ public sealed partial class MainWindow : Window
     private DispatcherQueueTimer? _locateRepositionTimer;
     private Storyboard? _locateFlashStory;
     private bool _locateFlashStarted;
+    private bool _locateScrollRequested;
     private int _locateTicks;
 
     /// <summary>补拍要看够多少拍：70ms × 32 ≈ 2.2 秒，正好盖住那一下闪的 1.98 秒。</summary>
@@ -994,6 +1272,7 @@ public sealed partial class MainWindow : Window
         _locatingTarget = target;
         _locatingLabel = label;
         _locateFlashStarted = false;
+        _locateScrollRequested = false;
         _locateTicks = 0;
 
         if (_locateRepositionTimer is null)
@@ -1034,6 +1313,15 @@ public sealed partial class MainWindow : Window
 
         if (!PlaceLocateRing(_locatingTarget))
         {
+            return;
+        }
+
+        // 设置页那几组落在滚动区里（快捷键的「全局」组在整页最底下），量得到不代表看得见：
+        // 先请它滚进视口，这一拍别开演——等下一拍按滚完的位置把圈摆好再闪（已是可见时这发是空操作）
+        if (!_locateScrollRequested)
+        {
+            _locateScrollRequested = true;
+            _locatingTarget.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
             return;
         }
 

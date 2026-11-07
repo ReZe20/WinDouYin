@@ -509,6 +509,347 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial double CommentPickerHeight { get; set; } = 300;
 
+    // ==== 快捷键（设置 → 快捷键）====
+
+    /// <summary>
+    /// 改键账是事实源：只存与本表默认不同的那几条动作（动作 Tag → 新键）。
+    /// 屏上那张表只是它的一副面孔——表还没搭出来时，装载/保存照样按这本账走。
+    /// </summary>
+    private readonly Dictionary<string, string> _shortcutKeys = [];
+    private ObservableCollection<ShortcutBindingViewModel>? _shortcutInteraction;
+    private ObservableCollection<ShortcutBindingViewModel>? _shortcutFunction;
+    private ObservableCollection<ShortcutBindingViewModel>? _shortcutPlayback;
+    private ObservableCollection<ShortcutBindingViewModel>? _shortcutGlobal;
+    private readonly Dictionary<string, HotkeyFailure> _globalHotkeyFailures = [];
+    private readonly Dictionary<string, string> _shortcutRepairNotes = [];
+
+    /// <summary>改过的键（动作 Tag → 新键）。改回默认的那条会从账里摘掉，所以空账＝整张表照默认。</summary>
+    public IReadOnlyDictionary<string, string> ShortcutKeys => _shortcutKeys;
+
+    /// <summary>
+    /// 互动类那 8 条。第一次被绑定问到才搭——搭行要解 resw，不能发生在主窗之前
+    /// （与 <see cref="FeaturedPrefetch"/> 同一条懒搭口径）。
+    /// </summary>
+    public ObservableCollection<ShortcutBindingViewModel> ShortcutInteraction => _shortcutInteraction ??= BuildShortcutGroup("interaction");
+
+    /// <summary>功能类那 1 条。</summary>
+    public ObservableCollection<ShortcutBindingViewModel> ShortcutFunction => _shortcutFunction ??= BuildShortcutGroup("function");
+
+    /// <summary>播放类那 11 条（后四枚官网钉死，只摆不给改）。</summary>
+    public ObservableCollection<ShortcutBindingViewModel> ShortcutPlayback => _shortcutPlayback ??= BuildShortcutGroup("playback");
+
+    /// <summary>系统热键那 4 条：程序不在前台也生效，键是带 Ctrl/Alt/Win 的组合。</summary>
+    public ObservableCollection<ShortcutBindingViewModel> ShortcutGlobal =>
+        _shortcutGlobal ??= BuildShortcutGroup(ShortcutActions.GlobalGroupTag);
+
+    private ObservableCollection<ShortcutBindingViewModel> BuildShortcutGroup(string tag)
+    {
+        var rows = new ObservableCollection<ShortcutBindingViewModel>(
+            (ShortcutActions.FindGroup(tag)?.Actions ?? []).Select(action => new ShortcutBindingViewModel(action, OnShortcutCaptured)));
+
+        ApplyShortcutGroup(rows);
+        return rows;
+    }
+
+    /// <summary>
+    /// 页面捕获到一枚键：撞键就不收，把占着它的那条动作名挂到这一行上当警告；
+    /// 收下就写账（改回默认值则摘账），再通知一声让外层那套 500ms 防抖落盘。
+    /// </summary>
+    private void OnShortcutCaptured(ShortcutBindingViewModel row, string key)
+    {
+        row.IsCapturing = false;
+
+        // 占着这枚键的是谁，按「默认键 + 改键账」现算：不依赖另外两组有没有搭出来
+        ShortcutAction? owner = ShortcutActions.All.FirstOrDefault(action =>
+            !action.IsFixed
+            && action.Tag != row.Definition.Tag
+            && EffectiveShortcutKey(action) == key);
+
+        ClearShortcutConflicts();
+
+        if (owner is not null)
+        {
+            row.ConflictOwner = Strings.Get(owner.TitleKey);
+            return;
+        }
+
+        // 系统热键还要问一声操作系统：别的程序已占着这枚组合就当场退回。
+        // 与当前这把相同的不必问——那正是我们自己注册着的，问了只会得到"被占用"。
+        if (row.Definition.IsGlobal
+            && key != row.Key
+            && !GlobalHotkeys.IsComboAvailable(key))
+        {
+            row.ConflictNote = string.Format(Strings.Get("Settings_ShortcutHotkeyTaken_Format"), key);
+            return;
+        }
+
+        row.Key = key;
+        _shortcutRepairNotes.Remove(row.Definition.Tag);
+        row.ConflictNote = string.Empty;
+
+        if (key == row.Definition.DefaultKey)
+        {
+            _shortcutKeys.Remove(row.Definition.Tag);
+        }
+        else
+        {
+            _shortcutKeys[row.Definition.Tag] = key;
+        }
+
+        OnPropertyChanged(nameof(ShortcutKeys));
+    }
+
+    /// <summary>恢复默认：清掉改键账，已经搭出来的行整盘回写；落盘交给外层那套防抖。</summary>
+    public void ResetShortcutKeys()
+    {
+        _shortcutKeys.Clear();
+        _shortcutRepairNotes.Clear();
+        ApplyShortcutGroup(_shortcutInteraction);
+        ApplyShortcutGroup(_shortcutFunction);
+        ApplyShortcutGroup(_shortcutPlayback);
+        ApplyShortcutGroup(_shortcutGlobal);
+
+        OnPropertyChanged(nameof(ShortcutKeys));
+    }
+
+    /// <summary>
+    /// 主窗注册系统热键时来取这一份：动作 Tag + 当前生效的组合串。
+    /// 只认「账里有且合法」的值，别的都被 <see cref="EffectiveShortcutKey"/> 收敛回默认。
+    /// </summary>
+    public IReadOnlyList<(string Tag, string Combo)> EffectiveGlobalShortcuts() =>
+        ShortcutActions.GlobalActions
+            .Select(action => (action.Tag, EffectiveShortcutKey(action)))
+            .ToList();
+
+    /// <summary>
+    /// 把系统注册失败的那几条挂到设置页的对应行上（红三角 + 原因），其余行清掉旧提示。
+    /// 每次重注册之后由主窗来喊一声；注册成功就传空表，上一轮的失败提示随之消掉。
+    /// </summary>
+    public void MarkGlobalHotkeyFailures(IReadOnlyList<HotkeyFailure> failures)
+    {
+        _globalHotkeyFailures.Clear();
+        foreach (HotkeyFailure failure in failures)
+        {
+            _globalHotkeyFailures[failure.Tag] = failure;
+        }
+
+        if (_shortcutGlobal is { } rows)
+        {
+            ApplyShortcutNotes(rows);
+        }
+    }
+
+    /// <summary>一行的提示：系统注册失败优先，其次是"装载时查重被退回默认"。</summary>
+    private string NoteFor(ShortcutAction action)
+    {
+        if (_globalHotkeyFailures.TryGetValue(action.Tag, out HotkeyFailure? failure))
+        {
+            return failure.Kind switch
+            {
+                HotkeyFailureKind.DuplicateInTable =>
+                    string.Format(Strings.Get("Settings_ShortcutHotkeyDuplicate_Format"), failure.Combo),
+                HotkeyFailureKind.AlreadyRegistered =>
+                    string.Format(Strings.Get("Settings_ShortcutHotkeyTaken_Format"), failure.Combo),
+                _ => string.Format(Strings.Get("Settings_ShortcutHotkeyRegisterFailed_Format"), failure.Combo, failure.ErrorCode),
+            };
+        }
+
+        return _shortcutRepairNotes.TryGetValue(action.Tag, out string? owner)
+            ? string.Format(Strings.Get("Settings_ShortcutDuplicateRepaired_Format"), owner)
+            : string.Empty;
+    }
+
+    private void ApplyShortcutNotes(IEnumerable<ShortcutBindingViewModel> rows)
+    {
+        foreach (ShortcutBindingViewModel row in rows)
+        {
+            row.ConflictNote = NoteFor(row.Definition);
+        }
+    }
+
+    /// <summary>整盘回写（装载、恢复默认）：不走捕获回调，免得把盘上的值又当成一次用户改动。</summary>
+    private void ApplyShortcutGroup(ObservableCollection<ShortcutBindingViewModel>? rows)
+    {
+        if (rows is null)
+        {
+            return;
+        }
+
+        foreach (ShortcutBindingViewModel row in rows)
+        {
+            row.Apply(EffectiveShortcutKey(row.Definition));
+        }
+
+        ApplyShortcutNotes(rows);
+    }
+
+    /// <summary>一条动作当前生效的键：账里有可用的就用账里的，否则回默认。</summary>
+    private string EffectiveShortcutKey(ShortcutAction action) =>
+        _shortcutKeys.TryGetValue(action.Tag, out string? key) && ShortcutActions.IsBindableKeyFor(action, key)
+            ? key
+            : action.DefaultKey;
+
+    /// <summary>
+    /// 按屏上那枚键反查动作 Tag（改键账优先）：视频页拿到按键名之后用它找该跑哪条动作。
+    /// 只认可改键——上下翻页/快进快退/音量/暂停那四枚是固定键，由页面自己认；
+    /// 没有动作占着这枚键就回 null（调用方据此把键放走）。
+    /// </summary>
+    public string? ShortcutTagOf(string key)
+    {
+        foreach (ShortcutAction action in ShortcutActions.All)
+        {
+            if (!action.IsFixed
+                && !action.IsGlobal
+                && string.Equals(EffectiveShortcutKey(action), key, StringComparison.Ordinal))
+            {
+                return action.Tag;
+            }
+        }
+
+        return null;
+    }
+
+    private void ClearShortcutConflicts()
+    {
+        // 只清"撞了表里另一条"的那类；系统占用/注册失败由 MarkGlobalHotkeyFailures
+        // 按最近一轮注册结果统一刷，别在用户改别的键时把它抹掉
+        foreach (ShortcutBindingViewModel row in BuiltShortcutRows())
+        {
+            row.ConflictOwner = string.Empty;
+        }
+    }
+
+    private IEnumerable<ShortcutBindingViewModel> BuiltShortcutRows()
+    {
+        foreach (ObservableCollection<ShortcutBindingViewModel>? rows in
+                 new[] { _shortcutInteraction, _shortcutFunction, _shortcutPlayback, _shortcutGlobal })
+        {
+            if (rows is null)
+            {
+                continue;
+            }
+
+            foreach (ShortcutBindingViewModel row in rows)
+            {
+                yield return row;
+            }
+        }
+    }
+
+    /// <summary>从盘上认领改键账：认不出的动作、钉死的那四枚、不合本档格式的键一律丢掉（回默认）。</summary>
+    private void ApplyShortcutKeys(Dictionary<string, string>? keys)
+    {
+        _shortcutKeys.Clear();
+        _globalHotkeyFailures.Clear();
+
+        if (keys is not null)
+        {
+            foreach ((string tag, string key) in keys)
+            {
+                if (ShortcutActions.Find(tag) is { IsFixed: false } action
+                    && ShortcutActions.IsBindableKeyFor(action, key)
+                    && key != action.DefaultKey)
+                {
+                    _shortcutKeys[tag] = key;
+                }
+            }
+        }
+
+        // 手改过的配置可能让两条动作落到同一个键上：先按表序把重复项退回默认，
+        // 再回写行/落盘——否则视频页反查永远只命中前一条，后一条是哑的。
+        _shortcutRepairNotes.Clear();
+        RepairShortcutDuplicates();
+
+        ApplyShortcutGroup(_shortcutInteraction);
+        ApplyShortcutGroup(_shortcutFunction);
+        ApplyShortcutGroup(_shortcutPlayback);
+        ApplyShortcutGroup(_shortcutGlobal);
+
+        OnPropertyChanged(nameof(ShortcutKeys));
+    }
+
+    /// <summary>
+    /// 装载时查重：同一枚键被两条可改动作占着时，把这一组里所有"改键账"都删掉，让它们各回默认；
+    /// 默认表本身互不重复，所以一轮消不干净就再跑一轮（删改键可能又撞上另一条的改键）。
+    /// 被退掉的那几行记一条提示，等对应的行搭出来时挂在红三角上。
+    /// </summary>
+    private void RepairShortcutDuplicates()
+    {
+        for (int pass = 0; pass < 16; pass++)
+        {
+            var groups = new Dictionary<string, List<ShortcutAction>>(StringComparer.Ordinal);
+
+            foreach (ShortcutAction action in ShortcutActions.All)
+            {
+                if (action.IsFixed)
+                {
+                    continue;
+                }
+
+                string key = EffectiveShortcutKey(action);
+                if (!groups.TryGetValue(key, out List<ShortcutAction>? owners))
+                {
+                    owners = [];
+                    groups[key] = owners;
+                }
+
+                owners.Add(action);
+            }
+
+            bool repaired = false;
+            foreach (List<ShortcutAction> owners in groups.Values)
+            {
+                if (owners.Count < 2)
+                {
+                    continue;
+                }
+
+                var changed = new List<ShortcutAction>();
+                foreach (ShortcutAction action in owners)
+                {
+                    if (_shortcutKeys.Remove(action.Tag))
+                    {
+                        changed.Add(action);
+                    }
+                }
+
+                // 两条都停在默认键上还撞（默认表不该出现这种情况）：没有改键可退，交给注册那头报重复
+                if (changed.Count == 0)
+                {
+                    continue;
+                }
+
+                foreach (ShortcutAction action in changed)
+                {
+                    ShortcutAction other = owners.First(owner => owner.Tag != action.Tag);
+                    _shortcutRepairNotes[action.Tag] = Strings.Get(other.TitleKey);
+                    repaired = true;
+                }
+            }
+
+            if (!repaired)
+            {
+                break;
+            }
+        }
+    }
+
+    /// <summary>落盘口径：照表的行序排一遍，settings.json 里才不会每存一次换个序。</summary>
+    private Dictionary<string, string> OrderedShortcutKeys()
+    {
+        var ordered = new Dictionary<string, string>();
+
+        foreach (ShortcutAction action in ShortcutActions.All)
+        {
+            if (_shortcutKeys.TryGetValue(action.Tag, out string? key))
+            {
+                ordered[action.Tag] = key;
+            }
+        }
+
+        return ordered;
+    }
+
     public void LoadFrom(AppSettings settings)
     {
         StartupPage = string.IsNullOrEmpty(settings.StartupPage) ? "Featured" : settings.StartupPage;
@@ -556,6 +897,7 @@ public partial class AppSettingsViewModel : ObservableObject
         AiEnterSends = settings.AiEnterSends;
         AiPaneOpen = settings.AiPaneOpen;
         McpEnabled = settings.McpEnabled;
+        ApplyShortcutKeys(settings.ShortcutKeys);
         PickerTab = settings.FlatPickerTab();
         PickerHeight = double.IsFinite(settings.PickerHeight)
             ? Math.Clamp(settings.PickerHeight, AppSettings.PickerMinHeight, AppSettings.PickerMaxHeight)
@@ -611,6 +953,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.AiEnterSends = AiEnterSends;
         settings.AiPaneOpen = AiPaneOpen;
         settings.McpEnabled = McpEnabled;
+        settings.ShortcutKeys = OrderedShortcutKeys();
         settings.PickerTab = PickerTab;
         settings.PickerHeight = PickerHeight;
         settings.CommentPickerTab = CommentPickerTab;

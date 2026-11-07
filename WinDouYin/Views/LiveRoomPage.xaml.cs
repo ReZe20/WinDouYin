@@ -407,9 +407,39 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
 
     public string FullscreenTooltip => Strings.Get(_isFullscreen ? "Live_ExitFullscreen" : "Live_Fullscreen");
 
+    /// <summary>
+    /// 台前那一间直播间（系统热键用）。直播走自己这枚 <see cref="MediaPlayer"/>，
+    /// 不在 <see cref="VideoPage"/> 那套舞台账里，所以另记一份；离场就摘。
+    /// </summary>
+    public static LiveRoomPage? FrontLivePage =>
+        _frontLive is { } weak && weak.TryGetTarget(out LiveRoomPage? page) && page.IsLoaded ? page : null;
+
+    private static WeakReference<LiveRoomPage>? _frontLive;
+
+    /// <summary>系统热键：播/停这一路直播流（与页面里那颗播放键同一条路）。</summary>
+    public bool TogglePlayback()
+    {
+        if (_released || _player.Source is null)
+        {
+            return false;
+        }
+
+        if (_player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
+        {
+            _player.Pause();
+        }
+        else
+        {
+            _player.Play();
+        }
+
+        return true;
+    }
+
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        _frontLive = new WeakReference<LiveRoomPage>(this);
 
         if (e.Parameter is not LiveRoomPageArgs args || args.Room.WebRid.Length == 0)
         {
@@ -447,6 +477,13 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
+        if (_frontLive is { } weak
+            && weak.TryGetTarget(out LiveRoomPage? front)
+            && ReferenceEquals(front, this))
+        {
+            _frontLive = null;
+        }
+
         Release();
         base.OnNavigatedFrom(e);
     }

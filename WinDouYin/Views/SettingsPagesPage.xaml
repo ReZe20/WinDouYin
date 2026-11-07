@@ -69,7 +69,9 @@
                  只这三页能预读：它们各带一本进程内分类账，勾上的那一发是往自己账里写；
                  推荐/关注/朋友的 VM 长在页面实例上、离开就没了，没有账可写，所以这里不摆它们的格子。
                  EE94 = 取回/扫描字形（与「提前把第一页取回来」同一语义）。 -->
-            <TextBlock x:Uid="Settings_Prefetch" Margin="5,10,0,10" />
+            <TextBlock x:Uid="Settings_Prefetch"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="5,10,0,10" />
             <TextBlock x:Uid="Settings_PrefetchDescription"
                        Margin="5,0,0,10"
                        TextWrapping="Wrap"

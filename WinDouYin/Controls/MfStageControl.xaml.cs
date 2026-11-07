@@ -4287,6 +4287,89 @@ public sealed partial class MfStageControl : UserControl
     /// 只拨视频——图文帖/长文没有主播放源，直播没有总长，都直接不动。落点与拖进度条那一发同一个：
     /// 进度条、时间字、弹幕表一起对齐；换档还没落地的那笔续播账当场销掉（用户亲手给的落点优先）。
     /// </summary>
+    /// <summary>
+    /// 快捷键入口：按动作 Tag 走与点那颗按钮完全相同的路（Tag 与键位的唯一事实源见 <see cref="ShortcutActions"/>）。
+    /// 开关类一律拨控件自己那一枚，让它的 Checked/Toggled 走原处理器——写设置、弹提示、同步两页都在那条路上。
+    /// 认不出的 Tag、以及这一档还没有对应能力的（关注 / 不感兴趣 / 相关推荐）回 false，由调用方把键放走。
+    /// </summary>
+    public bool InvokeShortcut(string tag)
+    {
+        if (_tornDown)
+        {
+            return false;
+        }
+
+        switch (tag)
+        {
+            case "like":
+                _ = ToggleLikeAsync();
+                return true;
+
+            case "collect":
+                OnFavoriteClick(FavoriteButton, new RoutedEventArgs());
+                return true;
+
+            case "author":
+                OpenAuthor();
+                return true;
+
+            case "comment":
+                OnCommentClick(CommentButton, new RoutedEventArgs());
+                return true;
+
+            case "copy-share":
+                CopyShareLink();
+                return true;
+
+            // 「推荐给朋友」就是点分享那枚：面板里是好友列表 + 复制 + 系统分享
+            case "recommend-friend":
+                ShareFlyout.ShowAt(RepostButton);
+                return true;
+
+            case "danmaku":
+                DanmakuToggle.IsChecked = !(DanmakuToggle.IsChecked == true);
+                return true;
+
+            case "clear-screen":
+                ClearScreenToggle.IsOn = !ClearScreenToggle.IsOn;
+                return true;
+
+            case "auto-play":
+                AutoPlayToggle.IsOn = !AutoPlayToggle.IsOn;
+                return true;
+
+            case "page-fullscreen":
+                Chrome.SetImmersive(!Chrome.Immersive);
+                return true;
+
+            case "fullscreen":
+                OnFullscreenClick(FullscreenButton, new RoutedEventArgs());
+                return true;
+
+            case "watch-later":
+                OnWatchLaterClick(WatchLaterButton, new RoutedEventArgs());
+                return true;
+
+            case "mini-player":
+                ToggleMiniPlayer();
+                return true;
+
+            case "pause":
+                TogglePlayPause();
+                return true;
+
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// Shift + / Shift -：按 5 一档调视频音量。写的是共享设置那一枚（与音量条、滚轮、静音图标同一个值），
+    /// 「统一音量」的联动扇出照旧由设置 VM 负责。
+    /// </summary>
+    public void AdjustVolume(int delta) =>
+        AppSettings().VideoVolume = Math.Clamp(AppSettings().VideoVolume + delta, 0, 100);
+
     public void SeekBy(double seconds)
     {
         if (_tornDown || seconds == 0 || _player.Source is null)

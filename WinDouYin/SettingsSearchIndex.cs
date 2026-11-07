@@ -46,9 +46,18 @@ public static class SettingsSearchIndex
         new("playlist-edge-mode", 2, "Settings_PlaylistEdgeMode/Header", "Settings_PlaylistEdgeMode/Description", "Settings_Playback/Text"),
         new("hardware-decoding", 2, "Settings_HardwareDecoding/Header", "Settings_HardwareDecoding/Description", "Settings_Playback/Text"),
         new("video-cache", 2, "Settings_VideoCache/Header", "Settings_VideoCache/Description", "Settings_Playback/Text"),
-        new("mcp-enable", 3, "Settings_McpEnable/Header", "Settings_McpEnable/Description", "Settings_Mcp/Text"),
-        new("mcp-access-config", 3, "Settings_McpAccessHeader/Text", "Settings_McpPerClientConfig/Text", "Settings_Mcp/Text"),
-        new("mcp-access-list", 3, "Settings_McpAccessListHeader/Text", "Settings_McpAccessListDescription/Text", "Settings_Mcp/Text"),
+        // 快捷键四组各占一条：搜索的落点是那一组的行容器，整组都在视野里
+        new("shortcut-interaction", 3, "Settings_ShortcutInteractionGroup/Text", "Settings_ShortcutInteractionHint/Text", "Settings_Shortcuts/Text"),
+        new("shortcut-function", 3, "Settings_ShortcutFunctionGroup/Text", "Settings_ShortcutFunctionHint/Text", "Settings_Shortcuts/Text"),
+        new("shortcut-playback", 3, "Settings_ShortcutPlaybackGroup/Text", "Settings_ShortcutPlaybackHint/Text", "Settings_Shortcuts/Text"),
+#if !HAS_UNO
+        // 全局组只在 Windows 档摆（Skia 档没有系统热键），搜索项也只在那一档进表
+        new("shortcut-global", 3, "Settings_ShortcutGlobalGroup/Text", "Settings_ShortcutGlobalHint/Text", "Settings_Shortcuts/Text"),
+#endif
+        new("shortcut-reset", 3, "Settings_ShortcutResetButton/Content", "Settings_ShortcutResetHint/Text", "Settings_Shortcuts/Text"),
+        new("mcp-enable", 4, "Settings_McpEnable/Header", "Settings_McpEnable/Description", "Settings_Mcp/Text"),
+        new("mcp-access-config", 4, "Settings_McpAccessHeader/Text", "Settings_McpPerClientConfig/Text", "Settings_Mcp/Text"),
+        new("mcp-access-list", 4, "Settings_McpAccessListHeader/Text", "Settings_McpAccessListDescription/Text", "Settings_Mcp/Text"),
     ];
 
     /// <summary>可搜条目的总数，给段标题那句「设置项（共 N 条）」用。</summary>
