@@ -490,9 +490,11 @@
                    MainWindow.xaml.cs 的 ApplyDownloadIcon（判据只有 DownloadTracker 一本）。
                    一颗 32 的钮让顶栏右边宽出 34 DIP：左垫的 MaxWidth=200 本来就是按"右边 175~220 之间浮"
                    留的量，下载那阵搜索框中心偏左一点点，可接受；命中区在 SetRegionsForCustomTitleBar
-                   给它补了一格（漏挖的表现是"看得见点不动，按下变拖窗"）。 -->
+                   给它补了一格（漏挖的表现是"看得见点不动，按下变拖窗"）。
+                   间距从 2 加到 4：账号头像那枚的悬停光圈比占位大 4px（见 AccountBadge.xaml 的 Margin=-4），
+                   4 正好让两枚的命中区相切、不互相吃点击。 -->
                 <StackPanel Orientation="Horizontal"
-                            Spacing="2"
+                            Spacing="4"
                             VerticalAlignment="Center">
                     <Button x:Name="DownloadTrayButton"
                             Style="{StaticResource SubtleButtonStyle}"

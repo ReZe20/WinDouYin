@@ -216,8 +216,8 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
     }
 
     /// <summary>来源评论按 cid 置顶到评论列表（分享卡详情用）。</summary>
-    public void SetPinnedComment(string commentId, string author, string text, string imageUrl) =>
-        Stage.SetPinnedComment(commentId, author, text, imageUrl);
+    public void SetPinnedComment(string commentId, string author, string text, string imageUrl, string authorSecUid = "") =>
+        Stage.SetPinnedComment(commentId, author, text, imageUrl, authorSecUid);
 
     public void ClearPinnedComment() => Stage.ClearPinnedComment();
 
@@ -239,6 +239,16 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
 
     private void OnAuthorOpen(object sender, Controls.MfStageControl.AuthorOpenEventArgs e) =>
         AuthorOpenRequested?.Invoke(this, e);
+
+    /// <summary>
+    /// 点了评论区里某个人的头像/昵称（评论面板回抛的）。同作者头像：本页手里没有 Frame，原样往上抛，
+    /// 由宿主页用它们的 Frame 开主页——推荐/关注那两档对作者头像走的是「作者作品栏」，
+    /// 评论里的人没有那一栏，所以另立一发，别混进 <see cref="AuthorOpenRequested"/>。
+    /// </summary>
+    public event EventHandler<Controls.MfStageControl.AuthorOpenEventArgs>? CommentUserOpenRequested;
+
+    private void OnCommentUserOpen(object sender, Controls.MfStageControl.AuthorOpenEventArgs e) =>
+        CommentUserOpenRequested?.Invoke(this, e);
 
     /// <summary>
     /// 点了音频入口块（舞台回抛的）。同作者头像：本页手里没有 Frame，原样上抛给宿主去开音乐页。

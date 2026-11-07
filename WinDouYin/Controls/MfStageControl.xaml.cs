@@ -595,6 +595,9 @@ public sealed partial class MfStageControl : UserControl
     private string _pinnedAuthor = string.Empty;
     private string _pinnedText = string.Empty;
     private string _pinnedImageUrl = string.Empty;
+
+    /// <summary>来源评论作者的 sec_uid（105 分享卡正文里的 <c>comment_secuid</c>）：兜底行也要能点头像进主页。</summary>
+    private string _pinnedAuthorSecUid = string.Empty;
     private ViewModels.CommentRowViewModel? _pinnedFallbackRow;
 
     /// <summary>服务端说这条视频一共有多少条评论（-1 = 还没取到）。</summary>
@@ -648,6 +651,30 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>一句话提示的计时器（加入稍后再看的结果、小窗切换都走它）。</summary>
     private readonly DispatcherQueueTimer _toastTimer;
+
+    // ===== 评论区的资料卡（悬停在头像/昵称上）=====
+    /// <summary>悬停多久才弹：350ms，与直播聊天那张卡同一档（见 LiveRoomPage.CardOpenDelayMs）。</summary>
+    private const int UserCardOpenDelayMs = 350;
+
+    /// <summary>离开后多久收：260ms，同样对齐直播那张卡（CardCloseDelayMs）。</summary>
+    private const int UserCardCloseDelayMs = 260;
+
+    /// <summary>悬停卡的开关表：停满 <see cref="UserCardOpenDelayMs"/> 才弹、离开 <see cref="UserCardCloseDelayMs"/> 才收。</summary>
+    private readonly DispatcherQueueTimer _userCardOpenTimer;
+    private readonly DispatcherQueueTimer _userCardCloseTimer;
+
+    /// <summary>弹在评论卡边上的那张资料卡（内容每次悬停现做，见 <see cref="ShowUserCard"/>）。</summary>
+    private Flyout? _userCard;
+    private FrameworkElement? _userCardAnchor;
+    private string _userCardSecUid = string.Empty;
+    private string _userCardName = string.Empty;
+    private ImageSource? _userCardAvatar;
+
+    /// <summary>这一发资料请求的取消源：收起 / 换人 / 离场都把它掐掉。</summary>
+    private CancellationTokenSource _userCardCts = new();
+
+    /// <summary>卡片代数：收起时 +1，回来晚了的资料对不上号就不往卡上填。</summary>
+    private int _userCardVersion;
 
     /// <summary>音量条的自动收表（鼠标移开后 350ms）。</summary>
     private readonly DispatcherQueueTimer _volumeHoverTimer;
@@ -811,6 +838,17 @@ public sealed partial class MfStageControl : UserControl
         _toastTimer.Interval = TimeSpan.FromMilliseconds(2500);
         _toastTimer.IsRepeating = false;
         _toastTimer.Tick += (_, _) => StageToast.Visibility = Visibility.Collapsed;
+
+        // 评论区的资料卡：悬停头像/昵称满 UserCardOpenDelayMs 才弹，离开 260ms 才收——扫过去与来回挪都不闪
+        _userCardOpenTimer = _ui.CreateTimer();
+        _userCardOpenTimer.Interval = TimeSpan.FromMilliseconds(UserCardOpenDelayMs);
+        _userCardOpenTimer.IsRepeating = false;
+        _userCardOpenTimer.Tick += (_, _) => ShowUserCard();
+
+        _userCardCloseTimer = _ui.CreateTimer();
+        _userCardCloseTimer.Interval = TimeSpan.FromMilliseconds(UserCardCloseDelayMs);
+        _userCardCloseTimer.IsRepeating = false;
+        _userCardCloseTimer.Tick += (_, _) => HideUserCard();
 
         // 音量条：鼠标离开图标/条之后 350ms 才收——这段空档够你从图标挪到条上
         _volumeHoverTimer = _ui.CreateTimer();
@@ -1050,6 +1088,7 @@ public sealed partial class MfStageControl : UserControl
         UsageStore.Flush();
         _toastTimer.Stop();
         _volumeHoverTimer.Stop();
+        HideUserCard();   // 评论区的资料卡：表停掉、浮层收掉（行马上也要清了）
         _collectHoverTimer.Stop();
         _collectOpenTimer.Stop();
         _collectFlushTimer.Stop();
@@ -1371,6 +1410,13 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>点了音频入口块：把 music_id 回抛给宿主去开音乐页（控件自己不导航）。</summary>
     public event EventHandler<MusicOpenEventArgs>? MusicOpenRequested;
+
+    /// <summary>
+    /// 点了评论区里某个人的头像或昵称（一级评论、回复、置顶的来源评论都走这一发）：
+    /// 把要开的人回抛给宿主。与作者头像同一个口径——控件手里没有 Frame，导航归宿主。
+    /// 参数类型仍用 <see cref="AuthorOpenEventArgs"/>：形状就是"开谁的哪个主页"，没有第二套。
+    /// </summary>
+    public event EventHandler<AuthorOpenEventArgs>? CommentUserOpenRequested;
 
     /// <summary>自动连播（持久化设置）。开关的勾与这个值永远一致，两条页面也不会各说各话。</summary>
     public bool AutoPlay
@@ -6018,11 +6064,13 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _collectLoadGen++;
+        HideUserCard();   // 换条：评论列表要清空，弹在旧评论上的资料卡不能留着
         CommentRows.Clear();
         _pinnedCommentId = string.Empty;
         _pinnedAuthor = string.Empty;
         _pinnedText = string.Empty;
         _pinnedImageUrl = string.Empty;
+        _pinnedAuthorSecUid = string.Empty;
         _pinnedFallbackRow = null;
         ClearReplyTarget();
         _commentFor = string.Empty;
@@ -7062,12 +7110,13 @@ public sealed partial class MfStageControl : UserControl
     /// 接口没回这条（或还没取到）时先用分享消息自带的内容兜底摆一条，不会把分享的评论弄丢。
     /// 换条时宿主重新喂一次，没有来源评论的条目用 <see cref="ClearPinnedComment"/>。
     /// </summary>
-    public void SetPinnedComment(string commentId, string author, string text, string imageUrl)
+    public void SetPinnedComment(string commentId, string author, string text, string imageUrl, string authorSecUid = "")
     {
         string id = commentId ?? string.Empty;
         _pinnedAuthor = author ?? string.Empty;
         _pinnedText = text ?? string.Empty;
         _pinnedImageUrl = imageUrl ?? string.Empty;
+        _pinnedAuthorSecUid = authorSecUid ?? string.Empty;
         if (!string.Equals(_pinnedCommentId, id, StringComparison.Ordinal))
         {
             RemovePinnedFallbackRow();
@@ -7088,6 +7137,7 @@ public sealed partial class MfStageControl : UserControl
         _pinnedAuthor = string.Empty;
         _pinnedText = string.Empty;
         _pinnedImageUrl = string.Empty;
+        _pinnedAuthorSecUid = string.Empty;
         RemovePinnedFallbackRow();
         UnpinCommentRow();
     }
@@ -7145,7 +7195,8 @@ public sealed partial class MfStageControl : UserControl
             images,
             null,
             0,
-            false);
+            false,
+            authorSecUid: _pinnedAuthorSecUid);
         row.SetPinned(true);
         _pinnedFallbackRow = row;
         CommentRows.Insert(0, row);
@@ -7273,6 +7324,10 @@ public sealed partial class MfStageControl : UserControl
 
             _ = EnsurePinnedCommentLoadedAsync();
         }
+        else
+        {
+            HideUserCard();   // 面板收起：弹在评论上的那张资料卡跟着收
+        }
 
         CommentsPaneChanged?.Invoke(this, open);
     }
@@ -7309,6 +7364,7 @@ public sealed partial class MfStageControl : UserControl
         _commentLoading = true;
         if (reset)
         {
+            HideUserCard();   // 行要整个换掉：弹在旧行上的资料卡先收，别让它挂在一个已经不在的可视元素上
             CommentRows.Clear();
             _pinnedFallbackRow = null;
             ShowPinnedFallbackRow();   // 置顶的来源评论先摆上，不等接口（接口没有这条也不丢）
@@ -7914,6 +7970,215 @@ public sealed partial class MfStageControl : UserControl
         }
     }
 
+    /// <summary>
+    /// 点一级评论（含置顶的来源评论）的头像或昵称：交给宿主开这个人的主页。
+    /// sec_uid 从 <c>comment/list</c> 的 <c>user.sec_uid</c> 一路带下来；真拿不到就如实说，
+    /// 别硬开——<c>user/profile/other</c> 只认 sec_user_id，空着去只会落到一个空主页。
+    /// </summary>
+    private void OnCommentAuthorClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is ViewModels.CommentRowViewModel row)
+        {
+            OpenCommentUser(row.AuthorSecUid, row.Author);
+        }
+    }
+
+    /// <summary>回复卡上的头像/昵称：卡片逐层传上来，与一级评论汇到同一个出口。</summary>
+    private void OnReplyAuthorTapped(object? sender, ViewModels.CommentReplyRowViewModel reply) =>
+        OpenCommentUser(reply.AuthorSecUid, reply.Author);
+
+    /// <summary>评论区里"进谁的主页"的唯一出口：空 sec_uid 一律不开。</summary>
+    private void OpenCommentUser(string secUid, string nickname)
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        if (secUid.Length == 0)
+        {
+            Toast("这条评论没带上作者的 sec_uid，主页开不了");
+            return;
+        }
+
+        CommentUserOpenRequested?.Invoke(this, new AuthorOpenEventArgs(secUid, nickname));
+    }
+
+    // ── 评论区的资料卡（悬停在头像/昵称上 350ms 弹出，与直播聊天那张卡同一份内容、同一档节奏）─────────────
+
+    /// <summary>指针进了一级评论（含置顶的来源评论）的头像或昵称：记下"弹谁、贴着谁弹"，等悬停表到点。</summary>
+    private void OnCommentAuthorPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ViewModels.CommentRowViewModel row } anchor)
+        {
+            QueueUserCard(anchor, row.AuthorSecUid, row.Author, row.Avatar);
+        }
+    }
+
+    /// <summary>指针离开：起收卡表。移进卡片本身的那一下不算走开（卡片自己会报 PointerInside）。</summary>
+    private void OnCommentAuthorPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _userCardOpenTimer.Stop();   // 还没弹就走开了：这一发直接取消（否则"停 340ms 再离开"会闪一下）
+        _userCardCloseTimer.Start();
+    }
+
+    /// <summary>回复卡上的头像/昵称：卡片把"行 + 真正悬停的那枚元素"一路传上来，与一级评论汇到同一处。</summary>
+    private void OnReplyAuthorPointerEntered(object? sender, ReplyCardControl.AuthorHoverEventArgs e) =>
+        QueueUserCard(e.Anchor, e.Row.AuthorSecUid, e.Row.Author, e.Row.Avatar);
+
+    private void OnReplyAuthorPointerExited(object? sender, ReplyCardControl.AuthorHoverEventArgs e)
+    {
+        _userCardOpenTimer.Stop();   // 同上：没弹就走开，这一发取消
+        _userCardCloseTimer.Start();
+    }
+
+    /// <summary>
+    /// 记下"要弹谁、贴着哪枚元素弹"再等悬停表到点。
+    /// 没有 sec_uid 的行压根不弹——卡片读不到资料就只剩头像和昵称，还不如让它保持安静（点的时候另有提示）。
+    /// </summary>
+    private void QueueUserCard(FrameworkElement anchor, string secUid, string nickname, ImageSource? avatar)
+    {
+        if (_tornDown || secUid.Length == 0)
+        {
+            return;
+        }
+
+        _userCardCloseTimer.Stop();
+
+        if (_userCard is { IsOpen: true } && string.Equals(_userCardSecUid, secUid, StringComparison.Ordinal))
+        {
+            _userCardAnchor = anchor;   // 同一个人的另一枚元素（头像 ↔ 昵称）：卡已经开着，换个锚点就行，别再弹一遍
+            return;
+        }
+
+        _userCardAnchor = anchor;
+        _userCardSecUid = secUid;
+        _userCardName = nickname;
+        _userCardAvatar = avatar;
+        _userCardOpenTimer.Stop();
+        _userCardOpenTimer.Start();
+    }
+
+    /// <summary>
+    /// 把资料卡弹在悬停的那枚头像/昵称上：默认 Flyout 就是一张卡片（圆角、底色、投影都由系统给），
+    /// 内容见 <see cref="UserHoverCard"/>。一上来只有手上现成的（头像、昵称）；抖音号 / IP 属地 / 认证 /
+    /// 粉丝·获赞·作品 / 简介要读一发 <c>user/profile/other</c>，读到再填——悬停只是"看一眼"，中间态是一枚小转圈。
+    /// Transient 不抢焦点：从悬停发起的浮层走默认那档会被焦点逻辑当场收掉。
+    /// </summary>
+    private void ShowUserCard()
+    {
+        if (_tornDown || _userCardAnchor is not { } anchor || _userCardSecUid.Length == 0)
+        {
+            return;
+        }
+
+        // 换到别人身上：上一发还在路上的资料作废（同一时间只留一发）
+        _userCardVersion++;
+        _userCardCts.Cancel();
+        _userCardCts = new CancellationTokenSource();
+
+        string secUid = _userCardSecUid;
+        string name = _userCardName;
+        var card = new UserHoverCard(name, string.Empty, string.Format(Strings.Get("UserCard_OpenProfile"), name));
+        card.SetAvatar(_userCardAvatar);
+        card.PointerInside += inside =>
+        {
+            if (inside)
+            {
+                _userCardCloseTimer.Stop();
+            }
+            else
+            {
+                _userCardCloseTimer.Start();
+            }
+        };
+        card.OpenProfileRequested += () =>
+        {
+            HideUserCard();
+            OpenCommentUser(secUid, name);
+        };
+
+        if (_userCard is null)
+        {
+            _userCard = new Flyout { Placement = FlyoutPlacementMode.Top, ShowMode = FlyoutShowMode.Transient };
+
+            // 代码造的弹层挂在独立顶层，不跟主窗根元素的运行期主题翻，开一次补一次
+            _userCard.Opened += (_, e) => App.ApplyFlyoutTheme(_userCard, e);
+        }
+
+        // 已经开在别的头像上：先收再开，才会重新按新的锚点定位
+        if (_userCard.IsOpen)
+        {
+            _userCard.Hide();
+        }
+
+        _userCard.Content = card.Root;
+        _userCard.ShowAt(anchor);
+
+        _ = LoadUserCardProfileAsync(card, secUid);
+    }
+
+    /// <summary>
+    /// 卡片的资料面：命中缓存立刻填（来回扫同一批人不必反复打接口）；没命中就一边转圈一边读一发。
+    /// 卡片收了 / 换了人（代数变了）/ 控件拆了，回来的结果一律丢掉。
+    /// </summary>
+    private async Task LoadUserCardProfileAsync(UserHoverCard card, string secUid)
+    {
+        if (UserHoverCardCache.Get(secUid) is { } cached)
+        {
+            card.ApplyProfile(cached);
+            return;
+        }
+
+        card.ShowLoading();
+
+        int version = _userCardVersion;
+        CancellationToken token = _userCardCts.Token;
+
+        try
+        {
+            UserProfile profile = await Task.Run(
+                () => Douyin.Feed.UserProfileOtherAsync(secUid, token), token);
+
+            UserHoverCardCache.Remember(secUid, profile);
+
+            if (version == _userCardVersion && !_tornDown)
+            {
+                card.ApplyProfile(profile);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 卡片收了 / 换人了 / 离场了：正常路径，不必留痕
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 评论卡片资料没读到 " + ex.GetType().Name + " · " + ex.Message);
+            if (version == _userCardVersion && !_tornDown)
+            {
+                card.ShowUnavailable();
+            }
+        }
+    }
+
+    /// <summary>收起资料卡（换人、面板收起、离场都走这一条）：两张表停掉，在路上的资料一并作废。</summary>
+    private void HideUserCard()
+    {
+        _userCardOpenTimer.Stop();
+        _userCardCloseTimer.Stop();
+        _userCardSecUid = string.Empty;
+
+        // 卡片一收，还在路上的资料请求与它的结果一起作废
+        _userCardVersion++;
+        _userCardCts.Cancel();
+        _userCardCts = new CancellationTokenSource();
+
+        if (_userCard is { IsOpen: true })
+        {
+            _userCard.Hide();
+        }
+    }
+
     /// <summary>点了一级评论的"回复"：把输入框切到"回复 @作者"，发送时带 reply_id。</summary>
     private void OnCommentReplyClick(object sender, RoutedEventArgs e)
     {
@@ -8191,7 +8456,8 @@ public sealed partial class MfStageControl : UserControl
         string meta = "刚发的";
         if (_replyRootRow is null)
         {
-            CommentRows.Insert(0, new ViewModels.CommentRowViewModel("我", text, meta, id: cid, mine: true));
+            CommentRows.Insert(0, new ViewModels.CommentRowViewModel(
+                "我", text, meta, id: cid, mine: true, authorSecUid: Douyin.Feed.MySecUid));
             return;
         }
 

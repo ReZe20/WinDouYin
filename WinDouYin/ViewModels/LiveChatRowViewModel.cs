@@ -107,5 +107,5 @@ public sealed class LiveChatRow
     public bool CanOpenUser { get; }
 
     /// <summary>悬停提示与无障碍名：名字点下去是去哪儿。</summary>
-    public string OpenTip => UserName.Length > 0 ? string.Format(Strings.Get("Live_OpenProfile"), UserName) : string.Empty;
+    public string OpenTip => UserName.Length > 0 ? string.Format(Strings.Get("UserCard_OpenProfile"), UserName) : string.Empty;
 }

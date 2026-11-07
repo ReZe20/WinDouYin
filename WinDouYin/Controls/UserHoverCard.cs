@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -9,13 +9,14 @@ using WinDouYin.Contracts;
 namespace WinDouYin.Controls;
 
 /// <summary>
-/// 直播聊天里悬停在用户名上弹出的那张卡。
-/// 一上来只有聊天报文里带得到的（头像、昵称），其余（抖音号 / IP 属地 / 认证 / 粉丝·获赞·作品 / 简介）
-/// 由 <see cref="Views.LiveRoomPage"/> 去读 <c>user/profile/other</c>，读到再 <see cref="ApplyProfile"/> 填进来——
-/// 悬停只是"看一眼"，不该为了它把整包资料全读一遍而不给反馈，所以中间态是一枚小转圈。
+/// 悬停在一个人身上弹出的那张资料卡：直播聊天里悬停用户名、评论区里悬停头像或昵称，两处共用这一份。
+/// 一上来只有手上现成的那点东西（头像、昵称），其余（抖音号 / IP 属地 / 认证 / 粉丝·获赞·作品 / 简介）
+/// 由宿主（<see cref="Views.LiveRoomPage"/> / <see cref="MfStageControl"/>）去读 <c>user/profile/other</c>，
+/// 读到再 <see cref="ApplyProfile"/> 填进来——悬停只是"看一眼"，不该为了它把整包资料全读一遍还不给反馈，
+/// 所以中间态是一枚小转圈。资料缓存也归这条链（见 <see cref="UserHoverCardCache"/>）。
 /// 版式照 WinUI 的口径：正文 14 / 辅助 12，间距 8·12，颜色全取主题语义笔刷，不写死。
 /// </summary>
-internal sealed class LiveUserCard
+internal sealed class UserHoverCard
 {
     private const double CardWidth = 288;
 
@@ -32,7 +33,7 @@ internal sealed class LiveUserCard
     private readonly ProgressRing _ring;
     private readonly TextBlock _note;
 
-    public LiveUserCard(string userName, string avatarUrl, string openTip)
+    public UserHoverCard(string userName, string avatarUrl, string openTip)
     {
         _picture = new PersonPicture
         {
@@ -144,7 +145,7 @@ internal sealed class LiveUserCard
 
         var open = new Button
         {
-            Content = Strings.Get("Live_OpenProfileHint"),
+            Content = Strings.Get("UserCard_OpenProfileHint"),
             Padding = new Thickness(12, 4, 12, 6),
         };
         if (Res("AccentButtonStyle") is Style accentButton)
@@ -188,12 +189,24 @@ internal sealed class LiveUserCard
     /// <summary>点了名字或"查看主页"：页面负责收卡片 + 开主页。</summary>
     public event Action? OpenProfileRequested;
 
+    /// <summary>
+    /// 头像已经在上游解好了（评论区那枚 <see cref="PersonPicture"/> 用的就是它）：直接塞进来，
+    /// 不再按 URL 重取一遍。直播聊天那条仍然走构造里的 URL（那边手里本来就只有地址）。
+    /// </summary>
+    public void SetAvatar(ImageSource? image)
+    {
+        if (image is not null)
+        {
+            _picture.ProfilePicture = image;
+        }
+    }
+
     /// <summary>资料正在路上：转圈 + 一句说明（几秒就回来的东西，不做骨架屏）。</summary>
     public void ShowLoading()
     {
         _ring.Visibility = Visibility.Visible;
         _ring.IsActive = true;
-        _note.Text = Strings.Get("Live_CardLoading");
+        _note.Text = Strings.Get("UserCard_Loading");
         _note.Visibility = Visibility.Visible;
     }
 
@@ -202,7 +215,7 @@ internal sealed class LiveUserCard
     {
         _ring.IsActive = false;
         _ring.Visibility = Visibility.Collapsed;
-        _note.Text = Strings.Get("Live_CardUnavailable");
+        _note.Text = Strings.Get("UserCard_Unavailable");
         _note.Visibility = Visibility.Visible;
     }
 
@@ -249,7 +262,7 @@ internal sealed class LiveUserCard
         var dot = new Ellipse { Width = 6, Height = 6, VerticalAlignment = VerticalAlignment.Center };
         var text = new TextBlock
         {
-            Text = Strings.Get("Live_CardLiving"),
+            Text = Strings.Get("UserCard_Living"),
             FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -290,9 +303,9 @@ internal sealed class LiveUserCard
             Visibility = Visibility.Collapsed,
         };
 
-        (StackPanel worksBlock, TextBlock works) = Stat(Strings.Get("Live_CardWorks"));
-        (StackPanel followersBlock, TextBlock followers) = Stat(Strings.Get("Live_CardFollowers"));
-        (StackPanel likesBlock, TextBlock likes) = Stat(Strings.Get("Live_CardLikes"));
+        (StackPanel worksBlock, TextBlock works) = Stat(Strings.Get("UserCard_Works"));
+        (StackPanel followersBlock, TextBlock followers) = Stat(Strings.Get("UserCard_Followers"));
+        (StackPanel likesBlock, TextBlock likes) = Stat(Strings.Get("UserCard_Likes"));
 
         row.Children.Add(worksBlock);
         row.Children.Add(followersBlock);
@@ -351,4 +364,44 @@ internal sealed class LiveUserCard
 
     private static CornerRadius Radius(string key, double fallback) =>
         Res(key) is CornerRadius radius ? radius : new CornerRadius(fallback);
+}
+
+/// <summary>
+/// 资料卡那发 <c>user/profile/other</c> 的进程内缓存（sec_uid → 资料）：直播聊天与评论区共用一本账，
+/// 来回扫同一批人不必反复打接口。只在 UI 线程读写（两条链的宿主都在 UI 线程上落地结果），所以不加锁；
+/// 128 条封顶，超了就把最早进账的那条挤掉。
+/// </summary>
+internal static class UserHoverCardCache
+{
+    private const int Cap = 128;
+
+    private static readonly Dictionary<string, UserProfile> Profiles = [];
+    private static readonly Queue<string> Order = new();
+
+    /// <summary>账上有就拿来直接用（返回 null 表示没读过）。</summary>
+    public static UserProfile? Get(string secUid) =>
+        Profiles.TryGetValue(secUid, out UserProfile? profile) ? profile : null;
+
+    /// <summary>读回来的资料进账；已经在账上的只刷新内容、不动队序（免得它被反复挤到队尾）。</summary>
+    public static void Remember(string secUid, UserProfile profile)
+    {
+        if (secUid.Length == 0)
+        {
+            return;
+        }
+
+        if (Profiles.ContainsKey(secUid))
+        {
+            Profiles[secUid] = profile;
+            return;
+        }
+
+        while (Order.Count >= Cap && Order.TryDequeue(out string? oldest))
+        {
+            Profiles.Remove(oldest);
+        }
+
+        Profiles[secUid] = profile;
+        Order.Enqueue(secUid);
+    }
 }

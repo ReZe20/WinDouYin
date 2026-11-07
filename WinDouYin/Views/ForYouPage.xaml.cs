@@ -124,6 +124,9 @@ public sealed partial class ForYouPage : Page
         // 两页轮流上场，所以两边都挂。
         PageA.AuthorOpenRequested += (_, e) => ToggleAuthorWorks(e.SecUid, e.Nickname);
         PageB.AuthorOpenRequested += (_, e) => ToggleAuthorWorks(e.SecUid, e.Nickname);
+        // 评论区里点头像/昵称：这里与作者头像不同——评论里的人没有「作者作品栏」可开，直接进他的主页。
+        PageA.CommentUserOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
+        PageB.CommentUserOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
         PageA.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
         PageB.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
 

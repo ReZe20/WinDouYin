@@ -26,15 +26,34 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <PersonPicture Width="24"
-                               Height="24"
-                               VerticalAlignment="Top"
-                               ProfilePicture="{x:Bind Row.Avatar}"
-                               Initials="{x:Bind Row.Initials}" />
+                <!-- 头像与昵称都是进作者主页的入口：卡片自己没有 Frame，点上去一层层往上传给宿主。
+                     悬停也走同一条链——宿主那边停够时间才弹资料卡（见 UserHoverCard）。
+                     头像按钮比头像大一圈（Padding 4 / Margin -4，占位不变），CornerRadius 给到半径：
+                     悬停底色是正圆、四周露 4px 当光圈，不会围出一只方框。 -->
+                <controls:PressScaleButton Style="{StaticResource CommentAuthorButtonStyle}"
+                                           VerticalAlignment="Top"
+                                           Padding="4"
+                                           Margin="-4"
+                                           CornerRadius="16"
+                                           x:Uid="ReplyCard_AuthorAvatar"
+                                           Click="OnAuthorClick"
+                                           PointerEntered="OnAuthorPointerEntered"
+                                           PointerExited="OnAuthorPointerExited">
+                    <PersonPicture Width="24"
+                                   Height="24"
+                                   ProfilePicture="{x:Bind Row.Avatar}"
+                                   Initials="{x:Bind Row.Initials}" />
+                </controls:PressScaleButton>
                 <StackPanel Grid.Column="1" Spacing="2">
-                    <TextBlock Text="{x:Bind Row.Author}"
-                               Style="{StaticResource BodyStrongTextBlockStyle}"
-                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <controls:HandCursorButton Style="{StaticResource CommentAuthorButtonStyle}"
+                                               HorizontalAlignment="Left"
+                                               Click="OnAuthorClick"
+                                               PointerEntered="OnAuthorPointerEntered"
+                                               PointerExited="OnAuthorPointerExited">
+                        <TextBlock Text="{x:Bind Row.Author}"
+                                   Style="{StaticResource BodyStrongTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                    </controls:HandCursorButton>
                     <!-- "回复 @父昵称"小胶囊 -->
                     <Border Background="{ThemeResource ControlFillColorSecondaryBrush}"
                             CornerRadius="4"
@@ -203,6 +222,9 @@
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:CommentReplyRowViewModel">
                         <controls:ReplyCardControl ImageTapped="OnChildImageTapped"
+                                                   AuthorTapped="OnChildAuthorTapped"
+                                                   AuthorPointerEntered="OnChildAuthorPointerEntered"
+                                                   AuthorPointerExited="OnChildAuthorPointerExited"
                                                    ShareTapped="OnChildShareTapped" />
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>

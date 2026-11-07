@@ -119,11 +119,6 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
     /// <summary>卡片代数：收起时 +1，回来晚了的资料对不上号就不往卡上填。</summary>
     private int _cardVersion;
 
-    /// <summary>卡片资料缓存（sec_uid → 资料）：同一场里来回扫同一批人不用反复打接口，128 条封顶。</summary>
-    private static readonly Dictionary<string, UserProfile> CardProfileCache = [];
-    private static readonly Queue<string> CardProfileOrder = new();
-    private const int CardProfileCap = 128;
-
     /// <summary>聊天这一路只记一次错，恢复后重新允许记（别一秒一行刷日志）。</summary>
     private bool _chatWarned;
 
@@ -1137,7 +1132,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
     private void OnChatNamePointerExited(object sender, PointerRoutedEventArgs e) => _cardCloseTimer.Start();
 
     /// <summary>
-    /// 用户卡片：默认的 Flyout 就是一张卡片（圆角、主题底色、投影都由系统给），内容见 <see cref="Controls.LiveUserCard"/>。
+    /// 用户卡片：默认的 Flyout 就是一张卡片（圆角、主题底色、投影都由系统给），内容见 <see cref="Controls.UserHoverCard"/>。
     /// 一上来只有聊天报文里带得到的（头像、昵称）；抖音号 / IP 属地 / 认证 / 粉丝·获赞·作品 / 简介要读一发
     /// user/profile/other，读到再填——悬停是"看一眼"，不该为了它把整包资料读完还不给反馈，中间态是一枚小转圈。
     /// 用 Transient 不抢焦点（从悬停发起的浮层走默认那档会被焦点逻辑当场收掉，音量条那次踩过）。
@@ -1154,7 +1149,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
         _cardCts.Cancel();
         _cardCts = new CancellationTokenSource();
 
-        var card = new Controls.LiveUserCard(row.UserName, row.AvatarUrl, row.OpenTip);
+        var card = new Controls.UserHoverCard(row.UserName, row.AvatarUrl, row.OpenTip);
         card.PointerInside += inside =>
         {
             if (inside)
@@ -1190,7 +1185,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
     /// 卡片的资料面：命中缓存就立刻填（来回扫同一批人不会反复打接口）；没命中就一边转圈一边读一发。
     /// 卡片已经收了 / 换到别人了（<see cref="_cardVersion"/> 变了）/ 页面走了，回来的结果一律丢掉。
     /// </summary>
-    private async Task LoadCardProfileAsync(Controls.LiveUserCard card, ViewModels.LiveChatRow row)
+    private async Task LoadCardProfileAsync(Controls.UserHoverCard card, ViewModels.LiveChatRow row)
     {
         if (row.SecUid.Length == 0)
         {
@@ -1198,7 +1193,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
             return;
         }
 
-        if (CardProfileCache.TryGetValue(row.SecUid, out UserProfile? cached))
+        if (Controls.UserHoverCardCache.Get(row.SecUid) is { } cached)
         {
             card.ApplyProfile(cached);
             return;
@@ -1215,7 +1210,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
             UserProfile profile = await Task.Run(
                 () => Douyin.Feed.UserProfileOtherAsync(row.SecUid, token), token);
 
-            RememberCardProfile(row.SecUid, profile);
+            Controls.UserHoverCardCache.Remember(row.SecUid, profile);
 
             if (version == _cardVersion && !_left)
             {
@@ -1234,18 +1229,6 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
                 card.ShowUnavailable();
             }
         }
-    }
-
-    /// <summary>资料进缓存，超上限就把最早那条挤掉（只在这条 UI 线程上读写，不加锁）。</summary>
-    private static void RememberCardProfile(string secUid, UserProfile profile)
-    {
-        while (CardProfileOrder.Count >= CardProfileCap && CardProfileOrder.TryDequeue(out string? oldest))
-        {
-            CardProfileCache.Remove(oldest);
-        }
-
-        CardProfileCache[secUid] = profile;
-        CardProfileOrder.Enqueue(secUid);
     }
 
     private void HideUserCard()

@@ -36,11 +36,23 @@ public sealed partial class UserProfilePage : Page
     /// <summary>
     /// 宿主页面（推荐页 / 分享视频页 / 搜索页）用它导航到某个作者的主页：
     /// 入口散在三处，判据与失败日志就收在这一枚里，免得各处各写一遍。
+    /// <para>
+    /// 点到的若是自己（评论区里自己的头像/昵称、搜索里搜到自己），走本人那一档：
+    /// 他人视角那套会给自己挂「关注」「私信」，页签也不是本人页那几本。自己的 sec_uid 还没取回来时
+    /// （<see cref="IDouyinFeed.MySecUid"/> 空串）无从判断，就按传入的 sec_uid 正常开。
+    /// </para>
     /// </summary>
     public static void Open(Frame frame, string secUid, string nickname = "")
     {
         if (secUid.Length == 0)
         {
+            return;
+        }
+
+        string mine = Douyin.Feed.MySecUid;
+        if (mine.Length > 0 && string.Equals(secUid, mine, StringComparison.Ordinal))
+        {
+            OpenSelf(frame);
             return;
         }
 
