@@ -202,6 +202,162 @@
   <data name="Settings_Playback.Text" xml:space="preserve">
     <value>播放与缓存</value>
   </data>
+  <data name="Settings_Shortcuts.Text" xml:space="preserve">
+    <value>快捷键</value>
+  </data>
+  <data name="Settings_ShortcutInteractionGroup.Text" xml:space="preserve">
+    <value>互动类</value>
+  </data>
+  <data name="Settings_ShortcutInteractionHint.Text" xml:space="preserve">
+    <value>赞、收藏、关注、进入作者主页、评论、复制分享口令、推荐给朋友、不感兴趣。</value>
+  </data>
+  <data name="Settings_ShortcutFunctionGroup.Text" xml:space="preserve">
+    <value>功能类</value>
+  </data>
+  <data name="Settings_ShortcutFunctionHint.Text" xml:space="preserve">
+    <value>相关推荐。</value>
+  </data>
+  <data name="Settings_ShortcutPlaybackGroup.Text" xml:space="preserve">
+    <value>播放类</value>
+  </data>
+  <data name="Settings_ShortcutPlaybackHint.Text" xml:space="preserve">
+    <value>弹幕、清屏、自动连播、网页内全屏、全屏、稍后再看、小窗模式；音量调整、上下翻页、快进快退与暂停这四个键官网钉死。</value>
+  </data>
+  <data name="Settings_ShortcutGlobalGroup.Text" xml:space="preserve">
+    <value>全局</value>
+  </data>
+  <data name="Settings_ShortcutGlobalHint.Text" xml:space="preserve">
+    <value>程序不在前台也生效：最小化/还原主窗口、播放/暂停、上一条、下一条。键位是带 Ctrl/Alt 的组合，可改。</value>
+  </data>
+  <data name="Settings_ShortcutToggleWindow.Text" xml:space="preserve">
+    <value>最小化/还原主窗口</value>
+  </data>
+  <data name="Settings_ShortcutGlobalPlayPause.Text" xml:space="preserve">
+    <value>播放/暂停</value>
+  </data>
+  <data name="Settings_ShortcutGlobalPrev.Text" xml:space="preserve">
+    <value>上一条</value>
+  </data>
+  <data name="Settings_ShortcutGlobalNext.Text" xml:space="preserve">
+    <value>下一条</value>
+  </data>
+  <data name="Settings_ShortcutPressCombo.Text" xml:space="preserve">
+    <value>按下组合键</value>
+  </data>
+  <data name="Settings_ShortcutHotkeyTaken_Format" xml:space="preserve">
+    <value>「{0}」已被系统或其他程序占用，这个快捷键暂时用不了。</value>
+  </data>
+  <data name="Settings_ShortcutHotkeyDuplicate_Format" xml:space="preserve">
+    <value>「{0}」与表内另一条快捷键重复，后一条没有生效。</value>
+  </data>
+  <data name="Settings_ShortcutHotkeyRegisterFailed_Format" xml:space="preserve">
+    <value>「{0}」注册失败（错误码 {1}），这个快捷键暂时用不了。</value>
+  </data>
+  <data name="Settings_ShortcutDuplicateRepaired_Format" xml:space="preserve">
+    <value>「{0}」与另一条动作用了同一个键，这条已退回默认键。</value>
+  </data>
+  <data name="Settings_ShortcutConflictDialog.Title" xml:space="preserve">
+    <value>系统热键被占用</value>
+  </data>
+  <data name="Settings_ShortcutConflictDialog.Content" xml:space="preserve">
+    <value>以下系统热键暂时用不了，可能已被系统或其他程序占用。可以换一个组合，或关掉占用它的程序后重启本程序。</value>
+  </data>
+  <data name="Settings_ShortcutConflictDialog.Item_Format" xml:space="preserve">
+    <value>· {0}：{1}</value>
+  </data>
+  <data name="Settings_ShortcutConflictDialog.PrimaryButtonText" xml:space="preserve">
+    <value>去重设</value>
+  </data>
+  <data name="Settings_ShortcutConflictDialog.CloseButtonText" xml:space="preserve">
+    <value>知道了</value>
+  </data>
+  <data name="Settings_ShortcutLike.Text" xml:space="preserve">
+    <value>赞/取消赞</value>
+  </data>
+  <data name="Settings_ShortcutCollect.Text" xml:space="preserve">
+    <value>收藏/取消收藏</value>
+  </data>
+  <data name="Settings_ShortcutFollow.Text" xml:space="preserve">
+    <value>关注/取消关注</value>
+  </data>
+  <data name="Settings_ShortcutAuthor.Text" xml:space="preserve">
+    <value>进入作者主页</value>
+  </data>
+  <data name="Settings_ShortcutComment.Text" xml:space="preserve">
+    <value>评论</value>
+  </data>
+  <data name="Settings_ShortcutCopyShare.Text" xml:space="preserve">
+    <value>复制分享口令</value>
+  </data>
+  <data name="Settings_ShortcutRecommendFriend.Text" xml:space="preserve">
+    <value>推荐给朋友</value>
+  </data>
+  <data name="Settings_ShortcutNotInterested.Text" xml:space="preserve">
+    <value>不感兴趣</value>
+  </data>
+  <data name="Settings_ShortcutRelated.Text" xml:space="preserve">
+    <value>相关推荐</value>
+  </data>
+  <data name="Settings_ShortcutDanmaku.Text" xml:space="preserve">
+    <value>开始/关闭弹幕</value>
+  </data>
+  <data name="Settings_ShortcutClearScreen.Text" xml:space="preserve">
+    <value>清屏</value>
+  </data>
+  <data name="Settings_ShortcutAutoPlay.Text" xml:space="preserve">
+    <value>自动连播</value>
+  </data>
+  <data name="Settings_ShortcutPageFullscreen.Text" xml:space="preserve">
+    <value>网页内全屏</value>
+  </data>
+  <data name="Settings_ShortcutFullscreen.Text" xml:space="preserve">
+    <value>全屏</value>
+  </data>
+  <data name="Settings_ShortcutWatchLater.Text" xml:space="preserve">
+    <value>稍后再看</value>
+  </data>
+  <data name="Settings_ShortcutMiniPlayer.Text" xml:space="preserve">
+    <value>小窗模式</value>
+  </data>
+  <data name="Settings_ShortcutVolume.Text" xml:space="preserve">
+    <value>音量调整</value>
+  </data>
+  <data name="Settings_ShortcutPageSwitch.Text" xml:space="preserve">
+    <value>上下翻页</value>
+  </data>
+  <data name="Settings_ShortcutSeek.Text" xml:space="preserve">
+    <value>快进快退（长按 → 时2倍速）</value>
+  </data>
+  <data name="Settings_ShortcutPause.Text" xml:space="preserve">
+    <value>暂停</value>
+  </data>
+  <data name="Settings_ShortcutPressKey.Text" xml:space="preserve">
+    <value>按下按键</value>
+  </data>
+  <data name="Settings_ShortcutKeyName_Format" xml:space="preserve">
+    <value>{0}：{1}</value>
+  </data>
+  <data name="Settings_ShortcutConflict_Format" xml:space="preserve">
+    <value>与「{0}」共用同一个键，这一改没有生效。</value>
+  </data>
+  <data name="Settings_ShortcutResetButton.Content" xml:space="preserve">
+    <value>恢复默认</value>
+  </data>
+  <data name="Settings_ShortcutResetHint.Text" xml:space="preserve">
+    <value>把这张表上的键位全部退回默认（官网那几组照抖音网页版推荐页）。</value>
+  </data>
+  <data name="Settings_ShortcutResetConfirm.Title" xml:space="preserve">
+    <value>恢复默认快捷键</value>
+  </data>
+  <data name="Settings_ShortcutResetConfirm.Content" xml:space="preserve">
+    <value>这张表上的键位会全部退回默认，改过的键不保留。这一步立即写入设置。</value>
+  </data>
+  <data name="Settings_ShortcutResetConfirm.PrimaryButtonText" xml:space="preserve">
+    <value>恢复默认</value>
+  </data>
+  <data name="Settings_ShortcutResetConfirm.CloseButtonText" xml:space="preserve">
+    <value>取消</value>
+  </data>
   <data name="Settings_SoundGroup.Text" xml:space="preserve">
     <value>声音</value>
   </data>

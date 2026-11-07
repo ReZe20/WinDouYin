@@ -1,10 +1,13 @@
 
 using WinDouYin.Contracts;
 using System.ComponentModel;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Windows.System;
+using Windows.UI.Core;
 
 namespace WinDouYin.Views;
 
@@ -17,6 +20,16 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
 {
     /// <summary>键盘左右键一次拨多少秒（按住会连发，跟系统按键重复走）。</summary>
     private const double SeekStepSeconds = 5;
+
+    /// <summary>Shift + / Shift - 一次调多少音量（0~100 的档位）。</summary>
+    private const int VolumeStep = 5;
+
+    /// <summary>
+    /// 主键区的 + / −（Win32 的 VK_OEM_PLUS / VK_OEM_MINUS）——WinRT 的 VirtualKey 枚举里没有这两项，
+    /// 只能按数值认；数字小键盘那两枚才是枚举里的 Add / Subtract。
+    /// </summary>
+    private const VirtualKey OemPlusKey = (VirtualKey)187;
+    private const VirtualKey OemMinusKey = (VirtualKey)189;
 
     private VideoEntry _entry = VideoEntry.Empty;
     private string _statusText = string.Empty;
@@ -126,6 +139,15 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
     /// <summary>这一页正在放哪条的 id：宿主靠它避免把同一条重复装一次。</summary>
     public string ItemId => Stage.ItemId ?? string.Empty;
 
+    /// <summary>
+    /// 此刻台前那一页（全仓只有一处播放位）。系统热键不经过焦点与焦点树，只能从这里找播放对象：
+    /// 宿主换台/离场时由 <see cref="Standby"/> 与 <see cref="Suspend"/> 维护，WeakReference 不拦回收。
+    /// </summary>
+    public static VideoPage? FrontPage =>
+        _frontPage is { } weak && weak.TryGetTarget(out VideoPage? page) && page.IsLoaded ? page : null;
+
+    private static WeakReference<VideoPage>? _frontPage;
+
     /// <summary>候场态：静音、起播即停（幕外那页用它预热下一条）。</summary>
     public bool Standby
     {
@@ -134,6 +156,15 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
         {
             bool was = Stage.Standby;
             Stage.Standby = value;
+
+            if (value)
+            {
+                ClearFront(this);
+            }
+            else
+            {
+                _frontPage = new WeakReference<VideoPage>(this);
+            }
 
             // 幕外那页停在场下，但它还在树上：Tab 不许落过去（看不见的焦点等于丢了键盘）。
             // 反过来，台上一页的舞台要能接焦点——点在画面上时那一发 Focus 靠它（见 MfStageControl.OnGesturePressed）。
@@ -151,11 +182,14 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
     }
 
     /// <summary>
-    /// 方向键：上下换条、左右拨进度（一次 <see cref="SeekStepSeconds"/> 秒）。
+    /// 键盘：固定的四枚 + 设置页那张表里可改键的那些。
     ///
     /// 走 Preview 一路，不用 KeyDown：焦点停在按钮或右侧竖排上时，方向键会先被 XY 焦点导航
     /// 当成"挪焦点"吃掉，等它冒泡到这一层已经来不及。Preview 是从根往下走，本页先看一眼。
     /// 输入框例外——光标移动、输入法候选都要方向键，见到文字输入控件整段放手。
+    ///
+    /// 键位不写死在这一页：字母/数字那 16 条按设置里的改键账反查（<see cref="AppSettingsViewModel.ShortcutTagOf"/>），
+    /// 用户改了键当场生效。上下翻页、快进快退、音量、暂停是官网钉死的四枚，这里直接认。
     /// </summary>
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -165,29 +199,76 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
             return;
         }
 
+        // Ctrl/Alt/Win 按着的组合不算快捷键：Ctrl+C 不是「收藏」、Ctrl+V 不是「复制分享口令」
+        bool command = ShortcutActions.HasCommandModifier();
+
+        // ==== 官网钉死的四枚 ====
         switch (e.Key)
         {
-            case Windows.System.VirtualKey.Up:
+            case VirtualKey.Up:
                 e.Handled = true;
                 SwitchRequested?.Invoke(this, -1);
-                break;
+                return;
 
-            case Windows.System.VirtualKey.Down:
+            case VirtualKey.Down:
                 e.Handled = true;
                 SwitchRequested?.Invoke(this, 1);
-                break;
+                return;
 
-            case Windows.System.VirtualKey.Left:
+            case VirtualKey.Left:
                 e.Handled = true;
                 Stage.SeekBy(-SeekStepSeconds);
-                break;
+                return;
 
-            case Windows.System.VirtualKey.Right:
+            case VirtualKey.Right:
                 e.Handled = true;
                 Stage.SeekBy(SeekStepSeconds);
-                break;
+                return;
+
+            case VirtualKey.Space:
+                // 必须在 Preview 这一层吃掉：焦点若停在某枚按钮上，空格会被它当成"按下那枚按钮"
+                if (!command)
+                {
+                    e.Handled = Stage.InvokeShortcut("pause");
+                }
+
+                return;
+
+            // 音量调整：官网那行是「Shift + / Shift -」，主键区与数字小键盘两枚都认
+            case OemPlusKey:
+            case VirtualKey.Add:
+                if (!command && IsShiftDown())
+                {
+                    e.Handled = true;
+                    Stage.AdjustVolume(VolumeStep);
+                }
+
+                return;
+
+            case OemMinusKey:
+            case VirtualKey.Subtract:
+                if (!command && IsShiftDown())
+                {
+                    e.Handled = true;
+                    Stage.AdjustVolume(-VolumeStep);
+                }
+
+                return;
+        }
+
+        // ==== 可改键：屏上那一枚字母/数字反查动作（改键账优先）====
+        // 这一档还没有对应能力的（关注 / 不感兴趣 / 相关推荐）回 false，键原样放走，不做成哑键。
+        if (!command
+            && ShortcutActions.KeyNameOf(e.Key) is { } name
+            && Settings.AppSettingsVM.ShortcutTagOf(name) is { } tag)
+        {
+            e.Handled = Stage.InvokeShortcut(tag);
         }
     }
+
+    /// <summary>Shift 按着没有：音量那两枚是官网写死的组合键，不按 Shift 时不抢 +/-。</summary>
+    private static bool IsShiftDown() =>
+        InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
 
     /// <summary>焦点是不是落在打字的地方（输入框/富文本框）：是的话方向键归光标，这一页不抢。</summary>
     private static bool IsTextInputFocused()
@@ -226,10 +307,39 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
     public void CloseCommentsPanel() => Stage.CloseCommentsPanel();
 
     /// <summary>宿主离场：松开播放源与订阅（锁屏式的幕外页不再偷偷装载）。</summary>
-    public void Suspend() => Stage.Suspend();
+    public void Suspend()
+    {
+        ClearFront(this);
+        Stage.Suspend();
+    }
 
     /// <summary>宿主回场：重新架起播放链路，按当前 <see cref="Entry"/> 重装一次。</summary>
-    public void Resume() => Stage.Resume();
+    public void Resume()
+    {
+        Stage.Resume();
+
+        // 离场时把台前账摘了；回来若仍是台前那页就补回去（宿主两页都会 Resume，候场那页不登记）
+        if (!Standby)
+        {
+            _frontPage = new WeakReference<VideoPage>(this);
+        }
+    }
+
+    /// <summary>系统热键：播/停当前这条（与空格键同一条路，界面上的暂停图标跟着换）。</summary>
+    public bool TogglePlayback() => Stage.InvokeShortcut("pause");
+
+    /// <summary>系统热键：上一条 / 下一条，交给宿主照它自己的换台路走（与方向键同一手）。</summary>
+    public void RequestSwitch(int direction) => SwitchRequested?.Invoke(this, direction);
+
+    private static void ClearFront(VideoPage page)
+    {
+        if (_frontPage is { } weak
+            && weak.TryGetTarget(out VideoPage? front)
+            && ReferenceEquals(front, page))
+        {
+            _frontPage = null;
+        }
+    }
 
     /// <summary>
     /// 点了作者头像（舞台回抛的）。这一页不是用 Frame 导航出来的、手里没有 Frame，

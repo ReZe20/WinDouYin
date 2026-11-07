@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="WinDouYin.Views.SettingsShortcutsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:viewmodels="using:WinDouYin.ViewModels"
+    d:DataContext="{d:DesignInstance Type=viewmodels:SettingsViewModel}"
+    mc:Ignorable="d"
+    NavigationCacheMode="Required">
+
+    <!-- 设置的二级页：快捷键。表照抄抖音网页版推荐页「更多 → 快捷键列表」（前三组 20 条），
+         末尾再加一组本程序的系统级热键（Windows 档才摆）。
+         页名与页签由 SettingsPage 外壳负责，页面实例由 Frame 按 Required 缓存。
+         可改的那 16 枚是枚系统按钮，官网钉死的那 4 枚走同一副键帽的禁用态；
+         四组共用同一份行模板。键帽尺寸不照抄官网 web（100×24），按 WinUI 的触控目标下限来。 -->
+    <Page.Resources>
+        <!-- 键帽就是一枚系统按钮：只钉最小触控目标，其余（ButtonBackground / 1px 描边 /
+             ControlCornerRadius / 14 号字 / 内边距）全吃 DefaultButtonStyle 与它模板里的
+             悬停、按下、禁用三态。官方 Touch interactions 的「可触」下限是
+             40×40 epx，或宽≥120 epx 时高≥32 epx——原先那套 100×24 是从官网 web 面板量的，
+             两个分支都不满足，所以在这里让路。 -->
+        <Style x:Key="ShortcutKeyCapStyle" TargetType="Button">
+            <Setter Property="MinWidth" Value="120" />
+            <Setter Property="MinHeight" Value="32" />
+        </Style>
+
+        <Style x:Key="ShortcutRowContainerStyle" TargetType="ContentPresenter">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+
+        <DataTemplate x:Key="ShortcutRowTemplate" x:DataType="viewmodels:ShortcutBindingViewModel">
+            <controls:SettingsCard Margin="0,0,0,10"
+                                   HorizontalAlignment="Stretch"
+                                   Header="{x:Bind Title}">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="{x:Bind Glyph}" />
+                </controls:SettingsCard.HeaderIcon>
+                <StackPanel Orientation="Horizontal"
+                            Spacing="8"
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Right">
+                    <!-- 撞键警告：红走语义令牌（Light #C42B1C / Dark #FF99A4），可见性与文案都归 VM 算 -->
+                    <FontIcon Glyph="&#xE7BA;"
+                              FontSize="14"
+                              Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                              VerticalAlignment="Center"
+                              Visibility="{x:Bind ConflictVisibility, Mode=OneWay}"
+                              AutomationProperties.Name="{x:Bind ConflictToolTip, Mode=OneWay}">
+                        <ToolTipService.ToolTip>
+                            <ToolTip Content="{x:Bind ConflictToolTip, Mode=OneWay}" />
+                        </ToolTipService.ToolTip>
+                    </FontIcon>
+                    <!-- 键帽的可访问名要带上是哪条动作（只念一个「Z，按钮」听不出管什么）；
+                         撞键时再把原因挂到 HelpText 上，读屏聚焦到这枚键会一并念出来。 -->
+                    <Button Style="{StaticResource ShortcutKeyCapStyle}"
+                            Content="{x:Bind KeyCaption, Mode=OneWay}"
+                            IsEnabled="{x:Bind IsEditable}"
+                            AutomationProperties.Name="{x:Bind KeyAccessibleName, Mode=OneWay}"
+                            AutomationProperties.HelpText="{x:Bind ConflictToolTip, Mode=OneWay}"
+                            Tag="{x:Bind}"
+                            Click="OnKeyCapClick" />
+                </StackPanel>
+            </controls:SettingsCard>
+        </DataTemplate>
+    </Page.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="25,10,25,0">
+
+            <TextBlock x:Uid="Settings_ShortcutInteractionGroup"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="5,10,0,10" />
+            <ItemsControl x:Name="InteractionRows"
+                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.ShortcutInteraction}"
+                          ItemContainerStyle="{StaticResource ShortcutRowContainerStyle}"
+                          ItemTemplate="{StaticResource ShortcutRowTemplate}" />
+
+            <TextBlock x:Uid="Settings_ShortcutFunctionGroup"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="5,10,0,10" />
+            <ItemsControl x:Name="FunctionRows"
+                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.ShortcutFunction}"
+                          ItemContainerStyle="{StaticResource ShortcutRowContainerStyle}"
+                          ItemTemplate="{StaticResource ShortcutRowTemplate}" />
+
+            <TextBlock x:Uid="Settings_ShortcutPlaybackGroup"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="5,10,0,10" />
+            <ItemsControl x:Name="PlaybackRows"
+                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.ShortcutPlayback}"
+                          ItemContainerStyle="{StaticResource ShortcutRowContainerStyle}"
+                          ItemTemplate="{StaticResource ShortcutRowTemplate}" />
+
+            <!-- 系统热键：整组只在 Windows 档摆（Skia 档没有 RegisterHotKey 这一套，代码里收起） -->
+            <StackPanel x:Name="GlobalSection">
+                <TextBlock x:Uid="Settings_ShortcutGlobalGroup"
+                           Style="{StaticResource BodyStrongTextBlockStyle}"
+                           Margin="5,10,0,10" />
+                <ItemsControl x:Name="GlobalRows"
+                              ItemsSource="{x:Bind ViewModel.AppSettingsVM.ShortcutGlobal}"
+                              ItemContainerStyle="{StaticResource ShortcutRowContainerStyle}"
+                              ItemTemplate="{StaticResource ShortcutRowTemplate}" />
+            </StackPanel>
+
+            <Button x:Name="ResetButton"
+                    x:Uid="Settings_ShortcutResetButton"
+                    Click="OnResetClick"
+                    Margin="5,10,0,110" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

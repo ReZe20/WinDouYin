@@ -58,7 +58,9 @@
                 </ComboBox>
             </controls:SettingsCard>
 
-            <TextBlock x:Uid="Settings_ResetHeader" Margin="5,10,0,10" />
+            <TextBlock x:Uid="Settings_ResetHeader"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="5,10,0,10" />
             <Button x:Name="ResetButton"
                     x:Uid="Settings_ResetButton"
                     Click="ResetSettingsButton_Click"
