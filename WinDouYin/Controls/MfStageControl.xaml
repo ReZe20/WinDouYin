@@ -184,8 +184,11 @@
                                                                        Style="{StaticResource BodyStrongTextBlockStyle}"
                                                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                                         </controls:HandCursorButton>
-                                                        <!-- 正文：官方表情码在同一段文字里换成图（见 EmojiText） -->
+                                                        <!-- 正文：官方表情码换成图、@提及画成可点的链接（见 EmojiText） -->
                                                         <RichTextBlock controls:EmojiText.Text="{x:Bind Text}"
+                                                                       controls:EmojiText.Mentions="{x:Bind Mentions}"
+                                                                       Visibility="{x:Bind TextVisibility}"
+                                                                       Loaded="OnCommentTextLoaded"
                                                                        FontSize="14"
                                                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                                                        TextWrapping="Wrap" />
@@ -343,6 +346,7 @@
                                                                                        AuthorTapped="OnReplyAuthorTapped"
                                                                                        AuthorPointerEntered="OnReplyAuthorPointerEntered"
                                                                                        AuthorPointerExited="OnReplyAuthorPointerExited"
+                                                                                       MentionTapped="OnReplyMentionTapped"
                                                                                        ShareTapped="OnReplyShareTapped" />
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>

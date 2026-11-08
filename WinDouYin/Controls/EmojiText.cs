@@ -47,6 +47,38 @@ public static class EmojiText
     public static void SetText(DependencyObject obj, string value) => obj.SetValue(TextProperty, value);
 
     /// <summary>
+    /// 正文里的 @提及段（服务端 <c>text_extra</c> type=0）。与 <see cref="TextProperty"/> 一起决定怎么排版：
+    /// 落在这些区间里的字画成指向用户主页的链接，区间外的照旧逐字排。
+    /// </summary>
+    public static readonly DependencyProperty MentionsProperty = DependencyProperty.RegisterAttached(
+        "Mentions", typeof(object), typeof(EmojiText), new PropertyMetadata(null, OnMentionsChanged));
+
+    public static object? GetMentions(DependencyObject obj) => obj.GetValue(MentionsProperty);
+
+    public static void SetMentions(DependencyObject obj, object? value) => obj.SetValue(MentionsProperty, value);
+
+    /// <summary>
+    /// 点 @提及要往哪儿报：<c>(sec_uid, 昵称)</c>。挂正文块的宿主在 Loaded 时塞进来；
+    /// 用委托而不是路由事件，是因为 <see cref="Hyperlink"/> 不在可视树里、拿不到路由。
+    /// </summary>
+    public static readonly DependencyProperty MentionTappedProperty = DependencyProperty.RegisterAttached(
+        "MentionTapped", typeof(object), typeof(EmojiText), new PropertyMetadata(null));
+
+    public static Action<string, string>? GetMentionTapped(DependencyObject obj) =>
+        obj.GetValue(MentionTappedProperty) as Action<string, string>;
+
+    public static void SetMentionTapped(DependencyObject obj, Action<string, string>? value) =>
+        obj.SetValue(MentionTappedProperty, value);
+
+    private static void OnMentionsChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is RichTextBlock block)
+        {
+            Build(block, GetText(block));
+        }
+    }
+
+    /// <summary>
     /// 行首挂一枚真实控件（直播聊天里的用户名按钮就挂这儿）。
     /// 它作为 <see cref="InlineUIContainer"/> 排在正文之前，正文照旧从它右边接着排、照旧自然折行——
     /// 这是"名字可点、但正文不吃缩进"的唯一走法（拆成两列的话，长消息每一折行都会被挤到名字右边）。
@@ -121,8 +153,31 @@ public static class EmojiText
             }
         }
 
+        IReadOnlyList<CommentMentionItem> mentions = GetMentions(block) as IReadOnlyList<CommentMentionItem> ?? [];
+        int mentionAt = 0;
+
         for (int i = 0; i < text.Length; i++)
         {
+            while (mentionAt < mentions.Count && mentions[mentionAt].End <= i)
+            {
+                mentionAt++;
+            }
+
+            if (mentionAt < mentions.Count && mentions[mentionAt].Start <= i)
+            {
+                CommentMentionItem mention = mentions[mentionAt];
+                int end = Math.Min(mention.End, text.Length);
+                if (end > i)
+                {
+                    Flush();
+                    paragraph.Inlines.Add(MentionInline(block, text[i..end], mention.SecUid));
+                    i = end - 1;
+                }
+
+                mentionAt++;
+                continue;
+            }
+
             char c = text[i];
             if (c == '[')
             {
@@ -178,6 +233,34 @@ public static class EmojiText
         }
 
         Live.Add(new WeakReference<RichTextBlock>(block));
+    }
+
+    /// <summary>
+    /// 一段 @提及：Win 档用 <see cref="Hyperlink"/> 包住那段字（系统链接色、悬停手形），
+    /// 点击时把被提及人的 sec_uid 交给宿主。Uno 档的 RichTextBlock 整族未实现，退化成普通文字。
+    /// </summary>
+    private static Inline MentionInline(RichTextBlock block, string text, string secUid)
+    {
+#if HAS_UNO
+        _ = block;
+        _ = secUid;
+        return new Run { Text = text };
+#else
+        if (secUid.Length == 0)
+        {
+            return new Run { Text = text };
+        }
+
+        string nickname = text.StartsWith('@') ? text[1..] : text;
+        var link = new Hyperlink
+        {
+            // 评论区的 @ 只要可点，不要下划线（悬停/常态都不画）
+            UnderlineStyle = UnderlineStyle.None,
+        };
+        link.Inlines.Add(new Run { Text = text });
+        link.Click += (_, _) => GetMentionTapped(block)?.Invoke(secUid, nickname);
+        return link;
+#endif
     }
 
     private static Inline EmojiInline(string url, string code)

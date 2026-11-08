@@ -627,8 +627,20 @@ public sealed partial class MfStageControl : UserControl
     private bool _commentSending;
     private int _commentGen;
 
-    /// <summary>要置顶的来源评论 cid（分享卡详情）：列表里找到就移到最上面并打“置顶”标。</summary>
+    /// <summary>要置顶的来源评论 cid（分享卡详情/@通知）：列表里找到就移到最上面并打“置顶”标。</summary>
     private string _pinnedCommentId = string.Empty;
+
+    /// <summary>
+    /// 这条置顶属于哪条视频。宿主的 Bind 与 x:Bind 落位不同拍：置顶常常写在 ItemId 还是空的时候，
+    /// 随后 SwitchItem 换条会把账面清掉——条 id 对上才保留，等条目真落位后重摆一次。
+    /// </summary>
+    private string _pinnedItemId = string.Empty;
+
+    /// <summary>
+    /// 置顶落在二级回复时，已经为哪一枚回复展开过整楼（<c>一级cid:回复cid</c>）。
+    /// 页面每落地一页都会重摆置顶，不能每拍都重新拉一遍回复。
+    /// </summary>
+    private string _pinnedReplyRevealKey = string.Empty;
 
     /// <summary>来源评论在分享消息里自带的内容：评论接口没回这条时用它兜底，先摆一条普通评论行置顶。</summary>
     private string _pinnedAuthor = string.Empty;
@@ -6722,12 +6734,25 @@ public sealed partial class MfStageControl : UserControl
         _collectLoadGen++;
         HideUserCard();   // 换条：评论列表要清空，弹在旧评论上的资料卡不能留着
         CommentRows.Clear();
-        _pinnedCommentId = string.Empty;
-        _pinnedAuthor = string.Empty;
-        _pinnedText = string.Empty;
-        _pinnedImageUrl = string.Empty;
-        _pinnedAuthorSecUid = string.Empty;
+
+        // 宿主的 Bind 先写置顶、x:Bind 把 ItemId 落下来才走到这里：条 id 对得上就说明这条置顶
+        // 是给新条目的（置顶写在条目落位之前），保留并在新列表上重摆；对不上才是上一条留下的，清掉。
+        bool keepPin = _pinnedCommentId.Length > 0
+            && _pinnedItemId.Length > 0
+            && string.Equals(_pinnedItemId, id, StringComparison.Ordinal);
+        if (!keepPin)
+        {
+            _pinnedItemId = string.Empty;
+            _pinnedReplyRevealKey = string.Empty;
+            _pinnedCommentId = string.Empty;
+            _pinnedAuthor = string.Empty;
+            _pinnedText = string.Empty;
+            _pinnedImageUrl = string.Empty;
+            _pinnedAuthorSecUid = string.Empty;
+        }
+
         _pinnedFallbackRow = null;
+
         ClearReplyTarget();
         _commentFor = string.Empty;
         _commentCursor = 0;
@@ -7761,14 +7786,17 @@ public sealed partial class MfStageControl : UserControl
     public event EventHandler<bool>? ClearedChanged;
 
     /// <summary>
-    /// 分享卡详情：来源评论按 cid 置顶——评论列表里找到那一行后移到最上面、卡头显示“置顶”。
+    /// 分享卡详情 / @通知：来源评论按 cid 置顶——评论列表里找到那一行后移到最上面、卡头显示“置顶”。
     /// 这一行仍是普通评论卡（头像/正文/图/赞/回复都在），只是位置和标记不同。
-    /// 接口没回这条（或还没取到）时先用分享消息自带的内容兜底摆一条，不会把分享的评论弄丢。
+    /// 接口没回这条（或还没取到）时先用通知/分享消息自带的内容兜底摆一条，不会把来源评论弄丢。
+    /// <paramref name="itemId"/> 是这条置顶所属的视频：x:Bind 把 ItemId 落下来的那一拍 SwitchItem
+    /// 会清账面，条 id 对得上才保留（见 <see cref="SwitchItem"/>）。
     /// 换条时宿主重新喂一次，没有来源评论的条目用 <see cref="ClearPinnedComment"/>。
     /// </summary>
-    public void SetPinnedComment(string commentId, string author, string text, string imageUrl, string authorSecUid = "")
+    public void SetPinnedComment(string itemId, string commentId, string author, string text, string imageUrl, string authorSecUid = "")
     {
         string id = commentId ?? string.Empty;
+        _pinnedItemId = itemId ?? string.Empty;
         _pinnedAuthor = author ?? string.Empty;
         _pinnedText = text ?? string.Empty;
         _pinnedImageUrl = imageUrl ?? string.Empty;
@@ -7778,17 +7806,23 @@ public sealed partial class MfStageControl : UserControl
             RemovePinnedFallbackRow();
             UnpinCommentRow();
             _pinnedCommentId = id;
+            _pinnedReplyRevealKey = string.Empty;
         }
 
         ApplyPinnedCommentRow();
-        if (CommentSplit.IsPaneOpen)
+        if (CommentSplit.IsPaneOpen && !_tornDown)
         {
+            // 面板已经开着时，SwitchItem 那一发第一页多半在置顶 cid 落地之前就发出去了（没带 insert_ids）：
+            // 这里用 insert_ids 重取一次第一页，让服务端把目标评论（或它的所属一级楼）排回来。
+            _ = LoadCommentsAsync(reset: true);
             _ = EnsurePinnedCommentLoadedAsync();
         }
     }
 
     public void ClearPinnedComment()
     {
+        _pinnedItemId = string.Empty;
+        _pinnedReplyRevealKey = string.Empty;
         _pinnedCommentId = string.Empty;
         _pinnedAuthor = string.Empty;
         _pinnedText = string.Empty;
@@ -7811,6 +7845,16 @@ public sealed partial class MfStageControl : UserControl
 
         ViewModels.CommentRowViewModel? hit = CommentRows.FirstOrDefault(
             r => !ReferenceEquals(r, _pinnedFallbackRow) && r.Id == _pinnedCommentId);
+        bool pinnedIsReply = false;
+        if (hit is null)
+        {
+            // @通知的 cid 可能是一条二级回复：服务端用 insert_ids 把它所属的一级楼排到第一页，
+            // 并在楼的 reply_comment 预览里带上这枚 cid。按预览反查，置顶整楼而不是另造一条假评论。
+            hit = CommentRows.FirstOrDefault(
+                r => !ReferenceEquals(r, _pinnedFallbackRow) && r.ReplyPreviewIds.Contains(_pinnedCommentId));
+            pinnedIsReply = hit is not null;
+        }
+
         if (hit is null)
         {
             ShowPinnedFallbackRow();
@@ -7826,6 +7870,114 @@ public sealed partial class MfStageControl : UserControl
         }
 
         hit.SetPinned(true);
+        if (pinnedIsReply)
+        {
+            _ = EnsurePinnedReplyVisibleAsync(hit, _pinnedCommentId);
+        }
+    }
+
+    /// <summary>
+    /// 置顶的是二级回复：把整楼回复展开到那一条，让 @ 直接看得见（用户从 @ 通知进来时要求的效果）。
+    /// 回复可能不止一页：从当前游标继续翻，最多 5 页；目标所在链上的父回复一并展开。
+    /// </summary>
+    private async Task EnsurePinnedReplyVisibleAsync(ViewModels.CommentRowViewModel row, string targetCid)
+    {
+        string item = ItemId ?? string.Empty;
+        if (_tornDown || item.Length == 0 || row.Id.Length == 0 || targetCid.Length == 0)
+        {
+            return;
+        }
+
+        string key = row.Id + ":" + targetCid;
+        if (string.Equals(_pinnedReplyRevealKey, key, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _pinnedReplyRevealKey = key;
+        bool started = row.ReplyItems.Count == 0;
+        if (started && !row.BeginRepliesLoad())
+        {
+            _pinnedReplyRevealKey = string.Empty;
+            return;
+        }
+
+        try
+        {
+            if (row.ReplyItems.Count > 0 && row.ReplyCursor == 0)
+            {
+                // 已经取过且没有续页：不再重取第一页（会把回复重复铺一遍），直接摆出已有的树
+                ExpandReplyAncestors(row, targetCid);
+                FillReplyRows(row);
+                row.CompleteRepliesLoad();
+                return;
+            }
+
+            long cursor = row.ReplyItems.Count > 0 ? row.ReplyCursor : 0;
+            for (int page = 0; page < 5 && !row.ReplyItems.Any(r => r.Id == targetCid); page++)
+            {
+                long asked = cursor;
+                ReplyPage replyPage = await Task.Run(
+                    () => Douyin.Feed.CommentRepliesAsync(item, row.Id, cursor, 20, CancellationToken.None));
+                if (_tornDown || !CommentRows.Contains(row)
+                    || !string.Equals(_pinnedCommentId, targetCid, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                if (asked == 0)
+                {
+                    row.ReplyItems.Clear();
+                }
+
+                row.ReplyItems.AddRange(replyPage.Items);
+                row.SetReplyPage(replyPage.Cursor, replyPage.HasMore && replyPage.Items.Count > 0, replyPage.Total, loading: false);
+                if (!replyPage.HasMore || replyPage.Items.Count == 0 || replyPage.Cursor == asked)
+                {
+                    break;
+                }
+
+                cursor = replyPage.Cursor;
+            }
+
+            if (row.ReplyItems.Count == 0)
+            {
+                row.FailRepliesLoad();
+                _pinnedReplyRevealKey = string.Empty;
+                return;
+            }
+
+            ExpandReplyAncestors(row, targetCid);
+            FillReplyRows(row);
+            row.CompleteRepliesLoad();
+        }
+        catch (Exception ex)
+        {
+            row.FailRepliesLoad();
+            _pinnedReplyRevealKey = string.Empty;
+            MfLog.Write("app: 展开置顶回复出错 " + ex.GetType().Name + ": " + ex.Message);
+        }
+    }
+
+    /// <summary>把目标回复上面那串父回复都标成展开，FillReplyRows 才会把目标铺到可见的层。</summary>
+    private static void ExpandReplyAncestors(ViewModels.CommentRowViewModel row, string targetCid)
+    {
+        var byId = row.ReplyItems
+            .Where(static r => r.Id.Length > 0)
+            .GroupBy(static r => r.Id)
+            .ToDictionary(static g => g.Key, static g => g.First(), StringComparer.Ordinal);
+        if (!byId.TryGetValue(targetCid, out ReplyItem? target))
+        {
+            return;
+        }
+
+        string cur = target.ReplyToId;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        while (cur.Length > 0 && seen.Add(cur) && byId.TryGetValue(cur, out ReplyItem? parent))
+        {
+            row.ExpandedReplyIds.Add(parent.Id);
+            cur = parent.ReplyToId;
+        }
     }
 
     /// <summary>接口里没有这条时的兜底：用分享消息自带的作者/正文/图拼一条普通评论行，置顶显示。</summary>
@@ -7852,11 +8004,45 @@ public sealed partial class MfStageControl : UserControl
             null,
             0,
             false,
-            authorSecUid: _pinnedAuthorSecUid);
+            authorSecUid: _pinnedAuthorSecUid,
+            mentions: SelfMentions(_pinnedText));
         row.SetPinned(true);
         _pinnedFallbackRow = row;
         CommentRows.Insert(0, row);
     }
+
+    /// <summary>
+    /// 兜底行没有接口的 <c>text_extra</c>，只能拿通知正文里的 <c>@我的昵称</c> 自己切一段：
+    /// 只有和一整枚昵称逐字相等、后面不是名字字符（更长的人名不会误命中）时才给 sec_uid。
+    /// @通知必然是"我"被提到；分享卡正文里碰巧带了 @我 的，链到自己也没错。
+    /// </summary>
+    private static IReadOnlyList<CommentMentionItem> SelfMentions(string text)
+    {
+        string nickname = Douyin.Feed.MyNickname;
+        string secUid = Douyin.Feed.MySecUid;
+        if (text.Length == 0 || nickname.Length == 0 || secUid.Length == 0)
+        {
+            return [];
+        }
+
+        List<CommentMentionItem>? list = null;
+        string needle = "@" + nickname;
+        int at = text.IndexOf(needle, StringComparison.Ordinal);
+        while (at >= 0)
+        {
+            int end = at + needle.Length;
+            if (end == text.Length || !IsNameChar(text[end]))
+            {
+                (list ??= []).Add(new CommentMentionItem(at, end, secUid, Douyin.Feed.MyUid));
+            }
+
+            at = text.IndexOf(needle, at + 1, StringComparison.Ordinal);
+        }
+
+        return list ?? [];
+    }
+
+    private static bool IsNameChar(char c) => char.IsLetterOrDigit(c) || c == '_';
 
     private void RemovePinnedFallbackRow()
     {
@@ -7902,7 +8088,8 @@ public sealed partial class MfStageControl : UserControl
                 continue;
             }
 
-            if (CommentRows.Any(r => !ReferenceEquals(r, _pinnedFallbackRow) && r.Id == target))
+            if (CommentRows.Any(r => !ReferenceEquals(r, _pinnedFallbackRow)
+                    && (r.Id == target || r.ReplyPreviewIds.Contains(target))))
             {
                 ApplyPinnedCommentRow();
                 return;
@@ -8023,7 +8210,7 @@ public sealed partial class MfStageControl : UserControl
             HideUserCard();   // 行要整个换掉：弹在旧行上的资料卡先收，别让它挂在一个已经不在的可视元素上
             CommentRows.Clear();
             _pinnedFallbackRow = null;
-            ShowPinnedFallbackRow();   // 置顶的来源评论先摆上，不等接口（接口没有这条也不丢）
+            _pinnedReplyRevealKey = string.Empty;   // 行对象整批重建，置顶回复要允许在新楼里重新展开
             ClearReplyTarget();
         }
 
@@ -8036,9 +8223,17 @@ public sealed partial class MfStageControl : UserControl
         {
             long asked = _commentCursor;
             Task<IReadOnlyList<EmojiItem>> emojiTask = EnsureEmojiAsync();
+            // 置顶的评论用 insert_ids 请服务端排回第一页（网页版发完评论也走这一枚）：@通知/分享卡的
+            // 来源评论常常在热门排序两百条之外，光靠往下翻翻不到。置顶的是二级回复时，服务端不会把回复
+            // 当一级评论返回，而是把它所属的一级楼排到第一页、在楼的 reply_comment 里带上这枚回复——
+            // ApplyPinnedCommentRow 按这个预览反查楼并展开（见 EnsurePinnedReplyVisibleAsync）。
+            string pins = reset ? _pinnedCommentId : string.Empty;
+            string merged = insertIds.Length == 0 ? pins
+                : pins.Length == 0 ? insertIds
+                : insertIds + "," + pins;
             // 签名与 JSON 解析都是同步 CPU 活；从 UI 直接 await 会一路续在 UI 线程上，整发放线程池。
             CommentPage page = await Task.Run(
-                () => Douyin.Feed.CommentsAsync(id, asked, 20, CancellationToken.None, reset ? insertIds : string.Empty));
+                () => Douyin.Feed.CommentsAsync(id, asked, 20, CancellationToken.None, merged));
             if (_tornDown || gen != _commentGen || !string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
             {
                 return;
@@ -8070,7 +8265,9 @@ public sealed partial class MfStageControl : UserControl
                     buried,
                     c.Status,
                     CommentIsMine(c.AuthorUid),
-                    c.AuthorSecUid));
+                    c.AuthorSecUid,
+                    c.Mentions,
+                    c.ReplyPreview is { Count: > 0 } preview ? [.. preview.Select(static r => r.Id)] : null));
             }
 
             _commentFor = id;
@@ -8268,7 +8465,8 @@ public sealed partial class MfStageControl : UserControl
                 r.Status,
                 mine: CommentIsMine(r.AuthorUid),
                 delete: DeleteReplyRow,
-                authorSecUid: r.AuthorSecUid);
+                authorSecUid: r.AuthorSecUid,
+                mentions: r.Mentions);
             target.Add(vm);
 
             if (hasChildren)
@@ -8642,6 +8840,19 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>回复卡上的头像/昵称：卡片逐层传上来，与一级评论汇到同一个出口。</summary>
     private void OnReplyAuthorTapped(object? sender, ViewModels.CommentReplyRowViewModel reply) =>
         OpenCommentUser(reply.AuthorSecUid, reply.Author);
+
+    /// <summary>一级评论正文块挂上"点 @提及"的回调（EmojiText 建链接时只拿得到正文块）。</summary>
+    private void OnCommentTextLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is RichTextBlock block)
+        {
+            EmojiText.SetMentionTapped(block, OpenCommentUser);
+        }
+    }
+
+    /// <summary>回复卡正文里的 @提及：与头像/昵称走同一个开主页出口。</summary>
+    private void OnReplyMentionTapped(object? sender, ReplyCardControl.MentionTappedEventArgs e) =>
+        OpenCommentUser(e.SecUid, e.Nickname);
 
     /// <summary>评论区里"进谁的主页"的唯一出口：空 sec_uid 一律不开。</summary>
     private void OpenCommentUser(string secUid, string nickname)

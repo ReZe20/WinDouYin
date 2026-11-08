@@ -123,6 +123,11 @@
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Left"
                             Click="OnFlyoutMessages" />
+                    <Button x:Name="FlyoutNotices"
+                            x:Uid="AccountFlyout_Notices"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            Click="OnFlyoutNotices" />
                     <Button x:Name="FlyoutLogin"
                             x:Uid="AccountFlyout_Login"
                             HorizontalAlignment="Stretch"

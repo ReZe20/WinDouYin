@@ -5,6 +5,7 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
@@ -163,6 +164,9 @@ public sealed partial class MainWindow : Window
         AccountBadgeHost.LoginRequested += OnLoginRequested;
         AccountBadgeHost.AddAccountRequested += OnAddAccountRequested;
         AccountBadgeHost.MessagesRequested += OnMessagesRequested;
+        // 头像菜单里的「通知」（私信下面那一项）：面板挂在账号格下面，行卡点进作品/主页，
+        // 未登录时面板里的「立即登录」走与头像菜单同一扇门。
+        AccountBadgeHost.NoticesRequested += OnNoticesRequested;
         MessagesLayer.ShareOpenRequested += OnShareOpenRequested;
         LoginOverlayPanel.DismissRequested += CloseLoginDialog;
 
@@ -685,6 +689,10 @@ public sealed partial class MainWindow : Window
 
         MessagesSplit.IsPaneOpen = false;
         MessagesLayer.Reset();
+        _noticesFlyout?.Hide();
+
+        // 换号/登录/退出都算：通知未读数按新号重取一遍（未登录会自己清空）。
+        _ = ((App)Application.Current).ViewModel.NoticesVM.RefreshUnreadAsync();
 
         // 精选账本按号分：先作废旧内容，再在后台把「全部」第一页给新号取回来。
         // 页面在缓存里复用时不会因为这行重建，但账面已经清空，OnPageLoaded 会重新铺。
@@ -746,6 +754,75 @@ public sealed partial class MainWindow : Window
     {
         MessagesSplit.IsPaneOpen = true;
         _ = MessagesLayer.OpenAsync();
+    }
+
+    /// <summary>头像菜单「通知」打开的面板：与账号菜单同一处锚点，挂在账号格下面。</summary>
+    private Flyout? _noticesFlyout;
+
+    private NoticePanel? _noticePanel;
+
+    /// <summary>
+    /// 账号菜单刚 Hide 就开第二枚弹层，同一拍里前者收尾会被当成外部点击把新的关掉；
+    /// 等这一轮消息泵走完（Low）再开。
+    /// </summary>
+    private void OnNoticesRequested() =>
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, ShowNoticesFlyout);
+
+    private void ShowNoticesFlyout()
+    {
+        if (_noticesFlyout is null)
+        {
+            _noticePanel = new NoticePanel();
+            _noticePanel.VideoRequested += OnNoticeVideoRequestedFromPanel;
+            _noticePanel.UserRequested += OnNoticeUserRequestedFromPanel;
+            _noticePanel.LoginRequested += OnNoticeLoginRequested;
+
+            _noticesFlyout = new Flyout
+            {
+                Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
+                Content = _noticePanel,
+            };
+#if !HAS_UNO
+            // 与账号菜单/搜索建议同一口径：Uno 没实现这枚属性，只在 Windows 侧设。
+            _noticesFlyout.ShouldConstrainToRootBounds = true;
+#endif
+            _noticesFlyout.Opened += OnNoticesFlyoutOpened;
+        }
+
+        _noticesFlyout.ShowAt(AccountBadgeHost);
+    }
+
+    private void OnNoticesFlyoutOpened(object? sender, object e)
+    {
+        App.ApplyFlyoutTheme(sender!, e);
+        _ = _noticePanel!.OpenAsync();
+    }
+
+    /// <summary>
+    /// 通知行点进作品。@我的那一路把"在哪条评论里提到我"一起带上（type 45 的回包在 schema_url 里给了 cid）：
+    /// 视频页会把那条按来源评论置顶到评论区，并强制展开评论面板；其余类型走普通视频入口。
+    /// </summary>
+    private void OnNoticeVideoRequestedFromPanel(NoticeRow row)
+    {
+        _noticesFlyout?.Hide();
+
+        NoticeItem item = row.Source;
+        SharedReviewArgs? review = item.Type == 45 && item.CommentId.Length > 0
+            ? new SharedReviewArgs(item.ContentText, item.User.Nickname, item.CommentId, string.Empty, item.User.SecUid)
+            : null;
+        OnNoticeVideoRequested(item.AwemeId, review);
+    }
+
+    private void OnNoticeUserRequestedFromPanel(string secUid, string nickname)
+    {
+        _noticesFlyout?.Hide();
+        OnNoticeUserRequested(secUid, nickname);
+    }
+
+    private void OnNoticeLoginRequested()
+    {
+        _noticesFlyout?.Hide();
+        OnLoginRequested();
     }
 
     /// <summary>顶栏下载图标的一本状态账。
@@ -1659,6 +1736,59 @@ public sealed partial class MainWindow : Window
             await ShowShareErrorAsync(ex.GetType().Name + " · " + ex.Message);
         }
     }
+
+    /// <summary>
+    /// 通知行点进作品：与聊天分享卡同一条详情链，进 SharedVideoPage。
+    /// <paramref name="review"/> 非空时（@我的）＝来源评论置顶 + 强制展开评论区；空＝普通入口，评论默认收起。
+    /// </summary>
+    private async void OnNoticeVideoRequested(string videoId, SharedReviewArgs? review = null)
+    {
+        if (videoId.Length == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            (WinDouYin.Contracts.VideoCard? card, bool takenDown) = await Douyin.Feed.VideoDetailProbeAsync(videoId, CancellationToken.None);
+            if (takenDown)
+            {
+                var args = new SharedVideoArgs(VideoEntry.TakenDown(videoId), review)
+                {
+                    RevealComments = review is not null,
+                };
+                if (!ContentFrame.Navigate(typeof(SharedVideoPage), args))
+                {
+                    await ShowShareErrorAsync("主窗口没能导航到视频页");
+                }
+
+                return;
+            }
+
+            if (card is null)
+            {
+                await ShowShareErrorAsync("详情接口没取到这条视频（id=" + videoId + ")");
+                return;
+            }
+
+            var videoArgs = new SharedVideoArgs(VideoEntry.From(card), review)
+            {
+                RevealComments = review is not null,
+            };
+            if (!ContentFrame.Navigate(typeof(SharedVideoPage), videoArgs))
+            {
+                await ShowShareErrorAsync("主窗口没能导航到视频页");
+            }
+        }
+        catch (Exception ex)
+        {
+            await ShowShareErrorAsync(ex.GetType().Name + " · " + ex.Message);
+        }
+    }
+
+    /// <summary>通知里点人：进他的主页（点到自己时 Open 会落回本人页）。</summary>
+    private void OnNoticeUserRequested(string secUid, string nickname) =>
+        UserProfilePage.Open(ContentFrame, secUid, nickname);
 
     private async Task ShowShareErrorAsync(string message)
     {
