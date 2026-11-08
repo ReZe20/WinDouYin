@@ -583,6 +583,24 @@
   <data name="AccountFlyout_SignOut.Content" xml:space="preserve">
     <value>退出登录</value>
   </data>
+  <data name="AccountFlyout_SwitchAccounts" xml:space="preserve">
+    <value>切换账号</value>
+  </data>
+  <data name="AccountFlyout_Back" xml:space="preserve">
+    <value>返回</value>
+  </data>
+  <data name="AccountFlyout_ChooseAccount" xml:space="preserve">
+    <value>选择账号</value>
+  </data>
+  <data name="AccountFlyout_SignOutConfirm.Text" xml:space="preserve">
+    <value>确定要退出当前账号吗？其他已保存的账号不会受影响。</value>
+  </data>
+  <data name="AccountFlyout_SignOutCancel.Content" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="AccountFlyout_SignOutConfirmYes.Content" xml:space="preserve">
+    <value>退出登录</value>
+  </data>
   <data name="MfStageUno_CommentTitleText.Text" xml:space="preserve">
     <value>评论</value>
   </data>
