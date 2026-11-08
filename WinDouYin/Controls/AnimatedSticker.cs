@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using WinDouYin.Contracts;
+using WinDouYin.Memory;
 #if !HAS_UNO
 using Microsoft.UI.Dispatching;
 using System.Text;
@@ -312,6 +313,43 @@ public sealed partial class AnimatedSticker : Grid
     private const long CacheBudget = 24L * 1024 * 1024;
     private const int MaxEntryBytes = 6 * 1024 * 1024;
 
+    /// <summary>地板：压力大时也只退到这个量，免得同一条消息里的表情反复重下。</summary>
+    private const long FloorBytes = 4L * 1024 * 1024;
+
+    /// <summary>Order=20：编码字节，重建要重新下载，但比块缓存便宜，也不影响播放。</summary>
+    public static IMemoryReclaimer Reclaimer { get; } = new DelegateReclaimer(
+        name: "动图",
+        zone: MemoryZone.Encoded,
+        order: 20,
+        floorBytes: FloorBytes,
+        reclaimable: () => Math.Max(0, Interlocked.Read(ref _cacheBytes) - FloorBytes),
+        reclaim: Trim);
+
+    private static long Trim(long targetBytes)
+    {
+        long released = 0;
+
+        lock (CacheGate)
+        {
+            while (released < targetBytes && _cacheBytes > FloorBytes && CacheOrder.Count > 0)
+            {
+                string oldest = CacheOrder.Dequeue();
+                if (Cache.Remove(oldest, out byte[]? removed))
+                {
+                    _cacheBytes -= removed.Length;
+                    released += removed.Length;
+                }
+            }
+        }
+
+        if (released > 0)
+        {
+            MemoryGovernor.Release(MemoryZone.Encoded, released);
+        }
+
+        return released;
+    }
+
     private static async Task<byte[]> DownloadAsync(string url)
     {
         lock (CacheGate)
@@ -332,6 +370,9 @@ public sealed partial class AnimatedSticker : Grid
             return bytes;
         }
 
+        long released = 0;
+        bool added = false;
+
         lock (CacheGate)
         {
             while (_cacheBytes + bytes.Length > CacheBudget && CacheOrder.Count > 0)
@@ -340,6 +381,7 @@ public sealed partial class AnimatedSticker : Grid
                 if (Cache.Remove(oldest, out byte[]? removed))
                 {
                     _cacheBytes -= removed.Length;
+                    released += removed.Length;
                 }
             }
 
@@ -348,7 +390,18 @@ public sealed partial class AnimatedSticker : Grid
                 Cache[url] = bytes;
                 CacheOrder.Enqueue(url);
                 _cacheBytes += bytes.Length;
+                added = true;
             }
+        }
+
+        if (added)
+        {
+            MemoryGovernor.Charge(MemoryZone.Encoded, bytes.Length);
+        }
+
+        if (released > 0)
+        {
+            MemoryGovernor.Release(MemoryZone.Encoded, released);
         }
 
         return bytes;

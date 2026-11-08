@@ -37,6 +37,20 @@ public class AppSettings
     public string PageCacheSize { get; set; } = "All";
 
     /// <summary>
+    /// 内存占用档位：<c>low</c> / <c>balanced</c>（默认）/ <c>high</c>，
+    /// 取值来自 <see cref="MemoryTiers.Choices"/>，消费方是 <see cref="Memory.MemoryBudget.ForTier"/>。
+    /// 它同时决定治理器的总预算、缓存上限与页面池的 <c>Frame.CacheSize</c>。
+    /// </summary>
+    public string MemoryTier { get; set; } = "balanced";
+
+    /// <summary>
+    /// 候场预加载：开着时幕外那一页会提前把下一条的播放管线架起来（换台不用等）；
+    /// 关掉只留地址，上台时再装载——省一条解码管线（1080p 约 90MB，4K 约 200MB），
+    /// 代价是多一次约 700ms 的装载。内存压力高时治理器会临时按"关"处理，不管这一枚怎么写。
+    /// </summary>
+    public bool StandbyPreload { get; set; } = true;
+
+    /// <summary>
     /// 页面预读取：启动、登录、切号之后，在后台把哪几类的第一页先取回来（消费方 <c>PagePrefetch</c>）。
     /// <see cref="StartupPage"/> 那一页整页跳过——它一进场自己就会取。存的是一串"页/分类"组合键
     /// （<c>Featured/all</c>、<c>Live/chat</c>、<c>Series/1957</c>…），一个都没勾就是空数组＝不预取。

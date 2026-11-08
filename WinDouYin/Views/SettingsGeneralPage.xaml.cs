@@ -12,6 +12,9 @@ namespace WinDouYin.Views;
 /// </summary>
 public sealed partial class SettingsGeneralPage : Page, ISettingsLocateTarget
 {
+    /// <summary>读数刷新：2 秒一拍，只在页面可见时跑（Unloaded 停掉，别让缓存页在后台空转）。</summary>
+    private readonly DispatcherTimer _readout = new() { Interval = TimeSpan.FromSeconds(2) };
+
     public SettingsViewModel ViewModel { get; }
 
     /// <summary>顶栏搜索框在设置页里命中这一条时来这儿找回那颗控件（键见 <see cref="SettingsSearchIndex"/>）。</summary>
@@ -19,6 +22,8 @@ public sealed partial class SettingsGeneralPage : Page, ISettingsLocateTarget
     {
         "startup-page" => StartupPageCard,
         "theme" => ThemeCard,
+        "memory-tier" => MemoryTierCard,
+        "standby-preload" => StandbyPreloadCard,
         _ => null,
     };
 
@@ -29,5 +34,28 @@ public sealed partial class SettingsGeneralPage : Page, ISettingsLocateTarget
         ViewModel = app?.ViewModel ?? new SettingsViewModel(new ConfigService());
         InitializeComponent();
         DataContext = this;
+
+        _readout.Tick += (_, _) => MemoryReadout.Text = MemoryHost.Summary();
+        Loaded += (_, _) =>
+        {
+            MemoryReadout.Text = MemoryHost.Summary();
+            _readout.Start();
+        };
+        Unloaded += (_, _) => _readout.Stop();
+    }
+
+    private void OnReleaseMemoryClick(object sender, RoutedEventArgs e)
+    {
+        ReleaseMemoryButton.IsEnabled = false;
+        MemoryReadout.Text = MemoryHost.ReleaseNow();
+        _ = RestoreReleaseButtonAsync();
+    }
+
+    /// <summary>释放是异步落地的（GC 与工作集修剪都在别的线程上），1.5 秒后再刷新一次读数并放开按钮。</summary>
+    private async Task RestoreReleaseButtonAsync()
+    {
+        await Task.Delay(1500);
+        ReleaseMemoryButton.IsEnabled = true;
+        MemoryReadout.Text = MemoryHost.Summary();
     }
 }

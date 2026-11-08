@@ -88,6 +88,21 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial PageCacheSize SelectedPageCacheSize { get; set; } = PageCacheSizes.Find("All");
 
+    // ==== 内存（治理器档位 + 候场预载）====
+
+    /// <summary>「内存占用」下拉数据源：省内存 / 均衡 / 宽松。</summary>
+    public ObservableCollection<MemoryTier> MemoryTierOptions { get; } = [.. MemoryTiers.Choices];
+
+    /// <summary>当前档位。改这一项会当场重配治理器（预算 + 页面池 CacheSize），下次启动也照它读。</summary>
+    [ObservableProperty]
+    public partial MemoryTier SelectedMemoryTier { get; set; } = MemoryTiers.Find("balanced");
+
+    /// <summary>候场预加载：关掉就没有第二条解码管线，代价是换台多一次约 700ms 的装载。</summary>
+    [ObservableProperty]
+    public partial bool StandbyPreload { get; set; } = true;
+
+    partial void OnSelectedMemoryTierChanged(MemoryTier value) => MemoryHost.ApplyFromSettings();
+
     // ==== 页面预读取（一级页面 → 二级页的勾选树）====
 
     /// <summary>勾上的键集合就是事实源；勾选树上的叶子只是它的一副面孔，而那副面孔要等设置页真打开才搭起来。</summary>
@@ -844,6 +859,8 @@ public partial class AppSettingsViewModel : ObservableObject
         PageTransitions = settings.PageTransitions;
         PageCache = settings.PageCache;
         SelectedPageCacheSize = PageCacheSizes.Find(settings.PageCacheSize);
+        SelectedMemoryTier = MemoryTiers.Find(settings.MemoryTier);
+        StandbyPreload = settings.StandbyPreload;
         ApplyPrefetchKeys(settings.PrefetchPages);
         // 统一音量的联动扇出在变更钩子里做；成批灌值时不扇（各读各的盘上值，谁也不顶谁），
         // VolumeLinked 放到最后赋——从下一发用户调整起才恢复跟随
@@ -906,6 +923,8 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.PageTransitions = PageTransitions;
         settings.PageCache = PageCache;
         settings.PageCacheSize = SelectedPageCacheSize.Tag;
+        settings.MemoryTier = SelectedMemoryTier.Tag;
+        settings.StandbyPreload = StandbyPreload;
         settings.PrefetchPages = OrderedPrefetchKeys();
         // 四枚闸在界面上已经没有开关，写回 true 让老配置自愈（见 LoadFrom 那段注释）
         settings.SoundOn = true;

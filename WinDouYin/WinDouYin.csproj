@@ -62,6 +62,17 @@
   </PropertyGroup>
 
   <!--
+    让 GC 更积极地把握着不用的内存还给系统（相当于 Linux 的 vm.swappiness 方向反过来：
+    默认策略是"尽量攒着，省一次缺页"，这个值越大越愿意归还）。
+    起因：2026-11-08 真机连续刷 9 分钟，私有内存 229MB → 796MB，而托管活对象只有 80–150MB；
+    差值里有一大截是 GC 已回收但不还给 OS 的段（.NET 默认很少 decommit）。
+    0–9，默认 0；5 是折中：归还明显变积极，又不至于每次回收都重新缺页。
+  -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.Conserve" Value="5" />
+  </ItemGroup>
+
+  <!--
     full 裁剪会按可达性删成员：ReplyCardControl 里 20 多处反射 {Binding} 落在下面两个行模型上，
     XAML 运行时靠类型名取属性，静态分析看不见这条边，必须显式保留（WE Tool 的 TrimmerRoots.xml 同法）。
   -->

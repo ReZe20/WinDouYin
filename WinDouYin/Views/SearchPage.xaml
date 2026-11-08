@@ -8,7 +8,7 @@
     xmlns:vm="using:WinDouYin.ViewModels"
     xmlns:controls="using:WinDouYin.Controls"
     mc:Ignorable="d"
-    NavigationCacheMode="Required">
+    NavigationCacheMode="Enabled">
 
     <Page.Resources>
         <!-- 卡=带描边的系统卡片；行=无框无底。两者的悬停/按下/焦点视觉都由 Button 自带的视觉状态出，代码不参与 -->

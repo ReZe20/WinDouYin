@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Win32.SafeHandles;
+using WinDouYin.Memory;
 
 namespace WinDouYin;
 
@@ -165,6 +166,7 @@ internal static class VideoDiskCache
         byte[] copy = ArrayPool<byte>.Shared.Rent(BlockSize);
         Buffer.BlockCopy(src, 0, copy, 0, length);
         Pending.Enqueue(new WriteJob(key, block, copy, length, total));
+        MemoryGovernor.Charge(MemoryZone.Block, BlockSize);   // 队列里每一块都是一根 1MB 的实内存
         EnsureWriter();
         Signal.Set();
     }
@@ -236,6 +238,7 @@ internal static class VideoDiskCache
                     finally
                     {
                         ArrayPool<byte>.Shared.Return(job.Buffer);
+                        MemoryGovernor.Release(MemoryZone.Block, BlockSize);
                     }
 
                     Throttle(job.Length);

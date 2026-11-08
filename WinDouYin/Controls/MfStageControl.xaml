@@ -531,6 +531,15 @@
                 <!-- 关硬解时整条播放链换成 libVLC 软解，画面由它接手出画 -->
                 <controls:VlcFramePresenter x:Name="SoftwareFrame"
                                             Visibility="Collapsed" />
+
+                <!-- 换台幕布：MediaPlayerElement 换源期间会冻结上一帧，首帧提交之前那一两帧
+                     会把上一条的画面串到新页上（2026-11-08 用户报的残影）。装载期间用不透明层盖住，
+                     收灯时揭开；只在装载这几百毫秒出现，与播放态"留白透页面底"的设计不冲突。
+                     放在 VideoHost 内才只盖视频，不盖图文层与加载圈。 -->
+                <Border x:Name="VideoCurtain"
+                        Background="#FF000000"
+                        Visibility="Collapsed"
+                        IsHitTestVisible="False" />
             </Grid>
 
             <!-- 图文层：图文帖（imagepost://）不走 MF 播放器，图铺满整层显示。
@@ -680,11 +689,10 @@
             </controls:VideoInfoControl.RenderTransform>
         </controls:VideoInfoControl>
 
-        <!-- 加载/缓冲提示：换台装载中或播放器 Buffering 时亮，播起来或出错即收 -->
+        <!-- 加载/缓冲提示：换台装载中或播放器 Buffering 时亮，播起来或出错即收。
+             完全用 WinUI 3 原生 ProgressRing：不套自定义 Style、不覆盖尺寸、不覆盖 Foreground。
+             外观与颜色都交给系统默认（强调色），这里只留布局与状态。 -->
         <ProgressRing x:Name="StageLoading"
-                      Width="44"
-                      Height="44"
-                      Foreground="#FFFFFFFF"
                       HorizontalAlignment="Center"
                       VerticalAlignment="Center"
                       IsActive="False"
