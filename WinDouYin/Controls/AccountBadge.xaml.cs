@@ -27,6 +27,9 @@ public sealed partial class AccountBadge : UserControl
     /// <summary>菜单里"消息"被按了就喊宿主把右侧消息面板弹出来。</summary>
     public event Action? MessagesRequested;
 
+    /// <summary>菜单里"通知"被按了就喊宿主把通知面板弹出来（私信下面那一项）。</summary>
+    public event Action? NoticesRequested;
+
     public AccountBadge()
     {
         InitializeComponent();
@@ -39,6 +42,15 @@ public sealed partial class AccountBadge : UserControl
 
         // 菜单内容跟着登录态走：开的那一刻现算，省得为两种状态各养一套绑定
         AccountFlyout.Opening += (_, _) => SyncMenuState();
+
+        // 面板里那一发已标已读后未读数会归零（通知接口的回包），菜单关着也要把「通知（N）」改对
+        ViewModel.NoticesVM.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(NoticesViewModel.UnreadTotal))
+            {
+                UpdateNoticesLabel();
+            }
+        };
     }
 
     private void SyncMenuState()
@@ -49,14 +61,44 @@ public sealed partial class AccountBadge : UserControl
         bool on = ViewModel.LoginVM.IsLoggedIn;
         FlyoutHeader.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         FlyoutMessages.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        FlyoutNotices.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         FlyoutLogin.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         FlyoutSignOut.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+
+        // 开菜单顺手把未读数取新（原来的顶栏铃铛角标就靠这一下），回来再改一次字面
+        UpdateNoticesLabel();
+        if (on)
+        {
+            _ = RefreshNoticesLabelAsync();
+        }
+    }
+
+    /// <summary>「通知」后面跟上未读数（超过 99 写 99+），没有就不带。</summary>
+    private void UpdateNoticesLabel()
+    {
+        string label = Strings.Get("AccountFlyout_Notices/Content");
+        int unread = ViewModel.NoticesVM.UnreadTotal;
+        FlyoutNotices.Content = unread > 0
+            ? label + "（" + ViewModel.NoticesVM.UnreadText + "）"
+            : label;
+    }
+
+    private async Task RefreshNoticesLabelAsync()
+    {
+        await ViewModel.NoticesVM.RefreshUnreadAsync();
+        UpdateNoticesLabel();
     }
 
     private void OnFlyoutMessages(object sender, RoutedEventArgs e)
     {
         AccountFlyout.Hide();
         MessagesRequested?.Invoke();
+    }
+
+    private void OnFlyoutNotices(object sender, RoutedEventArgs e)
+    {
+        AccountFlyout.Hide();
+        NoticesRequested?.Invoke();
     }
 
     private void OnFlyoutLogin(object sender, RoutedEventArgs e)

@@ -207,6 +207,17 @@ public interface IDouyinFeed
 
     Task<UserPostPage> UserFavoritesAsync(string secUserId, long maxCursor, int count, CancellationToken ct);
 
+    // ── 右上角通知（互动消息）─────────────────────────────────────
+    /// <summary>各分组未读数（<c>notice/count</c>）；未登录或失败回空表 + 状态码。</summary>
+    Task<NoticeUnread> NoticeUnreadAsync(CancellationToken ct);
+
+    /// <summary>
+    /// 通知列表一页（<c>notice/</c>）。<paramref name="group"/>：960=全部消息、401=粉丝、601=@我的、
+    /// 2=评论、3=赞、961=推荐；续页传上一页 <see cref="NoticePage.NextMaxTime"/>。
+    /// 与官网同口径：这一发会把该组标已读（is_mark_read=1）。
+    /// </summary>
+    Task<NoticePage> NoticeListAsync(int group, long maxTime, int count, CancellationToken ct);
+
     // ── 搜索 ──────────────────────────────────────────────────────
     Task<SearchVideoPage> SearchAsync(SearchQuery request, CancellationToken ct);
 

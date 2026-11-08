@@ -296,9 +296,9 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
         Entry = entry;
     }
 
-    /// <summary>来源评论按 cid 置顶到评论列表（分享卡详情用）。</summary>
+    /// <summary>来源评论按 cid 置顶到评论列表（分享卡详情/@通知用）；条目 id 一起带上，等 ItemId 落位后不被换条清掉。</summary>
     public void SetPinnedComment(string commentId, string author, string text, string imageUrl, string authorSecUid = "") =>
-        Stage.SetPinnedComment(commentId, author, text, imageUrl, authorSecUid);
+        Stage.SetPinnedComment(Entry.Id, commentId, author, text, imageUrl, authorSecUid);
 
     public void ClearPinnedComment() => Stage.ClearPinnedComment();
 

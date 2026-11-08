@@ -30,6 +30,12 @@ public sealed record SharedVideoArgs(
     public bool OpenComments { get; init; }
 
     /// <summary>
+    /// 入口强制展开评论（@我的通知）：本条的意义就是那条评论，压过共享设置里记着的开合。
+    /// 进页后用户仍可按 × 收起，记忆照旧只由手动那一下写。
+    /// </summary>
+    public bool RevealComments { get; init; }
+
+    /// <summary>
     /// 作者作品入口：非空＝这一页是「作者作品」二级页，右缘刻度条与换台上下文都换成该作者的作品
     /// （<c>aweme/post</c>，一页 18、走到末尾续页）。空串＝普通入口（消息分享 / 搜索 / 主页 / 音乐 / 短剧），
     /// 行为与以前一模一样。
@@ -66,6 +72,9 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
     private bool _switching;
     private int _switchVersion;
     private bool _left;
+
+    /// <summary>TryOpenComments 在 ItemId 落位前的重试计数（见 <see cref="TryOpenComments"/>）。</summary>
+    private int _openCommentsAttempts;
 
     /// <summary>场上的那页。</summary>
     private VideoPage _frontStage = null!;
@@ -210,6 +219,7 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         }
 
         _switching = false;
+        _openCommentsAttempts = 0;
         Args = args;
 
         // 作者作品二级页：这一趟的播放列表按该作者的作品走（普通入口是空串，后面一切照旧）
@@ -255,7 +265,7 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
         // 用户记忆/入口默认要求收起时，把缓存页上一次留下的展开状态也收掉；
         // 要展开的那一路交给 TryOpenComments（等 DPs 落位后再开）。
-        if (!(SavedCommentsOpen() ?? args.OpenComments))
+        if (!args.RevealComments && !(SavedCommentsOpen() ?? args.OpenComments))
         {
             _frontStage.CloseCommentsPanel();
             _backStage.CloseCommentsPanel();
@@ -305,13 +315,27 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
     private void TryOpenComments()
     {
-        if (_left || string.IsNullOrEmpty(_frontStage.ItemId))
+        if (_left)
         {
             return;
         }
 
-        // 手动记忆优先于入口默认；没有记忆时才看消息分享卡那枚 true。
-        if (!(SavedCommentsOpen() ?? Args.OpenComments))
+        if (string.IsNullOrEmpty(_frontStage.ItemId))
+        {
+            // Bind 写在 x:Bind 把 ItemId 落下来之前：条目还没换过来的这一发什么也开不了。
+            // 隔 50ms 再问，最多 20 次（约一秒）；真没有条目就自然停。
+            if (_openCommentsAttempts++ < 20)
+            {
+                _ = RetryOpenCommentsAsync();
+            }
+
+            return;
+        }
+
+        _openCommentsAttempts = 0;
+
+        // 手动记忆优先于入口默认；没有记忆时才看消息分享卡那枚 true。@ 通知的强制档压在两者之上。
+        if (!Args.RevealComments && !(SavedCommentsOpen() ?? Args.OpenComments))
         {
             _frontStage.CloseCommentsPanel();
             return;
@@ -323,6 +347,12 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         {
             _frontStage.OpenCommentsPanel();   // 来源评论已在 BindStage 里置顶
         }
+    }
+
+    private async Task RetryOpenCommentsAsync()
+    {
+        await Task.Delay(50);
+        TryOpenComments();
     }
 
     /// <summary>用户手动开/关过的评论面板状态；null = 还没选过（按入口默认）。</summary>

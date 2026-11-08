@@ -13,6 +13,13 @@ public sealed record CommentImageItem(string Url, string ThumbUrl, int Width, in
 public sealed record CommentStickerItem(string Url, int Width, int Height);
 
 /// <summary>
+/// 评论正文里的一段 @提及。<see cref="Start"/>/<see cref="End"/> 是正文里的 UTF-16 下标（服务端
+/// <c>text_extra</c> 里 <c>type=0</c> 那一族，网页版原样拿来切字符串）；<see cref="SecUid"/> 是被提及人的
+/// 主页号——官网把这段文字渲染成指向 <c>/user/{sec_uid}</c> 的链接。
+/// </summary>
+public sealed record CommentMentionItem(int Start, int End, string SecUid, string UserId = "");
+
+/// <summary>
 /// 评论的赞/踩动作。官方 <c>comment/digg</c> 的 <c>digg_type</c> 就这四态（2026-10-27 逐字读前端调用点：
 /// 1 赞 / 2 取消赞 / 3 踩 / 4 取消踩），赞与踩互斥——踩上去会把赞顶掉，反过来也一样。
 /// </summary>
@@ -54,7 +61,9 @@ public sealed record CommentItem(
     string Id, string Author, string Text, int Digg, int CreateTime,
     string Avatar = "", int ReplyTotal = 0,
     IReadOnlyList<CommentImageItem>? Images = null, CommentStickerItem? Sticker = null,
-    bool Liked = false, bool Buried = false, int Status = 1, string AuthorUid = "", string AuthorSecUid = "");
+    bool Liked = false, bool Buried = false, int Status = 1, string AuthorUid = "", string AuthorSecUid = "",
+    IReadOnlyList<CommentMentionItem>? Mentions = null,
+    IReadOnlyList<ReplyItem>? ReplyPreview = null);
 
 /// <summary>
 /// 一页评论。<see cref="Cursor"/> 是下一页要传回的游标；
@@ -70,7 +79,8 @@ public sealed record ReplyItem(
     string Id, string Author, string Text, int Digg, int CreateTime,
     string Avatar = "", string ReplyToId = "", int Level = 0,
     IReadOnlyList<CommentImageItem>? Images = null, CommentStickerItem? Sticker = null,
-    bool Liked = false, bool Buried = false, int Status = 1, string AuthorUid = "", string AuthorSecUid = "");
+    bool Liked = false, bool Buried = false, int Status = 1, string AuthorUid = "", string AuthorSecUid = "",
+    IReadOnlyList<CommentMentionItem>? Mentions = null);
 
 /// <summary>
 /// 评论要带的那张图——不是文件，是**直传完换回来的资源号**。

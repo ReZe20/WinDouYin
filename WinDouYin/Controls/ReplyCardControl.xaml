@@ -65,6 +65,9 @@
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </Border>
                     <RichTextBlock controls:EmojiText.Text="{x:Bind Row.Text}"
+                                   controls:EmojiText.Mentions="{x:Bind Row.Mentions}"
+                                   Visibility="{x:Bind Row.TextVisibility}"
+                                   Loaded="OnTextLoaded"
                                    FontSize="14"
                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                    TextWrapping="Wrap" />
@@ -225,6 +228,7 @@
                                                    AuthorTapped="OnChildAuthorTapped"
                                                    AuthorPointerEntered="OnChildAuthorPointerEntered"
                                                    AuthorPointerExited="OnChildAuthorPointerExited"
+                                                   MentionTapped="OnChildMentionTapped"
                                                    ShareTapped="OnChildShareTapped" />
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>

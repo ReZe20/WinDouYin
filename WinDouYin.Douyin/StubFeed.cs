@@ -175,6 +175,12 @@ public sealed class StubFeed : IDouyinFeed
     public Task<(bool Ok, string Note)> FollowUserAsync(string userId, string secUserId, bool follow, CancellationToken ct) =>
         Task.FromResult((false, Msg));
 
+    public Task<NoticeUnread> NoticeUnreadAsync(CancellationToken ct) =>
+        Task.FromResult(new NoticeUnread([], 0));
+
+    public Task<NoticePage> NoticeListAsync(int group, long maxTime, int count, CancellationToken ct) =>
+        Task.FromResult(new NoticePage([], maxTime, false, 0, Msg));
+
     /// <summary>契约这里不给可空（界面按"必有一个资料对象"排的版），所以回一张全空的卡，字段一个都不填。</summary>
     public Task<UserProfile> UserProfileOtherAsync(string secUserId, CancellationToken ct) =>
         Task.FromResult(new UserProfile(

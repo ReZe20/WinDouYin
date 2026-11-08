@@ -28,7 +28,8 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
 
     public CommentRowViewModel(string author, string text, string meta, string id = "", string avatarUrl = "", int replyTotal = 0,
         IReadOnlyList<CommentImageItem>? images = null, CommentStickerItem? sticker = null, int digg = 0, bool liked = false,
-        bool buried = false, int status = 1, bool mine = false, string authorSecUid = "")
+        bool buried = false, int status = 1, bool mine = false, string authorSecUid = "",
+        IReadOnlyList<CommentMentionItem>? mentions = null, IReadOnlyList<string>? replyPreviewIds = null)
     {
         Id = id;
         Author = author;
@@ -37,6 +38,8 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
         ReplyTotal = replyTotal;
         Avatar = AvatarFrom(avatarUrl);
         AuthorSecUid = authorSecUid;
+        Mentions = mentions ?? [];
+        ReplyPreviewIds = replyPreviewIds ?? [];
         Initials = author.Length > 0 ? author[..1] : "?";
         _expandLabel = replyTotal > 0 ? $"展开{replyTotal}条回复" : string.Empty;
         Images = CommentImageViewModel.From(images);
@@ -58,6 +61,15 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
 
     /// <summary>正文，原样（含换行）。</summary>
     public string Text { get; set; }
+
+    /// <summary>正文里的 @提及段（<c>text_extra</c> type=0）：渲染时把这几段画成可点的链接。</summary>
+    public IReadOnlyList<CommentMentionItem> Mentions { get; }
+
+    /// <summary>
+    /// 回包 <c>reply_comment</c> 预览里带的回复 cid。@通知落在二级回复时，服务端把这一楼排到第一页
+    /// 并在这里带上目标回复——置顶就靠它从回复 cid 反查所属的一级楼。
+    /// </summary>
+    public IReadOnlyList<string> ReplyPreviewIds { get; }
 
     /// <summary>尾注（点赞数与相对时间；没有赞时就只剩时间）。</summary>
     public string Meta { get; set; }
@@ -92,6 +104,9 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
     public Visibility ImageGridVisibility => Images.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
 
     public Visibility StickerVisibility => Sticker is not null ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>正文要不要露：表情包评论服务端给的正文就是「[图片表情]」这枚占位，贴纸画出来就别再露这行字。</summary>
+    public Visibility TextVisibility => Sticker is not null ? Visibility.Collapsed : Visibility.Visible;
 
     public ImageSource? StickerSource => Sticker?.Source;
 
@@ -372,7 +387,8 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
         CommentStickerItem? sticker = null, Action<CommentReplyRowViewModel>? like = null, int digg = 0, bool liked = false,
         bool buried = false, Action<CommentReplyRowViewModel>? reply = null, Action<CommentReplyRowViewModel>? share = null,
         Action<CommentReplyRowViewModel>? bury = null, int status = 1,
-        bool mine = false, Action<CommentReplyRowViewModel>? delete = null, string authorSecUid = "")
+        bool mine = false, Action<CommentReplyRowViewModel>? delete = null, string authorSecUid = "",
+        IReadOnlyList<CommentMentionItem>? mentions = null)
     {
         Id = id;
         Owner = owner;
@@ -387,6 +403,7 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
         Meta = meta;
         Avatar = CommentRowViewModel.AvatarFrom(avatarUrl);
         AuthorSecUid = authorSecUid;
+        Mentions = mentions ?? [];
         Initials = author.Length > 0 ? author[..1] : "?";
         ReplyToLabel = replyTo;
         ReplyToVisibility = replyTo.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -434,6 +451,9 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
 
     public string Text { get; set; }
 
+    /// <summary>正文里的 @提及段（<c>text_extra</c> type=0）：渲染时把这几段画成可点的链接。</summary>
+    public IReadOnlyList<CommentMentionItem> Mentions { get; }
+
     public string Meta { get; set; }
 
     public string Initials { get; }
@@ -462,6 +482,9 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
     public Visibility ImageGridVisibility => Images.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
 
     public Visibility StickerVisibility => Sticker is not null ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>正文要不要露：表情包评论服务端给的正文就是「[图片表情]」这枚占位，贴纸画出来就别再露这行字。</summary>
+    public Visibility TextVisibility => Sticker is not null ? Visibility.Collapsed : Visibility.Visible;
 
     public ImageSource? StickerSource => Sticker?.Source;
 

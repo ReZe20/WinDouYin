@@ -25,6 +25,9 @@ public sealed partial class ReplyCardControl : UserControl
     /// 与 <see cref="ImageTapped"/> 同一套：卡片自己不认识 Frame，只负责把"谁被点了"传出去。</summary>
     public event EventHandler<CommentReplyRowViewModel>? AuthorTapped;
 
+    /// <summary>点了正文里的 @提及：把被提及人的 sec_uid / 昵称抛给宿主（子卡逐层往上传）。</summary>
+    public event EventHandler<MentionTappedEventArgs>? MentionTapped;
+
     /// <summary>指针进了头像/昵称：宿主拿它排"停够时间才弹"的那张资料卡（锚点是真正悬停的那枚元素）。</summary>
     public event EventHandler<AuthorHoverEventArgs>? AuthorPointerEntered;
 
@@ -39,6 +42,16 @@ public sealed partial class ReplyCardControl : UserControl
         if ((sender as FrameworkElement)?.DataContext is CommentReplyRowViewModel reply)
         {
             AuthorTapped?.Invoke(this, reply);
+        }
+    }
+
+    /// <summary>正文块挂上"点 @提及"的回调：链接是 EmojiText 在建行内元素时造的，只有这里拿得到正文块。</summary>
+    private void OnTextLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is RichTextBlock block)
+        {
+            EmojiText.SetMentionTapped(block, (secUid, nickname) =>
+                MentionTapped?.Invoke(this, new MentionTappedEventArgs(secUid, nickname)));
         }
     }
 
@@ -136,6 +149,17 @@ public sealed partial class ReplyCardControl : UserControl
     /// <summary>子回复卡上的"分享"：锚点换成子卡自己（浮层贴着点的那张卡弹）。</summary>
     private void OnChildShareTapped(object? sender, CommentReplyRowViewModel reply) =>
         ShareTapped?.Invoke(sender as ReplyCardControl ?? this, reply);
+
+    /// <summary>子回复卡里的 @提及：逐层往上传，最后由宿主开主页。</summary>
+    private void OnChildMentionTapped(object? sender, MentionTappedEventArgs e) => MentionTapped?.Invoke(this, e);
+
+    /// <summary>被点的那段 @提及：sec_uid 去开主页，昵称是正文里 @ 后面那截。</summary>
+    public sealed class MentionTappedEventArgs(string secUid, string nickname) : EventArgs
+    {
+        public string SecUid { get; } = secUid;
+
+        public string Nickname { get; } = nickname;
+    }
 
     /// <summary>指针进出卡里的头像/昵称：行 + 真正悬停的那枚元素（宿主的资料卡贴着它弹）。</summary>
     public sealed class AuthorHoverEventArgs(CommentReplyRowViewModel row, FrameworkElement anchor) : EventArgs
