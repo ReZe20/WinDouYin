@@ -38,119 +38,228 @@
                     Opened="ThemeRefresh_Opened">
                 <!-- ShouldConstrainToRootBounds="True" 挪进 AccountBadge.xaml.cs 的 #if !HAS_UNO 分支：
                      Uno 没实现这枚属性（Uno0001），值本身在 Windows 侧一字未改。 -->
-                <StackPanel MinWidth="256"
-                            MaxWidth="332"
-                            Spacing="4">
-                    <Grid x:Name="FlyoutHeader"
-                          ColumnSpacing="10"
-                          Margin="4,4,4,4">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Ellipse Width="28"
-                                 Height="28">
-                            <Ellipse.Fill>
-                                <ImageBrush ImageSource="{x:Bind ViewModel.LoginVM.Avatar, Mode=OneWay}"
-                                            Stretch="UniformToFill" />
-                            </Ellipse.Fill>
-                        </Ellipse>
-                        <TextBlock Grid.Column="1"
-                                   VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis"
-                                   Text="{x:Bind ViewModel.LoginVM.Nickname, Mode=OneWay}" />
-                    </Grid>
+                <!--
+                    菜单分两页，同住这一枚 Flyout：主页只摆"这个号能做什么"，已保存账号不再平铺，
+                    "添加账号"也不占主页的位置。头部右上角那颗按钮翻到"选择账号"页——
+                    已记录的号在那页里点谁切谁，"添加账号"是同一个滚动列表的最后一项（E710 加号图标）。
+                    两页用 Visibility 翻、只看得见一页，两档共用同一套布局和代码；
+                    只有"退出登录"的二次确认是绑定在那颗按钮上的子 Flyout（WinUI 3 支持嵌套弹层，见 §80）。
+                    每次 Opening 都退回主页（SyncMenuState），免得上次停在账号页。
+                -->
+                <Grid MinWidth="256"
+                      MaxWidth="332">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
 
-                    <!-- 这台机器上登过的号：点谁就切谁，当前那颗带勾。多账号的正门就在这排，
-                         不再逼用户"先退出才能登下一个"。 -->
-                    <ScrollViewer x:Name="AccountListHost"
-                                  MaxHeight="252"
-                                  Margin="-4,0,-4,0"
-                                  Visibility="{x:Bind ViewModel.LoginVM.AccountsVisibility, Mode=OneWay}">
-                        <ItemsControl ItemsSource="{x:Bind ViewModel.LoginVM.Accounts, Mode=OneWay}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="vm:AccountRowViewModel">
-                                    <Button HorizontalAlignment="Stretch"
-                                            HorizontalContentAlignment="Left"
-                                            Tag="{x:Bind Uid}"
-                                            ToolTipService.ToolTip="{x:Bind AvatarTip}"
-                                            Click="OnAccountRowClick">
-                                        <Grid ColumnSpacing="10">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="24" />
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="20" />
-                                            </Grid.ColumnDefinitions>
-                                            <Grid Width="24"
-                                                  Height="24">
-                                                <Ellipse Stroke="{ThemeResource TextFillColorSecondaryBrush}"
-                                                         StrokeThickness="1"
-                                                         Visibility="{x:Bind HasGlyph, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
-                                                <FontIcon FontSize="9"
-                                                          HorizontalAlignment="Center"
-                                                          VerticalAlignment="Center"
-                                                          Glyph="&#xE710;"
-                                                          Visibility="{x:Bind HasGlyph, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
-                                                <Ellipse Visibility="{x:Bind HasAvatar, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
-                                                    <Ellipse.Fill>
-                                                        <ImageBrush ImageSource="{x:Bind Avatar, Mode=OneWay}"
-                                                                    Stretch="UniformToFill" />
-                                                    </Ellipse.Fill>
-                                                </Ellipse>
-                                            </Grid>
-                                            <TextBlock Grid.Column="1"
-                                                       VerticalAlignment="Center"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       Text="{x:Bind Nickname}" />
-                                            <FontIcon Grid.Column="2"
-                                                      VerticalAlignment="Center"
-                                                      FontSize="12"
-                                                      Glyph="&#xE73E;"
-                                                      Visibility="{x:Bind CurrentMarkVisibility}" />
-                                        </Grid>
-                                    </Button>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
+                    <!-- 第一页：主菜单。顶行右边那颗按钮是去账号列表的唯一入口，未登录时也在。 -->
+                    <StackPanel x:Name="MainPanel"
+                                Grid.Row="0"
+                                Spacing="4">
+                        <Grid Margin="4,4,4,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid x:Name="FlyoutHeader"
+                                  Grid.Column="0"
+                                  ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Ellipse Width="28"
+                                         Height="28">
+                                    <Ellipse.Fill>
+                                        <ImageBrush ImageSource="{x:Bind ViewModel.LoginVM.Avatar, Mode=OneWay}"
+                                                    Stretch="UniformToFill" />
+                                    </Ellipse.Fill>
+                                </Ellipse>
+                                <TextBlock Grid.Column="1"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis"
+                                           Text="{x:Bind ViewModel.LoginVM.Nickname, Mode=OneWay}" />
+                            </Grid>
+                            <Button x:Name="FlyoutSwitchAccounts"
+                                    Grid.Column="1"
+                                    Padding="7"
+                                    VerticalAlignment="Center"
+                                    ToolTipService.ToolTip="{x:Bind SwitchAccountsTip}"
+                                    Click="OnSwitchAccountsClick">
+                                <FontIcon FontSize="14"
+                                          Glyph="&#xE716;" />
+                            </Button>
+                        </Grid>
 
-                    <Border Height="1"
-                            Margin="4,2"
-                            Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                        <Border Height="1"
+                                Margin="4,2"
+                                Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
-                    <Button x:Name="FlyoutMessages"
-                            x:Uid="AccountFlyout_Messages"
-                            HorizontalAlignment="Stretch"
-                            HorizontalContentAlignment="Left"
-                            Click="OnFlyoutMessages" />
-                    <Button x:Name="FlyoutNotices"
-                            x:Uid="AccountFlyout_Notices"
-                            HorizontalAlignment="Stretch"
-                            HorizontalContentAlignment="Left"
-                            Click="OnFlyoutNotices" />
-                    <Button x:Name="FlyoutLogin"
-                            x:Uid="AccountFlyout_Login"
-                            HorizontalAlignment="Stretch"
-                            HorizontalContentAlignment="Left"
-                            Click="OnFlyoutLogin" />
-                    <Button x:Name="FlyoutAddAccount"
-                            x:Uid="AccountFlyout_Add"
-                            HorizontalAlignment="Stretch"
-                            HorizontalContentAlignment="Left"
-                            Click="OnFlyoutAddAccount" />
-                    <Button x:Name="FlyoutSignOut"
-                            x:Uid="AccountFlyout_SignOut"
-                            HorizontalAlignment="Stretch"
-                            HorizontalContentAlignment="Left"
-                            Click="OnFlyoutSignOut" />
+                        <Button x:Name="FlyoutMessages"
+                                x:Uid="AccountFlyout_Messages"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Left"
+                                Click="OnFlyoutMessages" />
+                        <Button x:Name="FlyoutNotices"
+                                x:Uid="AccountFlyout_Notices"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Left"
+                                Click="OnFlyoutNotices" />
+                        <Button x:Name="FlyoutLogin"
+                                x:Uid="AccountFlyout_Login"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Left"
+                                Click="OnFlyoutLogin" />
+                        <!-- 退出是破坏性动作：点这一项只弹绑在它自己身上的确认 Flyout，
+                             真正 SignOutAsync 在确认框里那颗按钮上（见 OnSignOutConfirmed）。 -->
+                        <Button x:Name="FlyoutSignOut"
+                                x:Uid="AccountFlyout_SignOut"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Left">
+                            <Button.Flyout>
+                                <Flyout x:Name="SignOutConfirmFlyout"
+                                        Placement="Bottom"
+                                        Opened="ThemeRefresh_Opened">
+                                    <StackPanel MinWidth="220"
+                                                Spacing="12">
+                                        <TextBlock x:Uid="AccountFlyout_SignOutConfirm"
+                                                   TextWrapping="Wrap" />
+                                        <StackPanel Orientation="Horizontal"
+                                                    Spacing="8"
+                                                    HorizontalAlignment="Right">
+                                            <Button x:Uid="AccountFlyout_SignOutCancel"
+                                                    Click="OnSignOutCancel" />
+                                            <Button x:Uid="AccountFlyout_SignOutConfirmYes"
+                                                    Click="OnSignOutConfirmed" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
+                    </StackPanel>
 
+                    <!-- 第二页：选择账号。账号与"添加账号"同住这一个滚动列表；切号失败那句话在最外层共用行。 -->
+                    <StackPanel x:Name="AccountsPanel"
+                                Grid.Row="0"
+                                Spacing="4"
+                                Visibility="Collapsed">
+                        <Grid Margin="4,4,4,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="FlyoutAccountsBack"
+                                    Padding="7"
+                                    ToolTipService.ToolTip="{x:Bind BackTip}"
+                                    Click="OnAccountsBackClick">
+                                <FontIcon FontSize="14"
+                                          Glyph="&#xE72B;" />
+                            </Button>
+                            <TextBlock Grid.Column="1"
+                                       Margin="8,0,0,0"
+                                       VerticalAlignment="Center"
+                                       Text="{x:Bind ChooseAccountTitle}" />
+                        </Grid>
+
+                        <Border Height="1"
+                                Margin="4,2"
+                                Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                        <!-- 这台机器上登过的号：点谁就切谁，当前那颗带勾。
+                             Visibility 只挂在 ItemsControl 上——一个号都没有时，列表里仍要留着"添加账号"。
+                             加号行与账号行用同一套三列布局（24 图标 / 昵称 / 20 勾位），看着就是同一排的一项。
+                             行间 4px 间隔由两处 StackPanel 的 Spacing 统一给：ItemsPanel 管账号行之间，
+                             外层那层管最后一行账号与"添加账号"之间。 -->
+                        <ScrollViewer x:Name="AccountListHost"
+                                      MaxHeight="252"
+                                      Margin="-4,0,-4,0">
+                            <StackPanel Spacing="4">
+                                <ItemsControl ItemsSource="{x:Bind ViewModel.LoginVM.Accounts, Mode=OneWay}"
+                                              Visibility="{x:Bind ViewModel.LoginVM.AccountsVisibility, Mode=OneWay}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Spacing="4" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:AccountRowViewModel">
+                                            <Button HorizontalAlignment="Stretch"
+                                                    HorizontalContentAlignment="Left"
+                                                    Tag="{x:Bind Uid}"
+                                                    ToolTipService.ToolTip="{x:Bind AvatarTip}"
+                                                    Click="OnAccountRowClick">
+                                                <Grid ColumnSpacing="10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="24" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="20" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Grid Width="24"
+                                                          Height="24">
+                                                        <Ellipse Stroke="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                 StrokeThickness="1"
+                                                                 Visibility="{x:Bind HasGlyph, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                                                        <FontIcon FontSize="9"
+                                                                  HorizontalAlignment="Center"
+                                                                  VerticalAlignment="Center"
+                                                                  Glyph="&#xE710;"
+                                                                  Visibility="{x:Bind HasGlyph, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                                                        <Ellipse Visibility="{x:Bind HasAvatar, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                                                            <Ellipse.Fill>
+                                                                <ImageBrush ImageSource="{x:Bind Avatar, Mode=OneWay}"
+                                                                            Stretch="UniformToFill" />
+                                                            </Ellipse.Fill>
+                                                        </Ellipse>
+                                                    </Grid>
+                                                    <TextBlock Grid.Column="1"
+                                                               VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Text="{x:Bind Nickname}" />
+                                                    <FontIcon Grid.Column="2"
+                                                              VerticalAlignment="Center"
+                                                              FontSize="12"
+                                                              Glyph="&#xE73E;"
+                                                              Visibility="{x:Bind CurrentMarkVisibility}" />
+                                                </Grid>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <Button x:Name="FlyoutAddAccount"
+                                        HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Left"
+                                        Click="OnFlyoutAddAccount">
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="24" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="20" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Grid.Column="0"
+                                                  FontSize="14"
+                                                  HorizontalAlignment="Center"
+                                                  VerticalAlignment="Center"
+                                                  Glyph="&#xE710;" />
+                                        <TextBlock Grid.Column="1"
+                                                   VerticalAlignment="Center"
+                                                   Text="{x:Bind AddAccountLabel}" />
+                                    </Grid>
+                                </Button>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </StackPanel>
+
+                    <!-- 两页共用：切号失败/目标号过期那句话，翻到账号页也看得见。 -->
                     <TextBlock x:Name="AccountMessage"
+                               Grid.Row="1"
                                Margin="8,2,8,4"
                                TextWrapping="Wrap"
                                Visibility="{x:Bind ViewModel.LoginVM.AccountMessageVisibility, Mode=OneWay}"
                                Text="{x:Bind ViewModel.LoginVM.AccountMessage, Mode=OneWay}"
                                Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
-                </StackPanel>
+                </Grid>
             </Flyout>
         </controls:PressScaleButton.Flyout>
         <Grid Width="34"

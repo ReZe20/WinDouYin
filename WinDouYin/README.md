@@ -48,7 +48,7 @@ Windows 桌面端界面与播放：`net10.0-windows10.0.19041.0`、Windows App S
 
 - 登录框 profile 必须专属（`webview2-login`），每次开框先整罐清（`DeleteAllCookies`，逐个 DeleteCookie 遇非法 cookie 会抛）——**profile 共用会静默把别人的号登进来**。
 - 验证/短信这类二次页面别替它点（handoff 永久放手）。
-- 多账号正档在 Douyin 侧 `AccountStore`（accounts.json）；标题栏右上角 `AccountBadge` + Flyout 切号/加号/退出。
+- 多账号正档在 Douyin 侧 `AccountStore`（accounts.json）；标题栏右上角 `AccountBadge` + Flyout 分两页：主页只摆消息/通知/登录/退出，头部右上角那颗按钮翻到「选择账号」页（已保存账号点谁切谁，同一个滚动列表的最后一项是带 `E710` 加号图标的「添加账号」）。两页同住一枚 Flyout、用 `Visibility` 翻；「退出登录」不直接退，点它只弹绑在按钮自己的确认 Flyout，确认后才走 `SignOutAsync`。
 - WinUI3 的 WebView2 不是 WPF 那份：没有 `CoreWebView2InitializationCompleted`，`EnsureCoreWebView2Async()` 给 `IAsyncAction`（要 `.AsTask()`），用户数据目录走 `WEBVIEW2_USER_DATA_FOLDER` 环境变量。
 
 ## 设置 MVVM 链
