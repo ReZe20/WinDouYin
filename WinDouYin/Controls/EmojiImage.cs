@@ -3,6 +3,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 using WinDouYin.Contracts;
+using WinDouYin.Memory;
 
 namespace WinDouYin.Controls;
 
@@ -18,7 +19,50 @@ namespace WinDouYin.Controls;
 internal static class EmojiImage
 {
     private static readonly HttpClient Http = new();
+    private static readonly object CacheGate = new();
     private static readonly Dictionary<string, byte[]> Cache = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, LinkedListNode<string>> Nodes = new(StringComparer.Ordinal);
+    private static readonly LinkedList<string> Order = new();
+
+    private static long _bytes;
+
+    /// <summary>表情很小（PNG 几 KB），但条目数没有上限时会随面板浏览一直涨；8MB 足够装下整套 214 枚。</summary>
+    private const long BudgetBytes = 8L * 1024 * 1024;
+
+    /// <summary>Order=22：和动图同档（编码字节），比封面便宜、比位图贵。</summary>
+    public static IMemoryReclaimer Reclaimer { get; } = new DelegateReclaimer(
+        name: "表情",
+        zone: MemoryZone.Encoded,
+        order: 22,
+        floorBytes: 2L * 1024 * 1024,
+        reclaimable: () => Math.Max(0, Interlocked.Read(ref _bytes) - 2L * 1024 * 1024),
+        reclaim: Trim);
+
+    private static long Trim(long targetBytes)
+    {
+        long released = 0;
+
+        lock (CacheGate)
+        {
+            while (released < targetBytes && _bytes > 2L * 1024 * 1024 && Order.Last is { } last)
+            {
+                Order.RemoveLast();
+                Nodes.Remove(last.Value);
+                if (Cache.Remove(last.Value, out byte[]? removed))
+                {
+                    _bytes -= removed.Length;
+                    released += removed.Length;
+                }
+            }
+        }
+
+        if (released > 0)
+        {
+            MemoryGovernor.Release(MemoryZone.Encoded, released);
+        }
+
+        return released;
+    }
 
     /// <summary>取回并转成 PNG；拿不到返回 null（调用方如实提示，不假装插上了）。</summary>
     public static async Task<byte[]?> LoadPngAsync(string url)
@@ -28,9 +72,18 @@ internal static class EmojiImage
             return null;
         }
 
-        if (Cache.TryGetValue(url, out byte[]? cached))
+        lock (CacheGate)
         {
-            return cached;
+            if (Cache.TryGetValue(url, out byte[]? cached))
+            {
+                if (Nodes.TryGetValue(url, out LinkedListNode<string>? node))
+                {
+                    Order.Remove(node);
+                    Order.AddFirst(node);
+                }
+
+                return cached;
+            }
         }
 
         try
@@ -69,7 +122,41 @@ internal static class EmojiImage
                 return bytes;
             });
 
-            Cache[url] = png;
+            long released = 0;
+            bool added = false;
+
+            lock (CacheGate)
+            {
+                if (!Cache.ContainsKey(url))
+                {
+                    Nodes[url] = Order.AddFirst(url);
+                    Cache[url] = png;
+                    _bytes += png.Length;
+                    added = true;
+
+                    while (_bytes > BudgetBytes && Order.Last is { } last)
+                    {
+                        Order.RemoveLast();
+                        Nodes.Remove(last.Value);
+                        if (Cache.Remove(last.Value, out byte[]? removed))
+                        {
+                            _bytes -= removed.Length;
+                            released += removed.Length;
+                        }
+                    }
+                }
+            }
+
+            if (added)
+            {
+                MemoryGovernor.Charge(MemoryZone.Encoded, png.Length);
+            }
+
+            if (released > 0)
+            {
+                MemoryGovernor.Release(MemoryZone.Encoded, released);
+            }
+
             return png;
         }
         catch (Exception ex)

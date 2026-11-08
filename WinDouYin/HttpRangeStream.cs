@@ -1,4 +1,5 @@
 using WinDouYin.Contracts;
+using WinDouYin.Memory;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -92,6 +93,11 @@ internal sealed partial class HttpRangeStream : Stream
     {
         _url = url;
         _diskKey = VideoDiskCache.KeyOf(url);
+
+        // 每开一条播放流就有一根 1MB 工作缓冲长期占着（到 Dispose 才还）。
+        // 它属于块缓存区：预取那些临时租用不算账（进出都在同一段代码里，峰值由并发数封顶），
+        // 但这条常驻的必须记——两条舞台各一条，4K 双管线时它就是 2MB。
+        MemoryGovernor.Charge(MemoryZone.Block, _chunk.Length);
     }
 
     public override bool CanRead => true;
@@ -220,6 +226,7 @@ internal sealed partial class HttpRangeStream : Stream
         if (release)
         {
             MediaCache.ReturnBuffer(_chunk);
+            MemoryGovernor.Release(MemoryZone.Block, _chunk.Length);
         }
 
         base.Dispose(disposing);
@@ -519,11 +526,13 @@ internal sealed partial class HttpRangeStream : Stream
             return false;
         }
 
-        long until = Environment.TickCount64 + WarmWaitMs;
+        long started = Environment.TickCount64;
+        long until = started + WarmWaitMs;
         while (Environment.TickCount64 < until)
         {
             if (MediaCache.TryGet(_url, block, _chunk, out length, out total))
             {
+                NoteWait(started);
                 return true;
             }
 
@@ -535,7 +544,25 @@ internal sealed partial class HttpRangeStream : Stream
             Thread.Sleep(20);
         }
 
-        return MediaCache.TryGet(_url, block, _chunk, out length, out total);
+        if (MediaCache.TryGet(_url, block, _chunk, out length, out total))
+        {
+            NoteWait(started);
+            return true;
+        }
+
+        // 等到超时还没拿到：解码线程这一下是真被挡住了，按 PSI 记一笔（见 MemoryGovernor.NoteStall）
+        MemoryGovernor.NoteStall(MemoryStall.Block, (int)(Environment.TickCount64 - started));
+        return false;
+    }
+
+    /// <summary>等块超过 100ms 才算"被挡住"：20ms 的轮询抖动不该进压力账。</summary>
+    private static void NoteWait(long startedMs)
+    {
+        long ms = Environment.TickCount64 - startedMs;
+        if (ms >= 100)
+        {
+            MemoryGovernor.NoteStall(MemoryStall.Block, (int)ms);
+        }
     }
 
     /// <summary>一次取块的结果：拿到多少字节、这条地址总长多少。</summary>

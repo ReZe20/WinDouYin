@@ -6,7 +6,7 @@
     xmlns:controls="using:WinDouYin.Controls"
     xmlns:views="using:WinDouYin.Views"
     Background="Transparent"
-    NavigationCacheMode="Required">
+    NavigationCacheMode="Enabled">
 
     <!-- 从聊天分享卡打开的视频详情：直接在主窗口 ContentFrame 里导航，不另开窗口。
          舞台直接用标准 VideoPage（与推荐页同一套），本页只管上下文与来源评论。

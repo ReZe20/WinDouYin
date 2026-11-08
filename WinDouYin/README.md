@@ -1,0 +1,141 @@
+# WinDouYin —— 主程序（WinUI 3 档）
+
+Windows 桌面端界面与播放：`net10.0-windows10.0.19041.0`、Windows App SDK 2.5.1（WinUI 元数据 2.3.9）、未打包（`WindowsPackageType=None`）、Native AOT 发布。取数全部经 `Douyin.Feed`（Contracts 定位器 → WinDouYin.Douyin 门面），界面编译期碰不到报文类型。
+
+**本目录的 Views/Controls/ViewModels/Models/Service/Converters 与顶层 .cs/.xaml 同时被 `WinDouYin.Uno` 头 glob 进去**（Linux/macOS 档），所以这里的代码是"共享代码"，平台差异走 `#if HAS_UNO` 或 Uno 头的 `Platform/` 替身，见 [WinDouYin.Uno/README.md](../WinDouYin.Uno/README.md)。
+
+构建/发布的完整口径（AOT 档案、两道闸门、CLI 坑）在 [HANDOVER.md §2/§11](../HANDOVER.md)。日常：VS 打开根 `WinDouYin.slnx`，Debug|x64 F5；命令行必须带 `-p:Platform=x64`。**改过 XAML 一律 Rebuild**——增量 Build 会沿用旧 `.g.cs`，报的 CS1061/CS0103 指向生成文件里早已不存在的名字。
+
+## 目录导航
+
+| 位置 | 内容 |
+| --- | --- |
+| `MainWindow.xaml(.cs)` | 自绘顶栏（系统 `TitleBar` 控件）+ 72px 窄栏 `NavigationView` + `ContentFrame`；登录 ContentDialog、消息面板（SplitView）宿主 |
+| `App.xaml(.cs)` / `AppPages.cs` / `AppThemes.cs` | 启动挂载（`DouyinBoot.Attach` + 会话还原）、导航注册表（Tag→TitleKey→PageType）、主题三档唯一事实源。**App.xaml 是两档共用的**，加资源只能用标准 XAML |
+| `Views/` | 一站一页：ForYou/Featured(+Feed)/Following/Friends/Live(+Feed/Room)/Series(+Feed)/Search/MusicDetail/UserProfile/UserRelation/Ai(+TurnView)/SharedVideo/VideoPage/Help/Settings 一族 |
+| `Controls/` | `MfStageControl`（播放舞台，九千行级）、`StagePlayer`（三后端播放核）、`LoginPanel`/`LoginWebView`、`MessagesPanel`、悬停浮卡族（`HoverGrowKit`/`FeaturedPreviewControl`/`LivePreviewControl`/`PlaylistGrowCard`…）、`ChatInputBox`、表情族（`EmojiCatalog`/`EmojiImage`/`EmojiText`/`AnimatedSticker`） |
+| `ViewModels/` | 每站一份账；`SettingsViewModel` 是 App 构造时创建的**共享单例**；`PagePrefetch` 预取 |
+| `Service/` | `ConfigService`（settings.json 唯一读写入口）、`AccountBadge` 配套、`Downloads`、`GlobalHotkeys`、`SystemShare`、`SearchHistory`、MCP 接入账本（`McpAccessStore`/`McpAdminClient`）等 |
+| `Models/` | `AppSettings`（POCO+Version）等 |
+| `Converters/` | x:Bind 转换器，**类必须 `sealed partial`**（AOT 下 XAML 激活要用） |
+| `Strings/zh-CN/Resources.resw` + `Strings.cs` | 全部文案资源键化；非打包按系统显示语言解析，`DefaultLanguage=zh-CN` 兜底 |
+| `Bridge/` | 开发期抓包/签名探针桥（WebView2），**不挂在产品窗口上**；Uno 头已把它整片排除 |
+| `HttpRangeStream.cs` / `MediaSources.cs` | 播放装载链：Range 分段流（UA/Referer、Lock 串行 Read/Seek、非 206 判失败）→ `AsRandomAccessStream` → `MediaSource.CreateFromStream(…, "video/mp4")` |
+| `MiniPlayerWindow.xaml(.cs)` | 小窗（渲染面铺黑是刻意的例外） |
+| `Properties/PublishProfiles/` | 四个发布档案（见根 README）；`TrimmerRoots.xml` 只留了反射绑定的两个特例类型 |
+
+内存治理分两层：`WinDouYin.Core/Memory/` 是纯托管核心（见该工程 README），本目录的 `Service/MemoryHost.cs` 负责配预算、登记回收者、10 秒采样 `mem:` 日志、UI 迟到计时与 `ContentFrame.CacheSize`；`MemoryTiers.cs` 是设置页三档的唯一事实源；`Service/ProcessMemoryMap.cs` 是 Windows 档专用（`VirtualQueryEx`，`#if !HAS_UNO`）的地址空间分类诊断，每 60 秒写一行 `vq:`。`Controls/PostImageStore.cs` 管图文帖编码字节 LRU。`MediaCache`/`BlurCover`/`AnimatedSticker`/`EmojiImage`/`ImagePostDecoder`/`MfStageControl`/`MfSoftPlayback` 都向核心记账并注册可回收者；设置二级页「程序」有内存占用、候场预加载、当前内存三张卡。开关：`WDY_MEM_TIER`、`WDY_MEM_LOG`、`WDY_MEM_STANDBY`、`WDY_MEM_STAGE_EST`、`WDY_MEM_TRIM`、`WDY_MEM_VQ`、`WDY_MEM_DETACH`。完整口径见 [HANDOVER.md §71–§78](../HANDOVER.md)。
+
+## 导航与页面骨架
+
+- 左栏是商店式窄条（`OpenPaneLength=72` + 三枚主题资源负 margin 补偿，竖排 MenuItemTemplate；容器保持默认模板，自定义 item 模板会杀死 hover/选中视觉）。内置设置项不吃 MenuItemTemplate，在 `Nav.Loaded` 里单独换模板。
+- 一级导航页统一 `NavigationCacheMode="Required"`（要保住播放与滚动位置）；三个重叶子页 `MusicDetailPage`/`SearchPage`/`SharedVideoPage` 是 `Enabled`，受 `ContentFrame.CacheSize` 约束（按内存档 0/2/4）；**`VideoPage` 不缓存**（页面就是视频的生命周期单位，切走不缓存）。新增页面照此声明。
+- 换根页面要 `Frame.BackStack.Clear()`；返回键归顶栏 `TitleBar` 那颗（只跟 `ContentFrame.CanGoBack`）。**设置外壳里还有一枚嵌套 Frame `PageHost`**：三级设置页（如 MCP 接入详情）要页内自带返回键，顶栏那颗够不着它。
+- 设置页骨架按 skill `winui3-settings-mvvm`：75px 标题行 + ScrollViewer（**禁设 HorizontalScrollBarVisibility**，XamlCompiler 会静默 exit 1）+ SettingsCard 卡片；改动即存，无保存按钮。
+
+## 播放栈
+
+- **三后端**（`Controls/StagePlayer.cs`）：默认 MF 硬解（WinRT `MediaPlayer` + `MediaPlayerElement`）；关硬解默认 libVLC 软解（`--avcodec-hw=none`）；`WDY_SOFT_BACKEND=mf` 走 `Controls/MfSoft/`（MF Source Reader 纯 CPU + 自做 NV12→BGRA，实验档）。门面长得像 MediaPlayer，业务侧不感知后端。
+- **推荐/关注/朋友/分享 = 标准 `VideoPage` 双页乒乓**：场上一页在播、幕外一页 `Standby` 候场预载（静音起播半秒再停），换台是手写 TranslateTransform 对滑 250ms（平台 `SlideNavigationTransitionInfo` 没有 FromTop，所以不走 Frame 导航）。**新舞台页的宿主输入层必须整段复用 ForYouPage**（页面级滚轮攒满 120 delta 换一条 + `WheelRolled` 兜底 + 拖拽三件套），只复用 VideoPage 不够。
+- 取流只认 `play_addr.url_list` 第三条；`MediaSource.CreateFromUri` 对抖音是死路（地址无扩展名、MF 嗅探必败），必须显式 `"video/mp4"`。整段下载（保存视频）反而可以不带 Range 直拉。
+- `MediaPlayerElement` 的源必须设**元素自己的 `Source`**（只设底层 player 的源会"悬停才出画"）；无源时收进 Collapsed（外部交换链内容可能画黑面）；letterbox 黑边是渲染面画的，要透出背景得把元素缩到画面真实尺寸。
+- `MediaPlayer` 事件从**媒体线程**抛：回调里先取值再 `DispatcherQueue.TryEnqueue` 回 UI 写控件；换源先 `Source=null` 脱开再 Dispose 旧源；托管流过 WinRT 边界只许认输（返回 0 当 EOF）不许抛，否则变 0xC000027B 存根异常。
+- 图文帖/实况图在舞台的图文层：翻图只认按钮/分段进度条/自动，滚轮只换台；实况播完即切、静态 3 秒。
+
+## 登录与账号
+
+`LoginPanel`（ContentDialog）+ `LoginWebView`（WebView2 承载官方登录框，注入脚本裁出登录卡）：扫码/验证由用户在官方页面走完，落地那拍从内核罐读 httpOnly 会话 cookie 灌回原生罐 + 抓 guard 材料/msToken/webid，此后取数纯 C#。硬规则：
+
+- 登录框 profile 必须专属（`webview2-login`），每次开框先整罐清（`DeleteAllCookies`，逐个 DeleteCookie 遇非法 cookie 会抛）——**profile 共用会静默把别人的号登进来**。
+- 验证/短信这类二次页面别替它点（handoff 永久放手）。
+- 多账号正档在 Douyin 侧 `AccountStore`（accounts.json）；标题栏右上角 `AccountBadge` + Flyout 切号/加号/退出。
+- WinUI3 的 WebView2 不是 WPF 那份：没有 `CoreWebView2InitializationCompleted`，`EnsureCoreWebView2Async()` 给 `IAsyncAction`（要 `.AsTask()`），用户数据目录走 `WEBVIEW2_USER_DATA_FOLDER` 环境变量。
+
+## 设置 MVVM 链
+
+`Models/AppSettings.cs`（POCO+Version）→ `Service/ConfigService.cs`（唯一读写入口，`%LOCALAPPDATA%\WinDouYin\settings.json`）→ `ViewModels/SettingsViewModel.cs`（**App 构造时创建的共享单例**，子 VM 属性变化 500ms 防抖自动保存）→ `ViewModels/App/AppSettingsViewModel.cs`（LoadFrom/SaveTo）。页面从 `Application.Current as App` 取 ViewModel，**禁止自建 ConfigService**。预设在 `SettingsViewModel.Presets.cs`：默认/游戏内置档，改动自动派生自定义。
+
+## 主题与背景（照 WE Tool 定的口径）
+
+- 应用主题三档（跟随系统/浅/深）**两笔分开写**：`Application.RequestedTheme` 只能启动前写（App 构造里同步读盘钉应用级，运行期写抛 NotSupportedException）；运行期换肤写主窗 Content 根的 `FrameworkElement.RequestedTheme`。事实源 `AppThemes.cs`。
+- 主窗 `DesktopAcrylicBackdrop` **只进 Windows 档**；根层 `Background="Transparent"` 语义写明透出 backdrop；视频渲染面单独铺黑是例外。
+- **弹层不继承运行期主题**：Flyout/MenuFlyout 挂 `Opened` 补主题（涂 FlyoutPresenter 容器那层），ContentDialog 在 `ShowAsync()` 之前写 `RequestedTheme`（Uno 没有 Opening 事件，别挂）。
+- 浮卡/评论/消息面板底色统一 `AcrylicInAppFillColorDefaultBrush`（官方浮层那支应用内亚克力）；**别再垫自造纯色**（PageBackdropBrush 已删）。舞台 Host 透明但**属性不能删**（无 Background 的 Grid 不可命中，滚轮/拖拽链当场断）。
+
+## 本地化三族键名（混写必炸）
+
+resw 里 `X.Text`/`X.Content` 是给 `x:Uid="X"` 用的（x:Uid 的属性段必须是目标类型真有的属性：Button→Content、TextBlock→Text）；代码 `Strings.Get` 取裸名键写 `X`，要取 x:Uid 那族的子项写 **`X/Text`（斜杠不是点）**——按字面传 `"X.Text"` 在 WinUI 档会抛（Uno 档反而命中，这是 WinUI-only 坑）。界面上露出裸 key = 键名写错，不是崩溃。
+
+## 运行期数据目录
+
+都在 `%LOCALAPPDATA%\WinDouYin\`：`settings.json`、`accounts.json`（多账号正档）、`session.cookies.json`（当前号镜像）、`guard-materials.json`、`exception.log`（XAML 未处理异常的栈，**排"打开某页就炸"先读它**，里面有生成绑定方法名能直接指到那枚绑定）、`startup.log`（里程碑+包时间戳，判跑的是不是新二进制）、`passport.log`/`webview.log`/`mf.log`、`usage.<账号键>.json`（见 Core）、`feed_seen.txt`、`im-images/` 等。
+
+## 平台陷阱精选（完整叙事在 HANDOVER，这里给速查）
+
+**查证纪律**：写 WinUI3 API 前先 grep 本地包——签名查 `%USERPROFILE%\.nuget\packages\microsoft.windowsappsdk.winui\<版本>\lib\net6.0-windows10.0.17763.0\Microsoft.WinUI.xml`（成员按声明类型找，基类属性不在子类名下；这份 XML 不是全集，TitleBar 就没有，存在性还要看 generic.xaml 与 dll）；系统量尺/模板真值查同包 `Microsoft.WinUI\Themes\generic.xaml`。别照 UWP/WPF 记忆写。**元数据自己也会写反**（UniformGridLayout 朝向那句），有分歧一次小样 F5 比任何读法便宜。
+
+**编译与生成物**
+- 一条 C# 错误会让 XamlCompiler 在**别的文件**甩 WMC0001/WMC9999 假错——先找 CS 错误，别动 XAML。`x:Bind` 里调静态方法会直接打死 XamlCompiler。
+- 外部改 XAML 后增量 Build 沿用旧 `.g.cs`（Rebuild 解）；VS 开着的旧 XAML 缓冲会在构建时写回磁盘覆盖外部编辑（先让用户重载文件）。
+- Window.xaml 里不能写带 Converter 的 x:Bind（Window 不是 FrameworkElement）——抽成 UserControl。
+- `Page.Resources` 隐式字典写不了 ThemeDictionaries（WMC9997），放 App.xaml；跨文件 StaticResource 够不着别的控件自己的资源袋（Uno 闸门放行、Windows 运行时炸）。
+- DataTemplate 内 TwoWay x:Bind 会把 record 的 init 属性收进 XamlTypeInfo 生成 setter → CS8852：下拉项类型写只读 sealed class。
+- 事件 sender 能不能写具体类型看委托：老式 `SelectionChangedEventHandler` 必须 `object`；新控件 `TypedEventHandler<T>` 可以。`AddHandler` 不吃裸 lambda（CS8917），要显式 `new XxxEventHandler(...)`。
+
+**绑定与集合**
+- x:Bind 默认 OneTime：计算属性返回不同实例（按档换集合）必须 `Mode=OneWay`。
+- XAML ItemsSource 喂 `ObservableCollection<T>` 最稳；`IReadOnlyList`/数组可能当场抛（两种文案：`not a supported vector` / `Value does not fall within the expected range.`），也可能晚到 UpdateLayout 才抛 InvalidCastException。
+- 带路径的反射 `{Binding}` 在 AOT 下要 TrimmerRoots+[Bindable] 才通，否则静默空白+卡；新模板一律 `x:DataType`+x:Bind。
+- 页面正文 x:Bind 恒按页面类解析，`x:DataType` 只对 DataTemplate 生效——行级子树搬进 DataTemplate + ContentPresenter（设 Content 不是 DataContext；模板内 x:Name 用 FindByName）。
+- ItemsRepeater 取行：模板根 `Tag="{x:Bind}"`，别赌 DataContext、别记 ElementPrepared 表（换批会漏登记）。
+- `ObservableCollection.Clear()` 发 Reset：虚拟化列表甩回第一行+全容器重建；交互路径只 Add/this[i]/RemoveAt。
+
+**布局与命中**
+- Grid 子元素 z-order 按文档序；透明热区要写在被保护元素**之前**。`Background=null` 的 Grid 不可命中；`PointerEntered/Exited` 是直接事件不冒泡——容器悬停要 `Background="Transparent"`。
+- Button/Slider 的类处理器会吞 PointerPressed/Pointer*：实例挂点收不到，用 `AddHandler(..., handledEventsToo: true)`；多行框拦 Enter 只能 `PreviewKeyDown`。
+- ScrollViewer 吃滚轮是类处理，子级 handled 拦不住、ScrollMode.Disabled 也不听鼠标——要拦就盖顶层透明输入层。`ScrollViewer.Content` 是被滚的本体不是视口，手算落点别叠 VerticalOffset；`Padding` 落成 ScrollContentPresenter 的 Margin。
+- 浮层画在 ScrollViewer 之外：不受裁切、滚轮要自己转喂 ChangeView、每发 ViewChanged 按锚卡重摆；位置兜底别 clamp Canvas.Left/Top（推歪第一帧），改偏置 RenderTransformOrigin。
+- ItemsRepeater 不是 Panel：Canvas.ZIndex 无效；就地缩放被视口裁——浮卡画在列表之后的 Canvas 层。Viewbox + ItemsRepeater 同树**必崩**（原生 AV），别再试。
+- 列 `MinWidth` 恒占不随子元素 Collapsed 收（挪到子元素上）；固定行高要把子层 Margin 算进槽位；TextBlock 按 arrange 宽自剪，要溢出包定宽 Canvas；TextTrimming 要配 MaxLines=1 才不折行。
+- UniformGridLayout 朝向照 StackLayout 读：Horizontal=一行放满、Vertical=一列放满，MaximumRowsOrColumns 管这条线（包内元数据那句是反的）。标签墙单行用 StackLayout，wrap 还会按可用尺寸再算一把。
+- SelectorBar：不自动选中首项（显式 IsSelected，初始化补发 SelectionChanged 按同值早退）；程序摆位只写 SelectedItem（双源会打架）；事件当场读可能是旧值；不重排——窄窗包横向 ScrollViewer+滚动钮，判溢出把钮占宽加回。
+- CollectionViewSource 分组在这版不渲染——平铺集合+DataTemplateSelector，组头只是一行数据。
+- SplitView Overlay 档的 LightDismissLayer 无条件 Visible 吃输入——要"不遮视频"用 CompactInline；Inline 收起第一帧就把宽度整格还给内容（整树重排），收起只 Collapsed 不升 Unloaded（自播控件要自己停表）。
+
+**动画**
+- Visibility 二值不能插值（也没有 Hidden）：渐显打 Opacity；但对承载指针的元素设 Opacity=0 = 退出命中测试并当场补发 PointerExited。浮层父层别做淡入（透出邻卡），只淡子元素。
+- 规范曲线用 `SplineDoubleKeyFrame.KeySpline`（Fluent 点到点 0.55,0.55,0,1；167/250/333ms）；Height/Width 布局属性吃不下样条，只能 DoubleAnimation+EnableDependentAnimation（漏开=静默不动）。
+- 动画零件一次一用：同一 KeySpline 喂两条关键帧第二发抛 0x80070057；一个 Storyboard 两条动画打同一属性抛 0x800F1000。
+- `Stop()` 撒手 HoldEnd 子元素闪回基准值：先读当前动画值→Stop→写回基准；换内容承载位要加同模板替身演旧内容退出，交接前先 Stop 替身上一发。
+- 错拍别写 BeginTime（到点先跳首帧），做同值中间关键帧；循环动画挂属性通知要有"已在跑就别重起"守卫。
+- GoToState 只吃 Control（没有 GoToElementState）：模板化行的状态组搬到 ListViewItem 容器；ContentPresenter 不是 Control。
+- TransformGroup 里缩放在前平移在后才不被乘倍；`RenderTransform is ScaleTransform` 判断换组后静默变 false。
+
+**控件细节**
+- Slider：0-1 浮点范围卡端点（用 0-100 整数）；ValueChanged 在 InitializeComponent 期就触发（空守卫）；吸附写 `SnapsTo="Ticks"`（没有 IsSnapToTickEnabled）。
+- Flyout：输入框配套弹层 `ShowMode="Transient"`（Standard 夺焦点）；内容宽预算 422（FlyoutPresenter MaxWidth 456−Padding 32−边框 2，超了冒横滚条）；没有 IsLightDismissEnabled；MenuFlyout 只有 Items 没有 ItemsSource（动态条目 Opening 里重装）；共享文件别挂 Opening（两档 sender 签名不同），预填值在 ShowAt 之前写。
+- MediaPlayerElement 没有 Play()；RichEditBox 插表情要先存光标自己的字号/颜色再还回去（GetDefaultCharacterFormat 回 0 会让续打字塌成 1px；CharacterFormat.Size 单位是点，XAML FontSize 是 px）；ITextRange 取不回内联图字节（检测到图摘成外挂待发）。
+- ContentDialog：同一 XamlRoot 上第二枚 ShowAsync 会排进看不见的队（登录面板挂着时别再弹确认框，做 Toast+按两下）；UserControl 里弹要显式 XamlRoot；FolderPicker/FilePicker 需要 InitializeWithWindow 绑 HWND。
+- CheckBox.IsChecked=null 画半勾（动态行显式给 false）；TextBox 压高度先看样式 MinHeight=32；代码现建 TextBox 时 AcceptsReturn 要早于 Text 赋值。
+- SettingsCard：卡片级 x:Uid 的 .Header 资源会覆盖显式 Header 子元素；ContentAlignment=Vertical 内容仍右对齐——整宽内容用自定义 Border 卡。WinUI3 没有 DataGrid：表格式列表 = ListView + Grid 行模板 + 手拼表头。
+- 圆头像：UIElement.Clip 只收 RectangleGeometry（无圆角）——用 Ellipse + ImageBrush。
+- 系统 TitleBar：命中区账本要么全交它自管、要么全自己记，别混写；它自己给系统三颗按钮让位，别再补 RightInset margin。焦点元素被 Collapsed 后焦点按 tab 序递进（不是看起来最近的那枚），要垫一枚无害落点。
+
+**崩溃取证**
+- 0xC000027B = WinRT 存根异常，try/catch 拦不到：去事件日志（Application Error/WER）读 P7 内部异常码定方向；FirstChanceException 筛 ObjectDisposedException 能捞到 ObjectName。
+- 裸 E_NOTIMPL/COMException 不进 exception.log；startup.log 里程碑+exe 时间戳判崩在哪一步、跑的是不是新二进制。
+- 量 UI 线程被占多久用 10ms 心跳（最大空档=占用毫秒），分步计时用 Stopwatch（TickCount64 粒度太粗）；探针是临时脚手架，结案当场拆。
+
+## 与 Uno 头共享的纪律
+
+- 共享 XAML/代码里**不引 WinUI-only API**（ThemeShadow 那类）；判 Uno 有没有就 grep `Uno.UI.dll` 成员名（主题资源键 grep 无效）。富文本高亮走 `TextBlock.Inlines`（Uno 的 RichTextBlock 是空壳）。
+- **托管影子类顶系统 XAML 类型在 Windows 档必炸**（Layout 解析期/Control 首帧/首用三发定案）：影子类整类 `#if HAS_UNO` 只给 Uno 编，共享 XAML 用系统类型。
+- Uno 闸门（`dotnet build WinDouYin.Uno/...`）可当共享 C# 的编译校验，但有结构性盲区：`_WinOnly` 排除的文件一个字不编；`#if !HAS_UNO` 段只编反面；Uno 的 global using 比主工程多（缺 using 闸门放行、主工程炸）；x:Uid 属性段错/重复赋值属性（WMC0035）闸门放行主工程才拦。**闸门 0 错误不等于主工程编得过**，报验证结果时点名哪些文件不在闸门地盘。
+- Uno 的 `RichEditBox` 不派生 TextBox；`UniformGrid` Uno 没有（用 Grid 星号列）；`FlyoutBase.ShowAt` 两档锚点类型不同（声明 FrameworkElement）。
+
+## 协作口径（给接手的 agent）
+
+- UI 排布由用户逐块口述，别自己照截图发挥；"对齐官方/参照实现" = 逐元素照抄取值，不是改良。没处理器的控件不摆（缺项比假项好）；写动作没活测过不进 UI。
+- 上屏文案一律书面语；颜色/圆角/时长用系统 token 或官方表值，手写 Opacity 系数清零。
+- 只改 .cs 说"F5 即可"，改了 .xaml/.resw 必须提醒 **Rebuild**。编译校验可做，启动/UI 验收归用户；别的会话在调试主程序时停主工程构建。
+- 不要求不提交、不推送；发布走根 README 那两档档案。

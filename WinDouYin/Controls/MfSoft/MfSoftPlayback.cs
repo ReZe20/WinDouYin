@@ -5,6 +5,7 @@ using System.IO;
 using System.Threading;
 using Microsoft.UI.Dispatching;
 using Windows.Media.Playback;
+using WinDouYin.Memory;
 
 namespace WinDouYin.Controls.MfSoft;
 
@@ -45,6 +46,9 @@ public sealed partial class MfSoftPlayback : IDisposable
     private readonly DispatcherQueue _ui;
     private readonly object _gate = new();
     private readonly ConcurrentBag<byte[]> _freeFrames = new();
+
+    /// <summary>帧池当前记在治理器账上的字节数（三根整帧）。换尺寸/重开时要按它做差。</summary>
+    private long _frameBytes;
 
     private Thread? _thread;
     private RunToken? _token;
@@ -183,6 +187,7 @@ public sealed partial class MfSoftPlayback : IDisposable
             _frameLength = 0;
             _frameSeq = 0;
             _freeFrames.Clear();
+            ReaccountFramePoolLocked(0);
             _state = MediaPlaybackState.Opening;
             ResetClock(_positionSeconds);
 
@@ -233,9 +238,26 @@ public sealed partial class MfSoftPlayback : IDisposable
         Post(StateChanged);
     }
 
-    public void Stop() => StopThread();
+    public void Stop() => CloseCore();
 
-    public void Close() => StopThread();
+    public void Close() => CloseCore();
+
+    /// <summary>
+    /// 关掉这条软解链：停线程 + 把帧池松掉并在账上归零。
+    /// 只停线程不清帧池的话，三根整帧（4K 100MB）会一直被 <see cref="_freeFrames"/> 引用着，
+    /// 舞台已经拆了、账还挂着，治理器会以为还有 100MB 不可回收的 anon。
+    /// </summary>
+    private void CloseCore()
+    {
+        StopThread();
+
+        lock (_gate)
+        {
+            _freeFrames.Clear();
+            _frameLength = 0;
+            ReaccountFramePoolLocked(0);
+        }
+    }
 
     public void Seek(TimeSpan value)
     {
@@ -261,7 +283,7 @@ public sealed partial class MfSoftPlayback : IDisposable
         }
 
         _disposed = true;
-        StopThread();
+        CloseCore();
     }
 
     // ===== 播放钟 =====
@@ -677,8 +699,7 @@ public sealed partial class MfSoftPlayback : IDisposable
     }
 
     private void PrepareFramePool(int width, int height, RunToken token)
-    {
-        if (token.Stop)
+    {        if (token.Stop)
         {
             return;   // 已被下一次 Open 取代，别把旧尺寸的数组塞进新池
         }
@@ -703,11 +724,37 @@ public sealed partial class MfSoftPlayback : IDisposable
             {
                 _freeFrames.Add(new byte[length]);
             }
+
+            ReaccountFramePoolLocked((long)FramePoolSize * length);
         }
 
         // SetFrameSize 碰的是 WriteableBitmap，必须在 UI 线程
         Post(() => _sink?.SetFrameSize(width, height));
         MfLog.Write($"mfsoft: 帧池重建 {width}x{height} · 每帧 {length / 1024}KB");
+    }
+
+    /// <summary>
+    /// 帧池记账。软解的内存大头就是这三根（4K 每帧 33MB，三帧 100MB），而且它<b>不可回收</b>——
+    /// 下一帧就要用。所以只记不回收：账准了，治理器才知道该从缓存那边让出多少。
+    /// 换尺寸/重开时按差值记，别让已经不存在的帧永远挂在账上。
+    /// </summary>
+    private void ReaccountFramePoolLocked(long newBytes)
+    {
+        long old = _frameBytes;
+        _frameBytes = newBytes;
+        if (newBytes == old)
+        {
+            return;
+        }
+
+        if (newBytes > old)
+        {
+            MemoryGovernor.Charge(MemoryZone.Stage, newBytes - old);
+        }
+        else
+        {
+            MemoryGovernor.Release(MemoryZone.Stage, old - newBytes);
+        }
     }
 
     private unsafe void ReadLoop(

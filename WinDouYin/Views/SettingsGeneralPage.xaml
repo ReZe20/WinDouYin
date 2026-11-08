@@ -59,6 +59,52 @@
                 </ComboBox>
             </controls:SettingsCard>
 
+            <!-- 内存：档位决定治理器总预算与页面池上限；候场预载是"换台快"与"少一条解码管线"之间的取舍。
+                 读数与「立即释放内存」放在同一张卡里：先看见再动手，不让人盲按。 -->
+            <controls:SettingsCard x:Name="MemoryTierCard"
+                                   x:Uid="Settings_MemoryTier"
+                                   Margin="0,0,0,10">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE950;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ComboBox MinWidth="150"
+                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.MemoryTierOptions}"
+                          SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedMemoryTier, Mode=TwoWay}">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="root:MemoryTier">
+                            <TextBlock Text="{x:Bind DisplayName}" />
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+            </controls:SettingsCard>
+
+            <controls:SettingsCard x:Name="StandbyPreloadCard"
+                                   x:Uid="Settings_StandbyPreload"
+                                   Margin="0,0,0,10">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE768;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.StandbyPreload, Mode=TwoWay}" />
+            </controls:SettingsCard>
+
+            <controls:SettingsCard x:Name="MemoryReadoutCard"
+                                   x:Uid="Settings_MemoryReadout"
+                                   Margin="0,0,0,10">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE9D9;" />
+                </controls:SettingsCard.HeaderIcon>
+                <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <TextBlock x:Name="MemoryReadout"
+                               VerticalAlignment="Center"
+                               FontFamily="Consolas"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               Text="—" />
+                    <Button x:Name="ReleaseMemoryButton"
+                            x:Uid="Settings_ReleaseMemoryButton"
+                            Click="OnReleaseMemoryClick" />
+                </StackPanel>
+            </controls:SettingsCard>
+
         </StackPanel>
     </ScrollViewer>
 </Page>

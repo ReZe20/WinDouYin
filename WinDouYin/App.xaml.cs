@@ -294,6 +294,11 @@ namespace WinDouYin
                 _window = new MainWindow();
                 Log("MainWindow 已构造");
 
+                // 内存治理器要赶在第一次装载播放源之前就位：预算与回收者都在这条线上，
+                // 晚一步，前几拍的占用就没人记账（水位会偏低，等于一开始就没管理）
+                MemoryHost.Start();
+                Log("内存治理器已启动");
+
                 _window.Activate();
                 Log("Activate 已调");
 

@@ -31,6 +31,9 @@ public static class SettingsSearchIndex
     [
         new("startup-page", 0, "Settings_StartupPage/Header", "Settings_StartupPage/Description", "Settings_Program/Text"),
         new("theme", 0, "Settings_Theme/Header", "Settings_Theme/Description", "Settings_Program/Text"),
+        new("memory-tier", 0, "Settings_MemoryTier/Header", "Settings_MemoryTier/Description", "Settings_Program/Text"),
+        new("standby-preload", 0, "Settings_StandbyPreload/Header", "Settings_StandbyPreload/Description", "Settings_Program/Text"),
+        new("memory-readout", 0, "Settings_MemoryReadout/Header", "Settings_MemoryReadout/Description", "Settings_Program/Text"),
         new("page-transitions", 1, "Settings_PageTransitions/Header", "Settings_PageTransitions/Description", "Settings_Pages/Text"),
         new("page-cache", 1, "Settings_PageCache/Header", "Settings_PageCache/Description", "Settings_Pages/Text"),
         new("page-cache-size", 1, "Settings_PageCacheSize/Header", "Settings_PageCacheSize/Description", "Settings_Pages/Text"),

@@ -220,6 +220,38 @@ public sealed class StagePlayer
         }
     }
 
+    /// <summary>
+    /// 换源之前给 MF 一个明确的"拆旧拓扑"点：只把 <c>Mf.Source</c> 置 null，
+    /// 不像 <see cref="Close"/> 那样重置 url / 流借用 / 软解后端，也不 Dispose 任何源物。
+    ///
+    /// 为什么需要它：正常换台是 <c>Mf.Source = 新源</c> 直接覆盖，旧拓扑靠 WinRT 隐式异步拆除；
+    /// 如果它拆不干净，DXVA/合成器表面就会一条条叠在进程里，而这正好落在分区记账看不见的地方。
+    /// 旧 MediaSource 仍走待葬队列延后 Dispose，所以没有 RO_E_CLOSED 的风险。
+    ///
+    /// 默认不调用，由 <c>WDY_MEM_DETACH=1</c> 打开做对照；真机确认播放无回归前不要改成默认。
+    /// </summary>
+    public void Detach()
+    {
+        if (Backend != PlaybackBackend.MfHardware || Mf.Source is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _suppressMf = true;
+            Mf.Source = null;
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("stage: 换源前拆旧拓扑抛了 " + ex.GetType().Name + " · " + ex.Message);
+        }
+        finally
+        {
+            _suppressMf = false;
+        }
+    }
+
     public void Play()
     {
         switch (Backend)

@@ -142,6 +142,36 @@
   <data name="Settings_Theme.Description" xml:space="preserve">
     <value>选择界面配色方案，切换后立即生效。</value>
   </data>
+  <data name="Settings_MemoryTier.Header" xml:space="preserve">
+    <value>内存占用</value>
+  </data>
+  <data name="Settings_MemoryTier.Description" xml:space="preserve">
+    <value>控制内存预算与页面缓存：越省内存，切回详情页时重建得越多。改完立即生效。</value>
+  </data>
+  <data name="Settings_MemoryTierLow" xml:space="preserve">
+    <value>省内存</value>
+  </data>
+  <data name="Settings_MemoryTierBalanced" xml:space="preserve">
+    <value>均衡（推荐）</value>
+  </data>
+  <data name="Settings_MemoryTierHigh" xml:space="preserve">
+    <value>宽松</value>
+  </data>
+  <data name="Settings_StandbyPreload.Header" xml:space="preserve">
+    <value>候场预加载</value>
+  </data>
+  <data name="Settings_StandbyPreload.Description" xml:space="preserve">
+    <value>提前架好下一条的播放管线，换台不用等；关掉可省一条解码管线（约 90–200MB），代价是换台多等一秒左右。</value>
+  </data>
+  <data name="Settings_MemoryReadout.Header" xml:space="preserve">
+    <value>当前内存</value>
+  </data>
+  <data name="Settings_MemoryReadout.Description" xml:space="preserve">
+    <value>进程真实占用 / 可回收缓存 / 内存压力。「立即释放」会清页面池、强制回收一次并修剪工作集，播放中可按，不打断视频。</value>
+  </data>
+  <data name="Settings_ReleaseMemoryButton.Content" xml:space="preserve">
+    <value>立即释放</value>
+  </data>
   <data name="Settings_ThemeFollowSystem" xml:space="preserve">
     <value>跟随系统</value>
   </data>

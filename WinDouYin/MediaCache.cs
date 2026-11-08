@@ -1,4 +1,5 @@
 using System.Buffers;
+using WinDouYin.Memory;
 
 namespace WinDouYin;
 
@@ -32,6 +33,12 @@ internal static class MediaCache
     /// <summary>槽数 × 块大小就是缓存的硬上限（48MB）。要调内存占用只改这一个数。</summary>
     private const int SlotCount = 48;
 
+    /// <summary>
+    /// 地板：不管压力多大，至少留这么多槽的数组在手上（16MB）。
+    /// 少了它，回收就会变成"把 1MB 数组反复还回去再租回来"，正是当初改成槽位池要避免的大对象堆抖动。
+    /// </summary>
+    private const int FloorSlots = 16;
+
     /// <summary>播放点身后保留的块数：往回拖一点进度条不用重新取数。</summary>
     private const int KeepBehind = 3;
 
@@ -50,8 +57,8 @@ internal static class MediaCache
     private static readonly LinkedList<string> UrlOrder = new();
     private static readonly Dictionary<string, LinkedListNode<string>> UrlNodes = new(StringComparer.Ordinal);
 
-    /// <summary>每槽一根 1MB 数组，首次领用时分配，此后只换内容不换对象。</summary>
-    private static readonly byte[][] Buffers = new byte[SlotCount][];
+    /// <summary>每槽一根 1MB 数组，首次领用时分配，此后只换内容不换对象；回收时会把地板以上的槽置空。</summary>
+    private static readonly byte[]?[] Buffers = new byte[SlotCount][];
 
     /// <summary>已经分配过、当前空着的槽。</summary>
     private static readonly Stack<int> Recycled = new();
@@ -64,6 +71,101 @@ internal static class MediaCache
 
     /// <summary>还没领用过的新槽编号。</summary>
     private static int _fresh;
+
+    /// <summary>当前真的分配着数组的槽数（虚拟槽不算）。这是记账与回收的唯一依据。</summary>
+    private static int _allocated;
+
+    /// <summary>已分配数组的字节数。任务管理器里"块缓存"那一格就是它。</summary>
+    public static long ResidentBytes
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return (long)_allocated * BlockSize;
+            }
+        }
+    }
+
+    /// <summary>地板以上还能吐出多少。地板之内一律不动（见 <see cref="FloorSlots"/>）。</summary>
+    public static long ReclaimableBytes
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return Math.Max(0, (long)(_allocated - FloorSlots) * BlockSize);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 注册进治理器的那一枚（相当于挂在 shrinker 上的槽缓存）。
+    /// Order=40：比图片那几档贵——块缓存丢了要重新走网络，而且卡的是播放本身。
+    /// </summary>
+    public static IMemoryReclaimer Reclaimer { get; } = new DelegateReclaimer(
+        name: "块缓存",
+        zone: MemoryZone.Block,
+        order: 40,
+        floorBytes: (long)FloorSlots * BlockSize,
+        reclaimable: () => ReclaimableBytes,
+        reclaim: Reclaim);
+
+    /// <summary>
+    /// 吐内存：按 LRU 退条目，并把腾出来的槽数组真空掉（只还地板以上的）。
+    /// 返回实际还给进程的字节数——注意退条目本身不省内存，<b>把数组置空才算</b>。
+    /// </summary>
+    public static long Reclaim(long targetBytes)
+    {
+        if (targetBytes <= 0)
+        {
+            return 0;
+        }
+
+        int want = (int)Math.Min(SlotCount, (targetBytes + BlockSize - 1) / BlockSize);
+        int freed = 0;
+
+        lock (Gate)
+        {
+            while (freed < want && _allocated > FloorSlots)
+            {
+                // 与非首块的优先顺序保持一致：先丢"离当前播放点远"的块，实在没了再动首块
+                LinkedListNode<Entry>? victim = null;
+                for (LinkedListNode<Entry>? node = Lru.Last; node is not null; node = node.Previous)
+                {
+                    if (node.Value.Block != 0)
+                    {
+                        victim = node;
+                        break;
+                    }
+                }
+
+                victim ??= Lru.Last;
+                if (victim is null)
+                {
+                    break;
+                }
+
+                int slot = Retire(victim);
+                if (Buffers[slot] is not null)
+                {
+                    Buffers[slot] = null;
+                    _allocated--;
+                    freed++;
+                }
+
+                Recycled.Push(slot);
+            }
+        }
+
+        long bytes = (long)freed * BlockSize;
+        if (bytes > 0)
+        {
+            MemoryGovernor.Release(MemoryZone.Block, bytes);
+        }
+
+        return bytes;
+    }
 
     /// <summary>读一个块：命中就把内容拷进 dest，并把它挪到 LRU 头部（最近用的先留住）。</summary>
     public static bool TryGet(string url, long block, byte[] dest, out int length, out long totalLength)
@@ -80,7 +182,14 @@ internal static class MediaCache
             Touch(node);
             TouchUrl(node.Value.Url);
             Entry entry = node.Value;
-            Array.Copy(Buffers[entry.Slot], 0, dest, 0, entry.Length);
+            if (Buffers[entry.Slot] is not { } buffer)
+            {
+                // 回收把数组还掉之后理论上不该还有条目指着它；真撞上就当未命中，别让解码线程吃 NRE
+                Retire(node);
+                return false;
+            }
+
+            Array.Copy(buffer, 0, dest, 0, entry.Length);
             length = entry.Length;
             totalLength = entry.TotalLength;
             return true;
@@ -103,6 +212,8 @@ internal static class MediaCache
         {
             return;
         }
+
+        bool allocated = false;
 
         lock (Gate)
         {
@@ -127,9 +238,28 @@ internal static class MediaCache
                 return;
             }
 
-            byte[] buffer = Buffers[slot] ??= new byte[BlockSize];
+            byte[] buffer;
+            if (Buffers[slot] is { } existing)
+            {
+                buffer = existing;
+            }
+            else
+            {
+                buffer = new byte[BlockSize];
+                Buffers[slot] = buffer;
+                _allocated++;
+                allocated = true;
+            }
+
             Array.Copy(src, 0, buffer, 0, length);
             Index[(url, block)] = Lru.AddFirst(new Entry(url, block, slot, length, totalLength));
+        }
+
+        // 记账放在锁外：Charge 可能触发一次有界的同步回收，回收会回头拿这把锁（同线程可重入，
+        // 但把 Charges 塞进锁里会让别的线程多等一次回收的工夫）
+        if (allocated)
+        {
+            MemoryGovernor.Charge(MemoryZone.Block, BlockSize);
         }
     }
 

@@ -18,6 +18,7 @@ using Windows.Graphics;
 using Windows.Graphics.Imaging;
 using Windows.Media.Core;
 using Windows.Media.Playback;
+using WinDouYin.Memory;
 using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
 using WinDouYin.Contracts;
@@ -66,13 +67,33 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>播放源从播放器上摘下来之后，隔这么久再显式 Dispose：给 MF 最后几块读干净的时间。</summary>
     private const long SourceReapDelayMs = 3000;
 
+    /// <summary>
+    /// 换源前先显式把 <c>Mf.Source</c> 置 null 的对照开关，默认关。
+    /// 用来在真机上判定「直接覆盖 Source 有没有把旧拓扑拆干净」：开了之后私有内存明显回落，就是没拆干净。
+    /// 没验证过播放无回归，所以不进设置页、也不默认开。
+    /// </summary>
+    private static readonly bool DetachBeforeOpen =
+        string.Equals(Environment.GetEnvironmentVariable("WDY_MEM_DETACH"), "1", StringComparison.Ordinal);
+
     /// <summary>续播两张表的键上限：看过几百条后不许无限攒。</summary>
     private const int SeenCap = 200;
 
-    /// <summary>工作集修剪阈值（整进程工作集，含共享页）：任务管理器那条"内存"读数要守住的线在它下面。
-    /// 32GB 物理内存上热力图约 1%（≈330MB）起步泛黄，这里按整工作集 350MB 掐线，
-    /// 专用工作集（TM 显示的那条）天然比它低一档，落在线内。</summary>
-    private const long TrimThresholdBytes = 350L * 1024 * 1024;
+    /// <summary>
+    /// 工作集修剪的余量：阈值 = 治理器总预算 + 这一截。
+    /// 原来钉死 350MB，和"进程现在到底该占多少"没关系；挂到预算上之后，换省内存档阈值会跟着降。
+    /// 另外还要求"当前不在内存压力中"才修剪——EmptyWorkingSet 只挪页不减 commit，
+    /// 真压力下做它只是拿软缺页换一个好看的读数。
+    /// </summary>
+    private const long TrimAboveBudgetBytes = 160L * 1024 * 1024;
+
+    /// <summary>
+    /// 自动工作集修剪开关，**默认关**（2026-11-08）。
+    /// EmptyWorkingSet 不减 commit，只把页挪到 standby：任务管理器的「专用工作集」会瞬间掉到
+    /// 几十 MB 再靠软缺页慢慢涨回来，看起来像「内存被释放了」，实际是假象加抖动。
+    /// 现在只在设置页「立即释放」里手动做一次；<c>WDY_MEM_TRIM=1</c> 可开回来做对照。
+    /// </summary>
+    private static readonly bool AutoTrimWorkingSet =
+        string.Equals(Environment.GetEnvironmentVariable("WDY_MEM_TRIM"), "1", StringComparison.Ordinal);
 
     /// <summary>两次修剪之间至少隔这么久：别把播放中要用的帧页反复抖进 standby。</summary>
     private const long TrimIntervalMs = 5000;
@@ -327,8 +348,9 @@ public sealed partial class MfStageControl : UserControl
     /// 之后迟到的媒体线程回调一律不许再碰 XAML。</summary>
     private bool _tornDown;
 
-    /// <summary>当前这条的播放源 / 取数流 / 落地文件。</summary>
+    /// <summary>当前这条的播放源 / WinRT 流包装 / 分段流 / 落地文件。</summary>
     private MediaSource? _media;
+    private IRandomAccessStream? _mfStream;
     private HttpRangeStream? _stream;
     private string? _tempPath;
 
@@ -337,9 +359,26 @@ public sealed partial class MfStageControl : UserControl
     /// 一关源就是从 XAML 里返回 RO_E_CLOSED，裹成 0xC000027B 存根异常把进程带走（老 MF 版的旧账）。
     /// 也**不许改成只松引用**：终结 RCW 的时机不可控，几十条解码管线叠在进程里，内存就是那么涨的。
     /// 队列是跨线程的（UI 入队 / 线程池收尸），用锁守着；Dispose 全程不在 UI 线程上做。
+    ///
+    /// 2026-11-08：一具现在把整条引用链都收齐（源物 / WinRT 流包装 / 分段流），
+    /// 不再赌「关源会让 WinRT 适配器回收 HttpRangeStream」这个未证实的假设。
     /// </summary>
     private readonly object _corpseGate = new();
-    private readonly Queue<(MediaSource? Source, string? Temp, long RetiredMs)> _corpses = new();
+    private readonly Queue<Corpse> _corpses = new();
+
+    /// <summary>释放失败最多重试几轮；超了写一行显眼日志，不再无限重排。</summary>
+    private const int MaxReapRetries = 3;
+
+    /// <summary>一具待葬源物：换台时把引用链一次性收齐，收尸按序松开。</summary>
+    private sealed class Corpse
+    {
+        public MediaSource? Source;
+        public IRandomAccessStream? MfStream;
+        public HttpRangeStream? Stream;
+        public string? Temp;
+        public long RetiredMs;
+        public int Retries;
+    }
 
     /// <summary>收尸循环：只在队列非空时活着，线程池上跑，空了自己退场，下次入队再起。</summary>
     private Task? _reaper;
@@ -1016,6 +1055,29 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>幕外候场中（见 <see cref="Standby"/>）。</summary>
     private bool _standby;
 
+    /// <summary>因为内存压力被推迟的装载地址：上台那一拍补装（见 <see cref="Load"/>）。</summary>
+    private string _pendingLoad = string.Empty;
+
+    /// <summary>
+    /// 候场这条能不能开解码管线。默认可以；<c>WDY_MEM_STANDBY=0</c> 强制不预载（做对照用），
+    /// 内存越线或压力明显时也不预载——这时候省一条管线比省一次装载时间划算。
+    /// </summary>
+    private static bool PreloadAllowed()
+    {
+        // 设置页关掉就一律不预载（那是用户明确的取舍）
+        if (!Service.MemoryHost.StandbyPreload)
+        {
+            return false;
+        }
+
+        if (string.Equals(Environment.GetEnvironmentVariable("WDY_MEM_STANDBY"), "0", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return !MemoryGovernor.UnderPressure && MemoryGovernor.PressurePercent < 10;
+    }
+
     /// <summary>
     /// 候场态：静音 + 起播即停。幕外那条页面用它预热下一条——媒体开出来、首帧解好停在那儿，
     /// 轮到它时解除候场就直接续播，不用等网络。
@@ -1062,6 +1124,26 @@ public sealed partial class MfStageControl : UserControl
                 {
                     _bgm.Play();   // 图文 BGM 跟着上台
                 }
+
+                // 候场期间因为压力没预载的那条，现在补上（这就是"省一条管线"的代价所在）
+                if (_pendingLoad.Length > 0)
+                {
+                    string pending = _pendingLoad;
+                    _pendingLoad = string.Empty;
+                    Load(pending);   // 重新走一遍装载，由它自己的收灯去揭幕
+                }
+                else
+                {
+                    // 已经预载好、没有新装载：候场收灯时特意不揭幕（台下页保持盖着），
+                    // 这一拍得由上台主动请求，否则画面会一直黑着。
+                    // 这里**不能**顺手放开源就绪闸门：上台常常发生在新源落地之前，
+                    // 那时 _loading 还是 true，旧播放器抛的 Playing 正等着提前揭幕。
+                    // 源落地（LoadAsync 里 _player.Open 之后）自己会置真。
+                    // 台下盖幕时没启表（防兜底在台下揭幕），上台这一拍补上——
+                    // 万一源一直不落地，硬兜底还有机会收场，不会永久黑屏。
+                    StartRevealTimer();
+                    RequestReveal();
+                }
             }
         }
     }
@@ -1078,11 +1160,23 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _tornDown = true;
+        _pendingLoad = string.Empty;
         _transport.Stop();
         _housekeep.Stop();
         _watch.Stop();
         _watchLastMs = 0;
         _loadWatch?.Stop();
+
+        // 拆台时幕布可能还盖着：把揭幕表停掉并当场复位，别让它在页面拆完之后
+        // 回来操作已经失效的控件（也别把 Opacity=0 留到下一次 Rearm）。
+        _revealTimer?.Stop();
+        if (_curtainOn)
+        {
+            RevealNow("拆台");
+        }
+
+        // 舞台离场：把硬解管线的估算占用从账上撤掉（软解那半边由 MfSoftPlayback 自己记账）
+        AccountStageEstimate(0, 0);
 
         // 使用账本：离场这一下把内存里还没落盘的秒数写掉（小窗接管那条也在下面提前返回之前落）
         UsageStore.Flush();
@@ -1096,12 +1190,10 @@ public sealed partial class MfStageControl : UserControl
         _imageHandoff.Stop();
         StopImageMusic();
 
-        // 图文帖的解码帧不小（一帖最多九张 WebP），离场时一并松掉；回场 Rearm 会按当前条目重新解码。
+        // 图文帖的解码帧不小（按显示宽解也有几 MB 一张），离场时一并松掉——这里的 Release 会当场还账；        // 回场 Rearm 会按当前条目重新解码第一张。
         _imagePostVersion++;
         CancelImageSlide();
-        _imageFrames = Array.Empty<ImageSource>();
-        ImageStill.Source = null;
-        ImageIncoming.Source = null;
+        ClearImageFrames();
         ImageGallery.Visibility = Visibility.Collapsed;
 
         // 评论行也跟着松：大头是头像/缩略图位图，缓存页在别的页面待着时没人看，留着只是占内存。
@@ -1142,7 +1234,9 @@ public sealed partial class MfStageControl : UserControl
         if (_miniWindow is not null)
         {
             _miniWindow.AdoptPlayback(_media, _tempPath);
+            // 源物连同它内部持有的流包装一起交给小窗；这里只松页面侧引用，绝不能 Dispose。
             _media = null;
+            _mfStream = null;
             _tempPath = null;
             _stream = null;
             return;
@@ -1157,8 +1251,9 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _player.Source = null;
-        Retire(_media, _tempPath);
+        Retire(_media, _mfStream, _stream, _tempPath);
         _media = null;
+        _mfStream = null;
         _stream = null;
         _tempPath = null;
         MfLog.Write("app: 拆台释放 " + UrlStub(_playing) + " · " + MemNote());
@@ -1554,7 +1649,51 @@ public sealed partial class MfStageControl : UserControl
         }
     }
 
-    private int ImageCount() => _imageFrames.Count;
+    private int ImageCount() => _imageFrameCount;
+
+    /// <summary>
+    /// 解码宽度：按舞台实际宽度乘 DPI 缩放，夹在 320~1600 之间。
+    /// 这一条决定了图片区的上限——1080 宽解到 800 宽，像素少四成，内存也少四成。
+    /// </summary>
+    private int ImageMaxWidth()
+    {
+        double width = ImageGallery.ActualWidth > 0 ? ImageGallery.ActualWidth : ActualWidth;
+        double scale = XamlRoot?.RasterizationScale ?? 1.0;
+        int pixels = (int)Math.Round(width * scale);
+        return Math.Clamp(pixels > 0 ? pixels : 900, 320, ImagePostDecoder.MaxDecodeWidth);
+    }
+
+    /// <summary>把解码窗口外的帧全放掉（当前页 ±1 之外）。UI 线程调用。</summary>
+    private void TrimImageWindow(int center)
+    {
+        for (int i = 0; i < _imageFrames.Length; i++)
+        {
+            if (Math.Abs(i - center) <= 1 || _imageFrames[i] is not { } stale)
+            {
+                continue;
+            }
+
+            _imageFrames[i] = null;
+            stale.Release(closeSource: true);
+        }
+    }
+
+    /// <summary>整帖丢弃：先把三处图源摘掉，再逐张还账（Close 有线程亲和，只能在这条线程上做）。</summary>
+    private void ClearImageFrames()
+    {
+        ImageStill.Source = null;
+        ImageIncoming.Source = null;
+        LiveStill.Source = null;
+
+        for (int i = 0; i < _imageFrames.Length; i++)
+        {
+            _imageFrames[i]?.Release(closeSource: true);
+        }
+
+        _imageFrames = [];
+        _imageFrameCount = 0;
+        _imageUrls = [];
+    }
 
     /// <summary>一张图横向滑过多少毫秒（缓动与换台同一套 ease）。</summary>
     private const int ImageSlideMilliseconds = 260;
@@ -2168,18 +2307,109 @@ public sealed partial class MfStageControl : UserControl
         _liveFill = LiveUrlOf(page).Length > 0 ? 0 : 1;   // 实况页从 0 起，静态页整段点亮
         ApplyImagePager(page, count);
 
-        if (animate)
+        DecodedFrame? frame = _imageFrames[page];
+        if (animate && frame is not null)
         {
-            StartImageSlide(_imageFrames[page], direction);
+            StartImageSlide(frame.Source, direction);
         }
         else
         {
             CancelImageSlide();
-            ImageStill.Source = _imageFrames[page];
+            ImageStill.Source = frame?.Source;
             UpdateLiveVideo();
         }
 
+        if (frame is null)
+        {
+            // 这一页还没解：先把盘子摆好（页码/进度/实况都对了），解码回来再填图
+            _ = FillImagePageAsync(page);
+        }
+
+        TrimImageWindow(page);   // 窗口只留当前 ±1，翻过去的当场还账
         ArmImageDwell();   // 静态三秒从切换这一拍起算；实况等播完
+    }
+
+    /// <summary>某一页没解出来时按需补解；回来时已经翻走或换帖就丢掉。</summary>
+    private async Task FillImagePageAsync(int page)
+    {
+        int version = _imagePostVersion;
+        DecodedFrame? frame = await EnsureImageAsync(page, version, ImageMaxWidth());
+        if (frame is null || _tornDown || version != _imagePostVersion || page != _imagePage)
+        {
+            return;
+        }
+
+        if (ImageStill.Source is null)
+        {
+            ImageStill.Source = frame.Source;
+            UpdateLiveVideo();
+        }
+    }
+
+    /// <summary>预热一张（预取失败不影响播放）。</summary>
+    private async Task PrefetchImageAsync(int page, int version, int maxWidth)
+    {
+        DecodedFrame? frame = await EnsureImageAsync(page, version, maxWidth);
+        if (frame is null || _tornDown || version != _imagePostVersion)
+        {
+            return;
+        }
+
+        TrimImageWindow(_imagePage);
+    }
+
+    /// <summary>
+    /// 取某一页的帧：窗口里有就直接用，没有就解一张（编码字节走 PostImageStore，重复翻页不重下）。
+    /// 解码回来时若这一帖已经换掉/拆台，这张不进窗口、当场还账。
+    /// </summary>
+    private async Task<DecodedFrame?> EnsureImageAsync(int page, int version, int maxWidth)
+    {
+        if (page < 0 || page >= _imageFrameCount || page >= _imageUrls.Length)
+        {
+            return null;
+        }
+
+        if (_imageFrames[page] is { } cached)
+        {
+            return cached;
+        }
+
+        string url = _imageUrls[page];
+        if (url.Length == 0)
+        {
+            return null;
+        }
+
+        long started = Environment.TickCount64;
+        DecodedFrame? frame = await ImagePostDecoder.LoadAsync(url, maxWidth);
+        long waited = Environment.TickCount64 - started;
+        if (waited >= 100)
+        {
+            // 翻页等图的时间就是最直观的一笔"内存压力"：图在窗口里的话这一下是 0
+            MemoryGovernor.NoteStall(MemoryStall.Image, (int)waited);
+        }
+
+        if (frame is null)
+        {
+            return null;
+        }
+
+        if (_tornDown || version != _imagePostVersion || page >= _imageFrames.Length)
+        {
+            frame.Release(closeSource: true);
+            return null;
+        }
+
+        // 同一页可能被"补解"和"预热"同时叫到：谁先落地谁的为准，晚到的那张当场还账，
+        // 否则账上会留下永远没人释放的一份（位图还活着，数字却对不上）
+        if (_imageFrames[page] is { } raced)
+        {
+            frame.Release(closeSource: true);
+            return raced;
+        }
+
+        _imageFrames[page] = frame;
+        return frame;
     }
 
     /// <summary>
@@ -2212,8 +2442,17 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>当前图文页索引（翻页切实况视频用）。</summary>
     private int _imagePage;
 
-    /// <summary>这一帖解出来的静态图（主图 Source 从这里取，实况尾帧渐显也用同一份）。</summary>
-    private IReadOnlyList<ImageSource> _imageFrames = Array.Empty<ImageSource>();
+    /// <summary>当前图文帖的图地址（编码字节在 PostImageStore 里按 LRU 留着，解码按页按需做）。</summary>
+    private string[] _imageUrls = [];
+
+    /// <summary>
+    /// 已解码的帧：只有"窗口内"（当前页 ±1）才有值，其余是 null——这就是位图窗口。
+    /// 一帖二十几张全解是 190MB 的尖峰，窗口化之后常驻只三张。
+    /// </summary>
+    private DecodedFrame?[] _imageFrames = [];
+
+    /// <summary>这一帖有几张（与 <see cref="_imageFrames"/> 等长，独立记一份免得每次都查数组）。</summary>
+    private int _imageFrameCount;
 
     /// <summary>分段进度条的热区底色：全透明但非 null——不铺黑底，命中测试照样落在它身上。</summary>
     private static readonly SolidColorBrush TransparentBrush = new(Microsoft.UI.Colors.Transparent);
@@ -2575,14 +2814,22 @@ public sealed partial class MfStageControl : UserControl
         SetImageModeChrome(true);
         ApplyImageMusic();   // 图文帖的声轨：这条作品带的 BGM（Music 还没到齐也没关系，DP 到了会再叫一次）
 
-        // 换一条图文：先把上一条的图和翻页动画清掉，别让上一帖停在第三张的状态带过来。
-        _imageFrames = Array.Empty<ImageSource>();
+        // 换一条图文：先把上一条的图和翻页动画清掉（位图在这里当场还账），
+        // 别让上一帖停在第三张的状态带过来。
         CancelImageSlide();
-        ImageStill.Source = null;
-        ApplyImagePager(0, 0);
+        ClearImageFrames();
+        _imageUrls = images;
+        _imageFrameCount = images.Length;
+        _imageFrames = new DecodedFrame?[images.Length];
+        ApplyImagePager(0, _imageFrameCount);
         UpdateLiveVideo();
 
-        IReadOnlyList<DecodedImage> frames = await ImagePostDecoder.DecodeAsync(images);
+        int maxWidth = ImageMaxWidth();
+        MfLog.Write($"app: 图文帖 · {images.Length} 张 · 解码窗口 3 · 显示宽 {maxWidth}");
+
+        // 只解当前这一张。整组一次解完是 1080×1920×4×23 ≈ 190MB 的尖峰，
+        // 而现在常驻的是"编码字节 + 三张位图"。
+        DecodedFrame? first = await EnsureImageAsync(0, version, maxWidth);
         if (_tornDown || version != _imagePostVersion)
         {
             // 解到一半换了条：这一帖的图不只不用铺，也不能把图文层重新露出来（那会把新视频盖住）
@@ -2590,28 +2837,19 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        if (frames.Count == 0)
+        if (first is null)
         {
             OnError("图文帖的图全部取不下来");
             return;
         }
 
-        // 坏图会被跳过：实况地址按"解出来的图"重新对齐，别让第 2 张的实况贴到第 1 张上。
-        string[] mappedLives = frames.Select(f => lives[f.Index]).ToArray();
-        if (!_liveUrls.SequenceEqual(mappedLives, StringComparer.Ordinal))
-        {
-            _liveUrls = mappedLives;
-            StopLiveVideo();
-        }
-
-        ImageGallery.Visibility = Visibility.Visible;
-        CancelImageSlide();
-        _imageFrames = frames.Select(f => f.Source).ToList();
-        _imagePage = 0;
-        ImageStill.Source = _imageFrames[0];
-        ApplyImagePager(0, frames.Count);
+        ImageStill.Source = first.Source;
+        ApplyImagePager(0, _imageFrameCount);
         UpdateLiveVideo();
         ArmImageDwell();   // 第一张：静态三秒、实况等播完
+
+        // 预热下一张：翻页那一刻就不必再等网络 + 解码（失败也不影响）
+        _ = PrefetchImageAsync(1, version, maxWidth);
     }
 
     /// <summary>当前页带实拍就铺上去（播一遍 → 静态图停一秒 → 再循环）；没有就收掉。</summary>
@@ -2851,12 +3089,12 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>当前图文页已解码好的静态图（渐显用）；还没解好就没有介质，直接回落硬切。</summary>
     private ImageSource? CurrentImageFrame()
     {
-        if (_imagePage < 0 || _imagePage >= _imageFrames.Count)
+        if (_imagePage < 0 || _imagePage >= _imageFrames.Length)
         {
             return null;
         }
 
-        return _imageFrames[_imagePage];
+        return _imageFrames[_imagePage]?.Source;
     }
 
     /// <summary>尾帧 → 静态图的过渡：尾帧不动，静态图从 0 渐显到 1 盖上去。</summary>
@@ -2961,6 +3199,22 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        // 条目一变就先把画面遮住，且必须在下面所有分支之前：
+        // 候场不预载、拖拽预览、图文/文章、回退落地这些路不一定走到 LoadAsync，可播放器上
+        // 冻结的那一帧是「这一页上次播的内容」——台下页一旦滑进视口，露出的就是上一条甚至
+        // 上几条（乒乓页复用时它连着 Bind 过多条却一直没机会装载）。
+        // 上一轮只在 LoadAsync 开头盖幕，恰好把这些分支全漏了。
+        ShowCurtain(true);
+
+        // 候场 + 有压力：只记住地址，不装管线。一条 4K 解码面约 200MB，两条就是 745MB 那笔账；
+        // 上台那一拍 Standby 翻 false 会回来补装，代价是一次约 700ms 的装载。
+        if (_standby && !PreloadAllowed())
+        {
+            _pendingLoad = url;
+            MfLog.Write("app: 候场不预载（内存压力）· " + UrlStub(url));
+            return;
+        }
+
         // 换条了：图文帖那条解码链和实况链一律作废（见 _imagePostVersion）。
         // 不作废的话，上一帖解到一半的解码回来会把已经换成视频的舞台重新盖上图文层——
         // 实况还在上面放，底下的视频看不见；反过来也一样。
@@ -2977,6 +3231,7 @@ public sealed partial class MfStageControl : UserControl
         {
             _playing = url;
             _opening = false;
+            _curtainSourceReady = true;   // 图文不进 MF：没有「新源」要等，图文层本身就是画面
             SetLoading(false);
             StageError.Visibility = Visibility.Collapsed;
             ShowImagePost(url[ImageScheme.Length..].Split('|'));
@@ -2984,8 +3239,9 @@ public sealed partial class MfStageControl : UserControl
             _player.Pause();
 
             // 图文帖上台：上一条视频的源物当场退役（播放器已经松手，不用等下一次换条）
-            Retire(_media, _tempPath);
+            Retire(_media, _mfStream, _stream, _tempPath);
             _media = null;
+            _mfStream = null;
             _stream = null;
             _tempPath = null;
             return;
@@ -2997,6 +3253,7 @@ public sealed partial class MfStageControl : UserControl
         {
             _playing = url;
             _opening = false;
+            _curtainSourceReady = true;   // 文章同理：阅读层铺好即可揭
             SetLoading(false);
             StageError.Visibility = Visibility.Collapsed;
             if (ImageGallery is not null && ImageGallery.Visibility == Visibility.Visible)
@@ -3008,8 +3265,9 @@ public sealed partial class MfStageControl : UserControl
             _player.Pause();
 
             // 同上：文章上台，上一条视频的源物当场退役
-            Retire(_media, _tempPath);
+            Retire(_media, _mfStream, _stream, _tempPath);
             _media = null;
+            _mfStream = null;
             _stream = null;
             _tempPath = null;
 
@@ -3074,6 +3332,7 @@ public sealed partial class MfStageControl : UserControl
         _switchStartedMs = Environment.TickCount64;
 
         StageError.Visibility = Visibility.Collapsed;
+        // 幕布在 Load 换条那一刻已经盖上（含候场不预载分支），这里不再重复盖
         SetLoading(true);
         RestartLoadWatch();   // 加载圈本来就是亮的时候（连着换台），SetLoading 会直接返回，这里得补一次
         ProgressSlider.Value = 0;
@@ -3100,6 +3359,7 @@ public sealed partial class MfStageControl : UserControl
         MediaSource media;
         string? tempPath = null;
         HttpRangeStream? stream = null;
+        IRandomAccessStream? mfStream = null;
         try
         {
             // PrimeAsync 会同步确认 CDN 接受分段请求（/play/ 那条会先 302 到 weba 节点），
@@ -3114,10 +3374,19 @@ public sealed partial class MfStageControl : UserControl
                 await stream.WarmAsync((long)(resume / resumeTotal * stream.Length), CancellationToken.None);
             }
 
-            media = MediaSource.CreateFromStream(stream.AsRandomAccessStream(), "video/mp4");
+            // 包装必须留住：换台收尸时要显式 Dispose，不能只赌 MediaSource.Dispose 会级联到它。
+            mfStream = stream.AsRandomAccessStream();
+            media = MediaSource.CreateFromStream(mfStream, "video/mp4");
         }
         catch (Exception rangeFailure)
         {
+            // Range 这条路没走通：刚建好的流与包装还没挂到播放器上，当场松掉。
+            // 原来这里只丢引用，1MB 工作缓冲要等 GC 才还、Block 区的账也一直挂着。
+            try { mfStream?.Dispose(); } catch { /* 回退路径不因清理失败中断 */ }
+            mfStream = null;
+            try { stream?.Dispose(); } catch { /* 同上 */ }
+            stream = null;
+
             // 回退到整段落地：这是最早真正播出来过的那条路，代价是要等下载完。
             try
             {
@@ -3149,6 +3418,18 @@ public sealed partial class MfStageControl : UserControl
                 MfLog.Write("app: 作废装载的源物释放抛了 " + ex.GetType().Name + " · " + ex.Message);
             }
 
+            if (mfStream is not null)
+            {
+                try
+                {
+                    mfStream.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    MfLog.Write("app: 作废装载的流包装释放抛了 " + ex.GetType().Name + " · " + ex.Message);
+                }
+            }
+
             if (stream is not null)
             {
                 try
@@ -3165,8 +3446,11 @@ public sealed partial class MfStageControl : UserControl
         }
 
         MediaSource? previous = _media;
+        IRandomAccessStream? previousMfStream = _mfStream;
+        HttpRangeStream? previousStream = _stream;
         string? previousTemp = _tempPath;
         _media = media;
+        _mfStream = mfStream;
         _stream = stream;
         _tempPath = tempPath;
         _stayPaused = stayPaused;   // 暂停着换的档：交给 Playing 那一档收尾（位置跳完再停画面）
@@ -3174,7 +3458,22 @@ public sealed partial class MfStageControl : UserControl
         MfLog.Write("app: Play " + UrlStub(url));
         // 软解档：MF 实验后端要复用这条已 PrimeAsync 的 Range 流（自己发 http 会 403），
         // Range 失败时的整段落地文件则作为本地兜底地址；libVLC 两条都不用，仍吃原 url。
+        // 对照实验：默认走的还是直接覆盖 Mf.Source。开着 WDY_MEM_DETACH 时先摘旧拓扑，
+        // 旧源物仍进待葬队列延后 Dispose，不碰「当场关源会炸 RO_E_CLOSED」那条红线。
+        if (DetachBeforeOpen)
+        {
+            _player.Detach();
+            MfLog.Write("load: 换源前拆旧拓扑（WDY_MEM_DETACH）");
+        }
+
         _player.Open(media, url, stream, tempPath);
+
+        // 新源这才真正换上播放器。此前旧源在装载途中抛的 Playing 会把加载圈提前收掉
+        // （快速划时几乎每轮都有，日志 `状态 Playing · 0.8s · 装载中`），那一发不能当揭幕依据。
+        // 不在这里主动 RequestReveal：新源自己的 Opening→Playing 会再收一次灯，那才是可信的；
+        // 万一没来，3 秒超时兜底也会接住。
+        _curtainSourceReady = true;
+        MfLog.Write("幕布: 源就绪 · " + UrlStub(url));
 
         // 期限从"源落下"起算：装载自己花掉的网络时间不该吃掉这一跳的窗口
         _resumeDeadlineMs = Environment.TickCount64 + ResumeDeadlineMs;
@@ -3182,7 +3481,7 @@ public sealed partial class MfStageControl : UserControl
         _player.Play();
 
         // 上一条现在才真正松手：按延后收尸的规矩处理（线程池上关管线、删落地文件）
-        Retire(previous, previousTemp);
+        Retire(previous, previousMfStream, previousStream, previousTemp);
 
         // 诊断时间线：每换一条记一行内存读数，配合 VS 快照判断坡从第几条起爬
         int corpses;
@@ -3198,26 +3497,87 @@ public sealed partial class MfStageControl : UserControl
     /// 换下来的播放源进待葬队列。UI 线程只做这一下入队；到点后的 Dispose 在线程池上跑（见 <see cref="ReapLoopAsync"/>）。
     /// 不 Dispose 会叠管线、当场 Dispose 会炸 RO_E_CLOSED——延后 + 异步是这两个约束之间的落点。
     /// </summary>
-    private void Retire(MediaSource? source, string? tempPath)
+    private void Retire(MediaSource? source, IRandomAccessStream? mfStream, HttpRangeStream? stream, string? tempPath)
     {
-        if (source is null && tempPath is null)
+        if (source is null && mfStream is null && stream is null && tempPath is null)
         {
             return;
         }
 
         lock (_corpseGate)
         {
-            _corpses.Enqueue((source, tempPath, Environment.TickCount64));
-            if (_reaper is null)
+            EnqueueCorpse(new Corpse
             {
-                _reaper = Task.Run(ReapLoopAsync);
-            }
+                Source = source,
+                MfStream = mfStream,
+                Stream = stream,
+                Temp = tempPath,
+                RetiredMs = Environment.TickCount64,
+            });
         }
+    }
+
+    /// <summary>入队并按需起收尸线程。调用方必须已持有 <see cref="_corpseGate"/>。</summary>
+    private void EnqueueCorpse(Corpse corpse)
+    {
+        _corpses.Enqueue(corpse);
+        if (_reaper is null)
+        {
+            _reaper = Task.Run(ReapLoopAsync);
+        }
+    }
+
+    /// <summary>
+    /// 松开一具上的一条引用。任何一层抛异常都只记一行，后面几层照旧走——
+    /// 原来只 try 了 source.Dispose()，一层炸了整条链就断在那儿。
+    /// </summary>
+    private static bool TryRelease(string what, Action? release)
+    {
+        if (release is null)
+        {
+            return true;
+        }
+
+        try
+        {
+            release();
+            return true;
+        }
+        catch (ObjectDisposedException)
+        {
+            // 已被 MediaSource.Dispose() 级联释放：目的达到了，不算失败。
+            // 不这么认的话，每具都会走「转 UI → 重试 3 次 → 放弃」，日志刷屏还看不出真相。
+            return true;
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            // WinRT 适配器重复关源报 RO_E_CLOSED 一类，同上按"已经关掉了"处理
+            return true;
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write($"app: 收尸 {what} 释放抛了 {ex.GetType().Name} · {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 按序松开整条链：先关源（MF 停读），再关 WinRT 流适配器，最后关我们自己的分段流。
+    /// 三层都幂等（HttpRangeStream 有 _released 保护，RCW 的 Dispose 也是），重试时重复调无副作用。
+    /// </summary>
+    private static bool ReleaseCorpse(Corpse corpse)
+    {
+        bool ok = true;
+        ok &= TryRelease("源物", corpse.Source is null ? null : corpse.Source.Dispose);
+        ok &= TryRelease("流包装", corpse.MfStream is null ? null : corpse.MfStream.Dispose);
+        ok &= TryRelease("分段流", corpse.Stream is null ? null : corpse.Stream.Dispose);
+        return ok;
     }
 
     /// <summary>
     /// 收尸循环：睡 500ms 看一眼队头，到期就连 Dispose 带删落地文件一起做——全程线程池，不占 UI。
     /// 队列空了自己退场（在锁里置空，和 Retire 的"空就起"配成一对，不留真空窗口）。
+    /// 释放失败不再丢尸体：转 UI 兜底一次，仍失败就重试入队（最多 <see cref="MaxReapRetries"/> 轮）。
     /// </summary>
     private async Task ReapLoopAsync()
     {
@@ -3226,13 +3586,12 @@ public sealed partial class MfStageControl : UserControl
             await Task.Delay(500).ConfigureAwait(false);
 
             long now = Environment.TickCount64;
-            var due = new List<(MediaSource? Source, string? Temp)>();
+            var due = new List<Corpse>();
             lock (_corpseGate)
             {
                 while (_corpses.Count > 0 && now - _corpses.Peek().RetiredMs >= SourceReapDelayMs)
                 {
-                    (MediaSource? source, string? temp, _) = _corpses.Dequeue();
-                    due.Add((source, temp));
+                    due.Add(_corpses.Dequeue());
                 }
             }
 
@@ -3250,37 +3609,58 @@ public sealed partial class MfStageControl : UserControl
                 continue;
             }
 
-            foreach ((MediaSource? source, string? temp) in due)
+            int sources = 0, wrappers = 0, streams = 0, retries = 0;
+            foreach (Corpse corpse in due)
             {
-                if (source is not null)
+                if (ReleaseCorpse(corpse))
                 {
-                    try
+                    sources += corpse.Source is null ? 0 : 1;
+                    wrappers += corpse.MfStream is null ? 0 : 1;
+                    streams += corpse.Stream is null ? 0 : 1;
+                    DeleteTempFile(corpse.Temp);
+                    continue;
+                }
+
+                // 线程池上多半是线程亲和问题：整具转回 UI 再试一次，别的层也一起重来（都幂等）。
+                // 原来 UI 兜底再失败就只写一行日志把这具永久丢了，那才是会线性累积的口子。
+                void RetryOrDrop()
+                {
+                    lock (_corpseGate)
                     {
-                        // 关源会让 WinRT 适配器回收 HttpRangeStream，它租的 1MB 工作缓冲在这里才真正归还
-                        source.Dispose();
-                    }
-                    catch (Exception ex)
-                    {
-                        // 多数是线程亲和问题：这一具转回 UI 兜底一次，其余照旧不往上抛
-                        MfLog.Write("app: 线程池回收被拒（" + ex.GetType().Name + "），转 UI 兜底：" + ex.Message);
-                        _ui.TryEnqueue(() =>
+                        if (++corpse.Retries <= MaxReapRetries)
                         {
-                            try
-                            {
-                                source.Dispose();
-                            }
-                            catch (Exception inner)
-                            {
-                                MfLog.Write("app: UI 兜底回收也失败：" + inner.Message);
-                            }
-                        });
+                            corpse.RetiredMs = Environment.TickCount64;
+                            EnqueueCorpse(corpse);
+                        }
+                        else
+                        {
+                            MfLog.Write($"app: 收尸放弃一具（重试 {MaxReapRetries} 轮仍失败）"
+                                + $" · 源 {corpse.Source is not null} · 包装 {corpse.MfStream is not null}");
+                        }
                     }
                 }
 
-                DeleteTempFile(temp);
+                bool posted = _ui.TryEnqueue(() =>
+                {
+                    if (ReleaseCorpse(corpse))
+                    {
+                        DeleteTempFile(corpse.Temp);
+                        return;
+                    }
+
+                    RetryOrDrop();
+                });
+
+                if (!posted)
+                {
+                    RetryOrDrop();   // 窗口正在关，UI 队列不收了：别把尸体就这么丢了
+                }
+
+                retries++;
             }
 
-            MfLog.Write($"app: 收尸 {due.Count} 具后内存 " + MemNote());
+            MfLog.Write($"app: 收尸 {due.Count} 具后内存 " + MemNote()
+                + $" · 显式释放 源{sources} 包装{wrappers} 流{streams} · 转UI {retries}");
         }
     }
 
@@ -3296,6 +3676,10 @@ public sealed partial class MfStageControl : UserControl
 
         var session = _player.PlaybackSession;
         MfLog.Write($"app: MediaOpened 总长 {session.NaturalDuration.TotalSeconds:F1}s · 画面 {session.NaturalVideoWidth}x{session.NaturalVideoHeight}");
+
+        // 硬解管线占多少，MF 不对外暴露；按"宽高 × 1.5(NV12) × 8 张"估一个量级（1080p≈25MB，4K≈100MB）。
+        // 只用来把 anon 抬到正确量级，让缓存知道该让位，不参与任何精确判断。
+        AccountStageEstimate((int)session.NaturalVideoWidth, (int)session.NaturalVideoHeight);
 
         // 软解模式下画布由 vmem 的 OnFormat 按真实帧尺寸建，不在这里按 session 的自然尺寸猜
         // 媒体开出来 = 可以跳了：换档那条路的第二次机会（管线咽掉的那一跳在这里补上）
@@ -3507,6 +3891,7 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _opening = false;
+        _curtainSourceReady = true;   // 装载失败：错误层要露出来，别让幕布一直盖着
         SetLoading(false);
         MfLog.Write("app: 播不出 " + UrlStub(_playing) + " —— " + detail);
         StageError.Text = "MediaPlayer 播不出这条：" + detail;
@@ -3972,6 +4357,13 @@ public sealed partial class MfStageControl : UserControl
     {
         if (_loading == on)
         {
+            // 重复收灯也得补一次揭幕请求：上一轮盖的幕可能正等着这一拍（连着换台时
+            // 加载圈本来就是亮的，SetLoading(true) 会早退，但幕布是 Load 单独盖的）。
+            if (!on)
+            {
+                RequestReveal();
+            }
+
             return;
         }
 
@@ -4001,6 +4393,187 @@ public sealed partial class MfStageControl : UserControl
         {
             MfLog.Write($"load: 收 · {from} · 亮了 {cost}ms · {NetTrace.Snapshot()}");
         }
+
+        // 收灯＝首帧已就位（或出错/换图文）：不是当场揭幕，而是登记一次请求，
+        // 由 UI 帧驱动的表等合成器把新帧提交上来再揭（见 RequestReveal）。
+        RequestReveal();
+    }
+
+    /// <summary>幕布是否盖着。</summary>
+    private bool _curtainOn;
+
+    /// <summary>
+    /// 本轮幕布对应的新源是否已经换到播放器上（LoadAsync 里 _player.Open 之后才置真）。
+    /// 快速划时旧播放器会在新装载途中抛 Playing（日志 `状态 Playing · 0.8s · 装载中`），
+    /// 被当成「新装载落地」收了灯——那时 MPE 还显示着上一条的冻结帧，揭开就闪一下旧画面。
+    /// 源没落地前所有收灯都不算揭幕依据。
+    /// </summary>
+    private bool _curtainSourceReady;
+
+    /// <summary>已收到收灯信号，等 UI 拍数攒够就揭。</summary>
+    private bool _revealArmed;
+
+    /// <summary>盖幕后经过的 UI 拍数（32ms 一拍）；台下页不计数。</summary>
+    private int _revealTicks;
+
+    /// <summary>收到收灯信号那一拍的拍数：从收灯起再等 4 拍，而不是从盖幕起算。</summary>
+    private int _armedAtTick;
+
+    /// <summary>盖幕时刻，只用于日志读数。</summary>
+    private long _curtainSinceMs;
+
+    private DispatcherQueueTimer? _revealTimer;
+
+    /// <summary>收灯后再等 4 个 UI 拍（约 128ms）：Playing 到合成器提交首帧还差不止一拍。</summary>
+    private const int RevealTicks = 4;
+
+    /// <summary>约 3 秒：装载彻底没消息也不能让幕布永久盖着。</summary>
+    private const int MaxCurtainTicks = 94;
+
+    /// <summary>
+    /// 换台期间把播放器画面整层藏掉。MediaPlayerElement 换源会冻结上一帧，
+    /// 新源首帧提交前那一两帧就把上一条的画面串到新页上（2026-11-08 用户报的残影）。
+    ///
+    /// 盖幕时机是 <c>Load</c> 里「条目一变」那一拍，不是 LoadAsync——候场不预载、拖拽预览、
+    /// 图文/文章、回退落地这些分支根本不进 LoadAsync，却正是台下页滑入视口的时刻。
+    /// Border 之外再把 Video/SoftwareFrame 的 Opacity 置 0 做双保险：不依赖 XAML 覆盖层
+    /// 能否压住 DComp 呈现的视频表面。
+    ///
+    /// 播放中途 Buffering 不走幕布（那时只有 SetLoading(true)，保留当前帧比黑屏好）。
+    /// </summary>
+    private void ShowCurtain(bool on)
+    {
+        if (!on)
+        {
+            RequestReveal();
+            return;
+        }
+
+        if (_curtainOn)
+        {
+            // 新一轮换条：上一轮的「源就绪」与收灯信号一律作废。
+            // 台下页连着被 Bind 多条时尤其要清——残留的 true 会让旧源的状态事件提前揭幕。
+            _revealArmed = false;
+            _curtainSourceReady = false;
+
+            if (!_standby)
+            {
+                // 台下盖的幕当时没启表（防兜底在台下把幕揭开）。这一拍已经上台，
+                // 补上表并重置拍数：装不出来还有超时兜底。
+                _revealTicks = 0;
+                _curtainSinceMs = Environment.TickCount64;
+                StartRevealTimer();
+            }
+
+            return;   // 已经盖着：别重铺画面，也别把 Opacity 再刷一遍
+        }
+
+        _curtainOn = true;
+        _curtainSinceMs = Environment.TickCount64;
+        _revealTicks = 0;
+        _revealArmed = false;
+        _curtainSourceReady = false;
+        VideoCurtain.Visibility = Visibility.Visible;
+        Video.Opacity = 0;
+        SoftwareFrame.Opacity = 0;
+
+        // 台下页不启表：它一直盖着正好，等上台那一拍 RequestReveal 再起。
+        // 否则兜底会在台下等满 3 秒把幕布揭开，旧帧又露出来。
+        if (!_standby)
+        {
+            StartRevealTimer();
+        }
+
+        MfLog.Write("幕布: 盖 · " + (_standby ? "台下" : "台上"));
+    }
+
+    /// <summary>
+    /// 登记揭幕请求。候场页不揭（台下保持盖着），上台时 Standby setter 会再来一次。
+    /// 真机日志里 Playing 紧跟 Opening 只差几十毫秒、位置还是 0.0s——当拍揭开必然露旧帧。
+    /// </summary>
+    private void RequestReveal()
+    {
+        if (!_curtainOn || _standby || !_curtainSourceReady)
+        {
+            return;
+        }
+
+        if (!_revealArmed)
+        {
+            _armedAtTick = _revealTicks;   // 从收灯这一拍重新数；重复收灯不把揭幕往后推
+        }
+
+        _revealArmed = true;
+        StartRevealTimer();
+    }
+
+    private void StartRevealTimer()
+    {
+        if (_revealTimer is null)
+        {
+            _revealTimer = _ui.CreateTimer();
+            _revealTimer.Interval = TimeSpan.FromMilliseconds(32);
+            _revealTimer.IsRepeating = true;
+            _revealTimer.Tick += (_, _) => OnRevealTick();
+        }
+
+        if (!_revealTimer.IsRunning)
+        {
+            _revealTimer.Start();
+        }
+    }
+
+    private void OnRevealTick()
+    {
+        if (!_curtainOn)
+        {
+            _revealTimer?.Stop();
+            return;
+        }
+
+        if (_standby)
+        {
+            return;   // 台下不计数：上台后重新攒够拍数才揭
+        }
+
+        _revealTicks++;
+        if (_revealArmed && _revealTicks - _armedAtTick >= RevealTicks)
+        {
+            RevealNow("首帧");
+            return;
+        }
+
+        // 兜底只管「收灯没来、加载圈也灭了」的状态不一致；正常装载中（_loading 为 true）
+        // 哪怕慢过 3 秒也不该提前揭幕——那会正好把冻结的旧帧放出来。
+        if (_revealTicks >= MaxCurtainTicks && !_loading && _curtainSourceReady)
+        {
+            RevealNow("超时兜底");
+            return;
+        }
+
+        // 源一直没落地（装载作废、异常路径）：翻倍时间硬兜底，宁可露黑也不能永久盖着。
+        if (_revealTicks >= MaxCurtainTicks * 2 && !_loading)
+        {
+            RevealNow("硬兜底");
+        }
+    }
+
+    private void RevealNow(string why)
+    {
+        if (!_curtainOn)
+        {
+            return;
+        }
+
+        _curtainOn = false;
+        _revealArmed = false;
+        _revealTimer?.Stop();
+        VideoCurtain.Visibility = Visibility.Collapsed;
+        Video.Opacity = 1;
+        SoftwareFrame.Opacity = 1;
+
+        long held = Environment.TickCount64 - _curtainSinceMs;
+        MfLog.Write($"幕布: 揭 · {why} · 盖了 {held}ms · {_revealTicks} 拍 · 源就绪 {(_curtainSourceReady ? "是" : "否")}");
     }
 
     /// <summary>
@@ -10084,7 +10657,43 @@ public sealed partial class MfStageControl : UserControl
         long priv = System.Diagnostics.Process.GetCurrentProcess().PrivateMemorySize64;
         long ws = Environment.WorkingSet;
         long managed = GC.GetTotalMemory(false);
-        return $"私有 {priv / 1048576}MB · 工作集 {ws / 1048576}MB · 托管 {managed / 1048576}MB";
+        return $"私有 {priv / 1048576}MB · 工作集 {ws / 1048576}MB · 托管 {managed / 1048576}MB"
+            + $" · anon {MemoryGovernor.AnonBytes / 1048576}MB · 缓存 {MemoryGovernor.CacheBytes / 1048576}MB";
+    }
+
+    /// <summary>硬解管线自己的估算占用，见 <see cref="AccountStageEstimate"/>。</summary>
+    private long _stageEstimateBytes;
+
+    /// <summary>关掉舞台估算（做对照用）：<c>WDY_MEM_STAGE_EST=0</c>。</summary>
+    private static readonly bool StageEstimateEnabled =
+        !string.Equals(Environment.GetEnvironmentVariable("WDY_MEM_STAGE_EST"), "0", StringComparison.Ordinal);
+
+    /// <summary>
+    /// 硬解管线的占用估算。MF 不暴露 DXVA 表面数量，这里按"宽 × 高 × 1.5（NV12）× 8 张"估：
+    /// 1080p 约 25MB，4K 约 100MB。是估算值，只用来说服水位"anon 已经这么大了、缓存该让位"，
+    /// 不参与任何精确判断——精确的只有软解那条（帧池是实数）。
+    /// </summary>
+    private void AccountStageEstimate(int width, int height)
+    {
+        long next = StageEstimateEnabled && width > 0 && height > 0
+            ? (long)width * height * 3 / 2 * 8
+            : 0;
+
+        long old = _stageEstimateBytes;
+        if (next == old)
+        {
+            return;
+        }
+
+        _stageEstimateBytes = next;
+        if (next > old)
+        {
+            MemoryGovernor.Charge(MemoryZone.Stage, next - old);
+        }
+        else
+        {
+            MemoryGovernor.Release(MemoryZone.Stage, old - next);
+        }
     }
 
     [System.Runtime.InteropServices.DllImport("psapi.dll")]
@@ -10101,11 +10710,17 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private void TrimWorkingSetIfHigh()
     {
+        if (!AutoTrimWorkingSet)
+        {
+            return;
+        }
+
         long now = Environment.TickCount64;
         if (now - _lastTrimMs < TrimIntervalMs
             || now - _lastWindowResizeMs < ResizeQuietMs
             || _trimBusy
-            || Environment.WorkingSet <= TrimThresholdBytes)
+            || MemoryGovernor.UnderPressure
+            || Environment.WorkingSet <= MemoryGovernor.Budget.TotalBytes + TrimAboveBudgetBytes)
         {
             return;
         }

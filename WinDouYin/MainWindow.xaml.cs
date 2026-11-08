@@ -73,6 +73,10 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         App.Log("MW: XAML 已加载 · " + PackageStamp());
+
+        // 页面池上限要在第一次导航之前设好：CacheSize 只对 Enabled 的详情页生效，
+        // 一级导航页（Required）不受它管，也不会因此丢播放/滚动位置。
+        MemoryHost.AttachFrame(ContentFrame);
 #if HAS_UNO
         // 同一发调用，只是 Uno 的投影里 SizeInt32 没有那个两参数构造子（结构体在、字段可写，实测只能走对象初始化器）。
         // 尺寸值与 Windows 档一致，别在这儿发明第二套默认大小。

@@ -6,6 +6,7 @@ using Windows.Graphics.Imaging;
 using Windows.Security.Cryptography;
 using Windows.Storage.Streams;
 using WinDouYin.Contracts;
+using WinDouYin.Memory;
 
 namespace WinDouYin.Controls;
 
@@ -22,7 +23,13 @@ internal static class BlurCover
     private const int AvatarWidth = 96;
     private const int ThumbWidth = 320;
     private const int BlurRadius = 6;
-    private const int MaxEntries = 32;
+    private const int MaxEntries = 48;
+
+    /// <summary>字节上限。封面/头像都很小（128 宽约 110KB），条目数才是真正的约束，字节只防意外。</summary>
+    private const long MaxBytes = 12L * 1024 * 1024;
+
+    /// <summary>地板：压力再大也留着最近几十张，否则往回切一次要重新下载 + 模糊一遍。</summary>
+    private const long FloorBytes = 4L * 1024 * 1024;
 
     private static readonly HttpClient Http = new();
 
@@ -30,9 +37,30 @@ internal static class BlurCover
     /// 缓存按 ImageSource 存，不按 SoftwareBitmapSource：Windows 档产的是 SoftwareBitmapSource，
     /// Skia 档没有 WIC、只能交给框架的图片管线（BitmapImage），两头都要能进同一本账。
     /// 取到的一侧只管往 Image.Source / ImageBrush.ImageSource 上盖，没人再要回具体类型。
+    ///
+    /// 淘汰从 FIFO 改成"命中即刷新"的 LRU：纯 FIFO 下滚一遍列表就把整批换掉，
+    /// 回头看第二条时封面全是冷的——这正是 Linux 用 active/inactive 双链要避免的扫描污染。
     /// </summary>
+    private static readonly object CacheGate = new();
     private static readonly Dictionary<string, ImageSource> Cache = new(StringComparer.Ordinal);
-    private static readonly Queue<string> CacheOrder = new();
+    private static readonly Dictionary<string, int> Sizes = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, LinkedListNode<string>> Nodes = new(StringComparer.Ordinal);
+    private static readonly LinkedList<string> Order = new();
+
+    private static long _bytes;
+
+    /// <summary>
+    /// Order=30：比解码位图贵（要重新下载），比块缓存便宜（不影响播放）。
+    /// UI 亲和：ImageSource 的关闭只能在 UI 线程做。
+    /// </summary>
+    public static IMemoryReclaimer Reclaimer { get; } = new DelegateReclaimer(
+        name: "封面",
+        zone: MemoryZone.Image,
+        order: 30,
+        floorBytes: FloorBytes,
+        reclaimable: () => Math.Max(0, Interlocked.Read(ref _bytes) - FloorBytes),
+        reclaim: Trim,
+        requiresUiThread: true);
 
     /// <summary>模糊铺底封面。必须在 UI 线程调用；拿不到返回 null，铺底退化成黑。</summary>
     public static Task<ImageSource?> LoadAsync(string url) => LoadCoreAsync(url, TargetWidth, blur: true);
@@ -54,9 +82,13 @@ internal static class BlurCover
         }
 
         string key = KeyOf(url, width, blur);
-        if (Cache.TryGetValue(key, out ImageSource? cached))
+        lock (CacheGate)
         {
-            return cached;
+            if (Cache.TryGetValue(key, out ImageSource? cached))
+            {
+                TouchLocked(key);
+                return cached;
+            }
         }
 
 #if HAS_UNO
@@ -66,7 +98,7 @@ internal static class BlurCover
         _ = width;
         _ = blur;
         var quick = new BitmapImage(new Uri(url));
-        Remember(key, quick);
+        Remember(key, quick, 0);
         return quick;
 #else
         try
@@ -86,7 +118,7 @@ internal static class BlurCover
             // 再被裹成 0xC000027B 存根异常带走进程——而"重新挂上"恰恰只发生在缓存命中那一侧（往回切），
             // 首次挂载（往前切）时位图还在 SetBitmapAsync 刚上传的当口，所以表现为往回切必崩、往前切不崩。
             // 128 宽的位图约 110KB，跟着下面的缓存活到被淘汰为止。
-            Remember(key, source);
+            Remember(key, source, bitmap.PixelWidth * bitmap.PixelHeight * 4);
             return source;
         }
         catch (Exception ex)
@@ -251,18 +283,95 @@ internal static class BlurCover
     private static string KeyOf(string url, int width, bool blur) =>
         url + "\u0001" + width + (blur ? "b" : "n");
 
-    private static void Remember(string url, ImageSource source)
+    private static void Remember(string key, ImageSource source, int bytes)
     {
-        if (Cache.ContainsKey(url))
+        // 单张就超上限的（理论上没有）：不缓存，直接交出去，别把整本账撑破
+        if (bytes > MaxBytes)
         {
             return;
         }
 
-        Cache[url] = source;
-        CacheOrder.Enqueue(url);
-        while (CacheOrder.Count > MaxEntries)
+        long released = 0;
+        bool kept;
+
+        lock (CacheGate)
         {
-            Cache.Remove(CacheOrder.Dequeue());
+            if (Cache.ContainsKey(key))
+            {
+                TouchLocked(key);
+                return;
+            }
+
+            Nodes[key] = Order.AddFirst(key);
+            Cache[key] = source;
+            Sizes[key] = bytes;
+            _bytes += bytes;
+
+            while (Order.Count > MaxEntries || _bytes > MaxBytes)
+            {
+                if (Order.Last is not { } last)
+                {
+                    break;
+                }
+
+                Order.RemoveLast();
+                Nodes.Remove(last.Value);
+                Cache.Remove(last.Value);
+                if (Sizes.Remove(last.Value, out int size))
+                {
+                    _bytes -= size;
+                    released += size;
+                }
+            }
+
+            kept = Cache.ContainsKey(key);
+        }
+
+        if (kept && bytes > 0)
+        {
+            MemoryGovernor.Charge(MemoryZone.Image, bytes);
+        }
+
+        if (released > 0)
+        {
+            MemoryGovernor.Release(MemoryZone.Image, released);
+        }
+    }
+
+    /// <summary>按 LRU 从最久没用的那头退到 <paramref name="targetBytes"/> 以下，返回实际退掉的字节。</summary>
+    private static long Trim(long targetBytes)
+    {
+        long released = 0;
+
+        lock (CacheGate)
+        {
+            while (released < targetBytes && _bytes > FloorBytes && Order.Last is { } last)
+            {
+                Order.RemoveLast();
+                Nodes.Remove(last.Value);
+                Cache.Remove(last.Value);
+                if (Sizes.Remove(last.Value, out int size))
+                {
+                    _bytes -= size;
+                    released += size;
+                }
+            }
+        }
+
+        if (released > 0)
+        {
+            MemoryGovernor.Release(MemoryZone.Image, released);
+        }
+
+        return released;
+    }
+
+    private static void TouchLocked(string key)
+    {
+        if (Nodes.TryGetValue(key, out LinkedListNode<string>? node))
+        {
+            Order.Remove(node);
+            Order.AddFirst(node);
         }
     }
 }
