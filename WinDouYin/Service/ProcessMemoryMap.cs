@@ -60,12 +60,39 @@ internal static class ProcessMemoryMap
         long LargePrivateBytes,
         int LargeRegionCount,
         int RegionCount,
-        int CommitRegions);
+        int CommitRegions,
+        IReadOnlyList<long> TopLargeBytes,
+        RegionBucket[] PrivateBuckets);
+
+    /// <summary>
+    /// 私有已提交区域按尺寸分桶。用途只有一个：判断「其余那几百 MB」到底是
+    /// **很多小块**（托管/原生堆碎块、每次分配漏一点）还是**少数中块**（解码面、缓冲）。
+    /// 这两者的查法完全不同——小块要用 UMDH 抓调用栈，中块看模块就够。
+    /// </summary>
+    public readonly record struct RegionBucket(string Label, long Bytes, int Count)
+    {
+        public long Mb => Bytes / (1024 * 1024);
+    }
+
+    /// <summary>明细里最多列几块：再多一行日志就不好读了。</summary>
+    private const int TopLargeCount = 8;
+
+    // 分桶边界：小块看堆碎块，中块看缓冲/位图，大块已经是解码面那一档（另有明细）
+    private static readonly (string Label, long Upper)[] BucketEdges =
+    [
+        ("<64K", 64L * 1024),
+        ("64K~1M", 1024L * 1024),
+        ("1~8M", LargeRegionBytes),
+        (">=8M", long.MaxValue),
+    ];
 
     public static Map Sample()
     {
         long priv = 0, image = 0, mapped = 0, executable = 0, large = 0;
         int largeCount = 0, regions = 0, committed = 0;
+        List<long> largeSizes = new(64);
+        long[] bucketBytes = new long[BucketEdges.Length];
+        int[] bucketCounts = new int[BucketEdges.Length];
 
         try
         {
@@ -97,10 +124,12 @@ internal static class ProcessMemoryMap
                     {
                         case MemPrivate:
                             priv += size;
+                            Bucket(size, bucketBytes, bucketCounts);
                             if (size >= LargeRegionBytes)
                             {
                                 large += size;
                                 largeCount++;
+                                largeSizes.Add(size);
                             }
 
                             break;
@@ -133,23 +162,108 @@ internal static class ProcessMemoryMap
             /* 诊断失败不该影响播放：返回已经采到的部分 */
         }
 
-        return new Map(priv, image, mapped, executable, large, largeCount, regions, committed);
+        return new Map(priv, image, mapped, executable, large, largeCount, regions, committed,
+            TopLarge(largeSizes), BuildBuckets(bucketBytes, bucketCounts));
+    }
+
+    private static void Bucket(long size, long[] bytes, int[] counts)
+    {
+        for (int i = 0; i < BucketEdges.Length; i++)
+        {
+            if (size < BucketEdges[i].Upper)
+            {
+                bytes[i] += size;
+                counts[i]++;
+                return;
+            }
+        }
+    }
+
+    private static RegionBucket[] BuildBuckets(long[] bytes, int[] counts)
+    {
+        var buckets = new RegionBucket[BucketEdges.Length];
+        for (int i = 0; i < BucketEdges.Length; i++)
+        {
+            buckets[i] = new RegionBucket(BucketEdges[i].Label, bytes[i], counts[i]);
+        }
+
+        return buckets;
+    }
+
+    /// <summary>最大的几块按降序取出来：看「块变多了」还是「块变大了」比只看总数有用得多。</summary>
+    private static long[] TopLarge(List<long> sizes)
+    {
+        if (sizes.Count == 0)
+        {
+            return [];
+        }
+
+        sizes.Sort(static (a, b) => b.CompareTo(a));
+        int take = Math.Min(TopLargeCount, sizes.Count);
+        return sizes.GetRange(0, take).ToArray();
+    }
+
+    /// <summary>尺寸分布：`&lt;64K 45MB/2100 · 64K~1M 60MB/220 · 1~8M 30MB/12 · ≥8M 250MB/13`。</summary>
+    private static string FormatBuckets(IReadOnlyList<RegionBucket> buckets)
+    {
+        if (buckets.Count == 0)
+        {
+            return "-";
+        }
+
+        var sb = new System.Text.StringBuilder(48);
+        for (int i = 0; i < buckets.Count; i++)
+        {
+            if (i > 0)
+            {
+                sb.Append(" · ");
+            }
+
+            sb.Append(buckets[i].Label).Append(' ').Append(buckets[i].Mb).Append("MB/").Append(buckets[i].Count);
+        }
+
+        return sb.ToString();
     }
 
     /// <summary>拼成一行日志，和 <c>mem:</c> 行对齐便于逐拍对照。</summary>
-    public static string ToLogLine(Map map, long gcHeapBytes, long privateCommitBytes)
+    public static string ToLogLine(Map map, long gcHeapBytes, long privateCommitBytes, string? tag = null)
     {
         const long Mb = 1024 * 1024;
 
         // GC 堆本身也是 MEM_PRIVATE，所以要减掉才是「原生私有」：堆、栈、解码面、运行时保留
         long nativePrivate = Math.Max(0, map.PrivateBytes - gcHeapBytes);
 
-        return $"vq: MEM_PRIVATE 已提交 {map.PrivateBytes / Mb}MB"
+        string head = string.IsNullOrEmpty(tag) ? "vq:" : $"vq[{tag}]:";
+
+        return $"{head} MEM_PRIVATE 已提交 {map.PrivateBytes / Mb}MB"
             + $"（对照私有commit {privateCommitBytes / Mb}MB）"
             + $" · 映像 {map.ImageBytes / Mb}MB · 映射 {map.MappedBytes / Mb}MB（共享，不计入私有）"
             + $" · 可执行 {map.ExecutableBytes / Mb}MB · 私有大块(≥8MB) {map.LargePrivateBytes / Mb}MB/{map.LargeRegionCount} 块"
+            + $" · 大块明细 {FormatTop(map.TopLargeBytes)}"
+            + $" · 分布 {FormatBuckets(map.PrivateBuckets)}"
             + $" · 原生私有≈ {nativePrivate / Mb}MB（私有 − GC堆 {gcHeapBytes / Mb}MB）"
             + $" · 区域 {map.CommitRegions}/{map.RegionCount}";
+    }
+
+    /// <summary>大块明细：`12.1/8.0/8.0…`（MB，一位小数，降序），空则写 `-`。</summary>
+    private static string FormatTop(IReadOnlyList<long> sizes)    {
+        if (sizes.Count == 0)
+        {
+            return "-";
+        }
+
+        var sb = new System.Text.StringBuilder(sizes.Count * 6);
+        for (int i = 0; i < sizes.Count; i++)
+        {
+            if (i > 0)
+            {
+                sb.Append('/');
+            }
+
+            sb.Append((sizes[i] / (double)(1024 * 1024)).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        return sb.ToString();
     }
 }
 #endif

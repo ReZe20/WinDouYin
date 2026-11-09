@@ -42,8 +42,30 @@ internal static class MemoryHost
     private static readonly bool VqEnabled =
         Environment.GetEnvironmentVariable("WDY_MEM_VQ") != "0";
 
-    private const int VqIntervalMs = 60_000;
+    /// <summary>
+    /// 周期采样的间隔，默认 60 秒。<c>WDY_MEM_VQ_MS</c> 可调短——做换台对照实验时
+    /// 60 秒才一拍根本对不上「每换一条涨多少」，要的是每条一拍。
+    /// </summary>
+    private static readonly int VqIntervalMs = ParseVqInterval();
+
     private static long _lastVqMs;
+
+    /// <summary>
+    /// 进程级慢变量（线程/句柄/GDI/USER）的采样间隔。<c>WDY_MEM_EXT=0</c> 关掉。
+    /// 内存慢慢涨的时候，这几枚才是「按次数泄漏」的指纹——私有字节只告诉你涨了，不告诉你谁涨。
+    /// </summary>
+    private static readonly bool ExtEnabled =
+        Environment.GetEnvironmentVariable("WDY_MEM_EXT") != "0";
+
+    private const int ExtIntervalMs = 30_000;
+    private static long _lastExtMs;
+
+    private static int ParseVqInterval()
+    {
+        const int fallback = 60_000;
+        string? raw = Environment.GetEnvironmentVariable("WDY_MEM_VQ_MS");
+        return int.TryParse(raw, out int ms) && ms >= 500 ? ms : fallback;
+    }
 
     public static bool Started => _logTimer is not null;
 
@@ -203,6 +225,39 @@ internal static class MemoryHost
         }
     }
 
+    /// <summary>
+    /// 省内存档：只留<b>一条</b>播放管线。实测依据见 HANDOVER §90/§91——
+    /// 一条视频约 6 个解码面（172MB），两条并排就是 12~19 个面（300MB+），
+    /// 而 MF/DXGI 那批面**拆台也不还**，所以唯一的省法是「别开第二条」。
+    ///
+    /// 代价是换台不再秒切：幕外那页不再预装下一条，换过去时才装（靠幕布遮装载）。
+    /// 只在最低档生效；档位在设置页一改，这个属性立刻跟着变。
+    /// </summary>
+    public static bool SinglePipeline
+    {
+        get
+        {
+            // 对照实验用：WDY_MEM_PIPELINE=single|dual 直接钉死，不看档位。
+            // 存在的理由和 WDY_MEM_TIER 一样——量「一条管线 vs 两条」时不能让内容差异混进来。
+            switch (Environment.GetEnvironmentVariable("WDY_MEM_PIPELINE")?.Trim().ToLowerInvariant())
+            {
+                case "single":
+                    return true;
+                case "dual":
+                    return false;
+            }
+
+            try
+            {
+                return CurrentBudget().TotalBytes <= MemoryBudget.Low.TotalBytes;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
     /// <summary>每 2 秒把进程私有字节送进治理器：这是压力的唯一真实口径，见 MemoryGovernor.ReportProcess。</summary>
     private static void SampleProcess()
     {
@@ -332,6 +387,13 @@ internal static class MemoryHost
                 SampleVq(snap.GcHeapBytes, snap.ProcessBytes);
             }
 
+            // 30 秒一拍慢变量：长跑时看线程/句柄/GDI/USER 有没有跟着换台次数一起涨
+            if (ExtEnabled && now - _lastExtMs >= ExtIntervalMs)
+            {
+                _lastExtMs = now;
+                SampleExt(snap.ProcessBytes);
+            }
+
             bool worthLogging = Verbose
                 || snap.Severe
                 || snap.PressurePercent >= 5
@@ -355,13 +417,13 @@ internal static class MemoryHost
     }
 
     /// <summary>把「非GC≈」按页类型拆开落一行；Uno 档没有 kernel32 的 VirtualQueryEx，跳过。</summary>
-    private static void SampleVq(long gcHeapBytes, long privateCommitBytes)
+    private static void SampleVq(long gcHeapBytes, long privateCommitBytes, string? tag = null)
     {
 #if !HAS_UNO
         try
         {
             MfLog.Write(ProcessMemoryMap.ToLogLine(
-                ProcessMemoryMap.Sample(), gcHeapBytes, privateCommitBytes));
+                ProcessMemoryMap.Sample(), gcHeapBytes, privateCommitBytes, tag));
         }
         catch (Exception e)
         {
@@ -370,6 +432,50 @@ internal static class MemoryHost
 #else
         _ = gcHeapBytes;
         _ = privateCommitBytes;
+        _ = tag;
+#endif
+    }
+
+    /// <summary>
+    /// 立刻采一拍 vq，不等 <see cref="VqIntervalMs"/>。<c>tag</c> 会写进行首（<c>vq[换台3]:</c>），
+    /// 用来把「哪一次换台」和「那一刻的地址空间长什么样」钉在一起——周期性采样对不上换台的节拍。
+    /// </summary>
+    public static void SampleVqNow(string tag)
+    {
+        if (!VqEnabled)
+        {
+            return;
+        }
+
+        try
+        {
+            MemorySnapshot snap = MemoryGovernor.Snapshot();
+            _lastVqMs = Environment.TickCount64;
+            SampleVq(snap.GcHeapBytes, snap.ProcessBytes, tag);
+        }
+        catch (Exception e)
+        {
+            MfLog.Write("vq: 即时采样失败 " + e.GetType().Name + " · " + e.Message);
+        }
+    }
+
+    /// <summary>
+    /// 慢变量一行：线程 / 句柄 / GDI / USER / 工作集。长跑看斜率用——
+    /// 「只增不减」才算泄漏，数量稳住说明那几样只是缓存。
+    /// </summary>
+    private static void SampleExt(long privateBytes)
+    {
+#if !HAS_UNO
+        try
+        {
+            MfLog.Write(ProcessStat.ToLogLine(ProcessStat.Sample(), privateBytes));
+        }
+        catch (Exception e)
+        {
+            MfLog.Write("ext: 采样失败 " + e.GetType().Name + " · " + e.Message);
+        }
+#else
+        _ = privateBytes;
 #endif
     }
 

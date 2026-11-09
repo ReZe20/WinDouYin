@@ -64,8 +64,21 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>实况尾帧到静态图的渐显时长。</summary>
     private const int LiveFadeMilliseconds = 180;
 
-    /// <summary>播放源从播放器上摘下来之后，隔这么久再显式 Dispose：给 MF 最后几块读干净的时间。</summary>
-    private const long SourceReapDelayMs = 3000;
+    /// <summary>
+    /// 播放源从播放器上摘下来之后，隔这么久再显式 Dispose。
+    ///
+    /// 2026-11-09 实测（<c>tools/SourceStateProbe</c>）：本地文件 / 慢速流 / 连滑覆盖三种场景下，
+    /// 换源后**立刻**释放旧源与旧流都不抛异常，新源照常打开；而 <c>MediaSource.State</c>
+    /// 在播放器放手后**不会**自己变成 <c>Closed</c>（4 秒内始终是 Opened），所以没法用状态当判据。
+    /// 原来那个 3000ms 是为躲 RO_E_CLOSED 拍出来的，代价是快速连滑时队列里同时压着 3~6 具没释放的源。
+    /// 收到 200ms（一个 UI 拍多一点）既给 MF 留缓冲，又不再叠尸体；要回老行为做对照：WDY_MEM_REAP_MS=3000。
+    /// </summary>
+    private static readonly long SourceReapDelayMs = ReadReapDelay();
+
+    private static long ReadReapDelay()
+        => long.TryParse(Environment.GetEnvironmentVariable("WDY_MEM_REAP_MS"), out long custom) && custom >= 0
+            ? custom
+            : 200;
 
     /// <summary>
     /// 换源前先显式把 <c>Mf.Source</c> 置 null 的对照开关，默认关。
@@ -3587,6 +3600,29 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
+    /// Dispose 之后源是不是真的落到 Closed。实测（<c>tools/SourceStateProbe</c>）：Dispose 同步生效，
+    /// 调用返回时 State 已经是 Closed。把它记进日志，用来证明「显式释放确实落地」，
+    /// 而不是只关掉了一个托管壳——反过来，如果这一列长期是 0，就说明释放没真正发生。
+    /// </summary>
+    private static bool IsClosedAfterRelease(MediaSource? source)
+    {
+        if (source is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return source.State == MediaSourceState.Closed;
+        }
+        catch
+        {
+            // RCW 已经彻底废掉、连状态都读不出来：释放目的达到了，按已关闭算
+            return true;
+        }
+    }
+
+    /// <summary>
     /// 收尸循环：睡 500ms 看一眼队头，到期就连 Dispose 带删落地文件一起做——全程线程池，不占 UI。
     /// 队列空了自己退场（在锁里置空，和 Retire 的"空就起"配成一对，不留真空窗口）。
     /// 释放失败不再丢尸体：转 UI 兜底一次，仍失败就重试入队（最多 <see cref="MaxReapRetries"/> 轮）。
@@ -3595,15 +3631,20 @@ public sealed partial class MfStageControl : UserControl
     {
         while (true)
         {
-            await Task.Delay(500).ConfigureAwait(false);
+            await Task.Delay(100).ConfigureAwait(false);
 
             long now = Environment.TickCount64;
             var due = new List<Corpse>();
+            long minWait = long.MaxValue, maxWait = 0;
             lock (_corpseGate)
             {
                 while (_corpses.Count > 0 && now - _corpses.Peek().RetiredMs >= SourceReapDelayMs)
                 {
-                    due.Add(_corpses.Dequeue());
+                    Corpse corpse = _corpses.Dequeue();
+                    long waited = now - corpse.RetiredMs;
+                    minWait = Math.Min(minWait, waited);
+                    maxWait = Math.Max(maxWait, waited);
+                    due.Add(corpse);
                 }
             }
 
@@ -3621,7 +3662,7 @@ public sealed partial class MfStageControl : UserControl
                 continue;
             }
 
-            int sources = 0, wrappers = 0, streams = 0, retries = 0;
+            int sources = 0, wrappers = 0, streams = 0, retries = 0, closedConfirmed = 0;
             foreach (Corpse corpse in due)
             {
                 if (ReleaseCorpse(corpse))
@@ -3629,6 +3670,7 @@ public sealed partial class MfStageControl : UserControl
                     sources += corpse.Source is null ? 0 : 1;
                     wrappers += corpse.MfStream is null ? 0 : 1;
                     streams += corpse.Stream is null ? 0 : 1;
+                    closedConfirmed += IsClosedAfterRelease(corpse.Source) ? 1 : 0;
                     DeleteTempFile(corpse.Temp);
                     continue;
                 }
@@ -3671,7 +3713,7 @@ public sealed partial class MfStageControl : UserControl
                 retries++;
             }
 
-            MfLog.Write($"app: 收尸 {due.Count} 具后内存 " + MemNote()
+            MfLog.Write($"app: 收尸 {due.Count} 具（待 {minWait}~{maxWait}ms · 确认关闭 {closedConfirmed}）后内存 " + MemNote()
                 + $" · 显式释放 源{sources} 包装{wrappers} 流{streams} · 转UI {retries}");
         }
     }
