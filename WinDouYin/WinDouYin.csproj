@@ -215,12 +215,15 @@
     <UnshippedPayloadRegex>^(Microsoft\.Windows\.AI\.|Microsoft\.Windows\.Search\.|Microsoft\.Windows\.Widgets\.|Microsoft\.Asg\.SemanticIndex|Microsoft\.Graphics\.Imaging|Microsoft\.Graphics\.Internal\.Imaging|Microsoft\.Graphics\.ImagingInternal|onnxruntime|onnxprotos|DirectML|PerceptiveStreaming)</UnshippedPayloadRegex>
     <!--
       第四十九轮逐项实测（每删一项启动一次，判据是日志跑到"心跳 4"且无"启动抛异常"）：
-      下面这 11 个组件负载摘掉后一切照常，源码里也零引用。
+      下面这批组件负载摘掉后一切照常，源码里也零引用。
+      **2026-11-09 更正**：PushNotificationsLongRunningTask.ProxyStub 从名单里拿掉了——
+      接了 AppNotifications 之后它是未打包应用通知 COM 激活的过路件，自包含发布档不能摘，
+      否则"调试能弹、发布版点通知没反应"。框架依赖档不带 WASDK 原生负载，本来也不受影响。
       试过但**必须留**的两个：WinUIEdit.dll（TextBox 的编辑内核，删了 XamlParseException:
       Cannot create instance of type 'Microsoft.UI.Xaml.Controls.TextBox'）、
       Microsoft.UI.Xaml.Phone.dll（删了首帧之后卡死，心跳不再走）。
     -->
-    <UnshippedComponentRegex>^(Microsoft\.UI\.Designer|DwmSceneI|NPUDetect|Microsoft\.Windows\.Workloads(\.Resources(_ec)?)?|PushNotificationsLongRunningTask\.ProxyStub|SessionHandleIPCProxyStub|Microsoft\.Windows\.ApplicationModel\.Background\.UniversalBGTask|Microsoft\.Graphics\.Display|RestartAgent)\.(dll|exe)$</UnshippedComponentRegex>
+    <UnshippedComponentRegex>^(Microsoft\.UI\.Designer|DwmSceneI|NPUDetect|Microsoft\.Windows\.Workloads(\.Resources(_ec)?)?|SessionHandleIPCProxyStub|Microsoft\.Windows\.ApplicationModel\.Background\.UniversalBGTask|Microsoft\.Graphics\.Display|RestartAgent)\.(dll|exe)$</UnshippedComponentRegex>
     <!--
       WASDK 自包含负载带 86 种语言的 .mui（每语言 2 个，共 172 个文件，占发布产出文件数的三分之二）。
       本工程只有 zh-CN 资源（Strings/zh-CN），WinUI 内建字符串有 zh-CN + en-us 兜底就够；

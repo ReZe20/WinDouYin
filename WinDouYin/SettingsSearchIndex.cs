@@ -32,6 +32,7 @@ public static class SettingsSearchIndex
         new("startup-page", 0, "Settings_StartupPage/Header", "Settings_StartupPage/Description", "Settings_Program/Text"),
         new("theme", 0, "Settings_Theme/Header", "Settings_Theme/Description", "Settings_Program/Text"),
         new("tray-enabled", 0, "Settings_TrayEnabled/Header", "Settings_TrayEnabled/Description", "Settings_Program/Text"),
+        new("message-notification", 0, "Settings_MessageNotification/Header", "Settings_MessageNotification/Description", "Settings_Program/Text"),
         new("auto-start", 0, "Settings_AutoStart/Header", "Settings_AutoStart/Description", "Settings_Program/Text"),
         new("close-action", 0, "Settings_CloseAction/Header", "Settings_CloseAction/Description", "Settings_Program/Text"),
         new("memory-tier", 0, "Settings_MemoryTier/Header", "Settings_MemoryTier/Description", "Settings_Program/Text"),
