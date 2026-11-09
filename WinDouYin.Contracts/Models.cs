@@ -87,6 +87,17 @@ public sealed record CollectedPage(IReadOnlyList<VideoCard> Items, long Cursor, 
 public sealed record WatchHistoryPage(
     IReadOnlyList<VideoCard> Items, IReadOnlyDictionary<string, long> WatchedAt, long MaxCursor, bool HasMore);
 
+/// <summary>
+/// 一页「观看历史搜索」。网页版历史页顶栏那个「搜索你观看的作品」不是给 history/read 加参数，
+/// 而是 `home/search/item` + `search_channel=aweme_viewed_video`（**服务端**只在本账号看过的视频里过滤，
+/// 一页 10 条、offset 翻页）。<see cref="HeaderText"/> 是服务端给的原句
+/// 「找到你最近看过的 68 个相关视频（仅你可搜）」，计数由服务端算，别自己数当前页；
+/// <see cref="SearchId"/> 是首页 `extra.logid`，续页必须回传，否则第二页会被挡成空页。
+/// 搜索结果卡片没有 `aweme_date`（官方也不显示"什么时候看过"），所以这一档没有观看时间。
+/// </summary>
+public sealed record HistorySearchPage(
+    IReadOnlyList<VideoCard> Items, long Cursor, bool HasMore, string SearchId, string HeaderText = "");
+
 /// <summary>主页「合集」卡：<see cref="UpdatedToEpisode"/> 是更到第几集，<see cref="PlayCount"/> 是热度。</summary>
 public sealed record MixCard(string Id, string Name, string Desc, string Cover, int PlayCount, int UpdatedToEpisode, long UpdateTime);
 
@@ -148,7 +159,31 @@ public enum SearchKind
     Video,
     User,
     Live,
+
+    /// <summary>
+    /// 观看历史（只在本人账号页发起搜索时出现，见 <see cref="SearchQuery"/> 之外那条
+    /// <c>IDouyinFeed.HistorySearchAsync</c>）：服务端在本账号看过的视频里过滤，不走通用搜索端点。
+    /// </summary>
+    History,
+
+    /// <summary>本人的作品：拿 <see cref="ProfileSearchSnapshot"/> 里已加载的那本账过滤，不发请求。</summary>
+    Works,
+
+    /// <summary>本人点过赞的视频：同上（本地账）。</summary>
+    Likes,
+
+    /// <summary>本人收藏的视频：同上（本地账）。</summary>
+    Favorites,
 }
+
+/// <summary>
+/// 从本人账号页带进搜索页的本地快照：只装**已经翻到过**的那三本账（作品 / 喜欢 / 收藏视频）。
+///
+/// 这三档是本地过滤而不是换一个端点——抖音没有"按作者搜关键词"的公开接口（全站搜索会把范围放大），
+/// 所以边界就是这里的条数：没在主页点开过的栏在这三档里搜不到，页面会把这句话写进头文案。
+/// </summary>
+public sealed record ProfileSearchSnapshot(
+    IReadOnlyList<VideoCard> Works, IReadOnlyList<VideoCard> Likes, IReadOnlyList<VideoCard> Favorites);
 
 /// <summary>一次搜索：页签 + 词 + 续页游标 + 筛选 + 多列/单列。筛选两组值的编码分流由取数层处理。</summary>
 public sealed record SearchQuery(

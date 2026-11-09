@@ -481,6 +481,114 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     /// <summary>当前档的作品列（作品、喜欢、历史、收藏的视频与夹内视频共用同一张卡模板）。</summary>
     public ObservableCollection<UserProfilePostRow> Posts => CurrentState.Posts;
 
+    /// <summary>本地候选最多十二行：号上翻了几百条、又搜个「1」这种短词时，弹层不该长成一面墙。</summary>
+    private const int ScopedHitCap = 12;
+
+    /// <summary>
+    /// 顶部搜索的本地命中（不联网）：把**所有已经加载过的账**翻一遍，不只当前页签那一本。
+    ///
+    /// 用户眼里的"主页内容"不分页签——站在「观看历史」档时也该搜得到「喜欢」里的东西；
+    /// 早先只搜 <see cref="CurrentState"/>，于是切到历史档就变成"主页只能搜历史"。
+    /// 没翻到过的页不在候选里，那是本地过滤的边界（不是漏搜）。
+    ///
+    /// 本人账号页现在不走这里了：那边回车进搜索页，作品/喜欢/收藏/观看历史四档把命中集中摆出来
+    ///（本地那三档的料是 <see cref="SearchSnapshot"/>）。这里只剩他人主页在用。
+    /// </summary>
+    internal List<ScopedSearchHit> SearchLoaded(string query)
+    {
+        string word = (query ?? string.Empty).Trim();
+        List<ScopedSearchHit> hits = [];
+        if (word.Length == 0)
+        {
+            return hits;
+        }
+
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        void Add(string haystack, string title, string subtitle, object row, string id)
+        {
+            if (hits.Count >= ScopedHitCap)
+            {
+                return;
+            }
+
+            // 同一条视频可能同时出现在「作品」与「喜欢」两本账里，按 id 只留先到的那一份
+            if (title.Length > 0 && (id.Length == 0 || seen.Add(id))
+                && haystack.Contains(word, StringComparison.OrdinalIgnoreCase))
+            {
+                hits.Add(new ScopedSearchHit(title, subtitle, row));
+            }
+        }
+
+        foreach (FeedState state in LoadedStates())
+        {
+            foreach (UserProfilePostRow row in state.Posts)
+            {
+                Add(row.Desc + " " + row.Card.Author, row.Desc,
+                    JoinText(row.WatchedAtText, row.LikeText.Length > 0 ? row.LikeText + "赞" : string.Empty, row.PublishedText),
+                    row, "p:" + row.Card.Id);
+            }
+
+            foreach (UserProfileMixRow row in state.Mixes)
+            {
+                Add(row.Name + " " + row.Desc, row.Name, JoinText(row.BadgeText, row.EpisodeText), row, "m:" + row.Id);
+            }
+
+            foreach (UserProfileMusicRow row in state.Musics)
+            {
+                Add(row.Title + " " + row.Author, row.Title, row.Author, row, "u:" + row.Id);
+            }
+        }
+
+        foreach (UserProfileCollectFolderRow row in _folders)
+        {
+            Add(row.Name, row.Name, row.CountText, row, "f:" + row.Id);
+        }
+
+        return hits;
+    }
+
+    /// <summary>
+    /// 带进搜索页的本地快照：只装**已经翻到过**的那三本视频账（作品 / 喜欢 / 收藏视频）。
+    /// 搜索页的「作品」「喜欢」「收藏」三档就在这份快照里过滤——没有"按作者搜关键词"的端点，
+    /// 边界就是这里的条数（没打开过的栏是空的，页面会把这句话写在头文案里）。
+    /// </summary>
+    internal ProfileSearchSnapshot SearchSnapshot() => new(
+        [.. _works.Posts.Select(static r => r.Card)],
+        [.. _likes.Posts.Select(static r => r.Card)],
+        [.. _favorite.Posts.Select(static r => r.Card)]);
+
+    /// <summary>面板那句「共 N 条」的 N：所有已加载账的行数合计（不是当前页签那一本）。</summary>
+    internal int LoadedCount
+    {
+        get
+        {
+            int count = _folders.Count;
+            foreach (FeedState state in LoadedStates())
+            {
+                count += state.Posts.Count + state.Mixes.Count + state.Musics.Count;
+            }
+
+            return count;
+        }
+    }
+
+    private IEnumerable<FeedState> LoadedStates()
+    {
+        FeedState[] all =
+        [
+            _works, _likes, _history, _mix, _series, _favorite, _foldersState, _folder, _favMusic, _favMix, _favSeries,
+        ];
+        foreach (FeedState state in all)
+        {
+            if (state.Loaded)
+            {
+                yield return state;
+            }
+        }
+    }
+
+    private static string JoinText(params string[] parts) => string.Join(" · ", parts.Where(p => p.Length > 0));
+
     /// <summary>当前档的合集/短剧列。</summary>
     public ObservableCollection<UserProfileMixRow> Mixes => CurrentState.Mixes;
 
@@ -1514,6 +1622,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                 else if (_tab == UserProfileTab.History)
                 {
                     // 历史接口一页最多 20 条（count=50 回空页），别跟作品一样用 18。
+                    // 关键词搜索不在这条链上：它走顶部搜索框的「观看历史」档（home/search/item）。
                     WatchHistoryPage page = await Task.Run(() => Douyin.Feed.HistoryPageAsync(
                         requestCursor, HistoryPageSize, CancellationToken.None));
                     cards = page.Items;

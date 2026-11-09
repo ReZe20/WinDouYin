@@ -143,6 +143,21 @@ public sealed partial class SearchPage : Page
     /// <summary>动画代次：收起的 Completed 只认自己那一代，别把刚展开的新卡又收掉。</summary>
     private int _growAnimVersion;
 
+    /// <summary>
+    /// 本页现在摆的是不是「本人账号页」那四档（作品/喜欢/收藏/观看历史）。
+    /// 由导航参数定一次，之后本页内的换词沿用它——范围归"从哪进来的"，不归"现在停在哪一页"。
+    /// </summary>
+    private bool _personalScope;
+
+    /// <summary>
+    /// 页签按范围摆过没有。XAML 里七枚全挂着，第一趟导航必须重排一次（否则全局那面也会看见
+    /// 作品/喜欢/收藏/观看历史）；之后只在范围真的变了时才重排，别把用户选中的页签顶掉。
+    /// </summary>
+    private bool _tabsApplied;
+
+    /// <summary>页签重排期间为真：挡住 SelectionChanged，别让半路上的选中变化把账面切错档。</summary>
+    private bool _switchingTabs;
+
     /// <summary>被浮卡压住收透明的那枚卡面（收缩一开始先归位）。</summary>
     private UIElement? _growFace;
 
@@ -166,7 +181,7 @@ public sealed partial class SearchPage : Page
 
         // Pivot / RadioButtons / Flyout 这几家的 SelectionChanged 委托形状都不一样，
         // 用 lambda 挂，省得在 XAML 里对签名
-        Tabs.SelectionChanged += (_, _) => SwitchTab(Tabs.SelectedIndex);
+        Tabs.SelectionChanged += (_, _) => SwitchTab();
         FilterFlyout.Opening += (_, _) => SyncFilterSelection();
 
         // 筛选选项走 resw（<x:String> 挂不了 x:Uid），ItemsSource 与 SortLabels/TimeLabels 同一份集合，
@@ -202,11 +217,48 @@ public sealed partial class SearchPage : Page
     {
         base.OnNavigatedTo(e);
 
-        string keyword = (e.Parameter as string ?? string.Empty).Trim();
+        // 范围跟着发起页走：本人账号页发起才带作品/喜欢/收藏/观看历史这四档（还把三本账的快照一起带进来），
+        // 别的页面进来是综合/视频/用户。老调用点还传纯字符串，按"抖音全局"处理，免得漏改一处就崩。
+        string keyword;
+        ProfileSearchSnapshot? snapshot;
+        if (e.Parameter is SearchRequest request)
+        {
+            keyword = request.Keyword.Trim();
+            snapshot = request.Profile;
+        }
+        else
+        {
+            keyword = (e.Parameter as string ?? string.Empty).Trim();
+            snapshot = null;
+        }
+
+        bool personal = snapshot is not null;
+        bool scopeChanged = personal != _personalScope || !_tabsApplied;
+        _personalScope = personal;
+        if (scopeChanged)
+        {
+            _tabsApplied = true;
+            ApplyScopeTabs(personal);
+        }
+
+        ViewModel.SetPersonalScope(personal, snapshot);
+
         if (keyword.Length == 0
-            || (string.Equals(keyword, _keyword, StringComparison.Ordinal) && ViewModel.Results.Count > 0))
+            || (!scopeChanged && string.Equals(keyword, _keyword, StringComparison.Ordinal) && ViewModel.Results.Count > 0))
         {
             return;   // 从结果里点开视频再回来：保留已取到的结果与滚动位置
+        }
+
+        // 换范围时把账面切到这一范围该有的档（重排期间 SelectionChanged 是挡住的，得显式切）：
+        // 本人页默认「作品」——以前只有历史那一档可搜；全局默认「综合」。
+        // 随后 Apply 再带词重取，前一次（可能用的是旧词）会被 _gen 作废，不会污染结果。
+        if (personal && !ViewModel.IsPersonalTab)
+        {
+            _ = ViewModel.SetKindAsync(SearchKind.Works);
+        }
+        else if (!personal && ViewModel.IsPersonalTab)
+        {
+            _ = ViewModel.SetKindAsync(SearchKind.General);
         }
 
         Apply(keyword);
@@ -232,8 +284,43 @@ public sealed partial class SearchPage : Page
     /// 两条路都留着是因为换 Frame 卸载时未必有导航事件。</summary>
     private void OnPageUnloaded(object sender, RoutedEventArgs e) => CollapseGrowOverlays();
 
-    /// <summary>顶部搜索框在当前页再次回车：同一个关键词也重取第一页。</summary>
+    /// <summary>顶部搜索框在当前页再次回车：同一个关键词也重取第一页（范围沿用进来时那一套）。</summary>
     public void Search(string keyword) => Apply(keyword.Trim());
+
+    /// <summary>
+    /// 页签按搜索范围重排：七枚页签**全部静态写在 XAML 里**，这里只决定哪几枚进 <c>Pivot.Items</c>——
+    /// 本人账号页 = 作品/喜欢/收藏/观看历史，别的页面 = 综合/视频/用户。
+    ///
+    /// 不用 Visibility 收：Pivot 对 Collapsed 页签各版本表现不一（有的仍占一格表头），进出 Items 是确定的。
+    /// 重排期间 <see cref="_switchingTabs"/> 挡住 SelectionChanged，免得半路把账面切错档。
+    /// </summary>
+    private void ApplyScopeTabs(bool personal)
+    {
+        _switchingTabs = true;
+        try
+        {
+            Tabs.Items.Clear();
+            if (personal)
+            {
+                Tabs.Items.Add(WorksTab);
+                Tabs.Items.Add(LikesTab);
+                Tabs.Items.Add(FavoritesTab);
+                Tabs.Items.Add(HistoryTab);
+                Tabs.SelectedItem = WorksTab;
+            }
+            else
+            {
+                Tabs.Items.Add(GeneralTab);
+                Tabs.Items.Add(VideoTab);
+                Tabs.Items.Add(UserTab);
+                Tabs.SelectedItem = GeneralTab;
+            }
+        }
+        finally
+        {
+            _switchingTabs = false;
+        }
+    }
 
     private void Apply(string keyword)
     {
@@ -252,12 +339,22 @@ public sealed partial class SearchPage : Page
         _ = ViewModel.SearchAsync(keyword);
     }
 
-    private void SwitchTab(int index)
+    private void SwitchTab()
     {
-        SearchKind kind = index switch
+        if (_switchingTabs)
         {
-            1 => SearchKind.Video,
-            2 => SearchKind.User,
+            return;   // 页签正在按范围重排：这一拍不是用户点的
+        }
+
+        // 页签按 Tag 认（两个范围摆的页签不同，索引会变，不能按 index 写死）
+        SearchKind kind = (Tabs.SelectedItem as PivotItem)?.Tag as string switch
+        {
+            "video" => SearchKind.Video,
+            "user" => SearchKind.User,
+            "works" => SearchKind.Works,
+            "likes" => SearchKind.Likes,
+            "favorites" => SearchKind.Favorites,
+            "history" => SearchKind.History,
             _ => SearchKind.General,
         };
 
@@ -1650,3 +1747,10 @@ public sealed partial class SearchPage : Page
     private static FrameworkElement? FindByName(DependencyObject root, string name) =>
         HoverGrowKit.FindByName(root, name);
 }
+
+/// <summary>
+/// 导航到搜索页的参数：关键词 + 本人账号页带来的本地快照（null 就是抖音全局那一套三档）。
+/// 顶部搜索框的范围跟着发起页走——本人页发起才有作品/喜欢/收藏/观看历史四档，
+/// 快照里装的是主页已经翻到过的那三本账，搜索页那三档就在里面过滤。
+/// </summary>
+public sealed record SearchRequest(string Keyword, ProfileSearchSnapshot? Profile);

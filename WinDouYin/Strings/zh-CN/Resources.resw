@@ -65,7 +65,7 @@
     <value>搜索设置项</value>
   </data>
   <data name="Search_ScopeSelf_Placeholder" xml:space="preserve">
-    <value>搜索我的主页内容</value>
+    <value>搜索我的作品、喜欢、收藏与历史</value>
   </data>
   <data name="Search_ScopeUser_Placeholder" xml:space="preserve">
     <value>搜索该用户主页内容</value>
@@ -1416,6 +1416,20 @@
   </data>
   <data name="Search_Videos.Header" xml:space="preserve">
     <value>视频</value>
+  </data>
+  <!-- 本人账号页那四档（作品/喜欢/收藏/观看历史）：七枚页签全部静态写在 SearchPage.xaml 里，
+       按范围只把该有的几枚放进 Pivot.Items。 -->
+  <data name="Search_Works.Header" xml:space="preserve">
+    <value>作品</value>
+  </data>
+  <data name="Search_Likes.Header" xml:space="preserve">
+    <value>喜欢</value>
+  </data>
+  <data name="Search_Favorites.Header" xml:space="preserve">
+    <value>收藏</value>
+  </data>
+  <data name="Search_History.Header" xml:space="preserve">
+    <value>观看历史</value>
   </data>
   <data name="Search_Users.Header" xml:space="preserve">
     <value>用户</value>
