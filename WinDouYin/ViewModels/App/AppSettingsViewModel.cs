@@ -28,10 +28,10 @@ public partial class AppSettingsViewModel : ObservableObject
     /// </summary>
     public ObservableCollection<AppPage> StartupPageOptions { get; } = [.. AppPages.StartupChoices];
 
-    /// <summary>启动页面 Tag，取值见 <see cref="AppPages.StartupChoices"/>。</summary>
+    /// <summary>启动页面 Tag，取值见 <see cref="AppPages.StartupChoices"/>。默认进推荐流。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SelectedStartupPage))]
-    public partial string StartupPage { get; set; } = "Featured";
+    public partial string StartupPage { get; set; } = "ForYou";
 
     /// <summary>
     /// 下拉框那格实际选中的页面对象：读走 <see cref="AppPages.Find"/>，写回落到 <see cref="StartupPage"/>
@@ -918,7 +918,7 @@ public partial class AppSettingsViewModel : ObservableObject
 
     public void LoadFrom(AppSettings settings)
     {
-        StartupPage = string.IsNullOrEmpty(settings.StartupPage) ? "Featured" : settings.StartupPage;
+        StartupPage = string.IsNullOrEmpty(settings.StartupPage) ? "ForYou" : settings.StartupPage;
         TrayEnabled = settings.TrayEnabled;
         MessageNotificationEnabled = settings.MessageNotificationEnabled;
         // 灌值时若与旧值相同，ObservableProperty 不会抬变更钩子，闸要显式对一次

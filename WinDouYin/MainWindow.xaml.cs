@@ -140,7 +140,10 @@ public sealed partial class MainWindow : Window
             CloseSuggestions();
         };
 
+        // 起始站默认「推荐」：标签读不出来（空串/旧值/被裁剪）时也先落到推荐，
+        // 真找不到才退回列表第一项——别让一个坏掉的 tag 把人送进精选。
         var startup = AppPages.Find(((App)Application.Current).ViewModel.AppSettingsVM.StartupPage)
+            ?? AppPages.Find("ForYou")
             ?? AppPages.StartupChoices[0];
         Nav.SelectedItem = FindNavItem(startup.Tag);
         NavigateTo(startup);
@@ -590,6 +593,15 @@ public sealed partial class MainWindow : Window
     {
         if (_allowClose || !App.Settings.TrayEnabled)
         {
+            return;
+        }
+
+        // 调试器附加时不认「缩到托盘」：那一档只 Cancel + Hide，窗口一藏进程就留在后台，
+        // 在 VS 里看起来就是「关不掉、F5 会话不结束、任务管理器还挂着一个百来 MB 的空壳」。
+        // 调试场景本来也不需要托盘那点秒开，直接放行这次关闭，让 Closed 与 FinishProcessExit 照常走。
+        if (Debugger.IsAttached)
+        {
+            App.Log("MW: 调试器附加 → 忽略关窗策略，直接退出");
             return;
         }
 

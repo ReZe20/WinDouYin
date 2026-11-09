@@ -1,5 +1,6 @@
 
 using WinDouYin.Contracts;
+using WinDouYin.Service;
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -59,6 +60,20 @@ public sealed partial class ForYouPage : Page
 
     /// <summary>幕外那条：装着下一条、静音预热好等着上场。</summary>
     private VideoPage _back;
+
+    /// <summary>
+    /// 幕外那页此刻是不是「已拆台」（无源、无管线）。省内存档下它常驻这个状态：
+    /// 换台时才 <see cref="VideoPage.Resume"/> 现装，装完 <see cref="VideoPage.Suspend"/> 收掉。
+    /// 拆台期间 <c>Bind</c> 不会真的装载（舞台的 Load 在拆台态直接返回），回场由 Rearm 补，所以顺序是
+    /// 「先 Bind 把条目落定，再 Resume 让它按新条目装」。
+    /// </summary>
+    private bool _backTornDown;
+
+    /// <summary>
+    /// 省内存档（最低档）＝只留一条播放管线：幕外那页不预装、换台后立刻拆台。
+    /// 每次用到时现问 <see cref="MemoryHost.SinglePipeline"/>——设置页改档当场生效，不用重启页面。
+    /// </summary>
+    private static bool SinglePipeline => MemoryHost.SinglePipeline;
 
     /// <summary>
     /// 滑页裁剪自己攥一枚：Uno 不把 &lt;Grid.Clip&gt; 里那枚具名 RectangleGeometry 登记进
@@ -180,6 +195,108 @@ public sealed partial class ForYouPage : Page
                 SyncEdgeChrome(cleared);
             }
         };
+
+        StartAutoSwipeProbe();
+    }
+
+    /// <summary>
+    /// 真机回归用的自动换台：<c>WDY_AUTO_SWIPE=N</c> 时进页后自动换 N 条。
+    ///
+    /// 存在的理由只有一个：无人值守时键鼠注入进不了 WinUI（前台锁挡掉 SetForegroundWindow，
+    /// 滚轮/键盘消息根本到不了 XAML），换台、收尸、幕布这些链路就只能靠人手动刷。
+    /// 不设这个环境变量时一行行为都没有。
+    ///
+    /// 三个可选旋钮，都只为「表面累积」那组对照实验服务（见 HANDOVER §90）：
+    /// <list type="bullet">
+    /// <item><c>WDY_AUTO_SWIPE_MODE</c>：
+    ///   <c>next</c>（默认，一直往下换新条目）／
+    ///   <c>loop</c>（在第 0、1 条之间来回滑——两页都已经装着它们，所以<b>只滑不重装</b>）／
+    ///   <c>reload</c>（同一条 <c>Suspend</c>+<c>Resume</c>，逼舞台把同一个地址<b>重新装一遍</b>）。
+    ///   <c>suspend</c>（刷到第 N 条后把两页一起拆台、然后停手——量「主动拆台能不能把解码面还回去」）。
+    ///   三者比一比就能把「每条新内容多一批解码面」和「每装一次就漏一点」分开。</item>
+    /// <item><c>WDY_AUTO_SWIPE_MS</c>：步进间隔，默认 2000。换太快解码面还没铺开就换走了。</item>
+    /// <item>每一拍动手前先落一行 <c>vq[换台n]:</c>，把「哪一条、多大分辨率」和那一刻的地址空间钉在一起。</item>
+    /// </list>
+    /// </summary>
+    private void StartAutoSwipeProbe()
+    {
+        if (!int.TryParse(Environment.GetEnvironmentVariable("WDY_AUTO_SWIPE"), out int total) || total <= 0)
+        {
+            return;
+        }
+
+        string mode = (Environment.GetEnvironmentVariable("WDY_AUTO_SWIPE_MODE") ?? "next").Trim().ToLowerInvariant();
+        if (mode is not ("loop" or "reload" or "suspend"))
+        {
+            mode = "next";
+        }
+
+        int stepMs = int.TryParse(Environment.GetEnvironmentVariable("WDY_AUTO_SWIPE_MS"), out int ms) && ms >= 500
+            ? ms
+            : 2000;
+
+        int done = 0;
+        int direction = 1;
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(stepMs);
+        timer.Tick += (_, _) =>
+        {
+            if (ViewModel.Current is null)
+            {
+                return;   // 列表还没到，这一拍不算数
+            }
+
+            if (done >= total)
+            {
+                timer.Stop();
+
+                if (mode == "suspend")
+                {
+                    // 换满 N 条之后再两页一起拆台、就此停手：之后定时器不再动画面，
+                    // vq 的周期采样会告诉我们「旧条留下的解码面」到底攥在页面手里，还是攥在 MF/DXGI 手里。
+                    _front.Suspend();
+                    _back.Suspend();
+                    MfLog.Write($"app: 自动换台结束 · {done} 次 · 模式 {mode} → 两页已拆台，转入静置观察");
+                }
+                else
+                {
+                    MfLog.Write($"app: 自动换台结束 · {done} 次 · 模式 {mode}");
+                }
+
+                MemoryHost.SampleVqNow("换台结束");
+                return;
+            }
+
+            VideoItem current = ViewModel.Current;
+
+            // 换之前先拍一拍：这一行代表「上一条已经放稳之后」的地址空间，
+            // 和下一行（下一条放稳之后）相减就是这一条的成本。
+            MemoryHost.SampleVqNow($"换台{done}");
+
+            done++;
+            MfLog.Write($"app: 自动换台 {done}/{total} · 模式 {mode}"
+                + $" · 索引 {ViewModel.CurrentIndex}/{ViewModel.Count}"
+                + $" · {current.Width}x{current.Height} · {current.Id}");
+
+            if (mode == "reload")
+            {
+                // 同一条原地重装：拆台松源、回场按当前 Entry 再装一遍（见 MfStageControl.Rearm）。
+                // 内容、分辨率、缓存命中全都不变——变多的只可能是「又装了一次」本身。
+                _front.Suspend();
+                _front.Resume();
+                return;
+            }
+
+            OnPlaylistStepRequested(null, direction);
+
+            if (mode == "loop")
+            {
+                direction = -direction;   // 在第 0、1 条之间来回：两页都装着，只滑不重装
+            }
+        };
+
+        timer.Start();
+        MfLog.Write($"app: 自动换台已启动 · 目标 {total} 次 · 模式 {mode} · 间隔 {stepMs}ms");
     }
 
     /// <summary>推荐条目摊平给标准舞台页。</summary>
@@ -232,6 +349,7 @@ public sealed partial class ForYouPage : Page
         // 先 Suspend 再设，避免这一拍把正要停的播放器又 Play 起来。
         _front.Suspend();
         _back.Suspend();
+        _backTornDown = true;
         _front.Standby = false;
         _back.Standby = true;
     }
@@ -248,7 +366,13 @@ public sealed partial class ForYouPage : Page
 
         _suspended = false;
         _front.Resume();
-        _back.Resume();
+
+        // 省内存档：幕外页保持拆台，等真要换过去时 ArmBack 再架（多开一条就是多一份解码面）
+        if (!SinglePipeline)
+        {
+            _back.Resume();
+            _backTornDown = false;
+        }
 
         DispatcherQueue.TryEnqueue(() =>
         {
@@ -512,11 +636,9 @@ public sealed partial class ForYouPage : Page
     {
         int direction = _direction;
 
-        if (!IsShowing(_back, item))
-        {
-            _back.Standby = true;
-            _back.Bind(ToEntry(item), ViewModel.Status);
-        }
+        // 省内存档下幕外页多半是拆台态：ArmBack 会先 Bind 把条目落定、再 Resume 让它按新条目装载。
+        // 默认档下它装着同一条时 IsShowing 为真，Bind 与 Resume 都是空转。
+        ArmBack(item);
 
         ParkBack(direction);
 
@@ -613,6 +735,14 @@ public sealed partial class ForYouPage : Page
     /// <summary>幕外那条去装列表里的下一条，静音起播预热；没有下一条就空着停在台下。</summary>
     private void PrepareBack()
     {
+        // 省内存档：幕外那页不留管线（实测见 HANDOVER §91——那份内存只能靠"别开第二条"省）
+        if (SinglePipeline)
+        {
+            DisarmBack();
+            ParkBack(1);
+            return;
+        }
+
         VideoItem? next = ViewModel.Next;
         if (next is not null && !IsShowing(_back, next))
         {
@@ -621,6 +751,51 @@ public sealed partial class ForYouPage : Page
         }
 
         ParkBack(1);
+    }
+
+    /// <summary>
+    /// 幕外页「整装」：把一条挂上去，并且<b>真的架起管线</b>（拆台态先回场，Rearrange 会按新条目装载）。
+    /// 换台真正要换过去时用这个。
+    /// </summary>
+    private void ArmBack(VideoItem item)
+    {
+        _back.Standby = true;
+        if (!IsShowing(_back, item))
+        {
+            _back.Bind(ToEntry(item), ViewModel.Status);
+        }
+
+        if (_backTornDown)
+        {
+            _backTornDown = false;
+            _back.Resume();
+        }
+    }
+
+    /// <summary>
+    /// 幕外页「只挂画面不算力」：把条目落定（封面/文案/评论按它走），但<b>不架管线</b>。
+    /// 跟手拖拽预览用——拖到一半就偷偷开第二条解码器，正是这一档要避免的事。
+    /// </summary>
+    private void ArmBackView(VideoItem item)
+    {
+        _back.Standby = true;
+        if (!IsShowing(_back, item))
+        {
+            _back.Bind(ToEntry(item), ViewModel.Status);
+        }
+    }
+
+    /// <summary>幕外页拆台：松源、停管线，停在场下。省内存档专用，幂等。</summary>
+    private void DisarmBack()
+    {
+        if (!SinglePipeline || _backTornDown)
+        {
+            return;
+        }
+
+        _back.Standby = true;
+        _back.Suspend();
+        _backTornDown = true;
     }
 
     /// <summary>
@@ -1009,12 +1184,10 @@ public sealed partial class ForYouPage : Page
                 else
                 {
                     _dragDirection = direction;
-                    _back.Standby = true;
-                    if (!IsShowing(_back, neighbor))
-                    {
-                        _back.Bind(ToEntry(neighbor), ViewModel.Status);
-                    }
 
+                    // 只把条目挂上去给拖拽露一帧（封面/文案），先不开第二条管线：
+                    // 松手真要换过去时 AnimateDragSwitch 会补 Resume 把它架起来。
+                    ArmBackView(neighbor);
                     ParkBack(direction);
                 }
             }
@@ -1109,6 +1282,14 @@ public sealed partial class ForYouPage : Page
         double page = Offset();
         var outgoing = _front;
         var incoming = _back;
+
+        // 拖拽预览只挂了条目、没架管线（省内存档），落位要真播了，这里补上回场
+        if (_backTornDown)
+        {
+            _backTornDown = false;
+            incoming.Resume();
+        }
+
         var outTransform = (TranslateTransform)outgoing.RenderTransform;
         var inTransform = (TranslateTransform)incoming.RenderTransform;
 

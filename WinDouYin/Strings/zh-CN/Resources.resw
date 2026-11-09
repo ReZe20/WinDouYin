@@ -146,7 +146,7 @@
     <value>内存占用</value>
   </data>
   <data name="Settings_MemoryTier.Description" xml:space="preserve">
-    <value>控制内存预算与页面缓存：越省内存，切回详情页时重建得越多。改完立即生效。</value>
+    <value>控制内存预算与页面缓存：越省内存，切回详情页时重建得越多。「省内存」还会只留一条播放管线——幕外页不预装、换台当场装载（幕布盖着），换台会多等半秒左右。</value>
   </data>
   <data name="Settings_MemoryTierLow" xml:space="preserve">
     <value>省内存</value>
@@ -161,7 +161,7 @@
     <value>候场预加载</value>
   </data>
   <data name="Settings_StandbyPreload.Description" xml:space="preserve">
-    <value>提前架好下一条的播放管线，换台不用等；关掉可省一条解码管线（约 90–200MB），代价是换台多等一秒左右。</value>
+    <value>提前架好下一条的播放管线，换台不用等；关掉可省一条解码管线（约 90–200MB），代价是换台多等一秒左右。「省内存」档已强制只留一条管线，这一项在该档下不起作用。</value>
   </data>
   <data name="Settings_MemoryReadout.Header" xml:space="preserve">
     <value>当前内存</value>
@@ -625,13 +625,13 @@
   <data name="Settings_CloseAction.Description" xml:space="preserve">
     <value>点标题栏关闭按钮时的默认动作。关窗确认里勾过「记住此选项」就会落在这里，选「每次询问」可把确认框请回来。仅在常驻托盘开启时生效。</value>
   </data>
-  <data name="Settings_CloseAction.Ask" xml:space="preserve">
+  <data name="Settings_CloseActionAsk" xml:space="preserve">
     <value>每次询问</value>
   </data>
-  <data name="Settings_CloseAction.Tray" xml:space="preserve">
+  <data name="Settings_CloseActionTray" xml:space="preserve">
     <value>缩到系统托盘</value>
   </data>
-  <data name="Settings_CloseAction.Exit" xml:space="preserve">
+  <data name="Settings_CloseActionExit" xml:space="preserve">
     <value>退出程序</value>
   </data>
   <data name="Tray_Tip" xml:space="preserve">

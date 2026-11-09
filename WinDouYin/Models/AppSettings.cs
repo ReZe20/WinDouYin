@@ -10,8 +10,8 @@ public class AppSettings
     /// <summary>配置结构版本号，破坏性变更时递增并在迁移里补步骤。</summary>
     public int Version { get; set; } = 1;
 
-    /// <summary>启动页面 Tag，取值见 <see cref="AppPages.StartupChoices"/>。</summary>
-    public string StartupPage { get; set; } = "Featured";
+    /// <summary>启动页面 Tag，取值见 <see cref="AppPages.StartupChoices"/>。默认进推荐流。</summary>
+    public string StartupPage { get; set; } = "ForYou";
 
     /// <summary>
     /// 常驻托盘：开着时通知区常挂一枚图标，关主窗先弹「缩到托盘 / 退出 / 取消」三选；

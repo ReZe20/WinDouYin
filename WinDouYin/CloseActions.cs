@@ -21,12 +21,16 @@ public static class CloseActions
     /// <summary>不再问，直接放行 Close 退出进程。</summary>
     public const string ExitTag = "Exit";
 
-    // 顺序即设置页下拉里的顺序
+    // 顺序即设置页下拉里的顺序。
+    // 键名**不能**写成 Settings_CloseAction.Ask 这种形式：那张卡的 x:Uid 就是 Settings_CloseAction，
+    // WinUI 会把 `<Uid>.*` 的每一枚都当成卡片的属性去套，Ask/Tray/Exit 不是属性 → 整页 XamlParseException
+    // （2026-11-09 实测：Unable to resolve property 'Ask'）。下拉项文案一律另起一个不带点的键，
+    // 与 Settings_MemoryTierLow 那批同一口径。
     public static readonly IReadOnlyList<CloseActionOption> Choices =
     [
-        new(AskTag, "Settings_CloseAction/Ask"),
-        new(TrayTag, "Settings_CloseAction/Tray"),
-        new(ExitTag, "Settings_CloseAction/Exit"),
+        new(AskTag, "Settings_CloseActionAsk"),
+        new(TrayTag, "Settings_CloseActionTray"),
+        new(ExitTag, "Settings_CloseActionExit"),
     ];
 
     /// <summary>盘上的值认不出来（手改 json、以后删掉的档）一律收敛回「每次询问」。</summary>
