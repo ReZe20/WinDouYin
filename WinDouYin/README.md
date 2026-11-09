@@ -15,7 +15,7 @@ Windows 桌面端界面与播放：`net10.0-windows10.0.19041.0`、Windows App S
 | `Views/` | 一站一页：ForYou/Featured(+Feed)/Following/Friends/Live(+Feed/Room)/Series(+Feed)/Search/MusicDetail/UserProfile/UserRelation/Ai(+TurnView)/SharedVideo/VideoPage/Help/Settings 一族 |
 | `Controls/` | `MfStageControl`（播放舞台，九千行级）、`StagePlayer`（三后端播放核）、`LoginPanel`/`LoginWebView`、`MessagesPanel`、悬停浮卡族（`HoverGrowKit`/`FeaturedPreviewControl`/`LivePreviewControl`/`PlaylistGrowCard`…）、`ChatInputBox`、表情族（`EmojiCatalog`/`EmojiImage`/`EmojiText`/`AnimatedSticker`） |
 | `ViewModels/` | 每站一份账；`SettingsViewModel` 是 App 构造时创建的**共享单例**；`PagePrefetch` 预取 |
-| `Service/` | `ConfigService`（settings.json 唯一读写入口）、`AccountBadge` 配套、`Downloads`、`GlobalHotkeys`、`TrayIcon`（通知区图标）、`StartupRegistration`（HKCU Run 项）、`SystemShare`、`SearchHistory`、MCP 接入账本（`McpAccessStore`/`McpAdminClient`）等 |
+| `Service/` | `ConfigService`（settings.json 唯一读写入口）、`AccountBadge` 配套、`Downloads`、`GlobalHotkeys`、`TrayIcon`（通知区图标）、`DesktopNotificationService`（Windows 通知中心 Toast）、`NotificationState`（通知用的无锁状态闸）、`StartupRegistration`（HKCU Run 项）、`SystemShare`、`SearchHistory`、MCP 接入账本（`McpAccessStore`/`McpAdminClient`）等 |
 | `Models/` | `AppSettings`（POCO+Version）等 |
 | `Converters/` | x:Bind 转换器，**类必须 `sealed partial`**（AOT 下 XAML 激活要用） |
 | `Strings/zh-CN/Resources.resw` + `Strings.cs` | 全部文案资源键化；非打包按系统显示语言解析，`DefaultLanguage=zh-CN` 兜底 |
@@ -69,6 +69,20 @@ Windows 桌面端界面与播放：`net10.0-windows10.0.19041.0`、Windows App S
 - **开机自启**：`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `WinDouYin` 值带 `--tray`；由它拉起的一程在 `App.OnLaunched` 里 `HideToTray()`，手动启动不带参数照常开窗。这枚开关**以注册表为唯一事实源**（不进 `settings.json`、不进配置预设），写入后回读校验，失败回弹；托盘关掉时 `--tray` 被忽略。
 - `AppSettings.TrayEnabled` / `CloseAction` 落在 settings.json，但 `SettingsViewModel.Presets.cs` 的 `KeepInterfaceState` 护着它们：切「默认 / 游戏」预设不会把本机行为拽回默认。自启仍只认注册表。
 
+## 桌面消息通知（Windows 档）
+
+`Service/DesktopNotificationService.cs` 整份 `#if !HAS_UNO`（Skia 档没有 Windows 通知中心），`Service/NotificationState.cs` 两档都编、只是一枚无锁状态闸。设置→程序「桌面消息通知」默认开，落在 `AppSettings.MessageNotificationEnabled`，由 `KeepInterfaceState` 护住，Uno 档把那张卡收起。
+
+- **通道只认 WASDK `Microsoft.Windows.AppNotifications`**：本工程未打包、无包身份，旧 `Windows.UI.Notifications.ToastNotificationManager` 要手工 AUMID + 开始菜单快捷方式 + 自写 COM activator；`BadgeNotificationManager`(1.7+) 更明确要求包身份，未打包调用直接抛；WNS 云推送要 Azure/包身份；托盘气球不进通知中心。WASDK 2.5.1（Foundation 2.3.12）对未打包应用由 `Register()` **自动**注册隐式 AUMID 与 COM 服务器，`Package.appxmanifest` 一行不用改。管理员权限下 `Show()` 静默失败，注册失败也只写 `startup.log`、不带崩启动。
+- **两条数据源**：① 全局订阅 `IDouyinFeed.ImMessagePushed`（与 `MessagesPanel.WirePush` 并存，事件多播，面板收起/窗口藏托盘也收得到），按门面实例对账重挂；② 60 秒比对 `NoticeUnread` 分组计数拿互动通知增量，首拍只记基线。**互动通知故意不拉 `NoticeList`**——取数层拉列表那一发会把服务端未读标成已读，用户还没看就被清账，所以只做「评论 +3、赞 +2」这类聚合文案。切号、开关关掉期间都把基线作废。
+- **静默规则**：自己发的、开关关掉、窗口在前台且正开着那个会话时不弹；同一 `ServerId` 的重连补推只弹一次。同会话仍用固定 `Tag` 保持操作中心只留一枚，但 `Show` 之前先 `RemoveByTagAndGroupAsync` 撤旧（由 `ShowGate` 串行），否则旧 Toast 已收进操作中心时同 Tag 的 `Show` 只静默替换、不再弹窗，看着就是「这条消息没通知」。窗口激活/托盘显隐、聊天窗开合只往 `NotificationState` 写无锁字段，后台线程的服务读它，不跨线程问 Window/ViewModel。
+- **Toast 内容**：会话昵称 + 摘要 + 本地缓存头像（`notify-avatars\`，http 图先落盘再 `SetAppLogoOverride`，2 秒超时失败就不带头像）+ 快速回复输入框 + 「标记已读」按钮 + `MuteAudio()`。桌面应用忽略 toast XML 里的 `activationType="background"`，通知体 / 回复 / 已读 / 打开互动面板四种点击全落在同一个 `NotificationInvoked`（后台线程抬）里，动窗口前自己切 `DispatcherQueue`。
+- **点击激活按「不加单实例」那一档**：进程活着 → `RestoreFromTray()` + `MainWindow.OpenConversationByIdAsync(cid)`（先开消息面板，短时等会话行出现，再走 `MessagesPanel.OpenConversationAsync`）；**不能绕过面板直接调 `MessagesViewModel.OpenChatAsync`**，那只重灌 `ChatRows`，虚拟化列表重建后视口停在最顶上，`ScrollChatToEnd()` + `SnapChatToBottom()` 才是把最新一条按进视口的那一手；进程已退出时 Windows 会冷启动一个新 exe，参数仍由 `NotificationInvoked` 交付，主窗还没构造好就把 cid 存成待办，`App.OnLaunched` 末尾 `FlushPending()` 补一次。**故意不接 `AppInstance` 重定向**：加它要动启动链分叉与 §85 的退出链，收益只在「退出后还去点操作中心旧通知」这一窄场景。
+- **退出与发布**：`MainWindow.Closed` 里 `Shutdown()` 只 `Unregister()` 释放 COM 服务器，不 `Close()` 任何窗口（§83 的 tap）。`WinDouYin.csproj` 的 `UnshippedComponentRegex` 已把 `PushNotificationsLongRunningTask.ProxyStub` 拿掉——自包含发布档里它是通知 COM 激活过路件，摘了会「调试能弹、发布版点通知没反应」；框架依赖档不带 WASDK 原生负载，本来不受影响。
+- **富媒体（图片等）**：`ImPushProto.TryParse` 原先把「空正文」推送一律当会话事件丢掉，图片/视频这类只带类型不带正文的推送因此根本到不了订阅者。现在只丢 `0/7/77/1/1001` 这几类事件帧；`ImProto.PreviewOf` 空正文时按 `MessageType` 补 `[图片]/[视频]/[语音]`（0、事件与 5 万号段仍返回空），会话列表摘要与 Toast 都不再落成空白，通知服务另有 `ImTypeLabel` 兜底。每条私信在 `startup.log` 留一行 `桌面通知：私信推送 type=… 正文=…B 自己=… → 弹出/静默`，用来分辨「推送没到」与「到了没弹」。
+- **图片消息在 Toast 里出图**（`SetHeroImage`，364×180 主图位，与左侧圆形头像的 `appLogoOverride` 位并存）：`Service/DesktopNotificationService.cs` 的 `ResolveChatPhotoAsync` 共 3 秒预算。**高清优先**：推送常为空正文，先按 `ServerId` 回读最新一页历史补正文（首页游标照 `LoadChatPageAsync` 传 `LastSortUs + 10ms` 或「现在」，传 0 翻不到最新页），再按 `large_url_list → medium_url_list → origin_url_list` 用同一把 `resource_url.skey` 走 `ImImageCache.ResolveAsync` 下载并解 AES-256-GCM。2026-11-09 拿真实报文实测四档：`large` 密文 21.8KB / 解出 **576×768 WebP**、`medium` 11.5KB / 320×427、`origin` 4.23MB / 4096×3072、正文 `inline_pic` 只有 160×213 —— 主图位 364×180，`large` 绰绰有余，不必下 4MB 原图。**别用 `inline_pic` 当首选**（放大 2 倍就糊，用户实测反馈过），只作高清全失败时的兜底。把 `.image` 模板换成 `.jpeg` 让图床转明文的路子实测**一律 403**（签名绑了模板），已删。结果都经 WIC（`GetPixelDataAsync` + `SetPixelData`，照 `MfStageControl.CommentReencodeJpegAsync` 口径）等比缩到 720px 内重编码成 JPEG 落 `notify-images\` —— Toast 只稳认 png/jpg/svg，且有体积/尺寸上限。91/92 闪照看完即焚不取图。`BuildChatToast` 拆成独立方法，`Show()` 因图失败时自动去掉主图重发一次。`startup.log` 会写明「高清图取自 large/medium/origin_url_list」「退回低清 inline_pic」或「图片未取到」。
+- **验证边界**：主工程 + Uno 档 build 0 错误；**未跑 publish/AOT 冒烟、未开调试实例**，真机弹通知与点击链路需人工看一眼。
+
 ## 主题与背景（照 WE Tool 定的口径）
 
 - 应用主题三档（跟随系统/浅/深）**两笔分开写**：`Application.RequestedTheme` 只能启动前写（App 构造里同步读盘钉应用级，运行期写抛 NotSupportedException）；运行期换肤写主窗 Content 根的 `FrameworkElement.RequestedTheme`。事实源 `AppThemes.cs`。
@@ -82,7 +96,7 @@ resw 里 `X.Text`/`X.Content` 是给 `x:Uid="X"` 用的（x:Uid 的属性段必�
 
 ## 运行期数据目录
 
-都在 `%LOCALAPPDATA%\WinDouYin\`：`settings.json`、`accounts.json`（多账号正档）、`session.cookies.json`（当前号镜像）、`guard-materials.json`、`exception.log`（XAML 未处理异常的栈，**排"打开某页就炸"先读它**，里面有生成绑定方法名能直接指到那枚绑定）、`startup.log`（里程碑+包时间戳，判跑的是不是新二进制）、`passport.log`/`webview.log`/`mf.log`、`usage.<账号键>.json`（见 Core）、`feed_seen.txt`、`im-images/` 等。
+都在 `%LOCALAPPDATA%\WinDouYin\`：`settings.json`、`accounts.json`（多账号正档）、`session.cookies.json`（当前号镜像）、`guard-materials.json`、`exception.log`（XAML 未处理异常的栈，**排"打开某页就炸"先读它**，里面有生成绑定方法名能直接指到那枚绑定）、`startup.log`（里程碑+包时间戳，判跑的是不是新二进制）、`passport.log`/`webview.log`/`mf.log`、`usage.<账号键>.json`（见 Core）、`feed_seen.txt`、`im-images/`、`notify-avatars/`（通知头像缓存）等。
 
 ## 平台陷阱精选（完整叙事在 HANDOVER，这里给速查）
 

@@ -72,6 +72,14 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool TrayEnabled { get; set; } = true;
 
+    /// <summary>
+    /// 桌面消息通知总闸：关掉之后私信与互动消息都不再往 Windows 通知中心弹。
+    /// 通知服务跑在后台线程，读的是 <see cref="NotificationState"/> 里那枚无锁字段，
+    /// 变更当场同步过去，不必等落盘。
+    /// </summary>
+    [ObservableProperty]
+    public partial bool MessageNotificationEnabled { get; set; } = true;
+
     /// <summary>「关闭窗口时」下拉数据源：与 StartupPageOptions 同一口径（WinRT 向量只认 ObservableCollection）。</summary>
     public ObservableCollection<CloseActionOption> CloseActionOptions { get; } = [.. CloseActions.Choices];
 
@@ -102,6 +110,8 @@ public partial class AppSettingsViewModel : ObservableObject
     public partial bool AutoStartEnabled { get; set; }
 
     partial void OnTrayEnabledChanged(bool value) => TrayIcon.SetEnabled(value);
+
+    partial void OnMessageNotificationEnabledChanged(bool value) => NotificationState.Enabled = value;
 
     partial void OnAutoStartEnabledChanged(bool value)
     {
@@ -910,6 +920,9 @@ public partial class AppSettingsViewModel : ObservableObject
     {
         StartupPage = string.IsNullOrEmpty(settings.StartupPage) ? "Featured" : settings.StartupPage;
         TrayEnabled = settings.TrayEnabled;
+        MessageNotificationEnabled = settings.MessageNotificationEnabled;
+        // 灌值时若与旧值相同，ObservableProperty 不会抬变更钩子，闸要显式对一次
+        NotificationState.Enabled = settings.MessageNotificationEnabled;
         // 认不出来的 Tag 收敛回「每次询问」，别让手改过的 json 把确认框永久关掉
         CloseAction = CloseActions.Find(settings.CloseAction).Tag;
         // 自启只认注册表：这一拍是读，不算用户表态，别顺手去写 Run 项
@@ -981,6 +994,7 @@ public partial class AppSettingsViewModel : ObservableObject
     {
         settings.StartupPage = StartupPage;
         settings.TrayEnabled = TrayEnabled;
+        settings.MessageNotificationEnabled = MessageNotificationEnabled;
         settings.CloseAction = CloseAction;
         // AutoStartEnabled 不写：它的正档在注册表，见属性注释
         settings.Theme = Theme;

@@ -310,6 +310,14 @@ public sealed partial class MainWindow : Window
         // 沉浸态跨控件共享：舞台那颗按钮翻状态，这里收顶栏、藏侧边栏、亮左上角关闭按钮
         Chrome.ImmersiveChanged += ApplyImmersive;
 
+#if !HAS_UNO
+        // 桌面通知的静默规则要认「窗口在不在前台」。Window.Activated 是 UI 线程抬的，
+        // 这里只写一枚无锁字段，后台线程的推送服务读它即可，不去跨线程问 Window。
+        // Skia 档既不发系统通知，Window 上也没有这枚事件，整段不编。
+        Activated += (_, e) =>
+            NotificationState.WindowActive = e.WindowActivationState != WindowActivationState.Deactivated;
+#endif
+
         // 主窗口关掉时把小窗一起收掉：它挂着那条播放器，留着就成一个没有回处的窗口。
         // 当前号的会话与 guard 材料也在这儿落一次——切号过程中攒的新 cookie 不该只留在内存里。
         Closed += (_, _) =>
@@ -322,6 +330,8 @@ public sealed partial class MainWindow : Window
             RootLayout.Loaded -= OnRootLayoutLoadedForHotkeyPrompt;
             GlobalHotkeys.Dispose();
             TrayIcon.Dispose();   // 通知区图标先于窗口消失，别留一枚点了没反应的死图标
+            DesktopNotificationService.Shutdown();   // 释放 COM 服务器；不 Close 任何窗口，避开 XamlIsland::Close 的 tap
+            NotificationState.WindowActive = false;
 #endif
             VideoDiskCache.Flush();
             Douyin.Feed.PersistCurrentAccountNow();
@@ -686,7 +696,11 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>缩到托盘：窗口只是 Hide，HWND、播放管线、消息子类都还活着，托盘左键能捞回来。</summary>
-    internal void HideToTray() => AppWindow.Hide();
+    internal void HideToTray()
+    {
+        AppWindow.Hide();
+        NotificationState.WindowActive = false;
+    }
 
     /// <summary>托盘左键/菜单「显示主窗口」：先 Show，最小化那档再 Restore，最后 Activate。</summary>
     internal void RestoreFromTray()
@@ -698,6 +712,7 @@ public sealed partial class MainWindow : Window
         }
 
         Activate();
+        NotificationState.WindowActive = true;
     }
 
     /// <summary>托盘菜单「退出」与确认框「退出程序」共用的出口：放行一次真正的 Close，让 Closed 里的清理照跑。</summary>
@@ -983,6 +998,41 @@ public sealed partial class MainWindow : Window
         _ = MessagesLayer.OpenAsync();
     }
 
+    /// <summary>系统通知被点：唤醒窗口后展开头像菜单里那面互动通知面板。</summary>
+    public void ShowNotices() => OnNoticesRequested();
+
+    /// <summary>
+    /// 系统通知被点：按 conversationId 打开对应会话。
+    /// 现有 <c>OpenChatAsync</c> 只吃 MessageRow，冷启动时会话列表可能还没拉回来，
+    /// 所以先开面板（内部会 LoadAsync），再短时等那一行出现；够不着就只停在列表，不报错、不弹框。
+    /// </summary>
+    public async Task OpenConversationByIdAsync(string conversationId)
+    {
+        if (string.IsNullOrEmpty(conversationId) || !Douyin.Feed.IsLoggedIn)
+        {
+            return;
+        }
+
+        MessagesSplit.IsPaneOpen = true;
+        await MessagesLayer.OpenAsync();
+
+        for (int i = 0; i < 40; i++)
+        {
+            foreach (MessageRow row in MessagesLayer.Messages.Rows)
+            {
+                if (string.Equals(row.Conversation.Id, conversationId, StringComparison.Ordinal))
+                {
+                    // 走面板那条完整入口：它除了开聊天，还会把虚拟化列表按到最新一条。
+                    // 直接调 VM.OpenChatAsync 会停在重建后的最顶上。
+                    await MessagesLayer.OpenConversationAsync(row);
+                    return;
+                }
+            }
+
+            await Task.Delay(200);
+        }
+    }
+
     /// <summary>头像菜单「通知」打开的面板：与账号菜单同一处锚点，挂在账号格下面。</summary>
     private Flyout? _noticesFlyout;
 
@@ -1014,8 +1064,10 @@ public sealed partial class MainWindow : Window
             _noticesFlyout.ShouldConstrainToRootBounds = true;
 #endif
             _noticesFlyout.Opened += OnNoticesFlyoutOpened;
+            _noticesFlyout.Closed += (_, _) => NotificationState.NoticesVisible = false;
         }
 
+        NotificationState.NoticesVisible = true;
         _noticesFlyout.ShowAt(AccountBadgeHost);
     }
 

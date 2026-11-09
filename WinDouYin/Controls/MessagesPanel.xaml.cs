@@ -188,6 +188,17 @@ public sealed partial class MessagesPanel : UserControl
             return;
         }
 
+        await OpenConversationAsync(row);
+    }
+
+    /// <summary>
+    /// 从外部（系统通知点击）按会话行进聊天窗。必须走这一条，不能直接调
+    /// <c>Messages.OpenChatAsync</c>：那一发只把 ChatRows 重灌一遍，虚拟化列表重建后视口会停在
+    /// 最顶上（看着像"跳到了很旧的消息"）；<c>ScrollChatToEnd</c> + <c>SnapChatToBottom</c>
+    /// 才是把最新一条按进视口的那一手，本来只挂在点会话行这条路上。
+    /// </summary>
+    public async Task OpenConversationAsync(MessageRow row)
+    {
         PickerFlyout.Hide();
         StopFlash();
         await Messages.OpenChatAsync(row);

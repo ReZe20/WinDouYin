@@ -607,6 +607,12 @@
   <data name="Settings_TrayEnabled.Description" xml:space="preserve">
     <value>通知区常驻一枚图标；点关闭窗口时先问是缩到托盘还是退出。关掉后撤下图标，关闭按钮恢复成直接退出。</value>
   </data>
+  <data name="Settings_MessageNotification.Header" xml:space="preserve">
+    <value>桌面消息通知</value>
+  </data>
+  <data name="Settings_MessageNotification.Description" xml:space="preserve">
+    <value>收到私信或新的赞、评论、粉丝、@ 时，在 Windows 通知中心弹一条提醒；通知上可以直接快速回复或标记已读。正看着那个会话或通知面板时不弹。关闭后应用内的红点与未读数字照常。</value>
+  </data>
   <data name="Settings_AutoStart.Header" xml:space="preserve">
     <value>开机自启</value>
   </data>

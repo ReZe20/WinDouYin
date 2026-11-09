@@ -1508,6 +1508,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <summary>点会话 → 进聊天窗，先拉最新一页（50 条）。</summary>
     public async Task OpenChatAsync(MessageRow row)
     {
+        // 后台线程的桌面通知服务靠这枚字段判断「正看着这个会话就别弹」
+        NotificationState.OpenConversationId = row.Conversation.Id;
         // 换会话前把两个"挂在输入框上的状态"收掉：多选命令条与引用条都是这一屏的事，
         // 留到下一个会话里就是拿着 A 会话的勾选去操作 B 会话。
         ExitSelect();
@@ -1780,6 +1782,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <summary>收起聊天窗回会话列表（数据留在 Rows，不重新拉）。</summary>
     public void CloseChat()
     {
+        NotificationState.OpenConversationId = null;
         ExitSelect();
         CancelReply();
         ExitMerge();
@@ -1797,6 +1800,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <summary>退出登录 / 面板重开：整块清掉，别把上一个号的消息留在内存里。</summary>
     public void Reset()
     {
+        NotificationState.OpenConversationId = null;
         ExitSelect();
         CancelReply();
         ExitMerge();

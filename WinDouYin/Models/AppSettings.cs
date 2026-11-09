@@ -21,6 +21,15 @@ public class AppSettings
     public bool TrayEnabled { get; set; } = true;
 
     /// <summary>
+    /// 桌面消息通知：私信与互动消息（赞/评论/粉丝/@）进来时往 Windows 通知中心弹一条 Toast。
+    /// 只管「弹不弹」，不影响托盘图标、应用内红点与未读账。默认开。
+    /// 未打包应用走 Windows App SDK 的 AppNotificationManager，消费方 <c>Service\DesktopNotificationService</c>；
+    /// Uno/Skia 档没有系统通知，设置页那张卡会收起。
+    /// 本机行为，不属于配置预设——切预设时由 <c>KeepInterfaceState</c> 保留当前值。
+    /// </summary>
+    public bool MessageNotificationEnabled { get; set; } = true;
+
+    /// <summary>
     /// 点关闭按钮时怎么办，Tag 见 <see cref="CloseActions"/>：<c>Ask</c>（默认，每次弹三选）/
     /// <c>Tray</c>（直接缩托盘）/ <c>Exit</c>（直接退出）。由关窗确认框里的「记住此选项」写入，
     /// 设置→程序「关闭窗口时」可随时改回来。<see cref="TrayEnabled"/> 关掉时这一枚不生效（X 照常直接退出）。

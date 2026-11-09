@@ -303,6 +303,11 @@ namespace WinDouYin
                 Log("Activate 已调");
 
 #if !HAS_UNO
+                // 系统通知要在 UI 线程上注册（激活回调要借这条 DispatcherQueue 切回来），
+                // 也得等主窗构造完，通知被点时才有窗口可唤醒。webprobe 那一支提前 return，不注册。
+                DesktopNotificationService.Initialize();
+                NotificationState.WindowActive = true;
+
                 // 开机自启（Run 项带 --tray）拉起来的这一程：主窗不露脸，只留托盘图标。
                 // 托盘开关关掉时忽略这个参数，免得开了自启却找不到窗口；手动启动不带参数，照常开窗。
                 if (_window is MainWindow shell
@@ -337,6 +342,10 @@ namespace WinDouYin
                     root.Loaded += (_, _) => LogOnce("根元素 Loaded");
                 }
 
+#if !HAS_UNO
+                // 冷启动时点击通知可能比建窗还早，会话 id 先存在服务里；主链走完再补一次定位
+                DesktopNotificationService.FlushPending();
+#endif
                 Heartbeat();
             }
             catch (Exception ex)

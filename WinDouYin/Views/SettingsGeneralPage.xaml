@@ -69,6 +69,15 @@
                 <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.TrayEnabled, Mode=TwoWay}" />
             </controls:SettingsCard>
 
+            <controls:SettingsCard x:Name="MessageNotificationCard"
+                                   x:Uid="Settings_MessageNotification"
+                                   Margin="0,0,0,10">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE715;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.MessageNotificationEnabled, Mode=TwoWay}" />
+            </controls:SettingsCard>
+
             <controls:SettingsCard x:Name="AutoStartCard"
                                    x:Uid="Settings_AutoStart"
                                    Margin="0,0,0,10">
