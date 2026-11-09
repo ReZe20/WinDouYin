@@ -302,6 +302,18 @@ namespace WinDouYin
                 _window.Activate();
                 Log("Activate 已调");
 
+#if !HAS_UNO
+                // 开机自启（Run 项带 --tray）拉起来的这一程：主窗不露脸，只留托盘图标。
+                // 托盘开关关掉时忽略这个参数，免得开了自启却找不到窗口；手动启动不带参数，照常开窗。
+                if (_window is MainWindow shell
+                    && argv.Contains(StartupRegistration.TrayArgument, StringComparer.Ordinal)
+                    && ViewModel.AppSettingsVM.TrayEnabled)
+                {
+                    shell.HideToTray();
+                    Log("自启：主窗已隐藏，托盘常驻");
+                }
+#endif
+
                 // 建窗之后再给根元素刷一次（次序照 WE Tool）：应用级那一枚只管"第一帧与弹层的基线"，
                 // 运行期真正让整棵树翻档靠的是根上的 RequestedTheme，两者都要有。
                 ApplyTheme();

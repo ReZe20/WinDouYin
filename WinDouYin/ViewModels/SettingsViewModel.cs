@@ -141,4 +141,29 @@ public partial class SettingsViewModel : ObservableObject
             Interlocked.Exchange(ref _saveGuard, 0);
         }
     }
+
+    /// <summary>
+    /// 关窗确认里勾了「记住此选项」又点了「退出程序」时用：那一拍进程马上就结束，
+    /// 等不到 <see cref="SaveAsync"/> 的 500ms 防抖。这里取消待写、跳过延时，把当前 VM 值
+    /// 直接写回模型并落盘；与防抖那笔共用同一把信号量，不会两笔对着同一个文件写。
+    /// </summary>
+    public async Task FlushAsync()
+    {
+        if (_isBatchUpdating)
+        {
+            return;
+        }
+
+        _saveCts?.Cancel();
+        await _saveSemaphore.WaitAsync();
+        try
+        {
+            AppSettingsVM.SaveTo(_settings);
+            await _configService.SaveAsync(_settings);
+        }
+        finally
+        {
+            _saveSemaphore.Release();
+        }
+    }
 }

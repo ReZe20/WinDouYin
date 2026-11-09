@@ -59,6 +59,44 @@
                 </ComboBox>
             </controls:SettingsCard>
 
+            <!-- 托盘与自启：两张卡在 Skia 档由 code-behind 收起（那一档没有 Win32 通知区与 Run 项）。 -->
+            <controls:SettingsCard x:Name="TrayEnabledCard"
+                                   x:Uid="Settings_TrayEnabled"
+                                   Margin="0,0,0,10">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE8B7;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.TrayEnabled, Mode=TwoWay}" />
+            </controls:SettingsCard>
+
+            <controls:SettingsCard x:Name="AutoStartCard"
+                                   x:Uid="Settings_AutoStart"
+                                   Margin="0,0,0,10">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE713;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.AutoStartEnabled, Mode=TwoWay}" />
+            </controls:SettingsCard>
+
+            <!-- 关窗三选里勾过「记住此选项」之后，这里是唯一的回改入口：选「每次询问」就把确认框请回来。
+                 托盘关掉时这枚下拉不起作用（X 照常直接退出），描述里写明。 -->
+            <controls:SettingsCard x:Name="CloseActionCard"
+                                   x:Uid="Settings_CloseAction"
+                                   Margin="0,0,0,10">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE711;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ComboBox MinWidth="150"
+                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.CloseActionOptions}"
+                          SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedCloseAction, Mode=TwoWay}">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="root:CloseActionOption">
+                            <TextBlock Text="{x:Bind DisplayName}" />
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+            </controls:SettingsCard>
+
             <!-- 内存：档位决定治理器总预算与页面池上限；候场预载是"换台快"与"少一条解码管线"之间的取舍。
                  读数与「立即释放内存」放在同一张卡里：先看见再动手，不让人盲按。 -->
             <controls:SettingsCard x:Name="MemoryTierCard"
