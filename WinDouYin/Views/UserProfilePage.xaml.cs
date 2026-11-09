@@ -74,61 +74,14 @@ public sealed partial class UserProfilePage : Page
     public UserProfileViewModel ViewModel { get; } = new();
 
     /// <summary>
-    /// 顶栏搜索框停在本页时只搜「已经加载进来的这些卡」（2026-11-02 拍板 1甲：滤本地，不发服务端那一发；
-    /// 官方也只在本人页工具行摆「搜索 Ta 的作品」，他人页根本没有这一枚，那一发的端点我们还没逆向）。
-    /// 四本账按当下页签各亮一本：作品 / 喜欢 / 观看历史 / 收藏视频共用 <see cref="UserProfileViewModel.Posts"/>，
-    /// 合集与短剧共用 <see cref="UserProfileViewModel.Mixes"/>，收藏音乐一份，收藏夹格一份——
-    /// 所以搜得到的范围就是眼下这一档翻到的那些条，没翻到的页不在候选里。
+    /// 顶栏搜索框停在本页时的本地命中（2026-11-02 拍板 1甲：滤本地，不发服务端那一发）。
+    /// 范围是**所有已经加载过的账**，不只当前页签那一本——站在观看历史档时也要搜得到「喜欢」里的东西，
+    /// 实现见 <see cref="UserProfileViewModel.SearchLoaded"/>。没翻到过的页不在候选里。
     /// </summary>
-    internal List<ScopedSearchHit> SearchLoaded(string query)
-    {
-        string word = (query ?? string.Empty).Trim();
-        var hits = new List<ScopedSearchHit>();
-        if (word.Length == 0)
-        {
-            return hits;
-        }
+    internal List<ScopedSearchHit> SearchLoaded(string query) => ViewModel.SearchLoaded(query);
 
-        void Add(string haystack, string title, string subtitle, object row)
-        {
-            if (hits.Count >= ScopedHitCap)
-            {
-                return;   // 面板封顶十二行：号上翻了几百条、又搜个「1」这种短词时，弹层不该长成一面墙
-            }
-
-            if (title.Length > 0 && haystack.Contains(word, StringComparison.OrdinalIgnoreCase))
-            {
-                hits.Add(new ScopedSearchHit(title, subtitle, row));
-            }
-        }
-
-        foreach (UserProfilePostRow row in ViewModel.Posts)
-        {
-            Add(row.Desc + " " + row.Card.Author, row.Desc, Join(
-                row.WatchedAtText.Length > 0 ? row.WatchedAtText : row.PublishedText,
-                row.LikeText.Length > 0 ? row.LikeText + "赞" : string.Empty), row);
-        }
-
-        foreach (UserProfileMixRow row in ViewModel.Mixes)
-        {
-            Add(row.Name + " " + row.Desc, row.Name, Join(row.BadgeText, row.EpisodeText), row);
-        }
-
-        foreach (UserProfileMusicRow row in ViewModel.Musics)
-        {
-            Add(row.Title + " " + row.Author, row.Title, row.Author, row);
-        }
-
-        foreach (UserProfileCollectFolderRow row in ViewModel.CollectFolders)
-        {
-            Add(row.Name, row.Name, row.CountText, row);
-        }
-
-        return hits;
-    }
-
-    /// <summary>眼下能搜的条数（四本账之和）：段标题那句「本页已加载的内容（共 N 条）」用它，让人看得见这一面的边界在哪。</summary>
-    internal int LoadedCount => ViewModel.Posts.Count + ViewModel.Mixes.Count + ViewModel.Musics.Count + ViewModel.CollectFolders.Count;
+    /// <summary>眼下能搜的条数（所有已加载账之和）：段标题那句「共 N 条」用它，让人看得见这一面的边界。</summary>
+    internal int LoadedCount => ViewModel.LoadedCount;
 
     /// <summary>
     /// 把命中的那一条滚进视口，并交出它当下那一格元素——宿主窗口按它的矩形摆落点圈。
@@ -170,9 +123,6 @@ public sealed partial class UserProfilePage : Page
         return target;
     }
 
-    /// <summary>副文案那几段按有没有货拼，空段不留分隔点（否则会看见「 · 」开头的一截）。</summary>
-    private static string Join(params string[] parts) => string.Join(" · ", parts.Where(p => p.Length > 0));
-
     /// <summary>
     /// 骨架屏的占位格子（模板不读内容，只用来撑出 8 格）：列数与卡宽不由这里管，
     /// 四台替身各挂一套与真列表同参数的 UniformGridLayout，窗口多宽就排几列。
@@ -185,9 +135,6 @@ public sealed partial class UserProfilePage : Page
     /// </summary>
     private const int SkeletonPulseCycleMs = 1600;
 
-    /// <summary>顶栏搜索框在本页最多端几条命中（与抖音那一面的十条同量级，本页还要多给两条因为一行只装一条）。</summary>
-    private const int ScopedHitCap = 12;
-
     private Storyboard? _skeletonPulse;
     private bool _skeletonActive;
 
@@ -196,6 +143,15 @@ public sealed partial class UserProfilePage : Page
 
     /// <summary>当前页是不是底部「账号」的本人模式——主窗口用它避免重复导航与登录后刷新。</summary>
     public bool IsSelfProfile => ViewModel.IsSelfProfile;
+
+    /// <summary>
+    /// 顶部搜索要不要走「本人那一套范围」（作品 / 喜欢 / 收藏 / 观看历史四档）：本人页**且已登录**才是。
+    /// 未登录时那条历史端点（本账号看过的视频）读不出任何东西，不给入口好过给一个必然报错的入口。
+    /// </summary>
+    public bool CanSearchHistory => IsSelfProfile && ViewModel.SelfLoginGateVisibility == Visibility.Collapsed;
+
+    /// <summary>搜索页那三档本地账要的料：作品 / 喜欢 / 收藏视频，只装已经翻到过的卡。</summary>
+    internal ProfileSearchSnapshot SearchSnapshot() => ViewModel.SearchSnapshot();
 
     private string _secUid = string.Empty;
     private bool _selfLoaded;

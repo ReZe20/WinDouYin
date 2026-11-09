@@ -364,6 +364,18 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
     private bool _hasMore;
     private string _status = string.Empty;
 
+    /// <summary>
+    /// 本次搜索是不是「本人账号页」那一面：是的话页签换成作品/喜欢/收藏/观看历史四档
+    /// （顶部搜索框按页面定范围）。别的页面进来没有这四档——范围不同不是"搜了没结果"，别拿空态糊过去。
+    /// </summary>
+    private bool _personalScope;
+
+    /// <summary>本人页带过来的三本账（作品/喜欢/收藏）；他人页与全局搜索时是 null。</summary>
+    private ProfileSearchSnapshot? _snapshot;
+
+    /// <summary>结果头文案：历史档是服务端那句「找到你最近看过的 N 个相关视频」，本地三档是我们自己算的数。</summary>
+    private string _scopeHeaderText = string.Empty;
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public ObservableCollection<SearchResultRow> Results { get; } = [];
@@ -402,6 +414,56 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
     /// <summary>视频类页签（综合/视频）共用卡片网格；用户页签走整宽行卡。</summary>
     public bool IsUserTab => _kind == SearchKind.User;
 
+    /// <summary>「观看历史」档：卡片模板与视频那两档同一套，只是端点与头文案不同。</summary>
+    public bool IsHistoryTab => _kind == SearchKind.History;
+
+    /// <summary>本人页带过来的三档（作品/喜欢/收藏）：不联网，在快照里过滤。</summary>
+    public bool IsLocalTab => _kind is SearchKind.Works or SearchKind.Likes or SearchKind.Favorites;
+
+    /// <summary>本人页那四档（作品/喜欢/收藏/观看历史）——导航与范围切换都按它判。</summary>
+    public bool IsPersonalTab => IsHistoryTab || IsLocalTab;
+
+    /// <summary>本次搜索是不是本人账号页那一面（由页面在导航时设）。</summary>
+    public bool PersonalScope => _personalScope;
+
+    /// <summary>
+    /// 结果头文案：历史档是服务端那句「找到你最近看过的 N 个相关视频（仅你可搜）」，计数归它；
+    /// 作品/喜欢/收藏三档是我们按快照算的「已加载 N 条、匹配 M 条」。别的档没有这一行。
+    /// </summary>
+    public string ScopeHeaderText => _scopeHeaderText;
+
+    public Visibility ScopeHeaderVisibility =>
+        IsPersonalTab && _scopeHeaderText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>
+    /// 页面在导航到本页时设一次：从本人账号页发起 = true 并带上三本账的快照，别的页面 = false（快照为 null）。
+    /// 关掉时若正停在本人页那几档，退回综合档——范围收窄后那几档不该还亮着。
+    /// </summary>
+    public void SetPersonalScope(bool on, ProfileSearchSnapshot? snapshot)
+    {
+        _snapshot = snapshot;
+        if (_personalScope == on)
+        {
+            return;
+        }
+
+        _personalScope = on;
+        Notify(nameof(PersonalScope));
+        if (!on && IsPersonalTab)
+        {
+            _ = SetKindAsync(SearchKind.General);
+        }
+    }
+
+    /// <summary>本档的本地账（作品/喜欢/收藏），别的档是空表。</summary>
+    private IReadOnlyList<VideoCard> LocalSource => _kind switch
+    {
+        SearchKind.Works => _snapshot?.Works ?? [],
+        SearchKind.Likes => _snapshot?.Likes ?? [],
+        SearchKind.Favorites => _snapshot?.Favorites ?? [],
+        _ => [],
+    };
+
     public Visibility MultiViewVisibility => IsUserTab || !_multiColumn ? Visibility.Collapsed : Visibility.Visible;
 
     public Visibility SingleViewVisibility => IsUserTab || _multiColumn ? Visibility.Collapsed : Visibility.Visible;
@@ -436,10 +498,15 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
     /// <summary>
     /// 空页分两种：真没结果，和回包明说的 <c>search_nil_type</c>（实测 <c>verify_check</c>＝有货也不给，
     /// 这一档被挡在验证之外）。混着报会让人白找——2026-10-20 那次搜索全空就是这么被误判成端点坏了的。
+    ///
+    /// 作品/喜欢/收藏三档在这之外还多一种"这本账压根没翻过"的空，但**不往界面上写**：
+    /// 用户要的是"搜一下"，不是被指使回主页先把那一栏点开（2026-11-09 22:02 拍板删掉那句提示）。
     /// </summary>
-    private string EmptyReason => _nilType.Length == 0
-        ? "没搜到相关内容"
-        : $"这一档被抖音挡在验证之外（{_nilType}），过几分钟再搜";
+    private string EmptyReason => IsHistoryTab
+        ? "没有找到相关视频 · 换个关键词试试"
+        : _nilType.Length == 0
+            ? "没搜到相关内容"
+            : $"这一档被抖音挡在验证之外（{_nilType}），过几分钟再搜";
 
     public Visibility EmptyVisibility => EmptyText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -546,10 +613,13 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
         _ids.Clear();
         Results.Clear();
         UserResults.Clear();
+        _scopeHeaderText = string.Empty;
         _status = "正在搜索…";
         Notify(nameof(StatusText));
         Notify(nameof(EmptyText));
         Notify(nameof(EmptyVisibility));
+        Notify(nameof(ScopeHeaderText));
+        Notify(nameof(ScopeHeaderVisibility));
         NotifyViewFlags();
         return LoadPageAsync(_gen);
     }
@@ -569,6 +639,14 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
             Notify(nameof(LoadingVisibility));
             Notify(nameof(EmptyVisibility));
 
+            // 作品/喜欢/收藏：账是本人页带过来的，一算就完（没有翻页、也不发请求）。
+            // 放在取数分支前：这三档压根不该走到 SearchAsync/SearchUsersAsync 那一套。
+            if (IsLocalTab)
+            {
+                LoadLocalPage();
+                return;
+            }
+
             string query = _refine.Length > 0 ? _keyword + " " + _refine : _keyword;
             var request = new SearchQuery(
                 _kind, query, _cursor, PageSize, _searchId, _sortType, _publishTime, _multiColumn);
@@ -583,7 +661,22 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
             string error = string.Empty;
             try
             {
-                if (_kind == SearchKind.User)
+                if (_kind == SearchKind.History)
+                {
+                    // 观看历史搜索：home/search/item + search_channel=aweme_viewed_video（服务端只在本账号
+                    // 看过的视频里过滤）。结果卡没有 aweme_date，卡片模板那行"看过 · 时间"自然收起。
+                    HistorySearchPage page = await Task.Run(
+                        () => Douyin.Feed.HistorySearchAsync(_keyword, _cursor, PageSize, _searchId, CancellationToken.None));
+                    cards = page.Items;
+                    nextCursor = page.Cursor;
+                    nextHasMore = page.HasMore;
+                    nextSearchId = page.SearchId;
+                    if (page.HeaderText.Length > 0)
+                    {
+                        _scopeHeaderText = page.HeaderText;
+                    }
+                }
+                else if (_kind == SearchKind.User)
                 {
                     SearchUserPage page = await Task.Run(
                         () => Douyin.Feed.SearchUsersAsync(request, CancellationToken.None));
@@ -671,6 +764,8 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
                 : $"已取 {shown} 条" + (_hasMore ? " · 继续下滑加载更多" : " · 到底了");
             Notify(nameof(StatusText));
             Notify(nameof(HasMore));
+            Notify(nameof(ScopeHeaderText));
+            Notify(nameof(ScopeHeaderVisibility));
         }
         finally
         {
@@ -685,6 +780,44 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
             Notify(nameof(EmptyVisibility));
             _loadLock.Release();
         }
+    }
+
+    /// <summary>
+    /// 作品/喜欢/收藏三档：在本页带来的快照里按关键词过滤（标题 + 作者名，忽略大小写）。
+    /// 一页装下全部命中——这三本账本来就只是"主页翻到过的那几屏"，没有续页可言。
+    /// 不摆"已加载 N 条 / 只搜已加载的部分"这类说明：这一档看起来就该和别的档一样，
+    /// 是个普通的搜索结果页（边界在代码注释与 HANDOVER 里记着，界面不提示）。
+    /// </summary>
+    private void LoadLocalPage()
+    {
+        IReadOnlyList<VideoCard> source = LocalSource;
+        int matched = 0;
+        foreach (VideoCard card in source)
+        {
+            if (!card.Desc.Contains(_keyword, StringComparison.OrdinalIgnoreCase)
+                && !card.Author.Contains(_keyword, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (card.Id.Length == 0 || !_ids.Add(card.Id))
+            {
+                continue;
+            }
+
+            Results.Add(new SearchResultRow(card));
+            matched++;
+        }
+
+        _hasMore = false;
+        _cursor = 0;
+        _nilType = string.Empty;
+        _scopeHeaderText = string.Empty;
+        _status = matched > 0 ? $"共 {matched} 条" : EmptyReason;
+        Notify(nameof(StatusText));
+        Notify(nameof(HasMore));
+        Notify(nameof(ScopeHeaderText));
+        Notify(nameof(ScopeHeaderVisibility));
     }
 
     private void RebuildChips()
@@ -721,6 +854,7 @@ public sealed partial class SearchViewModel : INotifyPropertyChanged
         Notify(nameof(ChipsVisibility));
         Notify(nameof(ColumnToggleVisibility));
         Notify(nameof(FilterVisibility));
+        Notify(nameof(ScopeHeaderVisibility));
     }
 
     private void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));

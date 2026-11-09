@@ -122,6 +122,9 @@ public sealed class StubFeed : IDouyinFeed
     public Task<WatchHistoryPage> HistoryPageAsync(long maxCursor, int count, CancellationToken ct) =>
         Task.FromResult(new WatchHistoryPage([], new Dictionary<string, long>(), 0, false));
 
+    public Task<HistorySearchPage> HistorySearchAsync(string keyword, long offset, int count, string searchId, CancellationToken ct) =>
+        Task.FromResult(new HistorySearchPage([], 0, false, string.Empty));
+
     public Task<(bool Ok, string Note)> HistoryWriteAsync(string awemeId, string authorId, string preItemId, CancellationToken ct) =>
         Task.FromResult((false, Msg));
 

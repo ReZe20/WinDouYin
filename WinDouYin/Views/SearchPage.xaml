@@ -311,8 +311,11 @@
                           Visibility="{x:Bind ViewModel.LoadingVisibility, Mode=OneWay}" />
         </Grid>
 
-        <!-- 页签与工具条都在 Pivot 这一行：左边系统页签（综合/视频/用户），RightHeader 放视图与筛选。
-             Pivot 只当页签条用，三枚 PivotItem 不挂内容——结果区是共享的一整块，切页签换的是账面不是控件树。
+        <!-- 页签与工具条都在 Pivot 这一行：左边系统页签，RightHeader 放视图与筛选。
+             Pivot 只当页签条用，PivotItem 不挂内容——结果区是共享的一整块，切页签换的是账面不是控件树。
+             七枚页签**全部静态列在这里**，按范围只把该有的那几枚放进 Items（见 ApplyScopeTabs）：
+             · 抖音全局（首页/精选/消息…）：综合 / 视频 / 用户；
+             · 本人账号页：作品 / 喜欢 / 收藏 / 观看历史（顶部搜索框范围按发起页定）。
              直播页签接口实测有回包（data[].lives 14 条），但应用还没有直播播放，不摆这枚进不去的页签。 -->
         <Pivot x:Name="Tabs" Grid.Row="1">
             <Pivot.RightHeader>
@@ -375,10 +378,24 @@
                 </StackPanel>
             </Pivot.RightHeader>
 
-            <PivotItem x:Uid="Search_General" />
-            <PivotItem x:Uid="Search_Videos" />
-            <PivotItem x:Uid="Search_Users" />
+            <PivotItem x:Name="GeneralTab" x:Uid="Search_General" Tag="general" />
+            <PivotItem x:Name="VideoTab" x:Uid="Search_Videos" Tag="video" />
+            <PivotItem x:Name="UserTab" x:Uid="Search_Users" Tag="user" />
+            <PivotItem x:Name="WorksTab" x:Uid="Search_Works" Tag="works" />
+            <PivotItem x:Name="LikesTab" x:Uid="Search_Likes" Tag="likes" />
+            <PivotItem x:Name="FavoritesTab" x:Uid="Search_Favorites" Tag="favorites" />
+            <PivotItem x:Name="HistoryTab" x:Uid="Search_History" Tag="history" />
         </Pivot>
+
+        <!-- 结果头文案：只有观看历史档有——服务端那句「找到你最近看过的 N 个相关视频（仅你可搜）」。
+             作品/喜欢/收藏三档不摆说明（不提示"去主页先加载"之类），与下面那排相关词同一行、互斥。 -->
+        <TextBlock Grid.Row="2"
+                   Margin="0,0,0,12"
+                   Text="{x:Bind ViewModel.ScopeHeaderText, Mode=OneWay}"
+                   Style="{StaticResource CaptionTextBlockStyle}"
+                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                   TextTrimming="CharacterEllipsis"
+                   Visibility="{x:Bind ViewModel.ScopeHeaderVisibility, Mode=OneWay}" />
 
         <!-- 相关词整排（回包 guide_search_words[]）：每枚都是系统 ToggleButton，选中态就是 IsChecked，
              悬停/按下/焦点矩形全是控件自带；点一枚把关键词改成「词 该词」重搜 -->
@@ -442,57 +459,65 @@
                                             Tag="{x:Bind Id}"
                                             Click="OnCardClick">
                                         <StackPanel>
-                                            <Grid Height="164"
-                                                  Background="{ThemeResource ControlFillColorSecondaryBrush}">
-                                                <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
+                                            <!-- 封面必须自带圆角：Button 的 CornerRadius 不会裁剪内容，裸 Grid 里的
+                                                 Image 会以直角顶出去（卡面顶部两角变成直角，2026-11-09 截图实锤）。
+                                                 只圆上两角——下沿紧接信息区，圆了会在卡片底色上露出两个缺口。
+                                                 数值与 ControlCornerRadius 同档（系统默认 4），贴边摆放时
+                                                 比卡片外圆角少让开 1px 描边，肉眼看不出。 -->
+                                            <Border Height="164"
+                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                    CornerRadius="4,4,0,0">
+                                                <Grid>
+                                                    <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
 
-                                                <StackPanel Orientation="Horizontal"
-                                                            Margin="8,0,0,8"
-                                                            HorizontalAlignment="Left"
+                                                    <StackPanel Orientation="Horizontal"
+                                                                Margin="8,0,0,8"
+                                                                HorizontalAlignment="Left"
+                                                                VerticalAlignment="Bottom"
+                                                                IsHitTestVisible="False">
+                                                        <FontIcon Width="20"
+                                                                  Height="20"
+                                                                  FontSize="14"
+                                                                  Glyph="&#xEB51;"
+                                                                  Foreground="White"
+                                                                  HorizontalAlignment="Center"
+                                                                  VerticalAlignment="Center" />
+                                                        <TextBlock Text="{x:Bind LikeText}"
+                                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                                   Foreground="White"
+                                                                   VerticalAlignment="Center" />
+                                                    </StackPanel>
+
+                                                    <Border Height="20"
+                                                            Padding="6,0,6,0"
+                                                            Margin="0,0,8,8"
+                                                            HorizontalAlignment="Right"
                                                             VerticalAlignment="Bottom"
-                                                            IsHitTestVisible="False">
-                                                    <FontIcon Width="20"
-                                                              Height="20"
-                                                              FontSize="14"
-                                                              Glyph="&#xEB51;"
-                                                              Foreground="White"
-                                                              HorizontalAlignment="Center"
-                                                              VerticalAlignment="Center" />
-                                                    <TextBlock Text="{x:Bind LikeText}"
-                                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                                               Foreground="White"
-                                                               VerticalAlignment="Center" />
-                                                </StackPanel>
+                                                            Background="#B3000000"
+                                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                            Visibility="{x:Bind DurationVisibility}">
+                                                        <TextBlock Text="{x:Bind DurationText}"
+                                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                                   Foreground="White"
+                                                                   VerticalAlignment="Center" />
+                                                    </Border>
 
-                                                <Border Height="20"
-                                                        Padding="6,0,6,0"
-                                                        Margin="0,0,8,8"
-                                                        HorizontalAlignment="Right"
-                                                        VerticalAlignment="Bottom"
-                                                        Background="#B3000000"
-                                                        CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                        Visibility="{x:Bind DurationVisibility}">
-                                                    <TextBlock Text="{x:Bind DurationText}"
-                                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                                               Foreground="White"
-                                                               VerticalAlignment="Center" />
-                                                </Border>
-
-                                                <!-- 图文帖：「图文」标放封面左上 -->
-                                                <Border Height="20"
-                                                        Padding="6,0,6,0"
-                                                        Margin="8,8,0,0"
-                                                        HorizontalAlignment="Left"
-                                                        VerticalAlignment="Top"
-                                                        Background="#B3000000"
-                                                        CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                        Visibility="{x:Bind ImageBadgeVisibility}">
-                                                    <TextBlock x:Uid="Search_ImagePost"
-                                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                                               Foreground="White"
-                                                               VerticalAlignment="Center" />
-                                                </Border>
-                                            </Grid>
+                                                    <!-- 图文帖：「图文」标放封面左上 -->
+                                                    <Border Height="20"
+                                                            Padding="6,0,6,0"
+                                                            Margin="8,8,0,0"
+                                                            HorizontalAlignment="Left"
+                                                            VerticalAlignment="Top"
+                                                            Background="#B3000000"
+                                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                            Visibility="{x:Bind ImageBadgeVisibility}">
+                                                        <TextBlock x:Uid="Search_ImagePost"
+                                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                                   Foreground="White"
+                                                                   VerticalAlignment="Center" />
+                                                    </Border>
+                                                </Grid>
+                                            </Border>
 
                                             <StackPanel Padding="12" Spacing="6">
                                                 <TextBlock x:Name="CardTitle"

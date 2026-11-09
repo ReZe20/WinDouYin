@@ -109,6 +109,13 @@ public interface IDouyinFeed
 
     Task<WatchHistoryPage> HistoryPageAsync(long maxCursor, int count, CancellationToken ct);
 
+    /// <summary>
+    /// 观看历史搜索（读，服务端过滤）：网页版历史页「搜索你观看的作品」那一发。
+    /// <paramref name="offset"/> 从 0 起（回包 <c>cursor</c> 就是下一页 offset），官方一页 10 条；
+    /// <paramref name="searchId"/> 首页留空、续页填上一页回包的 <see cref="HistorySearchPage.SearchId"/>。
+    /// </summary>
+    Task<HistorySearchPage> HistorySearchAsync(string keyword, long offset, int count, string searchId, CancellationToken ct);
+
     Task<(bool Ok, string Note)> HistoryWriteAsync(string awemeId, string authorId, string preItemId, CancellationToken ct);
 
     // ── 评论与弹幕 ─────────────────────────────────────────────────

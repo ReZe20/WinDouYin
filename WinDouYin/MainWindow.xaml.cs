@@ -1206,6 +1206,7 @@ public sealed partial class MainWindow : Window
     private List<string> _guessWords = [];
     private List<string> _history = [];
     private string? _historyUid;
+
     // 预输入（search/sug）：敲字停一下才发；回包认序号——用户又敲了字的过期包一律丢；
     // 同一个前缀这一程缓存着，来回删字不再重发。
     private readonly DispatcherQueueTimer _sugDebounce;
@@ -1361,8 +1362,17 @@ public sealed partial class MainWindow : Window
         sender.Text = keyword;
         CloseSuggestions();
 
-        // 限定范围那两面：回车＝走当下这个顺序的第一条命中，跳过去、不写搜索历史、也不进搜索页
+        // 本人账号页：回车进搜索页（作品/喜欢/收藏/观看历史四档，结果集中显示），不再跳本页某一格、
+        // 也不在那张卡上闪描边——要看的是"搜到了哪些"，不是"它在这一页的哪个位置"。
         SearchScope scope = CurrentSearchScope();
+        if (scope == SearchScope.Profile && ContentFrame.Content is UserProfilePage { CanSearchHistory: true })
+        {
+            OpenSearch(keyword);
+            return;
+        }
+
+        // 设置页与他人主页：回车＝走当下这个顺序的第一条命中，跳过去、不写搜索历史、也不进搜索页。
+        // 他人主页没有"按作者搜关键词"的端点，放大到全站搜索反而违背范围。
         if (scope != SearchScope.Douyin)
         {
             List<ScopedSearchHit> hits = ScopedHits(scope, keyword);
@@ -1554,9 +1564,17 @@ public sealed partial class MainWindow : Window
     private List<ScopedSearchHit> ScopedHits(SearchScope scope, string query) => scope switch
     {
         SearchScope.Settings => SettingsSearchIndex.Search(query),
-        SearchScope.Profile when ContentFrame.Content is UserProfilePage page => page.SearchLoaded(query),
+        SearchScope.Profile when ContentFrame.Content is UserProfilePage page => ProfileScopedHits(page, query),
         _ => [],
     };
+
+    /// <summary>
+    /// 用户主页这一面：**本人账号页不再给本地候选**——那边回车直接进搜索页，作品/喜欢/收藏/观看历史
+    /// 四档把命中集中摆出来（"跳过去闪一下描边"那一拍已取消）；他人主页没有可搜的服务端范围，
+    /// 仍是"本页已加载内容的命中"，点一条跳一条。
+    /// </summary>
+    private List<ScopedSearchHit> ProfileScopedHits(UserProfilePage page, string query) =>
+        page.CanSearchHistory ? [] : page.SearchLoaded(query);
 
     /// <summary>候选池的大小，给段标题那句「××（共 N 条）」——这一面的边界就该在用的那一下看得见。</summary>
     private int ScopedPoolSize(SearchScope scope) => scope switch
@@ -1584,9 +1602,13 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // 两个限定范围的面都只端"本页已经加载的东西"，所以段标题就是那一池的条数
+        //（本人账号页这一面不再垫额外一行，条数就是候选行的数目）。
         ScopedHeader.Text = string.Format(
             Strings.Get("Search_SectionCount_Format"),
-            Strings.Get(scope == SearchScope.Settings ? "Search_SectionSettings" : "Search_SectionLoaded"),
+            scope == SearchScope.Settings
+                ? Strings.Get("Search_SectionSettings")
+                : Strings.Get("Search_SectionLoaded"),
             ScopedPoolSize(scope));
         ScopedList.ItemsSource = hits;
 
@@ -1969,7 +1991,12 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (!ContentFrame.Navigate(typeof(SearchPage), keyword))
+        // 顶部搜索框的范围跟着发起页走：本人账号页（且已登录）带作品/喜欢/收藏/观看历史四档，
+        // 并把主页已经翻到过的三本账一起递过去（那三档是本地过滤，页面要的就是这几张卡）；
+        // 别的页面是抖音全局的综合/视频/用户。
+        ProfileSearchSnapshot? profile =
+            ContentFrame.Content is UserProfilePage { CanSearchHistory: true } self ? self.SearchSnapshot() : null;
+        if (!ContentFrame.Navigate(typeof(SearchPage), new SearchRequest(keyword, profile)))
         {
             MfLog.Write("app: 搜索页导航失败 " + keyword);
         }
