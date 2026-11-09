@@ -601,6 +601,60 @@
   <data name="AccountFlyout_SignOutConfirmYes.Content" xml:space="preserve">
     <value>退出登录</value>
   </data>
+  <data name="Settings_TrayEnabled.Header" xml:space="preserve">
+    <value>常驻托盘</value>
+  </data>
+  <data name="Settings_TrayEnabled.Description" xml:space="preserve">
+    <value>通知区常驻一枚图标；点关闭窗口时先问是缩到托盘还是退出。关掉后撤下图标，关闭按钮恢复成直接退出。</value>
+  </data>
+  <data name="Settings_AutoStart.Header" xml:space="preserve">
+    <value>开机自启</value>
+  </data>
+  <data name="Settings_AutoStart.Description" xml:space="preserve">
+    <value>登录 Windows 后自动启动并只留在托盘；手动打开程序时照常显示窗口。已开启常驻托盘时才生效。</value>
+  </data>
+  <data name="Settings_CloseAction.Header" xml:space="preserve">
+    <value>关闭窗口时</value>
+  </data>
+  <data name="Settings_CloseAction.Description" xml:space="preserve">
+    <value>点标题栏关闭按钮时的默认动作。关窗确认里勾过「记住此选项」就会落在这里，选「每次询问」可把确认框请回来。仅在常驻托盘开启时生效。</value>
+  </data>
+  <data name="Settings_CloseAction.Ask" xml:space="preserve">
+    <value>每次询问</value>
+  </data>
+  <data name="Settings_CloseAction.Tray" xml:space="preserve">
+    <value>缩到系统托盘</value>
+  </data>
+  <data name="Settings_CloseAction.Exit" xml:space="preserve">
+    <value>退出程序</value>
+  </data>
+  <data name="Tray_Tip" xml:space="preserve">
+    <value>WinDouYin</value>
+  </data>
+  <data name="Tray_ShowWindow" xml:space="preserve">
+    <value>显示主窗口</value>
+  </data>
+  <data name="Tray_Exit" xml:space="preserve">
+    <value>退出</value>
+  </data>
+  <data name="Tray_CloseDialog.Title" xml:space="preserve">
+    <value>关闭窗口</value>
+  </data>
+  <data name="Tray_CloseDialog.Content" xml:space="preserve">
+    <value>要退出 WinDouYin，还是缩到系统托盘继续运行？</value>
+  </data>
+  <data name="Tray_CloseDialog.PrimaryButtonText" xml:space="preserve">
+    <value>缩到托盘</value>
+  </data>
+  <data name="Tray_CloseDialog.SecondaryButtonText" xml:space="preserve">
+    <value>退出程序</value>
+  </data>
+  <data name="Tray_CloseDialog.CloseButtonText" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="Tray_CloseDialog.Remember" xml:space="preserve">
+    <value>记住此选项，以后不再询问</value>
+  </data>
   <data name="MfStageUno_CommentTitleText.Text" xml:space="preserve">
     <value>评论</value>
   </data>

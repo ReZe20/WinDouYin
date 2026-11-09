@@ -47,6 +47,16 @@ public sealed partial class MainWindow : Window
     // 页脚「账号」那一项：图标跟着登录账号的头像走（未登录时回落到字形）
     private NavItem? _accountNavItem;
 
+#if !HAS_UNO
+    // 关窗这一拍的两枚闸门：_allowClose 是托盘菜单/确认框里明确点过「退出」才放行；
+    // _closeDialogOpen 挡住连点 X 或 Alt+F4 时叠开第二张确认框（Closing 里只能 Cancel，不能排队）。
+    private bool _allowClose;
+    private bool _closeDialogOpen;
+
+    // 退出兜底计时器的强引用：只挂在局部变量上，3 秒里可能被 GC 收掉，兜底就形同虚设
+    private static DispatcherQueueTimer? _exitWatchdog;
+#endif
+
     // ── 诊断总闸：窗口尺寸变化路径上的"我们的代码"─────────────────────────
     // false = 拖拽/缩放窗口时，下列全部不跑：诊断量尺（帧计数/日志）、内容冻结框（UpdateNavFreeze）、
     // 舞台的缩放通知（NoteWindowResize）、标题栏续拍、登录面板随窗适配。
@@ -147,6 +157,13 @@ public sealed partial class MainWindow : Window
 
         // 启动那轮有注册失败的，等首屏落定后像微信那样提示一次，并给一个"去重设"入口
         RootLayout.Loaded += OnRootLayoutLoadedForHotkeyPrompt;
+
+        // 托盘常驻：图标挂在 HWND 上，关窗拦一道三选确认。开关关掉时 SetEnabled(false) 只撤图标，
+        // Closing 里读 App.Settings.TrayEnabled 自行放行，不需要在这儿解绑。
+        TrayIcon.Attach(this);
+        TrayIcon.ShowRequested += OnTrayShowRequested;
+        TrayIcon.ExitRequested += OnTrayExitRequested;
+        AppWindow.Closing += OnAppWindowClosing;
 #endif
 
 #if HAS_UNO
@@ -297,16 +314,21 @@ public sealed partial class MainWindow : Window
         // 当前号的会话与 guard 材料也在这儿落一次——切号过程中攒的新 cookie 不该只留在内存里。
         Closed += (_, _) =>
         {
+            App.Log("MW: Closed 收尾开始");
 #if !HAS_UNO
             GlobalHotkeys.Pressed -= OnGlobalHotkeyPressed;
             App.Settings.PropertyChanged -= OnShortcutKeysChanged;
             ContentFrame.Navigated -= OnContentFrameNavigatedForShortcutSettings;
             RootLayout.Loaded -= OnRootLayoutLoadedForHotkeyPrompt;
             GlobalHotkeys.Dispose();
+            TrayIcon.Dispose();   // 通知区图标先于窗口消失，别留一枚点了没反应的死图标
 #endif
             VideoDiskCache.Flush();
             Douyin.Feed.PersistCurrentAccountNow();
             MiniPlayerWindow.Current?.CloseWithoutReturn();
+#if !HAS_UNO
+            FinishProcessExit();
+#endif
         };
     }
 
@@ -542,9 +564,214 @@ public sealed partial class MainWindow : Window
         }
     }
 
+#if !HAS_UNO
     /// <summary>
-    /// 最小化/还原主窗口。这里不收成 Hide：主窗没有托盘图标，真藏掉就只能靠这枚热键捞回来，
-    /// 万一热键被别的程序抢走就没路可走了；最小化留在任务栏，手也能点回来。
+    /// 关窗三选（托盘开着时）：先 Cancel 住系统关闭，再弹 ContentDialog 问
+    /// 「缩到托盘 / 退出程序 / 取消」。托盘开关关掉、或托盘菜单已经明确点过退出（_allowClose）就照常关。
+    /// <para>
+    /// 「记住此选项」把选择落成 <c>AppSettings.CloseAction</c>：下次进这一拍直接照办——
+    /// Tray 只 Hide、Exit 直接放行这一次的 Close，都不再弹框。想改回来去设置→程序「关闭窗口时」。
+    /// Cancel 必须写在 await 之前——Closing 不给 deferral，异步问话这一会儿得让窗口自己先站住
+    /// （官方窗口管理文档与 microsoft-ui-xaml#8459 里都是这个写法）。用户选「退出程序」后
+    /// 由 RequestExit 再调一次 Close，那一拍 _allowClose 为真，直接放行。
+    /// </para>
+    /// </summary>
+    private async void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (_allowClose || !App.Settings.TrayEnabled)
+        {
+            return;
+        }
+
+        // 记住过「退出程序」：不 Cancel，让这一拍系统关闭照常走完（Closed 里的清理照跑）
+        string remembered = App.Settings.CloseAction;
+        if (remembered == CloseActions.ExitTag)
+        {
+            return;
+        }
+
+        if (remembered == CloseActions.TrayTag)
+        {
+            args.Cancel = true;
+            HideToTray();
+            return;
+        }
+
+        args.Cancel = true;
+        if (_closeDialogOpen)
+        {
+            return;
+        }
+
+        _closeDialogOpen = true;
+        try
+        {
+            await ShowCloseChoiceAsync();
+        }
+        finally
+        {
+            _closeDialogOpen = false;
+        }
+    }
+
+    private async Task ShowCloseChoiceAsync()
+    {
+        if (RootLayout.XamlRoot is not { } xamlRoot)
+        {
+            return;
+        }
+
+        // 「记住此选项」：勾了才把本次选择写进 CloseAction，取消不算表态。
+        // 设置→程序那枚下拉是它的回改入口，不然勾过「退出程序」就再也见不到这张框了。
+        var remember = new CheckBox
+        {
+            Content = Strings.Get("Tray_CloseDialog/Remember"),
+            IsChecked = false,
+            Margin = new Thickness(0, 14, 0, 0),
+        };
+        var content = new StackPanel();
+        content.Children.Add(new TextBlock
+        {
+            Text = Strings.Get("Tray_CloseDialog/Content"),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        content.Children.Add(remember);
+
+        var dialog = new ContentDialog
+        {
+            Title = Strings.Get("Tray_CloseDialog/Title"),
+            Content = content,
+            PrimaryButtonText = Strings.Get("Tray_CloseDialog/PrimaryButtonText"),
+            SecondaryButtonText = Strings.Get("Tray_CloseDialog/SecondaryButtonText"),
+            CloseButtonText = Strings.Get("Tray_CloseDialog/CloseButtonText"),
+            DefaultButton = ContentDialogButton.Primary,
+            RequestedTheme = App.GetPopupTheme(),
+            XamlRoot = xamlRoot,
+        };
+
+        ContentDialogResult result;
+        try
+        {
+            result = await dialog.ShowAsync();
+        }
+        catch (Exception ex)
+        {
+            // 已经有别的 ContentDialog 开着时 ShowAsync 会抛：这一拍把窗口留住，先让人处理那张
+            App.Log("MW: 关窗确认打不开：" + ex.Message);
+            return;
+        }
+
+        bool keep = remember.IsChecked == true;
+        if (result == ContentDialogResult.Primary)
+        {
+            // 缩到托盘后进程还在，交给外层那套 500ms 防抖落盘即可
+            if (keep)
+            {
+                App.Settings.CloseAction = CloseActions.TrayTag;
+            }
+
+            HideToTray();
+        }
+        else if (result == ContentDialogResult.Secondary)
+        {
+            if (keep)
+            {
+                App.Settings.CloseAction = CloseActions.ExitTag;
+                // 进程马上就结束，等不到防抖：先把这一票写进 settings.json 再放行 Close
+                await ((App)Application.Current).ViewModel.FlushAsync();
+            }
+
+            RequestExit();
+        }
+    }
+
+    /// <summary>缩到托盘：窗口只是 Hide，HWND、播放管线、消息子类都还活着，托盘左键能捞回来。</summary>
+    internal void HideToTray() => AppWindow.Hide();
+
+    /// <summary>托盘左键/菜单「显示主窗口」：先 Show，最小化那档再 Restore，最后 Activate。</summary>
+    internal void RestoreFromTray()
+    {
+        AppWindow.Show();
+        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
+        {
+            presenter.Restore();
+        }
+
+        Activate();
+    }
+
+    /// <summary>托盘菜单「退出」与确认框「退出程序」共用的出口：放行一次真正的 Close，让 Closed 里的清理照跑。</summary>
+    internal void RequestExit()
+    {
+        App.Log("MW: RequestExit → Close");
+        _allowClose = true;
+        Close();
+    }
+
+    /// <summary>
+    /// 主窗关掉之后，<b>显式</b>把 XAML 事件循环收掉——否则进程会留下一个没有窗口的空壳。
+    /// <para>
+    /// WinUI 3 桌面应用默认 <c>DispatcherShutdownMode=OnLastWindowClose</c>：该线程上
+    /// <b>所有</b> XAML 窗口都关闭，事件循环才退出（Windows App SDK 应用生命周期文档）。
+    /// 而托盘菜单那扇 1×1 宿主窗为了躲 VS XAML 诊断 tap 的崩溃，是整进程单例、
+    /// 只 <c>Hide()</c> 永不 <c>Close()</c>（见 §83），于是「最后一扇窗」永远不出现：
+    /// 主窗消失了，XAML 根与消息循环还在空转，任务管理器里就是那枚百来 MB 的进程。
+    /// </para>
+    /// <para>
+    /// 这里不 <c>Close()</c> 菜单窗，只排队 <c>EnqueueEventLoopExit()</c>：退出消息排在队尾，
+    /// 让托盘菜单的 Closed / Dismiss 与上面那些落盘先跑完，同时绕开
+    /// <c>XamlIsland::Close</c> 那条诊断 tap 的崩溃栈。拿不到队列、或 3 秒后仍未退出时
+    /// 由 <c>Application.Exit()</c>（PostQuitMessage）兜底。「缩到托盘」只 Hide 主窗、
+    /// 不触发 Closed，所以不会误退。
+    /// </para>
+    /// </summary>
+    private static void FinishProcessExit()
+    {
+        TrayMenuWindow.PrepareForExit();
+
+        DispatcherQueue? queue = DispatcherQueue.GetForCurrentThread();
+        if (queue is null)
+        {
+            // 拿不到队列（理论上只在非 UI 线程发生）：Application.Exit 走 PostQuitMessage 兜底，
+            // 同样不销毁任何窗口。
+            Application.Current.Exit();
+            App.Log("MW: 已调 Application.Exit 兜底");
+            return;
+        }
+
+        queue.EnqueueEventLoopExit();
+        App.Log("MW: 已排队退出事件循环");
+
+        // 兜底：万一这枚队列消息没被当前事件循环吃到（SDK 实现差异），3 秒后走
+        // Application.Exit → PostQuitMessage。事件循环若已正常退出，这枚一次性计时器
+        // 根本等不到触发，进程早就结束了。
+        try
+        {
+            DispatcherQueueTimer watchdog = queue.CreateTimer();
+            _exitWatchdog = watchdog;
+            watchdog.Interval = TimeSpan.FromSeconds(3);
+            watchdog.Tick += (_, _) =>
+            {
+                watchdog.Stop();
+                App.Log("MW: 退出兜底 → Application.Exit");
+                Application.Current.Exit();
+            };
+            watchdog.Start();
+        }
+        catch (Exception ex)
+        {
+            App.Log("MW: 退出兜底计时器没挂上：" + ex.Message);
+        }
+    }
+
+    private void OnTrayShowRequested() => RestoreFromTray();
+
+    private void OnTrayExitRequested() => RequestExit();
+#endif
+
+    /// <summary>
+    /// 最小化/还原主窗口。这里不收成 Hide：热键这一路只管最小化/还原，藏窗口另走托盘那扇门
+    /// （HideToTray / RestoreFromTray）；最小化留在任务栏，手也能点回来。
     /// 热键按下的这一拍前台权限归本进程，所以 Activate 不会被前台锁挡掉。
     /// </summary>
     private void ToggleMainWindow()

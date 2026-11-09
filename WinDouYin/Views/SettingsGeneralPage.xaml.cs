@@ -22,6 +22,9 @@ public sealed partial class SettingsGeneralPage : Page, ISettingsLocateTarget
     {
         "startup-page" => StartupPageCard,
         "theme" => ThemeCard,
+        "tray-enabled" => TrayEnabledCard,
+        "auto-start" => AutoStartCard,
+        "close-action" => CloseActionCard,
         "memory-tier" => MemoryTierCard,
         "standby-preload" => StandbyPreloadCard,
         _ => null,
@@ -34,6 +37,13 @@ public sealed partial class SettingsGeneralPage : Page, ISettingsLocateTarget
         ViewModel = app?.ViewModel ?? new SettingsViewModel(new ConfigService());
         InitializeComponent();
         DataContext = this;
+
+#if HAS_UNO
+        // Skia 档没有 Win32 通知区与 HKCU Run 项：这两张卡按下也不会有反应，索性不摆（同快捷键页的口径）
+        TrayEnabledCard.Visibility = Visibility.Collapsed;
+        AutoStartCard.Visibility = Visibility.Collapsed;
+        CloseActionCard.Visibility = Visibility.Collapsed;
+#endif
 
         _readout.Tick += (_, _) => MemoryReadout.Text = MemoryHost.Summary();
         Loaded += (_, _) =>

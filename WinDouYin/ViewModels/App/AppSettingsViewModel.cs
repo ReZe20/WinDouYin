@@ -63,6 +63,60 @@ public partial class AppSettingsViewModel : ObservableObject
         set => Theme = value.Tag;
     }
 
+    // ==== 托盘与开机自启（设置页「程序」那一档）====
+
+    /// <summary>
+    /// 常驻托盘：亮着时通知区挂图标、关主窗先弹三选确认；关掉撤图标、X 直接退出。
+    /// 变更当场生效（<see cref="TrayIcon.SetEnabled"/>），落盘仍走外层那套 500ms 防抖。
+    /// </summary>
+    [ObservableProperty]
+    public partial bool TrayEnabled { get; set; } = true;
+
+    /// <summary>「关闭窗口时」下拉数据源：与 StartupPageOptions 同一口径（WinRT 向量只认 ObservableCollection）。</summary>
+    public ObservableCollection<CloseActionOption> CloseActionOptions { get; } = [.. CloseActions.Choices];
+
+    /// <summary>
+    /// 点 X 时的默认动作（Ask / Tray / Exit，见 <see cref="CloseActions"/>）。关窗确认框勾了
+    /// 「记住此选项」就写这一枚；下次 <c>AppWindow.Closing</c> 直接照办，不再弹框。
+    /// 与 TrayEnabled 一样是本机行为，不进配置预设。
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedCloseAction))]
+    public partial string CloseAction { get; set; } = CloseActions.AskTag;
+
+    /// <summary>下拉实际选中的那一行：读写都收在字符串 Tag 上，落盘不存对象。</summary>
+    public CloseActionOption SelectedCloseAction
+    {
+        get => CloseActions.Find(CloseAction);
+        set => CloseAction = value.Tag;
+    }
+
+    /// <summary>装载/回弹这两拍只灌值不写注册表，免得读个设置就把 Run 项动了。</summary>
+    private bool _suppressAutoStartApply;
+
+    /// <summary>
+    /// 开机自启：<b>以注册表 Run 项为唯一事实源</b>，不进 settings.json、不进配置预设。
+    /// 自启实例带 <c>--tray</c>，由 App.OnLaunched 决定那一程只留托盘。
+    /// </summary>
+    [ObservableProperty]
+    public partial bool AutoStartEnabled { get; set; }
+
+    partial void OnTrayEnabledChanged(bool value) => TrayIcon.SetEnabled(value);
+
+    partial void OnAutoStartEnabledChanged(bool value)
+    {
+        if (_suppressAutoStartApply || StartupRegistration.SetEnabled(value))
+        {
+            return;
+        }
+
+        // 写 Run 项被拦（权限/策略/安全软件）：开关回弹到真实状态，别让界面撒谎
+        App.Log("autostart: 设置未落地，开关回弹");
+        _suppressAutoStartApply = true;
+        AutoStartEnabled = !value;
+        _suppressAutoStartApply = false;
+    }
+
     // ==== 页面行为（设置页「页面」那一档）====
 
     /// <summary>切页动画：整窗主 Frame 那套官方页转场开不开。改它当场生效，消费方见 MainWindow.ApplyPageTransitions。</summary>
@@ -855,6 +909,13 @@ public partial class AppSettingsViewModel : ObservableObject
     public void LoadFrom(AppSettings settings)
     {
         StartupPage = string.IsNullOrEmpty(settings.StartupPage) ? "Featured" : settings.StartupPage;
+        TrayEnabled = settings.TrayEnabled;
+        // 认不出来的 Tag 收敛回「每次询问」，别让手改过的 json 把确认框永久关掉
+        CloseAction = CloseActions.Find(settings.CloseAction).Tag;
+        // 自启只认注册表：这一拍是读，不算用户表态，别顺手去写 Run 项
+        _suppressAutoStartApply = true;
+        AutoStartEnabled = StartupRegistration.IsEnabled();
+        _suppressAutoStartApply = false;
         Theme = AppThemes.Find(settings.Theme).Tag;
         PageTransitions = settings.PageTransitions;
         PageCache = settings.PageCache;
@@ -919,6 +980,9 @@ public partial class AppSettingsViewModel : ObservableObject
     public void SaveTo(AppSettings settings)
     {
         settings.StartupPage = StartupPage;
+        settings.TrayEnabled = TrayEnabled;
+        settings.CloseAction = CloseAction;
+        // AutoStartEnabled 不写：它的正档在注册表，见属性注释
         settings.Theme = Theme;
         settings.PageTransitions = PageTransitions;
         settings.PageCache = PageCache;

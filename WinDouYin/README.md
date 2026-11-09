@@ -15,7 +15,7 @@ Windows 桌面端界面与播放：`net10.0-windows10.0.19041.0`、Windows App S
 | `Views/` | 一站一页：ForYou/Featured(+Feed)/Following/Friends/Live(+Feed/Room)/Series(+Feed)/Search/MusicDetail/UserProfile/UserRelation/Ai(+TurnView)/SharedVideo/VideoPage/Help/Settings 一族 |
 | `Controls/` | `MfStageControl`（播放舞台，九千行级）、`StagePlayer`（三后端播放核）、`LoginPanel`/`LoginWebView`、`MessagesPanel`、悬停浮卡族（`HoverGrowKit`/`FeaturedPreviewControl`/`LivePreviewControl`/`PlaylistGrowCard`…）、`ChatInputBox`、表情族（`EmojiCatalog`/`EmojiImage`/`EmojiText`/`AnimatedSticker`） |
 | `ViewModels/` | 每站一份账；`SettingsViewModel` 是 App 构造时创建的**共享单例**；`PagePrefetch` 预取 |
-| `Service/` | `ConfigService`（settings.json 唯一读写入口）、`AccountBadge` 配套、`Downloads`、`GlobalHotkeys`、`SystemShare`、`SearchHistory`、MCP 接入账本（`McpAccessStore`/`McpAdminClient`）等 |
+| `Service/` | `ConfigService`（settings.json 唯一读写入口）、`AccountBadge` 配套、`Downloads`、`GlobalHotkeys`、`TrayIcon`（通知区图标）、`StartupRegistration`（HKCU Run 项）、`SystemShare`、`SearchHistory`、MCP 接入账本（`McpAccessStore`/`McpAdminClient`）等 |
 | `Models/` | `AppSettings`（POCO+Version）等 |
 | `Converters/` | x:Bind 转换器，**类必须 `sealed partial`**（AOT 下 XAML 激活要用） |
 | `Strings/zh-CN/Resources.resw` + `Strings.cs` | 全部文案资源键化；非打包按系统显示语言解析，`DefaultLanguage=zh-CN` 兜底 |
@@ -54,6 +54,20 @@ Windows 桌面端界面与播放：`net10.0-windows10.0.19041.0`、Windows App S
 ## 设置 MVVM 链
 
 `Models/AppSettings.cs`（POCO+Version）→ `Service/ConfigService.cs`（唯一读写入口，`%LOCALAPPDATA%\WinDouYin\settings.json`）→ `ViewModels/SettingsViewModel.cs`（**App 构造时创建的共享单例**，子 VM 属性变化 500ms 防抖自动保存）→ `ViewModels/App/AppSettingsViewModel.cs`（LoadFrom/SaveTo）。页面从 `Application.Current as App` 取 ViewModel，**禁止自建 ConfigService**。预设在 `SettingsViewModel.Presets.cs`：默认/游戏内置档，改动自动派生自定义。
+
+## 常驻托盘与开机自启（Windows 档）
+
+`Service/TrayIcon.cs`、`Service/StartupRegistration.cs` 与 `Views/TrayMenuWindow.xaml(.cs)` 是 Win32-only：前两份 `#if HAS_UNO` 退成空桩，菜单窗由 Uno 工程 `_WinOnly` 整份排除；Uno 档「程序」设置页那三张卡也跟着收起（同系统热键那组）。
+
+- **常驻托盘**（设置→程序，默认开）：`Shell_NotifyIconW` 在通知区挂图标，消息走主窗 HWND 的 `SetWindowSubclass`（与 `GlobalHotkeys` 各用各的 subclass id）。左键或菜单「显示主窗口」→ `AppWindow.Show()` + `Activate()`；菜单「退出」→ `MainWindow.RequestExit()` 放行一次真 `Close()`，让 `Closed` 里的会话落盘、小窗收尾照跑。图标直接用 `Assets/Square44x44Logo.scale-200.png` 经 GDI+ 转 HICON（不新增素材、不引新包），转不出来回落系统通用图标。
+- **右键菜单是原生 `MenuFlyout`，不是自绘窗**（§84 更正，照 TranslucentTB `TrayFlyoutPage.xaml` 与微软 Menus 文档）：`Views/TrayMenuWindow.xaml` 里不画 `Border`、不设 `Background` / `CornerRadius` / `BorderBrush` / 阴影 / `SystemBackdrop`；菜单本体是 `Grid.ContextFlyout` 里一枚 `MenuFlyout ShouldConstrainToRootBounds="False"`，配 `MenuFlyoutItem`（图标走 `MenuFlyoutItem.Icon` 的裸 `FontIcon`）、`MenuFlyoutSeparator`。亚克力、`OverlayCornerRadius`、描边、悬停/按下底色、图标列、键盘导航与 light-dismiss 全由系统 `MenuFlyoutPresenter` 模板给。`ShouldConstrainToRootBounds` 自 WASDK 1.4 起可设 `false`（本工程 2.5.1），弹层因此能画在宿主窗之外。
+- **那扇窗只是弹层的锚点**：主窗缩托盘是 `AppWindow.Hide()`，整棵 XAML 树不在屏上，Flyout 没处挂。宿主窗 1×1 透明、`WS_EX_TOOLWINDOW`、置顶、无边框无标题栏。摆位照 TranslucentTB：光标物理坐标夹进 `rcWork`（托盘图标在任务栏里，可能在工作区外），`SetWindowPos` 把宿主窗压到 1×1 挪过去，再 `ShowAt(Root, Position=(0,0), Placement=Bottom, ShowMode=Standard)`，由系统按工作区自己翻转。收起靠原生 `Closed` → `AppWindow.Hide()`；不自己接 Esc / 失焦。
+- **宿主窗整进程只建一次，收起只 `Hide()` 永不 `Close()`**：`TrayMenuWindow._current` 单例复用，右键只更新光标坐标与两枚命令。原因是窗口销毁会走 `XamlIsland::Close → XamlDiagnostics::RemoveRootObjectFromLVT`，VS 注入的 XAML 诊断 tap（`Microsoft.VisualStudio.DesignTools.WinUITap.dll`）在这条路上读空指针（microsoft-ui-xaml#10587 / DevCom 11159068，F5 且开启 XAML 诊断时 0xC0000005）；每次右键 `new` + `Close` 必踩一发，去掉销毁这一拍就不再触发。弹层 Popup 由框架自己开关，项目里其它 `MenuFlyout` 也一直这么用。托盘消息在 subclass WndProc 里，`TrayIcon.ShowMenu` 只把光标坐标经 `DispatcherQueue.TryEnqueue` 排回 UI 队列，不在窗口过程里同步建 XAML 窗。
+- **主窗关掉必须显式收事件循环，否则进程留空壳**（§85）：WinUI 3 桌面应用默认 `DispatcherShutdownMode=OnLastWindowClose`——该线程上**所有** XAML 窗口都关闭，事件循环才退出；而菜单宿主窗是「只 Hide 不 Close」的单例，「最后一扇窗」永远不出现，主窗消失后只会留下一个没有窗口、百来 MB 的空转进程（VS 调试也不结束）。`MainWindow.Closed` 收尾末尾的 `FinishProcessExit()` 先调 `TrayMenuWindow.PrepareForExit()`（收弹层、钉死 `_exiting`、只 Hide），再 `DispatcherQueue.EnqueueEventLoopExit()` 排队退出消息；拿不到队列、或 3 秒后仍未退则 `Application.Exit()` → `PostQuitMessage` 兜底。**全程不 `Close()` 菜单窗**，退出路径也绕开 `XamlIsland::Close`。「缩到托盘」只 Hide 主窗、不触发 `Closed`，不会误退。
+- **运行期验证（2026-11-09，无调试器、纯窗口消息）**：`PostMessageW(hwnd, WM_APP+1, 0, WM_RBUTTONUP)` 复现右键后主窗关闭 → 进程 `exit code 0`，`startup.log` 依次出现 `MW: Closed 收尾开始` → `MW: 已排队退出事件循环`，**未出现**「退出兜底」，即 `EnqueueEventLoopExit()` 主路径生效；`CloseAction=Tray` 时 WM_CLOSE 只隐藏主窗、进程仍活、日志无 `Closed`，左键消息能把窗捞回；连发两次右键窗口数 7→7、弹层 HWND 不变，单例复用没崩。无人值守会话没有前台窗口，鼠标/键盘注入与屏幕抓图无效，故「真实点菜单项」和菜单外观仍需人工看一眼。
+- **关窗三选与「记住此选项」**：`AppWindow.Closing` 里先 `args.Cancel = true` 再弹 `ContentDialog`（缩到托盘 / 退出程序 / 取消，多一枚 `CheckBox`）；托盘开关关掉、或已明确点过退出就照常关。`Cancel` 必须写在 `await` 之前——Closing 不给 deferral。勾了记住就把本次选择写进 `AppSettings.CloseAction`（`Ask`/`Tray`/`Exit`，见 `CloseActions.cs`），下次进这一拍直接照办：`Tray` 只 `Hide()`、`Exit` 直接放行这一次的 Close。**取消不算表态**；退出那一程要 `SettingsViewModel.FlushAsync()` 跳过 500ms 防抖立刻落盘，否则进程先结束、票没写成。设置→程序「关闭窗口时」下拉是唯一的回改入口（选「每次询问」把确认框请回来）。
+- **开机自启**：`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `WinDouYin` 值带 `--tray`；由它拉起的一程在 `App.OnLaunched` 里 `HideToTray()`，手动启动不带参数照常开窗。这枚开关**以注册表为唯一事实源**（不进 `settings.json`、不进配置预设），写入后回读校验，失败回弹；托盘关掉时 `--tray` 被忽略。
+- `AppSettings.TrayEnabled` / `CloseAction` 落在 settings.json，但 `SettingsViewModel.Presets.cs` 的 `KeepInterfaceState` 护着它们：切「默认 / 游戏」预设不会把本机行为拽回默认。自启仍只认注册表。
 
 ## 主题与背景（照 WE Tool 定的口径）
 

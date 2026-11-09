@@ -14,6 +14,21 @@ public class AppSettings
     public string StartupPage { get; set; } = "Featured";
 
     /// <summary>
+    /// 常驻托盘：开着时通知区常挂一枚图标，关主窗先弹「缩到托盘 / 退出 / 取消」三选；
+    /// 关掉后撤图标、X 恢复成直接退出。默认开。开机自启不在这儿记账（以注册表 Run 项为准）。
+    /// 本机行为，不属于配置预设——切预设时由 <c>KeepInterfaceState</c> 保留当前值。
+    /// </summary>
+    public bool TrayEnabled { get; set; } = true;
+
+    /// <summary>
+    /// 点关闭按钮时怎么办，Tag 见 <see cref="CloseActions"/>：<c>Ask</c>（默认，每次弹三选）/
+    /// <c>Tray</c>（直接缩托盘）/ <c>Exit</c>（直接退出）。由关窗确认框里的「记住此选项」写入，
+    /// 设置→程序「关闭窗口时」可随时改回来。<see cref="TrayEnabled"/> 关掉时这一枚不生效（X 照常直接退出）。
+    /// 本机行为，切预设时由 <c>KeepInterfaceState</c> 保留当前值。
+    /// </summary>
+    public string CloseAction { get; set; } = CloseActions.AskTag;
+
+    /// <summary>
     /// 应用主题：Default＝跟随系统（默认，不覆写任何东西），Light/Dark＝自己钉死一档。
     /// 取值就是 <see cref="AppThemes.Choices"/> 那三枚 Tag；背景色仍全走系统 ThemeResource，这里只决定翻哪一档。
     /// </summary>

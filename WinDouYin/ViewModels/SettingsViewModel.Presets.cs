@@ -255,6 +255,10 @@ public partial class SettingsViewModel
     private void KeepInterfaceState(AppSettings target)
     {
         target.Version = _settings.Version;
+        // 托盘与自启是本机行为：开机自启本来只认注册表，托盘与「关闭窗口时」也不该被
+        // 「默认/游戏」预设拽回默认值（用户勾过「记住此选项」的那一票要留住）
+        target.TrayEnabled = _settings.TrayEnabled;
+        target.CloseAction = _settings.CloseAction;
         target.MiniWidth = _settings.MiniWidth;
         target.MiniHeight = _settings.MiniHeight;
         target.CommentsPaneOpen = _settings.CommentsPaneOpen;
