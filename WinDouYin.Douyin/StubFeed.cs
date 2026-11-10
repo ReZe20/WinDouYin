@@ -122,6 +122,9 @@ public sealed class StubFeed : IDouyinFeed
     public Task<WatchHistoryPage> HistoryPageAsync(long maxCursor, int count, CancellationToken ct) =>
         Task.FromResult(new WatchHistoryPage([], new Dictionary<string, long>(), 0, false));
 
+    public Task<WatchLaterPage> WatchLaterPageAsync(long offset, CancellationToken ct) =>
+        Task.FromResult(new WatchLaterPage([], 0, false, 0, new Dictionary<string, string>()));
+
     public Task<HistorySearchPage> HistorySearchAsync(string keyword, long offset, int count, string searchId, CancellationToken ct) =>
         Task.FromResult(new HistorySearchPage([], 0, false, string.Empty));
 
@@ -192,6 +195,9 @@ public sealed class StubFeed : IDouyinFeed
             0, 0, 0, 0, 0, false, false, 0, false, 0, false, 0));
 
     public Task<UserPostPage> UserPostsAsync(string secUserId, long maxCursor, int count, CancellationToken ct, bool fromSelf = false) =>
+        Task.FromResult(new UserPostPage([], 0, false));
+
+    public Task<UserPostPage> ProfileRecommendAsync(string secUserId, long maxCursor, int count, CancellationToken ct) =>
         Task.FromResult(new UserPostPage([], 0, false));
 
     public Task<MixListPage> UserMixPageAsync(string kind, string secUserId, long cursor, int count, CancellationToken ct) =>

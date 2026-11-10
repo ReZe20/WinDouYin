@@ -215,12 +215,14 @@ public sealed partial class UserProfilePage : Page
     /// <summary>这一发展开到位后，浮层要沿 X/Y 各挪多少才整张进可见区（卡片被列表某条边切掉时非 0）。</summary>
     private Point _growShift;
 
-    /// <summary>展开时被"撑开"的那两截的名字：交接给替身时要按名字把当下的值搬过去。</summary>
-    private static readonly string[] GrowOpenNames = { "GrowTitle", "GrowExtra" };
+    /// <summary>展开时被"撑开"的那几截的名字：交接给替身时要按名字把当下的值搬过去。
+    /// GrowCountsHost 是卡底点赞右侧的评论/收藏/转发三项（§108 起不另起一行，§109 起点赞不再淡出，只让这三项长出来）。</summary>
+    private static readonly string[] GrowOpenNames = { "GrowTitle", "GrowExtra", "GrowCountsHost" };
 
-    /// <summary>浮层上"卡面也有、展开后由 GrowExtra 接手"的那几枚叠层：打开时淡出、收起时淡回，换卡时替身接着淡回。
-    /// 三枚封面角标之外还有卡底那半截点赞——计数行里带整份的赞，两处同时亮就是双份。</summary>
-    private static readonly string[] GrowBadgeNames = { "GrowPinnedBadge", "GrowImageBadge", "GrowDurationBadge", "GrowLikeBadge" };
+    /// <summary>浮层上"展开后要收掉"的那几枚叠层：打开时淡出、收起时淡回，换卡时替身接着淡回。
+    /// 五枚封面角标（含历史档的「看过 · …」与稍后再看那枚「已看xx%」）；卡底点赞**不在此列**——它卡面上就有，
+    /// 展开前后原地亮着才不闪（§109），三项计数从它右边长出来。</summary>
+    private static readonly string[] GrowBadgeNames = { "GrowPinnedBadge", "GrowImageBadge", "GrowWatchedBadge", "GrowNoteBadge", "GrowDurationBadge" };
 
     /// <summary>浮层打开即播的那枚视频：全页只一枚（与精选页/音乐页同家的 FeaturedPreviewControl），
     /// 模板里只摆 GrowVideoHost 占位由 ShowGrowCard 注入 —— 替身同一张模板，写进模板就是换一次卡多起一枚播放器。
@@ -566,7 +568,7 @@ public sealed partial class UserProfilePage : Page
             if (_selfLoaded && !_selfStale)
             {
                 // 同一趟本人主页重复进来：保住已翻到的页与滚动，只把热力图对一遍最新账本，
-                // 再向服务端补一发增量（资料 + 当前档第一页里没见过的条目）
+                // 再向服务端取一发资料 + 第一页。当前档若是盘上快照铺的占位，VM 会以这一发整档重建。
                 ViewModel.RefreshUsageHeatmap();
                 _ = ViewModel.RefreshAsync();
                 return;
@@ -594,7 +596,8 @@ public sealed partial class UserProfilePage : Page
 
         if (string.Equals(secUid, _secUid, StringComparison.Ordinal))
         {
-            // 同一个人重复进来：已翻到的页与滚动都保住，只做增量（缓存已在内存里，新条目补到最前）
+            // 同一个人重复进来：已翻到的页与滚动都保住（本次会话真取过的档只补新条目）；
+            // 若这一档还是盘上快照铺的占位，则以服务端第一页整档重建。
             _ = ViewModel.RefreshAsync();
             return;
         }
@@ -652,15 +655,17 @@ public sealed partial class UserProfilePage : Page
 
     private void OnTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        UserProfileTab tab = ReferenceEquals(sender.SelectedItem, HistoryTabItem)
-            ? UserProfileTab.History
-            : ReferenceEquals(sender.SelectedItem, FavoriteTabItem)
-                ? UserProfileTab.Favorite
-                : ReferenceEquals(sender.SelectedItem, LikesTabItem)
-                    ? UserProfileTab.Likes
-                    : ReferenceEquals(sender.SelectedItem, RecommendTabItem)
-                        ? UserProfileTab.Recommend
-                        : UserProfileTab.Works;
+        UserProfileTab tab = ReferenceEquals(sender.SelectedItem, WatchLaterTabItem)
+            ? UserProfileTab.WatchLater
+            : ReferenceEquals(sender.SelectedItem, HistoryTabItem)
+                ? UserProfileTab.History
+                : ReferenceEquals(sender.SelectedItem, FavoriteTabItem)
+                    ? UserProfileTab.Favorite
+                    : ReferenceEquals(sender.SelectedItem, LikesTabItem)
+                        ? UserProfileTab.Likes
+                        : ReferenceEquals(sender.SelectedItem, RecommendTabItem)
+                            ? UserProfileTab.Recommend
+                            : UserProfileTab.Works;
         _ = ViewModel.SelectTabAsync(tab);
     }
 
@@ -1097,6 +1102,13 @@ public sealed partial class UserProfilePage : Page
             reusedExtra.Height = double.NaN;
         }
 
+        // 评论/收藏/转发那一格：上一张量完会被撑到当时的高度（可能已经换成两行），
+        // 不撒手这一张量到的还是旧数，展开到位就会短一截或多一截。
+        if (FindByName(GrowFloat, "GrowCountsHost") is { } reusedCounts)
+        {
+            reusedCounts.Height = double.NaN;
+        }
+
         // 先把缩放摆回"还没弹出来"、平移归零（第一帧要在卡面那一格）再显示，免得露一帧上一发的终态。
         // 整层的透明度不参与动画（浮层必须是实心的），多出来那几截只长高度。
         if (HoverGrowKit.ScaleOf(GrowFloat) is { } rest)
@@ -1151,7 +1163,8 @@ public sealed partial class UserProfilePage : Page
 
         _growVideo.Source = playable ? row.Play : string.Empty;
 
-        // 展开到位比卡面多的那两截先量出来：标题超出卡面那 45 的部分与 GrowExtra（作者/计数）。
+        // 展开到位比卡面多的那几截先量出来：标题超出卡面那 45 的部分、GrowExtra（作者行）
+        // 与 GrowCountsHost（点赞右侧的评论/收藏/转发三项，展开时长出来）。
         // 整条标题超过"视口可见行数 × 2"时限行（长标题会把整张浮卡拉到窗口外面），末尾由模板那句
         // CharacterEllipsis 收；下限是卡面那两行 —— 再挤也不动第一帧。
         if (FindByName(GrowFloat, "GrowTitle") is TextBlock title)
@@ -1176,6 +1189,13 @@ public sealed partial class UserProfilePage : Page
         if (FindByName(GrowFloat, "GrowExtra") is { } extraBlock && extraBlock.ActualHeight > 0)
         {
             _growOpenParts.Add((extraBlock, "GrowExtra", 0, extraBlock.ActualHeight));
+        }
+
+        // 评论/收藏/转发三项：跟在点赞右侧（不另起一行、点赞也不淡出），高度从 0 撑到实测值
+        // （剩余宽度够就一行 20，不够就折行 40+）
+        if (FindByName(GrowFloat, "GrowCountsHost") is { } countsBlock && countsBlock.ActualHeight > 0)
+        {
+            _growOpenParts.Add((countsBlock, "GrowCountsHost", 0, countsBlock.ActualHeight));
         }
 
         GrowFloat.UpdateLayout();   // 钉过标题再排一次：下面的分账与缩放原点都按展开到位的尺寸算

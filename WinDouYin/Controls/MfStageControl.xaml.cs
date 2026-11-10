@@ -2161,9 +2161,53 @@ public sealed partial class MfStageControl : UserControl
         SpeedButton, QualityButton, WatchLaterButton, PipButton, VolumeButton, ImmersiveButton, FullscreenButton,
     ];
 
+    /// <summary>弹幕输入区（输入框+表情+发送）当前是否收在弹层里。</summary>
+    private bool _danmakuInputCollapsed;
+
     /// <summary>
-    /// 面板窄到第二行放不下时，把右侧那组从右往左收进「更多」，栏里只留量得下的那几项。
-    /// 量的是各项的自然宽度（无限宽量一次，在栏里或在「更多」里都一样）；
+    /// 弹幕输入区在"栏内 / 弹层里"两种形态间切换：搬的是控件本体——输入框、表情、发送
+    /// 两种形态下都是同一组三枚（做第二套状态必不同步）。收进去后栏里只剩一枚铅笔按钮，
+    /// 点开弹层接着敲；宽回来时按原顺序搬回弹幕开关之后。
+    /// </summary>
+    private void SetDanmakuInputCollapsed(bool collapsed)
+    {
+        if (_danmakuInputCollapsed == collapsed)
+        {
+            return;
+        }
+        _danmakuInputCollapsed = collapsed;
+
+        if (collapsed)
+        {
+            BarLeft.Children.Remove(DanmakuInput);
+            BarLeft.Children.Remove(EmojiButton);
+            BarLeft.Children.Remove(DanmakuSendButton);
+            DanmakuInputHost.Children.Add(DanmakuInput);
+            DanmakuInputHost.Children.Add(EmojiButton);
+            DanmakuInputHost.Children.Add(DanmakuSendButton);
+        }
+        else
+        {
+            if (DanmakuInputFlyout.IsOpen)
+            {
+                DanmakuInputFlyout.Hide();   // 输入框搬回栏里了，空弹层别留在屏上
+            }
+            DanmakuInputHost.Children.Remove(DanmakuInput);
+            DanmakuInputHost.Children.Remove(EmojiButton);
+            DanmakuInputHost.Children.Remove(DanmakuSendButton);
+            int index = BarLeft.Children.IndexOf(DanmakuInputButton);
+            BarLeft.Children.Insert(index, DanmakuInput);
+            BarLeft.Children.Insert(index + 1, EmojiButton);
+            BarLeft.Children.Insert(index + 2, DanmakuSendButton);
+        }
+
+        DanmakuInputButton.Visibility = collapsed ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 面板窄到第二行放不下时先收弹幕输入区（比右侧组提前一步）：输入框+表情+发送整行
+    /// 收进铅笔按钮的弹层；还放不下才把右侧那组从右往左收进「更多」，栏里只留量得下的那几项。
+    /// 量的是各项的自然宽度（无限宽量一次，在栏里或在弹层里都一样）；
     /// 收进去的是控件本体——搬进/搬出 MoreHost，开关、菜单、事件都还是原来那一枚，不做第二套。
     /// </summary>
     private void UpdateBarOverflow()
@@ -2177,7 +2221,6 @@ public sealed partial class MfStageControl : UserControl
         // 「更多」按钮自己也要占一格：Collapsed 量出来是 0，量之前先露出来（同一拍里再收回去，不上屏）
         MoreButton.Visibility = Visibility.Visible;
         double more = NaturalWidth(MoreButton);
-        double left = NaturalWidth(BarLeft) + 8;   // 8：左右两组之间至少留一口气，别贴在一起
 
         FrameworkElement[] items = BarRightItems();
 
@@ -2193,6 +2236,25 @@ public sealed partial class MfStageControl : UserControl
         {
             sum += NaturalWidth(item);
         }
+
+        // 弹幕输入区先收：整行（左组+右组自然宽）放不下就收，不等右侧组让位。
+        // 输入区收着时左组量出来的是铅笔按钮那一档，要补回"输入框+表情+发送换按钮"的差才是展开态的宽度。
+        bool danmakuActive = DanmakuToggle.Visibility == Visibility.Visible;
+        bool collapseInput = false;
+        if (danmakuActive)
+        {
+            DanmakuInputButton.Visibility = Visibility.Visible;
+            double inputButton = NaturalWidth(DanmakuInputButton);
+            DanmakuInputButton.Visibility = _danmakuInputCollapsed ? Visibility.Visible : Visibility.Collapsed;
+
+            double cluster = NaturalWidth(DanmakuInput) + NaturalWidth(EmojiButton) + NaturalWidth(DanmakuSendButton);
+            double leftInline = NaturalWidth(BarLeft) + 8 + (_danmakuInputCollapsed ? cluster - inputButton : 0);
+            collapseInput = leftInline + sum > avail;
+        }
+
+        // 图文/文章档弹幕整组收起（danmakuActive=false）：输入区也搬回栏里跟着 Collapsed，铅笔按钮不露
+        SetDanmakuInputCollapsed(collapseInput);
+        double left = NaturalWidth(BarLeft) + 8;   // 8：左右两组之间至少留一口气，别贴在一起
 
         int keep = items.Length;
         while (keep > 0 && left + sum + (keep < items.Length ? more : 0) > avail)
@@ -2283,6 +2345,13 @@ public sealed partial class MfStageControl : UserControl
         }
 
         content.RequestedTheme = ElementTheme.Dark;
+    }
+
+    /// <summary>输入区弹层跟「更多」同一规矩：底栏恒深色，弹层跟栏走；打开即聚焦输入框，点开就能接着敲。</summary>
+    private void OnDanmakuInputFlyoutOpened(object sender, object e)
+    {
+        OnMoreFlyoutOpened(sender, e);
+        DanmakuInput.Focus(FocusState.Programmatic);
     }
 
     /// <summary>自然宽度：按无限宽量一次。缩着的项（图文那两枚在视频里）不占位，直接算 0。</summary>
@@ -5354,7 +5423,8 @@ public sealed partial class MfStageControl : UserControl
         // 弹幕输入框正在编辑时也不隐藏（2026-10-28 修"输入文字后输入框看不见"）：
         // 面板一淡出，那格输入框跟着没了，用户看到的是"我打的字凭空消失"。
         // 有焦点、或框里还有字，就把它留在屏上；发完弹幕（清空那格）下一轮指针移动自然收回。
-        if (DanmakuInput.FocusState != FocusState.Unfocused || DanmakuText().Trim().Length > 0)
+        // 输入区收在弹层里时同理：弹层开着（哪怕还没敲字）面板不能先撤，锚点没了弹层就飘了。
+        if (DanmakuInput.FocusState != FocusState.Unfocused || DanmakuText().Trim().Length > 0 || DanmakuInputFlyout.IsOpen)
         {
             return;
         }

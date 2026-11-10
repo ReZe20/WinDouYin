@@ -217,6 +217,24 @@
   <data name="Settings_PageCacheSizeAll" xml:space="preserve">
     <value>全部（不限制）</value>
   </data>
+  <data name="Settings_ProfileImageCache.Header" xml:space="preserve">
+    <value>主页封面与头像</value>
+  </data>
+  <data name="Settings_ProfileImageCache.Description" xml:space="preserve">
+    <value>进过的个人主页，头像和封面存到本机（上限 256MB，满了先挤掉最久没看的），再进同一个主页不用重新下载；关掉后只走网络，已有图片保留。</value>
+  </data>
+  <data name="Settings_ProfileImageCacheToggle.Content" xml:space="preserve">
+    <value>把看过的图存到本机</value>
+  </data>
+  <data name="Settings_ProfileTabPrefetch.Header" xml:space="preserve">
+    <value>主页内容预读取</value>
+  </data>
+  <data name="Settings_ProfileTabPrefetch.Description" xml:space="preserve">
+    <value>进主页后顺手把「喜欢」和「收藏」的第一页也取回来（作品那一档进页本来就取），切页签不用再等网络；关掉后只在切过去时才取。</value>
+  </data>
+  <data name="Settings_ProfileTabPrefetchToggle.Content" xml:space="preserve">
+    <value>提前取回喜欢与收藏</value>
+  </data>
   <data name="Settings_Prefetch.Text" xml:space="preserve">
     <value>页面预读取</value>
   </data>
@@ -1018,6 +1036,9 @@
   <data name="MfStage_DanmakuInput.PlaceholderText" xml:space="preserve">
     <value>请输入弹幕内容</value>
   </data>
+  <data name="MfStage_DanmakuInputButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>发弹幕</value>
+  </data>
   <data name="MfStage_EmojiButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>表情</value>
   </data>
@@ -1496,6 +1517,9 @@
   </data>
   <data name="Profile_HistoryTabItem.Text" xml:space="preserve">
     <value>观看历史</value>
+  </data>
+  <data name="Profile_WatchLaterTabItem.Text" xml:space="preserve">
+    <value>稍后再看</value>
   </data>
   <data name="Profile_SectionsParentPrefix.Text" xml:space="preserve">
     <value>作品 ›</value>

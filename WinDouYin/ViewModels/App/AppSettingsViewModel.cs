@@ -437,6 +437,14 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool VideoDiskCache { get; set; } = true;
 
+    /// <summary>主页封面与头像的磁盘缓存（默认开）：改动即生效，不等防抖落盘。</summary>
+    [ObservableProperty]
+    public partial bool ProfileImageCache { get; set; } = true;
+
+    /// <summary>主页内容预读取（默认开）：进主页顺手取回「喜欢」「收藏夹」第一页。</summary>
+    [ObservableProperty]
+    public partial bool ProfileTabPrefetch { get; set; } = true;
+
     /// <summary>播放页背景板：取值为 <see cref="StageBackdrops.Choices"/> 的 Tag，改它即防抖落盘。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SelectedStageBackdrop))]
@@ -963,6 +971,8 @@ public partial class AppSettingsViewModel : ObservableObject
         DanmakuFont = Math.Clamp(settings.DanmakuFont, 0, 2);
         DanmakuSpeed = Math.Clamp(settings.DanmakuSpeed, 0, 2);
         VideoDiskCache = settings.VideoDiskCache;
+        ProfileImageCache = settings.ProfileImageCache;
+        ProfileTabPrefetch = settings.ProfileTabPrefetch;
         // 盘上认不出来的 Tag（手改的 json、以后删掉的档）在这儿就收敛成默认档，别让它一路透到控件里
         StageBackdrop = StageBackdrops.Find(settings.StageBackdrop).Tag;
         StageBackdropColor = ParseColor(settings.StageBackdropColor);
@@ -1026,6 +1036,8 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.DanmakuFont = DanmakuFont;
         settings.DanmakuSpeed = DanmakuSpeed;
         settings.VideoDiskCache = VideoDiskCache;
+        settings.ProfileImageCache = ProfileImageCache;
+        settings.ProfileTabPrefetch = ProfileTabPrefetch;
         settings.StageBackdrop = StageBackdrop;
         settings.StageBackdropColor = ToHex(StageBackdropColor);
         settings.StageBackdropImage = StageBackdropImage;

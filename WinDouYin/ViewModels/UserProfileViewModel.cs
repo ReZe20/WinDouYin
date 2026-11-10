@@ -9,10 +9,14 @@ using WinDouYin.Service;
 namespace WinDouYin.ViewModels;
 
 /// <summary>
-/// 主页一级页签：官方他人视角是 <c>作品 / 推荐 / 喜欢</c>，本人「账号」页再多 <c>收藏</c> 与 <c>观看历史</c>。
+/// 主页一级页签：官方他人视角是 <c>作品 / 推荐 / 喜欢</c>，本人「账号」页再多 <c>收藏</c>、<c>观看历史</c>
+/// 与 <c>稍后再看</c>（官方顺序即此）。
 /// 2026-10-20 内置浏览器实测：他人视角点「推荐」与「喜欢」官方**连请求都不发**，
 /// 页面直接写「推荐内容不可见」「喜欢内容不可见 · 该用户已将喜欢设为私密」，
 /// 判据在资料回包里（<c>profile_tab_info.profile_tab_list</c> 空、<c>show_favorite_list=false</c>）。
+/// 2026-11-10 补测本人视角：「推荐」不是空的，点它发 <c>familiar/recommend/feed</c> 拿一屏视频，
+/// 所以这一档只在**本人页**取数，他人页仍照官方给不可见文案。
+/// 「稍后再看」同样只在本人页（<c>watchlater/list</c> 读的是本账号）。
 /// </summary>
 public enum UserProfileTab
 {
@@ -21,6 +25,9 @@ public enum UserProfileTab
     Likes,
     Favorite,
     History,
+
+    /// <summary>稍后再看：官方页签在「观看历史」之后，只有本人视角有。</summary>
+    WatchLater,
 }
 
 /// <summary>「作品」下的二级页签：<c>作品 / 合集 / 短剧</c>（后两枚按资料的 is_mix_user / is_series_user 决定摆不摆）。</summary>
@@ -63,7 +70,10 @@ public sealed class UserProfilePostRow
     /// <summary>卡宽按 240 画，2 倍封顶解码，别把整张竖封面解进内存。</summary>
     private const int CoverDecodeWidth = 480;
 
-    public UserProfilePostRow(VideoCard card, long watchedAtMs = 0)
+    /// <summary>卡面作者头像画 20，2 倍多一点就够（40 封顶）。</summary>
+    private const int AvatarDecodeWidth = 48;
+
+    public UserProfilePostRow(VideoCard card, long watchedAtMs = 0, string note = "", bool showAuthor = false)
     {
         Card = card;
         Id = card.Id;
@@ -73,8 +83,17 @@ public sealed class UserProfilePostRow
         bool pic = string.Equals(card.Kind, "pic", StringComparison.Ordinal);
         ImageBadgeVisibility = pic ? Visibility.Visible : Visibility.Collapsed;
         Cover = card.Cover.Length > 0 ? Decode(card.Cover) : null;
+        // 历史档给「看过 · 时间」（封面角标）；稍后再看档给官方那行「已看81%」（同一处角标）。
         WatchedAtText = watchedAtMs > 0 ? "看过 · " + FormatWatchedAt(watchedAtMs) : string.Empty;
         WatchedAtMs = watchedAtMs;
+        NoteText = note;
+        NoteVisibility = note.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        // 作者行只给"混作者"的档（推荐 / 稍后再看 / 喜欢 / 观看历史）：作品档从头到尾都是主页本人，
+        // 写出来是废话，还会白占一行高度。显隐按档给（同档每张卡一致），这样 UniformGridLayout 量出来的格高仍然齐。
+        AuthorName = card.Author;
+        AuthorAvatar = showAuthor && card.Avatar.Length > 0 ? DecodeAvatar(card.Avatar) : null;
+        AuthorVisibility = showAuthor ? Visibility.Visible : Visibility.Collapsed;
 
         // 时长与发布时间都来自同一条 aweme：video.duration（毫秒）与 create_time（秒），
         // 2026-10-21 拿 aweme/post 的真实回包核过——21 条里 20 条时长 > 0、21 条都带 create_time。
@@ -100,13 +119,42 @@ public sealed class UserProfilePostRow
 
     public ImageSource? Cover { get; }
 
-    /// <summary>观看历史卡的"什么时候看过"；作品/喜欢两档没有这一项（空串 → 整行收起）。</summary>
+    /// <summary>
+    /// 封面角标上的「什么时候看过」（观看历史档，如「看过 · 今天 12:30」）。
+    /// 原来在卡底自占一行，会让历史档的卡比喜欢 / 稍后再看高一截；挪到封面右上角后
+    /// 三档卡面结构完全一致（都是"封面角标 + 标题 + 作者 + 点赞"）。
+    /// </summary>
     public string WatchedAtText { get; }
 
     /// <summary>观看时间原值：落盘缓存时要把它跟条目一起存回去（只有历史档有）。</summary>
     public long WatchedAtMs { get; }
 
     public Visibility WatchedAtVisibility => WatchedAtText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>
+    /// 封面上那枚进度角标（稍后再看档是官方那行「已看81%」）。
+    /// 放封面右上角而不是卡底点赞那一行：卡底只留点赞，浮卡展开时点赞原地不动，
+    /// 评论/收藏/转发从它右边长出来，切换才不闪（用户点名）。角标也不占卡高。
+    /// </summary>
+    public string NoteText { get; }
+
+    public Visibility NoteVisibility { get; }
+
+    /// <summary>卡面作者行（推荐 / 稍后再看 / 喜欢 / 观看历史这类混作者的档才摆）；作品档从头到尾都是页主本人。</summary>
+    public string AuthorName { get; }
+
+    public ImageSource? AuthorAvatar { get; }
+
+    public Visibility AuthorVisibility { get; }
+
+    /// <summary>
+    /// 浮卡（悬停展开卡）里那条作者行还要不要摆：卡面已经有的档（推荐/稍后再看/喜欢/观看历史）要收起，
+    /// 否则同一个人在一张卡上出现两次；卡面没有的档（作品/收藏）仍由浮卡的 GrowExtra
+    /// 在展开时补出来——这是它原本的用途。
+    /// </summary>
+    public Visibility AuthorExtraVisibility => AuthorVisibility == Visibility.Visible
+        ? Visibility.Collapsed
+        : Visibility.Visible;
 
     /// <summary>封面右下角的时长（原生 m:ss / h:mm:ss）；图文帖为空。</summary>
     public string DurationText { get; }
@@ -117,6 +165,14 @@ public sealed class UserProfilePostRow
     public string PublishedText { get; }
 
     public Visibility PublishedVisibility { get; }
+
+    /// <summary>
+    /// 发布日期摆哪儿：有作者行的档（推荐/稍后再看/喜欢/观看历史）写在作者那一行右侧，点赞那一行只留点赞；
+    /// 没有作者行的档（作品/收藏）仍留在点赞行右侧。
+    /// </summary>
+    public Visibility StatPublishedVisibility => AuthorVisibility == Visibility.Visible
+        ? Visibility.Collapsed
+        : PublishedVisibility;
 
     // ==== 浮起的详情卡才用得到的：卡面只摆点赞与时间，展开才把作者与评论/收藏/分享计数摊开（与 FeaturedRow 同形同名）====
 
@@ -179,7 +235,15 @@ public sealed class UserProfilePostRow
     private static BitmapImage Decode(string url)
     {
         var bitmap = new BitmapImage { DecodePixelWidth = CoverDecodeWidth };
-        bitmap.UriSource = new Uri(url);
+        bitmap.UriSource = ImageDiskCache.Resolve(url);
+        return bitmap;
+    }
+
+    /// <summary>卡面作者头像：走同一份图片磁盘缓存，尺寸按 20 的 2 倍多一点解码。</summary>
+    private static BitmapImage DecodeAvatar(string url)
+    {
+        var bitmap = new BitmapImage { DecodePixelWidth = AvatarDecodeWidth };
+        bitmap.UriSource = ImageDiskCache.Resolve(url);
         return bitmap;
     }
 }
@@ -245,7 +309,7 @@ public sealed class UserProfileMixRow
     private static BitmapImage Decode(string url)
     {
         var bitmap = new BitmapImage { DecodePixelWidth = CoverDecodeWidth };
-        bitmap.UriSource = new Uri(url);
+        bitmap.UriSource = ImageDiskCache.Resolve(url);
         return bitmap;
     }
 }
@@ -296,7 +360,7 @@ public sealed class UserProfileMusicRow
     private static BitmapImage Decode(string url)
     {
         var bitmap = new BitmapImage { DecodePixelWidth = CoverDecodeWidth };
-        bitmap.UriSource = new Uri(url);
+        bitmap.UriSource = ImageDiskCache.Resolve(url);
         return bitmap;
     }
 }
@@ -334,14 +398,14 @@ public sealed class UserProfileCollectFolderRow
     private static BitmapImage Decode(string url)
     {
         var bitmap = new BitmapImage { DecodePixelWidth = CoverDecodeWidth };
-        bitmap.UriSource = new Uri(url);
+        bitmap.UriSource = ImageDiskCache.Resolve(url);
         return bitmap;
     }
 }
 
 /// <summary>
-/// 用户主页的数据面：一份资料 + 「作品」下的作品/合集/短剧三档 + 「喜欢」+ 本人页的「收藏」与「观看历史」，各自分页。
-/// 一级切页签换的是账面与取数目标，二级切档同理；「推荐」按官方口径只给不可见文案（实测它不发请求）。
+/// 用户主页的数据面：一份资料 + 「作品」下的作品/合集/短剧三档 + 「喜欢」+ 本人页的「推荐」「收藏」「观看历史」，各自分页。
+/// 一级切页签换的是账面与取数目标，二级切档同理；「推荐」只在本人页取（他人页照官方给不可见文案）。
 /// 签名与解析都是同步 CPU 活，整发扔线程池，回 UI 才往 ObservableCollection 里加（照 SearchViewModel 那套）。
 /// </summary>
 public sealed partial class UserProfileViewModel : INotifyPropertyChanged
@@ -363,6 +427,9 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
 
     private static readonly IReadOnlyDictionary<string, long> EmptyWatchedAt = new Dictionary<string, long>();
 
+    /// <summary>「稍后再看」的观看进度文本（官方那行「已看81%」），没有就空表。</summary>
+    private static readonly IReadOnlyDictionary<string, string> EmptyProgress = new Dictionary<string, string>();
+
     /// <summary>
     /// 每档最多留这么多行。虚拟化只省可视元素、不省行对象里的位图，滚几百条之后内存线性涨；
     /// 到顶就停止续页并在状态行说明——这是有意的上限，不是取不到。
@@ -372,6 +439,12 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     private readonly SemaphoreSlim _loadLock = new(1, 1);
     private readonly FeedState _works = new("works");
     private readonly FeedState _likes = new("likes");
+
+    /// <summary>本人主页「推荐」页签：2026-11-10 抓包确认走 familiar/recommend/feed，回包与作品档同形。</summary>
+    private readonly FeedState _recommend = new("recommend");
+
+    /// <summary>本人主页「稍后再看」：watchlater/list，游标是回包里的 offset（形如 1779639134848189）。</summary>
+    private readonly FeedState _watchLater = new("watchLater");
     private readonly FeedState _history = new("history");
     private readonly FeedState _mix = new("mix");
     private readonly FeedState _series = new("series");
@@ -450,6 +523,18 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
 
         public bool Loaded { get; set; }
 
+        /// <summary>
+        /// 这一档是"进页后台预取"填的，不是用户切过去时取的。切过去仍要拿服务端第一页校对一次
+        /// （stale-while-revalidate）：预取只保证立刻有东西看，不保证那一刻之后一直新鲜。
+        /// </summary>
+        public bool Prefetched { get; set; }
+
+        /// <summary>
+        /// 这一档的第一屏是硬盘快照铺出来的占位。服务端第一页回来要整档重建，
+        /// 不能沿用旧的行对象与游标；本次会话真取过的档（可能已翻到更深的页）则只补新条目。
+        /// </summary>
+        public bool FromCache { get; set; }
+
         /// <summary>换号/退出/重开主页时清回未加载态（集合清空、游标归零、去重表丢掉）。</summary>
         public void Reset()
         {
@@ -460,11 +545,15 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             Cursor = 0;
             HasMore = true;
             Loaded = false;
+            Prefetched = false;
+            FromCache = false;
         }
     }
 
     private FeedState CurrentState => _tab switch
     {
+        UserProfileTab.Recommend => _recommend,
+        UserProfileTab.WatchLater => _watchLater,
         UserProfileTab.Likes => _likes,
         UserProfileTab.History => _history,
         UserProfileTab.Favorite when _favoriteSection == UserFavoriteSection.Videos => _favorite,
@@ -738,13 +827,18 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
 
     /// <summary>
     /// 是不是自己的主页：是的话不摆关注按钮（关注自己必然失败）。
-    /// 底部「账号」入口直接按本人模式加载（<see cref="_selfMode"/>）；从他人链接进来时仍按
-    /// <c>profile.SecUid == MySecUid</c> 判断，二者任一成立都算本人。
+    /// 底部「账号」入口直接按本人模式加载（<see cref="_selfMode"/>）；从链接进来时按资料里的
+    /// uid / sec_uid 与会话对一遍，任一命中都算本人。
+    /// 2026-11-10 实测：会话罐里没有 sec_uid，<c>MySecUid</c> 恒为空串，所以补一条 uid 判据
+    /// （<c>MyUid</c> 由 <c>RefreshLoginStateAsync</c> 正常填上）——否则从链接进自己的主页时，
+    /// 「推荐 / 收藏 / 观看历史」会当成他人视角，连取数都不发。
     /// </summary>
     public bool IsSelf => _profile is not null
         && (_selfMode
             || (Douyin.Feed.MySecUid.Length > 0
-                && string.Equals(_profile.SecUid, Douyin.Feed.MySecUid, StringComparison.Ordinal)));
+                && string.Equals(_profile.SecUid, Douyin.Feed.MySecUid, StringComparison.Ordinal))
+            || (Douyin.Feed.MyUid.Length > 0
+                && string.Equals(_profile.Uid, Douyin.Feed.MyUid, StringComparison.Ordinal)));
 
     /// <summary>未关注时的强调色按钮；资料没取到、是自己的主页、或已关注时收起来。</summary>
     public Visibility FollowButtonVisibility => _profile is null || IsSelf || IsFollowing
@@ -853,11 +947,14 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
 
     public bool IsHistoryTab => _tab == UserProfileTab.History;
 
+    public bool IsWatchLaterTab => _tab == UserProfileTab.WatchLater;
+
     public bool IsFavoriteTab => _tab == UserProfileTab.Favorite;
 
     /// <summary>
-    /// 「收藏」与「观看历史」都只在自己的页面上摆：读的是本账号的 <c>collects/*</c> 与 <c>history/read</c>，
-    /// 官方他人主页也没有这两档。本人模式（底部「账号」）先亮，按 sec_uid 认出是自己后也亮。
+    /// 「收藏」「观看历史」「稍后再看」都只在自己的页面上摆：读的是本账号的 <c>collects/*</c>、
+    /// <c>history/read</c> 与 <c>watchlater/list</c>，官方他人主页也没有这三档。
+    /// 本人模式（底部「账号」）先亮，按 uid/sec_uid 认出是自己后也亮。
     /// </summary>
     public Visibility SelfOnlyTabVisibility => _selfMode || IsSelf ? Visibility.Visible : Visibility.Collapsed;
 
@@ -880,14 +977,15 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
 
     public string OpenedFolderCountText => _openedFolder is null ? string.Empty : "共 " + _openedFolder.Count + " 作品";
 
-    public Visibility ListAreaVisibility => IsWorksTab || IsLikesTab || IsHistoryTab || IsFavoriteTab
+    public Visibility ListAreaVisibility => IsWorksTab || IsRecommendTab || IsLikesTab || IsHistoryTab || IsWatchLaterTab || IsFavoriteTab
         ? Visibility.Visible
         : Visibility.Collapsed;
 
-    /// <summary>「推荐」档的文案照官方原句（实测他人主页就是这句，且不发请求）。</summary>
+    /// <summary>「推荐」档的文案照官方原句：他人主页实测不发请求、直接给这一句；本人页则铺真实的视频列表。</summary>
     public string RecommendNotice => "推荐内容不可见";
 
-    public Visibility RecommendNoticeVisibility => IsRecommendTab ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility RecommendNoticeVisibility =>
+        IsRecommendTab && !(_selfMode || IsSelf) ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>「喜欢」档：资料没公开就照官方给两句提示；公开了才去取（实测多半回 200·0B，那时就是真没喜欢）。</summary>
     public string LikesNotice => _profile?.ShowFavoriteList == true
@@ -902,7 +1000,9 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
 
     /// <summary>当前档该不该摆卡列表（喜欢档在没公开时不摆，列表是空的）。</summary>
     private bool ShowsCards => (_tab == UserProfileTab.Works)
+        || _tab == UserProfileTab.Recommend
         || _tab == UserProfileTab.History
+        || _tab == UserProfileTab.WatchLater
         || IsFavoriteTab
         || (_tab == UserProfileTab.Likes && _profile?.ShowFavoriteList == true);
 
@@ -914,7 +1014,9 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         ? _favoriteSection == UserFavoriteSection.Videos || _openedFolder is not null
             ? Visibility.Visible
             : Visibility.Collapsed
-        : _tab == UserProfileTab.Likes || _tab == UserProfileTab.History || _section == UserProfileSection.Posts
+        : _tab == UserProfileTab.Recommend || _tab == UserProfileTab.Likes || _tab == UserProfileTab.History
+          || _tab == UserProfileTab.WatchLater
+          || _section == UserProfileSection.Posts
             ? Visibility.Visible
             : Visibility.Collapsed;
 
@@ -988,7 +1090,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     /// 当前档已经取回来、却一条都没有 → 列表区摆一行占位，把"为什么是空的"说清（文案照官方原句压成一行）。
     /// 做成派生属性而不是往 <c>_status</c> 里塞：切页签/换档时 _status 要在七八个地方归零，占位跟着账面走
     /// 才不会把上一档的空态说成这一档的。判据只看 <c>state.Loaded</c>（第一页真回来过）与 NeedsFetch
-    /// （本来就不该取的档——推荐、没公开的喜欢——不亮）：首帧在飞的时候 Loaded 还是 false，
+    /// （本来就不该取的档——他人视角的推荐、没公开的喜欢——不亮）：首帧在飞的时候 Loaded 还是 false，
     /// 所以那几种是"还没拿"，不是"没有"。
     /// </summary>
     public string EmptyHintText
@@ -1015,6 +1117,8 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
 
             return _tab switch
             {
+                UserProfileTab.Recommend => "暂无推荐内容",
+                UserProfileTab.WatchLater => "还没有稍后再看 · 在视频右侧「稍后再看」里加进来",
                 UserProfileTab.History => "暂无观看历史 · 看过的视频会按时间记在这里",
                 UserProfileTab.Likes => _selfMode ? "喜欢列表暂时没有取到内容" : "没有公开的喜欢",
                 UserProfileTab.Favorite => folderGrid
@@ -1044,8 +1148,8 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     public IReadOnlyList<string> Months => _months;
 
     /// <summary>
-    /// 进页面（他人视角）：先把硬盘上那份快照铺出来（资料 + 上次的作品），再向服务端做增量更新
-    /// ——资料整发重取，作品只把第一页里没见过的条目补到最前。
+    /// 进页面（他人视角）：先把硬盘上那份快照铺出来（资料 + 上次的作品）当占位，再向服务端校对
+    /// ——资料整发重取，作品这一档以服务端第一页为准重建（旧行、旧游标都不留）。
     /// </summary>
     public async Task LoadAsync(string secUid)
     {
@@ -1171,15 +1275,17 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         await LoadProfileAsync(gen);
     }
 
-    /// <summary>回到已加载的主页：资料重取一发，当前档补第一页里没见过的条目（增量），已翻的页不动。</summary>
+    /// <summary>回到已加载的主页：资料重取一发，当前档只补第一页里没见过的条目，已翻的页与游标不动
+    /// （本次会话真取过的档不重建；进页时那种盘上占位才整档重建）。</summary>
     public Task RefreshAsync() => _secUid.Length == 0 ? Task.CompletedTask : LoadProfileAsync(_gen);
 
     /// <summary>回到本人主页/主题变化时只重算本机使用热力图，不碰已加载的主页数据。</summary>
     public void RefreshUsageHeatmap() => _ = Heatmap.RefreshAsync();
 
     /// <summary>
-    /// 把硬盘快照铺到当前档：资料先顶上，当前档的行直接进场（封面位图仍走网络，但骨架与文字立刻在）。
+    /// 把硬盘快照铺到当前档：资料先顶上，当前档的行直接进场（封面走本地图缓存，文字与骨架立刻在）。
     /// 只铺"还没加载过"的档——已经翻了更深的页就别拿旧快照盖回去。
+    /// 铺出来的这一屏标 <c>FromCache</c>，LoadProfileAsync 收尾会拿服务端第一页把它整档重建。
     /// </summary>
     private void ApplyCache(ProfileSnapshot cache)
     {
@@ -1192,6 +1298,20 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         HydrateFromCache(CurrentState);
     }
 
+    /// <summary>
+    /// 这一档的卡面要不要摆作者行：内容来自**不同作者**的档才摆——推荐 / 稍后再看 / 喜欢 /
+    /// 观看历史 / 收藏的视频 / 某个收藏夹内的视频（后两者同一个模板，一并摆，
+    /// 免得从「收藏」点进夹子那一屏又变回没有作者的样子）。作品档从头到尾都是页主本人，
+    /// 写作者是废话还白占一行；同一档里要么全摆要么全不摆，这样 UniformGridLayout 量出来的格高才齐。
+    /// </summary>
+    private bool ShowsAuthorRow(FeedState state) =>
+        ReferenceEquals(state, _recommend)
+        || ReferenceEquals(state, _watchLater)
+        || ReferenceEquals(state, _likes)
+        || ReferenceEquals(state, _history)
+        || ReferenceEquals(state, _favorite)
+        || ReferenceEquals(state, _folder);
+
     private bool HydrateFromCache(FeedState state)
     {
         if (state.Loaded || state.CacheKey.Length == 0 || _cache is null
@@ -1200,6 +1320,8 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             return false;
         }
 
+        // 混作者的档（推荐 / 稍后再看 / 喜欢 / 观看历史）卡面要摆作者行（同一档每张卡都摆，格高才齐）
+        bool showAuthor = ShowsAuthorRow(state);
         foreach (VideoCard card in snap.Cards)
         {
             if (card.Id.Length == 0 || !state.Ids.Add(card.Id))
@@ -1207,7 +1329,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                 continue;
             }
 
-            state.Posts.Add(new UserProfilePostRow(card, snap.WatchedAt.GetValueOrDefault(card.Id)));
+            state.Posts.Add(new UserProfilePostRow(card, snap.WatchedAt.GetValueOrDefault(card.Id), string.Empty, showAuthor));
         }
 
         foreach (MixCard mix in snap.Mixes)
@@ -1262,6 +1384,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         state.Cursor = snap.Cursor;
         state.HasMore = snap.HasMore;
         state.Loaded = true;
+        state.FromCache = true;
         return true;
     }
 
@@ -1296,10 +1419,13 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                 rows = _folders.Count;
             }
 
-            if (rows == 0 || rows > Douyin.Feed.MaxProfileCacheRows)
+            if (rows > Douyin.Feed.MaxProfileCacheRows)
             {
-                continue;   // 空档没有可铺的；超上限的档宁可下次重取
+                continue;   // 超上限的档宁可下次重取（行数与游标配套，截断会留下看不见的空洞）
             }
+
+            // 空档也要写一份：服务端刚确认过这一档是空的。不写的话 ProfileCache.Save 会把盘上
+            // 那份旧账 merge 回来，下次进页又把已经删掉的观看历史/喜欢铺出来。
 
             var snap = new FeedSnapshot { Cursor = state.Cursor, HasMore = state.HasMore };
             snap.Cards.AddRange(state.Posts.Select(static r => r.Card));
@@ -1333,6 +1459,8 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     private IEnumerable<FeedState> AllStates()
     {
         yield return _works;
+        yield return _recommend;
+        yield return _watchLater;
         yield return _likes;
         yield return _history;
         yield return _mix;
@@ -1361,7 +1489,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         _selfLoginRequired = false;
         foreach (FeedState state in new[]
         {
-            _works, _likes, _history, _favorite, _foldersState, _folder, _mix, _series,
+            _works, _recommend, _watchLater, _likes, _history, _favorite, _foldersState, _folder, _mix, _series,
             _favMusic, _favMix, _favSeries,
         })
         {
@@ -1373,7 +1501,8 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         NotifyEverything();
     }
 
-    /// <summary>换一级页签：推荐那档不取数（官方也不发请求）；别的档先吃硬盘快照，再补第一页增量。</summary>
+    /// <summary>换一级页签：推荐档在他人视角只摆不可见文案（不取数），本人视角与其余档一样
+    /// 先吃硬盘快照当占位，再取服务端第一页校对重建。</summary>
     public Task SelectTabAsync(UserProfileTab tab)
     {
         if (tab == _tab)
@@ -1436,7 +1565,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         _status = string.Empty;
         bool hydrated = HydrateFromCache(_folder);
         NotifyEverything();
-        return LoadNextPageAsync(_gen, topRefresh: hydrated);
+        return LoadNextPageAsync(_gen, topRefresh: hydrated, rebuild: hydrated);
     }
 
     /// <summary>从夹内列表退回收藏夹格子：账面还在，不重取。</summary>
@@ -1453,28 +1582,36 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         NotifyEverything();
     }
 
-    /// <summary>当前档要不要真去取数（推荐档永远不取，喜欢档只在公开时取，历史与收藏只读自己的）。</summary>
+    /// <summary>当前档要不要真去取数（推荐与历史、收藏都只读自己的；喜欢只在公开时取）。</summary>
     private bool NeedsFetch => _tab switch
     {
-        UserProfileTab.Recommend => false,
+        UserProfileTab.Recommend => _selfMode || IsSelf,
         UserProfileTab.Likes => _profile?.ShowFavoriteList == true,
         UserProfileTab.History => _selfMode || IsSelf,
+        UserProfileTab.WatchLater => _selfMode || IsSelf,
         UserProfileTab.Favorite => _selfMode || IsSelf,
         _ => true,
     };
 
     /// <summary>
-    /// 切到某一档：没加载过就先吃硬盘快照；吃过快照的顺手补一发第一页增量，
-    /// 连快照都没有才去取第一页。资料还没回来时先不动——LoadProfileAsync 收尾会按当前档取。
+    /// 切到某一档：没加载过就先吃硬盘快照；吃过快照的、或进页后台预取填过的，
+    /// 都再向服务端取一次第一页来校对重建（见 <see cref="LoadNextPageAsync"/> 的 topRefresh）。
+    /// 只有本次会话真校对过的档，切回来才直接还原。资料还没回来时先不动——LoadProfileAsync 收尾会按当前档取。
     /// </summary>
     private Task EnsureFeedAsync()
     {
-        if (!NeedsFetch || CurrentState.Loaded)
+        if (!NeedsFetch)
         {
             return Task.CompletedTask;
         }
 
-        bool hydrated = HydrateFromCache(CurrentState);
+        FeedState state = CurrentState;
+        if (state.Loaded && !state.Prefetched)
+        {
+            return Task.CompletedTask;
+        }
+
+        bool hydrated = HydrateFromCache(state);
         if (hydrated)
         {
             NotifyEverything();
@@ -1485,7 +1622,9 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             return Task.CompletedTask;
         }
 
-        return LoadNextPageAsync(_gen, topRefresh: hydrated);
+        // 盘上那份与预取那份都只是占位：服务端第一页回来要以它为准把这一档换掉。
+        bool rebuild = hydrated || state.Prefetched;
+        return LoadNextPageAsync(_gen, topRefresh: hydrated || state.Prefetched, rebuild: rebuild);
     }
 
     private async Task LoadProfileAsync(int gen)
@@ -1530,8 +1669,9 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         NotifyEverything();
         if (CurrentState.Loaded)
         {
-            // 缓存已经把这一档铺出来了：只补第一页里没见过的条目（增量），已翻的页与游标不动
-            await LoadNextPageAsync(gen, topRefresh: true);
+            // 盘上快照铺出来的那一屏只是占位：服务端第一页回来整档重建（旧行、旧游标都不留）；
+            // 本次会话真取过的档（RefreshAsync 回来、可能已翻到更深页）沿用原口径，只补新条目且不动游标。
+            await LoadNextPageAsync(gen, topRefresh: true, rebuild: CurrentState.FromCache);
         }
         else if (NeedsFetch)
         {
@@ -1539,16 +1679,139 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         }
         else
         {
-            SaveCache();   // 这一档不取数（推荐 / 未公开的喜欢）：至少把资料存下来
+            SaveCache();   // 这一档不取数（他人视角的推荐 / 未公开的喜欢）：至少把资料存下来
         }
+
+        // 当前档落地之后再补另外两档：别跟首屏抢那把取数锁，也别在进页那一刻叠三发请求。
+        _ = PrefetchOtherTabsAsync(gen);
     }
 
     /// <summary>
-    /// 取一页。默认从这一档的游标往后接；<paramref name="topRefresh"/>＝只取第一页（cursor 0），
-    /// 把缓存里没见过的条目插到最前——用于"进页时吃缓存 + 增量"。
+    /// 进页顺手把「喜欢」与「收藏夹」的第一页也取回来（作品那一档进页本来就取，不用补）。
+    ///
+    /// 只写各自的账、不动当前界面：用户还在作品档时不会触发任何通知；切过去先看到预取的内容，
+    /// 同时 <see cref="EnsureFeedAsync"/> 还会再取一次第一页校对重建（档上挂 <c>Prefetched</c> 标记）。
+    /// 取不到就算了——切过去时那一发本来就会重试，预取失败不该在状态栏留一行报错。
     /// </summary>
-    private async Task LoadNextPageAsync(int gen, bool topRefresh = false)
+    private async Task PrefetchOtherTabsAsync(int gen)
     {
+        if (!ProfilePrefetch.Enabled)
+        {
+            return;
+        }
+
+        // 让首屏那一帧先落定：骨架收灯、封面开始解，再排在后面发。
+        await Task.Delay(600);
+        if (gen != _gen)
+        {
+            return;
+        }
+
+        await PrefetchLikesAsync(gen);
+        if (gen != _gen)
+        {
+            return;
+        }
+
+        await PrefetchFoldersAsync(gen);
+    }
+
+    /// <summary>「喜欢」第一页：只有公开时才取（与 <see cref="NeedsFetch"/> 同一判据）。</summary>
+    private async Task PrefetchLikesAsync(int gen)
+    {
+        if (_likes.Loaded || _secUid.Length == 0 || _profile?.ShowFavoriteList != true)
+        {
+            return;
+        }
+
+        UserPostPage page;
+        try
+        {
+            page = await Task.Run(() => Douyin.Feed.UserFavoritesAsync(
+                _secUid, 0, PageSize, CancellationToken.None));
+        }
+        catch
+        {
+            return;
+        }
+
+        if (gen != _gen || _likes.Loaded)
+        {
+            return;   // 预取在飞时用户已经切过来自己取了一发：以那一发为准
+        }
+
+        FeedState state = _likes;
+        int insertAt = 0;
+        foreach (VideoCard card in page.Items)
+        {
+            if (state.Posts.Count >= MaxRows)
+            {
+                break;
+            }
+
+            if (card.Id.Length == 0 || !state.Ids.Add(card.Id))
+            {
+                continue;
+            }
+
+            state.Posts.Insert(insertAt++, new UserProfilePostRow(card));
+        }
+
+        state.Cursor = page.MaxCursor;
+        state.HasMore = page.HasMore && page.Items.Count > 0 && state.Posts.Count < MaxRows;
+        state.Loaded = true;
+        state.Prefetched = true;
+        SaveCache();
+    }
+
+    /// <summary>「收藏夹」格子：只有本人视角才有这一档（他人主页不显示）。</summary>
+    private async Task PrefetchFoldersAsync(int gen)
+    {
+        if (_foldersState.Loaded || _secUid.Length == 0 || !(_selfMode || IsSelf))
+        {
+            return;
+        }
+
+        IReadOnlyList<CollectFolder> folders;
+        try
+        {
+            folders = await Task.Run(() => Douyin.Feed.CollectsFoldersAsync(false, CancellationToken.None));
+        }
+        catch
+        {
+            return;
+        }
+
+        if (gen != _gen || _foldersState.Loaded)
+        {
+            return;
+        }
+
+        foreach (CollectFolder one in folders)
+        {
+            if (one.Id.Length == 0 || !_foldersState.Ids.Add(one.Id))
+            {
+                continue;
+            }
+
+            _folders.Add(new UserProfileCollectFolderRow(one));
+        }
+
+        // 这一族一发取全、不分页（与 LoadCollectFoldersAsync 同口径）。
+        _foldersState.Loaded = true;
+        _foldersState.Prefetched = true;
+        _foldersState.HasMore = false;
+        SaveCache();
+    }
+
+    /// <summary>
+    /// 取一页。默认从这一档的游标往后接；<paramref name="topRefresh"/>＝取第一页（cursor 0）。
+    /// <paramref name="rebuild"/>＝这一档的第一屏是缓存/预取的占位，服务端回包一到就整档重建
+    /// （行、去重表、游标、HasMore 全按这一发重设）；false 时沿用"只补没见过的条目、不动游标与已翻的页"。
+    /// </summary>
+    private async Task LoadNextPageAsync(int gen, bool topRefresh = false, bool rebuild = false)
+    {
+        bool rebuildNow = rebuild && topRefresh;
         await _loadLock.WaitAsync();
         try
         {
@@ -1578,6 +1841,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             bool mixMode = (_tab == UserProfileTab.Works && _section != UserProfileSection.Posts) || favMixSection;
             IReadOnlyList<VideoCard> cards = [];
             IReadOnlyDictionary<string, long> watchedAt = EmptyWatchedAt;
+            IReadOnlyDictionary<string, string> progress = EmptyProgress;
             IReadOnlyList<MixCard> mixes = [];
             IReadOnlyList<SeriesCard> series = [];
             IReadOnlyList<MusicCard> musics = [];
@@ -1611,12 +1875,33 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                     nextCursor = page.Cursor;
                     nextHasMore = page.HasMore;
                 }
+                else if (_tab == UserProfileTab.Recommend)
+                {
+                    // 本人主页「推荐」：familiar/recommend/feed，max_cursor 按条数累加（0→18→36），
+                    // 回包与作品档同形，卡片直接进 state.Posts。
+                    UserPostPage page = await Task.Run(() => Douyin.Feed.ProfileRecommendAsync(
+                        _secUid, requestCursor, PageSize, CancellationToken.None));
+                    cards = page.Items;
+                    nextCursor = page.MaxCursor;
+                    nextHasMore = page.HasMore;
+                }
                 else if (_tab == UserProfileTab.Likes)
                 {
                     UserPostPage page = await Task.Run(() => Douyin.Feed.UserFavoritesAsync(
                         _secUid, requestCursor, PageSize, CancellationToken.None));
                     cards = page.Items;
                     nextCursor = page.MaxCursor;
+                    nextHasMore = page.HasMore;
+                }
+                else if (_tab == UserProfileTab.WatchLater)
+                {
+                    // 官方这条没有 count，一页几条第几页由服务端定；游标是回包里的 offset
+                    // （形如 1779639134848189，与条目 watch_later_info.add_timestamp 同量级）。
+                    WatchLaterPage page = await Task.Run(() => Douyin.Feed.WatchLaterPageAsync(
+                        requestCursor, CancellationToken.None));
+                    cards = page.Items;
+                    progress = page.Progress;
+                    nextCursor = page.Cursor;
                     nextHasMore = page.HasMore;
                 }
                 else if (_tab == UserProfileTab.History)
@@ -1673,6 +1958,25 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                 return;
             }
 
+            // 缓存/预取铺出来的那一屏只是占位：服务端第一页回来就以它为准**重建这一档**。
+            // 早先只补"没见过的 id"，旧行于是攥着过期的点赞数、封面与「看过 · …」时间不走，
+            // 服务端已经删掉的条目（取消喜欢、删观看历史）也不会消失——第一页等于白取。
+            // 重建会丢掉已翻的更深页：进页/切档本就是回到第一页的语义，游标按这一发的回包重设。
+            // 取数失败时不进这里（上面已经 return），旧内容继续摆在屏幕上，由状态栏说明原因。
+            if (rebuildNow)
+            {
+                state.Reset();
+                if (ReferenceEquals(state, _foldersState))
+                {
+                    _folders.Clear();
+                }
+
+                if (ReferenceEquals(state, _works))
+                {
+                    _months = [];
+                }
+            }
+
             if (musicMode)
             {
                 int added = 0;
@@ -1716,11 +2020,13 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                     added++;
                 }
 
-                if (!topRefresh)
+                // 重建/续页都按这一发的回包重设游标；只有"topRefresh 但不重建"才沿用旧游标
+                // （那种情况下列表里还有已翻的更深页，游标得留着）。
+                // 续页判据用「这一发真加进了行」而不是回包条数：这档的游标形态没像作品那样确认可推进，
+                // 万一它每次都回同一批，去重后加不进新行就该就地收住，而不是让滚到底一直空转重发。
+                if (rebuildNow || !topRefresh)
                 {
                     state.Cursor = nextCursor;
-                    // 续页判据用「这一发真加进了行」而不是回包条数：这档的游标形态没像作品那样确认可推进，
-                    // 万一它每次都回同一批，去重后加不进新行就该就地收住，而不是让滚到底一直空转重发。
                     state.HasMore = nextHasMore && added > 0 && state.Musics.Count < MaxRows;
                 }
             }
@@ -1773,7 +2079,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                     }
                 }
 
-                if (!topRefresh)
+                if (rebuildNow || !topRefresh)
                 {
                     state.Cursor = nextCursor;
                     state.HasMore = nextHasMore && (mixes.Count > 0 || series.Count > 0) && state.Mixes.Count < MaxRows;
@@ -1782,6 +2088,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             else
             {
                 int insertAt = 0;
+                bool showAuthor = ShowsAuthorRow(state);
                 foreach (VideoCard card in cards)
                 {
                     if (state.Posts.Count >= MaxRows)
@@ -1795,7 +2102,8 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                     }
 
                     long watched = watchedAt.TryGetValue(card.Id, out long ms) ? ms : 0;
-                    var row = new UserProfilePostRow(card, watched);
+                    string note = progress.TryGetValue(card.Id, out string? rate) ? rate : string.Empty;
+                    var row = new UserProfilePostRow(card, watched, note, showAuthor);
                     if (topRefresh)
                     {
                         state.Posts.Insert(insertAt++, row);
@@ -1806,7 +2114,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                     }
                 }
 
-                if (!topRefresh)
+                if (rebuildNow || !topRefresh)
                 {
                     state.Cursor = nextCursor;
                     state.HasMore = nextHasMore && cards.Count > 0 && state.Posts.Count < MaxRows;
@@ -1819,6 +2127,10 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             }
 
             state.Loaded = true;
+            state.Prefetched = false;   // 校对过一次就是"真取过"，切回来不再重复出网
+            // 这一发已经落地：盘上那份占位不再算数。留着 true 的话，下次 RefreshAsync 又会整档重建，
+            // 把本次会话翻到的更深页（与滚动位置）白白丢掉。
+            state.FromCache = false;
             bool capped = (musicMode ? state.Musics.Count : mixMode ? state.Mixes.Count : state.Posts.Count) >= MaxRows;
             // 空档不在这里说话：走 EmptyHintText 那行占位（跟着账面派生），这一行只报上限与错误。
             _status = capped ? "只显示最近 " + MaxRows + " 条（再多会一直往内存里堆）" : string.Empty;
@@ -1861,6 +2173,8 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         }
 
         state.Loaded = true;
+        state.Prefetched = false;   // 校对过（或第一次取过）这一档，切回来不再重复出网
+        state.FromCache = false;    // 这一发已经是服务端的账，不再是盘上那份占位
         state.HasMore = false;
         if (error.Length > 0)
         {
@@ -1897,7 +2211,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     private static BitmapImage Decode(string url, int decodeWidth)
     {
         var bitmap = new BitmapImage { DecodePixelWidth = decodeWidth };
-        bitmap.UriSource = new Uri(url);
+        bitmap.UriSource = ImageDiskCache.Resolve(url);
         return bitmap;
     }
 
@@ -1942,7 +2256,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         nameof(IsFollowing), nameof(FollowButtonVisibility), nameof(FollowingButtonVisibility),
         nameof(Tab), nameof(Section), nameof(WorksCountText), nameof(WorksCountVisibility),
         nameof(MixSectionVisibility), nameof(SeriesSectionVisibility),
-        nameof(IsWorksTab), nameof(IsRecommendTab), nameof(IsLikesTab), nameof(IsHistoryTab), nameof(IsFavoriteTab),
+        nameof(IsWorksTab), nameof(IsRecommendTab), nameof(IsLikesTab), nameof(IsHistoryTab), nameof(IsWatchLaterTab), nameof(IsFavoriteTab),
         nameof(SelfOnlyTabVisibility), nameof(FavoriteSectionsVisibility), nameof(FolderGridVisibility),
         nameof(FolderHeaderVisibility), nameof(OpenedFolderName), nameof(OpenedFolderCountText),
         nameof(ListAreaVisibility), nameof(RecommendNotice), nameof(RecommendNoticeVisibility),

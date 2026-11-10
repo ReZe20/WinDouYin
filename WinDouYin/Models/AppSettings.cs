@@ -61,6 +61,19 @@ public class AppSettings
     public string PageCacheSize { get; set; } = "All";
 
     /// <summary>
+    /// 主页封面与头像的磁盘缓存：进过的个人主页那些图存到本机（上限 256MB、按最后使用时间挤最旧的），
+    /// 下次再进同一个主页直接读本地，省掉一屏封面的网络往返。关掉后不再读写，已有文件留着不删。
+    /// 消费方 <c>ImageDiskCache</c>。
+    /// </summary>
+    public bool ProfileImageCache { get; set; } = true;
+
+    /// <summary>
+    /// 主页内容预读取：进主页取完当前档之后，顺手把「喜欢」与「收藏夹」的第一页也取回来并落进
+    /// 主页快照，切页签时不用再等网络。关掉后只在切过去时才取（作品那一档不受影响，它进页就取）。
+    /// </summary>
+    public bool ProfileTabPrefetch { get; set; } = true;
+
+    /// <summary>
     /// 内存占用档位：<c>low</c> / <c>balanced</c>（默认）/ <c>high</c>，
     /// 取值来自 <see cref="MemoryTiers.Choices"/>，消费方是 <see cref="Memory.MemoryBudget.ForTier"/>。
     /// 它同时决定治理器的总预算、缓存上限与页面池的 <c>Frame.CacheSize</c>。

@@ -64,6 +64,32 @@
                 </ComboBox>
             </controls:SettingsCard>
 
+            <!-- 主页那两枚：封面缓存与预取各一张卡，与页面缓存同一组语义（"留什么、提前备什么"）。
+                 二值开关按本页规范放 Header 槽，文案由 CheckBox 自己带；卡片只补描述。 -->
+            <controls:SettingsCard x:Name="ProfileImageCacheCard"
+                                   x:Uid="Settings_ProfileImageCache"
+                                   Margin="0,0,0,10">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE8B7;" />
+                </controls:SettingsCard.HeaderIcon>
+                <controls:SettingsCard.Header>
+                    <CheckBox x:Uid="Settings_ProfileImageCacheToggle"
+                              IsChecked="{x:Bind ViewModel.AppSettingsVM.ProfileImageCache, Mode=TwoWay}" />
+                </controls:SettingsCard.Header>
+            </controls:SettingsCard>
+
+            <controls:SettingsCard x:Name="ProfileTabPrefetchCard"
+                                   x:Uid="Settings_ProfileTabPrefetch"
+                                   Margin="0,0,0,10">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xEE94;" />
+                </controls:SettingsCard.HeaderIcon>
+                <controls:SettingsCard.Header>
+                    <CheckBox x:Uid="Settings_ProfileTabPrefetchToggle"
+                              IsChecked="{x:Bind ViewModel.AppSettingsVM.ProfileTabPrefetch, Mode=TwoWay}" />
+                </controls:SettingsCard.Header>
+            </controls:SettingsCard>
+
             <!-- ==== 页面预读取 ====
                  组标题 + 说明 + 计数一行，下面三张卡各装一个一级页面（精选 17 / 直播 9 / 短剧 21 类）。
                  只这三页能预读：它们各带一本进程内分类账，勾上的那一发是往自己账里写；

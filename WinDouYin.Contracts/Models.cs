@@ -88,6 +88,15 @@ public sealed record WatchHistoryPage(
     IReadOnlyList<VideoCard> Items, IReadOnlyDictionary<string, long> WatchedAt, long MaxCursor, bool HasMore);
 
 /// <summary>
+/// 一页「稍后再看」（<c>watchlater/list</c>）。<see cref="Cursor"/> 是续页要回传的 <c>offset</c>；
+/// <see cref="Total"/> 是账号里一共存了多少条（回包 <c>list_num</c>）；
+/// <see cref="Progress"/> 是作品 id → 官方那行「已看81%」，没有这一项的条目不在字典里。
+/// </summary>
+public sealed record WatchLaterPage(
+    IReadOnlyList<VideoCard> Items, long Cursor, bool HasMore, int Total,
+    IReadOnlyDictionary<string, string> Progress);
+
+/// <summary>
 /// 一页「观看历史搜索」。网页版历史页顶栏那个「搜索你观看的作品」不是给 history/read 加参数，
 /// 而是 `home/search/item` + `search_channel=aweme_viewed_video`（**服务端**只在本账号看过的视频里过滤，
 /// 一页 10 条、offset 翻页）。<see cref="HeaderText"/> 是服务端给的原句
