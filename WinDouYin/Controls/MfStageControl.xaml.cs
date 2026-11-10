@@ -799,6 +799,10 @@ public sealed partial class MfStageControl : UserControl
         Video.SetMediaPlayer(_player.Mf);
         Video.Loaded += (_, _) => MfLog.Write($"app: 舞台 Loaded {Video.ActualWidth:F0}x{Video.ActualHeight:F0}");
 
+        // 第四套后端的出画口（libVLC 4 → SwapChainPanel）。只挂不建：设备与交换链在
+        // 真正 Open 且元素有尺寸时才建，硬解档下这条一个对象都不多。
+        _player.AttachVlc4Sink(Vlc4Frame);
+
         // 统一音量的总闸那三枚（总开关/总音量/视频副开关）变了要重算播放器音量；
         // 挂/解随本控件 Loaded/Unloaded 成对走——页面实例不常驻，别给设置 VM 拉常驻引用
         Loaded += (_, _) =>
@@ -4530,6 +4534,7 @@ public sealed partial class MfStageControl : UserControl
         VideoCurtain.Visibility = Visibility.Visible;
         Video.Opacity = 0;
         SoftwareFrame.Opacity = 0;
+        Vlc4Frame.Opacity = 0;
 
         // 台下页不启表：它一直盖着正好，等上台那一拍 RequestReveal 再起。
         // 否则兜底会在台下等满 3 秒把幕布揭开，旧帧又露出来。
@@ -4625,6 +4630,7 @@ public sealed partial class MfStageControl : UserControl
         VideoCurtain.Visibility = Visibility.Collapsed;
         Video.Opacity = 1;
         SoftwareFrame.Opacity = 1;
+        Vlc4Frame.Opacity = 1;
 
         long held = Environment.TickCount64 - _curtainSinceMs;
         MfLog.Write($"幕布: 揭 · {why} · 盖了 {held}ms · {_revealTicks} 拍 · 源就绪 {(_curtainSourceReady ? "是" : "否")}");
@@ -10820,6 +10826,11 @@ public sealed partial class MfStageControl : UserControl
         Video.Visibility = _player.Software || image
             ? Visibility.Collapsed
             : Visibility.Visible;
+
+        // 第四套后端（libVLC 4 + SwapChainPanel）自己一块画面出口，与上面互斥
+        Vlc4Frame.Visibility = _player.Backend == PlaybackBackend.Vlc4 && !image
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     /// <summary>
