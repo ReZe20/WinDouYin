@@ -58,6 +58,17 @@ public partial class SettingsViewModel : ObservableObject
             VideoDiskCache.Enabled = AppSettingsVM.VideoDiskCache;
         }
 
+        // 主页封面缓存同理：关了之后下一次解析就不落盘、也不读盘（已存在的文件留着）。
+        if (e.PropertyName == nameof(AppSettingsViewModel.ProfileImageCache))
+        {
+            ImageDiskCache.Enabled = AppSettingsVM.ProfileImageCache;
+        }
+
+        if (e.PropertyName == nameof(AppSettingsViewModel.ProfileTabPrefetch))
+        {
+            ProfilePrefetch.Enabled = AppSettingsVM.ProfileTabPrefetch;
+        }
+
         // 主题同理：下拉一改动整棵树立刻翻档，落盘交给下面的防抖。
         // 批量装载（启动、重置设置）也会走到这里——那时窗口还没建，App.ApplyRuntimeTheme 自己会跳过。
         if (e.PropertyName == nameof(AppSettingsViewModel.Theme))
@@ -97,6 +108,8 @@ public partial class SettingsViewModel : ObservableObject
     {
         AppSettingsVM.LoadFrom(_settings);
         VideoDiskCache.Enabled = AppSettingsVM.VideoDiskCache;
+        ImageDiskCache.Enabled = AppSettingsVM.ProfileImageCache;
+        ProfilePrefetch.Enabled = AppSettingsVM.ProfileTabPrefetch;
     }
 
     private async Task SaveAsync()

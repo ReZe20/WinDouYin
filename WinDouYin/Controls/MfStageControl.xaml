@@ -784,6 +784,22 @@
                             <TextBlock x:Uid="MfStage_DanmakuGlyph" FontSize="14" />
                         </ToggleButton>
 
+                        <!-- 弹幕输入区的压缩形态：面板窄到整行放不下时，输入框+表情+发送整行收进这枚按钮
+                             的弹层（控件本体搬进 DanmakuInputHost，不做第二套），比右侧组先收、宽回来最后还原。
+                             弹层跟底栏走深色（见 OnDanmakuInputFlyoutOpened），打开即聚焦输入框接着敲。 -->
+                        <Button x:Name="DanmakuInputButton"
+                                Style="{StaticResource PanelBtnStyle}"
+                                VerticalAlignment="Center"
+                                Visibility="Collapsed"
+                                x:Uid="MfStage_DanmakuInputButton">
+                            <FontIcon FontSize="16" Glyph="&#xE70F;" Foreground="#CCFFFFFF" />
+                            <Button.Flyout>
+                                <Flyout x:Name="DanmakuInputFlyout" Placement="Top" Opened="OnDanmakuInputFlyoutOpened">
+                                    <StackPanel x:Name="DanmakuInputHost" Orientation="Horizontal" VerticalAlignment="Center" />
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
+
                         <!-- 弹幕输入：**RichEditBox 不是 TextBox**——只有它能把官方表情图当正文的一部分显示
                              （TextBox 嵌不了图）。插进去的是真图片，码靠一个 1px 透明的标签字符跟着，
                              取发送文本时再把码还回来（见 InsertEmojiAsync / DanmakuText）。 -->

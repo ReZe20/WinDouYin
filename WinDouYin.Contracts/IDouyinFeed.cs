@@ -110,6 +110,12 @@ public interface IDouyinFeed
     Task<WatchHistoryPage> HistoryPageAsync(long maxCursor, int count, CancellationToken ct);
 
     /// <summary>
+    /// 「稍后再看」列表（读）。<paramref name="offset"/> 首页给 0，续页把上一页回包的
+    /// <see cref="WatchLaterPage.Cursor"/> 原样带回；官方这条没有 count 参数。
+    /// </summary>
+    Task<WatchLaterPage> WatchLaterPageAsync(long offset, CancellationToken ct);
+
+    /// <summary>
     /// 观看历史搜索（读，服务端过滤）：网页版历史页「搜索你观看的作品」那一发。
     /// <paramref name="offset"/> 从 0 起（回包 <c>cursor</c> 就是下一页 offset），官方一页 10 条；
     /// <paramref name="searchId"/> 首页留空、续页填上一页回包的 <see cref="HistorySearchPage.SearchId"/>。
@@ -213,6 +219,9 @@ public interface IDouyinFeed
     Task<PlayletEpisodePage> PlayletEpisodesAsync(string seriesId, long cursor, int count, CancellationToken ct);
 
     Task<UserPostPage> UserFavoritesAsync(string secUserId, long maxCursor, int count, CancellationToken ct);
+
+    /// <summary>个人主页「推荐」页签（<c>familiar/recommend/feed</c>）；max_cursor 按条数累加，回包与作品档同形。</summary>
+    Task<UserPostPage> ProfileRecommendAsync(string secUserId, long maxCursor, int count, CancellationToken ct);
 
     // ── 右上角通知（互动消息）─────────────────────────────────────
     /// <summary>各分组未读数（<c>notice/count</c>）；未登录或失败回空表 + 状态码。</summary>

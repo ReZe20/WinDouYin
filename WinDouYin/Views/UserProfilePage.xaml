@@ -43,10 +43,12 @@
             浮层不就地缩放：ItemsRepeater 不认 Canvas.ZIndex，ScrollViewer 又按视口裁——它画在页尾那枚
             GrowHost（排在列表之后的 Canvas）里，才盖得住邻卡、也不会被切掉。
             · 背景板 + 两层底 crossfade（GrowRestFill 常态 / GrowHighlight 悬停高亮）；
-            · 卡面上有的每一件（置顶/图文/时长角标、点赞与发布日期那行、历史档"看过"那行）在浮层里
+            · 卡面上有的每一件（置顶/图文/观看时间/观看进度/时长五枚角标、点赞与发布日期那行）在浮层里
               同一份取值、同一处摆放，第一帧才真叫与固态卡逐像素重合；
-            · 卡面上没有的那几截（作者行/评论·收藏·分享计数）包在 GrowExtra 里，第一帧高度收成 0，
-              由代码从 0 撑到实测值——盒子涨到哪儿字就露到哪儿，这两块的透明度全程不动；
+            · 卡面上没有的那一截（作者行）包在 GrowExtra 里，第一帧高度收成 0，由代码从 0 撑到实测值；
+            · 评论/收藏/转发三项不另起一行，跟在卡底点赞右侧（GrowCountsHost，第一帧高 0），展开时
+              从 0 撑到实测值；**点赞本身不动**——卡面就有的那枚，展开前后原地亮着，所以切换不闪；
+              这三项的透明度全程不动，盒子涨到哪儿字就露到哪儿；
             · GrowVideoHost 只是占位，页面持那唯一一枚预览控件按名字注进来（替身同一张模板，写进模板
               就是换一次卡多起一枚播放器、多连一路网）；图文帖与没有播放地址的行不注。
             x:Name 不是给代码当字段用的（模板名字域里拿不到），是给动画与换卡交接按名字找元素。
@@ -112,21 +114,56 @@
                                                VerticalAlignment="Center" />
                                 </Border>
 
-                                <Border x:Name="GrowImageBadge"
-                                        Height="20"
-                                        Padding="6,0"
-                                        Margin="0,8,8,0"
-                                        HorizontalAlignment="Right"
-                                        VerticalAlignment="Top"
-                                        Background="{StaticResource ProfileMediaBadgeBrush}"
-                                        CornerRadius="{ThemeResource ControlCornerRadius}"
-                                        IsHitTestVisible="False"
-                                        Visibility="{x:Bind ImageBadgeVisibility, Mode=OneTime}">
-                                    <TextBlock x:Uid="Profile_ImagePost"
-                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                               Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
-                                               VerticalAlignment="Center" />
-                                </Border>
+                                <!-- 右上角一组角标：图文（左）+ 观看时间（历史档）/ 观看进度（稍后再看）。
+                                     与卡面同一处、同一顺序，第一帧才重合；后两枚各归各档、不会同时出现。 -->
+                                <StackPanel Orientation="Horizontal"
+                                            Spacing="6"
+                                            Margin="0,8,8,0"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Top">
+                                    <Border x:Name="GrowImageBadge"
+                                            Height="20"
+                                            Padding="6,0"
+                                            Background="{StaticResource ProfileMediaBadgeBrush}"
+                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                            IsHitTestVisible="False"
+                                            Visibility="{x:Bind ImageBadgeVisibility, Mode=OneTime}">
+                                        <TextBlock x:Uid="Profile_ImagePost"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+
+                                    <!-- 观看历史：什么时候看过。原来在卡底自占一行，挪上来与进度同处，
+                                         三档卡高才完全一致。展开时与其余角标一起淡出。 -->
+                                    <Border x:Name="GrowWatchedBadge"
+                                            Height="20"
+                                            Padding="6,0"
+                                            Background="{StaticResource ProfileMediaBadgeBrush}"
+                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                            IsHitTestVisible="False"
+                                            Visibility="{x:Bind WatchedAtVisibility, Mode=OneTime}">
+                                        <TextBlock Text="{x:Bind WatchedAtText, Mode=OneTime}"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+
+                                    <!-- 观看进度（稍后再看的「已看81%」）：从卡底挪到封面右上，卡底那一行只留点赞。
+                                         展开时与其余角标一起淡出（视频起播后封面是干净的）。 -->
+                                    <Border x:Name="GrowNoteBadge"
+                                            Height="20"
+                                            Padding="6,0"
+                                            Background="{StaticResource ProfileMediaBadgeBrush}"
+                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                            IsHitTestVisible="False"
+                                            Visibility="{x:Bind NoteVisibility, Mode=OneTime}">
+                                        <TextBlock Text="{x:Bind NoteText, Mode=OneTime}"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+                                </StackPanel>
 
                                 <Border x:Name="GrowDurationBadge"
                                         Height="20"
@@ -199,55 +236,147 @@
                                    TextWrapping="Wrap"
                                    TextTrimming="CharacterEllipsis" />
 
-                        <!-- 卡底那一行（点赞 + 发布日期）：同值同位。展开时淡出的是点赞那半截——
-                             计数行里带整份的赞，两处同时亮就是双份（与精选页封面那枚点赞角标同一个道理）。 -->
-                        <Grid x:Name="GrowStatRow" Height="20" Margin="0,6,0,0">
-                            <StackPanel x:Name="GrowLikeBadge"
-                                        Orientation="Horizontal"
-                                        Spacing="6"
-                                        HorizontalAlignment="Left">
-                                <FontIcon FontSize="14"
-                                          Glyph="&#xEB51;"
-                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                          VerticalAlignment="Center" />
-                                <TextBlock Text="{x:Bind LikeText, Mode=OneTime}"
-                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                           VerticalAlignment="Center" />
-                            </StackPanel>
+                        <!-- 卡面已经带作者行的档（推荐 / 稍后再看 / 喜欢 / 观看历史）：这里必须同值同位地摆一份——
+                             卡面那块是 Padding=12 + Spacing=6、作者行自己再 Margin Top 4，合计距标题 10；
+                             浮卡没有 Spacing，所以这一行写 Margin="0,10,0,0"、高 24，第一帧才与卡面逐像素重合。
+                             少了这一行，收回到卡面那一步的终态高度就差 34：展开卡关闭时尺寸对不上（用户点名）。
+                             这类档的 GrowExtra 里那条作者行会收起（AuthorExtraVisibility），免得出现两次。 -->
+                        <Grid x:Name="GrowAuthorInline"
+                              Height="24"
+                              Margin="0,10,0,0"
+                              ColumnSpacing="8"
+                              Visibility="{x:Bind AuthorVisibility, Mode=OneTime}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                            <TextBlock Text="{x:Bind PublishedText, Mode=OneTime}"
-                                       HorizontalAlignment="Right"
-                                       VerticalAlignment="Center"
+                            <Ellipse Width="20"
+                                     Height="20"
+                                     VerticalAlignment="Center">
+                                <Ellipse.Fill>
+                                    <ImageBrush ImageSource="{x:Bind AuthorAvatar, Mode=OneTime}" Stretch="UniformToFill" />
+                                </Ellipse.Fill>
+                            </Ellipse>
+
+                            <TextBlock Grid.Column="1"
+                                       Text="{x:Bind AuthorName, Mode=OneTime}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       MaxLines="1"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+
+                            <!-- 发布日期与卡面同一处：作者行最右侧 -->
+                            <TextBlock Grid.Column="2"
+                                       Text="{x:Bind PublishedText, Mode=OneTime}"
                                        Style="{StaticResource CaptionTextBlockStyle}"
                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                       VerticalAlignment="Center"
                                        Visibility="{x:Bind PublishedVisibility, Mode=OneTime}" />
                         </Grid>
 
-                        <!-- 历史档"什么时候看过"那一行卡面上也有（同值同位），作品/喜欢两档自然收起 -->
-                        <StackPanel x:Name="GrowWatchedRow"
-                                    Orientation="Horizontal"
-                                    Height="20"
-                                    Spacing="6"
-                                    Margin="0,6,0,0"
-                                    Visibility="{x:Bind WatchedAtVisibility, Mode=OneTime}">
-                            <FontIcon FontSize="14"
-                                      Glyph="&#xE81C;"
-                                      Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                      VerticalAlignment="Center" />
-                            <TextBlock Text="{x:Bind WatchedAtText, Mode=OneTime}"
-                                       Style="{StaticResource CaptionTextBlockStyle}"
-                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                       VerticalAlignment="Center" />
-                        </StackPanel>
+                        <!-- 卡底那一行：**点赞常显**（卡面上就有它，展开前后原地不动），
+                             评论 / 收藏 / 转发是卡面上没有的三项，展开时由 GrowCountsHost 从 0 撑出来、
+                             紧跟在点赞右侧（不再另起一行，也不再让点赞淡出——上一版"点赞淡出 + 四项顶上"
+                             切换起来太生硬，用户点名）。进度已经挪到封面右上角，所以这一行展开前后都只有点赞。
+                             右列日期单独一格、钉在顶 20 高，三项折行时它不会被挤得上下来回跑。 -->
+                        <Grid x:Name="GrowStatRow" Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                        <!-- 卡面上没有的那三截包在 GrowExtra 里，高度由代码从 0 撑到实测值。
-                             作者行照精选页那套摆（20 圆头像 + 8 间距 + @作者 · 时间）：主页的作品就是页主本人，
-                             数据取这一行自己带的那份，照摆不省略。 -->
+                            <Grid Grid.Column="0" ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel x:Name="GrowLikeBadge"
+                                            Height="20"
+                                            Orientation="Horizontal"
+                                            Spacing="6"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Top">
+                                    <FontIcon FontSize="14"
+                                              Glyph="&#xEB51;"
+                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                              VerticalAlignment="Center" />
+                                    <TextBlock Text="{x:Bind LikeText, Mode=OneTime}"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <!-- 三项计数：字形与舞台右侧那一排同源（评论 E8BD / 收藏 E734 / 分享 E72D）。
+                                     赞不在这里——它就是左边那一份，展开前后都亮着，不再"淡出再长出来"。
+                                     这一格是点赞右边剩下的宽度（内容宽 194 − 点赞 − 16），三项放不下时由
+                                     WrapCountsPanel 均分成两行，行高跟着涨。高度由代码从 0 撑到实测值：
+                                     第一帧高度是 0，与卡面那一行严丝合缝。 -->
+                                <StackPanel x:Name="GrowCountsHost"
+                                            Grid.Column="1"
+                                            Height="0"
+                                            VerticalAlignment="Top">
+                                    <controls:WrapCountsPanel x:Name="GrowCounts"
+                                                              Spacing="16"
+                                                              RowSpacing="6">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <FontIcon FontSize="14"
+                                                      Glyph="&#xE8BD;"
+                                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                      VerticalAlignment="Center" />
+                                            <TextBlock Text="{x:Bind CommentText, Mode=OneTime}"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <FontIcon FontSize="14"
+                                                      Glyph="&#xE734;"
+                                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                      VerticalAlignment="Center" />
+                                            <TextBlock Text="{x:Bind CollectText, Mode=OneTime}"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <FontIcon FontSize="14"
+                                                      Glyph="&#xE72D;"
+                                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                      VerticalAlignment="Center" />
+                                            <TextBlock Text="{x:Bind ShareText, Mode=OneTime}"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </controls:WrapCountsPanel>
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Grid.Column="1"
+                                  Height="20"
+                                  VerticalAlignment="Top">
+                                <TextBlock Text="{x:Bind PublishedText, Mode=OneTime}"
+                                           VerticalAlignment="Center"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                           Visibility="{x:Bind StatPublishedVisibility, Mode=OneTime}" />
+                            </Grid>
+                        </Grid>
+
+                        <!-- 卡面上没有的那一截包在 GrowExtra 里（作者行），高度由代码从 0 撑到实测值。
+                             评论/收藏/转发不在这里——它们跟在上面点赞右侧（GrowCountsHost），不另起一行。
+                             作者行照精选页那套摆（20 圆头像 + 8 间距 + @作者 · 时间）：卡面没有作者行的档
+                             （作品/收藏）到这里才补出来；推荐/稍后再看/喜欢/观看历史的卡面已经有，这一条收起。 -->
                         <StackPanel x:Name="GrowExtra">
                             <Grid x:Name="GrowAuthor"
                                   Margin="0,6,0,0"
-                                  ColumnSpacing="8">
+                                  ColumnSpacing="8"
+                                  Visibility="{x:Bind AuthorExtraVisibility, Mode=OneTime}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
@@ -270,58 +399,6 @@
                                            VerticalAlignment="Center" />
                             </Grid>
 
-                            <!-- 计数行：字形与舞台右侧那一排同源（赞 EB51 / 评论 E8BD / 收藏 E734 / 分享 E72D）。
-                                 这一档的卡最窄（UniformGridLayout 的 MinItemWidth 218，内容宽只剩 194），
-                                 四枚「203.9万」横向一摆就要 260 往上，转发那一枚会被圆角裁掉半截——
-                                 所以容器用 WrapCountsPanel：放得下就原来那一行，放不下就均分成两行。 -->
-                            <controls:WrapCountsPanel x:Name="GrowCounts"
-                                                      Spacing="16"
-                                                      RowSpacing="6"
-                                                      Margin="0,6,0,0">
-                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                    <FontIcon FontSize="12"
-                                              Glyph="&#xEB51;"
-                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                              VerticalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind LikeText, Mode=OneTime}"
-                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                               VerticalAlignment="Center" />
-                                </StackPanel>
-
-                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                    <FontIcon FontSize="12"
-                                              Glyph="&#xE8BD;"
-                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                              VerticalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind CommentText, Mode=OneTime}"
-                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                               VerticalAlignment="Center" />
-                                </StackPanel>
-
-                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                    <FontIcon FontSize="12"
-                                              Glyph="&#xE734;"
-                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                              VerticalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind CollectText, Mode=OneTime}"
-                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                               VerticalAlignment="Center" />
-                                </StackPanel>
-
-                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                    <FontIcon FontSize="12"
-                                              Glyph="&#xE72D;"
-                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                              VerticalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind ShareText, Mode=OneTime}"
-                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                               VerticalAlignment="Center" />
-                                </StackPanel>
-                            </controls:WrapCountsPanel>
                         </StackPanel>
                     </StackPanel>
                 </Grid>
@@ -1299,7 +1376,7 @@
                     </Grid>
                 </Border>
 
-                <!-- 一级页签：作品（带计数）/ 推荐 / 喜欢；本人页再多两枚只读自己账号的档。
+                <!-- 一级页签：作品（带计数）/ 推荐 / 喜欢；本人页再多三枚只读自己账号的档（收藏 / 观看历史 / 稍后再看）。
                      首枚必须写 IsSelected：SelectorBar 自己不给"默认选中"，一条都不标时 SelectedItem 是 null，
                      于是首页进来整条没有下划线，点一下才亮（设置页与消息面板那两条都是这么标的）。
                      初始化那发 SelectionChanged 不会多打请求——SelectTabAsync 对着同值早退。 -->
@@ -1311,12 +1388,15 @@
                                      IsSelected="True" />
                     <SelectorBarItem x:Name="RecommendTabItem" x:Uid="Profile_RecommendTabItem" />
                     <SelectorBarItem x:Name="LikesTabItem" x:Uid="Profile_LikesTabItem" />
-                    <!-- 只有自己的页面摆：collects/* 与 history/read 读的都是本账号，他人主页没有这两档 -->
+                    <!-- 只有自己的页面摆：collects/*、history/read 与 watchlater/list 读的都是本账号，他人主页没有这三档 -->
                     <SelectorBarItem x:Name="FavoriteTabItem"
                                      x:Uid="Profile_FavoriteTabItem"
                                      Visibility="{x:Bind ViewModel.SelfOnlyTabVisibility, Mode=OneWay}" />
                     <SelectorBarItem x:Name="HistoryTabItem"
                                      x:Uid="Profile_HistoryTabItem"
+                                     Visibility="{x:Bind ViewModel.SelfOnlyTabVisibility, Mode=OneWay}" />
+                    <SelectorBarItem x:Name="WatchLaterTabItem"
+                                     x:Uid="Profile_WatchLaterTabItem"
                                      Visibility="{x:Bind ViewModel.SelfOnlyTabVisibility, Mode=OneWay}" />
                 </SelectorBar>
 
@@ -1516,20 +1596,50 @@
                                                                        VerticalAlignment="Center" />
                                                         </Border>
 
-                                                        <!-- 图文帖标放右上，免得跟置顶抢位置 -->
-                                                        <Border Height="20"
-                                                                Padding="6,0"
-                                                                Margin="0,8,8,0"
-                                                                HorizontalAlignment="Right"
-                                                                VerticalAlignment="Top"
-                                                                Background="{StaticResource ProfileMediaBadgeBrush}"
-                                                                CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                                Visibility="{x:Bind ImageBadgeVisibility}">
-                                                            <TextBlock x:Uid="Profile_ImagePost"
-                                                                       Style="{StaticResource CaptionTextBlockStyle}"
-                                                                       Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
-                                                                       VerticalAlignment="Center" />
-                                                        </Border>
+                                                        <!-- 右上角一组角标：图文（左）+ 观看时间（历史档）/ 观看进度（稍后再看）。
+                                                             后两枚不会同时出现（各归各档），所以排在同一处；卡底就只剩点赞一行，
+                                                             喜欢 / 观看历史 / 稍后再看三档的卡高因此完全一致（与浮卡同一处、同一顺序）。 -->
+                                                        <StackPanel Orientation="Horizontal"
+                                                                    Spacing="6"
+                                                                    Margin="0,8,8,0"
+                                                                    HorizontalAlignment="Right"
+                                                                    VerticalAlignment="Top">
+                                                            <Border Height="20"
+                                                                    Padding="6,0"
+                                                                    Background="{StaticResource ProfileMediaBadgeBrush}"
+                                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                                    Visibility="{x:Bind ImageBadgeVisibility}">
+                                                                <TextBlock x:Uid="Profile_ImagePost"
+                                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                                           Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
+                                                                           VerticalAlignment="Center" />
+                                                            </Border>
+
+                                                            <!-- 观看历史：什么时候看过（aweme_date，不是发布时间）。
+                                                                 原来在卡底自占一行，会让历史档的卡比别的档高一截，挪上来与进度同处。 -->
+                                                            <Border Height="20"
+                                                                    Padding="6,0"
+                                                                    Background="{StaticResource ProfileMediaBadgeBrush}"
+                                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                                    Visibility="{x:Bind WatchedAtVisibility}">
+                                                                <TextBlock Text="{x:Bind WatchedAtText}"
+                                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                                           Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
+                                                                           VerticalAlignment="Center" />
+                                                            </Border>
+
+                                                            <!-- 观看进度（稍后再看的「已看81%」） -->
+                                                            <Border Height="20"
+                                                                    Padding="6,0"
+                                                                    Background="{StaticResource ProfileMediaBadgeBrush}"
+                                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                                    Visibility="{x:Bind NoteVisibility}">
+                                                                <TextBlock Text="{x:Bind NoteText}"
+                                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                                           Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
+                                                                           VerticalAlignment="Center" />
+                                                            </Border>
+                                                        </StackPanel>
 
                                                         <!-- 右下时长（回包 video.duration，毫秒）；图文帖没有这一项 -->
                                                         <Border Height="20"
@@ -1562,8 +1672,45 @@
                                                            TextWrapping="Wrap"
                                                            TextTrimming="CharacterEllipsis" />
 
+                                                <!-- 作者行：只给混作者的档（推荐 / 稍后再看 / 喜欢 / 观看历史），规格照精选小卡
+                                                     （20 圆头像 + 8 间距 + Caption）。整行钉 24 高，同档每张卡都摆，
+                                                     格高才齐；作品/收藏两档整行收起，不占高度。
+                                                     发布日期也挂在这一行右侧（与作者同行），点赞行只剩点赞。 -->
+                                                <Grid Height="24"
+                                                      Margin="0,4,0,0"
+                                                      ColumnSpacing="8"
+                                                      Visibility="{x:Bind AuthorVisibility}">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Ellipse Width="20"
+                                                             Height="20"
+                                                             VerticalAlignment="Center">
+                                                        <Ellipse.Fill>
+                                                            <ImageBrush ImageSource="{x:Bind AuthorAvatar}" Stretch="UniformToFill" />
+                                                        </Ellipse.Fill>
+                                                    </Ellipse>
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{x:Bind AuthorName}"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                               MaxLines="1"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="2"
+                                                               Text="{x:Bind PublishedText}"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                               VerticalAlignment="Center"
+                                                               Visibility="{x:Bind PublishedVisibility}" />
+                                                </Grid>
+
                                                 <!-- 卡上那个数实测是点赞（203.9万 ↔ digg_count=2038849），不是播放数；
-                                                     右侧补发布日期（create_time），与点赞同一行，行高钉死 20 -->
+                                                     行高钉死 20；有作者行的档，发布日期已经挪到作者那一行右侧。
+                                                     这一行只留点赞——「已看xx%」已经挪到封面右上角那组角标里，
+                                                     卡底越干净，浮卡展开时点赞原地不动越不显眼（用户点名）。 -->
                                                 <Grid Height="20">
                                                     <StackPanel Orientation="Horizontal"
                                                                 Spacing="6"
@@ -1583,23 +1730,8 @@
                                                                VerticalAlignment="Center"
                                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                               Visibility="{x:Bind PublishedVisibility}" />
+                                                               Visibility="{x:Bind StatPublishedVisibility}" />
                                                 </Grid>
-
-                                                <!-- 观看历史档多一行"什么时候看过"（aweme_date，不是发布时间）；作品/喜欢两档收起 -->
-                                                <StackPanel Orientation="Horizontal"
-                                                            Height="20"
-                                                            Spacing="6"
-                                                            Visibility="{x:Bind WatchedAtVisibility}">
-                                                    <FontIcon FontSize="14"
-                                                              Glyph="&#xE81C;"
-                                                              Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                              VerticalAlignment="Center" />
-                                                    <TextBlock Text="{x:Bind WatchedAtText}"
-                                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                               VerticalAlignment="Center" />
-                                                </StackPanel>
                                             </StackPanel>
                                         </StackPanel>
                                     </Button>
@@ -1774,7 +1906,7 @@
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>
 
-                    <!-- 推荐档：官方在他人主页就是这一句，且实测连请求都不发，所以我们也不假装去取 -->
+                    <!-- 推荐档：他人视角官方就是这一句、实测连请求都不发；本人视角由 VM 收起这句并铺视频列表 -->
                     <TextBlock Text="{x:Bind ViewModel.RecommendNotice, Mode=OneWay}"
                                Style="{StaticResource BodyTextBlockStyle}"
                                HorizontalAlignment="Center"

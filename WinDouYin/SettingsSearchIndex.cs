@@ -42,6 +42,8 @@ public static class SettingsSearchIndex
         new("page-cache", 1, "Settings_PageCache/Header", "Settings_PageCache/Description", "Settings_Pages/Text"),
         new("page-cache-size", 1, "Settings_PageCacheSize/Header", "Settings_PageCacheSize/Description", "Settings_Pages/Text"),
         new("page-prefetch", 1, "Settings_Prefetch/Text", "Settings_PrefetchDescription/Text", "Settings_Pages/Text"),
+        new("profile-image-cache", 1, "Settings_ProfileImageCache/Header", "Settings_ProfileImageCache/Description", "Settings_Pages/Text"),
+        new("profile-tab-prefetch", 1, "Settings_ProfileTabPrefetch/Header", "Settings_ProfileTabPrefetch/Description", "Settings_Pages/Text"),
         new("sound-master", 2, "Settings_Sound/Header", "Settings_Sound/Description", "Settings_Playback/Text"),
         new("sound-linked", 2, "Settings_SoundLinked/Header", "Settings_SoundLinked/Description", "Settings_Playback/Text"),
         new("sound-video", 2, "Settings_SoundVideo/Header", "Settings_SoundVideo/Description", "Settings_Playback/Text"),
