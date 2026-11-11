@@ -56,6 +56,10 @@ public sealed class Vlc4Playback
 
     public void Stop() => _ = Failed;
 
+    public void ReleaseTarget()
+    {
+    }
+
     public void Close()
     {
     }
@@ -395,6 +399,24 @@ public sealed class Vlc4Playback : IDisposable
     public void Stop() => Close();
 
     /// <summary>拆台：停表、停流、释放 player 与 media。表面纹理留着复用（尺寸没变就不重建）。</summary>
+    /// <summary>
+    /// 舞台拆台时松掉这枚舞台独占的目标纹理与 RTV（设备是进程级共享的，不动）。
+    /// 换台时不调它：纹理按尺寸复用正是这条链省内存的地方，只在页面离场才还。
+    /// 调用方必须先停掉 player，否则 vout 还在 select_plane 上拿这张 RTV。
+    /// </summary>
+    public void ReleaseTarget()
+    {
+        lock (_renderGate)
+        {
+            _rtv?.Dispose();
+            _rtv = null;
+            _target?.Dispose();
+            _target = null;
+            _targetWidth = 0;
+            _targetHeight = 0;
+        }
+    }
+
     public void Close()
     {
         StopTimer();
