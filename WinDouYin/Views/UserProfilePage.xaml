@@ -552,6 +552,137 @@
         </DataTemplate>
 
         <!--
+            收藏 → 收藏夹的悬停展卡。几何与时序照精选页 / 本页作品卡那两套：
+            · 第一帧 = 卡面逐像素重合（封面 160 内缩 4、信息区 Padding 12 + Spacing 6），
+              底下压三层（浮层背景板 / GrowRestFill 常态 / GrowHighlight 悬停高亮）；
+            · 展开只做 1.0→1.16 等比缩放（原点在封面中心）+ 下面那一截从 0 撑到实测高；
+            · 与作品卡 / 音乐卡都不同：**展开时封面换成 FlipView**，一页一张夹内作品封面；
+              GrowExtra 里那行字是 FlipView 当前这页的作品标题，翻页就跟着换（CurrentPreviewTitle）。
+              FlipView 上头还压着一张与卡面同图的静态封面：第一帧显示它，展开那一拍才把 FlipView
+              淡上来，所以第一帧不会多出 FlipView 自带的左右翻页键。
+            数据面按夹懒取（EnsureFolderPreviewsAsync），第一格永远用卡面那张 collects_cover，
+            免得换源时第一帧跳图。
+        -->
+        <DataTemplate x:Key="FolderPreviewTemplate" x:DataType="vm:UserProfileFolderPreview">
+            <!-- 这一格必须有不透明底：FlipView 自己与 item 都是透明背景，而它下面还垫着
+                 GrowCoverImage（卡面那张静态封面，只为第一帧逐像素重合用）。item 没底时，
+                 封面为空 / 还没解码完的那一页会把底下那张静态封面透上来 —— 翻到哪一页
+                 看着都是第一张图。底色与 GrowCover 的 Border 同一枚，第一帧仍然不跳图。 -->
+            <Grid Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                <FontIcon Glyph="&#xE8B7;"
+                          FontSize="40"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Center"
+                          Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                <!-- 不能省 Mode=OneWay：FlipView 复用 FlipViewItem 时只换 DataContext，
+                     默认 x:Bind(OneTime) 不会重新求值，所有页就都停在第一次绑定的那张封面上
+                     （标题走 CurrentPreviewTitle 的 OneWay，所以会出现"字换了、图没换"）。 -->
+                <Image Source="{x:Bind Cover, Mode=OneWay}"
+                       Stretch="UniformToFill" />
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="FolderGrowCardTemplate" x:DataType="vm:UserProfileCollectFolderRow">
+            <Grid>
+                <Border Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                        CornerRadius="{ThemeResource OverlayCornerRadius}" />
+
+                <Border x:Name="GrowRestFill"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{ThemeResource OverlayCornerRadius}"
+                        Opacity="0"
+                        IsHitTestVisible="False" />
+
+                <Border x:Name="GrowHighlight"
+                        Background="{ThemeResource ButtonBackgroundPointerOver}"
+                        BorderBrush="{ThemeResource ButtonBorderBrushPointerOver}"
+                        BorderThickness="1"
+                        CornerRadius="{ThemeResource OverlayCornerRadius}"
+                        IsHitTestVisible="False" />
+
+                <Grid Margin="1">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- GrowCover：与卡面同一枚 160 高、4,4,4,0 内缩、ControlCornerRadius。
+                         FlipView 的容器描边/内边距全收 0，铺满这一格才与卡面同尺寸。 -->
+                    <Border x:Name="GrowCover"
+                            Grid.Row="0"
+                            Height="160"
+                            Margin="4,4,4,0"
+                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                            CornerRadius="{ThemeResource ControlCornerRadius}">
+                        <Grid>
+                            <FontIcon Glyph="&#xE8B7;"
+                                      FontSize="40"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center"
+                                      Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                            <Image x:Name="GrowCoverImage"
+                                   Source="{x:Bind Cover, Mode=OneWay}"
+                                   Stretch="UniformToFill"
+                                   AutomationProperties.Name="{x:Bind Name, Mode=OneWay}" />
+
+                            <FlipView x:Name="GrowFlip"
+                                      ItemsSource="{x:Bind Previews, Mode=OneWay}"
+                                      ItemTemplate="{StaticResource FolderPreviewTemplate}"
+                                      SelectedIndex="0"
+                                      SelectionChanged="OnFolderGrowFlipSelectionChanged"
+                                      Tapped="OnFolderGrowTapped"
+                                      Background="Transparent"
+                                      BorderThickness="0"
+                                      Padding="0"
+                                      Opacity="0">
+                                <FlipView.ItemContainerStyle>
+                                    <Style TargetType="FlipViewItem">
+                                        <Setter Property="Padding" Value="0" />
+                                        <Setter Property="Margin" Value="0" />
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                                    </Style>
+                                </FlipView.ItemContainerStyle>
+                            </FlipView>
+
+                            <!-- 左右切换键完全交给 FlipView 自带的系统模板：不另摆按钮、不覆盖 Template，
+                                 也不在代码里压它们的显隐。第一帧 FlipView 整体 Opacity=0，
+                                 所以展开前不会提前冒出导航键。 -->
+                        </Grid>
+                    </Border>
+
+                    <!-- 卡面本来就有的两行：夹名 + 条数，尺寸与卡面同一档。 -->
+                    <StackPanel Grid.Row="1" Padding="12" Spacing="6">
+                        <TextBlock Text="{x:Bind Name, Mode=OneWay}"
+                                   Style="{StaticResource BodyStrongTextBlockStyle}"
+                                   MaxLines="1"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{x:Bind CountText, Mode=OneWay}"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+
+                    <!-- 额外内容：FlipView 当前这页的作品标题。第一帧高 0（代码再钉一次并装裁窗），
+                         展开时从 0 撑到实测高；标题固定两行高，翻页换字不会把盒子撑变。 -->
+                    <StackPanel x:Name="GrowExtra"
+                                Grid.Row="2"
+                                Height="0"
+                                Padding="12,0,12,12">
+                        <TextBlock Text="{x:Bind CurrentPreviewTitle, Mode=OneWay}"
+                                   Height="45"
+                                   Style="{StaticResource BodyTextBlockStyle}"
+                                   MaxLines="2"
+                                   TextWrapping="Wrap"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </DataTemplate>
+
+        <!--
             骨架屏按 WinUI 3 设计语言取值，全部走系统 token，不写死颜色、不拿 Opacity 凑深浅：
             · 卡框 = CardBackgroundFillColorDefault + CardStrokeColorDefault 描边 1 + OverlayCornerRadius
             · 封面块 = ControlFillColorSecondary——就是真卡那张封面位"图还没到"时用的同一枚填充，
@@ -1009,28 +1140,46 @@
                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                                 </StackPanel>
 
-                                <!-- 三数：数字在上、标签在下。他人主页只是文本（官方实测点它们不发请求、无弹层）；
-                                     自己的主页把三数做成可点块，进关注/粉丝列表。 -->
+                                <!-- 三数：数字在上、标签在下。关注 / 粉丝在他人主页也是入口了（2026-11-10）：
+                                     进页面就预取这两份名单（RelationListProbe），点数字时若对方开了隐私（2096）
+                                     就本页弹 TeachingTip，不进二级页面；能看则把预取的第一页直接交给列表页。
+                                     获赞没有对应列表，仍是纯文本。
+                                     样式与自己主页那一套逐字一致（强调色数字 + 14/SemiBold 的 HyperlinkButton），
+                                     两处入口看起来才是同一种东西。 -->
                                 <StackPanel Orientation="Horizontal"
                                             Spacing="24"
                                             Visibility="{x:Bind ViewModel.StatsVisibility, Mode=OneWay}">
                                     <StackPanel Orientation="Horizontal"
                                                 Spacing="24"
                                                 Visibility="{x:Bind ViewModel.StatsTextVisibility, Mode=OneWay}">
-                                        <StackPanel Spacing="2">
-                                            <TextBlock Text="{x:Bind ViewModel.FollowCountText, Mode=OneWay}"
-                                                       Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                            <TextBlock x:Uid="Profile_FollowingStat"
-                                                       Style="{StaticResource CaptionTextBlockStyle}"
-                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                        </StackPanel>
-                                        <StackPanel Spacing="2">
-                                            <TextBlock Text="{x:Bind ViewModel.FollowerCountText, Mode=OneWay}"
-                                                       Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                            <TextBlock x:Uid="Profile_FollowersStat"
-                                                       Style="{StaticResource CaptionTextBlockStyle}"
-                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                        </StackPanel>
+                                        <HyperlinkButton Padding="0"
+                                                         MinHeight="0"
+                                                         FontSize="14"
+                                                         FontWeight="SemiBold"
+                                                         Click="OnFollowingListClick">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="{x:Bind ViewModel.FollowCountText, Mode=OneWay}"
+                                                           Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                                <TextBlock x:Uid="Profile_FollowingStat"
+                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                            </StackPanel>
+                                        </HyperlinkButton>
+                                        <HyperlinkButton Padding="0"
+                                                         MinHeight="0"
+                                                         FontSize="14"
+                                                         FontWeight="SemiBold"
+                                                         Click="OnFollowersListClick">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="{x:Bind ViewModel.FollowerCountText, Mode=OneWay}"
+                                                           Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                                <TextBlock x:Uid="Profile_FollowersStat"
+                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                            </StackPanel>
+                                        </HyperlinkButton>
                                         <StackPanel Spacing="2">
                                             <TextBlock Text="{x:Bind ViewModel.FavoritedCountText, Mode=OneWay}"
                                                        Style="{StaticResource BodyStrongTextBlockStyle}" />
@@ -1554,6 +1703,7 @@
                                     <Button x:Name="CardFace"
                                             Style="{StaticResource ProfileCardButtonStyle}"
                                             Tag="{x:Bind Id}"
+                                            Loaded="OnCardFaceLoaded"
                                             Click="OnPostClick">
                                         <!-- 右键只放对象操作（复制链接 / 浏览器打开 / 复制 ID），不复刻底栏的播放与互动 -->
                                         <Button.ContextFlyout>
@@ -1826,6 +1976,7 @@
                                     <Button x:Name="CardFace"
                                             Style="{StaticResource ProfileCardButtonStyle}"
                                             Tag="{x:Bind Id}"
+                                            Loaded="OnCardFaceLoaded"
                                             Click="OnMusicClick">
                                         <StackPanel>
                                             <Border Height="168"
@@ -1874,34 +2025,46 @@
                         </ItemsRepeater.Layout>
                         <ItemsRepeater.ItemTemplate>
                             <DataTemplate x:DataType="vm:UserProfileCollectFolderRow">
-                                <Button Style="{StaticResource ProfileCardButtonStyle}"
-                                        Tag="{x:Bind Id}"
-                                        Click="OnFolderClick">
-                                    <StackPanel>
-                                        <Border Height="160"
-                                                Margin="4,4,4,0"
-                                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                                                CornerRadius="{ThemeResource ControlCornerRadius}">
-                                            <Grid>
-                                                <FontIcon Glyph="&#xE8B7;"
-                                                          FontSize="40"
-                                                          HorizontalAlignment="Center"
-                                                          VerticalAlignment="Center"
-                                                          Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                                <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
-                                            </Grid>
-                                        </Border>
-                                        <StackPanel Padding="12" Spacing="6">
-                                            <TextBlock Text="{x:Bind Name}"
-                                                       Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                       MaxLines="1"
-                                                       TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{x:Bind CountText}"
-                                                       Style="{StaticResource CaptionTextBlockStyle}"
-                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <!-- 与作品卡同一口径：模板根挂行对象 + 透明背景吃悬停，卡面 Button 另挂 id。
+                                     CardFace 只在浮卡压住它那一秒收透明，根一收就退出命中测试、悬停链会断。 -->
+                                <Grid Background="Transparent"
+                                      Tag="{x:Bind}"
+                                      PointerEntered="OnFolderCardPointerEntered"
+                                      PointerExited="OnFolderCardPointerExited">
+                                    <!-- Loaded：ItemsRepeater 会回收复用模板元素。浮卡压住卡面时代码把
+                                         CardFace.Opacity 设成 0，元素一旦被回收再挂给别的卡，这个 0 会跟着
+                                         过去、那张卡就"空白"了。复用时重新 Loaded 一次即把它钉回不透明。 -->
+                                    <Button x:Name="CardFace"
+                                            Style="{StaticResource ProfileCardButtonStyle}"
+                                            Tag="{x:Bind Id}"
+                                            Loaded="OnCardFaceLoaded"
+                                            Click="OnFolderClick">
+                                        <StackPanel>
+                                            <Border Height="160"
+                                                    Margin="4,4,4,0"
+                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                    CornerRadius="{ThemeResource ControlCornerRadius}">
+                                                <Grid>
+                                                    <FontIcon Glyph="&#xE8B7;"
+                                                              FontSize="40"
+                                                              HorizontalAlignment="Center"
+                                                              VerticalAlignment="Center"
+                                                              Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                    <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
+                                                </Grid>
+                                            </Border>
+                                            <StackPanel Padding="12" Spacing="6">
+                                                <TextBlock Text="{x:Bind Name}"
+                                                           Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                           MaxLines="1"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{x:Bind CountText}"
+                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
                                         </StackPanel>
-                                    </StackPanel>
-                                </Button>
+                                    </Button>
+                                </Grid>
                             </DataTemplate>
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>
@@ -2106,5 +2269,54 @@
                 </ContentPresenter.RenderTransform>
             </ContentPresenter>
         </Canvas>
+
+        <!--
+            收藏 → 收藏夹的悬停展卡。与作品卡 / 音乐卡同一套浮层骨架（画在列表之外的 Canvas 里，
+            等比放大、两层底、换卡交替身、滚轮转发、滚动补位），卡片长什么样在
+            Page.Resources 的 FolderGrowCardTemplate。这一枚不吃视频：封面是 FlipView，
+            底下多出来那一截是当前封面的作品标题。
+        -->
+        <Canvas x:Name="FolderGrowHost" Grid.RowSpan="2" Visibility="Collapsed">
+            <ContentPresenter x:Name="FolderGrowGhost"
+                              Visibility="Collapsed"
+                              ContentTemplate="{StaticResource FolderGrowCardTemplate}"
+                              HorizontalContentAlignment="Stretch"
+                              RenderTransformOrigin="0.5,0.5"
+                              IsHitTestVisible="False">
+                <ContentPresenter.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform />
+                        <TranslateTransform />
+                    </TransformGroup>
+                </ContentPresenter.RenderTransform>
+            </ContentPresenter>
+
+            <ContentPresenter x:Name="FolderGrowFloat"
+                              ContentTemplate="{StaticResource FolderGrowCardTemplate}"
+                              HorizontalContentAlignment="Stretch"
+                              RenderTransformOrigin="0.5,0.5"
+                              PointerWheelChanged="OnFolderGrowFloatWheel"
+                              PointerEntered="OnFolderGrowPointerEntered"
+                              PointerExited="OnFolderGrowPointerExited"
+                              Tapped="OnFolderGrowTapped">
+                <ContentPresenter.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform />
+                        <TranslateTransform />
+                    </TransformGroup>
+                </ContentPresenter.RenderTransform>
+            </ContentPresenter>
+        </Canvas>
+
+        <!--
+            关注 / 粉丝的隐私拦截：进他人主页时已预取过两份名单，点数字那一拍若结论是「看不了」，
+            就用系统 TeachingTip 挂在被点那一枚上就地提示，不再跳到二级页面摆一块空态。
+            文案只有一句（与关系页那块空态同一句），不拆标题 + 说明；遮罩、圆角、描边、收起全归系统模板。
+            Target 在 UserProfilePage.ShowRelationBlockedTip 里按点击的那枚 HyperlinkButton 现给。
+        -->
+        <TeachingTip x:Name="RelationBlockedTip"
+                     Subtitle="由于对方隐私设置，无法查看对应列表"
+                     PreferredPlacement="Bottom"
+                     IsLightDismissEnabled="True" />
     </Grid>
 </Page>
