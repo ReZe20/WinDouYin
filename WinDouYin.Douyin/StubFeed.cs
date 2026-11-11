@@ -169,10 +169,10 @@ public sealed class StubFeed : IDouyinFeed
         Task.FromResult<IReadOnlyList<EmojiItem>>([]);
 
     // ── 人 / 主页 / 合集 ───────────────────────────────────────────
-    public Task<UserInfoPage> FollowingAsync(long maxTime, int count, CancellationToken ct) =>
+    public Task<UserInfoPage> FollowingAsync(long maxTime, int count, CancellationToken ct, int sourceType = 0, string secUserId = "") =>
         Task.FromResult(new UserInfoPage([], 0, false, 0));
 
-    public Task<UserInfoPage> FollowersAsync(long maxTime, int count, CancellationToken ct) =>
+    public Task<UserInfoPage> FollowersAsync(long maxTime, int count, CancellationToken ct, int sourceType = 0, string secUserId = "") =>
         Task.FromResult(new UserInfoPage([], 0, false, 0));
 
     public Task<UserInfoPage> FollowingSidebarAsync(long maxTime, int sourceType, int count, CancellationToken ct = default) =>
