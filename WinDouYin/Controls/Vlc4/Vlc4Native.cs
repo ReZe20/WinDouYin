@@ -1,7 +1,7 @@
-#if !HAS_UNO
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 
 namespace WinDouYin.Controls.Vlc4;
@@ -135,6 +135,7 @@ internal static class Vlc4Native
 
     // ── Win32 ───────────────────────────────────────────────────
 
+#if WINDOWS
     /// <summary>VLC 的解码/音频线程是它自己起的，可能落在没有 COM 单元的后台线程上。</summary>
     [DllImport("ole32.dll")]
     internal static extern int CoInitializeEx(IntPtr reserved, uint coInit);
@@ -145,6 +146,37 @@ internal static class Vlc4Native
 
     [DllImport("kernel32.dll", SetLastError = true)]
     internal static extern bool CloseHandle(IntPtr handle);
+#endif
+
+    // ── vmem（旧版输出回调）─────────────────────────────────────
+    // VLC 4.0 仍然导出这两枚（按导出表核过），也仍然能用：探针里 6 秒收到 183 帧。
+    // Uno 档就是靠它把帧交给 Skia 的，不需要 GL 上下文。
+
+    [DllImport("libvlc", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int libvlc_video_set_callbacks(
+        IntPtr mp, VmemLockCb lockCb, VmemUnlockCb unlockCb, VmemDisplayCb displayCb, IntPtr opaque);
+
+    [DllImport("libvlc", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void libvlc_video_set_format_callbacks(
+        IntPtr mp, VmemFormatCb formatCb, VmemCleanupCb cleanupCb);
+
+    /// <summary>返回一块可写的帧缓冲；planes[0] 必须一并写回。</summary>
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate IntPtr VmemLockCb(IntPtr opaque, IntPtr planes);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate void VmemUnlockCb(IntPtr opaque, IntPtr picture, IntPtr planes);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate void VmemDisplayCb(IntPtr opaque, IntPtr picture);
+
+    /// <summary>chroma 是 4 字节缓冲（"RV32" 表示小端 RGBA，落进内存就是 BGRA）；返回图片张数。</summary>
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate uint VmemFormatCb(
+        IntPtr opaque, IntPtr chroma, ref uint width, ref uint height, IntPtr pitches, IntPtr lines);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate void VmemCleanupCb(IntPtr opaque);
 
     // ── 回调签名（全部 cdecl，bool 一个字节）──────────────────────
 
@@ -230,13 +262,40 @@ internal static class Vlc4Native
 
     private static bool _loaded;
     private static string _root = string.Empty;
+    private static IntPtr _handle;
 
-    /// <summary>VLC4 目录：<c>WDY_VLC4_DIR</c> 优先，否则从程序目录往上找 <c>third_party/vlc4/win-x64</c>。</summary>
+    /// <summary>
+    /// Linux/macOS 上 <c>DllImport("libvlc")</c> 只能探到 <c>libvlc.so</c>/<c>libvlc.dylib</c>，
+    /// 而发行包里通常只有 soname（<c>libvlc.so.12</c>）。这里把已加载的模块句柄直接喂给导入解析，
+    /// 三个平台就都能用同一份 DllImport 声明。
+    /// </summary>
+    static Vlc4Native()
+    {
+        try
+        {
+            NativeLibrary.SetDllImportResolver(typeof(Vlc4Native).Assembly, ResolveImport);
+        }
+        catch (InvalidOperationException)
+        {
+            // 同一个程序集只能设一次；别人设过就沿用他那份（本工程里只有这里会设）
+        }
+    }
+
+    private static IntPtr ResolveImport(string name, Assembly assembly, DllImportSearchPath? searchPath)
+        => name == "libvlc" && _handle != IntPtr.Zero ? _handle : IntPtr.Zero;
+
+    /// <summary>VLC4 目录：<c>WDY_VLC4_DIR</c> 优先，否则从程序目录往上找 <c>third_party/vlc4/{平台}</c>。</summary>
     internal static string Root => _root;
+
+    /// <summary>各平台的运行时文件名。</summary>
+    private static string LibFileName =>
+        OperatingSystem.IsWindows() ? "libvlc.dll"
+        : OperatingSystem.IsMacOS() ? "libvlc.dylib"
+        : "libvlc.so";
 
     /// <summary>
     /// 加载 libvlc 并指定插件目录。必须在使用任何 libvlc_* 之前调一次。
-    /// 用 <see cref="NativeLibrary.Load(string)"/> 按全路径加载，后续 DllImport("libvlc") 会命中同一模块。
+    /// 用 <see cref="NativeLibrary.Load(string)"/> 按全路径加载，后续 DllImport("libvlc") 由上面的解析器接住。
     /// </summary>
     internal static bool EnsureLoaded(out string detail)
     {
@@ -247,14 +306,15 @@ internal static class Vlc4Native
         }
 
         string? dir = Environment.GetEnvironmentVariable("WDY_VLC4_DIR");
-        if (string.IsNullOrWhiteSpace(dir) || !File.Exists(Path.Combine(dir, "libvlc.dll")))
+        string? lib = string.IsNullOrWhiteSpace(dir) ? null : FindLib(dir);
+        if (lib is null || dir is null)
         {
-            dir = Locate();
+            (dir, lib) = Locate();
         }
 
-        if (dir is null)
+        if (dir is null || lib is null)
         {
-            detail = "找不到 libvlc.dll（设 WDY_VLC4_DIR 指到 third_party/vlc4/win-x64）";
+            detail = "找不到 " + LibFileName + "（设 WDY_VLC4_DIR 指到 third_party/vlc4 对应平台目录）";
             return false;
         }
 
@@ -262,7 +322,7 @@ internal static class Vlc4Native
         {
             // 插件目录要在 libvlc_new 之前就位，之后改没用
             Environment.SetEnvironmentVariable("VLC_PLUGIN_PATH", Path.Combine(dir, "plugins"));
-            NativeLibrary.Load(Path.Combine(dir, "libvlc.dll"));
+            _handle = NativeLibrary.Load(lib);
             _root = dir;
             _loaded = true;
             detail = dir + " · " + Marshal.PtrToStringAnsi(libvlc_get_version());
@@ -275,21 +335,63 @@ internal static class Vlc4Native
         }
     }
 
-    private static string? Locate()
+    /// <summary>
+    /// 在目录里找运行时：先认标准名，再认 Linux 常见的 soname（<c>libvlc.so.12</c> 这类）。
+    /// </summary>
+    private static string? FindLib(string dir)
     {
+        string exact = Path.Combine(dir, LibFileName);
+        if (File.Exists(exact))
+        {
+            return exact;
+        }
+
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+        {
+            return null;
+        }
+
+        try
+        {
+            foreach (string candidate in Directory.EnumerateFiles(dir, LibFileName + ".*"))
+            {
+                return candidate;
+            }
+        }
+        catch
+        {
+            // 目录读不了就当没找到
+        }
+
+        return null;
+    }
+
+    private static (string? Dir, string? Lib) Locate()
+    {
+        // 目录名跟运行时一起换：Windows 是 win-x64，Linux/macOS 由打包脚本放 linux-x64 / osx-*
+        string[] names = OperatingSystem.IsWindows()
+            ? ["win-x64"]
+            : OperatingSystem.IsMacOS()
+                ? [RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "osx-arm64" : "osx-x64"]
+                : [RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "linux-arm64" : "linux-x64"];
+
         DirectoryInfo? cur = new(AppContext.BaseDirectory);
         for (int i = 0; i < 8 && cur is not null; i++)
         {
-            string probe = Path.Combine(cur.FullName, "third_party", "vlc4", "win-x64");
-            if (File.Exists(Path.Combine(probe, "libvlc.dll")))
+            foreach (string name in names)
             {
-                return probe;
+                string probe = Path.Combine(cur.FullName, "third_party", "vlc4", name);
+                string? lib = FindLib(probe);
+                if (lib is not null)
+                {
+                    return (probe, lib);
+                }
             }
 
             cur = cur.Parent;
         }
 
-        return null;
+        return (null, null);
     }
 
     /// <summary>把字符串钉成 UTF-8 原生缓冲（调用方负责 <see cref="Marshal.FreeHGlobal"/>）。</summary>
@@ -301,4 +403,3 @@ internal static class Vlc4Native
         return p;
     }
 }
-#endif
