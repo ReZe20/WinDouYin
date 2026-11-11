@@ -3,10 +3,11 @@ using Windows.Media.Core;
 using Windows.Media.Playback;
 using Microsoft.UI.Dispatching;
 using WinDouYin.Controls.MfSoft;
+using WinDouYin.Controls.Vlc4;
 
 namespace WinDouYin.Controls;
 
-/// <summary>三套解码后端。默认仍是 MfHardware；关硬解时默认 VlcSoftware。</summary>
+/// <summary>四套解码后端。默认仍是 MfHardware；关硬解时默认 VlcSoftware。</summary>
 public enum PlaybackBackend
 {
     /// <summary>WinRT MediaPlayer + MediaPlayerElement，系统可以走 DXVA。</summary>
@@ -17,6 +18,13 @@ public enum PlaybackBackend
 
     /// <summary>MF Source Reader + NV12 自转换。无额外依赖，实验档（音频走 waveOut PCM）。</summary>
     MfSoftware,
+
+    /// <summary>
+    /// libVLC 4.0 + D3D11 输出回调：画面进我们自己分配的纹理，零拷贝上屏（§98 实验档）。
+    /// 设 <c>WDY_VLC4=1</c> 且关掉硬解时选中。表面归我们，所以不会出现 MF 那条路
+    /// 「每换一条留一套输出面」的累积——这是它存在的唯一理由。
+    /// </summary>
+    Vlc4,
 }
 
 /// <summary>
@@ -67,6 +75,10 @@ public sealed class StagePlayer
         string.Equals(Environment.GetEnvironmentVariable("WDY_SOFT_BACKEND"), "mf",
             StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>第四套（libVLC 4 + D3D11 输出回调）：<c>WDY_VLC4=1</c> 且关硬解时用它。</summary>
+    private static readonly bool PreferVlc4 =
+        string.Equals(Environment.GetEnvironmentVariable("WDY_VLC4"), "1", StringComparison.Ordinal);
+
     private readonly DispatcherQueue _ui;
     private readonly object _sourceMarker = new();
     private bool _suppressMf;
@@ -82,6 +94,9 @@ public sealed class StagePlayer
 
     /// <summary>MF 软解实验档。始终存在，只有 Backend=MfSoftware 时才开流。</summary>
     public MfSoftPlayback MfSoft { get; }
+
+    /// <summary>libVLC 4 那条。始终存在，只有 Backend=Vlc4 时才开流。</summary>
+    public Vlc4Playback Vlc4 { get; }
 
     /// <summary>
     /// 故意沿用 MediaPlayer 的属性名：MfStageControl 里 35 处 <c>_player.PlaybackSession</c>
@@ -108,6 +123,7 @@ public sealed class StagePlayer
         _ui = ui;
         Vlc = new VlcPlayback(ui);
         MfSoft = new MfSoftPlayback(ui);
+        Vlc4 = new Vlc4Playback(ui);
         PlaybackSession = new StageSession(this);
 
         // WinRT 的媒体事件从媒体线程抛，先转回 UI 线程
@@ -133,6 +149,13 @@ public sealed class StagePlayer
         MfSoft.Failed += detail => Post(() => Failed?.Invoke(detail));
         MfSoft.Ended += () => Post(Ended);
         MfSoft.StateChanged += () => Post(StateChanged);
+
+        // libVLC 4 档：同样的四枚事件，形状照抄
+        Vlc4.Opened += () => Post(Opened);
+        Vlc4.FirstFrame += () => Post(Opened);
+        Vlc4.Failed += detail => Post(() => Failed?.Invoke(detail));
+        Vlc4.Ended += () => Post(Ended);
+        Vlc4.StateChanged += () => Post(StateChanged);
     }
 
     public event Action? Opened;
@@ -184,6 +207,12 @@ public sealed class StagePlayer
                 Vlc.Open(url);
                 return;
 
+            case PlaybackBackend.Vlc4:
+                _hasSource = true;
+                // libVLC 自己取流（实例级 argv 带 UA/Referer），不用那条 HttpRangeStream
+                Vlc4.Open(url);
+                return;
+
             default:
                 if (media is null)
                 {
@@ -210,6 +239,10 @@ public sealed class StagePlayer
 
             case PlaybackBackend.VlcSoftware:
                 Vlc.Close();
+                break;
+
+            case PlaybackBackend.Vlc4:
+                Vlc4.Close();
                 break;
 
             default:
@@ -258,6 +291,7 @@ public sealed class StagePlayer
         {
             case PlaybackBackend.MfSoftware: MfSoft.Play(); break;
             case PlaybackBackend.VlcSoftware: Vlc.Play(); break;
+            case PlaybackBackend.Vlc4: Vlc4.Play(); break;
             default: Mf.Play(); break;
         }
     }
@@ -268,6 +302,7 @@ public sealed class StagePlayer
         {
             case PlaybackBackend.MfSoftware: MfSoft.Pause(); break;
             case PlaybackBackend.VlcSoftware: Vlc.Pause(); break;
+            case PlaybackBackend.Vlc4: Vlc4.Pause(); break;
             default: Mf.Pause(); break;
         }
     }
@@ -281,6 +316,7 @@ public sealed class StagePlayer
             // 那时 SetMode 还没跑、Backend 还是硬解，带条件会把软解后端漏掉。
             Vlc.Volume = value;
             MfSoft.Volume = value;
+            Vlc4.Volume = value;
         }
     }
 
@@ -292,7 +328,9 @@ public sealed class StagePlayer
     {
         PlaybackBackend next = !software
             ? PlaybackBackend.MfHardware
-            : PreferMfSoft ? PlaybackBackend.MfSoftware : PlaybackBackend.VlcSoftware;
+            : PreferVlc4 ? PlaybackBackend.Vlc4
+            : PreferMfSoft ? PlaybackBackend.MfSoftware
+            : PlaybackBackend.VlcSoftware;
 
         if (Backend == next)
         {
@@ -304,6 +342,7 @@ public sealed class StagePlayer
         {
             Vlc.Stop();
             MfSoft.Stop();
+            Vlc4.Stop();
             MfLog.Write("app: 解码模式 → 系统默认（可用硬解）");
             return;
         }
@@ -313,6 +352,15 @@ public sealed class StagePlayer
         Mf.Source = null;
         _suppressMf = false;
 
+        if (next == PlaybackBackend.Vlc4)
+        {
+            Vlc.Stop();
+            MfSoft.Stop();
+            MfLog.Write("app: 解码模式 → libVLC 4 + D3D11 输出回调（零拷贝，表面归我们）");
+            return;
+        }
+
+        Vlc4.Stop();
         if (next == PlaybackBackend.MfSoftware)
         {
             Vlc.Stop();
@@ -334,10 +382,14 @@ public sealed class StagePlayer
         MfSoft.AttachSink(sink);
     }
 
+    /// <summary>libVLC 4 那条的出画口（SwapChainPanel）。同一枚 presenter 全程复用，只在舞台装载/卸载时挂解。</summary>
+    public void AttachVlc4Sink(Vlc4Presenter? presenter) => Vlc4.AttachPresenter(presenter);
+
     internal TimeSpan GetPosition() => Backend switch
     {
         PlaybackBackend.MfSoftware => MfSoft.Position,
         PlaybackBackend.VlcSoftware => Vlc.Position,
+        PlaybackBackend.Vlc4 => Vlc4.Position,
         _ => Mf.PlaybackSession.Position,
     };
 
@@ -347,6 +399,7 @@ public sealed class StagePlayer
         {
             case PlaybackBackend.MfSoftware: MfSoft.Seek(value); break;
             case PlaybackBackend.VlcSoftware: Vlc.Seek(value); break;
+            case PlaybackBackend.Vlc4: Vlc4.Seek(value); break;
             default: Mf.PlaybackSession.Position = value; break;
         }
     }
@@ -355,6 +408,7 @@ public sealed class StagePlayer
     {
         PlaybackBackend.MfSoftware => MfSoft.Duration,
         PlaybackBackend.VlcSoftware => Vlc.Duration,
+        PlaybackBackend.Vlc4 => Vlc4.Duration,
         _ => Mf.PlaybackSession.NaturalDuration,
     };
 
@@ -362,6 +416,7 @@ public sealed class StagePlayer
     {
         PlaybackBackend.MfSoftware => MfSoft.State,
         PlaybackBackend.VlcSoftware => Vlc.State,
+        PlaybackBackend.Vlc4 => Vlc4.State,
         _ => Mf.PlaybackSession.PlaybackState,
     };
 
@@ -369,6 +424,7 @@ public sealed class StagePlayer
     {
         PlaybackBackend.MfSoftware => MfSoft.Rate,
         PlaybackBackend.VlcSoftware => Vlc.Rate,
+        PlaybackBackend.Vlc4 => Vlc4.Rate,
         _ => Mf.PlaybackSession.PlaybackRate,
     };
 
@@ -378,6 +434,7 @@ public sealed class StagePlayer
         {
             case PlaybackBackend.MfSoftware: MfSoft.Rate = value; break;
             case PlaybackBackend.VlcSoftware: Vlc.Rate = value; break;
+            case PlaybackBackend.Vlc4: Vlc4.Rate = value; break;
             default: Mf.PlaybackSession.PlaybackRate = value; break;
         }
     }
@@ -386,6 +443,7 @@ public sealed class StagePlayer
     {
         PlaybackBackend.MfSoftware => MfSoft.VideoWidth,
         PlaybackBackend.VlcSoftware => Vlc.VideoWidth,
+        PlaybackBackend.Vlc4 => Vlc4.VideoWidth,
         _ => Mf.PlaybackSession.NaturalVideoWidth,
     };
 
@@ -393,6 +451,7 @@ public sealed class StagePlayer
     {
         PlaybackBackend.MfSoftware => MfSoft.VideoHeight,
         PlaybackBackend.VlcSoftware => Vlc.VideoHeight,
+        PlaybackBackend.Vlc4 => Vlc4.VideoHeight,
         _ => Mf.PlaybackSession.NaturalVideoHeight,
     };
 
@@ -400,6 +459,7 @@ public sealed class StagePlayer
     {
         PlaybackBackend.MfSoftware => MfSoft.CanSeek,
         PlaybackBackend.VlcSoftware => Vlc.CanSeek,
+        PlaybackBackend.Vlc4 => Vlc4.CanSeek,
         _ => Mf.PlaybackSession.CanSeek,
     };
 
