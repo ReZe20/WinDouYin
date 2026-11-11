@@ -172,9 +172,15 @@ public interface IDouyinFeed
     Task<IReadOnlyList<EmojiItem>> EmojiListAsync(CancellationToken ct);
 
     // ── 人 / 主页 / 合集 ───────────────────────────────────────────
-    Task<UserInfoPage> FollowingAsync(long maxTime, int count, CancellationToken ct);
+    /// <summary>
+    /// 关注列表一页。<paramref name="secUserId"/> 空＝自己的（<c>user_id</c>+<c>sec_user_id</c> 都带），
+    /// 非空＝看别人的（只带 <c>sec_user_id</c>，他人主页回包里也只有这一枚）。
+    /// <paramref name="sourceType"/> 0＝综合（按档默认）、3＝最早关注。
+    /// </summary>
+    Task<UserInfoPage> FollowingAsync(long maxTime, int count, CancellationToken ct, int sourceType = 0, string secUserId = "");
 
-    Task<UserInfoPage> FollowersAsync(long maxTime, int count, CancellationToken ct);
+    /// <summary>粉丝列表一页。<paramref name="secUserId"/> 同 <see cref="FollowingAsync"/>：空＝自己，非空＝别人。</summary>
+    Task<UserInfoPage> FollowersAsync(long maxTime, int count, CancellationToken ct, int sourceType = 0, string secUserId = "");
 
     Task<UserInfoPage> FollowingSidebarAsync(long maxTime, int sourceType, int count, CancellationToken ct = default);
 
