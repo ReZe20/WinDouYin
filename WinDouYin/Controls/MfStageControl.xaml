@@ -535,6 +535,10 @@
                 <!-- 关硬解时整条播放链换成 libVLC 软解，画面由它接手出画 -->
                 <controls:VlcFramePresenter x:Name="SoftwareFrame"
                                             Visibility="Collapsed" />
+                <!-- 第四套后端（WDY_VLC4=1）：libVLC 4 直接画进我们自己的 D3D11 纹理，
+                     再由 SwapChainPanel 合成上屏，全程不经过系统内存。 -->
+                <controls:Vlc4Presenter x:Name="Vlc4Frame"
+                                        Visibility="Collapsed" />
 
                 <!-- 换台幕布：MediaPlayerElement 换源期间会冻结上一帧，首帧提交之前那一两帧
                      会把上一条的画面串到新页上（2026-11-08 用户报的残影）。装载期间用不透明层盖住，

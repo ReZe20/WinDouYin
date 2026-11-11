@@ -133,6 +133,12 @@
     -->
     <PackageReference Include="LibVLCSharp" Version="3.10.1" />
     <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" />
+    <!--
+      VLC 4 实验档（WDY_VLC4=1）要自己建 D3D11 设备、纹理与交换链：
+      libVLC 4 的输出回调把「往哪张纹理画」交给宿主，托管侧必须能拿到 ID3D11Device/IDXGISwapChain。
+      Vortice 是纯托管 COM 绑定（无原生负载），只在这个实验后端里用到，3.x 那条链一行不碰。
+    -->
+    <PackageReference Include="Vortice.Direct3D11" Version="3.8.2" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2705" />
     <!--
