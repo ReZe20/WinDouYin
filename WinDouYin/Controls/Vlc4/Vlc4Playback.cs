@@ -122,6 +122,11 @@ public sealed class Vlc4Playback : IDisposable
     private uint _targetWidth;
     private uint _targetHeight;
 
+    // 直画模式：VLC 直接往交换链后缓冲画。_directRtv 归 presenter 所有，这里只借指针，
+    // 拆台时由 presenter.Reset() 收，本类绝不去 Dispose 它。
+    private ID3D11RenderTargetView? _directRtv;
+    private bool _directFailed;
+
     private DispatcherQueueTimer? _timer;
     private MediaPlaybackState _state = MediaPlaybackState.None;
     private TimeSpan _position;
@@ -278,6 +283,13 @@ public sealed class Vlc4Playback : IDisposable
 
         ClosePlayer();
 
+        // 新 player 会重新走一遍 update_output：直画的目标与「退不退」的判断都从头来
+        lock (_renderGate)
+        {
+            _directRtv = null;
+            _directFailed = false;
+        }
+
         lock (_gate)
         {
             try
@@ -408,6 +420,8 @@ public sealed class Vlc4Playback : IDisposable
     {
         lock (_renderGate)
         {
+            // 直画目标归 presenter 所有，这里只松引用，绝不 Dispose
+            _directRtv = null;
             _rtv?.Dispose();
             _rtv = null;
             _target?.Dispose();
@@ -439,6 +453,7 @@ public sealed class Vlc4Playback : IDisposable
 
         lock (_renderGate)
         {
+            _directRtv = null;
             _rtv?.Dispose();
             _rtv = null;
             _target?.Dispose();
@@ -702,6 +717,30 @@ public sealed class Vlc4Playback : IDisposable
                     return false;
                 }
 
+                // 直画：让 VLC 直接画进交换链后缓冲，省掉中间纹理与每帧一次全屏拷贝。
+                // 失败（尺寸对不上/交换链没建好）就退回自建纹理那条路，本 player 不再试。
+                if (!_directFailed && _presenter is not null && Vlc4Presenter.DirectMode)
+                {
+                    if (_presenter.TryAcquireDirectTarget(cfg.Width, cfg.Height, out ID3D11RenderTargetView? direct)
+                        && direct is not null)
+                    {
+                        _directRtv = direct;
+                        _rtv?.Dispose();
+                        _rtv = null;
+                        _target?.Dispose();
+                        _target = null;
+                        _targetWidth = cfg.Width;
+                        _targetHeight = cfg.Height;
+                        _updateCount++;
+                        FillOutputCfg(ref output);
+                        MfLog.Write($"vlc4: 直画 {cfg.Width}x{cfg.Height}");
+                        return true;
+                    }
+
+                    _directFailed = true;
+                    MfLog.Write("vlc4: 直画不可用，退回拷贝模式");
+                }
+
                 bool sizeChanged = _target is null || cfg.Width != _targetWidth || cfg.Height != _targetHeight;
                 if (sizeChanged)
                 {
@@ -731,12 +770,7 @@ public sealed class Vlc4Playback : IDisposable
                 }
 
                 _updateCount++;
-                output.DxgiFormat = DxgiFormatBGRA8;
-                output.FullRange = true;
-                output.Colorspace = 2;   // BT709
-                output.Primaries = 3;    // BT709
-                output.Transfer = 2;     // SRGB
-                output.Orientation = 0;  // top-left
+                FillOutputCfg(ref output);
                 return true;
             }
             catch (Exception e)
@@ -747,15 +781,31 @@ public sealed class Vlc4Playback : IDisposable
         }
     }
 
+    private static void FillOutputCfg(ref OutputCfg output)
+    {
+        output.DxgiFormat = DxgiFormatBGRA8;
+        output.FullRange = true;
+        output.Colorspace = 2;   // BT709
+        output.Primaries = 3;    // BT709
+        output.Transfer = 2;     // SRGB
+        output.Orientation = 0;  // top-left
+    }
+
     private void OnSwap(IntPtr opaque)
     {
         ID3D11Texture2D? target;
+        bool direct;
         lock (_renderGate)
         {
             target = _target;
+            direct = _directRtv is not null;
         }
 
-        if (target is not null)
+        if (direct)
+        {
+            _presenter?.PresentDirect();
+        }
+        else if (target is not null)
         {
             _presenter?.Present(target);
         }
@@ -791,6 +841,13 @@ public sealed class Vlc4Playback : IDisposable
 
         lock (_renderGate)
         {
+            if (_directRtv is not null)
+            {
+                // out 参数是 ID3D11RenderTargetView**：后缓冲的视图，VLC 往里画就是直接画到屏幕。
+                Marshal.WriteIntPtr(output, _directRtv.NativePointer);
+                return true;
+            }
+
             if (_rtv is null)
             {
                 return false;
