@@ -154,6 +154,19 @@ public sealed partial class UserProfilePage : Page
     internal ProfileSearchSnapshot SearchSnapshot() => ViewModel.SearchSnapshot();
 
     private string _secUid = string.Empty;
+
+    /// <summary>
+    /// 进他人主页那一刻就起跑的两份名单预取（关注 / 粉丝第一页）。点入口前据此判权限，
+    /// 真能看时整枚交给二级页面当第一页用。自己的主页不预取（不存在"对方隐私"）。
+    /// </summary>
+    private RelationListProbe? _relationProbe;
+
+    /// <summary>导航代次：等预取结论那一小会儿里翻到别处去了，这一发点击就作废。</summary>
+    private int _relationProbeGen;
+
+    /// <summary>连点两下只开一扇二级页面。</summary>
+    private bool _openingRelation;
+
     private bool _selfLoaded;
     private bool _selfStale;
     private DispatcherQueueTimer? _tipTimer;
@@ -256,6 +269,9 @@ public sealed partial class UserProfilePage : Page
     private FrameworkElement? _musicGrowCard;
     private FrameworkElement? _musicClosingCard;
 
+    /// <summary>音乐展卡压住的那枚静态卡面。音乐卡原先收透明时没留引用，换卡交班后旧卡就再也还原不了。</summary>
+    private FrameworkElement? _musicCardFace;
+
     /// <summary>指针此刻在浮卡里（卡面 exit 与浮卡 enter 的先后不定，靠它决定宽限到点要不要真收）。</summary>
     private bool _musicGrowPointerInside;
 
@@ -304,6 +320,41 @@ public sealed partial class UserProfilePage : Page
     /// <summary>浮卡当前锚在哪一批列表上（换档与换号会换成另一个集合实例，见 OnViewModelPropertyChanged）。</summary>
     private object? _postsBatch;
 
+    /// <summary>收藏夹格子上一轮是不是可见：只在"可见 → 不可见"这一跳作废浮卡。
+    /// 夹内页每次取数都会整轮通知（那时它一直是不可见），别把正在浮着的作品卡也掐掉。</summary>
+    private bool _folderGridWasVisible;
+
+    // ===== 收藏 → 收藏夹那套展卡：与作品卡/精选页同一套口径，只是封面换 FlipView、额外内容写当前页标题 =====
+
+    private readonly DispatcherQueueTimer _folderGrowTimer;
+    private readonly DispatcherQueueTimer _folderGrowHideTimer;
+
+    /// <summary>悬停中的卡、浮层压着的那张卡、正在收缩的那张卡，以及替身跟着谁。</summary>
+    private FrameworkElement? _folderGrowFace;
+    private FrameworkElement? _folderGrowCard;
+    private FrameworkElement? _folderClosingCard;
+    private FrameworkElement? _folderGhostCard;
+    private UserProfileCollectFolderRow? _folderGrowRow;
+
+    /// <summary>指针此刻在浮卡里（卡面 exit 与浮卡 enter 的先后不定，靠它决定宽限到点要不要真收）。</summary>
+    private bool _folderGrowPointerInside;
+
+    private Storyboard? _folderGrowBoard;
+    private Storyboard? _folderGhostBoard;
+    private int _folderAnimVersion;
+    private int _folderGhostVersion;
+    private bool _folderShowing;
+    private bool _folderClosing;
+
+    /// <summary>这一发浮层要沿 X/Y 挪多少才整张进可见区（卡片被列表某条边切掉时非 0）。</summary>
+    private Point _folderShift;
+
+    /// <summary>额外内容那一截撑到位的高，也是它那枚裁窗的高度。</summary>
+    private double _folderExtraFull;
+
+    /// <summary>被浮卡压住收透明的那枚卡面。</summary>
+    private UIElement? _folderFace;
+
     public UserProfilePage()
     {
         InitializeComponent();
@@ -319,6 +370,11 @@ public sealed partial class UserProfilePage : Page
         // 骨架屏的收放走 XAML 绑定，心跳却起停不了（VisualState 那套只吃 Control），
         // 所以听一声 SkeletonVisibility 的通知，在代码里配一对 Begin/Stop。
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+
+        // 收藏夹展卡画在列表之外的 Canvas 上，格子靠 TransformToVisual 一次量定。
+        // 页面初打开时列表从空/骨架切到有内容，ExtentHeight 与滚动位置还会再稳一次，
+        // 只等 ViewChanged 补位就会先偏一拍（"下沉然后恢复"）。布局一稳定就复量一次。
+        PreviewHost.LayoutUpdated += OnPreviewHostLayoutUpdated;
 
         // 悬停计时器：首次满 0.5 秒才放大，已经浮着一张时滑到邻卡只等 0.1 秒（进每张卡时重设，
         // 同一枚计时器服务整页：同时只可能有一张卡在等）
@@ -353,6 +409,23 @@ public sealed partial class UserProfilePage : Page
         _musicTick = DispatcherQueue.GetForCurrentThread().CreateTimer();
         _musicTick.Interval = TimeSpan.FromMilliseconds(250);
         _musicTick.Tick += (_, _) => UpdateMusicGrowProgress();
+
+        // 收藏夹那套展卡：悬停等待（与作品/音乐同一枚 0.5 秒口径）+ 离开宽限
+        _folderGrowTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _folderGrowTimer.Interval = TimeSpan.FromMilliseconds(HoverGrowDelayMilliseconds);
+        _folderGrowTimer.IsRepeating = false;
+        _folderGrowTimer.Tick += OnFolderGrowTimerTick;
+
+        _folderGrowHideTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _folderGrowHideTimer.Interval = TimeSpan.FromMilliseconds(MusicGrowHideGraceMilliseconds);
+        _folderGrowHideTimer.IsRepeating = false;
+        _folderGrowHideTimer.Tick += (_, _) =>
+        {
+            if (!_folderGrowPointerInside)
+            {
+                HideFolderGrowCard();
+            }
+        };
 
         // 音频只有这一枚播放器：换卡先换源，收起就停（不 Disposed——页面是 Required 缓存，来回都复用它）
         // 媒体这几枚事件**不在 UI 线程上**（Media Foundation 的线程回调）。回调里要按名字去浮层那棵
@@ -405,8 +478,22 @@ public sealed partial class UserProfilePage : Page
             && !ReferenceEquals(_postsBatch, ViewModel.Posts))
         {
             _postsBatch = ViewModel.Posts;
-            ClearHoveredCard();
-            ResetGrowGhost();
+            DismissAllGrowCardsImmediately();
+        }
+
+        // 收藏夹格子收起来（切页签 / 点进某个夹 / 换人）时，压在格子上的那张展卡要当拍消失，
+        // 不能一边换列表一边把旧卡缩小演完。这一条同时兜住 OpenFolderAsync 内部那轮同步通知。
+        // 必须只认"从可见变不可见"这一跳：夹内页每次续页/刷新都会整轮通知，那时它恒为不可见，
+        // 若只看当前值就会把夹内列表里正浮着的那张作品卡也一并掐掉。
+        if (e.PropertyName == nameof(UserProfileViewModel.FolderGridVisibility))
+        {
+            bool visible = ViewModel.FolderGridVisibility == Visibility.Visible;
+            if (_folderGridWasVisible && !visible)
+            {
+                DismissAllGrowCardsImmediately();
+            }
+
+            _folderGridWasVisible = visible;
         }
     }
 
@@ -559,6 +646,12 @@ public sealed partial class UserProfilePage : Page
     {
         base.OnNavigatedTo(e);
 
+        // 页面被 Frame 缓存（NavigationCacheMode=Required）：换人/重进都算新的一趟，
+        // 上一趟的预取结论不能留着判这一趟的入口。
+        _relationProbeGen++;
+        _relationProbe = null;
+        RelationBlockedTip.IsOpen = false;
+
         // 统一音量：进页按当前设置定音，页内监听设置页改动；离页成对解挂（页面被 Frame 缓存，别拉常驻）
         ApplyMusicGrowVolume();
         AppSettings().PropertyChanged += OnSoundSettingsChanged;
@@ -599,24 +692,25 @@ public sealed partial class UserProfilePage : Page
             // 同一个人重复进来：已翻到的页与滚动都保住（本次会话真取过的档只补新条目）；
             // 若这一档还是盘上快照铺的占位，则以服务端第一页整档重建。
             _ = ViewModel.RefreshAsync();
+            StartRelationProbe(secUid);   // 对方可能刚改过隐私，结论要重问一次
             return;
         }
 
         _secUid = secUid;
         _ = ViewModel.LoadAsync(secUid);
+        StartRelationProbe(secUid);
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
         AppSettings().PropertyChanged -= OnSoundSettingsChanged;
+        RelationBlockedTip.IsOpen = false;
 
         // 浮卡是"会自己跑"的那几样之一：离页时把等待、浮层、替身与预览源一起收干净，
         // 否则缓存页（NavigationCacheMode=Required）回场时屏上还挂着上一趟那张卡。
-        _hoverGrowTimer.Stop();
-        _hoverGrowCard = null;
-        ClearHoveredCard();
-        ResetGrowGhost();
+        // 整页都走了，不演收起动画 —— 动画的落点（底下那张卡）已经不在这一页。
+        DismissAllGrowCardsImmediately();
     }
 
     /// <summary>
@@ -642,6 +736,7 @@ public sealed partial class UserProfilePage : Page
         // 浮层与替身都不在滚动面里：列表一动就补一次位，收缩的那一秒才跟着卡片走，不会收在半空
         RepositionGrowOverlays();
         RepositionMusicGrowOverlays();
+        RepositionFolderGrowOverlays();
 
         // 滚动即收：指针未必还压在哪张卡上，悬停态与浮卡一起归位
         ClearHoveredCard();
@@ -655,6 +750,7 @@ public sealed partial class UserProfilePage : Page
 
     private void OnTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
+        DismissAllGrowCardsImmediately();   // 换页签：列表整档作废，浮卡当拍消失，不演缩小
         UserProfileTab tab = ReferenceEquals(sender.SelectedItem, WatchLaterTabItem)
             ? UserProfileTab.WatchLater
             : ReferenceEquals(sender.SelectedItem, HistoryTabItem)
@@ -671,6 +767,7 @@ public sealed partial class UserProfilePage : Page
 
     private void OnSectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
+        DismissAllGrowCardsImmediately();
         UserProfileSection section = ReferenceEquals(sender.SelectedItem, SeriesSectionItem)
             ? UserProfileSection.Series
             : ReferenceEquals(sender.SelectedItem, MixSectionItem)
@@ -681,6 +778,7 @@ public sealed partial class UserProfilePage : Page
 
     private void OnFavoriteSectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
+        DismissAllGrowCardsImmediately();
         UserFavoriteSection section = ReferenceEquals(sender.SelectedItem, FavoriteVideosSectionItem)
             ? UserFavoriteSection.Videos
             : ReferenceEquals(sender.SelectedItem, FavoriteMusicSectionItem)
@@ -705,12 +803,18 @@ public sealed partial class UserProfilePage : Page
             r => string.Equals(r.Id, id, StringComparison.Ordinal));
         if (row is not null)
         {
+            // 格子这一拍就要换成夹内列表，浮卡不能带着旧封面在这上面演缩小
+            DismissAllGrowCardsImmediately();
             _ = ViewModel.OpenFolderAsync(row);
         }
     }
 
     /// <summary>夹内列表退回收藏夹格子：账面还在，不重取。</summary>
-    private void OnFolderBackClick(object sender, RoutedEventArgs e) => ViewModel.CloseFolder();
+    private void OnFolderBackClick(object sender, RoutedEventArgs e)
+    {
+        DismissAllGrowCardsImmediately();
+        ViewModel.CloseFolder();
+    }
 
     /// <summary>
     /// 点收藏音乐卡进音乐页：只认一个参数 music_id，卡上的 <see cref="UserProfileMusicRow.Id"/> 就是它
@@ -731,6 +835,7 @@ public sealed partial class UserProfilePage : Page
             return;
         }
 
+        DismissAllGrowCardsImmediately();
         MusicDetailPage.Open(Frame, row.Id, row.Music.Cover, row.Music.Play);
     }
 
@@ -748,6 +853,7 @@ public sealed partial class UserProfilePage : Page
             return;
         }
 
+        DismissAllGrowCardsImmediately();
         OpenRow(row);
     }
 
@@ -768,13 +874,82 @@ public sealed partial class UserProfilePage : Page
     /// <summary>简介「更多 / 收起」：MaxLines 3 ↔ 不限（0）。</summary>
     private void OnSignatureToggle(object sender, RoutedEventArgs e) => ViewModel.ToggleSignature();
 
-    /// <summary>自己的主页：关注数 → 关注列表。</summary>
-    private void OnFollowingListClick(object sender, RoutedEventArgs e) =>
-        Frame.Navigate(typeof(UserRelationPage), new UserRelationArgs(Followers: false));
+    /// <summary>关注数 → 关注列表。点之前先问预取结论：对方设了隐私就在本页提示，不进二级页面。</summary>
+    private async void OnFollowingListClick(object sender, RoutedEventArgs e) =>
+        await OpenRelationListAsync(sender, followers: false);
 
-    /// <summary>自己的主页：粉丝数 → 粉丝列表。</summary>
-    private void OnFollowersListClick(object sender, RoutedEventArgs e) =>
-        Frame.Navigate(typeof(UserRelationPage), new UserRelationArgs(Followers: true));
+    /// <summary>粉丝数 → 粉丝列表。口径同关注档。</summary>
+    private async void OnFollowersListClick(object sender, RoutedEventArgs e) =>
+        await OpenRelationListAsync(sender, followers: true);
+
+    /// <summary>
+    /// 进他人主页时两张名单已经在预取了（<see cref="StartRelationProbe"/>）。这里等那一发结论：
+    /// 隐私不可见 → 就地弹系统 TeachingTip，不导航；能看 → 把整枚预取连同第一页交给二级页面。
+    /// 预取还没回来也会跟着它等完，所以不会出现"点早了就漏判、跳进去才看到空态"。
+    /// </summary>
+    private async Task OpenRelationListAsync(object sender, bool followers)
+    {
+        if (_openingRelation)
+        {
+            return;
+        }
+
+        _openingRelation = true;
+        try
+        {
+            // 自己的主页没有预取（也不存在"对方隐私"），照旧直接进
+            RelationListProbe? probe = IsSelfProfile ? null : _relationProbe;
+            int gen = _relationProbeGen;
+
+            if (probe is not null)
+            {
+                RelationListProbe.Outcome outcome = await probe.GetAsync(followers);
+                if (gen != _relationProbeGen || !IsLoaded)
+                {
+                    return;   // 等结论这一小会儿里已经翻到别处
+                }
+
+                if (outcome.Hidden)
+                {
+                    ShowRelationBlockedTip(sender as FrameworkElement);
+                    return;
+                }
+            }
+
+            Frame.Navigate(typeof(UserRelationPage), new UserRelationArgs(
+                Followers: followers,
+                OwnerNickname: IsSelfProfile ? string.Empty : ViewModel.Nickname,
+                // 他人页用导航带进来的这一枚：预取就是按它打的，资料回包还没到也不至于读成自己的名单
+                OwnerSecUid: IsSelfProfile ? ViewModel.SecUid : _secUid,
+                Probe: probe));
+        }
+        finally
+        {
+            _openingRelation = false;
+        }
+    }
+
+    /// <summary>
+    /// 进他人主页就把关注 / 粉丝第一页一起抓回来。
+    /// 只有服务端明确说"没登录"才不打这两发（<c>LoginVerified</c> 为 null 只是还没问过，不能当没登录，
+    /// 与 FeedService 同一口径）；真没登录时点入口照旧进二级页面，由那边显示取数失败。
+    /// </summary>
+    private void StartRelationProbe(string secUid)
+    {
+        if (Douyin.Feed.LoginVerified != false)
+        {
+            _relationProbe = new RelationListProbe(secUid);
+        }
+    }
+
+    /// <summary>隐私不可见：系统 TeachingTip 挂在被点那一枚数字上，就地提示。</summary>
+    private void ShowRelationBlockedTip(FrameworkElement? target)
+    {
+        // 不做 false→true 的重开：关闭动画还没演完时同一拍再置 true 会被吞掉。
+        // 已经开着（连着点了两个数字）就只换挂点，让这一枚继续亮着。
+        RelationBlockedTip.Target = target;
+        RelationBlockedTip.IsOpen = true;
+    }
 
     /// <summary>
     /// 关注 / 取关：写链形状实测过（commit/follow/user · POST form type=1|0），
@@ -984,8 +1159,21 @@ public sealed partial class UserProfilePage : Page
         }
     }
 
-    /// <summary>收掉当前悬停的卡：滚动、换档、导航时 PointerExited 未必来；悬停态与浮卡一起归位。</summary>
+    /// <summary>
+    /// 交互式收起：指针离开 / 滚轮 / 滚动。底下那张卡还在页面上，缩回去有落点，所以演完整动画。
+    /// PointerExited 未必来，滚动、换档时靠它兜底；三套浮卡一起归位。
+    /// 与 <see cref="DismissAllGrowCardsImmediately"/> 的区别见那边。
+    /// </summary>
     private void ClearHoveredCard()
+    {
+        HidePostAndMusicGrowCards();
+        CancelPendingFolderGrow();
+        HideFolderGrowCard();
+        ResetFolderGrowGhost();
+    }
+
+    /// <summary>只让作品卡 / 音乐卡那两套让位（收藏夹卡进指针时用，别把收藏夹自己那张收掉）。</summary>
+    private void HidePostAndMusicGrowCards()
     {
         CancelPendingGrow();
         HideGrowCard();
@@ -993,6 +1181,224 @@ public sealed partial class UserProfilePage : Page
         ResetMusicGrowGhost();
 
         _hoveredCard = null;
+    }
+
+    /// <summary>
+    /// 整页瞬态作废：点卡进下一级（夹内页 / 视频页 / 音乐页）、换页签、换档、换号、离页。
+    /// <para>
+    /// 这一拍底下那张卡已经换成新内容了，收起动画的"锚"与"落点"都不存在 —— 再演 1 秒缩小，
+    /// 只会把上一页那张浮卡的残影拖到新页面上（收藏夹点进夹内页时左上角挂着的那张就是它）。
+    /// 所以这类场合浮层**立即消失、不演动画**：停动画、代次作废、所有可变属性钉回未展开基准、整层收掉。
+    /// </para>
+    /// 口径沿用项目里 <c>ResetGrowGhost</c> 那句「换档、离页这种整页瞬态作废，替身直接切掉，不等它演完」——
+    /// 现在把浮卡本体也纳入同一条。幂等，VM 一轮通知里被喊几次都无妨。
+    /// </summary>
+    private void DismissAllGrowCardsImmediately()
+    {
+        DismissGrowCardImmediately();
+        DismissMusicGrowCardImmediately();
+        DismissFolderGrowCardImmediately();
+
+        _hoveredCard = null;
+        _hoverGrowCard = null;
+        _hoverGrowTimer.Stop();
+    }
+
+    private void DismissGrowCardImmediately()
+    {
+        _growAnimVersion++;   // 旧 board 的 Completed 一律作废，别把状态改回去、别把层又亮起来
+        _growBoard?.Stop();
+        _growBoard = null;
+
+        // 视频源、进度标尺：页面都换了，别在看不见的地方接着播
+        _growVideo.Source = string.Empty;
+        if (FindByName(GrowFloat, "GrowSeekHost") is { } seekHost)
+        {
+            seekHost.Visibility = Visibility.Collapsed;
+        }
+
+        HideGrowSeekTip();
+
+        if (_growFace is { } face)
+        {
+            face.Opacity = 1;
+        }
+
+        _growFace = null;
+
+        if (HoverGrowKit.ScaleOf(GrowFloat) is { } scale)
+        {
+            scale.ScaleX = GrowCardRestScale;
+            scale.ScaleY = GrowCardRestScale;
+        }
+
+        if (HoverGrowKit.ShiftOf(GrowFloat) is { } shift)
+        {
+            shift.X = 0;
+            shift.Y = 0;
+        }
+
+        GrowFloat.Clip = null;
+
+        // 撑开的那几截钉回第一帧；标题限行数撒回不限行（ShowGrowCard 会重新按窗口量）
+        foreach (var part in _growOpenParts)
+        {
+            part.Element.Height = part.Closed;
+        }
+
+        _growOpenParts.Clear();
+        if (FindByName(GrowFloat, "GrowTitle") is TextBlock title)
+        {
+            title.MaxLines = 0;
+        }
+
+        foreach (string name in GrowBadgeNames)
+        {
+            if (FindByName(GrowFloat, name) is { } badge)
+            {
+                badge.Opacity = 1;
+            }
+        }
+
+        var (restFill, highlightFill) = GrowFills(GrowFloat);
+        if (restFill is not null)
+        {
+            restFill.Opacity = 1;
+        }
+
+        if (highlightFill is not null)
+        {
+            highlightFill.Opacity = 0;
+        }
+
+        GrowHost.Visibility = Visibility.Collapsed;
+        GrowHost.IsHitTestVisible = false;
+        ResetGrowGhost();
+
+        _growCard = null;
+        _growClosingCard = null;
+        _growShowing = false;
+        _growClosing = false;
+    }
+
+    private void DismissMusicGrowCardImmediately()
+    {
+        _musicAnimVersion++;
+        _musicGrowBoard?.Stop();
+        _musicGrowBoard = null;
+        _musicGrowTimer.Stop();
+        _musicGrowHideTimer.Stop();
+        _musicTick.Stop();
+        _musicGrowAudio.Pause();
+        _musicGrowAudio.Source = null;
+
+        if ((_musicGrowCard ?? _musicClosingCard) is { } source
+            && FindByName(source, "CardFace") is { } face)
+        {
+            face.Opacity = 1;
+        }
+
+        if (HoverGrowKit.ShiftOf(MusicGrowFloat) is { } shift)
+        {
+            shift.X = 0;
+            shift.Y = 0;
+        }
+
+        MusicGrowFloat.Clip = null;
+
+        // 帘子必须推回窗外的起点：ShowMusicGrowCard 只在 Clip 不是 RectangleGeometry 时才重装，
+        // 不复位 X 的话下一次展开一上来整栏就是全开的。
+        if (MusicPart<FrameworkElement>(MusicGrowFloat, "GrowPanelContent") is { } panel)
+        {
+            ArmMusicPanelClip(panel, closed: true);
+        }
+
+        var (restFill, highlightFill) = GrowFills(MusicGrowFloat);
+        if (restFill is not null)
+        {
+            restFill.Opacity = 1;
+        }
+
+        if (highlightFill is not null)
+        {
+            highlightFill.Opacity = 0;
+        }
+
+        MusicGrowHost.Visibility = Visibility.Collapsed;
+        MusicGrowHost.IsHitTestVisible = false;
+        ResetMusicGrowGhost();
+
+        _musicGrowCard = null;
+        _musicGrowRow = null;
+        _musicGrowFace = null;
+        _musicClosingCard = null;
+        _musicShowing = false;
+        _musicClosing = false;
+        _musicGrowPointerInside = false;
+        _musicSeeking = false;
+    }
+
+    private void DismissFolderGrowCardImmediately()
+    {
+        _folderAnimVersion++;
+        _folderGrowBoard?.Stop();
+        _folderGrowBoard = null;
+        _folderGrowTimer.Stop();
+        _folderGrowHideTimer.Stop();
+
+        // 卡面归还：不依赖缓存的那一枚引用（模板元素可能已被 ItemsRepeater 回收复用）
+        RestoreFolderCardFaces(_folderGrowCard ?? _folderClosingCard);
+
+        if (HoverGrowKit.ScaleOf(FolderGrowFloat) is { } scale)
+        {
+            scale.ScaleX = GrowCardRestScale;
+            scale.ScaleY = GrowCardRestScale;
+        }
+
+        if (HoverGrowKit.ShiftOf(FolderGrowFloat) is { } shift)
+        {
+            shift.X = 0;
+            shift.Y = 0;
+        }
+
+        FolderGrowFloat.Clip = null;
+
+        // 额外内容那一截收成 0 并把裁窗推到窗外（0 高的盒子不裁会露出里面那两行标题）
+        if (FindByName(FolderGrowFloat, "GrowExtra") is { } extra)
+        {
+            extra.Height = 0;
+            ArmFolderExtraClip(extra, closed: true);
+        }
+
+        if (FindByName(FolderGrowFloat, "GrowFlip") is FlipView flip)
+        {
+            flip.Opacity = 0;
+            flip.SelectedIndex = 0;
+        }
+
+        var (restFill, highlightFill) = GrowFills(FolderGrowFloat);
+        if (restFill is not null)
+        {
+            restFill.Opacity = 1;
+        }
+
+        if (highlightFill is not null)
+        {
+            highlightFill.Opacity = 0;
+        }
+
+        FolderGrowHost.Visibility = Visibility.Collapsed;
+        FolderGrowHost.IsHitTestVisible = false;
+        ResetFolderGrowGhost();
+
+        _folderGrowCard = null;
+        _folderGrowRow = null;
+        _folderGrowFace = null;
+        _folderClosingCard = null;
+        _folderGhostCard = null;
+        _folderShowing = false;
+        _folderClosing = false;
+        _folderGrowPointerInside = false;
     }
 
     /// <summary>
@@ -1058,6 +1464,10 @@ public sealed partial class UserProfilePage : Page
         {
             return;
         }
+
+        // 换卡起手先归还旧卡面：RetireIntoGhost 之后 _growFace 会被新卡顶掉，
+        // 旧卡那枚 Opacity=0 就没人还原了（与收藏夹同一处漏）。
+        RestoreAllCardFaces();
 
         // 先收掉上一发的视频源：控件搬进新树时会再走一次 Loaded，Loaded 那拍只要源还在就会把
         // 旧视频重连一遍；这里先收空，Loaded 落空，新源在下面注入之后才给。
@@ -1216,7 +1626,7 @@ public sealed partial class UserProfilePage : Page
 
         // 第一帧仍压在卡面上；卡片被列表某条边切掉时，展开到位会有一截露到页外，
         // 这里把"要挪多少"记下来，由展开动画顺带把整张挪进可见区（收起再挪回卡面）。
-        _growShift = HoverGrowKit.SlideShift(slot, width, height, origin, GrowPageBounds(), GrowCardScale, GrowEdgeInset);
+        _growShift = GrowSlideShift(slot, width, height, origin);
 
         // 第一帧：把多出来那两截收回去 —— 盒子正好等于卡面。随后由 AnimateGrowFloat 撑到 Full。
         foreach (var part in _growOpenParts)
@@ -1504,18 +1914,6 @@ public sealed partial class UserProfilePage : Page
             .TransformBounds(new Rect(0, 0, card.ActualWidth, card.ActualHeight));
         Canvas.SetLeft(presenter, slot.X);
         Canvas.SetTop(presenter, slot.Y);
-
-        // 浮层还停着（没有动画在跑）时，卡片滚进/滚出视口会改变"要不要挪"：
-        // 按新格子重算一次平移，别让它停在上一发的偏置上。收缩/展开那一路交给动画，不去抢。
-        if (ReferenceEquals(presenter, GrowFloat) && _growBoard is null &&
-            GrowFloat.ActualHeight > 0 && HoverGrowKit.ShiftOf(GrowFloat) is { } shift)
-        {
-            _growShift = HoverGrowKit.SlideShift(
-                slot, GrowFloat.ActualWidth, GrowFloat.ActualHeight, GrowFloat.RenderTransformOrigin,
-                GrowPageBounds(), GrowCardScale, GrowEdgeInset);
-            shift.X = _growShift.X;
-            shift.Y = _growShift.Y;
-        }
     }
 
     /// <summary>
@@ -1526,6 +1924,7 @@ public sealed partial class UserProfilePage : Page
     {
         PlaceGrowOverlay(GrowFloat, _growCard ?? _growClosingCard);
         PlaceGrowOverlay(GrowGhost, _ghostCard);
+        SyncPostGrowPlacement();
     }
 
     /// <summary>换档、离页这种"整页瞬态作废"的场合：替身直接切掉，不等它演完收缩（屏上不许留旧的那张卡）。</summary>
@@ -1609,8 +2008,9 @@ public sealed partial class UserProfilePage : Page
             return;
         }
 
-        HideGrowCard();
-        ClearHoveredCard();
+        // 点浮卡进视频页：整页作废，浮层当拍消失。若在这里演收起，动画会跟着导航跑，
+        // 回场时缓存页上还挂着上一趟那张卡。
+        DismissAllGrowCardsImmediately();
         OpenRow(row);
     }
 
@@ -2218,6 +2618,9 @@ public sealed partial class UserProfilePage : Page
             return;
         }
 
+        // 换卡起手先归还旧卡面：音乐卡原先收透明时连引用都没留，交班给替身后旧卡就永远回不来。
+        RestoreAllCardFaces();
+
         // 上一张还浮着（或正在收）：先把它交给替身去演完，这一枚才腾出来装新卡
         FrameworkElement? live = _musicGrowCard ?? _musicClosingCard;
         if ((_musicShowing || _musicClosing) && live is not null && !ReferenceEquals(live, card))
@@ -2289,8 +2692,10 @@ public sealed partial class UserProfilePage : Page
         StartMusicGrowAudio(row);   // 展开即试听
         AnimateMusicGrow(show: true);
 
-        // 卡面那一层收掉：浮卡压在它上面又比它大，两层一起画就是重影
-        if (FindByName(card, "CardFace") is { } face)
+        // 卡面那一层收掉：浮卡压在它上面又比它大，两层一起画就是重影。
+        // 留引用给 RestoreAllCardFaces —— 换卡交班、收起、当拍消失都要把它钉回去。
+        _musicCardFace = FindByName(card, "CardFace");
+        if (_musicCardFace is { } face)
         {
             face.Opacity = 0;
         }
@@ -2579,13 +2984,6 @@ public sealed partial class UserProfilePage : Page
             .TransformBounds(new Rect(0, 0, card.ActualWidth, card.ActualHeight));
         Canvas.SetLeft(presenter, slot.X);
         Canvas.SetTop(presenter, slot.Y);
-
-        if (ReferenceEquals(presenter, MusicGrowFloat) && _musicGrowBoard is null &&
-            MusicGrowFloat.ActualWidth > 0 && HoverGrowKit.ShiftOf(MusicGrowFloat) is { } shift)
-        {
-            _musicGrowShift = MusicSlideShift(slot, MusicGrowFloat.ActualWidth);
-            shift.X = _musicGrowShift.X;
-        }
     }
 
     /// <summary>列表一动就补一次位：收回那一秒里浮层跟着卡片走，终点还是那张卡的格子。</summary>
@@ -2593,6 +2991,7 @@ public sealed partial class UserProfilePage : Page
     {
         PlaceMusicOverlay(MusicGrowFloat, _musicGrowCard ?? _musicClosingCard);
         PlaceMusicOverlay(MusicGrowGhost, _musicGhostCard);
+        SyncMusicGrowPlacement();
     }
 
     /// <summary>换档、离页这种"整页瞬态作废"的场合：替身直接切掉，不等它演完。</summary>
@@ -2823,7 +3222,7 @@ public sealed partial class UserProfilePage : Page
             return;
         }
 
-        HideMusicGrowCard();
+        DismissAllGrowCardsImmediately();
         MusicDetailPage.Open(Frame, row.Id, row.Music.Cover, row.Music.Play);
     }
 
@@ -2911,4 +3310,929 @@ public sealed partial class UserProfilePage : Page
     /// 浮层与替身共用同一张模板，所以每次都得从各自那棵子树里现找，不能记账——实现共用 <see cref="HoverGrowKit"/>。</summary>
     private static FrameworkElement? FindByName(DependencyObject root, string name) =>
         HoverGrowKit.FindByName(root, name);
+
+    // ===== 收藏 → 收藏夹：悬停展卡 =====
+    // 骨架逐项照精选页 / 本页作品卡：悬停 0.5 秒（已浮着换卡 0.1 秒）、1.0→1.16 等比缩放（原点在封面中心）、
+    // 第一帧与卡面逐像素重合、下面那一截从 0 撑到实测高、两层底 crossfade、边缘偏移 / 渐裁 /
+    // 滚动补位 / 换卡替身 / 滚轮转发。差别只有两处：
+    //   · 展开那一拍把封面交给 FlipView（静态封面垫在底下，第一帧不会多出翻页键）；
+    //   · 额外内容写的是 FlipView 当前这页的作品标题，翻页即换（行上的 CurrentPreviewTitle）。
+
+    private static UserProfileCollectFolderRow? FolderRowOf(FrameworkElement? element)
+    {
+        for (FrameworkElement? node = element; node is not null;
+             node = VisualTreeHelper.GetParent(node) as FrameworkElement)
+        {
+            if (node.Tag is UserProfileCollectFolderRow row)
+            {
+                return row;
+            }
+        }
+
+        return null;
+    }
+
+    private void CancelPendingFolderGrow()
+    {
+        _folderGrowTimer.Stop();
+        _folderGrowFace = null;
+    }
+
+    private void OnFolderCardPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement card)
+        {
+            return;
+        }
+
+        _folderGrowHideTimer.Stop();
+        _folderGrowPointerInside = false;
+
+        // 同一张卡又进来（指针在卡面与浮卡之间来回）：已经在放着就别重来
+        if (_folderShowing && ReferenceEquals(_folderGrowCard, card))
+        {
+            return;
+        }
+
+        bool wasGrown = _folderShowing || _folderClosing;
+        HidePostAndMusicGrowCards();
+
+        if (FolderRowOf(card) is not { } row)
+        {
+            return;
+        }
+
+        _folderGrowFace = card;
+        _folderGrowTimer.Stop();
+        _folderGrowTimer.Interval = TimeSpan.FromMilliseconds(
+            wasGrown ? HoverGrowSwitchDelayMilliseconds : HoverGrowDelayMilliseconds);
+        _folderGrowTimer.Start();
+
+        // 只按"真被悬停的这一把夹"取一页封面 + 标题；结果挂在那一行上，一夹只发一次。
+        // 悬停这 0.5 秒正好当预取窗口，等展卡亮起来时多半已经铺好。
+        _ = ViewModel.EnsureFolderPreviewsAsync(row);
+    }
+
+    private void OnFolderCardPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement card || !ReferenceEquals(_folderGrowFace, card))
+        {
+            return;
+        }
+
+        _folderGrowTimer.Stop();
+        if (_folderGrowRow is not null)
+        {
+            _folderGrowHideTimer.Start();   // 给指针从卡面挪进浮卡留一点宽限
+        }
+    }
+
+    private void OnFolderGrowTimerTick(DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        if (_folderGrowFace is not { } card || FolderRowOf(card) is not { } row)
+        {
+            return;
+        }
+
+        ShowFolderGrowCard(card, row);
+    }
+
+    /// <summary>额外内容那一截的裁窗：第一帧整块推到盒子上沿之外，随高度一起拉开，字不会从 0 高的盒子里溢出来。</summary>
+    private void ArmFolderExtraClip(FrameworkElement extra, bool closed)
+    {
+        double full = Math.Max(1, _folderExtraFull);
+        extra.Clip = new RectangleGeometry
+        {
+            Rect = new Rect(0, 0, 100000, full),
+            Transform = new TranslateTransform { Y = closed ? -full : 0 },
+        };
+    }
+
+    private static TranslateTransform? FolderExtraClipShift(FrameworkElement? extra) =>
+        extra?.Clip is RectangleGeometry { Transform: TranslateTransform shift } ? shift : null;
+
+    private static double FolderExtraHeightNow(FrameworkElement? extra) =>
+        extra is not null && !double.IsNaN(extra.Height) ? extra.Height : 0;
+
+    /// <summary>
+    /// 浮起展卡：框压在卡面那一格（等大同位），第一帧只有卡面那两截、静态封面亮着；
+    /// 随后缩放 1.0→1.16、额外内容从 0 撑到实测高、FlipView 淡上来接管封面。
+    /// </summary>
+    private void ShowFolderGrowCard(FrameworkElement card, UserProfileCollectFolderRow row)
+    {
+        if (card.ActualWidth <= 0 || card.ActualHeight <= 0)
+        {
+            return;
+        }
+
+        // 换卡起手就归还旧卡面：下面 RetireIntoFolderGhost 把浮层交给替身后，
+        // _folderFace 这一格马上会被新卡顶掉；等下次收起再还原就晚了 —— 旧卡会空白一整段。
+        // 同卡重浮也走这里，无副作用（随后再把这一枚重新收透明）。
+        RestoreAllCardFaces();
+
+        // 上一张还浮着（或正在收）：先交给替身把收缩演完，这一枚才腾出来装新卡
+        FrameworkElement? live = _folderGrowCard ?? _folderClosingCard;
+        if ((_folderShowing || _folderClosing) && live is not null && !ReferenceEquals(live, card))
+        {
+            RetireIntoFolderGhost();
+        }
+        else
+        {
+            _folderGrowBoard?.Stop();
+            _folderGrowBoard = null;
+        }
+
+        FolderGrowFloat.Content = row;
+        FolderGrowFloat.Width = card.ActualWidth;
+
+        // 先亮层并排一次：Canvas 之前是 Collapsed，模板树要实例化之后按名字才找得着部件。
+        // 下面这一串复位与量尺寸都在同一发里走完，不会露出中间帧。
+        FolderGrowHost.Visibility = Visibility.Visible;
+        FolderGrowFloat.UpdateLayout();
+
+        if (HoverGrowKit.ScaleOf(FolderGrowFloat) is { } scale)
+        {
+            scale.ScaleX = GrowCardRestScale;
+            scale.ScaleY = GrowCardRestScale;
+        }
+
+        if (HoverGrowKit.ShiftOf(FolderGrowFloat) is { } shift)
+        {
+            shift.X = 0;
+            shift.Y = 0;
+        }
+
+        FolderGrowFloat.Clip = null;
+
+        // 模板树会被复用：上一张留下的撑开高度、FlipView 页码与淡入值都得先归位
+        if (FindByName(FolderGrowFloat, "GrowExtra") is { } reusedExtra)
+        {
+            reusedExtra.Height = double.NaN;
+            reusedExtra.Clip = null;
+        }
+
+        if (FindByName(FolderGrowFloat, "GrowFlip") is FlipView flip)
+        {
+            flip.Opacity = 0;
+            flip.SelectedIndex = 0;   // 第一格就是卡面那张封面
+        }
+
+        row.SetPreviewIndex(0);
+
+        FolderGrowFloat.UpdateLayout();
+
+        var (restFill, highlightFill) = GrowFills(FolderGrowFloat);
+        if (restFill is not null)
+        {
+            restFill.Opacity = 0;
+        }
+
+        if (highlightFill is not null)
+        {
+            highlightFill.Opacity = 1;
+        }
+
+        // 先按"撑到位"量盒子：缩放原点、边缘偏移都按展开到位的尺寸算。
+        FrameworkElement? extra = FindByName(FolderGrowFloat, "GrowExtra");
+        _folderExtraFull = extra?.ActualHeight ?? 0;
+        double width = FolderGrowFloat.ActualWidth;
+        double height = FolderGrowFloat.ActualHeight;
+
+        Point ideal = HoverGrowKit.CoverCenterOrigin(
+            FolderGrowFloat, FindByName(FolderGrowFloat, "GrowCover"), height);
+        Rect slot = card.TransformToVisual(PreviewHost)
+            .TransformBounds(new Rect(0, 0, card.ActualWidth, card.ActualHeight));
+        Point origin = BiasOrigin(ideal, slot, width, height);
+        FolderGrowFloat.RenderTransformOrigin = origin;
+        Canvas.SetLeft(FolderGrowFloat, slot.X);
+        Canvas.SetTop(FolderGrowFloat, slot.Y);
+
+        _folderShift = GrowSlideShift(slot, width, height, origin);
+
+        // 第一帧：额外那一截收成 0，裁窗整块推到盒子上沿之外 —— 盒子正好等于卡面。
+        if (extra is not null && _folderExtraFull > 0)
+        {
+            ArmFolderExtraClip(extra, closed: true);
+            extra.Height = 0;
+        }
+
+        _folderGrowCard = card;
+        _folderGrowRow = row;
+        _folderShowing = true;
+        _folderClosing = false;
+        _folderClosingCard = null;
+        FolderGrowHost.IsHitTestVisible = true;
+        AnimateFolderGrow(show: true);
+
+        // 卡面那一层收掉：浮卡压在它上面又比它大，两层一起画就是重影
+        _folderFace = FindByName(card, "CardFace");
+        if (_folderFace is { } face)
+        {
+            face.Opacity = 0;
+        }
+    }
+
+    /// <summary>展开 / 收起那一发：缩放、平移、额外内容的高度与裁窗、FlipView 淡入淡出、两层底同一拍走。</summary>
+    private void AnimateFolderGrow(bool show)
+    {
+        if (HoverGrowKit.ScaleOf(FolderGrowFloat) is not { } scale)
+        {
+            if (!show)
+            {
+                CollapseFolderGrowHostWhenIdle();
+            }
+
+            return;
+        }
+
+        // 读当下值必须在停上一发动画之前（一停手 HoldEnd 撒手，读到的只是基准值）
+        double currentScale = scale.ScaleX;
+        TranslateTransform? shift = HoverGrowKit.ShiftOf(FolderGrowFloat);
+        double shiftNowX = shift?.X ?? 0;
+        double shiftNowY = shift?.Y ?? 0;
+
+        FrameworkElement? extra = FindByName(FolderGrowFloat, "GrowExtra");
+        FrameworkElement? flip = FindByName(FolderGrowFloat, "GrowFlip");
+        TranslateTransform? clipShift = FolderExtraClipShift(extra);
+        double heightNow = FolderExtraHeightNow(extra);
+        double clipNow = clipShift?.Y ?? (show ? -_folderExtraFull : 0);
+        double flipNow = flip?.Opacity ?? 0;
+
+        var (restFill, highlightFill) = GrowFills(FolderGrowFloat);
+        double restNow = restFill?.Opacity ?? 1;
+        double highlightNow = highlightFill?.Opacity ?? 0;
+
+        _folderGrowBoard?.Stop();
+        _folderGrowBoard = null;
+
+        scale.ScaleX = currentScale;
+        scale.ScaleY = currentScale;
+        if (shift is not null)
+        {
+            shift.X = shiftNowX;
+            shift.Y = shiftNowY;
+        }
+
+        if (extra is not null)
+        {
+            extra.Height = heightNow;
+        }
+
+        if (clipShift is not null)
+        {
+            clipShift.Y = clipNow;
+        }
+
+        if (flip is not null)
+        {
+            flip.Opacity = flipNow;
+        }
+
+        if (restFill is not null)
+        {
+            restFill.Opacity = restNow;
+        }
+
+        if (highlightFill is not null)
+        {
+            highlightFill.Opacity = highlightNow;
+        }
+
+        int version = ++_folderAnimVersion;
+        double fromScale = show ? GrowCardRestScale : currentScale;
+        double toScale = show ? GrowCardScale : GrowCardRestScale;
+        int ms = show ? HoverGrowMilliseconds : HoverCollapseMilliseconds;
+        double toShiftX = show ? _folderShift.X : 0;
+        double toShiftY = show ? _folderShift.Y : 0;
+        double toHeight = show ? _folderExtraFull : 0;
+        double toClip = show ? 0 : -_folderExtraFull;
+        double toFlip = show ? 1 : 0;
+
+        var board = new Storyboard();
+
+        Timeline scaleX = GrowTimeline(fromScale, toScale, ms, 0, show);
+        Storyboard.SetTarget(scaleX, scale);
+        Storyboard.SetTargetProperty(scaleX, "ScaleX");
+        board.Children.Add(scaleX);
+
+        Timeline scaleY = GrowTimeline(fromScale, toScale, ms, 0, show);
+        Storyboard.SetTarget(scaleY, scale);
+        Storyboard.SetTargetProperty(scaleY, "ScaleY");
+        board.Children.Add(scaleY);
+
+        if (shift is not null)
+        {
+            foreach ((string axis, double from, double to) in
+                     new[] { ("X", shiftNowX, toShiftX), ("Y", shiftNowY, toShiftY) })
+            {
+                if (Math.Abs(to - from) <= 0.5)
+                {
+                    continue;
+                }
+
+                Timeline slide = GrowTimeline(from, to, ms, 0, show);
+                Storyboard.SetTarget(slide, shift);
+                Storyboard.SetTargetProperty(slide, axis);
+                board.Children.Add(slide);
+            }
+        }
+
+        // 额外内容：高度与裁窗用同一条曲线、同一时长，盒子涨到哪儿字就露到哪儿。
+        if (extra is not null && _folderExtraFull > 0)
+        {
+            Timeline open = DependentTimeline(heightNow, toHeight, GrowExtraOpenMilliseconds, 0);
+            Storyboard.SetTarget(open, extra);
+            Storyboard.SetTargetProperty(open, "Height");
+            board.Children.Add(open);
+        }
+
+        if (clipShift is not null)
+        {
+            Timeline reveal = DependentTimeline(clipNow, toClip, GrowExtraOpenMilliseconds, 0);
+            Storyboard.SetTarget(reveal, clipShift);
+            Storyboard.SetTargetProperty(reveal, "Y");
+            board.Children.Add(reveal);
+        }
+
+        // 封面换班：静态封面始终垫着，FlipView 淡上来坐封面那一格；
+        // 它自带的原生导航键跟着这一拍一起出现，显隐全由控件自己管。
+        if (flip is not null)
+        {
+            Timeline fade = GrowTimeline(flipNow, toFlip, GrowExtraOpenMilliseconds, 0, show);
+            Storyboard.SetTarget(fade, flip);
+            Storyboard.SetTargetProperty(fade, "Opacity");
+            board.Children.Add(fade);
+        }
+
+        if (show)
+        {
+            if (restFill is not null)
+            {
+                restFill.Opacity = 0;
+            }
+
+            if (highlightFill is not null)
+            {
+                highlightFill.Opacity = 1;
+            }
+        }
+        else
+        {
+            AddFolderFillFade(board, restFill, highlightFill, restNow, highlightNow, ms);
+
+            // 收回那一路的"渐裁"：落回卡面那一格时与底下的固态卡可见区一致
+            TranslateTransform? retract = ArmRetractClip(FolderGrowFloat, _folderClosingCard ?? _folderGrowCard);
+            if (retract is not null)
+            {
+                foreach ((string axis, double from) in new[] { ("X", retract.X), ("Y", retract.Y) })
+                {
+                    if (Math.Abs(from) <= 0.5)
+                    {
+                        continue;
+                    }
+
+                    Timeline cut = GrowTimeline(from, 0, ms, 0, false);
+                    Storyboard.SetTarget(cut, retract);
+                    Storyboard.SetTargetProperty(cut, axis);
+                    board.Children.Add(cut);
+                }
+            }
+        }
+
+        board.Completed += (_, _) =>
+        {
+            if (version != _folderAnimVersion)
+            {
+                return;
+            }
+
+            scale.ScaleX = toScale;
+            scale.ScaleY = toScale;
+            if (shift is not null)
+            {
+                shift.X = toShiftX;
+                shift.Y = toShiftY;
+            }
+
+            if (extra is not null)
+            {
+                extra.Height = toHeight;
+            }
+
+            if (clipShift is not null)
+            {
+                clipShift.Y = toClip;
+            }
+
+            if (flip is not null)
+            {
+                flip.Opacity = toFlip;
+            }
+
+            _folderGrowBoard = null;
+            if (!show)
+            {
+                _folderClosing = false;
+                _folderClosingCard = null;
+                FolderGrowFloat.Clip = null;
+                CollapseFolderGrowHostWhenIdle();
+            }
+        };
+
+        _folderGrowBoard = board;
+        board.Begin();
+    }
+
+    private static void AddFolderFillFade(
+        Storyboard board, FrameworkElement? rest, FrameworkElement? highlight,
+        double restFrom, double highlightFrom, int ms)
+    {
+        if (highlight is not null)
+        {
+            Timeline fade = GrowTimeline(highlightFrom, 0, ms, 0, entering: false);
+            Storyboard.SetTarget(fade, highlight);
+            Storyboard.SetTargetProperty(fade, "Opacity");
+            board.Children.Add(fade);
+        }
+
+        if (rest is not null)
+        {
+            Timeline fade = GrowTimeline(restFrom, 1, ms, 0, entering: false);
+            Storyboard.SetTarget(fade, rest);
+            Storyboard.SetTargetProperty(fade, "Opacity");
+            board.Children.Add(fade);
+        }
+    }
+
+    /// <summary>换卡时把当前这枚浮层原样交给替身：缩放、平移、撑开高度、裁窗、FlipView 页码与两层底都按当下值接过去。</summary>
+    private void RetireIntoFolderGhost()
+    {
+        if (HoverGrowKit.ScaleOf(FolderGrowFloat) is not { } live)
+        {
+            return;
+        }
+
+        double scaleNow = live.ScaleX;
+        Point shiftNow = HoverGrowKit.ShiftOf(FolderGrowFloat) is { } liveShift
+            ? new Point(liveShift.X, liveShift.Y)
+            : default;
+        FrameworkElement? extra = FindByName(FolderGrowFloat, "GrowExtra");
+        double heightNow = FolderExtraHeightNow(extra);
+        double clipNow = FolderExtraClipShift(extra)?.Y ?? -_folderExtraFull;
+        double flipNow = FindByName(FolderGrowFloat, "GrowFlip")?.Opacity ?? 0;
+        int flipIndex = FindByName(FolderGrowFloat, "GrowFlip") is FlipView liveFlip ? liveFlip.SelectedIndex : 0;
+        var (liveRest, liveHighlight) = GrowFills(FolderGrowFloat);
+        double restNow = liveRest?.Opacity ?? 1;
+        double highlightNow = liveHighlight?.Opacity ?? 0;
+
+        _folderGrowBoard?.Stop();
+        _folderGrowBoard = null;
+        _folderGhostBoard?.Stop();
+        _folderGhostBoard = null;
+
+        FolderGrowGhost.Content = FolderGrowFloat.Content;
+        FolderGrowGhost.Width = FolderGrowFloat.ActualWidth;
+        Canvas.SetLeft(FolderGrowGhost, Canvas.GetLeft(FolderGrowFloat));
+        Canvas.SetTop(FolderGrowGhost, Canvas.GetTop(FolderGrowFloat));
+        FolderGrowGhost.RenderTransformOrigin = FolderGrowFloat.RenderTransformOrigin;
+        FolderGrowGhost.Clip = null;
+        _folderGhostCard = _folderGrowCard ?? _folderClosingCard;
+        FolderGrowGhost.Visibility = Visibility.Visible;
+        FolderGrowGhost.UpdateLayout();
+
+        ScaleTransform? ghostScale = HoverGrowKit.ScaleOf(FolderGrowGhost);
+        if (ghostScale is null)
+        {
+            FolderGrowGhost.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        ghostScale.ScaleX = scaleNow;
+        ghostScale.ScaleY = scaleNow;
+
+        if (HoverGrowKit.ShiftOf(FolderGrowGhost) is { } ghostShift)
+        {
+            ghostShift.X = shiftNow.X;
+            ghostShift.Y = shiftNow.Y;
+        }
+
+        if (FindByName(FolderGrowGhost, "GrowExtra") is { } ghostExtra)
+        {
+            ghostExtra.Height = heightNow;
+            ArmFolderExtraClip(ghostExtra, closed: false);
+            if (FolderExtraClipShift(ghostExtra) is { } ghostClip)
+            {
+                ghostClip.Y = clipNow;
+            }
+        }
+
+        if (FindByName(FolderGrowGhost, "GrowFlip") is FlipView ghostFlip)
+        {
+            ghostFlip.SelectedIndex = Math.Max(0, flipIndex);
+            ghostFlip.Opacity = flipNow;
+        }
+
+        var (ghostRest, ghostHighlight) = GrowFills(FolderGrowGhost);
+        if (ghostRest is not null)
+        {
+            ghostRest.Opacity = restNow;
+        }
+
+        if (ghostHighlight is not null)
+        {
+            ghostHighlight.Opacity = highlightNow;
+        }
+
+        int version = ++_folderGhostVersion;
+        int ms = GrowExtraOpenMilliseconds;
+        var board = new Storyboard();
+
+        Timeline close = GrowTimeline(scaleNow, GrowCardRestScale, ms, 0, entering: false);
+        Storyboard.SetTarget(close, ghostScale);
+        Storyboard.SetTargetProperty(close, "ScaleX");
+        board.Children.Add(close);
+
+        Timeline closeY = GrowTimeline(scaleNow, GrowCardRestScale, ms, 0, entering: false);
+        Storyboard.SetTarget(closeY, ghostScale);
+        Storyboard.SetTargetProperty(closeY, "ScaleY");
+        board.Children.Add(closeY);
+
+        if (HoverGrowKit.ShiftOf(FolderGrowGhost) is { } slide && (Math.Abs(shiftNow.X) > 0.5 || Math.Abs(shiftNow.Y) > 0.5))
+        {
+            foreach ((string axis, double from, double to) in
+                     new[] { ("X", shiftNow.X, 0d), ("Y", shiftNow.Y, 0d) })
+            {
+                if (Math.Abs(from - to) <= 0.5)
+                {
+                    continue;
+                }
+
+                Timeline back = GrowTimeline(from, to, ms, 0, entering: false);
+                Storyboard.SetTarget(back, slide);
+                Storyboard.SetTargetProperty(back, axis);
+                board.Children.Add(back);
+            }
+        }
+
+        if (FindByName(FolderGrowGhost, "GrowExtra") is { } targetExtra && _folderExtraFull > 0)
+        {
+            Timeline shrink = DependentTimeline(heightNow, 0, ms, 0);
+            Storyboard.SetTarget(shrink, targetExtra);
+            Storyboard.SetTargetProperty(shrink, "Height");
+            board.Children.Add(shrink);
+        }
+
+        if (FolderExtraClipShift(FindByName(FolderGrowGhost, "GrowExtra")) is { } targetClip)
+        {
+            Timeline curtain = DependentTimeline(clipNow, -_folderExtraFull, ms, 0);
+            Storyboard.SetTarget(curtain, targetClip);
+            Storyboard.SetTargetProperty(curtain, "Y");
+            board.Children.Add(curtain);
+        }
+
+        if (FindByName(FolderGrowGhost, "GrowFlip") is { } targetFlip)
+        {
+            Timeline outFade = GrowTimeline(flipNow, 0, ms, 0, entering: false);
+            Storyboard.SetTarget(outFade, targetFlip);
+            Storyboard.SetTargetProperty(outFade, "Opacity");
+            board.Children.Add(outFade);
+        }
+
+        AddFolderFillFade(board, ghostRest, ghostHighlight, restNow, highlightNow, ms);
+
+        board.Completed += (_, _) =>
+        {
+            if (version != _folderGhostVersion)
+            {
+                return;
+            }
+
+            FolderGrowGhost.Visibility = Visibility.Collapsed;
+            FolderGrowGhost.Clip = null;
+            _folderGhostBoard = null;
+            _folderGhostCard = null;
+            CollapseFolderGrowHostWhenIdle();
+        };
+
+        _folderGhostBoard = board;
+        board.Begin();
+    }
+
+    /// <summary>换档、离页这种"整页瞬态作废"的场合：替身直接切掉，不等它演完。</summary>
+    private void ResetFolderGrowGhost()
+    {
+        _folderGhostVersion++;
+        _folderGhostBoard?.Stop();
+        _folderGhostBoard = null;
+        _folderGhostCard = null;
+        FolderGrowGhost.Visibility = Visibility.Collapsed;
+        FolderGrowGhost.Clip = null;
+
+        if (HoverGrowKit.ScaleOf(FolderGrowGhost) is { } scale)
+        {
+            scale.ScaleX = GrowCardRestScale;
+            scale.ScaleY = GrowCardRestScale;
+        }
+
+        if (HoverGrowKit.ShiftOf(FolderGrowGhost) is { } shift)
+        {
+            shift.X = 0;
+            shift.Y = 0;
+        }
+    }
+
+    /// <summary>浮层与替身都收完了才关这一层。</summary>
+    private void CollapseFolderGrowHostWhenIdle()
+    {
+        if (_folderShowing || _folderClosing || FolderGrowGhost.Visibility == Visibility.Visible)
+        {
+            return;
+        }
+
+        FolderGrowHost.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 三套展卡共用的边缘平移（作品卡 / 收藏夹；音乐卡另有 MusicSlideShift，Y 恒 0）。
+    /// 浮层都画在列表之外的 Canvas 里，ScrollViewer 裁不到它们：HoverGrowKit.SlideShift
+    /// 那支「卡片被页面顶边切掉 → 把浮层往下推」在这里是错的，只会让浮层相对锚卡下沉。
+    /// 页面初打开时列表从骨架切到真数据、滚动位置还要再稳一次，这一拍量到的格子偏上
+    /// 就推出一个正 Y，布局稳了又被补位重算成 0 ——「下沉然后恢复」正是这一推一收；
+    /// 滚得越多推得越多。所以只保留「被页面底边切时往上挪」，Y 不许为正。
+    /// </summary>
+    private Point GrowSlideShift(Rect slot, double width, double height, Point origin)
+    {
+        Point wanted = HoverGrowKit.SlideShift(
+            slot, width, height, origin, GrowPageBounds(), GrowCardScale, GrowEdgeInset);
+        return new Point(wanted.X, Math.Min(0, wanted.Y));
+    }
+
+    /// <summary>布局每稳一次，三套浮层各自按锚卡的当下格子复量一次（不再只等 ViewChanged）。</summary>
+    private void OnPreviewHostLayoutUpdated(object? sender, object e)
+    {
+        SyncPostGrowPlacement();
+        SyncMusicGrowPlacement();
+        SyncFolderGrowPlacement();
+    }
+
+    /// <summary>
+    /// 复量一枚浮层：位置只在真变了才写（否则这次写入又会触发下一发 LayoutUpdated），
+    /// 平移只在这一枚没演动画时同步。返回这次采用的平移，调用方拿它更新自己的账本。
+    /// </summary>
+    private Point? SyncPlacement(
+        ContentPresenter presenter, FrameworkElement card, Storyboard? board,
+        Func<Rect, Point> wantedShift)
+    {
+        if (card.ActualWidth <= 0 || VisualTreeHelper.GetParent(card) is null ||
+            presenter.ActualHeight <= 0)
+        {
+            return null;
+        }
+
+        Rect slot = card.TransformToVisual(PreviewHost)
+            .TransformBounds(new Rect(0, 0, card.ActualWidth, card.ActualHeight));
+
+        double left = Canvas.GetLeft(presenter);
+        double top = Canvas.GetTop(presenter);
+        if (double.IsNaN(left) || double.IsNaN(top) ||
+            Math.Abs(left - slot.X) > 0.5 || Math.Abs(top - slot.Y) > 0.5)
+        {
+            Canvas.SetLeft(presenter, slot.X);
+            Canvas.SetTop(presenter, slot.Y);
+        }
+
+        if (board is not null || HoverGrowKit.ShiftOf(presenter) is not { } shift)
+        {
+            return null;   // 动画在跑：平移交给那一发，别抢
+        }
+
+        Point wanted = wantedShift(slot);
+        if (Math.Abs(shift.X - wanted.X) <= 0.5 && Math.Abs(shift.Y - wanted.Y) <= 0.5)
+        {
+            return null;   // 已经对齐：不写，也不动账本
+        }
+
+        shift.X = wanted.X;
+        shift.Y = wanted.Y;
+        return wanted;
+    }
+
+    private void SyncPostGrowPlacement()
+    {
+        if (!_growShowing || _growCard is not { } card)
+        {
+            return;
+        }
+
+        if (SyncPlacement(GrowFloat, card, _growBoard,
+                slot => GrowSlideShift(slot, GrowFloat.ActualWidth, GrowFloat.ActualHeight,
+                    GrowFloat.RenderTransformOrigin)) is { } wanted)
+        {
+            _growShift = wanted;
+        }
+    }
+
+    private void SyncMusicGrowPlacement()
+    {
+        if (!_musicShowing || _musicGrowCard is not { } card)
+        {
+            return;
+        }
+
+        if (SyncPlacement(MusicGrowFloat, card, _musicGrowBoard,
+                slot => MusicSlideShift(slot, MusicGrowFloat.ActualWidth)) is { } wanted)
+        {
+            _musicGrowShift = wanted;
+        }
+    }
+
+    private void SyncFolderGrowPlacement()
+    {
+        if (!_folderShowing || _folderGrowCard is not { } card)
+        {
+            return;
+        }
+
+        if (SyncPlacement(FolderGrowFloat, card, _folderGrowBoard,
+                slot => GrowSlideShift(slot, FolderGrowFloat.ActualWidth, FolderGrowFloat.ActualHeight,
+                    FolderGrowFloat.RenderTransformOrigin)) is { } wanted)
+        {
+            _folderShift = wanted;
+        }
+    }
+
+    private void RepositionFolderGrowOverlays()
+    {
+        PlaceGrowOverlay(FolderGrowFloat, _folderGrowCard ?? _folderClosingCard);
+        PlaceGrowOverlay(FolderGrowGhost, _folderGhostCard);
+        SyncFolderGrowPlacement();
+    }
+
+    private void HideFolderGrowCard()
+    {
+        _folderGrowTimer.Stop();
+        _folderGrowHideTimer.Stop();
+
+        FrameworkElement? source = _folderGrowCard;
+        if (source is null && !_folderShowing)
+        {
+            return;
+        }
+
+        _folderGrowCard = null;
+        _folderGrowRow = null;
+        _folderGrowFace = null;
+        _folderGrowPointerInside = false;
+
+        // 卡面归还：同一条兜底路径（缓存引用 + 锚卡现找 + 当前树上所有卡面）
+        RestoreFolderCardFaces(source);
+        _folderShowing = false;
+        _folderClosing = true;
+        _folderClosingCard = source;
+        FolderGrowHost.IsHitTestVisible = false;
+        AnimateFolderGrow(show: false);
+    }
+
+    /// <summary>FlipView 换页 → 行上的当前标题换字 → 浮层与替身里那行额外内容跟着换。</summary>
+    private void OnFolderGrowFlipSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (sender is not FlipView flip || flip.DataContext is not UserProfileCollectFolderRow row)
+        {
+            return;
+        }
+
+        // 替身那枚不吃命中，也不该改行上的当前页（它只是旧卡的一张定格）
+        for (DependencyObject? node = flip; node is not null; node = VisualTreeHelper.GetParent(node))
+        {
+            if (ReferenceEquals(node, FolderGrowFloat))
+            {
+                row.SetPreviewIndex(flip.SelectedIndex);
+                return;
+            }
+        }
+    }
+
+    private void OnFolderGrowPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        _folderGrowPointerInside = true;
+        _folderGrowHideTimer.Stop();
+    }
+
+    private void OnFolderGrowPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _folderGrowPointerInside = false;
+        if (_folderGrowRow is not null)
+        {
+            _folderGrowHideTimer.Start();
+        }
+    }
+
+    private void OnFolderGrowFloatWheel(object sender, PointerRoutedEventArgs e)
+    {
+        double delta = e.GetCurrentPoint(FolderGrowFloat).Properties.MouseWheelDelta
+                       * GrowWheelPixelsPerNotch / WheelNotch;
+        PageScroll.ChangeView(null, Math.Max(0, PageScroll.VerticalOffset - delta), null, true);
+        ClearHoveredCard();
+        e.Handled = true;
+    }
+
+    /// <summary>
+    /// 点展卡进夹：**封面（FlipView 那一片）与信息区都算"点开这个夹"**，只有左右切换键（Button）算翻页。
+    /// 上一版把 FlipView / FlipViewItem 整片排除掉了，结果点封面毫无反应 —— 用户点得最多的正是封面。
+    /// FlipView 自己也挂了这一发（防止控件把 Tapped 吃掉），两处靠 e.Handled + _folderGrowRow 判空防重入。
+    /// </summary>
+    private void OnFolderGrowTapped(object sender, TappedRoutedEventArgs e)
+    {
+        for (DependencyObject? node = e.OriginalSource as DependencyObject;
+             node is not null && !ReferenceEquals(node, FolderGrowFloat);
+             node = VisualTreeHelper.GetParent(node))
+        {
+            if (node is Button)
+            {
+                // 翻页键：只翻页，不进夹。这里不标 Handled —— 让它照常冒泡到外层 handler
+                // 再判一次即可，免得影响 Button 自己的 Click（Click 先于 Tapped，但不必赌时序）。
+                return;
+            }
+        }
+
+        if (_folderGrowRow is not { } row)
+        {
+            return;   // 同一发点击已经进过夹，或浮层已收
+        }
+
+        e.Handled = true;
+        // 先当拍收掉浮层，再换列表：这一步不演缩小，底下那张卡马上就没了
+        DismissAllGrowCardsImmediately();
+        _ = ViewModel.OpenFolderAsync(row);
+    }
+
+    /// <summary>
+    /// 卡面 Button 每次被 ItemsRepeater 重新挂回树上：把浮卡可能留下的 Opacity=0 钉回 1。
+    /// 三套展卡的静态卡面共用这一枚兜底 —— 模板元素被回收复用时，手动设过的本地值不会自动复位。
+    /// </summary>
+    private void OnCardFaceLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement face)
+        {
+            face.Opacity = 1;
+        }
+    }
+
+    /// <summary>
+    /// 把整页所有静态卡面钉回不透明。
+    /// 三套展卡换卡交班时，唯一那格"当前压住的卡面"引用会被新卡顶掉，旧卡那枚就永久留在 Opacity=0：
+    /// 「替身」演的是浮层，静态卡从未被回收过，Loaded 兜底也不会触发 —— 截图里那块空白正是它。
+    /// 因此换卡起手、收起、当拍消失三条路都走这里：缓存引用 + 整树兜底，节点数有限且不在每帧跑。
+    /// </summary>
+    private void RestoreAllCardFaces()
+    {
+        if (_growFace is { } postFace)
+        {
+            postFace.Opacity = 1;
+        }
+
+        if (_folderFace is { } folderFace)
+        {
+            folderFace.Opacity = 1;
+        }
+
+        if (_musicCardFace is { } musicFace)
+        {
+            musicFace.Opacity = 1;
+        }
+
+        _growFace = null;
+        _folderFace = null;
+        _musicCardFace = null;
+
+        RestoreCardFacesInTree(this);
+    }
+
+    /// <summary>收起时归还卡面：缓存引用 + 锚卡现找 + 整页兜底，三条一起走。</summary>
+    private void RestoreFolderCardFaces(FrameworkElement? anchor)
+    {
+        RestoreAllCardFaces();
+
+        if (anchor is not null && FindByName(anchor, "CardFace") is { } anchorFace)
+        {
+            anchorFace.Opacity = 1;
+        }
+    }
+
+    private static void RestoreCardFacesInTree(DependencyObject root)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is FrameworkElement { Name: "CardFace" } face)
+            {
+                face.Opacity = 1;
+            }
+
+            RestoreCardFacesInTree(child);
+        }
+    }
+
 }
