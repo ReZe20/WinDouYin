@@ -55,12 +55,18 @@ public sealed partial class Vlc4Presenter : Grid
         IsHitTestVisible = false,
     };
 
+    // D3D11 设备按进程共享：两枚常驻舞台各建一台，会白占一份驱动侧的上下文与堆分配。
+    // VLC 的 setup 回调只要求「同设备同适配器」，交换链各自持有即可。
+    private static readonly object DeviceGate = new();
+    private static ID3D11Device? SharedDevice;
+    private static ID3D11DeviceContext? SharedContext;
+
     private readonly object _gate = new();
-    private ID3D11Device? _device;
-    private ID3D11DeviceContext? _context;
     private IDXGISwapChain1? _swapChain;
     private uint _bufferWidth;
     private uint _bufferHeight;
+    private uint _lastWidth;      // Reset 前记住尺寸：拆台期间控件折叠也能按原尺寸重建
+    private uint _lastHeight;
     private bool _attachedToPanel;
 
     public Vlc4Presenter()
@@ -78,11 +84,11 @@ public sealed partial class Vlc4Presenter : Grid
         get
         {
             EnsureDevice();
-            return _context;
+            return SharedContext;
         }
     }
 
-    public bool Ready => _device is not null && _swapChain is not null;
+    public bool Ready => SharedDevice is not null && _swapChain is not null;
 
     /// <summary>当前的像素口径尺寸；VLC 要按它建渲染目标。</summary>
     public (uint Width, uint Height) PixelSize
@@ -101,23 +107,23 @@ public sealed partial class Vlc4Presenter : Grid
     /// </summary>
     public bool EnsureDevice()
     {
-        lock (_gate)
+        lock (DeviceGate)
         {
-            if (_device is not null)
+            if (SharedDevice is not null)
             {
                 return true;
             }
 
             try
             {
-                _device = D3D11.D3D11CreateDevice(
+                SharedDevice = D3D11.D3D11CreateDevice(
                     DriverType.Hardware,
                     DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport,
                     FeatureLevel.Level_11_1,
                     FeatureLevel.Level_11_0);
-                _context = _device.ImmediateContext;
+                SharedContext = SharedDevice.ImmediateContext;
 
-                using ID3D11Multithread mt = _device.QueryInterface<ID3D11Multithread>();
+                using ID3D11Multithread mt = SharedDevice.QueryInterface<ID3D11Multithread>();
                 mt.SetMultithreadProtected(true);
                 MfLog.Write("vlc4: D3D11 设备已建（Bgra|Video）");
                 return true;
@@ -125,7 +131,7 @@ public sealed partial class Vlc4Presenter : Grid
             catch (Exception e)
             {
                 MfLog.Write("vlc4: 建 D3D11 设备失败 " + e.GetType().Name + " · " + e.Message);
-                _device = null;
+                SharedDevice = null;
                 return false;
             }
         }
@@ -141,7 +147,15 @@ public sealed partial class Vlc4Presenter : Grid
         double h = ActualHeight * scale;
         if (w < 2 || h < 2)
         {
-            return;
+            // 拆台期间控件可能被折叠（ActualWidth=0）：用 Reset 前记住的像素尺寸重建，
+            // 别让 VLC 拿到 720x1280 的兜底，那会和交换链对不上、Present 一直丢帧。
+            if (_lastWidth < 2 || _lastHeight < 2)
+            {
+                return;
+            }
+
+            w = _lastWidth;
+            h = _lastHeight;
         }
 
         uint pw = (uint)Math.Round(w);
@@ -150,7 +164,7 @@ public sealed partial class Vlc4Presenter : Grid
 
         lock (_gate)
         {
-            if (_device is null && !EnsureDeviceLocked())
+            if (!EnsureDeviceLocked())
             {
                 return;
             }
@@ -168,7 +182,7 @@ public sealed partial class Vlc4Presenter : Grid
                 else if (pw != _bufferWidth || ph != _bufferHeight)
                 {
                     // ResizeBuffers 期间 VLC 的 swap 线程可能正好在 Present，全程持锁
-                    _context!.Flush();
+                    SharedContext!.Flush();
                     _swapChain.ResizeBuffers(2, pw, ph, Format.B8G8R8A8_UNorm, SwapChainFlags.None);
                     _bufferWidth = pw;
                     _bufferHeight = ph;
@@ -198,7 +212,7 @@ public sealed partial class Vlc4Presenter : Grid
     {
         lock (_gate)
         {
-            if (_swapChain is null || _context is null)
+            if (_swapChain is null || SharedContext is null)
             {
                 return;
             }
@@ -212,7 +226,7 @@ public sealed partial class Vlc4Presenter : Grid
                     return;   // 尺寸刚变、VLC 还没按新尺寸重建纹理，这一帧丢掉
                 }
 
-                _context.CopyResource(back, source);
+                SharedContext.CopyResource(back, source);
                 _swapChain.Present(1, PresentFlags.None);
             }
             catch (Exception e)
@@ -226,6 +240,8 @@ public sealed partial class Vlc4Presenter : Grid
     {
         lock (_gate)
         {
+            _lastWidth = _bufferWidth;
+            _lastHeight = _bufferHeight;
             try
             {
                 _swapChain?.Dispose();
@@ -242,23 +258,12 @@ public sealed partial class Vlc4Presenter : Grid
         }
     }
 
-    private bool EnsureDeviceLocked()
-    {
-        _device = D3D11.D3D11CreateDevice(
-            DriverType.Hardware,
-            DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport,
-            FeatureLevel.Level_11_1,
-            FeatureLevel.Level_11_0);
-        _context = _device.ImmediateContext;
-        using ID3D11Multithread mt = _device.QueryInterface<ID3D11Multithread>();
-        mt.SetMultithreadProtected(true);
-        MfLog.Write("vlc4: D3D11 设备已建（Bgra|Video）");
-        return true;
-    }
+    /// <summary>持 _gate 时调：设备自身的并发由静态 DeviceGate 管，这里只转发。</summary>
+    private bool EnsureDeviceLocked() => EnsureDevice();
 
     private IDXGISwapChain1 CreateSwapChain(uint width, uint height)
     {
-        using IDXGIDevice dxgiDevice = _device!.QueryInterface<IDXGIDevice>();
+        using IDXGIDevice dxgiDevice = SharedDevice!.QueryInterface<IDXGIDevice>();
         using IDXGIAdapter adapter = dxgiDevice.GetAdapter();
         using IDXGIFactory2 factory = adapter.GetParent<IDXGIFactory2>();
 
@@ -277,7 +282,7 @@ public sealed partial class Vlc4Presenter : Grid
             Flags = SwapChainFlags.None,
         };
 
-        return factory.CreateSwapChainForComposition(_device, desc);
+        return factory.CreateSwapChainForComposition(SharedDevice, desc);
     }
 
     /// <summary>

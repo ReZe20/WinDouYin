@@ -1286,6 +1286,15 @@ public sealed partial class MfStageControl : UserControl
         _stream = null;
         _tempPath = null;
         MfLog.Write("app: 拆台释放 " + UrlStub(_playing) + " · " + MemNote());
+
+        // VLC4 档：拆台把这枚舞台独占的交换链后缓冲与目标纹理一起还掉。
+        // 设备是进程级共享的，留着不动；回场时按 Reset 记下的尺寸重建交换链。
+        if (_player.Backend == PlaybackBackend.Vlc4)
+        {
+            _player.Vlc4.ReleaseTarget();
+            Vlc4Frame.Reset();
+            MfLog.Write("vlc4: 拆台 → 交换链与目标纹理已释放");
+        }
     }
 
     /// <summary>
@@ -1330,6 +1339,12 @@ public sealed partial class MfStageControl : UserControl
         _loadVersion++;   // 拆台前可能还有一发在路上的装载，这一下让它彻底作废
 
         MfLog.Write("app: 重新上场 → " + UrlStub(PickUrl()));
+        if (_player.Backend == PlaybackBackend.Vlc4)
+        {
+            // 先把交换链按记住的尺寸架回去，LoadEffectiveSource 里 VLC 的 window_cb
+            // 才能拿到真实画布尺寸（否则退回 720x1280 兜底，Present 尺寸不匹配丢帧）。
+            Vlc4Frame.ApplySize();
+        }
         LoadEffectiveSource();
         ResetDanmaku(ItemId ?? string.Empty);
     }
@@ -3385,52 +3400,65 @@ public sealed partial class MfStageControl : UserControl
         _resumeTarget = resume;
         _resumeMediaOpened = false;
 
-        MediaSource media;
+        MediaSource? media = null;
         string? tempPath = null;
         HttpRangeStream? stream = null;
         IRandomAccessStream? mfStream = null;
-        try
+        // libVLC 4 自己直连取流（实例级 argv 带 UA/Referer），MF 那条装载链一个都不建。
+        // 之前无论后端都跑 HttpRangeStream + CreateFromStream + 临时文件兜底，而
+        // StagePlayer.Open 的 Vlc4 分支只用 url，产出的 media/stream 全被丢弃——等于每条
+        // 视频下两份，做完的缓冲只能等收尸，换台时内存大幅来回晃（586~704MB）。
+        bool vlc4OwnFetch = _player.Backend == PlaybackBackend.Vlc4;
+        if (vlc4OwnFetch)
         {
-            // PrimeAsync 会同步确认 CDN 接受分段请求（/play/ 那条会先 302 到 weba 节点），
-            // 失败在这里就能抓到——CreateFromStream 本身不碰网络，MF 要到自己的线程上读数据才报错，那时已经来不及回退。
-            stream = new HttpRangeStream(url);
-            await stream.PrimeAsync();
-
-            // 带续播点起播：先把 seek 落点附近取进内存再交给播放器，
-            // 否则 MF 落到那个偏移的第一读就是同步 HTTP（100~300ms 断供），那一下就是往回切的掉帧。
-            if (resumeTotal > 0)
-            {
-                await stream.WarmAsync((long)(resume / resumeTotal * stream.Length), CancellationToken.None);
-            }
-
-            // 包装必须留住：换台收尸时要显式 Dispose，不能只赌 MediaSource.Dispose 会级联到它。
-            mfStream = stream.AsRandomAccessStream();
-            media = MediaSource.CreateFromStream(mfStream, "video/mp4");
+            MfLog.Write("load: VLC4 直通 · 跳过 MF 装载链");
         }
-        catch (Exception rangeFailure)
+        else
         {
-            // Range 这条路没走通：刚建好的流与包装还没挂到播放器上，当场松掉。
-            // 原来这里只丢引用，1MB 工作缓冲要等 GC 才还、Block 区的账也一直挂着。
-            try { mfStream?.Dispose(); } catch { /* 回退路径不因清理失败中断 */ }
-            mfStream = null;
-            try { stream?.Dispose(); } catch { /* 同上 */ }
-            stream = null;
-
-            // 回退到整段落地：这是最早真正播出来过的那条路，代价是要等下载完。
             try
             {
-                tempPath = await HttpRangeStream.DownloadToTempFileAsync(url);
-                media = MediaSource.CreateFromUri(new Uri(tempPath));
-            }
-            catch (Exception fileFailure)
-            {
-                if (version == _loadVersion)
+                // PrimeAsync 会同步确认 CDN 接受分段请求（/play/ 那条会先 302 到 weba 节点），
+                // 失败在这里就能抓到——CreateFromStream 本身不碰网络，MF 要到自己的线程上读数据才报错，那时已经来不及回退。
+                stream = new HttpRangeStream(url);
+                await stream.PrimeAsync();
+
+                // 带续播点起播：先把 seek 落点附近取进内存再交给播放器，
+                // 否则 MF 落到那个偏移的第一读就是同步 HTTP（100~300ms 断供），那一下就是往回切的掉帧。
+                if (resumeTotal > 0)
                 {
-                    OnError("range: " + rangeFailure.Message + " | file: " + fileFailure.Message);
+                    await stream.WarmAsync((long)(resume / resumeTotal * stream.Length), CancellationToken.None);
                 }
 
-                return;
+                // 包装必须留住：换台收尸时要显式 Dispose，不能只赌 MediaSource.Dispose 会级联到它。
+                mfStream = stream.AsRandomAccessStream();
+                media = MediaSource.CreateFromStream(mfStream, "video/mp4");
             }
+            catch (Exception rangeFailure)
+            {
+                // Range 这条路没走通：刚建好的流与包装还没挂到播放器上，当场松掉。
+                // 原来这里只丢引用，1MB 工作缓冲要等 GC 才还、Block 区的账也一直挂着。
+                try { mfStream?.Dispose(); } catch { /* 回退路径不因清理失败中断 */ }
+                mfStream = null;
+                try { stream?.Dispose(); } catch { /* 同上 */ }
+                stream = null;
+
+                // 回退到整段落地：这是最早真正播出来过的那条路，代价是要等下载完。
+                try
+                {
+                    tempPath = await HttpRangeStream.DownloadToTempFileAsync(url);
+                    media = MediaSource.CreateFromUri(new Uri(tempPath));
+                }
+                catch (Exception fileFailure)
+                {
+                    if (version == _loadVersion)
+                    {
+                        OnError("range: " + rangeFailure.Message + " | file: " + fileFailure.Message);
+                    }
+
+                    return;
+                }
+            }
+
         }
 
         if (version != _loadVersion || _tornDown)
@@ -3440,7 +3468,7 @@ public sealed partial class MfStageControl : UserControl
             DeleteTempFile(tempPath);
             try
             {
-                media.Dispose();
+                media?.Dispose();
             }
             catch (Exception ex)
             {
@@ -3483,13 +3511,13 @@ public sealed partial class MfStageControl : UserControl
         _stream = stream;
         _tempPath = tempPath;
         _stayPaused = stayPaused;   // 暂停着换的档：交给 Playing 那一档收尾（位置跳完再停画面）
-        MfLog.Write($"load: 源就绪 {Environment.TickCount64 - loadStarted}ms · {(tempPath is null ? "分段流" : "整段落地")} · {UrlStub(url)}");
+        MfLog.Write($"load: 源就绪 {Environment.TickCount64 - loadStarted}ms · {(vlc4OwnFetch ? "VLC4 直连" : tempPath is null ? "分段流" : "整段落地")} · {UrlStub(url)}");
         MfLog.Write("app: Play " + UrlStub(url));
         // 软解档：MF 实验后端要复用这条已 PrimeAsync 的 Range 流（自己发 http 会 403），
         // Range 失败时的整段落地文件则作为本地兜底地址；libVLC 两条都不用，仍吃原 url。
         // 对照实验：默认走的还是直接覆盖 Mf.Source。开着 WDY_MEM_DETACH 时先摘旧拓扑，
         // 旧源物仍进待葬队列延后 Dispose，不碰「当场关源会炸 RO_E_CLOSED」那条红线。
-        if (DetachBeforeOpen)
+        if (DetachBeforeOpen && !vlc4OwnFetch)
         {
             _player.Detach();
             MfLog.Write("load: 换源前拆旧拓扑（WDY_MEM_DETACH）");
