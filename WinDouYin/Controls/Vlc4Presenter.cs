@@ -30,6 +30,7 @@ using Microsoft.UI.Xaml.Controls;
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
+using Vortice.Mathematics;
 
 namespace WinDouYin.Controls;
 
@@ -69,6 +70,24 @@ public sealed partial class Vlc4Presenter : Grid
     private uint _lastHeight;
     private bool _attachedToPanel;
 
+    // ── 直画模式 ────────────────────────────────────────────────
+    // VLC 直接往交换链后缓冲渲染：省掉一张中间纹理（1080p BGRA8 ≈8MB，按显示尺寸也有 2~3MB），
+    // 也省掉每帧一次全屏 CopyResource。后缓冲归 DXGI 所有，D3D11 翻转模型下 GetBuffer(0)
+    // 始终是同一个对象，所以按尺寸缓存一次即可，尺寸变了才重建。
+    private static readonly bool DirectModeEnabled = !string.Equals(
+        Environment.GetEnvironmentVariable("WDY_VLC4_DIRECT"), "0", StringComparison.Ordinal);
+
+    private ID3D11Texture2D? _backBuffer;
+    private ID3D11RenderTargetView? _backRtv;
+    private int _presentCount;
+
+    // 探针：无人值守时用它证明「后缓冲里真有画面、而且画面在换」——在第 30、150 帧
+    // 各抽一小块拷到 STAGING 纹理读回来，报平均亮度与方差。两次差异够大就说明不是冻帧。
+    // 0 表示关（WDY_VLC4_PROBE=1 打开）。
+    private static readonly bool ProbeEnabled = Environment.GetEnvironmentVariable("WDY_VLC4_PROBE") == "1";
+    private static readonly int[] ProbeFrames = [30, 150];
+    private int _probeIndex;
+
     public Vlc4Presenter()
     {
         Children.Add(_panel);
@@ -89,6 +108,9 @@ public sealed partial class Vlc4Presenter : Grid
     }
 
     public bool Ready => SharedDevice is not null && _swapChain is not null;
+
+    /// <summary>是否走「VLC 直画后缓冲」这条路（环境变量 WDY_VLC4_DIRECT=0 可退回拷贝模式做对照）。</summary>
+    public static bool DirectMode => DirectModeEnabled;
 
     /// <summary>当前的像素口径尺寸；VLC 要按它建渲染目标。</summary>
     public (uint Width, uint Height) PixelSize
@@ -171,27 +193,15 @@ public sealed partial class Vlc4Presenter : Grid
 
             try
             {
-                if (_swapChain is null)
+                uint oldW = _bufferWidth;
+                uint oldH = _bufferHeight;
+                bool had = _swapChain is not null;
+                if (!EnsureSwapChainLocked(pw, ph))
                 {
-                    _swapChain = CreateSwapChain(pw, ph);
-                    _bufferWidth = pw;
-                    _bufferHeight = ph;
-                    AttachToPanel();
-                    sizeChanged = true;
+                    return;
                 }
-                else if (pw != _bufferWidth || ph != _bufferHeight)
-                {
-                    // ResizeBuffers 期间 VLC 的 swap 线程可能正好在 Present，全程持锁
-                    SharedContext!.Flush();
-                    _swapChain.ResizeBuffers(2, pw, ph, Format.B8G8R8A8_UNorm, SwapChainFlags.None);
-                    _bufferWidth = pw;
-                    _bufferHeight = ph;
-                    sizeChanged = true;
-                }
-                else
-                {
-                    sizeChanged = false;
-                }
+
+                sizeChanged = !had || oldW != _bufferWidth || oldH != _bufferHeight;
             }
             catch (Exception e)
             {
@@ -205,6 +215,233 @@ public sealed partial class Vlc4Presenter : Grid
             MfLog.Write($"vlc4: 交换链 {pw}x{ph}（缩放 {scale:F2}）");
             SurfaceSizeChanged?.Invoke(pw, ph);
         }
+    }
+
+    /// <summary>
+    /// 持 _gate 时调：把交换链对到 (width, height)，必要时新建或 ResizeBuffers。
+    /// 直画模式下必须先松掉后缓冲的 RTV 才有资格 Resize（DXGI 要求所有引用都还回去）。
+    /// </summary>
+    private bool EnsureSwapChainLocked(uint width, uint height)
+    {
+        if (width < 2 || height < 2)
+        {
+            return false;
+        }
+
+        if (_swapChain is null)
+        {
+            _swapChain = CreateSwapChain(width, height);
+            _bufferWidth = width;
+            _bufferHeight = height;
+            AttachToPanel();
+            return true;
+        }
+
+        if (width == _bufferWidth && height == _bufferHeight)
+        {
+            return true;
+        }
+
+        // ResizeBuffers 期间 VLC 的 swap 线程可能正好在 Present，全程持锁；后缓冲引用（我们这份、
+        // 以及 RTV 里的那份）必须先还，否则 DXGI 直接 E_INVALIDARG。
+        ReleaseBackBufferLocked();
+        SharedContext!.Flush();
+        _swapChain.ResizeBuffers(2, width, height, Format.B8G8R8A8_UNorm, SwapChainFlags.None);
+        _bufferWidth = width;
+        _bufferHeight = height;
+        MfLog.Write($"vlc4: 交换链改尺寸 {width}x{height}");
+        return true;
+    }
+
+    /// <summary>
+    /// 直画：把交换链后缓冲的 RTV 交给 VLC，让它往里画。返回 false 表示这条路走不了，
+    /// 调用方应退回「自建纹理 + CopyResource」。
+    /// </summary>
+    public bool TryAcquireDirectTarget(uint width, uint height, out ID3D11RenderTargetView? rtv)
+    {
+        rtv = null;
+        if (!DirectModeEnabled)
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            if (!EnsureDeviceLocked())
+            {
+                return false;
+            }
+
+            try
+            {
+                // 交换链只在 UI 线程建（ApplySize/Open 那条链）：这条回调跑在 VLC 的 vout 线程上，
+                // 跨线程调 ISwapChainPanelNative::SetSwapChain 是碰 XAML 对象的公寓亲和性。
+                // 没建好就退回拷贝模式，别在这里现场造一个。
+                if (_swapChain is null)
+                {
+                    return false;
+                }
+
+                if (!EnsureSwapChainLocked(width, height))
+                {
+                    return false;
+                }
+
+                if (_backRtv is null)
+                {
+                    _backBuffer = _swapChain!.GetBuffer<ID3D11Texture2D>(0);
+                    _backRtv = SharedDevice!.CreateRenderTargetView(_backBuffer);
+                    MfLog.Write($"vlc4: 直画目标 = 交换链后缓冲 {width}x{height}");
+                }
+
+                rtv = _backRtv;
+                return true;
+            }
+            catch (Exception e)
+            {
+                MfLog.Write("vlc4: 取后缓冲失败 " + e.GetType().Name + " · " + e.Message);
+                ReleaseBackBufferLocked();
+                return false;
+            }
+        }
+    }
+
+    /// <summary>直画模式下的一帧提交：VLC 已经画完后缓冲，这里只 Present。</summary>
+    public void PresentDirect()
+    {
+        lock (_gate)
+        {
+            if (_swapChain is null)
+            {
+                return;
+            }
+
+            try
+            {
+                int n = ++_presentCount;
+                ProbeTick(n);
+
+                // 后缓冲还挂在 OM 上就 Present，D3D11 会退化成「拷贝式提交」而不是翻页。
+                // VLC 每帧自己绑目标（select_plane → OM），所以这里解开是安全的。
+                unsafe
+                {
+                    SharedContext!.OMSetRenderTargets(0, null, null!);
+                }
+
+                _swapChain.Present(1, PresentFlags.None);
+            }
+            catch (Exception e)
+            {
+                MfLog.Write("vlc4: PresentDirect 抛了 " + e.GetType().Name + " · " + e.Message);
+            }
+        }
+    }
+
+    /// <summary>按帧表抽帧：直画模式从后缓冲读，拷贝模式从刚画好的目标纹理读。</summary>
+    private void ProbeTick(int frame, ID3D11Texture2D? copySource = null)
+    {
+        if (!ProbeEnabled || _probeIndex >= ProbeFrames.Length || frame != ProbeFrames[_probeIndex])
+        {
+            return;
+        }
+
+        _probeIndex++;
+        if (copySource is not null)
+        {
+            ProbeTextureLocked(copySource, $"目标纹理(第{frame}帧)");
+        }
+        else
+        {
+            ProbeBackBufferLocked(frame);
+        }
+    }
+
+    /// <summary>把后缓冲中心一块拷到 STAGING 读回来，报平均亮度/方差——无人值守时用它证明真有画面。</summary>
+    private void ProbeBackBufferLocked(int frame)
+    {
+        if (_backBuffer is not null)
+        {
+            ProbeTextureLocked(_backBuffer, $"后缓冲(第{frame}帧)");
+        }
+    }
+
+    private void ProbeTextureLocked(ID3D11Texture2D source, string tag)
+    {
+        try
+        {
+            if (SharedDevice is null)
+            {
+                return;
+            }
+
+            uint w = source.Description.Width;
+            uint h = source.Description.Height;
+            uint bw = Math.Min(160u, w);
+            uint bh = Math.Min(160u, h);
+            uint bx = (w - bw) / 2 / 4 * 4;
+            uint by = (h - bh) / 2 / 4 * 4;
+
+            using ID3D11Texture2D staging = SharedDevice.CreateTexture2D(new Texture2DDescription
+            {
+                Width = bw,
+                Height = bh,
+                MipLevels = 1,
+                ArraySize = 1,
+                Format = Format.B8G8R8A8_UNorm,
+                SampleDescription = new SampleDescription(1, 0),
+                Usage = ResourceUsage.Staging,
+                BindFlags = BindFlags.None,
+                CPUAccessFlags = CpuAccessFlags.Read,
+                MiscFlags = ResourceOptionFlags.None,
+            });
+
+            SharedContext!.CopySubresourceRegion(staging, 0, 0, 0, 0, source, 0,
+                new Box((int)bx, (int)by, 0, (int)(bx + bw), (int)(by + bh), 1));
+            SharedContext.Flush();
+
+            SharedContext.Map(staging, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None, out MappedSubresource map);
+            try
+            {
+                double sum = 0;
+                double sumSq = 0;
+                int count = 0;
+                for (uint y = 0; y < bh; y += 8)
+                {
+                    IntPtr row = map.DataPointer + (int)(y * (uint)map.RowPitch);
+                    for (uint x = 0; x < bw; x += 8)
+                    {
+                        int b = Marshal.ReadByte(row, (int)(x * 4));
+                        int g = Marshal.ReadByte(row, (int)(x * 4) + 1);
+                        int r = Marshal.ReadByte(row, (int)(x * 4) + 2);
+                        double lum = 0.114 * b + 0.587 * g + 0.299 * r;
+                        sum += lum;
+                        sumSq += lum * lum;
+                        count++;
+                    }
+                }
+
+                double mean = count > 0 ? sum / count : 0;
+                double variance = count > 0 ? Math.Max(0, sumSq / count - mean * mean) : 0;
+                MfLog.Write($"vlc4: {tag}探针 亮度 {mean:F1} · 方差 {variance:F0} · {bw}x{bh}@({bx},{by})");
+            }
+            finally
+            {
+                SharedContext.Unmap(staging, 0);
+            }
+        }
+        catch (Exception e)
+        {
+            MfLog.Write("vlc4: 后缓冲探针失败 " + e.GetType().Name + " · " + e.Message);
+        }
+    }
+
+    /// <summary>持 _gate 时调：还掉后缓冲与 RTV（ResizeBuffers 与拆台都要先走这一步）。</summary>
+    private void ReleaseBackBufferLocked()
+    {
+        _backRtv?.Dispose();
+        _backRtv = null;
+        _backBuffer?.Dispose();
+        _backBuffer = null;
     }
 
     /// <summary>把 VLC 画好的纹理搬到后缓冲并提交。由 swap 回调（VLC 的 vout 线程）调。</summary>
@@ -227,6 +464,9 @@ public sealed partial class Vlc4Presenter : Grid
                 }
 
                 SharedContext.CopyResource(back, source);
+                int n = ++_presentCount;
+                ProbeTick(n, source);
+
                 _swapChain.Present(1, PresentFlags.None);
             }
             catch (Exception e)
@@ -242,6 +482,7 @@ public sealed partial class Vlc4Presenter : Grid
         {
             _lastWidth = _bufferWidth;
             _lastHeight = _bufferHeight;
+            ReleaseBackBufferLocked();
             try
             {
                 _swapChain?.Dispose();
@@ -255,6 +496,7 @@ public sealed partial class Vlc4Presenter : Grid
             _bufferWidth = 0;
             _bufferHeight = 0;
             _attachedToPanel = false;
+            _presentCount = 0;
         }
     }
 
