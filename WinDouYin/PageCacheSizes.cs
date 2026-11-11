@@ -18,6 +18,10 @@ public sealed record PageCacheSize(string Tag, string TitleKey, int LedgerLimit)
 /// 那几枚一级页在 XAML 里钉的是 <c>NavigationCacheMode="Required"</c>，官方写明 Required 的实例
 /// "reused for every visit regardless of the cache size for the frame"——<c>Frame.CacheSize</c> 对它没用，
 /// 做成开关就成了摆设（所以这一档只动真有杠杆的那本账）。
+///
+/// 分工别混：主 Frame 里那些 <c>Enabled</c> 详情页（关系列表 / 音乐详情 / 搜索 / 分享视频）
+/// 的**实例**由「内存占用」档位给上限、治理器水位决定实际留几个（<c>MemoryHost</c>）；
+/// 这一档只管上述三页的**数据账本**。两处设置互不覆盖，改谁都不会动到另一半。
 /// </summary>
 public static class PageCacheSizes
 {

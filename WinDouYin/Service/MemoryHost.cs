@@ -34,6 +34,12 @@ internal static class MemoryHost
     private static long _lastLogMs;
     private static long _lastCriticalMs;
 
+    /// <summary>
+    /// 页面池压制期：Critical() 与换号时把池丢空，这一段时间里别让后台同步又把它抬回去。
+    /// 缓解之后由 SampleProcess 每 2 秒的那一拍按档位 + 水位自然恢复。
+    /// </summary>
+    private static long _pagePoolSuppressedUntilMs;
+
     /// <summary>细账开关：<c>WDY_MEM_LOG=1</c> 时每拍都写，做对照时用。</summary>
     private static readonly bool Verbose =
         Environment.GetEnvironmentVariable("WDY_MEM_LOG") == "1";
@@ -130,7 +136,8 @@ internal static class MemoryHost
     }
 
     /// <summary>
-    /// 设置页改了档位/预载之后重配一次。预算换掉是原子的，页面池上限跟着重算。
+    /// 设置页改了档位/预载之后重配一次。预算换掉是原子的，页面池上限跟着重算
+    /// （档位决定上限，水位决定当下留几个，见 <see cref="DesiredPageCacheSize"/>）。
     /// 还没 Start（启动早期）时也安全：只写预算，不起线程。
     /// </summary>
     public static void ApplyFromSettings()
@@ -176,12 +183,46 @@ internal static class MemoryHost
     /// 晚设一步，之前导航过的页面就已经进了缓存。
     ///
     /// 说明：一级导航页钉的是 <c>NavigationCacheMode="Required"</c>，<b>CacheSize 对它们无效</b>；
-    /// 这条只约束那几个改成 Enabled 的详情页（音乐详情 / 搜索 / 分享视频）。
+    /// 这条只约束改成 Enabled 的详情页（关系列表 / 音乐详情 / 搜索 / 分享视频）。
     /// </summary>
     public static void AttachFrame(Frame frame)
     {
         _frame = frame;
         ApplyPageCacheSize();
+    }
+
+    /// <summary>
+    /// 页面实例上限 = 档位给的「上限」，水位决定当下实际留几个（2026-11-11）：
+    /// 省内存 0 / 均衡 1 / 宽松 3；水位 high 先让掉一半，severe 与压制期归 0。
+    /// CacheSize 一减小，Frame 自己按 LRU 丢最久没访问的那一枚，不用另写一本账。
+    ///
+    /// 不做成硬性开关：预算那条 <c>clamp(Total − Reserve − anon, Min, Max)</c> 是动态的，
+    /// 宽松档内存吃紧时也得退让，否则「给 4K 双管线留余量」反而会把页面实例钉死在内存里。
+    /// 会话态（msToken / ttwid / uid）与连接池不归这里管——那不是可回收缓存，关掉纯亏。
+    /// </summary>
+    private static int DesiredPageCacheSize()
+    {
+        MemoryBudget budget = CurrentBudget();
+        int cap = budget.TotalBytes <= MemoryBudget.Low.TotalBytes ? 0
+            : budget.TotalBytes >= MemoryBudget.High.TotalBytes ? 3
+            : 1;
+
+        if (cap == 0 || Environment.TickCount64 < _pagePoolSuppressedUntilMs)
+        {
+            return 0;
+        }
+
+        MemorySnapshot snap = MemoryGovernor.Snapshot();
+        if (snap.Severe)
+        {
+            return 0;
+        }
+
+        // 有真实进程读数就看 HighBytes，没有才退回缓存口径（与 Watermark 同一判据）
+        bool high = snap.ProcessBytes > 0
+            ? snap.ProcessBytes > snap.HighBytes
+            : snap.CacheBytes > snap.CacheHighBytes;
+        return high ? Math.Max(0, cap - Math.Max(1, cap / 2)) : cap;
     }
 
     private static void ApplyPageCacheSize()
@@ -192,18 +233,29 @@ internal static class MemoryHost
             return;
         }
 
-        MemoryBudget budget = CurrentBudget();
-
-        // 档位 → 详情页缓存数：省内存档一个都不留（返回就重建），默认留两个，宽松档全留
-        int size = budget.TotalBytes <= MemoryBudget.Low.TotalBytes ? 0
-            : budget.TotalBytes >= MemoryBudget.High.TotalBytes ? 4
-            : 2;
-
+        int size = DesiredPageCacheSize();
         if (frame.CacheSize != size)
         {
             frame.CacheSize = size;
-            MfLog.Write($"mem: 页面池 CacheSize={size}（只约束 Enabled 的详情页，一级页是 Required）");
+            MfLog.Write($"mem: 页面池 CacheSize={size} · 水位 {MemoryGovernor.Snapshot().Watermark}"
+                + "（只约束 Enabled 的详情页，一级页是 Required）");
         }
+    }
+
+    /// <summary>
+    /// 换号 / 退出登录：池里那些 Enabled 详情页还挂着上一个号的名单，立刻丢空。
+    /// 压两秒再让后台同步按新档位恢复，别同一拍又把旧页留住。
+    /// </summary>
+    public static void InvalidatePageCache()
+    {
+        _pagePoolSuppressedUntilMs = Environment.TickCount64 + 2_000;
+        Post(() =>
+        {
+            if (_frame is not null)
+            {
+                _frame.CacheSize = 0;
+            }
+        });
     }
 
     /// <summary>用户档位优先；<c>WDY_MEM_TIER</c> 是给对照实验留的覆盖口。</summary>
@@ -271,6 +323,10 @@ internal static class MemoryHost
         {
             /* 读不到就维持上一次读数，治理器会退回记账口径 */
         }
+
+        // 页面实例是最贵的那类缓存：每 2 秒按当下水位重算一次池上限，丢到 UI 线程落地。
+        // severe 由 Critical 自己接管（它有 60 秒冷却与压制期），这里不去抢。
+        Post(() => ApplyPageCacheSize());
     }
 
     private static void SampleUiLateness()
@@ -305,6 +361,7 @@ internal static class MemoryHost
         }
 
         _lastCriticalMs = now;
+        _pagePoolSuppressedUntilMs = now + 55_000;   // 比下面 60 秒的恢复定时器早一点，避免边界竞争
         MfLog.Write("mem: 严重档 · 清页面池 + 强制 GC · " + MemoryGovernor.Snapshot().ToLogLine());
 
         Post(() =>
