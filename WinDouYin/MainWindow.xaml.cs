@@ -85,8 +85,9 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         App.Log("MW: XAML 已加载 · " + PackageStamp());
 
-        // 页面池上限要在第一次导航之前设好：CacheSize 只对 Enabled 的详情页生效，
-        // 一级导航页（Required）不受它管，也不会因此丢播放/滚动位置。
+        // 页面池上限要在第一次导航之前设好：CacheSize 只对 Enabled 的详情页生效
+        // （含关系列表），一级导航页（Required）不受它管，也不会因此丢播放/滚动位置。
+        // 档位给上限、水位决定当下留几个，见 MemoryHost.DesiredPageCacheSize。
         MemoryHost.AttachFrame(ContentFrame);
 #if HAS_UNO
         // 同一发调用，只是 Uno 的投影里 SizeInt32 没有那个两参数构造子（结构体在、字段可写，实测只能走对象初始化器）。
@@ -945,6 +946,10 @@ public sealed partial class MainWindow : Window
         MessagesLayer.Reset();
         _noticesFlyout?.Hide();
 
+        // 池里的 Enabled 详情页（关系列表等）还挂着上一个号的名单，一律丢掉；
+        // 压两秒后 MemoryHost 的后台同步会按新档位 + 水位重新把池撑起来。
+        MemoryHost.InvalidatePageCache();
+
         // 换号/登录/退出都算：通知未读数按新号重取一遍（未登录会自己清空）。
         _ = ((App)Application.Current).ViewModel.NoticesVM.RefreshUnreadAsync();
 
@@ -1235,6 +1240,9 @@ public sealed partial class MainWindow : Window
         Douyin,
         Settings,
         Profile,
+
+        /// <summary>关注 / 粉丝名单：搜索框只筛这份名单，不发网络、也不进搜索页。</summary>
+        Relation,
     }
 
     // 落点圈的账：那一格排版晚到（切页签有滑动转场、滚进视口之后才量得出），所以量得到才亮、亮了还跟着补拍
@@ -1333,6 +1341,13 @@ public sealed partial class MainWindow : Window
     {
         if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput)
         {
+            // 关注 / 粉丝名单：边输边筛这一页（本地过滤已加载的行），不出候选面板——
+            // 这一站的范围就是这份名单本身，没有再往下选一层的东西
+            if (CurrentSearchScope() == SearchScope.Relation && ContentFrame.Content is UserRelationPage relation)
+            {
+                relation.SetSearch(sender.Text);
+            }
+
             ShowSearchSuggestions(sender.Text);
         }
     }
@@ -1529,6 +1544,11 @@ public sealed partial class MainWindow : Window
             return SearchScope.Settings;
         }
 
+        if (ContentFrame.Content is UserRelationPage)
+        {
+            return SearchScope.Relation;
+        }
+
         return ContentFrame.Content is UserProfilePage ? SearchScope.Profile : SearchScope.Douyin;
     }
 
@@ -1553,8 +1573,16 @@ public sealed partial class MainWindow : Window
             SearchScope.Profile when ContentFrame.Content is UserProfilePage { IsSelfProfile: true } =>
                 Strings.Get("Search_ScopeSelf_Placeholder"),
             SearchScope.Profile => Strings.Get("Search_ScopeUser_Placeholder"),
+            SearchScope.Relation => Strings.Get("Search_ScopeRelation_Placeholder"),
             _ => Strings.Get("Search_Default_Placeholder"),
         };
+
+        // 关注/粉丝名单是「边输边筛」，所以进页那一刻要把框里已有的词先应用一次，
+        // 否则会出现「框里有词、列表还是全量」的错位（其它 scope 都是回车才动作，没这个问题）
+        if (ContentFrame.Content is UserRelationPage relation)
+        {
+            relation.SetSearch(TitleBarSearchBox.Text);
+        }
     }
 
     /// <summary>
