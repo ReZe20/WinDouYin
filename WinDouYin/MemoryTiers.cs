@@ -5,6 +5,8 @@ namespace WinDouYin;
 /// <summary>
 /// 「内存占用」下拉里的一项：<c>Tag</c> 落进 settings.json，档位对应的预算是
 /// <see cref="MemoryBudget"/> 那一套（治理器与页面池都按它走）。
+/// 页面池这一半是「档位给上限、水位决定实际留几个」：省内存 0 / 均衡 1 / 宽松 3，
+/// 见 <c>MemoryHost.DesiredPageCacheSize</c>。会话态与连接池不归它管。
 /// </summary>
 public sealed record MemoryTier(string Tag, string TitleKey)
 {
