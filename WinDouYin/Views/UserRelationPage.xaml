@@ -7,112 +7,543 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:vm="using:WinDouYin.ViewModels"
     mc:Ignorable="d"
-    NavigationCacheMode="Disabled">
+    NavigationCacheMode="Enabled">
 
-    <!-- 「关注 / 粉丝」列表：只从自己的主页进（2026-10-20 实测官方他人主页点粉丝数不发请求、无弹层）。
-         行是无框 Button，点行开对方主页；列表用 ItemsRepeater + StackLayout（虚拟化）。 -->
+    <!-- 「关注 / 粉丝」列表：自己的主页与他人的主页都能进（2026-11-10 起；只看谁由导航参数里的 sec_uid 定）。
+         他人主页已经预取过两份名单：隐私不可见的那一档进不来（主页当场 TeachingTip 拦下）；
+         真进来时第一页直接吃预取，切到另一档也不用再发请求。
+         2026-11-11：改 NavigationCacheMode=Enabled，实例能不能留由内存档位给的 Frame.CacheSize 上限
+         + 当下水位决定（见 MemoryHost.DesiredPageCacheSize）；从二级页 GoBack 回来才复用，
+         主页重新点入口一律重拉第一页，免得复用时把上一个人的名单摆出来。
+         等宽卡片墙（UniformGridLayout + ItemsStretch=Fill，MinItemWidth 220）：列数按窗宽自己算，
+         格宽由布局分配，不再随昵称/签名长短参差。
+         卡片里两个命中区：上半区（头像/昵称/统计/签名）进对方主页，底部才是关注/回关按钮——
+         不做 Button 套 Button（UIA 里嵌套按钮是坏树，命中也会互相抢）。 -->
     <Page.Resources>
+        <!-- 卡内命中区：无框、零内边距；悬停/按下/焦点视觉仍归系统 Button。
+             只圆上面两角，否则覆盖色会从卡片圆角里露出方角（与搜索页封面那处同一处理）。 -->
+        <!-- 卡片的整卡命中层：铺满整张卡，内容自带内边距；悬停/按下/焦点视觉由系统 Button 出。
+             关注按钮是它的兄弟层（后声明＝Z 上层），点按钮不会落到卡上，也不构成 Button 套 Button -->
+        <Style x:Key="RelationHitStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Top" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+        </Style>
+
+        <!--
+            悬停展开卡（只在多列卡片墙用）：口径照精选页 FeaturedFeedPage 的 FeaturedGrowCardTemplate。
+            要点是**第一帧必须与卡面逐像素重合**，然后才谈得上"展开"：
+            · 骨架与卡面一字不差（Padding 16 / Spacing 2 / 头像 48 / 名字 Margin 0,8,0,0 / 徽章 Margin 0,8,0,0），
+              代码把宽度取卡宽、MinHeight 取卡高，铺上去就是同一张卡；
+            · 卡面上没有的那一条信息带（左抖音号、右作品数）包在 GrowExtra 里，高度由代码从 0 撑到实测值，
+              盒子涨到哪儿字就露到哪儿；关注数已挪到卡面 StatsText 行首，展开卡不再重复列；
+            · 卡面上被 MaxLines=1 截断的签名，展开时放开限行、高度从一行撑到整段（同一手法）；
+            · 三层底与精选页同构：Acrylic 垫底 + 常态层 + 悬停高亮层（卡面被指到时就是高亮那一支）。
+            右上那对关注按钮与卡面同位同款——浮层第一帧少一颗按钮就会跳。
+        -->
+        <DataTemplate x:Key="RelationGrowCardTemplate" x:DataType="vm:UserRelationRow">
+            <Grid>
+                <Border Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                        CornerRadius="{ThemeResource ControlCornerRadius}" />
+
+                <Border x:Name="GrowRestFill"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                        Opacity="0"
+                        IsHitTestVisible="False" />
+
+                <Border x:Name="GrowHighlight"
+                        Background="{ThemeResource ButtonBackgroundPointerOver}"
+                        BorderBrush="{ThemeResource ButtonBorderBrushPointerOver}"
+                        BorderThickness="1"
+                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                        IsHitTestVisible="False" />
+
+                <!-- 内缩 1px 对掉卡面那圈 BorderThickness：卡面的内容是从描边里侧开始排的，
+                     浮层不内缩就会宽出 2px、字的位置也差 1px，第一帧对不上 -->
+                <StackPanel Margin="1" Padding="16" Spacing="2">
+                    <PersonPicture Width="48"
+                                   Height="48"
+                                   HorizontalAlignment="Left"
+                                   ProfilePicture="{x:Bind Avatar}"
+                                   Initials="{x:Bind Initials}" />
+
+                    <TextBlock Text="{x:Bind Name}"
+                               Margin="0,8,0,0"
+                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                               TextTrimming="CharacterEllipsis" />
+
+                    <TextBlock Text="{x:Bind StatsText}"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               TextTrimming="CharacterEllipsis"
+                               Visibility="{x:Bind StatsVisibility}"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+
+                    <!-- 卡面上限一行；展开时放开并撑高（代码按名字取这一枚现量）。
+                         TextWrapping 必须是 Wrap：只有换行才谈得上"第二行露出来"，
+                         NoWrap 的 MaxLines=0 仍然是一行被裁。第一帧靠 MaxLines=1 收成一行，
+                         与卡面那句 NoWrap 的截断长得一样。 -->
+                    <TextBlock x:Name="GrowSignature"
+                               Text="{x:Bind Signature}"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               TextWrapping="Wrap"
+                               MaxLines="1"
+                               TextTrimming="CharacterEllipsis"
+                               Visibility="{x:Bind SignatureVisibility}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                    <Border HorizontalAlignment="Left"
+                            Margin="0,8,0,0"
+                            Padding="6,1,6,1"
+                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                            Visibility="{x:Bind MutualVisibility, Mode=OneWay}">
+                        <TextBlock x:Uid="Relation_MutualLabel"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </Border>
+
+                    <!-- 卡面上没有的那条信息带：展开才露（高度 0 ↔ 实测值）。
+                         抖音号在左、作品数在右，合成一行——关注数搬上卡面后，原来两行里只剩
+                         「作品 1」孤零零一行，撑不起展开那块空间。左列收 * 并按需截断、右列 Auto 靠右，
+                         少一样时另一侧照样成一条完整的信息带（不是半行空白）。
+                         上边距挂在子项上而不是 Grid 上：两样都没有时 Grid 期望高度要真是 0，
+                         否则会为了 6px 的 Margin 白白撑开一点点。 -->
+                    <Grid x:Name="GrowExtra" Height="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Text="{x:Bind HandleText}"
+                                   Margin="0,6,0,0"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   TextTrimming="CharacterEllipsis"
+                                   Visibility="{x:Bind HandleVisibility}"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+
+                        <TextBlock Grid.Column="1"
+                                   Text="{x:Bind DetailStatsText}"
+                                   Margin="8,6,0,0"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   TextTrimming="CharacterEllipsis"
+                                   HorizontalAlignment="Right"
+                                   Visibility="{x:Bind DetailStatsVisibility}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </Grid>
+                </StackPanel>
+
+                <!-- 与卡面那颗兄弟层同位：浮层第一帧不能少这一块 -->
+                <StackPanel Orientation="Horizontal"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Margin="1,17,17,0"
+                            Spacing="8">
+                    <Button Style="{StaticResource AccentButtonStyle}"
+                            Content="{x:Bind FollowText, Mode=OneWay}"
+                            Visibility="{x:Bind FollowVisibility, Mode=OneWay}"
+                            IsEnabled="{x:Bind FollowEnabled, Mode=OneWay}"
+                            Tag="{x:Bind}"
+                            Click="OnGrowFollowClick" />
+                    <Button Content="{x:Bind FollowingText, Mode=OneWay}"
+                            Visibility="{x:Bind FollowingVisibility, Mode=OneWay}"
+                            IsEnabled="{x:Bind FollowEnabled, Mode=OneWay}"
+                            Tag="{x:Bind}"
+                            Click="OnGrowUnfollowClick" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
+        <!-- 单列模式的行：整行也是同一个铺满命中层，无框无底，悬停/按下/焦点仍由系统 Button 出 -->
         <Style x:Key="RelationRowStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
             <Setter Property="Padding" Value="0" />
             <Setter Property="MinWidth" Value="0" />
             <Setter Property="MinHeight" Value="0" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
         </Style>
     </Page.Resources>
 
     <Grid Padding="24,0,24,0">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 返回归左栏那颗 NavigationView BackButton，页头只放标题与计数 -->
-        <Grid Grid.Row="0" Margin="0,16,0,8" ColumnSpacing="12">
+        <!-- 返回归左栏那颗 NavigationView BackButton。页头只放「视图切换」与右侧工具。
+             计数不挂在这里：SelectorBar 的 item 只有 Text / Icon 两个位（官方文档明写），
+             数字贴着它会被读成第三个页签；它描述的是「这份列表有多大」，属于数据不属于视图切换，
+             所以下移一行、跟着列表走。 -->
+        <Grid Grid.Row="0" Margin="0,8,0,8" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock Text="{x:Bind ViewModel.Title, Mode=OneWay}"
-                           Style="{StaticResource SubtitleTextBlockStyle}" />
-                <TextBlock Text="{x:Bind ViewModel.CountLabel, Mode=OneWay}"
-                           Style="{StaticResource CaptionTextBlockStyle}"
-                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-            </StackPanel>
+            <SelectorBar x:Name="RelationSelector"
+                         VerticalAlignment="Center"
+                         SelectionChanged="OnRelationSelectionChanged">
+                <SelectorBarItem x:Name="FollowingModeItem"
+                                 x:Uid="Relation_FollowingTab"
+                                 IsSelected="True" />
+                <SelectorBarItem x:Name="FollowersModeItem"
+                                 x:Uid="Relation_FollowersTab" />
+            </SelectorBar>
 
-            <ProgressRing Grid.Column="1"
-                          Width="20"
-                          Height="20"
-                          IsActive="True"
-                          Visibility="{x:Bind ViewModel.LoadingVisibility, Mode=OneWay}" />
+            <!-- 右侧：取数转圈 + 排列方式。排列方式是系统 DropDownButton——官方口径
+                 「带 chevron 的按钮，用来打开附着在它上面的 flyout，flyout 里放更多选项」，
+                 菜单用 RadioMenuFlyoutItem 组做单选（勾选、互斥、键盘、light-dismiss 全归系统）。
+                 右上角的按钮，菜单显式右对齐，别依赖默认 placement。 -->
+            <StackPanel Grid.Column="1"
+                        Orientation="Horizontal"
+                        Spacing="8"
+                        VerticalAlignment="Center">
+                <ProgressRing Width="20"
+                              Height="20"
+                              IsActive="True"
+                              Visibility="{x:Bind ViewModel.LoadingVisibility, Mode=OneWay}" />
+
+                <!-- 排序：综合排序 / 最早关注（官方弹层右上那颗的形状）。
+                     两档行为一致——关注档的综合发 source_type=1、粉丝档发 4，由取数层按档取默认；
+                     最早两档都发 3（2026-11-10 探针实测两档都认，且游标正常）。 -->
+                <DropDownButton x:Uid="Relation_SortButton"
+                                Visibility="{x:Bind ViewModel.SortVisibility, Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <TextBlock Text="{x:Bind ViewModel.SortLabel, Mode=OneWay}"
+                                   FontSize="12"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <FontIcon Glyph="&#xE8CB;"
+                                  FontSize="11"
+                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                    <DropDownButton.Flyout>
+                        <MenuFlyout Opened="ThemeRefresh_Opened"
+                                    Placement="BottomEdgeAlignedRight">
+                            <RadioMenuFlyoutItem x:Uid="Relation_SortComposite"
+                                                 GroupName="RelationSort"
+                                                 IsChecked="True"
+                                                 Click="OnSortCompositeClick" />
+                            <RadioMenuFlyoutItem x:Uid="Relation_SortEarliest"
+                                                 GroupName="RelationSort"
+                                                 Click="OnSortEarliestClick" />
+                        </MenuFlyout>
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+
+                <DropDownButton x:Uid="Relation_ViewButton">
+                    <FontIcon Glyph="{x:Bind ViewModel.ViewGlyph, Mode=OneWay}" FontSize="16" />
+                    <DropDownButton.Flyout>
+                        <MenuFlyout Opened="ThemeRefresh_Opened"
+                                    Placement="BottomEdgeAlignedRight">
+                            <RadioMenuFlyoutItem x:Uid="Relation_ViewGrid"
+                                                 GroupName="RelationView"
+                                                 IsChecked="True"
+                                                 Click="OnViewGridClick" />
+                            <RadioMenuFlyoutItem x:Uid="Relation_ViewList"
+                                                 GroupName="RelationView"
+                                                 Click="OnViewListClick" />
+                        </MenuFlyout>
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+            </StackPanel>
         </Grid>
 
-        <ScrollViewer x:Name="ListScroll"
-                      Grid.Row="1"
-                      VerticalScrollBarVisibility="Auto"
-                      VerticalScrollMode="Auto"
-                      ViewChanged="OnScrollChanged">
+        <!-- 列表上方这一行：当前这份名单的规模 + 写链失败的落地提示（没有 Toast 帮手，照主页用一枚自己收的轻提示）。
+             计数用 Caption + 三级字色——官方 type ramp 里这是辅助信息的档位，不与标题争注意力 -->
+        <StackPanel Grid.Row="1" Spacing="8" Margin="0,0,0,8">
+            <!-- 从别人主页进来时点名归属（「@某人 的粉丝」）；自己的名单不出这一行 -->
+            <TextBlock Text="{x:Bind ViewModel.OwnerLabel, Mode=OneWay}"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       TextTrimming="CharacterEllipsis"
+                       Visibility="{x:Bind ViewModel.OwnerVisibility, Mode=OneWay}" />
+
+            <TextBlock Text="{x:Bind ViewModel.CountLabel, Mode=OneWay}"
+                       Style="{StaticResource CaptionTextBlockStyle}"
+                       Visibility="{x:Bind ViewModel.CountVisibility, Mode=OneWay}"
+                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+
+            <TextBlock x:Name="TipText"
+                       Style="{StaticResource CaptionTextBlockStyle}"
+                       Visibility="Collapsed"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </StackPanel>
+
+        <Grid Grid.Row="2">
+            <ScrollViewer x:Name="ListScroll"
+                          VerticalScrollBarVisibility="Auto"
+                          VerticalScrollMode="Auto"
+                          ViewChanged="OnScrollChanged">
             <StackPanel>
-                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Rows}">
+                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Rows}"
+                               Visibility="{x:Bind ViewModel.GridVisibility, Mode=OneWay}">
+                    <ItemsRepeater.Layout>
+                        <UniformGridLayout MinItemWidth="220"
+                                           MinColumnSpacing="12"
+                                           MinRowSpacing="12"
+                                           ItemsStretch="Fill" />
+                    </ItemsRepeater.Layout>
+                    <ItemsRepeater.ItemTemplate>
+                        <DataTemplate x:DataType="vm:UserRelationRow">
+                            <!-- 外圈只管「被指到」。两条都是精选页踩过并写在注释里的：
+                                 ① Background 必须显式 Transparent——PointerEntered / PointerExited 是直接事件、
+                                    不吃冒泡，父级只有先进入命中测试链才收得到，留空的 Grid 根本不可命中，
+                                    整条悬停都不会触发；
+                                 ② Tag 直接挂本行数据对象（x:Bind 无路径），不靠 DataContext——
+                                    x:Bind 模板不保证把 DataContext 铺到元素上，拿它反查会一直拿到 null。 -->
+                            <Grid Background="Transparent"
+                                  Tag="{x:Bind}"
+                                  PointerEntered="OnCardPointerEntered"
+                                  PointerExited="OnCardPointerExited">
+                                <!-- 卡 = 系统卡片（底色/描边/圆角都取 ThemeResource，不自绘）。
+                                     整张卡就是一个命中区：铺满的 Button 兜住全部点击 → 对方主页；
+                                     关注按钮浮在右上角（兄弟层，后声明＝Z 上层），点按钮不会落到卡上。
+                                     头像独占第一行、信息从第二行起整宽排，按钮只压到头像右侧那块空处。
+                                     MinHeight 是给 UniformGridLayout 的：它拿第一项的期望尺寸统一整行，
+                                     而第一项往往是最短的那张（无签名/无徽章），不兜底就会压掉后面的字。 -->
+                                <!-- x:Name 是给悬停浮层用的：浮起时只收这一层（外层那枚透明 Grid 还挂着 PointerEntered /
+                                     PointerExited，整枚收掉会当场补一发 PointerExited，悬停链被自己打断） -->
+                                <Grid x:Name="CardFace"
+                                      Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                      BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                      BorderThickness="1"
+                                      MinHeight="172"
+                                      CornerRadius="{ThemeResource ControlCornerRadius}">
+                                    <Button Style="{StaticResource RelationHitStyle}"
+                                            Tag="{x:Bind SecUid}"
+                                            ToolTipService.ToolTip="{x:Bind Name}"
+                                            Click="OnRowClick">
+                                        <StackPanel Padding="16" Spacing="2">
+                                            <PersonPicture Width="48"
+                                                           Height="48"
+                                                           HorizontalAlignment="Left"
+                                                           ProfilePicture="{x:Bind Avatar}"
+                                                           Initials="{x:Bind Initials}" />
+
+                                            <TextBlock Text="{x:Bind Name}"
+                                                       Margin="0,8,0,0"
+                                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                       TextTrimming="CharacterEllipsis" />
+
+                                            <TextBlock Text="{x:Bind StatsText}"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Visibility="{x:Bind StatsVisibility}"
+                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+
+                                            <TextBlock Text="{x:Bind Signature}"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       MaxLines="1"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Visibility="{x:Bind SignatureVisibility}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                                            <!-- 互关徽章：只在 follow_status=3 出现 -->
+                                            <Border HorizontalAlignment="Left"
+                                                    Margin="0,8,0,0"
+                                                    Padding="6,1,6,1"
+                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                    Visibility="{x:Bind MutualVisibility, Mode=OneWay}">
+                                                <TextBlock x:Uid="Relation_MutualLabel"
+                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </Border>
+                                        </StackPanel>
+                                    </Button>
+
+                                    <!-- 关注 / 回关 → 强调色；已关注（含互关）→ 次要按钮，再点就是取关。
+                                         浮在卡片右上角，与头像右侧的空处对齐 -->
+                                    <StackPanel Orientation="Horizontal"
+                                                HorizontalAlignment="Right"
+                                                VerticalAlignment="Top"
+                                                Margin="0,16,16,0"
+                                                Spacing="8">
+                                        <Button Style="{StaticResource AccentButtonStyle}"
+                                                Content="{x:Bind FollowText, Mode=OneWay}"
+                                                Visibility="{x:Bind FollowVisibility, Mode=OneWay}"
+                                                IsEnabled="{x:Bind FollowEnabled, Mode=OneWay}"
+                                                Tag="{x:Bind}"
+                                                Click="OnFollowClick" />
+                                        <Button Content="{x:Bind FollowingText, Mode=OneWay}"
+                                                Visibility="{x:Bind FollowingVisibility, Mode=OneWay}"
+                                                IsEnabled="{x:Bind FollowEnabled, Mode=OneWay}"
+                                                Tag="{x:Bind}"
+                                                Click="OnUnfollowClick" />
+                                    </StackPanel>
+                                </Grid>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
+
+                <!-- 单列：整宽一行——头像左、信息右、关注按钮贴右缘（与搜索页「单列」那条同一做法：
+                     两台 ItemsRepeater 挂同一本账，只按可见性互斥，Collapsed 那台不测量也不生成元素） -->
+                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Rows}"
+                               Visibility="{x:Bind ViewModel.ListVisibility, Mode=OneWay}">
                     <ItemsRepeater.Layout>
                         <StackLayout Spacing="4" />
                     </ItemsRepeater.Layout>
                     <ItemsRepeater.ItemTemplate>
                         <DataTemplate x:DataType="vm:UserRelationRow">
-                            <Button Style="{StaticResource RelationRowStyle}"
-                                    Tag="{x:Bind SecUid}"
-                                    Click="OnRowClick">
-                                <Grid Padding="8,8" ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
+                            <!-- 外圈同多列那张：Background 显式 Transparent 才进命中测试链，
+                                 Tag 挂行对象供反查（x:Bind 模板不保证铺 DataContext） -->
+                            <Grid Background="Transparent"
+                                  Tag="{x:Bind}"
+                                  PointerEntered="OnCardPointerEntered"
+                                  PointerExited="OnCardPointerExited">
+                                <!-- 整行一个命中区：铺满的 Button 兜住全部点击 → 对方主页；
+                                     关注按钮浮在右缘（兄弟层，Z 上层），点按钮不会落到行上 -->
+                                <Grid>
+                                <Button Style="{StaticResource RelationRowStyle}"
+                                        Tag="{x:Bind SecUid}"
+                                        Click="OnRowClick">
+                                    <!-- 右侧留 112 给浮在行上的关注 / 回关按钮（16 卡内边距 + 80 按钮 + 16 缝） -->
+                                    <Grid Padding="16,16,112,16" ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
 
-                                    <PersonPicture Width="48"
-                                                   Height="48"
-                                                   VerticalAlignment="Top"
-                                                   ProfilePicture="{x:Bind Avatar}"
-                                                   Initials="{x:Bind Initials}" />
+                                        <PersonPicture Width="48"
+                                                       Height="48"
+                                                       VerticalAlignment="Top"
+                                                       ProfilePicture="{x:Bind Avatar}"
+                                                       Initials="{x:Bind Initials}" />
 
-                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock Text="{x:Bind Name}"
-                                                   Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                   TextTrimming="CharacterEllipsis" />
+                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock Text="{x:Bind Name}"
+                                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                       TextTrimming="CharacterEllipsis" />
 
-                                        <StackPanel Orientation="Horizontal" Spacing="10">
-                                            <TextBlock Text="{x:Bind HandleText}"
-                                                       Style="{StaticResource CaptionTextBlockStyle}"
-                                                       Visibility="{x:Bind HandleVisibility}"
-                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                                             <TextBlock Text="{x:Bind StatsText}"
                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                       TextTrimming="CharacterEllipsis"
                                                        Visibility="{x:Bind StatsVisibility}"
                                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                        </StackPanel>
 
-                                        <TextBlock Text="{x:Bind Signature}"
-                                                   Style="{StaticResource CaptionTextBlockStyle}"
-                                                   MaxLines="1"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   Visibility="{x:Bind SignatureVisibility}"
-                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    </StackPanel>
+                                            <TextBlock Text="{x:Bind Signature}"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       MaxLines="1"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Visibility="{x:Bind SignatureVisibility}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Button>
+
+                                <StackPanel Orientation="Horizontal"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Center"
+                                            Spacing="8"
+                                            Margin="0,0,16,0">
+                                    <Button Style="{StaticResource AccentButtonStyle}"
+                                            Content="{x:Bind FollowText, Mode=OneWay}"
+                                            Visibility="{x:Bind FollowVisibility, Mode=OneWay}"
+                                            IsEnabled="{x:Bind FollowEnabled, Mode=OneWay}"
+                                            Tag="{x:Bind}"
+                                            Click="OnFollowClick" />
+                                    <Button Content="{x:Bind FollowingText, Mode=OneWay}"
+                                            Visibility="{x:Bind FollowingVisibility, Mode=OneWay}"
+                                            IsEnabled="{x:Bind FollowEnabled, Mode=OneWay}"
+                                            Tag="{x:Bind}"
+                                            Click="OnUnfollowClick" />
+                                </StackPanel>
                                 </Grid>
-                            </Button>
+                            </Grid>
                         </DataTemplate>
                     </ItemsRepeater.ItemTemplate>
                 </ItemsRepeater>
 
-                <TextBlock Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
-                           Style="{StaticResource BodyTextBlockStyle}"
-                           HorizontalAlignment="Center"
-                           Margin="0,32"
-                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
             </StackPanel>
-        </ScrollViewer>
+            </ScrollViewer>
+
+            <!--
+                空白态 / 不可见：整块居中（WinUI 的口径——系统图标 + type ramp + 语义画刷，
+                不用自绘卡片、不加背景色）。隐私 2096、真空、搜索没命中、取数失败各一套话，
+                由 UserRelationViewModel.ApplyEmptyStatus 决定；隐私那一档只有一句话，说明行随之收起。
+                列表有内容时整块收起，不占位。
+            -->
+            <StackPanel HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        MaxWidth="360"
+                        Spacing="8"
+                        IsHitTestVisible="False"
+                        Visibility="{x:Bind ViewModel.StatusVisibility, Mode=OneWay}">
+                <FontIcon Glyph="{x:Bind ViewModel.StatusGlyph, Mode=OneWay}"
+                          FontSize="28"
+                          Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                <TextBlock Text="{x:Bind ViewModel.StatusTitle, Mode=OneWay}"
+                           Style="{StaticResource BodyStrongTextBlockStyle}"
+                           TextAlignment="Center"
+                           HorizontalAlignment="Center" />
+                <TextBlock Text="{x:Bind ViewModel.StatusDetail, Mode=OneWay}"
+                           Style="{StaticResource CaptionTextBlockStyle}"
+                           TextWrapping="Wrap"
+                           TextAlignment="Center"
+                           HorizontalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                           Visibility="{x:Bind ViewModel.StatusDetailVisibility, Mode=OneWay}" />
+            </StackPanel>
+        </Grid>
+
+        <!--
+            悬停展开卡的画布，口径照精选页 GrowHost / GrowFloat：
+            不写进卡片自身——网格是等高布局，卡一变高就挪动邻卡，ItemsRepeater 的格子还会把超出部分裁掉；
+            画在列表之上这层 Canvas 才盖得住邻卡，也才能长到列表之外。
+
+            两枚 ContentPresenter：
+            · GrowFloat = 当前浮着的那一张（可命中：按钮、点击进主页、滚轮转发都归它）；
+            · GrowGhost = 换卡时旧那张的替身（只 Show/Hide、不吃命中），把收缩演完再撤。
+              没有它，连滑过一排时旧卡是"瞬间消失"，新卡又从卡面大小重新长一遍，看着就是闪。
+            模板在 Page.Resources 的 RelationGrowCardTemplate；宽度/位置/高度全由代码按锚卡现给。
+        -->
+        <Canvas x:Name="GrowHost"
+                Grid.Row="0"
+                Grid.RowSpan="3"
+                Visibility="Collapsed">
+            <ContentPresenter x:Name="GrowGhost"
+                              Visibility="Collapsed"
+                              ContentTemplate="{StaticResource RelationGrowCardTemplate}"
+                              HorizontalContentAlignment="Stretch"
+                              RenderTransformOrigin="0.5,0.5"
+                              IsHitTestVisible="False">
+                <ContentPresenter.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform />
+                        <TranslateTransform />
+                    </TransformGroup>
+                </ContentPresenter.RenderTransform>
+            </ContentPresenter>
+
+            <ContentPresenter x:Name="GrowFloat"
+                              ContentTemplate="{StaticResource RelationGrowCardTemplate}"
+                              HorizontalContentAlignment="Stretch"
+                              RenderTransformOrigin="0.5,0.5"
+                              PointerWheelChanged="OnGrowFloatWheel"
+                              PointerExited="OnGrowPointerExited"
+                              Tapped="OnGrowTapped">
+                <ContentPresenter.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform />
+                        <TranslateTransform />
+                    </TransformGroup>
+                </ContentPresenter.RenderTransform>
+            </ContentPresenter>
+        </Canvas>
     </Grid>
 </Page>

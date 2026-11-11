@@ -70,6 +70,9 @@
   <data name="Search_ScopeUser_Placeholder" xml:space="preserve">
     <value>搜索该用户主页内容</value>
   </data>
+  <data name="Search_ScopeRelation_Placeholder" xml:space="preserve">
+    <value>搜索用户名字或抖音号</value>
+  </data>
   <data name="Search_SectionSettings" xml:space="preserve">
     <value>设置项</value>
   </data>
@@ -1490,6 +1493,54 @@
   </data>
   <data name="Profile_FollowingButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>再次点击取消关注</value>
+  </data>
+  <data name="Relation_Follow" xml:space="preserve">
+    <value>关注</value>
+  </data>
+  <data name="Relation_FollowBack" xml:space="preserve">
+    <value>回关</value>
+  </data>
+  <data name="Relation_Following" xml:space="preserve">
+    <value>已关注</value>
+  </data>
+  <data name="Relation_MutualLabel.Text" xml:space="preserve">
+    <value>互关</value>
+  </data>
+  <data name="Relation_FollowingTab.Text" xml:space="preserve">
+    <value>关注</value>
+  </data>
+  <data name="Relation_FollowersTab.Text" xml:space="preserve">
+    <value>粉丝</value>
+  </data>
+  <data name="Relation_Count" xml:space="preserve">
+    <value>共 {0} 人</value>
+  </data>
+  <data name="Relation_Handle" xml:space="preserve">
+    <value>抖音号：{0}</value>
+  </data>
+  <data name="Relation_ViewButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>排列方式</value>
+  </data>
+  <data name="Relation_SortButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>排序方式</value>
+  </data>
+  <data name="Relation_SortButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>排序方式</value>
+  </data>
+  <data name="Relation_SortComposite.Text" xml:space="preserve">
+    <value>综合排序</value>
+  </data>
+  <data name="Relation_SortEarliest.Text" xml:space="preserve">
+    <value>最早关注</value>
+  </data>
+  <data name="Relation_ViewButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>排列方式</value>
+  </data>
+  <data name="Relation_ViewGrid.Text" xml:space="preserve">
+    <value>多列</value>
+  </data>
+  <data name="Relation_ViewList.Text" xml:space="preserve">
+    <value>单列</value>
   </data>
   <data name="Profile_HeatmapToggle.Text" xml:space="preserve">
     <value>显示观看热力图</value>
