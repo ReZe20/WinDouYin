@@ -15,7 +15,9 @@ public sealed record VideoItem(
     VideoQualitySet Qualities, string Music = "", string FriendRecommender = "",
     string MusicId = "", string MusicCover = "",
     // 右缘刻度条与悬停卡吃这两笔：Liked 是报文的 user_digged（那一根的红色动作档），DurationMs 是卡右下的时长角标
-    int DurationMs = 0, bool Liked = false)
+    int DurationMs = 0, bool Liked = false,
+    // 合集归属（卡片自带 mix_info）：非空即这条在某个合集里，视频页信息区那行与合集二级页吃这四项
+    string MixId = "", string MixName = "", int MixEpisode = 0, int MixTotal = 0)
 {
     public string DiggText => CountText.Format(Digg);
 
@@ -157,6 +159,37 @@ public sealed partial class ForYouViewModel : ObservableObject
         PrefetchIfNearEnd();
     }
 
+    /// <summary>
+    /// 从别处的列表（右侧面板的合集目录）点进来的一条：**已经在账上就直接跳**；
+    /// 不在就插到当前条后面再跳——往回滚还是原来那条，也不会把整条推荐流的历史打乱。
+    /// 去重与历史两本账同步记上，后续翻页不会把它当新条目再推一次。
+    /// </summary>
+    public void PlayExternal(VideoCard card)
+    {
+        if (card.Id.Length == 0 || card.Play.Length == 0)
+        {
+            return;
+        }
+
+        for (int i = 0; i < _items.Count; i++)
+        {
+            if (string.Equals(_items[i].Id, card.Id, StringComparison.Ordinal))
+            {
+                GoToIndex(i);
+                return;
+            }
+        }
+
+        var item = ItemOf(card);
+        int at = _index < 0 ? 0 : _index + 1;
+        _items.Insert(at, item);
+        _seenIds.Add(card.Id);
+        _history.Add(card.Id);
+        _index = at;
+        Current = item;
+        PrefetchIfNearEnd();
+    }
+
     // 播放层没有可订阅的失败事件，那就在状态文本里带上方括号位置：
     // 黑屏但方括号有数字 = 地址已下发、是播放器的问题；没有数字 = 压根没取到可播条目
     partial void OnCurrentChanged(VideoItem? value)
@@ -196,7 +229,8 @@ public sealed partial class ForYouViewModel : ObservableObject
         card.Id, card.Desc, card.Author, card.Play, card.Cover, card.CreateTime,
         card.SecUid, card.AuthorId, card.Avatar, card.Digg, card.Comment, card.Collect, card.Share, card.Width, card.Height,
         card.Qualities, card.Music, card.FriendRecommender, MusicId: card.MusicId, MusicCover: card.MusicCover,
-        DurationMs: card.DurationMs, Liked: card.Liked);
+        DurationMs: card.DurationMs, Liked: card.Liked,
+        MixId: card.MixId, MixName: card.MixName, MixEpisode: card.MixEpisode, MixTotal: card.MixTotal);
 
     private async Task FetchPageAsync()
     {

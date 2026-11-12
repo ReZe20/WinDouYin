@@ -1,4 +1,4 @@
-
+﻿
 using WinDouYin.Contracts;
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
@@ -105,6 +105,13 @@ public sealed partial class FollowingPage : Page
         PageB.CommentUserOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
         PageA.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
         PageB.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
+        // 右侧「合集」页点了某一集：插进本页这本账再跳过去（不 push，面板留在原处）
+        PageA.MixEpisodeSelected += (_, e) => PlayMixEpisode(e.Card);
+        PageB.MixEpisodeSelected += (_, e) => PlayMixEpisode(e.Card);
+
+        // 右侧面板「AI抖音」页的「打开 AI 抖音」：进完整页
+        PageA.AiOpenRequested += (_, _) => Frame.Navigate(typeof(AiPage));
+        PageB.AiOpenRequested += (_, _) => Frame.Navigate(typeof(AiPage));
 
         // 右缘那列播放列表刻度条：钉在本页上（不跟着两页滑），所以只有一枚，点一杠直接交给宿主。
         // 右侧「上下按钮」那一档：两枚箭头只报方向，换台仍走下面那条滚轮/键盘路径。
@@ -143,6 +150,20 @@ public sealed partial class FollowingPage : Page
     }
 
     public FollowingViewModel ViewModel { get; } = new();
+
+    /// <summary>
+    /// 右侧「合集」页点了某一集：交回本页那本账（<see cref="FollowingViewModel.PlayExternal"/>）——
+    /// 已经在账上就直接跳，不在就插到当前条后面。画面走常规换台路，右侧面板不动。
+    /// </summary>
+    private void PlayMixEpisode(VideoCard card)
+    {
+        if (card.Play.Length == 0)
+        {
+            return;
+        }
+
+        ViewModel.PlayExternal(card);
+    }
 
     /// <summary>
     /// 全应用共享的设置视图模型：播放页背景板那层材质经它 x:Bind（与推荐页、<see cref="VideoPage.Settings"/>

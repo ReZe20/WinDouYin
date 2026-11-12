@@ -102,17 +102,29 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <!-- 头：标题括号里直接写服务端的总评论数（取到第一页后才知道）；收起点在右边 -->
+                        <!-- 头：右侧面板四页（评论 / 详情 / AI抖音 / 合集）用 SelectorBar 切——系统控件，
+                             指示条、悬停、键盘左右键都归它的模板。收起点仍在右边同一行。
+                             评论那页的"共 N 条"落在页签名上（取到第一页后才知道），不再单独占一行标题。
+                             合集那页**跟着当前条走**：不在任何合集里时整枚页签收起（代码里设，见 RefreshMixTab）；
+                             它摆在最右，收起时前三页的位置不会跟着动。 -->
                         <Grid Grid.Row="0" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="CommentTitleText"
-                                       x:Uid="MfStage_CommentTitleText"
-                                       Style="{StaticResource SubtitleTextBlockStyle}"
-                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                       VerticalAlignment="Center" />
+                            <SelectorBar x:Name="SideTabs"
+                                         SelectionChanged="OnSideTabChanged">
+                                <SelectorBarItem x:Name="CommentsTab"
+                                                 x:Uid="MfStage_SideTabComments"
+                                                 IsSelected="True" />
+                                <SelectorBarItem x:Name="DetailTab"
+                                                 x:Uid="MfStage_SideTabDetail" />
+                                <SelectorBarItem x:Name="AiTab"
+                                                 x:Uid="MfStage_SideTabAi" />
+                                <SelectorBarItem x:Name="MixTab"
+                                                 x:Uid="MfStage_SideTabMix"
+                                                 Visibility="Collapsed" />
+                            </SelectorBar>
                             <Button Grid.Column="1"
                                     Style="{StaticResource PanelBtnStyle}"
                                     x:Uid="MfStage_CollapseComments"
@@ -124,7 +136,7 @@
                         <!-- 列表：滚到底自动要下一页。临时状态（正在取 / 还没评论）盖在列表中央，
                              取到东西或列表空态结束就收起，不再单独占一行。
                              分享卡来源评论不另造卡：按 cid 找到那一行后移到最上面、卡头显示“置顶”。 -->
-                        <Grid Grid.Row="1">
+                        <Grid x:Name="CommentListHost" Grid.Row="1">
                         <ScrollViewer x:Name="CommentScroll"
                                       VerticalScrollBarVisibility="Auto"
                                       VerticalScrollMode="Auto"
@@ -387,7 +399,7 @@
 
                         <!-- 尾：发评论（Enter 或点"发送"）。输入框与弹幕那格一样用 RichEditBox——
                              只有它能把官方表情图当正文的一部分显示；发送时靠透明标签把码还回来。 -->
-                        <Grid Grid.Row="2" RowSpacing="4">
+                        <Grid x:Name="CommentComposer" Grid.Row="2" RowSpacing="4">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
@@ -517,6 +529,251 @@
                                         Click="OnCommentSendClick" />
                             </Grid>
                             </Grid>
+                        </Grid>
+
+                        <!-- 合集页：与评论页同一块面板，SelectorBar 切过来。
+                             内容是"当前这条视频所属合集"的逐集目录：集号 + 标题 + 时长，一页 15 集、滚到底续页。
+                             点某一集把 aweme_id 抛给宿主去换台（舞台只管一条视频，切条是宿主的账）。
+                             列表不取封面：一行 40px 见方的图位要下 720px 的图，177 集就是几十 MB 的解码。
+                             RowSpan=2：评论页的列表与输入两行都收起来时，这一页正好铺满同一块区域。 -->
+                        <Grid x:Name="MixPage"
+                              Grid.Row="1"
+                              Grid.RowSpan="2"
+                              RowSpacing="12"
+                              Visibility="Collapsed">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <StackPanel Grid.Row="0" Spacing="2">
+                                <TextBlock x:Name="MixPanelTitle"
+                                           Style="{StaticResource BodyStrongTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                           TextWrapping="NoWrap"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="MixPanelSubtitle"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+
+                            <Grid Grid.Row="1">
+                                <ScrollViewer x:Name="MixScroll"
+                                              VerticalScrollBarVisibility="Auto"
+                                              VerticalScrollMode="Auto"
+                                              ViewChanged="OnMixScrollChanged">
+                                    <ItemsControl ItemsSource="{x:Bind MixRows}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="controls:MixEpisodeRow">
+                                                <Button Style="{StaticResource SubtleButtonStyle}"
+                                                        HorizontalAlignment="Stretch"
+                                                        HorizontalContentAlignment="Stretch"
+                                                        Padding="0"
+                                                        MinHeight="0"
+                                                        Margin="0,0,0,2"
+                                                        Tag="{x:Bind Self}"
+                                                        Click="OnMixEpisodeClick">
+                                                    <!-- 行底：正在放的那一集铺一层浅底（与列表选中态同一支），别的行透明。
+                                                         不能直接改 Button 的 Background——悬停底色是它模板里的，盖不过去。 -->
+                                                    <Grid CornerRadius="{ThemeResource ControlCornerRadius}">
+                                                        <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                                Visibility="{x:Bind CurrentVisibility, Mode=OneWay}" />
+
+                                                        <Grid Margin="8" ColumnSpacing="12">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+
+                                                            <!-- 封面：16:9 圆角缩略（104×58）。底子是 ControlFillColorSecondaryBrush + 影片字形，
+                                                                 卡片没封面时就是这个占位块；有图时 Image 盖住它。
+                                                                 右下角时长角标；正在放的那集再压一层暗底 + 播放图标与「播放中」——与官方那一栏同形，
+                                                                 只是材质/圆角/字体全走系统资源。 -->
+                                                            <Border Grid.Column="0"
+                                                                    Width="104"
+                                                                    Height="58"
+                                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                                    CornerRadius="{ThemeResource ControlCornerRadius}">
+                                                                <Grid>
+                                                                    <FontIcon Glyph="&#xE8D6;"
+                                                                              FontSize="18"
+                                                                              HorizontalAlignment="Center"
+                                                                              VerticalAlignment="Center"
+                                                                              Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                                    <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
+                                                                    <!-- 当前集先压暗，时长角标压在它上面（否则角标也被一起压暗） -->
+                                                                    <Border Background="#99000000"
+                                                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                                            Visibility="{x:Bind CurrentVisibility, Mode=OneWay}" />
+                                                                    <Border Background="#B3000000"
+                                                                            CornerRadius="2"
+                                                                            Padding="3,0,3,1"
+                                                                            Margin="0,0,4,4"
+                                                                            HorizontalAlignment="Right"
+                                                                            VerticalAlignment="Bottom">
+                                                                        <TextBlock Text="{x:Bind DurationText}"
+                                                                                   FontSize="9"
+                                                                                   Foreground="White" />
+                                                                    </Border>
+                                                                    <StackPanel HorizontalAlignment="Center"
+                                                                                VerticalAlignment="Center"
+                                                                                Spacing="1"
+                                                                                Visibility="{x:Bind CurrentVisibility, Mode=OneWay}">
+                                                                        <FontIcon Glyph="&#xE768;"
+                                                                                  FontSize="14"
+                                                                                  HorizontalAlignment="Center"
+                                                                                  Foreground="White" />
+                                                                        <TextBlock Text="播放中"
+                                                                                   FontSize="9"
+                                                                                   Foreground="White" />
+                                                                    </StackPanel>
+                                                                </Grid>
+                                                            </Border>
+
+                                                            <StackPanel Grid.Column="1"
+                                                                        Spacing="2"
+                                                                        VerticalAlignment="Center">
+                                                                <TextBlock Text="{x:Bind NumberText}"
+                                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                           TextWrapping="NoWrap" />
+                                                                <TextBlock Text="{x:Bind Title}"
+                                                                           Style="{StaticResource BodyTextBlockStyle}"
+                                                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                                           TextWrapping="Wrap"
+                                                                           MaxLines="2"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                                <StackPanel Orientation="Horizontal"
+                                                                            Spacing="4"
+                                                                            Visibility="{x:Bind DiggVisibility}">
+                                                                    <FontIcon Glyph="&#xEB51;"
+                                                                              FontSize="10"
+                                                                              VerticalAlignment="Center"
+                                                                              Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                                    <TextBlock Text="{x:Bind DiggText}"
+                                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                                </StackPanel>
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </Grid>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+
+                                <TextBlock x:Name="MixStatus"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           TextWrapping="Wrap"
+                                           IsHitTestVisible="False"
+                                           Visibility="Collapsed" />
+                            </Grid>
+                        </Grid>
+
+                        <!-- 详情页：同一条面板的第三页。内容全是舞台已经拿到的字段（作者/时间/四个计数/
+                             时长/分辨率/清晰度/音乐/合集/各种 id），换条时由舞台重新摊一遍，不为一页
+                             静态信息再打请求。RowSpan=2 与合集页同理：评论那两行收起时正好铺满。 -->
+                        <controls:VideoDetailPanel x:Name="DetailPage"
+                                                   Grid.Row="1"
+                                                   Grid.RowSpan="2"
+                                                   Visibility="Collapsed" />
+
+                        <!-- AI抖音页：第四页。账在 AiViewModel.Shared（与左侧导航那页是同一段对话），
+                             这里只做「在面板里问一句」的窄版：最近几轮的问题与正文 + 输入行 + 进完整页的入口。
+                             完整页那套 Markdown 渲染、视频卡、追问、查找条不搬进来——360 宽里塞不下。 -->
+                        <Grid x:Name="AiSidePage"
+                              Grid.Row="1"
+                              Grid.RowSpan="2"
+                              RowSpacing="8"
+                              Visibility="Collapsed">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <ScrollViewer x:Name="AiSideScroll"
+                                          Grid.Row="0"
+                                          VerticalScrollBarVisibility="Auto"
+                                          VerticalScrollMode="Auto">
+                                <ItemsControl ItemsSource="{x:Bind AiTurns}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:AiTurn">
+                                            <StackPanel Spacing="6" Margin="0,0,4,16">
+                                                <TextBlock Text="{x:Bind Question}"
+                                                           Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                           TextWrapping="Wrap"
+                                                           IsTextSelectionEnabled="True" />
+                                                <TextBlock Text="{x:Bind Answer, Mode=OneWay}"
+                                                           Style="{StaticResource BodyTextBlockStyle}"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                           TextWrapping="Wrap"
+                                                           IsTextSelectionEnabled="True" />
+                                                <TextBlock Text="{x:Bind StatusText, Mode=OneWay}"
+                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                           TextWrapping="Wrap"
+                                                           Visibility="{x:Bind StatusVisibility, Mode=OneWay}" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+
+                            <TextBlock x:Name="AiSideEmpty"
+                                       Grid.Row="0"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                       TextAlignment="Center"
+                                       TextWrapping="Wrap"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       IsHitTestVisible="False"
+                                       Visibility="Collapsed" />
+
+                            <Grid Grid.Row="1" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="AiSideInput"
+                                         PlaceholderText="问 AI 抖音…"
+                                         AcceptsReturn="False"
+                                         IsSpellCheckEnabled="False"
+                                         IsTextPredictionEnabled="False"
+                                         KeyDown="OnAiSideInputKeyDown" />
+                                <Button x:Name="AiSideSend"
+                                        Grid.Column="1"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        MinWidth="0"
+                                        Height="32"
+                                        Padding="16,0"
+                                        Content="发送"
+                                        Click="OnAiSideSendClick" />
+                            </Grid>
+
+                            <Button Grid.Row="2"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    HorizontalAlignment="Left"
+                                    MinWidth="0"
+                                    MinHeight="0"
+                                    Padding="0"
+                                    Click="OnAiSideOpenFullClick">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <TextBlock Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                               Text="打开 AI 抖音" />
+                                    <FontIcon FontSize="10"
+                                              Glyph="&#xE8A7;"
+                                              Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                </StackPanel>
+                            </Button>
                         </Grid>
                     </Grid>
                 </Border>

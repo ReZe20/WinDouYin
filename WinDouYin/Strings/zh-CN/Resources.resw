@@ -685,6 +685,18 @@
   <data name="MfStageUno_CommentTitleText.Text" xml:space="preserve">
     <value>评论</value>
   </data>
+  <data name="MfStageUno_SideTabComments.Text" xml:space="preserve">
+    <value>评论</value>
+  </data>
+  <data name="MfStageUno_SideTabDetail.Text" xml:space="preserve">
+    <value>详情</value>
+  </data>
+  <data name="MfStageUno_SideTabAi.Text" xml:space="preserve">
+    <value>AI抖音</value>
+  </data>
+  <data name="MfStageUno_SideTabMix.Text" xml:space="preserve">
+    <value>合集</value>
+  </data>
   <data name="MfStageUno_CollapseComments.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>收起评论</value>
   </data>
@@ -936,6 +948,18 @@
   </data>
   <data name="MfStage_CommentTitleText.Text" xml:space="preserve">
     <value>评论</value>
+  </data>
+  <data name="MfStage_SideTabComments.Text" xml:space="preserve">
+    <value>评论</value>
+  </data>
+  <data name="MfStage_SideTabDetail.Text" xml:space="preserve">
+    <value>详情</value>
+  </data>
+  <data name="MfStage_SideTabAi.Text" xml:space="preserve">
+    <value>AI抖音</value>
+  </data>
+  <data name="MfStage_SideTabMix.Text" xml:space="preserve">
+    <value>合集</value>
   </data>
   <data name="MfStage_CollapseComments.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>收起评论</value>

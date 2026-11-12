@@ -1080,8 +1080,9 @@ public sealed partial class UserProfilePage : Page
     }
 
     /// <summary>
-    /// 点合集卡：官方 /collection/{id}/1 实测就是 302 到 /video/{第一集 id}，所以这里先取逐集列表，
-    /// 再把第一集交给标准视频页，上下文带本页集数——滚轮/连播能在合集里前后走。
+    /// 点合集卡：进合集二级页（官方 /collection/{id}/1 实测就是 302 到 /video/{第一集 id}，没有独立落地页）。
+    /// 这一发取的第一页顺手当 <see cref="SharedVideoArgs.MixSeed"/> 带给二级页：它要拿第一集才能开播，
+    /// 取都取了，别让二级页为同一页再打一发。177 集的续页/缺页由那一页自己按集号补。
     /// 短剧档的内容端点还没验，点了只给说明，不假装能开。
     /// </summary>
     private async void OnMixClick(object sender, RoutedEventArgs e)
@@ -1114,12 +1115,17 @@ public sealed partial class UserProfilePage : Page
                 return;
             }
 
-            List<SharedVideoRef> context = page.Items
-                .Where(static x => x.Card.Id.Length > 0)
-                .Select(static x => new SharedVideoRef(x.Card.Id, null))
-                .ToList();
             MixEpisode first = page.Items[0];
-            if (!Frame.Navigate(typeof(SharedVideoPage), new SharedVideoArgs(VideoEntry.From(first.Card), null, context)))
+            var args = new SharedVideoArgs(VideoEntry.From(first.Card))
+            {
+                MixId = id,
+                MixEpisode = 1,
+                MixTotal = row.MixSource?.UpdatedToEpisode ?? 0,
+                MixSeed = page.Items,
+                AutoOpenMix = true,   // 点的是合集：进页右边那本目录当场铺开
+            };
+
+            if (!Frame.Navigate(typeof(SharedVideoPage), args))
             {
                 ShowTip("合集打开失败");
                 MfLog.Write("app: 合集点开后导航失败 " + id);

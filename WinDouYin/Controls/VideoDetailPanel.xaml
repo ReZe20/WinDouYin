@@ -1,0 +1,62 @@
+<UserControl
+    x:Class="WinDouYin.Controls.VideoDetailPanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:WinDouYin.Controls"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <!-- 右侧面板「详情」页：这条视频的元信息。
+         只读、不取数——舞台上本来就有这些字段（作者/时间/四个计数/时长/分辨率/清晰度/音乐/合集/ID），
+         换条时由舞台重新摊一遍，不为一页静态信息再打请求。
+         全部走系统样式与 ThemeResource，不写死颜色；值可选中复制（ID 这类东西总有人要拷）。 -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                  VerticalScrollMode="Auto"
+                  Padding="0,2,4,2">
+        <StackPanel Spacing="10">
+            <TextBlock x:Name="TitleText"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                       TextWrapping="Wrap"
+                       IsTextSelectionEnabled="True"
+                       Visibility="Collapsed" />
+
+            <Border x:Name="TitleDivider"
+                    Height="1"
+                    Background="{ThemeResource CardStrokeColorDefaultBrush}"
+                    Visibility="Collapsed" />
+
+            <ItemsControl ItemsSource="{x:Bind Rows}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="controls:VideoDetailRow">
+                        <Grid ColumnSpacing="12" Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="62" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{x:Bind Label}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="NoWrap"
+                                       VerticalAlignment="Top"
+                                       Margin="0,2,0,0" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{x:Bind Value}"
+                                       Style="{StaticResource BodyTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                       TextWrapping="Wrap"
+                                       IsTextSelectionEnabled="True" />
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <TextBlock x:Name="EmptyText"
+                       Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                       TextWrapping="Wrap"
+                       Visibility="Collapsed" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

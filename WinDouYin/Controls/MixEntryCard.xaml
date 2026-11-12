@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="WinDouYin.Controls.MixEntryCard"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <!-- 合集入口条：这条视频属于某个合集时，摆在信息区最下面（标题之下）的一行。
+         整条是**一枚原生 Button**：悬停/按下/键盘焦点/无障碍全归 DefaultButtonStyle 那套系统模板，
+         这里只做三件事——Padding 收窄、底换成浮层统一那支 LayerFillColor、圆角/描边用
+         OverlayCornerRadius / CardStrokeColor；**不写死任何颜色**，深浅主题跟系统走。
+         一行怎么挤：图标 20 · 合集名（占满剩下的、超了省略）· 进度（不截，永远完整）· chevron。
+         不给封面：mix_info.cover_url 实测 720×720，为一枚 20px 的图标位下 50KB 图不划算，
+         换台时也少一条取图链。
+         底色为什么是 LayerFillColor 而不是 AcrylicInApp：视频画面是 MediaPlayerElement 的独立合成层，
+         应用内 Acrylic 采样的是窗口后面的内容、采不到视频，在画面上它就是半透明纯色；
+         LayerFillColor 是系统给浮出面板（Flyout/ContentDialog 上层）那支半透明面板色，
+         在画面上同样干净，且是"这一条本来就是浮层"的正名分画刷。
+         （封面糊图那一版试过，Image 会参与测量把条撑高盖住画面、画刷版观感又太花，2026-11-12 都退了。） -->
+    <UserControl.Resources>
+        <Style x:Key="MixEntryCardButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Background" Value="{ThemeResource LayerFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
+        </Style>
+    </UserControl.Resources>
+
+    <Button x:Name="Card"
+            Style="{StaticResource MixEntryCardButtonStyle}"
+            Visibility="Collapsed"
+            Click="OnCardClick">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 图标：用 Symbol 枚举而不是裸 Glyph 字符串，字形由系统枚举在编译期校验；
+                 尺寸走图标自身（20），SymbolIcon 没有 FontSize。 -->
+            <SymbolIcon Grid.Column="0"
+                        Symbol="List"
+                        Margin="0,0,6,0"
+                        VerticalAlignment="Center"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+            <!-- 合集名：占满中间那一格，长了从这里截（进度与 chevron 一个字都不少） -->
+            <TextBlock x:Name="TitleText"
+                       Grid.Column="1"
+                       FontFamily="Microsoft YaHei"
+                       FontSize="13"
+                       FontWeight="SemiBold"
+                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                       TextWrapping="NoWrap"
+                       TextTrimming="CharacterEllipsis"
+                       MaxLines="1"
+                       VerticalAlignment="Center" />
+
+            <!-- 进度：「· 第 5 集 / 共 177 集」（分隔点由 Refresh 拼，两段都有才加） -->
+            <TextBlock x:Name="ProgressText"
+                       Grid.Column="2"
+                       FontFamily="Microsoft YaHei"
+                       FontSize="12"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       TextWrapping="NoWrap"
+                       MaxLines="1"
+                       Margin="6,0,0,0"
+                       VerticalAlignment="Center" />
+
+            <FontIcon Grid.Column="3"
+                      Glyph="&#xE76C;"
+                      FontSize="10"
+                      Margin="6,0,0,0"
+                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                      VerticalAlignment="Center" />
+        </Grid>
+    </Button>
+</UserControl>

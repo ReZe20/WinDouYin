@@ -1,4 +1,4 @@
-
+﻿
 using WinDouYin.Contracts;
 using WinDouYin.Service;
 using System.ComponentModel;
@@ -144,6 +144,14 @@ public sealed partial class ForYouPage : Page
         PageB.CommentUserOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
         PageA.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
         PageB.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
+
+        // 右侧「合集」页点了某一集：插进推荐流这本账再跳过去（本页不 push，面板还在原处）
+        PageA.MixEpisodeSelected += (_, e) => PlayMixEpisode(e.Card);
+        PageB.MixEpisodeSelected += (_, e) => PlayMixEpisode(e.Card);
+
+        // 右侧面板「AI抖音」页的「打开 AI 抖音」：进完整页（与左侧导航同一个落点）
+        PageA.AiOpenRequested += (_, _) => Frame.Navigate(typeof(AiPage));
+        PageB.AiOpenRequested += (_, _) => Frame.Navigate(typeof(AiPage));
 
         // 作者作品栏：点一条作品 / 栏头那枚「播放作者作品列表」＝ push 二级页（视频列表换成该作者的作品）；
         // 栏头作者那一行＝进主页，×＝收栏。
@@ -310,7 +318,9 @@ public sealed partial class ForYouPage : Page
         item.Author, item.Desc, item.Avatar, RelativeTime.Format(item.CreateTime),
         item.Digg, item.Comment, item.Collect, item.Share, item.Qualities, item.Music,
         item.AuthorId, item.SecUid, item.FriendRecommender,
-        MusicId: item.MusicId, MusicCover: item.MusicCover);
+        MusicId: item.MusicId, MusicCover: item.MusicCover,
+        MixId: item.MixId, MixName: item.MixName, MixEpisode: item.MixEpisode, MixTotal: item.MixTotal,
+        DurationMs: item.DurationMs);
 
     private static bool IsShowing(VideoPage page, VideoItem item) =>
         string.Equals(page.ItemId, item.Id, StringComparison.Ordinal);
@@ -1015,6 +1025,22 @@ public sealed partial class ForYouPage : Page
         {
             MfLog.Write("app: 作者作品页导航失败 " + Works.SecUid);
         }
+    }
+
+    // ===== 右侧「合集」页点某一集 =====
+
+    /// <summary>
+    /// 合集目录里点了某一集：交回推荐流那本账（<see cref="ForYouViewModel.PlayExternal"/>）——
+    /// 不在这条流里就插到当前条后面再跳，已经在账上就直接跳。画面走常规换台路，右侧面板不动。
+    /// </summary>
+    private void PlayMixEpisode(VideoCard card)
+    {
+        if (card.Play.Length == 0)
+        {
+            return;
+        }
+
+        ViewModel.PlayExternal(card);
     }
 
     /// <summary>
