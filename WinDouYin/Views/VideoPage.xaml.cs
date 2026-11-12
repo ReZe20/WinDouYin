@@ -306,6 +306,9 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
 
     public void CloseCommentsPanel() => Stage.CloseCommentsPanel();
 
+    /// <summary>展开右侧面板并切到「合集」页（合集二级页进门时用； stage 里那本账按 MixId 自己认）。</summary>
+    public void OpenMixPanel() => Stage.OpenMixPanel();
+
     /// <summary>宿主离场：松开播放源与订阅（锁屏式的幕外页不再偷偷装载）。</summary>
     public void Suspend()
     {
@@ -367,4 +370,18 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
 
     private void OnMusicOpen(object sender, Controls.MfStageControl.MusicOpenEventArgs e) =>
         MusicOpenRequested?.Invoke(this, e);
+
+    /// <summary>
+    /// 右侧「合集」页点了某一集（舞台回抛的）。本页手里没有 Frame、也不持有播放列表账，
+    /// 原样上抛给宿主——换条是宿主的事（推荐流插一条、合集页按集号跳）。
+    /// </summary>
+    public event EventHandler<Controls.MfStageControl.MixEpisodeEventArgs>? MixEpisodeSelected;
+
+    private void OnMixEpisodeSelected(object sender, Controls.MfStageControl.MixEpisodeEventArgs e) =>
+        MixEpisodeSelected?.Invoke(this, e);
+
+    /// <summary>右侧「AI抖音」页点了「打开 AI 抖音」：本页没有 Frame，原样上抛给宿主去导航。</summary>
+    public event EventHandler? AiOpenRequested;
+
+    private void OnAiOpen(object sender, EventArgs e) => AiOpenRequested?.Invoke(this, e);
 }

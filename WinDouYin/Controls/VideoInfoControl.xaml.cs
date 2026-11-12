@@ -1,4 +1,4 @@
-
+﻿
 using WinDouYin.Contracts;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -104,6 +104,20 @@ public sealed partial class VideoInfoControl : UserControl
         typeof(VideoInfoControl),
         new PropertyMetadata(0, OnDataChanged));
 
+    /// <summary>合集入口卡的标题（合集名）：空串 = 这条不在合集里，整卡不摆。</summary>
+    public static readonly DependencyProperty MixTitleProperty = DependencyProperty.Register(
+        nameof(MixTitle),
+        typeof(string),
+        typeof(VideoInfoControl),
+        new PropertyMetadata(string.Empty, OnDataChanged));
+
+    /// <summary>合集入口卡的副行（「第 5 集 / 共 177 集」）：空串时那一行不占位。</summary>
+    public static readonly DependencyProperty MixProgressProperty = DependencyProperty.Register(
+        nameof(MixProgress),
+        typeof(string),
+        typeof(VideoInfoControl),
+        new PropertyMetadata(string.Empty, OnDataChanged));
+
     public VideoInfoControl()
     {
         InitializeComponent();
@@ -170,6 +184,25 @@ public sealed partial class VideoInfoControl : UserControl
 
     /// <summary>点了上一张/下一张：方向 -1 / +1，交给舞台翻页。</summary>
     public event EventHandler<int>? ImageStepRequested;
+
+    /// <summary>合集入口卡的标题（合集名）；空串 = 这条不在合集里，整卡不摆。</summary>
+    public string? MixTitle
+    {
+        get => (string?)GetValue(MixTitleProperty);
+        set => SetValue(MixTitleProperty, value);
+    }
+
+    /// <summary>合集入口卡的副行（「第 5 集 / 共 177 集」）；空串时那一行不占位。</summary>
+    public string? MixProgress
+    {
+        get => (string?)GetValue(MixProgressProperty);
+        set => SetValue(MixProgressProperty, value);
+    }
+
+    /// <summary>点了合集那张卡：交给宿主开合集（控件自己不导航，与作者头像、音频块同一个口径）。</summary>
+    public event EventHandler? MixOpenRequested;
+
+    private void OnMixInvoked(object? sender, EventArgs e) => MixOpenRequested?.Invoke(this, EventArgs.Empty);
 
     private void OnImagePrevClick(object sender, RoutedEventArgs e) => ImageStepRequested?.Invoke(this, -1);
 
@@ -356,6 +389,10 @@ public sealed partial class VideoInfoControl : UserControl
         string friend = FriendRecommender ?? string.Empty;
         FriendLine.Text = friend.Length > 0 ? "朋友 " + friend + " 推荐" : string.Empty;
         FriendLine.Visibility = friend.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        // 合集卡：这条不在合集里就整卡不摆（连按钮的悬停底都不留）
+        MixEntry.Title = MixTitle ?? string.Empty;
+        MixEntry.Progress = MixProgress ?? string.Empty;
 
         string desc = Desc ?? string.Empty;
         bool descChanged = !string.Equals(desc, _descSeen, StringComparison.Ordinal);

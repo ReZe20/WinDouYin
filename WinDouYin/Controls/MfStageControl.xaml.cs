@@ -1,4 +1,5 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -297,6 +298,37 @@ public sealed partial class MfStageControl : UserControl
         typeof(string),
         typeof(MfStageControl),
         new PropertyMetadata(null, OnInfoChanged));
+
+    // 时长（毫秒）：右侧「详情」页那一行；0 = 不知道，整行不摆（图文帖、拆台的卡片）
+    public static readonly DependencyProperty DurationMsProperty = DependencyProperty.Register(
+        nameof(DurationMs),
+        typeof(int),
+        typeof(MfStageControl),
+        new PropertyMetadata(0, OnInfoChanged));
+
+    // 合集归属：MixId 只在点那张卡时回抛宿主（不需要回调），另两枚是卡上的两行文案（走信息区）。
+    public static readonly DependencyProperty MixIdProperty = DependencyProperty.Register(
+        nameof(MixId),
+        typeof(string),
+        typeof(MfStageControl),
+        new PropertyMetadata(string.Empty, OnMixIdChanged));
+    public static readonly DependencyProperty MixTitleProperty = DependencyProperty.Register(
+        nameof(MixTitle),
+        typeof(string),
+        typeof(MfStageControl),
+        new PropertyMetadata(string.Empty, OnInfoChanged));
+    public static readonly DependencyProperty MixProgressProperty = DependencyProperty.Register(
+        nameof(MixProgress),
+        typeof(string),
+        typeof(MfStageControl),
+        new PropertyMetadata(string.Empty, OnInfoChanged));
+
+    // 当前这条在合集里的集号（1 基，0 = 不知道）：合集页靠它从当前那一页铺起，而不是永远从第 1 集铺
+    public static readonly DependencyProperty MixEpisodeProperty = DependencyProperty.Register(
+        nameof(MixEpisode),
+        typeof(int),
+        typeof(MfStageControl),
+        new PropertyMetadata(0, OnMixIdChanged));
     public static readonly DependencyProperty TimeTextProperty = DependencyProperty.Register(
         nameof(TimeText),
         typeof(string),
@@ -629,6 +661,41 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>评论面板那几行（点评论按钮时现铺；滚到底续页）。</summary>
     public System.Collections.ObjectModel.ObservableCollection<ViewModels.CommentRowViewModel> CommentRows { get; } = [];
 
+    /// <summary>
+    /// 右侧面板「合集」页那几行（切到合集页时现铺，滚到底续页）。
+    /// 一页 15 集：与 <c>mix/aweme</c> 的页边界对齐（cursor 是"已消费集数"）。
+    /// </summary>
+    private readonly System.Collections.ObjectModel.ObservableCollection<MixEpisodeRow> _mixRows = [];
+
+    /// <summary>XAML 里那张列表绑它（集合本身会通知增删，不用重建 ItemsSource）。</summary>
+    public System.Collections.ObjectModel.ObservableCollection<MixEpisodeRow> MixRows => _mixRows;
+
+    private const int MixPageSize = 15;
+
+    /// <summary>右侧面板的那几页（SelectorBar 上的页签顺序：评论 / 详情 / AI抖音 / 合集）。</summary>
+    private enum SidePage
+    {
+        Comments,
+        Detail,
+        Ai,
+        Mix,
+    }
+
+    /// <summary>面板此刻停在哪一页。合集页签会被收起，用它在收起时判断"要不要把面板叫回评论页"。</summary>
+    private SidePage _sidePage = SidePage.Comments;
+
+    /// <summary>「AI抖音」页绑的最近几轮（镜像自 <see cref="ViewModels.AiViewModel.Shared"/> 的 Turns）。</summary>
+    private readonly System.Collections.ObjectModel.ObservableCollection<ViewModels.AiTurn> _aiTurns = [];
+
+    /// <summary>XAML 里那张列表绑它。</summary>
+    public System.Collections.ObjectModel.ObservableCollection<ViewModels.AiTurn> AiTurns => _aiTurns;
+
+    /// <summary>AI 页最多摊几轮（再往前翻就进完整页）。</summary>
+    private const int AiSideMaxTurns = 6;
+
+    /// <summary>流式时把 AI 页滚到底的那台表：只在页签停在 AI 页、且还在流式时跑。</summary>
+    private DispatcherQueueTimer? _aiSideScroll;
+
     /// <summary>正在发的评论点赞（按 cid 挡重入：连点两下别发两发相反的写）。</summary>
     private readonly HashSet<string> _commentLikeBusy = new(StringComparer.Ordinal);
 
@@ -666,6 +733,15 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>服务端说这条视频一共有多少条评论（-1 = 还没取到）。</summary>
     private int _commentTotal = -1;
+
+    /// <summary>右侧面板「合集」页：装的是哪个合集、续页游标、还有没有下一页、这一发在不在飞。</summary>
+    private string _mixPanelFor = string.Empty;
+    private long _mixPanelCursor;
+    private bool _mixPanelHasMore;
+    private bool _mixPanelLoading;
+
+    /// <summary>这一本合集取回第一页后还要不要滚到「播放中」那一行（按集号定位时置一次，滚完清掉）。</summary>
+    private bool _mixScrollToCurrent;
 
     /// <summary>正在续取"更多回复"的评论行（按一级 cid 挡重入）。</summary>
     private readonly HashSet<string> _replyMoreLoading = new(StringComparer.Ordinal);
@@ -907,6 +983,17 @@ public sealed partial class MfStageControl : UserControl
         _toastTimer.IsRepeating = false;
         _toastTimer.Tick += (_, _) => StageToast.Visibility = Visibility.Collapsed;
 
+        // 右侧「AI抖音」页：账与完整页是同一段（AiViewModel.Shared），这里只镜像最近几轮；
+        // 流式增长时靠下面这台表把视口跟到底，只在页签停在 AI 页且还在流式时跑
+        ViewModels.AiViewModel.Shared.Turns.CollectionChanged += OnAiTurnsChanged;
+        _aiSideScroll = _ui.CreateTimer();
+        _aiSideScroll.Interval = TimeSpan.FromMilliseconds(150);
+        _aiSideScroll.IsRepeating = true;
+        _aiSideScroll.Tick += (_, _) => OnAiSideScrollTick();
+
+        // 页签的初始形状：合集那枚跟着当前条走（XAML 里先收着，MixId 一到就摆出来）
+        RefreshMixTab();
+
         // 评论区的资料卡：悬停头像/昵称满 UserCardOpenDelayMs 才弹，离开 260ms 才收——扫过去与来回挪都不闪
         _userCardOpenTimer = _ui.CreateTimer();
         _userCardOpenTimer.Interval = TimeSpan.FromMilliseconds(UserCardOpenDelayMs);
@@ -967,6 +1054,9 @@ public sealed partial class MfStageControl : UserControl
 
         // 作者行“图文”胶囊右侧的上一张/下一张：舞台负责真正翻页。
         Info.ImageStepRequested += (_, direction) => NavigateImage(direction);
+
+        // 合集那一条：直接把右侧面板切到「合集」页——面板就在本控件里，不用惊动宿主。
+        Info.MixOpenRequested += (_, _) => OpenMixPanel();
 
         // 图文自动切换的表：每落到一张静态图上起一发，翻页/换帖/拆台都会重摆或停掉
         _imageDwell = _ui.CreateTimer();
@@ -1196,6 +1286,10 @@ public sealed partial class MfStageControl : UserControl
         _watchLastMs = 0;
         _loadWatch?.Stop();
 
+        // AI 页那台滚底表与共享对话的订阅一起收掉（舞台换页后还会回来，别叠两发）
+        _aiSideScroll?.Stop();
+        ViewModels.AiViewModel.Shared.Turns.CollectionChanged -= OnAiTurnsChanged;
+
         // 拆台时幕布可能还盖着：把揭幕表停掉并当场复位，别让它在页面拆完之后
         // 回来操作已经失效的控件（也别把 Opacity=0 留到下一次 Rearm）。
         _revealTimer?.Stop();
@@ -1400,6 +1494,41 @@ public sealed partial class MfStageControl : UserControl
         set => SetValue(AuthorProperty, value);
     }
 
+    /// <summary>时长（毫秒）：右侧「详情」页那一行；0 = 不知道。</summary>
+    public int DurationMs
+    {
+        get => (int)GetValue(DurationMsProperty);
+        set => SetValue(DurationMsProperty, value);
+    }
+
+    /// <summary>这条视频所属合集的 mix_id：空 = 不在合集里（信息区那一行不摆，点了也无处可去）。</summary>
+    public string? MixId
+    {
+        get => (string?)GetValue(MixIdProperty);
+        set => SetValue(MixIdProperty, value);
+    }
+
+    /// <summary>合集那张卡的标题（合集名）：空 = 不在合集里（整卡不摆，点了也无处可去）。</summary>
+    public string? MixTitle
+    {
+        get => (string?)GetValue(MixTitleProperty);
+        set => SetValue(MixTitleProperty, value);
+    }
+
+    /// <summary>合集那张卡的副行（「第 5 集 / 共 177 集」）：条目这边排好传进来，控件不重算。</summary>
+    public string? MixProgress
+    {
+        get => (string?)GetValue(MixProgressProperty);
+        set => SetValue(MixProgressProperty, value);
+    }
+
+    /// <summary>当前这条在合集里的集号（1 基；0 = 不知道）。合集页按它对齐到当前那一页。</summary>
+    public int MixEpisode
+    {
+        get => (int)GetValue(MixEpisodeProperty);
+        set => SetValue(MixEpisodeProperty, value);
+    }
+
     /// <summary>这条作品的 BGM 地址（图文帖出声用；视频条目的音轨在流里，给了也不用）。</summary>
     public string? Music
     {
@@ -1550,6 +1679,9 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>点了音频入口块：把 music_id 回抛给宿主去开音乐页（控件自己不导航）。</summary>
     public event EventHandler<MusicOpenEventArgs>? MusicOpenRequested;
 
+    /// <summary>右侧「合集」页点了某一集：宿主拿 aweme_id 换条（舞台只管一条视频，换条是宿主的账）。</summary>
+    public event EventHandler<MixEpisodeEventArgs>? MixEpisodeSelected;
+
     /// <summary>
     /// 点了评论区里某个人的头像或昵称（一级评论、回复、置顶的来源评论都走这一发）：
     /// 把要开的人回抛给宿主。与作者头像同一个口径——控件手里没有 Frame，导航归宿主。
@@ -1628,9 +1760,43 @@ public sealed partial class MfStageControl : UserControl
         stage.Info.Desc = stage.Desc;
         stage.Info.FriendRecommender = stage.FriendRecommender;
         stage.Info.IsImagePost = IsImagePostSource(stage.Source);
+        stage.Info.MixTitle = stage.MixTitle;
+        stage.Info.MixProgress = stage.MixProgress;
+
+        // 停在详情页时跟着换条重摊一遍；别的页面上不动它（切过去时 ApplySidePage 会补）
+        if (stage._sidePage == SidePage.Detail)
+        {
+            stage.RefreshDetailPage();
+        }
     }
 
     private static void OnRailChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) => ((MfStageControl)d).RefreshRail();
+
+    /// <summary>
+    /// 换到另一条视频（MixId 变了）：合集页那一本账整本作废——游标、行、认账的 id 全清。
+    /// 面板正停在合集页就当场重取，否则等用户切过去再取（<see cref="EnsureMixPage"/> 认账）。
+    /// </summary>
+    private static void OnMixIdChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var stage = (MfStageControl)d;
+        stage._mixPanelFor = string.Empty;
+        stage._mixRows.Clear();
+        stage._mixPanelCursor = 0;
+        stage._mixPanelHasMore = true;
+        stage._mixScrollToCurrent = false;
+
+        // 页签跟着当前条走：不在合集里就整枚收起（这一步会把停在合集页的面板叫回评论页）
+        stage.RefreshMixTab();
+
+        // XAML 落位那一拍字段可能还没赋值（见 ApplySidePage 的同一条守卫）
+        if (stage.SideTabs is not null
+            && stage.CommentSplit is not null
+            && stage.CommentSplit.IsPaneOpen
+            && ReferenceEquals(stage.SideTabs.SelectedItem, stage.MixTab))
+        {
+            stage.EnsureMixPage();
+        }
+    }
 
     /// <summary>音频入口块跟着 music_id/封面走：有 id 才摆，有封面放封面、没封面露音符字形。</summary>
     private static void OnMusicTileChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -1671,9 +1837,15 @@ public sealed partial class MfStageControl : UserControl
         _ = LoadAvatarAsync();
     }
 
-    /// <summary>评论面板的标题：括号里只写服务端总评论数；还没取到时先写"评论"。</summary>
-    private void ApplyCommentTotal() =>
-        CommentTitleText.Text = _commentTotal >= 0 ? $"评论（{CountText.Format(_commentTotal)}）" : "评论";
+    /// <summary>评论页签的文案：带上服务端总评论数；还没取到时只写页签名本身。</summary>
+    private void ApplyCommentTotal()
+    {
+        // 页签名带上服务端的总评论数（取到第一页后才知道）；没有数就只写页签名本身
+        string commentsLabel = Strings.Get("MfStage_SideTabComments/Text");
+        CommentsTab.Text = _commentTotal >= 0
+            ? $"{commentsLabel} {CountText.Format(_commentTotal)}"
+            : commentsLabel;
+    }
 
     /// <summary>列表上的临时状态（正在取 / 还没评论）；空字符串就收起，不占布局。</summary>
     private void SetCommentStatus(string text)
@@ -6413,7 +6585,17 @@ public sealed partial class MfStageControl : UserControl
         }
 
         double layerWidth = DanmakuLayer.ActualWidth;
+        double layerHeight = DanmakuLayer.ActualHeight;
         double laneHeight = DanmakuFontSize() + 10;
+
+        // 指针不在这一层里就当没指着。右侧评论面板是同一条 SplitView 的另一棵子树，
+        // Pane 上的移动/点击也会冒到 Root（那里挂的是 handledEventsToo），坐标换算到本层后
+        // x 已经越过右边界；而刚进场那条弹幕的 x 从右边界外起算、右缘能伸进 Pane 里，
+        // 不加这道界限，鼠标在页签/列表上划一下就会把某条弹幕钉住点亮（点一下还会弹操作面板）。
+        if (p.X < 0 || p.Y < 0 || p.X > layerWidth || p.Y > layerHeight)
+        {
+            return null;
+        }
 
         for (int i = _danmakuRuns.Count - 1; i >= 0; i--)
         {
@@ -6870,6 +7052,9 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private void SwitchItem(string id)
     {
+        // 合集列表里"播放中"那一行的标记跟着换条走（列表可能还没取回来，遍历是空的也无妨）
+        SyncMixCurrent(id);
+
         if (_collectFlyout.IsOpen)
         {
             _collectClosingVideoId = _collectFlyoutVideoId;
@@ -7900,6 +8085,13 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>评论按钮：面板开着的就收起，没开的就展开并取第一页。</summary>
     private void OnCommentClick(object sender, RoutedEventArgs e)
     {
+        // 面板开着但停在别的页（详情 / AI / 合集）：这一下是把评论叫出来，不是收起（收起由右上角那枚 × 负责）
+        if (CommentSplit.IsPaneOpen && _sidePage != SidePage.Comments)
+        {
+            SetCommentPanel(true);
+            return;   // 只是切页签，不算用户改了开合，不写记忆
+        }
+
         bool open = !CommentSplit.IsPaneOpen;
         SetCommentPanel(open);
         AppSettings().CommentsPaneOpen = open;   // 只有用户亲手点的这一下写进记忆
@@ -7920,6 +8112,9 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>外部宿主（分享卡详情页）进门就把评论面板展开：用户点分享卡多半是来看评论的。</summary>
     public void OpenCommentsPanel() => SetCommentPanel(true);
+
+    /// <summary>信息区那条合集上点了一下：展开右侧面板并切到「合集」页（面板在本控件里，不走导航）。</summary>
+    public void OpenMixPanel() => SetCommentPanel(true, SidePage.Mix);
 
     /// <summary>评论面板开合真的变了：宿主拿它把开合状态持久化到另一页（推荐页两页轮流上场）。</summary>
     public event EventHandler<bool>? CommentsPaneChanged;
@@ -8279,17 +8474,28 @@ public sealed partial class MfStageControl : UserControl
     /// 开合与挤压动画交给 SplitView 内联模式（2026-10-17 按用户要求换成 SplitView.Pane）：
     /// 面板从右滑入、内容整体让位（模板自带 0.2s 样条），不再手改 Margin。
     /// </summary>
-    private void SetCommentPanel(bool open)
+    /// <summary>
+    /// 开合右侧面板。<paramref name="mixPage"/>=true 时顺便把页签切到「合集」。
+    /// 面板本来就开着也要切（用户可能在评论页上点了信息区那条合集）。
+    /// </summary>
+    private void SetCommentPanel(bool open, SidePage page = SidePage.Comments)
     {
         if (_tornDown)
         {
             return;
         }
 
+        bool comments = page == SidePage.Comments;
+        if (open)
+        {
+            SelectSidePage(page);
+        }
+
         if (open == CommentSplit.IsPaneOpen)
         {
-            // 缓存页回场/换条后重开：面板还开着，但账面是上一条的（SwitchItem 已把行清空），重取第一页
-            if (open && !string.Equals(_commentFor, ItemId ?? string.Empty, StringComparison.Ordinal))
+            // 缓存页回场/换条后重开：面板还开着，但账面是上一条的（SwitchItem 已把行清空），重取第一页。
+            // 只有评论页要重取——合集页那一本自己按 MixId 认账。
+            if (open && comments && !string.Equals(_commentFor, ItemId ?? string.Empty, StringComparison.Ordinal))
             {
                 CommentScroll.ChangeView(null, 0, null, true);
                 _commentCursor = 0;
@@ -8304,14 +8510,17 @@ public sealed partial class MfStageControl : UserControl
         if (open)
         {
             CommentScroll.ChangeView(null, 0, null, true);
-            if (!string.Equals(_commentFor, ItemId ?? string.Empty, StringComparison.Ordinal))
+            if (comments && !string.Equals(_commentFor, ItemId ?? string.Empty, StringComparison.Ordinal))
             {
                 _commentCursor = 0;
                 _commentHasMore = true;
                 _ = LoadCommentsAsync(reset: true);
             }
 
-            _ = EnsurePinnedCommentLoadedAsync();
+            if (comments)
+            {
+                _ = EnsurePinnedCommentLoadedAsync();
+            }
         }
         else
         {
@@ -8319,6 +8528,444 @@ public sealed partial class MfStageControl : UserControl
         }
 
         CommentsPaneChanged?.Invoke(this, open);
+    }
+
+    // ===== 右侧面板的四页（评论 / 详情 / AI抖音 / 合集） =====
+
+    /// <summary>页签切到哪一页（面板开不开由调用方管；这里只落页签与各页的显隐）。</summary>
+    private void SelectSidePage(SidePage page)
+    {
+        SelectorBarItem target = page switch
+        {
+            SidePage.Mix => MixTab,
+            SidePage.Detail => DetailTab,
+            SidePage.Ai => AiTab,
+            _ => CommentsTab,
+        };
+
+        if (SideTabs is not null && !ReferenceEquals(SideTabs.SelectedItem, target))
+        {
+            SideTabs.SelectedItem = target;   // 会再触发 OnSideTabChanged
+        }
+
+        ApplySidePage(page);
+    }
+
+    private void OnSideTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args) =>
+        ApplySidePage(CurrentSidePage);
+
+    /// <summary>页签现在指着哪一页（按控件认，不另记一笔——两处账容易走岔）。</summary>
+    private SidePage CurrentSidePage =>
+        ReferenceEquals(SideTabs?.SelectedItem, MixTab) ? SidePage.Mix
+        : ReferenceEquals(SideTabs?.SelectedItem, DetailTab) ? SidePage.Detail
+        : ReferenceEquals(SideTabs?.SelectedItem, AiTab) ? SidePage.Ai
+        : SidePage.Comments;
+
+    /// <summary>
+    /// 各页的显隐。评论页 = 列表 + 输入两行；详情 / AI / 合集三页都 RowSpan=2 盖在同一块区域上，
+    /// 所以切页时把评论那两行收掉，选中的那一页自然铺满。
+    /// </summary>
+    private void ApplySidePage(SidePage page)
+    {
+        if (CommentListHost is null || CommentComposer is null || MixPage is null
+            || DetailPage is null || AiSidePage is null)
+        {
+            return;
+        }
+
+        _sidePage = page;
+        bool comments = page == SidePage.Comments;
+        CommentListHost.Visibility = comments ? Visibility.Visible : Visibility.Collapsed;
+        CommentComposer.Visibility = comments ? Visibility.Visible : Visibility.Collapsed;
+        MixPage.Visibility = page == SidePage.Mix ? Visibility.Visible : Visibility.Collapsed;
+        DetailPage.Visibility = page == SidePage.Detail ? Visibility.Visible : Visibility.Collapsed;
+        AiSidePage.Visibility = page == SidePage.Ai ? Visibility.Visible : Visibility.Collapsed;
+
+        switch (page)
+        {
+            case SidePage.Mix:
+                EnsureMixPage();
+                break;
+            case SidePage.Detail:
+                RefreshDetailPage();
+                break;
+            case SidePage.Ai:
+                RefreshAiPage();
+                break;
+        }
+
+        // 自动滚底那台表只在 AI 页上跑
+        if (page == SidePage.Ai)
+        {
+            StartAiSideScroll();
+        }
+        else
+        {
+            _aiSideScroll?.Stop();
+        }
+    }
+
+    /// <summary>
+    /// 合集页签跟着当前条走：不在任何合集里就整枚收起（并清掉那一页的账）。
+    /// 面板正停在合集页时把它叫回评论页——不能把用户留在一枚已经收起的页签上。
+    /// </summary>
+    private void RefreshMixTab()
+    {
+        if (MixTab is null)
+        {
+            return;
+        }
+
+        bool has = (MixId ?? string.Empty).Length > 0;
+        MixTab.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!has)
+        {
+            _mixPanelFor = string.Empty;
+            _mixRows.Clear();
+            if (_sidePage == SidePage.Mix && CommentSplit is not null && CommentSplit.IsPaneOpen)
+            {
+                SelectSidePage(SidePage.Comments);
+            }
+        }
+    }
+
+    /// <summary>详情页：把舞台手上已有的字段摊成「标签 / 值」，不取数。</summary>
+    private void RefreshDetailPage()
+    {
+        if (DetailPage is null)
+        {
+            return;
+        }
+
+        string author = Author ?? string.Empty;
+        string mixTitle = MixTitle ?? string.Empty;
+        string mixProgress = MixProgress ?? string.Empty;
+        string mix = mixTitle.Length == 0
+            ? string.Empty
+            : mixProgress.Length > 0 ? $"{mixTitle} · {mixProgress}" : mixTitle;
+
+        DetailPage.SetContent(
+            Desc ?? string.Empty,
+            [
+                new VideoDetailRow("作者", author.Length > 0 ? "@" + author : string.Empty),
+                new VideoDetailRow("发布", TimeText ?? string.Empty),
+                new VideoDetailRow("时长", FormatDuration(DurationMs)),
+                new VideoDetailRow("分辨率", VideoWidth > 0 && VideoHeight > 0 ? $"{VideoWidth} × {VideoHeight}" : string.Empty),
+                new VideoDetailRow("清晰度", QualityLine()),
+                new VideoDetailRow("点赞", FormatExact(DiggRaw)),
+                new VideoDetailRow("评论", FormatExact(CommentRaw)),
+                new VideoDetailRow("收藏", FormatExact(CollectRaw)),
+                new VideoDetailRow("分享", FormatExact(ShareRaw)),
+                new VideoDetailRow("音乐", Music ?? string.Empty),
+                new VideoDetailRow("合集", mix),
+                new VideoDetailRow("视频 ID", ItemId ?? string.Empty),
+                new VideoDetailRow("作者 ID", AuthorId ?? string.Empty),
+                new VideoDetailRow("sec_uid", AuthorSecUid ?? string.Empty),
+            ]);
+    }
+
+    /// <summary>毫秒 → 「01:23」/「1:02:03」；0 或负数给空串（详情页那一行就不摆）。</summary>
+    private static string FormatDuration(int ms)
+    {
+        if (ms <= 0)
+        {
+            return string.Empty;
+        }
+
+        TimeSpan span = TimeSpan.FromMilliseconds(ms);
+        return span.TotalHours >= 1
+            ? $"{(int)span.TotalHours}:{span.Minutes:00}:{span.Seconds:00}"
+            : $"{span.Minutes:00}:{span.Seconds:00}";
+    }
+
+    /// <summary>精确计数（详情页看的是真数，不是「6w」那个格式）。0 当没有。</summary>
+    private static string FormatExact(int value) => value > 0 ? value.ToString("N0") : string.Empty;
+
+    /// <summary>清晰度那一行：当前档（用户选的，没选就是默认流）+ 可选档位。</summary>
+    private string QualityLine()
+    {
+        VideoQualitySet? set = Qualities;
+        if (set is null || set.Items.Count == 0)
+        {
+            return QualityKey ?? string.Empty;
+        }
+
+        string key = (QualityKey ?? string.Empty).Length > 0 ? QualityKey! : set.DefaultKey;
+        string current = set.Items.FirstOrDefault(q => string.Equals(q.Key, key, StringComparison.Ordinal))?.Label
+            ?? string.Empty;
+        string all = string.Join(" / ", set.Items.Select(q => q.Label));
+        return current.Length > 0 ? $"{current}（可选 {all}）" : all;
+    }
+
+    // ===== AI抖音页（窄版：最近几轮 + 一行输入） =====
+
+    /// <summary>共享对话里多了/少了一轮：镜像重摊（面板开着且停在 AI 页才动）。</summary>
+    private void OnAiTurnsChanged(object? sender, NotifyCollectionChangedEventArgs e) => _ui.TryEnqueue(() =>
+    {
+        if (_tornDown || _sidePage != SidePage.Ai)
+        {
+            return;
+        }
+
+        RebuildAiTurns();
+        StartAiSideScroll();
+    });
+
+    /// <summary>镜像最近 <see cref="AiSideMaxTurns"/> 轮（完整对话在左侧导航那一页里）。</summary>
+    private void RebuildAiTurns()
+    {
+        _aiTurns.Clear();
+        IReadOnlyList<ViewModels.AiTurn> all = ViewModels.AiViewModel.Shared.Turns;
+        int start = Math.Max(0, all.Count - AiSideMaxTurns);
+        for (int i = start; i < all.Count; i++)
+        {
+            _aiTurns.Add(all[i]);
+        }
+
+        bool has = _aiTurns.Count > 0;
+        AiSideEmpty.Visibility = has ? Visibility.Collapsed : Visibility.Visible;
+        if (!has)
+        {
+            AiSideEmpty.Text = NoAccount ? "登录后才能用 AI 抖音" : "在 AI 抖音里问点什么…";
+        }
+    }
+
+    /// <summary>切到 AI 页时：空态、按钮可用性、列表都按当下的账重摆一遍。</summary>
+    private void RefreshAiPage()
+    {
+        if (AiSidePage is null)
+        {
+            return;
+        }
+
+        bool noAccount = NoAccount;
+        AiSideInput.IsEnabled = !noAccount;
+        AiSideSend.IsEnabled = !noAccount && !ViewModels.AiViewModel.Shared.IsStreaming;
+        AiSideEmpty.Text = noAccount
+            ? "登录后才能用 AI 抖音"
+            : _aiTurns.Count > 0 ? string.Empty : "在 AI 抖音里问点什么…";
+        RebuildAiTurns();
+        ScrollAiToBottom();
+    }
+
+    private void StartAiSideScroll() => _aiSideScroll?.Start();
+
+    /// <summary>流式增长时跟到底：表每 150ms 一拍，流结束自己停（别一直拽着用户的视口）。</summary>
+    private void OnAiSideScrollTick()
+    {
+        if (_sidePage != SidePage.Ai || !ViewModels.AiViewModel.Shared.IsStreaming)
+        {
+            _aiSideScroll?.Stop();
+        }
+
+        ScrollAiToBottom();
+    }
+
+    private void ScrollAiToBottom() => AiSideScroll?.ChangeView(null, AiSideScroll.ScrollableHeight, null, true);
+
+    private async void OnAiSideSendClick(object sender, RoutedEventArgs e) => await SendAiSideAsync();
+
+    private void OnAiSideInputKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Enter)
+        {
+            e.Handled = true;
+            _ = SendAiSideAsync();
+        }
+    }
+
+    /// <summary>面板里发一问：直接交给共享账（与完整页同一段对话），回来把输入行恢复。</summary>
+    private async Task SendAiSideAsync()
+    {
+        string text = AiSideInput.Text.Trim();
+        if (text.Length == 0 || ViewModels.AiViewModel.Shared.IsStreaming)
+        {
+            return;
+        }
+
+        if (NoAccount)
+        {
+            AiSideEmpty.Text = "登录后才能用 AI 抖音";
+            AiSideEmpty.Visibility = Visibility.Visible;
+            return;
+        }
+
+        AiSideInput.Text = string.Empty;
+        AiSideSend.IsEnabled = false;
+        try
+        {
+            await ViewModels.AiViewModel.Shared.SendAsync(text);
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 面板 AI 发送抛了 " + ex.GetType().Name + " · " + ex.Message);
+        }
+        finally
+        {
+            AiSideSend.IsEnabled = !NoAccount && !ViewModels.AiViewModel.Shared.IsStreaming;
+            RebuildAiTurns();
+            StartAiSideScroll();
+        }
+    }
+
+    /// <summary>「打开 AI 抖音」：控件自己没有 Frame，交给宿主去导航。</summary>
+    public event EventHandler? AiOpenRequested;
+
+    private void OnAiSideOpenFullClick(object sender, RoutedEventArgs e) =>
+        AiOpenRequested?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>
+    /// 合集页要摆的内容：标题/进度取条目自带的 <c>mix_info</c>，逐集现取（一页 15）。
+    /// 同一条已经取过就不重取——在评论与合集之间来回切不该再打请求。
+    /// </summary>
+    private void EnsureMixPage()
+    {
+        string id = MixId ?? string.Empty;
+        if (id.Length == 0)
+        {
+            _mixRows.Clear();
+            MixPanelTitle.Text = Strings.Get("MfStage_SideTabMix/Text");
+            MixPanelSubtitle.Text = string.Empty;
+            MixStatus.Text = "这条视频不在合集里";
+            MixStatus.Visibility = Visibility.Visible;
+            return;
+        }
+
+        if (string.Equals(_mixPanelFor, id, StringComparison.Ordinal)
+            && (_mixRows.Count > 0 || _mixPanelLoading))
+        {
+            return;
+        }
+
+        _mixPanelFor = id;
+        _mixRows.Clear();
+
+        // 从第 100 集进合集不该从第 1 集铺起：cursor 是「已消费集数」，直接跳到当前集所在那一页
+        // （一页 15，对齐到页边界：第 100 集 → cursor=90 → 回来的就是第 91…105 集）。
+        int episode = MixEpisode;
+        long start = episode > MixPageSize ? (long)(episode - 1) / MixPageSize * MixPageSize : 0;
+        _mixPanelCursor = start;
+        _mixScrollToCurrent = start > 0;   // 取回第一页后滚到「播放中」那一行
+        _mixPanelHasMore = true;
+        MixPanelTitle.Text = MixTitle ?? Strings.Get("MfStage_SideTabMix/Text");
+        MixPanelSubtitle.Text = MixProgress ?? string.Empty;
+        MixStatus.Text = "正在取合集…";
+        MixStatus.Visibility = Visibility.Visible;
+        _ = LoadMixRowsAsync();
+    }
+
+    /// <summary>把「正在放的是哪一集」落到列表行上（换条、取到新一页都调一次）。</summary>
+    private void SyncMixCurrent(string? itemId = null)
+    {
+        string id = itemId ?? ItemId ?? string.Empty;
+        foreach (MixEpisodeRow row in _mixRows)
+        {
+            row.IsCurrent = id.Length > 0 && string.Equals(row.Card.Id, id, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// 把「播放中」那一行滚进视口：按集号定位时（第 100 集 → 第 91…105 集那一页）它通常不在页首。
+    /// 行高按封面 58 + 上下 8 + 行距 2 估 76——标题两行的行会高一点，这里只求"能看见"，不求贴顶。
+    /// </summary>
+    private void ScrollMixToCurrent()
+    {
+        int index = -1;
+        for (int i = 0; i < _mixRows.Count; i++)
+        {
+            if (_mixRows[i].IsCurrent)
+            {
+                index = i;
+                break;
+            }
+        }
+
+        if (index < 0)
+        {
+            return;
+        }
+
+        double offset = Math.Max(0, index * 76 - 38);
+        // 这一发还在布局里：等一拍再滚，ChangeView 在布局之前可能被丢掉
+        _ui.TryEnqueue(() => MixScroll.ChangeView(null, offset, null, true));
+    }
+
+    /// <summary>合集逐集续页：cursor 原样回传（实测是「已消费集数」），一页 15 集。</summary>
+    private async Task LoadMixRowsAsync()
+    {
+        if (_mixPanelLoading || !_mixPanelHasMore || _mixPanelFor.Length == 0)
+        {
+            return;
+        }
+
+        _mixPanelLoading = true;
+        try
+        {
+            string id = _mixPanelFor;
+            long cursor = _mixPanelCursor;
+            MixEpisodePage page = await Task.Run(
+                () => Douyin.Feed.MixEpisodesAsync(id, cursor, MixPageSize, CancellationToken.None));
+
+            // 这一发期间换条/换合集了：整页作废（别把上一本的集数并到这一本里）
+            if (!string.Equals(_mixPanelFor, id, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            foreach (MixEpisode one in page.Items)
+            {
+                _mixRows.Add(new MixEpisodeRow(one.Number, one.Card));
+            }
+
+            // 这一页里可能就含着正在放的那一集（从第 100 集进、第一页正好盖住）：标记在这儿落一次
+            SyncMixCurrent();
+
+            if (_mixScrollToCurrent)
+            {
+                _mixScrollToCurrent = false;
+                ScrollMixToCurrent();
+            }
+
+            _mixPanelCursor = page.Cursor;
+            _mixPanelHasMore = page.HasMore;
+            MixStatus.Text = _mixRows.Count == 0 ? "这个合集还没取到内容" : string.Empty;
+            MixStatus.Visibility = _mixRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        catch (Exception ex)
+        {
+            MixStatus.Text = "合集没取回来：" + ex.Message;
+            MixStatus.Visibility = Visibility.Visible;
+            MfLog.Write("app: 面板合集取数抛了 " + ex.GetType().Name + " · " + ex.Message);
+        }
+        finally
+        {
+            _mixPanelLoading = false;
+        }
+    }
+
+    /// <summary>滚到底（留 60px 提前量）且还有下一页就续页；ViewChanged 一页里连发，靠 _mixPanelLoading 挡重入。</summary>
+    private void OnMixScrollChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (_mixPanelLoading || !_mixPanelHasMore || _mixRows.Count == 0)
+        {
+            return;
+        }
+
+        double scrollable = MixScroll.ScrollableHeight;
+        if (scrollable > 0 && MixScroll.VerticalOffset >= scrollable - 60)
+        {
+            _ = LoadMixRowsAsync();
+        }
+    }
+
+    /// <summary>点了集列表里某一集：把整张卡片交给宿主去换台（舞台只管一条视频，换条是宿主的账）。</summary>
+    private void OnMixEpisodeClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: MixEpisodeRow row } && row.Card.Id.Length > 0)
+        {
+            MixEpisodeSelected?.Invoke(this, new MixEpisodeEventArgs(row.Card));
+        }
     }
 
     /// <summary>滚到底（留 40px 提前量）且还有下一页就续页；ViewChanged 一页里连发，靠 _commentLoading 挡重入。</summary>
@@ -11139,5 +11786,11 @@ public sealed partial class MfStageControl : UserControl
     public sealed class MusicOpenEventArgs(string musicId) : EventArgs
     {
         public string MusicId { get; } = musicId;
+    }
+
+    /// <summary>合集目录里点了某一集：要播的那一整张卡片（宿主换条时直接用，不必再打一发详情）。</summary>
+    public sealed class MixEpisodeEventArgs(Contracts.VideoCard card) : EventArgs
+    {
+        public Contracts.VideoCard Card { get; } = card;
     }
 }

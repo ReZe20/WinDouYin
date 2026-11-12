@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -41,6 +41,35 @@ public sealed record SharedVideoArgs(
     /// 行为与以前一模一样。
     /// </summary>
     public string AuthorSecUid { get; init; } = string.Empty;
+
+    /// <summary>
+    /// 合集入口：非空＝这一页是「合集」二级页，换台上下文换成该合集的逐集（<c>mix/aweme</c>，
+    /// 一页 15；续页 cursor 是「已消费集数」，不是时间戳）。
+    /// <para><see cref="MixEpisode"/> 是进页时正在放的这一条在该合集的集号（1 基，来自卡片的
+    /// <c>mix_info.statis.current_episode</c>）；<see cref="MixTotal"/> 是合集总集数
+    /// （<c>statis.updated_to_episode</c>），用来把刻度条先铺到位——没取回来的格子留空。</para>
+    /// <para>换条之后 <see cref="SharedVideoArgs"/> 不再带这三项：合集身份记在页面自己的字段上，
+    /// 换到的每一条视频卡片自带 mix_info（见 <see cref="VideoEntry.MixTitle"/>）。</para>
+    /// </summary>
+    public string MixId { get; init; } = string.Empty;
+
+    public int MixEpisode { get; init; }
+
+    public int MixTotal { get; init; }
+
+    /// <summary>
+    /// 合集入口已经取好的当前页（<c>mix/aweme</c> 一发）：从主页/收藏的合集卡进来时，
+    /// 那一发本来就要取（要拿第一集才能开播），顺手带给合集页填格 + 塞缓存，
+    /// 免得它为了同一页再打一发。普通入口为 null。
+    /// </summary>
+    public IReadOnlyList<MixEpisode>? MixSeed { get; init; }
+
+    /// <summary>
+    /// 进页就展开右侧面板的「合集」页：从主页/收藏的合集卡进来时置 true——用户点的是合集，
+    /// 右边那本目录应当当场铺开（等 ItemId 落位后调 <see cref="VideoPage.OpenMixPanel"/>，
+    /// 见 <c>TryOpenMixPanel</c>）。普通入口 false，评论那套开合逻辑照旧。
+    /// </summary>
+    public bool AutoOpenMix { get; init; }
 }
 
 /// <summary>面板向宿主请求打开分享卡时携带的数据；Context 是当前会话里已加载的分享视频顺序。</summary>
@@ -54,6 +83,32 @@ public sealed record ShareOpenEventArgs(
 /// </summary>
 public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 {
+    /// <summary>
+    /// 从一条「在某个合集里」的视频进合集二级页（各宿主的统一入口）。
+    /// 集号/总集数取条目自带的 <c>mix_info</c>，进页就落在它自己的位置上；
+    /// 名字/封面那一发不必打，条目已经带着。
+    /// </summary>
+    public static void OpenMix(Frame frame, VideoEntry video, string mixId)
+    {
+        if (mixId.Length == 0 || video.Id.Length == 0)
+        {
+            return;
+        }
+
+        var args = new SharedVideoArgs(video)
+        {
+            MixId = mixId,
+            MixEpisode = video.MixEpisode,
+            MixTotal = video.MixTotal,
+            AutoOpenMix = true,   // 从合集卡进来的：右边那本目录当场铺开
+        };
+
+        if (!frame.Navigate(typeof(SharedVideoPage), args))
+        {
+            MfLog.Write("app: 合集页导航失败 " + mixId);
+        }
+    }
+
     private const int WheelNotch = 120;
     private const long WheelCooldownMs = 260;
 
@@ -76,6 +131,12 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
     /// <summary>TryOpenComments 在 ItemId 落位前的重试计数（见 <see cref="TryOpenComments"/>）。</summary>
     private int _openCommentsAttempts;
 
+    /// <summary>这一趟要不要进门就展开右侧「合集」页（从主页/收藏的合集卡进来时 true）。</summary>
+    private bool _autoOpenMix;
+
+    /// <summary>TryOpenMixPanel 在 ItemId 落位前的重试计数（见 <see cref="TryOpenMixPanel"/>）。</summary>
+    private int _openMixAttempts;
+
     /// <summary>场上的那页。</summary>
     private VideoPage _frontStage = null!;
 
@@ -96,6 +157,29 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
     /// <summary>「作者作品」二级页：非空时播放列表按这个人的作品走（推荐页作者作品栏 push 进来的那一趟）。</summary>
     private string _authorSecUid = string.Empty;
+
+    /// <summary>
+    /// 「合集」二级页：非空时播放列表按这个合集的逐集走（信息区那行合集点进来的那一趟）。
+    /// 与作者作品那本账的区别是**稀疏**：按集号铺格，没取回来的格子 VideoId 留空，
+    /// 当前这条落在自己的集号上（不用"从第 1 集翻到第 100 集"）。
+    /// </summary>
+    private string _mixId = string.Empty;
+
+    /// <summary>合集总集数（刻度条先铺到这么多格）。0 = 不知道，退化成"只铺当前这一格"。</summary>
+    private int _mixTotal;
+
+    /// <summary>已经填过的集号（1 基）。换台到空格时靠它判断要不要去取那一页。</summary>
+    private readonly HashSet<int> _mixLoaded = [];
+
+    /// <summary>合集的取页是否在飞（一页 15 集，~1.2MB，连滚时别叠着发）。</summary>
+    private bool _mixLoading;
+
+    /// <summary>取自的页码（-1 = 没有待补的）：用户在未加载的格子上滚了一下 / 点了刻度条，
+    /// 那一页回来之后自动补这一格。</summary>
+    private int _mixPendingIndex = -1;
+
+    /// <summary>合集一页多少集：官方 <c>mix/aweme</c> 实录 count=20 回 15 条，页首按 15 对齐最稳。</summary>
+    private const int MixPageSize = 15;
 
     /// <summary>作者作品的第一页一进来连取几页：尽量把"正在放的那条"对上号，刻度条一亮就在正确的位置。</summary>
     private const int AuthorFirstPages = 3;
@@ -146,6 +230,14 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         StageB.CommentUserOpenRequested += (_, e) => UserProfilePage.Open(Frame, e.SecUid, e.Nickname);
         StageA.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
         StageB.MusicOpenRequested += (_, e) => MusicDetailPage.Open(Frame, e.MusicId);
+
+        // 右侧「合集」页点了某一集：按集号在本页上下文里跳（合集模式下那一格可能还没取，SwitchToIndex 会先取页）
+        StageA.MixEpisodeSelected += (_, e) => OnMixEpisodeSelected(e.Card);
+        StageB.MixEpisodeSelected += (_, e) => OnMixEpisodeSelected(e.Card);
+
+        // 右侧面板「AI抖音」页的「打开 AI 抖音」：进完整页
+        StageA.AiOpenRequested += (_, _) => Frame.Navigate(typeof(AiPage));
+        StageB.AiOpenRequested += (_, _) => Frame.Navigate(typeof(AiPage));
 
         // 右缘那列播放列表刻度条：钉在本页上（不跟着两页滑），所以只有一枚，点一杠直接交给宿主。
         // 第一个参数点名写死（不叫 _）：这里要扔掉 SwitchToIndex 那发 Task，`_ =` 得是真丢弃、不能撞上同名参数。
@@ -229,6 +321,13 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         _authorLoading = false;
         _authorMorePending = 0;
 
+        // 合集二级页：同样的入口约定（作者与合集互斥，两个都空就是普通入口）
+        _mixId = args.MixId;
+        _mixTotal = args.MixTotal;
+        _mixLoaded.Clear();
+        _mixLoading = false;
+        _mixPendingIndex = -1;
+
         // 视频列表 = 这条消息所在的会话里已加载的分享视频（按聊天时间顺序）；
         // 没有上下文就退化成"只有这一条"。
         _cache.Clear();
@@ -248,6 +347,12 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         {
             _context.Insert(0, new SharedVideoRef(args.Video.Id, args.Review));
             _index = 0;
+        }
+
+        // 合集：整本账换成"按集号铺格"，当前这条落在自己的集号上（上面那本是紧凑列表，这里不用）
+        if (_mixId.Length > 0)
+        {
+            BuildMixContext(args);
         }
 
         // 舞台：场上那页直接落位，幕外那页先清空（缓存页上可能还挂着上一次来访的条目）。
@@ -273,6 +378,22 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
         UpdatePlaylistRail();
 
+        // 合集二级页：取当前集所在的那一页（一页 15 集）。前后没取到的格子先留空，
+        // 用户滚到那儿再补——177 集不能进页就整本拉（14MB）。
+        // 入口已经带过这一页（MixSeed）时这一格就在 _mixLoaded 里，不再白发一发。
+        if (_mixId.Length > 0)
+        {
+            if (_mixTotal <= 0)
+            {
+                _ = FillMixTotalAsync();
+            }
+
+            if (!_mixLoaded.Contains(_index + 1))
+            {
+                _ = LoadMixPageAsync(_index + 1);
+            }
+        }
+
         _ = PrepareBackAsync(1);
 
         // 作者作品二级页：把播放列表整本换成该作者的作品（先连取几页，让正在放的那条对上号）。
@@ -284,6 +405,14 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
         // 等 DPs 落下去再开评论，否则 MfStageControl 还拿着空 ItemId。
         DispatcherQueue.TryEnqueue(TryOpenComments);
+
+        // 合集卡进来的那一趟：右边那本合集目录要当场铺开。同样等 ItemId 落位（RetryOpenMixPanelAsync）；
+        // 这一趟评论的自动开合让位给合集页——两者共用同一块右侧面板，最后说话的应当是合集。
+        _autoOpenMix = args.AutoOpenMix && _mixId.Length > 0;
+        if (_autoOpenMix)
+        {
+            DispatcherQueue.TryEnqueue(TryOpenMixPanel);
+        }
 
         // 进页把键盘交给场上那页：焦点落在 VideoPage 上，方向键才会经过它的 PreviewKeyDown。
         DispatcherQueue.TryEnqueue(() =>
@@ -315,8 +444,9 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
     private void TryOpenComments()
     {
-        if (_left)
+        if (_left || _autoOpenMix)
         {
+            // 合集卡那一趟右边归合集页：评论的自动开合整段让位（用户亲手点的评论按钮不受影响）。
             return;
         }
 
@@ -353,6 +483,39 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
     {
         await Task.Delay(50);
         TryOpenComments();
+    }
+
+    /// <summary>
+    /// 合集卡进来的那一趟：等 <c>ItemId</c>（连带 MixId 绑定）落位后，把右侧面板展开并停在「合集」页。
+    /// 重试节奏与 <see cref="TryOpenComments"/> 一致（50ms × 20 次）；面板没开就开、
+    /// 已经开着（比如评论记忆是开）就直接切页——OpenMixPanel 两种情况都管。
+    /// </summary>
+    private void TryOpenMixPanel()
+    {
+        if (_left || !_autoOpenMix)
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(_frontStage.ItemId))
+        {
+            if (_openMixAttempts++ < 20)
+            {
+                _ = RetryOpenMixPanelAsync();
+            }
+
+            return;
+        }
+
+        _openMixAttempts = 0;
+        _autoOpenMix = false;   // 只在进页那一下自动展开；换台不再抢面板
+        _frontStage.OpenMixPanel();
+    }
+
+    private async Task RetryOpenMixPanelAsync()
+    {
+        await Task.Delay(50);
+        TryOpenMixPanel();
     }
 
     /// <summary>用户手动开/关过的评论面板状态；null = 还没选过（按入口默认）。</summary>
@@ -400,6 +563,184 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
             _index,
             liked: i => VideoPage.IsLikedInSession(_context[i].VideoId),
             collected: i => VideoPage.IsCollectedInSession(_context[i].VideoId));
+    }
+
+    // ===== 合集二级页：按集号铺格、缺的页现取 =====
+
+    /// <summary>
+    /// 合集那本账：按集号预铺 <see cref="_mixTotal"/> 格，没取到的格子 VideoId 留空；
+    /// 当前这条落在它自己的集号上 —— 刻度条一亮就在正确的位置，也不必"从第 1 集翻到第 100 集"。
+    /// 总集数不知道（卡片没带 mix_info）时只铺这一格，取回一页再按回来的集号扩容。
+    /// </summary>
+    private void BuildMixContext(SharedVideoArgs args)
+    {
+        int episode = Math.Max(args.MixEpisode, 1);
+        int total = Math.Max(_mixTotal, episode);
+        _context.Clear();
+        for (int i = 0; i < total; i++)
+        {
+            _context.Add(new SharedVideoRef(string.Empty, null));
+        }
+
+        // 入口顺手带过来的那一页（主页/收藏的合集卡）：直接填格 + 进缓存，别再为同一页打一发。
+        // 只在"从头进"那一趟认（MixEpisode<=1）：从中间进来时那一页是别的区间，按它填会错格。
+        if (args.MixSeed is { Count: > 0 } seed && args.MixEpisode <= 1)
+        {
+            foreach (MixEpisode one in seed)
+            {
+                if (one.Number <= 0 || one.Number > _context.Count || one.Card.Id.Length == 0)
+                {
+                    continue;
+                }
+
+                // 已经在缓存里的那条别覆盖：入口那一条可能带着来源评论（Review），
+                // 被同一 id 的裸卡片顶掉，滚回来就不置顶了
+                _cache.TryAdd(one.Card.Id, VideoEntry.From(one.Card));
+                _context[one.Number - 1] = new SharedVideoRef(one.Card.Id, null);
+                _mixLoaded.Add(one.Number);
+            }
+        }
+
+        // 当前这条落在它自己的格上（seed 之后写，保证它在）
+        int at = Math.Min(episode, total) - 1;
+        _context[at] = new SharedVideoRef(args.Video.Id, args.Review);
+        _mixLoaded.Add(at + 1);
+        _index = at;
+    }
+
+    /// <summary>
+    /// 取「<paramref name="episode"/> 这一集所在的那一页」填进账。页首按 <see cref="MixPageSize"/> 对齐
+    /// （cursor 语义是"已消费集数"，对齐后服务端即便只认页边界也不会错位）。
+    /// <para>这一发把整卡（含播放地址）都拿回来了，直接进 <see cref="_cache"/>：换到那一集不必再打一发详情。</para>
+    /// <para>用户是在空格子上滚/点的（<see cref="_mixPendingIndex"/>）就先记下来，这一页回来接着补那一格。</para>
+    /// </summary>
+    private async Task LoadMixPageAsync(int episode)
+    {
+        if (_mixLoading || _left || _mixId.Length == 0 || _context.Count == 0)
+        {
+            return;
+        }
+
+        int pageStart = ((Math.Max(episode, 1) - 1) / MixPageSize) * MixPageSize + 1;
+        _mixLoading = true;
+        try
+        {
+            string mixId = _mixId;
+            MixEpisodePage page = await Task.Run(
+                () => Douyin.Feed.MixEpisodesAsync(mixId, pageStart - 1, MixPageSize, CancellationToken.None));
+
+            // 页面被别的入口复用（换合集/离场）：这一发作废
+            if (_left || !string.Equals(_mixId, mixId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            foreach (MixEpisode one in page.Items)
+            {
+                if (one.Number <= 0)
+                {
+                    continue;
+                }
+
+                // 回来的集号可能比预铺的多（total 猜小了）：补格，别把这一集丢了
+                while (_context.Count < one.Number)
+                {
+                    _context.Add(new SharedVideoRef(string.Empty, null));
+                }
+
+                int at = one.Number - 1;
+
+                // 同上：入口那条已经带着来源评论，别被裸卡片顶掉
+                _cache.TryAdd(one.Card.Id, VideoEntry.From(one.Card));
+                _context[at] = new SharedVideoRef(one.Card.Id, null);
+                _mixLoaded.Add(one.Number);
+            }
+
+            UpdatePlaylistRail();
+
+            if (!_switching && _board is null)
+            {
+                _ = PrepareBackAsync(1);
+            }
+
+            // 滚到空格子那一下：这一页接上了就补给他，不用再滚第二下
+            int pending = _mixPendingIndex;
+            _mixPendingIndex = -1;
+            if (pending >= 0 && pending < _context.Count && _context[pending].VideoId.Length > 0)
+            {
+                _ = SwitchToIndex(pending);
+            }
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 合集逐集取数抛了 " + ex.GetType().Name + " · " + ex.Message);
+        }
+        finally
+        {
+            _mixLoading = false;
+        }
+    }
+
+    /// <summary>
+    /// 右侧「合集」页点了某一集：本页是合集模式（<c>_mixId</c> 非空）就按集号在稀疏账里跳——
+    /// 那一格可能还没取回来，<see cref="SwitchToIndex"/> 会先取那一页；不是合集模式（消息分享 / 搜索进来的）
+    /// 就把卡片插到当前条后面再跳，与本页其它入口同一本账。
+    /// </summary>
+    private void OnMixEpisodeSelected(VideoCard card)
+    {
+        if (card.Play.Length == 0 || _left)
+        {
+            return;
+        }
+
+        if (_mixId.Length > 0)
+        {
+            int at = FindRef(_context, card.Id);
+            if (at >= 0)
+            {
+                _ = SwitchToIndex(at);
+            }
+
+            return;
+        }
+
+        _cache[card.Id] = VideoEntry.From(card);
+        _context.Insert(_index + 1, new SharedVideoRef(card.Id, null));
+        _ = SwitchAsync(1);
+    }
+
+    /// <summary>
+    /// 总集数没随条目带过来（少数回包没给 <c>mix_info</c>）：补一发 <c>mix/detail</c>
+    /// （实测 11KB，比逐集一页 1.2MB 轻得多）。拿到就把账补齐——多出来的格子留空，
+    /// 刻度条与「共 N 集」这才对得上，否则只能在这一条上原地打转。
+    /// </summary>
+    private async Task FillMixTotalAsync()
+    {
+        string mixId = _mixId;
+        try
+        {
+            MixDetail detail = await Task.Run(() => Douyin.Feed.MixDetailAsync(mixId, CancellationToken.None));
+            if (_left || !string.Equals(_mixId, mixId, StringComparison.Ordinal) || detail.EpisodeCount <= _mixTotal)
+            {
+                return;
+            }
+
+            _mixTotal = detail.EpisodeCount;
+            while (_context.Count < _mixTotal)
+            {
+                _context.Add(new SharedVideoRef(string.Empty, null));
+            }
+
+            UpdatePlaylistRail();
+            if (!_switching && _board is null)
+            {
+                _ = PrepareBackAsync(1);
+            }
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 合集资料取数抛了 " + ex.GetType().Name + " · " + ex.Message);
+        }
     }
 
     // ===== 作者作品二级页：视频列表换成该作者的作品 =====
@@ -523,10 +864,10 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         return -1;
     }
 
-    /// <summary>Esc 退回上一级（只在作者作品二级页认；别的入口 Esc 仍归舞台/别处）。</summary>
+    /// <summary>Esc 退回上一级（作者作品与合集两档二级页认；别的入口 Esc 仍归舞台/别处）。</summary>
     private void OnPageKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (_authorSecUid.Length > 0 && e.Key == Windows.System.VirtualKey.Escape)
+        if ((_authorSecUid.Length > 0 || _mixId.Length > 0) && e.Key == Windows.System.VirtualKey.Escape)
         {
             e.Handled = true;
             if (Frame.CanGoBack)
@@ -537,11 +878,24 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
     }
 
     /// <summary>刻度条那一杠 = 上下文里第 index 条。本页只有相对切换，绝对落位换算成方向差递给它；
-    /// 同值与越界在这里挡掉——SwitchAsync 拿到 0 会"切到自己"那一发白走一遍。</summary>
-    private Task SwitchToIndex(int index) =>
-        index >= 0 && index < _context.Count && index != _index
-            ? SwitchAsync(index - _index)
-            : Task.CompletedTask;
+    /// 同值与越界在这里挡掉——SwitchAsync 拿到 0 会"切到自己"那一发白走一遍。
+    /// 合集里点到还没取过的格子：先记下来取那一页，回来再往那一格走。</summary>
+    private Task SwitchToIndex(int index)
+    {
+        if (index < 0 || index >= _context.Count || index == _index)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (_mixId.Length > 0 && _context[index].VideoId.Length == 0)
+        {
+            _mixPendingIndex = index;
+            _ = LoadMixPageAsync(index + 1);
+            return Task.CompletedTask;
+        }
+
+        return SwitchAsync(index - _index);
+    }
 
     /// <summary>连播（Stage.Ended 只在开了连播时抛）和滚轮都走这里：在消息上下文里前后切。</summary>
     private async Task SwitchAsync(int direction)
@@ -566,6 +920,15 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
                 _ = LoadAuthorWorksAsync(_authorSecUid, reset: false, maxPages: 1);
             }
 
+            return;
+        }
+
+        // 合集：那一格还没取过 → 先取那一页，回来再补这一格。
+        // 这一发不占 _switching：取页有网络延迟，占了会让滚轮/连播在这一整段里都不响。
+        if (_mixId.Length > 0 && _context[target].VideoId.Length == 0)
+        {
+            _mixPendingIndex = target;
+            _ = LoadMixPageAsync(target + 1);
             return;
         }
 
@@ -616,6 +979,12 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
     private async Task<VideoEntry?> LoadVideoAsync(string id)
     {
+        // 合集里还没取回来的格子：VideoId 是空串，别拿它去打详情（那一发只会回"下架"）
+        if (id.Length == 0)
+        {
+            return null;
+        }
+
         if (_cache.TryGetValue(id, out VideoEntry? cached))
         {
             return cached;
@@ -657,6 +1026,15 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
         int version = ++_prepareVersion;
         SharedVideoRef reference = _context[target];
+
+        // 合集里幕外那格还没取过：这一发预热作废，顺手把那一页取回来
+        // （取回之后 LoadMixPageAsync 会自己再预热一次下一条）
+        if (reference.VideoId.Length == 0)
+        {
+            _ = LoadMixPageAsync(target + 1);
+            return;
+        }
+
         VideoEntry? video = await LoadVideoAsync(reference.VideoId);
         if (_left || version != _prepareVersion || _switching || _board is not null
             || video is null || target != _index + direction)

@@ -1,8 +1,9 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <UserControl
     x:Class="WinDouYin.Controls.VideoInfoControl"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:WinDouYin.Controls"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
@@ -13,15 +14,25 @@
          名字放不下时在代码里截成"前缀…"，右侧"· 时间"整段永远完整。
          底边距取 16（与底部面板的 16 底边距同一档）：面板收起时标题沉到底，
          面板上浮时由 VideoStageControl.InfoLift 把整块抬到面板顶缘之上，所以这里不再预留控条高度。
-         图文切换按钮是这块里唯一的可点元素；文本自己不吃指针（在这块里铺一层 Transparent 只是为了悬停背景板能命中），
+         图文切换按钮与合集入口卡是这块里仅有的可点元素；文本自己不吃指针（在这块里铺一层 Transparent 只是为了悬停背景板能命中），
          滚轮照常冒泡给换台。 -->
-    <Grid x:Name="InfoHost"
-          Margin="16,0,16,16"
+    <!-- 左下这一列：上面是原来的文字区（作者行 + 标题），下面是合集入口条（有才摆）。
+         两条不是同一条命：文字区亮的是 InfoBackdrop，入口条是一枚独立按钮、亮它自己的系统悬停底；
+         塞在同一层会叠成"板 + 条"两层亚克力，所以拆成兄弟行，板只包文字区。
+         内边距 16/16 只在这一层算一次。 -->
+    <Grid Margin="16,0,16,16"
           HorizontalAlignment="Left"
-          VerticalAlignment="Bottom"
-          Background="Transparent"
-          PointerEntered="OnInfoPointerEntered"
-          PointerExited="OnInfoPointerExited">
+          VerticalAlignment="Bottom">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid x:Name="InfoHost"
+              Grid.Row="0"
+              Background="Transparent"
+              PointerEntered="OnInfoPointerEntered"
+              PointerExited="OnInfoPointerExited">
         <!-- 悬停背景板：挂在这块信息区的外面一层，鼠标进到作者行或标题任一截都算进来，滑走才淡回去。
              命中靠这层 Grid 铺的 Transparent（没背景的层不可命中）；板子自己不吃指针。
              负 Margin 把板子从文字块往外撑一圈（上下 4、左右 8）：这层没有 ClipToBounds，
@@ -163,5 +174,14 @@
                 </Button>
             </Grid>
         </StackPanel>
+        </Grid>
+
+        <!-- 合集入口条：这条视频属于某个合集时才摆（「合集名 · 第 5 集 / 共 177 集 ›」），
+             摆在标题面板下方一行。整条在 MixEntryCard 里（原生 Button + 系统材质），
+             这里只管递两段文案与转发点击；控件自己不导航，与作者头像/音频块同一个口径。 -->
+        <controls:MixEntryCard x:Name="MixEntry"
+                               Grid.Row="1"
+                               Margin="0,6,0,0"
+                               Invoked="OnMixInvoked" />
     </Grid>
 </UserControl>

@@ -12,12 +12,58 @@ public sealed record VideoEntry(
     int Digg, int Comment, int Collect, int Share,
     VideoQualitySet Qualities, string Music = "", string AuthorId = "", string AuthorSecUid = "",
     string FriendRecommender = "", string MusicId = "", string MusicCover = "",
-    string Kind = "", string Article = "")
+    string Kind = "", string Article = "",
+    string MixId = "", string MixName = "", int MixEpisode = 0, int MixTotal = 0,
+    int DurationMs = 0)
 {
+    /// <summary>时长文案（「01:23」/「1:02:03」）；不知道时长就是空串，详情页整行不摆。</summary>
+    public string DurationText
+    {
+        get
+        {
+            if (DurationMs <= 0)
+            {
+                return string.Empty;
+            }
+
+            TimeSpan span = TimeSpan.FromMilliseconds(DurationMs);
+            return span.TotalHours >= 1
+                ? $"{(int)span.TotalHours}:{span.Minutes:00}:{span.Seconds:00}"
+                : $"{span.Minutes:00}:{span.Seconds:00}";
+        }
+    }
+
     /// <summary>还没装条目时的占位，避免 x:Bind 先撞 null。</summary>
     public static VideoEntry Empty { get; } = new(
         string.Empty, string.Empty, string.Empty, 0, 0, string.Empty, string.Empty,
         string.Empty, string.Empty, 0, 0, 0, 0, VideoQualitySet.Empty);
+
+    /// <summary>这条视频在不在某个合集里（<see cref="MixId"/> 非空即算）。</summary>
+    public bool HasMix => MixId.Length > 0;
+
+    /// <summary>合集入口卡的标题：合集名（没名字时用「合集」兜；不在合集里就空串，整卡不摆）。</summary>
+    public string MixTitle => MixId.Length == 0
+        ? string.Empty
+        : MixName.Length > 0 ? MixName : "合集";
+
+    /// <summary>合集入口卡的副行：「第 5 集 / 共 177 集」。集号缺就只报总数，两样都缺就空。</summary>
+    public string MixProgress
+    {
+        get
+        {
+            if (MixId.Length == 0)
+            {
+                return string.Empty;
+            }
+
+            if (MixEpisode <= 0)
+            {
+                return MixTotal > 0 ? $"共 {MixTotal} 集" : string.Empty;
+            }
+
+            return MixTotal > 0 ? $"第 {MixEpisode} 集 / 共 {MixTotal} 集" : $"第 {MixEpisode} 集";
+        }
+    }
 
     /// <summary>这条是不是长文（<c>article://</c>）：舞台上不装播放器，只有阅读层；
     /// 阅读层与视频页同口径：不铺底色，透出窗口那层亚克力。
@@ -37,7 +83,8 @@ public sealed record VideoEntry(
         card.Id, card.Play, card.Cover, card.Width, card.Height, card.Author, card.Desc, card.Avatar,
         RelativeTime.Format(card.CreateTime), card.Digg, card.Comment, card.Collect, card.Share,
         card.Qualities, card.Music, card.AuthorId, card.SecUid, card.FriendRecommender,
-        card.MusicId, card.MusicCover, card.Kind, card.Article);
+        card.MusicId, card.MusicCover, card.Kind, card.Article,
+        card.MixId, card.MixName, card.MixEpisode, card.MixTotal, card.DurationMs);
 
     public static VideoEntry TakenDown(string id) => new(
         id, string.Empty, string.Empty, 0, 0, string.Empty, "这条视频已下架或不存在，无法播放",

@@ -170,6 +170,35 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
         StatusText = string.Empty;
     }
 
+    /// <summary>
+    /// 右侧「合集」页点了某一集：已经在账上就直接跳；不在就插到当前条后面再跳。
+    /// 这本账按 id 去重，插之前把 id 记进去，后续翻页不会把同一条再加一遍。
+    /// </summary>
+    public void PlayExternal(VideoCard card)
+    {
+        if (card.Id.Length == 0 || card.Play.Length == 0)
+        {
+            return;
+        }
+
+        for (int i = 0; i < _videos.Count; i++)
+        {
+            if (string.Equals(_videos[i].Id, card.Id, StringComparison.Ordinal))
+            {
+                GoToIndex(i);
+                return;
+            }
+        }
+
+        VideoItem item = ItemOf(card);
+        int at = _index < 0 ? 0 : _index + 1;
+        _videos.Insert(at, item);
+        _videoIds.Add(card.Id);
+        _index = at;
+        Current = item;
+        StatusText = string.Empty;
+    }
+
     public string StatusText
     {
         get => _statusText;
