@@ -595,6 +595,9 @@ public sealed partial class SeriesFeedPage : Page, INotifyPropertyChanged
             rest.ScaleY = GrowCardRestScale;
         }
 
+        // 展开那一路不裁（浮层要能盖到列表之外）；上一发收缩留的裁框在这里摘掉
+        GrowFloat.Clip = null;
+
         GrowHost.Visibility = Visibility.Visible;
         GrowFloat.UpdateLayout();
 
@@ -718,6 +721,7 @@ public sealed partial class SeriesFeedPage : Page, INotifyPropertyChanged
 
         GrowGhost.Content = GrowFloat.Content;
         GrowGhost.Width = GrowFloat.Width;
+        GrowGhost.Clip = null;   // 上一发替身收缩留下的切口先摘掉
         Canvas.SetLeft(GrowGhost, Canvas.GetLeft(GrowFloat));
         Canvas.SetTop(GrowGhost, Canvas.GetTop(GrowFloat));
         GrowGhost.RenderTransformOrigin = GrowFloat.RenderTransformOrigin;
@@ -779,6 +783,10 @@ public sealed partial class SeriesFeedPage : Page, INotifyPropertyChanged
             }
         }
 
+        // 替身也要渐裁：交接的那些高度都钉完了，先排一次再量当下这一格
+        GrowGhost.UpdateLayout();
+        TranslateTransform? ghostClip = ArmRetractClip(GrowGhost, _ghostCard);
+
         int version = ++_ghostVersion;
         var board = new Storyboard();
 
@@ -788,6 +796,23 @@ public sealed partial class SeriesFeedPage : Page, INotifyPropertyChanged
             Storyboard.SetTarget(timeline, ghost);
             Storyboard.SetTargetProperty(timeline, property);
             board.Children.Add(timeline);
+        }
+
+        // 替身那一发也带渐裁：与浮层本体同一口径，收缩到位就只剩卡面露得出的那一块
+        if (ghostClip is not null)
+        {
+            foreach ((string axis, double from) in new[] { ("X", ghostClip.X), ("Y", ghostClip.Y) })
+            {
+                if (Math.Abs(from) <= 0.5)
+                {
+                    continue;
+                }
+
+                Timeline cut = GrowTimeline(from, 0, HoverCollapseMilliseconds, 0, entering: false);
+                Storyboard.SetTarget(cut, ghostClip);
+                Storyboard.SetTargetProperty(cut, axis);
+                board.Children.Add(cut);
+            }
         }
 
         AddGrowRetract(board, ghostOpenParts);
@@ -838,6 +863,7 @@ public sealed partial class SeriesFeedPage : Page, INotifyPropertyChanged
                 overlay.Element.Opacity = 1;
             }
 
+            GrowGhost.Clip = null;   // 裁框摘掉：下一次交接重用时别把上一张的切口压在下一张上
             GrowGhost.Visibility = Visibility.Collapsed;
             CollapseGrowHostWhenIdle();
         };
@@ -881,6 +907,25 @@ public sealed partial class SeriesFeedPage : Page, INotifyPropertyChanged
         Canvas.SetTop(presenter, slot.Y);
     }
 
+    /// <summary>
+    /// 给收回那一路装"渐裁"：卡片被列表视口切掉时，浮层画在列表之外的 Canvas 上不会跟着被裁，
+    /// 收缩的最后一帧就会比底下的静态卡多露一块（看着就是没对齐）。把该被切的那条边装成 Clip，
+    /// 由动画演回 0，撤层那一帧的可见区正好与卡面逐像素一致（与精选/直播/用户三页同一口径）。
+    /// 卡没被切、或同一根轴两头都被切（一枚刚性平移演不出两条边各自的量）就退回不裁。
+    /// </summary>
+    private TranslateTransform? ArmRetractClip(ContentPresenter presenter, FrameworkElement? card)
+    {
+        if (card is null || card.ActualWidth <= 0 || card.ActualHeight <= 0)
+        {
+            presenter.Clip = null;
+            return null;
+        }
+
+        Rect slot = new(Canvas.GetLeft(presenter), Canvas.GetTop(presenter), card.ActualWidth, card.ActualHeight);
+        return HoverGrowKit.RetractClip(
+            presenter, slot, HoverGrowKit.ListViewport(card, PreviewHost), presenter.ActualWidth, presenter.ActualHeight);
+    }
+
     /// <summary>换分类这种"整页瞬态作废"的场合：替身直接切掉，不等它演完收缩。</summary>
     private void ResetGrowGhost()
     {
@@ -888,6 +933,7 @@ public sealed partial class SeriesFeedPage : Page, INotifyPropertyChanged
         _ghostBoard?.Stop();
         _ghostBoard = null;
         _ghostCard = null;
+        GrowGhost.Clip = null;   // 整页瞬态作废：连裁框一起摘，下次交接别接着上一张的切口
         GrowGhost.Visibility = Visibility.Collapsed;
         if (GrowGhost.RenderTransform is ScaleTransform scale)
         {
@@ -1045,6 +1091,25 @@ public sealed partial class SeriesFeedPage : Page, INotifyPropertyChanged
         Storyboard.SetTargetProperty(scaleY, "ScaleY");
         board.Children.Add(scaleY);
 
+        // 收回那一路把"渐裁"装上并演回 0（与缩放同曲线同 ms）：浮层一路落回卡面的可见区，
+        // 撤层那一帧不会被列表边缘切出一块、与底下的静态卡错开。展开那一路不装。
+        TranslateTransform? clip = show ? null : ArmRetractClip(GrowFloat, _growClosingCard ?? _growCard);
+        if (clip is not null)
+        {
+            foreach ((string axis, double from) in new[] { ("X", clip.X), ("Y", clip.Y) })
+            {
+                if (Math.Abs(from) <= 0.5)
+                {
+                    continue;
+                }
+
+                Timeline cut = GrowTimeline(from, 0, ms, 0, show);
+                Storyboard.SetTarget(cut, clip);
+                Storyboard.SetTargetProperty(cut, axis);
+                board.Children.Add(cut);
+            }
+        }
+
         if (show)
         {
             // 展开：高亮满上（浮层打开的那一眼就是悬停档），两层都不做透明度动画
@@ -1152,6 +1217,9 @@ public sealed partial class SeriesFeedPage : Page, INotifyPropertyChanged
             {
                 highlightFill.Opacity = 0;
             }
+
+            // 裁框摘掉：这一枚 ContentPresenter 会被下一张卡复用，留着就是把上一张的切口压在下一张上
+            GrowFloat.Clip = null;
 
             _growBoard = null;
             _growClosing = false;

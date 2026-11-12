@@ -1,6 +1,7 @@
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using System.ComponentModel;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 
@@ -33,6 +34,89 @@ public sealed partial class LivePreviewControl : UserControl
     private int _playerWait;
     private bool _sizeLogged;
 
+    /// <summary>声音跟不跟直播间那路（AppSettingsViewModel.LiveFactor）；false = 一律静音（默认口径）。</summary>
+    private bool _followLiveVolume;
+
+    /// <summary>VM 的声音账变化（总闸两枚/直播副开关/直播音量）热应用，挂解随 Loaded/Unloaded 成对。</summary>
+    private bool _soundHooked;
+
+    /// <summary>
+    /// 声音口径：false（默认）一律静音——宫格悬停预览别突然出声；true 跟直播间观看页那一路走：
+    /// 生效音量 = 总闸 × 直播副开关 × 直播音量（<see cref="ViewModels.AppSettingsViewModel.LiveFactor"/>），
+    /// 直播间音量条改的就是同一枚 LiveVolume，两边天然同步，落盘也归它（外层 500ms 防抖）。
+    /// </summary>
+    public bool FollowLiveVolume
+    {
+        get => _followLiveVolume;
+        set
+        {
+            if (_followLiveVolume == value)
+            {
+                return;
+            }
+
+            _followLiveVolume = value;
+            if (_player is { } player)
+            {
+                ApplySound(player);
+            }
+        }
+    }
+
+    /// <summary>把声音口径落实到播放器：跟直播路档还要过卡片自己的声音开关（LivePreviewSoundOn，
+    /// 独立持久化，不写 LiveVolume——直播间的音量档不被卡片牵动）；过不了闸或静音档一律写死静音。</summary>
+    private void ApplySound(MediaPlayer player)
+    {
+        ViewModels.AppSettingsViewModel vm = ((App)Application.Current).ViewModel.AppSettingsVM;
+        if (_followLiveVolume && vm.LivePreviewSoundOn)
+        {
+            player.IsMuted = false;
+            player.Volume = vm.LiveFactor;
+            return;
+        }
+
+        player.IsMuted = true;
+        player.Volume = 0;
+    }
+
+    private void HookSoundSettings()
+    {
+        if (_soundHooked)
+        {
+            return;
+        }
+
+        _soundHooked = true;
+        ((App)Application.Current).ViewModel.AppSettingsVM.PropertyChanged += OnSoundSettingChanged;
+    }
+
+    private void UnhookSoundSettings()
+    {
+        if (!_soundHooked)
+        {
+            return;
+        }
+
+        _soundHooked = false;
+        ((App)Application.Current).ViewModel.AppSettingsVM.PropertyChanged -= OnSoundSettingChanged;
+    }
+
+    private void OnSoundSettingChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_followLiveVolume && e.PropertyName is nameof(ViewModels.AppSettingsViewModel.SoundOn)
+            or nameof(ViewModels.AppSettingsViewModel.MasterVolume)
+            or nameof(ViewModels.AppSettingsViewModel.LiveSoundOn)
+            or nameof(ViewModels.AppSettingsViewModel.LiveVolume)
+            or nameof(ViewModels.AppSettingsViewModel.LivePreviewSoundOn))
+        {
+            // 直播间/设置页/卡片开关动了声音账：预览跟着补一发（还没起播就只是记下口径，Play 时再应用）
+            if (_player is { } player)
+            {
+                ApplySound(player);
+            }
+        }
+    }
+
     public LivePreviewControl()
     {
         InitializeComponent();
@@ -53,6 +137,7 @@ public sealed partial class LivePreviewControl : UserControl
         Loaded += (_, _) =>
         {
             _loaded = true;
+            HookSoundSettings();
             MfLog.Write($"app: 直播预览 Loaded · 元素 {Video.ActualWidth:F0}x{Video.ActualHeight:F0}");
 
             // 源可能在控件进树之前就下发了（ShowGrowCard 是同步连着做的）：
@@ -65,6 +150,7 @@ public sealed partial class LivePreviewControl : UserControl
         Unloaded += (_, _) =>
         {
             _loaded = false;
+            UnhookSoundSettings();
             Stop();
         };
     }
@@ -131,10 +217,10 @@ public sealed partial class LivePreviewControl : UserControl
             Attach(player);
 
             // 与舞台实况视频同口径：元素 XAML 已写 AutoPlay=True，这里不要再把它按回 false；
-            // 只补静音/不循环，Play 照发（源真正落地后自动起播那一拍不会等我们的手动调用）。
-            player.IsMuted = true;
+            // 只补不循环，声音按当前口径（默认静音，FollowLiveVolume 开时跟直播间那路），Play 照发
+            //（源真正落地后自动起播那一拍不会等我们的手动调用）。
             player.IsLoopingEnabled = false;
-            player.Volume = 0;
+            ApplySound(player);
             player.Play();
             MfLog.Write("app: 直播预览起播 " + url.Length + " 字符 · " + SafeHost(url));
         }

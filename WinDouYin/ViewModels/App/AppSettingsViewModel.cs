@@ -323,6 +323,19 @@ public partial class AppSettingsViewModel : ObservableObject
     public partial int MusicVolume { get; set; } = 100;
 
     /// <summary>
+    /// 视频卡片悬停预览（精选页扩展卡片右下角那枚）的声音开关：只切预览出不出声，
+    /// <b>不写</b> <see cref="VideoVolume"/>——播放页的音量条/静音钮不被它牵动。
+    /// 预览出声时的音量大小仍跟视频那路（<see cref="VideoFactor"/>，播放页调音量卡片跟着变）。
+    /// </summary>
+    [ObservableProperty]
+    public partial bool VideoPreviewSoundOn { get; set; }
+
+    /// <summary>直播卡片悬停预览（直播页扩展卡片右下角那枚）的声音开关：只切预览出不出声，
+    /// 不写 <see cref="LiveVolume"/>，直播间那边不被牵动。口径同上。</summary>
+    [ObservableProperty]
+    public partial bool LivePreviewSoundOn { get; set; }
+
+    /// <summary>
     /// 统一音量：开着时任意一处调音量三路一起跟（扇出见 <see cref="FollowVolume"/>），
     /// 关掉后各路用各的。重新打开时不强并三路的现值——从下一次调整起恢复跟随，不覆写用户已调开的数。
     /// </summary>
@@ -958,6 +971,8 @@ public partial class AppSettingsViewModel : ObservableObject
         VideoVolume = Math.Clamp(settings.VideoVolume ?? settings.Volume, 0, 100);
         LiveVolume = Math.Clamp(settings.LiveVolume ?? settings.Volume, 0, 100);
         MusicVolume = Math.Clamp(settings.MusicVolume, 0, 100);
+        VideoPreviewSoundOn = settings.VideoPreviewSoundOn;
+        LivePreviewSoundOn = settings.LivePreviewSoundOn;
         _suppressVolumeLink = false;
         VolumeLinked = settings.VolumeLinked;
         AutoPlay = settings.AutoPlay;
@@ -1024,6 +1039,8 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.LiveVolume = LiveVolume;
         settings.MusicSoundOn = true;
         settings.MusicVolume = MusicVolume;
+        settings.VideoPreviewSoundOn = VideoPreviewSoundOn;
+        settings.LivePreviewSoundOn = LivePreviewSoundOn;
         settings.Volume = VideoVolume;   // 旧键镜像：视频那路同步回 Volume，旧版读它不脱节
         settings.AutoPlay = AutoPlay;
         settings.ImageAutoPlay = ImageAutoPlay;

@@ -369,14 +369,36 @@ public sealed class UserProfileMusicRow
 public sealed partial class UserProfileFolderPreview : INotifyPropertyChanged
 {
     private ImageSource? _cover;
+    private string _coverUrl;
 
-    public UserProfileFolderPreview(ImageSource? cover, string title)
+    public UserProfileFolderPreview(ImageSource? cover, string coverUrl, string title)
     {
         _cover = cover;
+        _coverUrl = coverUrl;
         Title = title;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>
+    /// 封面的原始网络地址：展卡/FlipView 里 <c>BlurFillImage</c> 的模糊铺底走 BlurCover，
+    /// 它要的是能交给 HttpClient 的 URL；<see cref="Cover"/> 是 ImageDiskCache 解出来的本地位图，
+    /// 拿那个地址去拉糊图是取不到的。第一格的封面会被夹内第一条作品纠正，所以要能发通知。
+    /// </summary>
+    public string CoverUrl
+    {
+        get => _coverUrl;
+        set
+        {
+            if (string.Equals(_coverUrl, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _coverUrl = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CoverUrl)));
+        }
+    }
 
     /// <summary>
     /// 必须能发通知：item 模板里的 <c>x:Bind Cover, Mode=OneWay</c> 靠它订阅。
@@ -406,22 +428,41 @@ public sealed partial class UserProfileFolderPreview : INotifyPropertyChanged
 /// 收藏夹卡的一行：一张封面 + 夹名 + 「共 N 作品」。
 /// 官方卡面是「夹名 + 一排 5 枚小封面」，但 <c>collects/list</c> 只给一枚 <c>collects_cover</c>
 /// （<c>sicily_collects_cover_list</c> 实测为 null，5 枚是页面再按夹逐发 <c>collects/video/list</c> 拼的），
-/// 所以格子仍是单封面卡，不为省一次请求去发 84 发；展卡浮起来那一刻才按这一把夹现取一页。
+/// 所以格子仍是单封面卡，不为省一次请求去发 84 发；悬停先取一页，展卡浮起后才按这一把夹续拉到上限。
 /// <para>
-/// <see cref="Previews"/> 第一格永远是卡面那张封面（与卡面逐像素同图），标题取夹内第一条作品；
-/// 其余各格用各自的作品封面 + 标题。<see cref="CurrentPreviewTitle"/> 跟着 FlipView 的当前页走，
-/// 展卡里"额外内容"那一截就绑它。
+/// <see cref="Previews"/> 第一格就是夹内第一条作品；卡面封面也会按这一条纠正（collects_cover 常滞后、
+/// 落盘快照更旧），所以展卡第一帧仍与卡面逐像素同图。其余各格按页增量补进来，一页一张作品封面 + 标题。
+/// <see cref="CurrentPreviewTitle"/> 跟着 FlipView 的当前页走，展卡里"额外内容"那一截就绑它。
 /// </para>
 /// </summary>
 public sealed partial class UserProfileCollectFolderRow : INotifyPropertyChanged
 {
     private const int CoverDecodeWidth = 480;
 
+    /// <summary>同一把夹的预取链串行：悬停拉第一页、展卡浮起后续拉，两发不许交叉写 Previews。</summary>
+    private readonly SemaphoreSlim _previewGate = new(1, 1);
+
+    private ImageSource? _cover;
+    private string _coverUrl = string.Empty;
+
     private readonly ObservableCollection<UserProfileFolderPreview> _previews = [];
+
+    /// <summary>
+    /// 展卡读回来的原始卡片：点进夹内列表时直接拿它铺首屏，别把已经读过的 N 页重发一遍。
+    /// 夹内列表要 id / 统计 / 播放地址，展卡那格只留了封面和标题，喂不了它。
+    /// </summary>
+    private readonly List<VideoCard> _previewCards = [];
+
     private int _selectedPreviewIndex;
     private bool _previewsLoaded;
-    private bool _previewsLoading;
     private bool _previewsFailed;
+    private bool _previewSuspended;
+
+    /// <summary>下一页要回传的游标（官方这条是已取条数 0/10/20…）。</summary>
+    private long _previewCursor;
+    private bool _previewHasMore = true;
+    private int _previewPageCount;
+    private int _previewItemCount;
 
     public UserProfileCollectFolderRow(CollectFolder folder)
     {
@@ -429,8 +470,9 @@ public sealed partial class UserProfileCollectFolderRow : INotifyPropertyChanged
         Id = folder.Id;
         Name = folder.Name.Length > 0 ? folder.Name : "未命名收藏夹";
         CountText = "共 " + folder.Count + " 作品";
+        CoverUrl = folder.Cover;
         Cover = folder.Cover.Length > 0 ? Decode(folder.Cover) : null;
-        _previews.Add(new UserProfileFolderPreview(Cover, string.Empty));
+        _previews.Add(new UserProfileFolderPreview(Cover, CoverUrl, string.Empty));
         CurrentPreviewTitle = "正在读取作品…";
     }
 
@@ -445,60 +487,142 @@ public sealed partial class UserProfileCollectFolderRow : INotifyPropertyChanged
 
     public string CountText { get; }
 
-    public ImageSource? Cover { get; }
+    /// <summary>
+    /// 卡面封面。**可通知**：`collects/list` 的 `collects_cover` 常滞后于夹内顺序，
+    /// 展卡预取读到夹内第一条作品后会把它纠正成那一条的封面（见 AppendPreviewPage）。
+    /// </summary>
+    public ImageSource? Cover
+    {
+        get => _cover;
+        private set
+        {
+            if (ReferenceEquals(_cover, value))
+            {
+                return;
+            }
+
+            _cover = value;
+            Notify(nameof(Cover));
+        }
+    }
+
+    /// <summary>封面原始地址，与 <see cref="Cover"/> 同源（模糊铺底要 URL，见 BlurFillImage）。</summary>
+    public string CoverUrl
+    {
+        get => _coverUrl;
+        private set
+        {
+            if (string.Equals(_coverUrl, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _coverUrl = value;
+            Notify(nameof(CoverUrl));
+        }
+    }
 
     public ObservableCollection<UserProfileFolderPreview> Previews => _previews;
+
+    /// <summary>预取链串行闸（VM 的续拉与首拉都先过它）。</summary>
+    public SemaphoreSlim PreviewGate => _previewGate;
+
+    public long PreviewCursor => _previewCursor;
+    public bool PreviewHasMore => _previewHasMore;
+    public int PreviewPageCount => _previewPageCount;
+    public int PreviewItemCount => _previewItemCount;
+
+    /// <summary>进夹后把展卡续拉链停掉：夹内列表接管游标，两路不该同时问同一批页。</summary>
+    public bool PreviewSuspended => _previewSuspended;
+
+    public void SuspendPreviews() => _previewSuspended = true;
+    public void ResumePreviews() => _previewSuspended = false;
+
+    /// <summary>同一拍取走已读到的原始卡片、断点游标与是否还有，供 OpenFolderAsync 铺首屏。</summary>
+    public (VideoCard[] Cards, long Cursor, bool HasMore) TakePreviewSnapshot() =>
+        (_previewCards.ToArray(), _previewCursor, _previewHasMore);
 
     /// <summary>展卡额外内容：FlipView 当前那一格的作品标题（没读到之前先给一句占位）。</summary>
     public string CurrentPreviewTitle { get; private set; }
 
-    /// <summary>一夹只发一次：取过（或取失败）就不再出网，正在取的那一发也别重复起。</summary>
-    public bool TryBeginPreviewLoad()
+    /// <summary>
+    /// 把 <c>collects/video/list</c> 的一页增量铺进 FlipView。只能在 UI 线程调用（要建 BitmapImage）。
+    /// 第一页回来时以第 0 条作品为准纠正卡面封面（collects_cover 常滞后），并让第一格就是这一条：
+    /// 卡面、展卡第一帧、FlipView 第一格共用同一张，第一帧仍逐像素重合，也不会让同一条占掉两格。
+    /// 后续页从 0 条起全加。返回「封面是否被纠正」，供 VM 决定要不要立刻重写落盘快照。
+    /// 只往 ObservableCollection 里 Add、不重设 ItemsSource —— 重设会把 FlipView 的
+    /// SelectedIndex 顶回 0，用户翻到第三张时标题会无故跳回首张。
+    /// </summary>
+    public bool AppendPreviewPage(CollectedPage page)
     {
-        if (_previewsLoaded || _previewsLoading)
+        IReadOnlyList<VideoCard> videos = page.Items;
+        bool first = _previewPageCount == 0;
+        bool coverCorrected = false;
+
+        if (first)
         {
-            return false;
+            string firstTitle = videos.Count > 0 ? TitleOf(videos[0]) : string.Empty;
+
+            // 关键：collects/list 的 collects_cover 常滞后（新作品加进夹后排到最前、封面还停在旧那张），
+            // 落盘快照又把旧值原样存回来。以夹内第一条作品为准纠正封面：卡面、展卡第一帧、
+            // FlipView 第一格共用这一张，才不会「标题是第一条、图却是第二条」。
+            if (videos.Count > 0 && videos[0].Cover.Length > 0
+                && !string.Equals(videos[0].Cover, CoverUrl, StringComparison.Ordinal))
+            {
+                CoverUrl = videos[0].Cover;
+                Cover = Decode(videos[0].Cover);
+                coverCorrected = true;
+            }
+
+            // 第一格就是夹内第一条：封面 + 标题都用它。以前这里固定摆 collects_cover、
+            // 只回填标题，于是第一条作品的封面从来没进过 FlipView。
+            if (_previews.Count == 0)
+            {
+                _previews.Add(new UserProfileFolderPreview(Cover, CoverUrl, firstTitle));
+            }
+            else
+            {
+                _previews[0].Cover = Cover;
+                _previews[0].CoverUrl = CoverUrl;
+                _previews[0].Title = firstTitle;
+            }
         }
 
-        _previewsLoading = true;
-        return true;
-    }
-
-    /// <summary>把 <c>collects/video/list</c> 那一页铺进 FlipView。只能在 UI 线程上调用（要建位图）。</summary>
-    public void SetPreviews(IReadOnlyList<VideoCard> videos)
-    {
-        _previewsLoading = false;
-        _previewsLoaded = true;
-        _previewsFailed = false;
-
-        // 第一格保留卡面那张封面：展卡第一帧与卡面重合不能被换掉，只回填它对应的作品标题。
-        string firstTitle = videos.Count > 0 ? TitleOf(videos[0]) : string.Empty;
-        if (_previews.Count == 0)
-        {
-            _previews.Add(new UserProfileFolderPreview(Cover, firstTitle));
-        }
-        else
-        {
-            _previews[0].Title = firstTitle;
-        }
-
-        for (int i = 1; i < videos.Count; i++)
+        for (int i = first ? 1 : 0; i < videos.Count; i++)
         {
             VideoCard card = videos[i];
             _previews.Add(new UserProfileFolderPreview(
-                card.Cover.Length > 0 ? Decode(card.Cover) : null, TitleOf(card)));
+                card.Cover.Length > 0 ? Decode(card.Cover) : null, card.Cover, TitleOf(card)));
         }
 
-        // 只改集合内容（ObservableCollection 自己发通知），不重设 ItemsSource —— 重设会把
-        // FlipView 的 SelectedIndex 顶回 0，用户已经翻到第三张时标题会无故跳回首张。
+        // 原始卡片整页留下（含第一页第 0 条 —— 展卡里它只给第一格贡献了标题）：
+        // 点进夹内列表时整批直接铺首屏，不必再从 cursor=0 把前几页重取一遍。
+        _previewCards.AddRange(videos);
+
+        _previewItemCount += videos.Count;
+        _previewPageCount++;
+
+        // 服务端偶尔给一个没前进的 cursor；宁可按已取条数自己走，也别拿旧游标反复问同一页。
+        _previewCursor = page.Cursor > _previewCursor ? page.Cursor : _previewCursor + videos.Count;
+        _previewHasMore = page.HasMore && videos.Count > 0;
+        _previewsLoaded = true;
+        _previewsFailed = false;
+
         RefreshPreviewTitle();
+        return coverCorrected;
     }
 
-    /// <summary>这一发没读回来：留一句说明；不把"已取过"钉死，下次再悬停这一把夹还能重试。</summary>
-    public void MarkPreviewLoadFailed()
+    /// <summary>
+    /// 这一发没读回来：只有一页都没铺过才把标题改成「无法读取作品」；续拉中途断了一页时
+    /// 前面那些封面照常能翻。游标不回退、不把 HasMore 钉死，下次悬停/展开还能从断点接着拉。
+    /// </summary>
+    public void MarkPreviewPageFailed()
     {
-        _previewsLoading = false;
-        _previewsFailed = true;
+        if (_previewPageCount == 0)
+        {
+            _previewsFailed = true;
+        }
+
         RefreshPreviewTitle();
     }
 
@@ -566,6 +690,13 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
 
     /// <summary>收藏两档（夹内 <c>collects/video/list</c> 与全量 <c>aweme/listcollection</c>）官方页面实录都是 count=10。</summary>
     private const int FavoritePageSize = 10;
+
+    /// <summary>展卡 FlipView 尽力加载的封顶：按夹内条数定目标，条数与页数都兜住，别为 300 条的夹连发 30 页。</summary>
+    private const int FolderPreviewMaxItems = 100;
+    private const int FolderPreviewMaxPages = 10;
+
+    /// <summary>全局出网闸：鼠标扫过一排夹会连着起好几条预取链，同时最多两夹在出网。</summary>
+    private static readonly SemaphoreSlim FolderPreviewNetworkGate = new(2);
 
     /// <summary>收藏的合集/短剧两档官方页面实录 count=12（与主页那两档的 18 不同，端点也不是同一条）。</summary>
     private const int CollectionPageSize = 12;
@@ -1590,7 +1721,14 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             snap.Musics.AddRange(state.Musics.Select(static r => r.Music));
             if (ReferenceEquals(state, _foldersState))
             {
-                snap.Folders.AddRange(_folders.Select(static r => r.Folder));
+                // 展卡预取会以「夹内第一条作品」纠正卡面封面（collects_cover 常滞后）。
+                // 落盘时把这个纠正写回 CollectFolder.Cover：直接存 r.Folder 的话，下次启动
+                // HydrateFromCache 又用旧封面建行，FlipView 第一格就会退回错的那张图。
+                snap.Folders.AddRange(_folders.Select(static r =>
+                    r.CoverUrl.Length > 0
+                    && !string.Equals(r.Folder.Cover, r.CoverUrl, StringComparison.Ordinal)
+                        ? r.Folder with { Cover = r.CoverUrl }
+                        : r.Folder));
             }
 
             if (ReferenceEquals(state, _works))
@@ -1702,18 +1840,91 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         return EnsureFeedAsync();
     }
 
-    /// <summary>点开一个收藏夹：换到那一档的账上从头取（夹内列表按 cursor 递增，实测 0/10/20…）。</summary>
+    /// <summary>
+    /// 点开一个收藏夹：优先复用展卡预取已经读回来的原始卡片 —— 首屏一帧就有内容，
+    /// 游标直接落在预取断点上，前 N 页不必重发。这批是本次会话刚从服务端读的，
+    /// 不像硬盘快照那样还要再拿第一页校对重建。
+    /// </summary>
     public Task OpenFolderAsync(UserProfileCollectFolderRow row)
     {
+        // 让展卡那条续拉链停手：接下来由夹内列表从同一断点继续往下翻，两路不许同时问同一批页。
+        row.SuspendPreviews();
+        string key = "folder:" + row.Folder.Id;
+
+        // 本次会话已经把这个夹取过（可能还翻到更深页）：账面原样复用，一发都不用发。
+        if (string.Equals(_folder.CacheKey, key, StringComparison.Ordinal)
+            && _folder.Loaded && !_folder.FromCache)
+        {
+            _openedFolder = row.Folder;
+            _favoriteSection = UserFavoriteSection.Folders;
+            _gen++;
+            _status = string.Empty;
+            _loading = false;
+            NotifyEverything();
+            return Task.CompletedTask;
+        }
+
         _openedFolder = row.Folder;
         _favoriteSection = UserFavoriteSection.Folders;
-        _folder.CacheKey = "folder:" + row.Folder.Id;
+        _folder.CacheKey = key;
         _folder.Reset();
         _gen++;
         _status = string.Empty;
-        bool hydrated = HydrateFromCache(_folder);
+        _loading = false;
+
+        (VideoCard[] cards, long cursor, bool hasMore) = row.TakePreviewSnapshot();
+        bool seeded = cards.Length > 0 && SeedFolderFromPreviews(_folder, cards, cursor, hasMore);
+        bool hydrated = !seeded && HydrateFromCache(_folder);
         NotifyEverything();
+
+        if (seeded)
+        {
+            MfLog.Write("profile: 夹内列表复用展卡预取 " + cards.Length + " 条 · 断点 "
+                + _folder.Cursor + " · 还有 " + _folder.HasMore);
+
+            // 预取已经读到头：首屏就是全部，一发都不发，只把这份账面落盘。
+            if (!_folder.HasMore)
+            {
+                SaveCache();
+                return Task.CompletedTask;
+            }
+
+            // topRefresh=false → requestCursor 取 state.Cursor（预取断点），只补更深页。
+            return LoadNextPageAsync(_gen, topRefresh: false, rebuild: false);
+        }
+
         return LoadNextPageAsync(_gen, topRefresh: hydrated, rebuild: hydrated);
+    }
+
+    /// <summary>
+    /// 把展卡预取读回来的原始 VideoCard 铺进夹内列表这一档。行构造与 HydrateFromCache 同一套
+    /// （含作者行口径），但数据不是盘上的旧占位：标成 Loaded / 非 FromCache，游标用预取断点而不是 0。
+    /// </summary>
+    private bool SeedFolderFromPreviews(FeedState state, IReadOnlyList<VideoCard> cards, long cursor, bool hasMore)
+    {
+        bool showAuthor = ShowsAuthorRow(state);
+        foreach (VideoCard card in cards)
+        {
+            if (state.Posts.Count >= MaxRows)
+            {
+                break;
+            }
+
+            if (card.Id.Length == 0 || !state.Ids.Add(card.Id))
+            {
+                continue;
+            }
+
+            state.Posts.Add(new UserProfilePostRow(card, 0, string.Empty, showAuthor));
+        }
+
+        // 服务端偶尔不给 cursor：按已铺条数兜住，免得下一发又从 0 问起。
+        state.Cursor = cursor > 0 ? cursor : state.Posts.Count;
+        state.HasMore = hasMore && state.Posts.Count > 0 && state.Posts.Count < MaxRows;
+        state.Loaded = true;
+        state.Prefetched = false;
+        state.FromCache = false;
+        return state.Posts.Count > 0;
     }
 
     /// <summary>从夹内列表退回收藏夹格子：账面还在，不重取。</summary>
@@ -2331,6 +2542,17 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             return;
         }
 
+        // 服务端 collects_cover 常滞后于夹内顺序；落盘快照 / 本次会话里已经按「夹内第一条作品」
+        // 纠正过的封面别被下面这一发重建冲掉。
+        var knownCovers = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (UserProfileCollectFolderRow old in _folders)
+        {
+            if (old.Id.Length > 0 && old.CoverUrl.Length > 0)
+            {
+                knownCovers[old.Id] = old.CoverUrl;
+            }
+        }
+
         if (force)
         {
             // 增量那一发要按服务端最新的夹列表整体换一遍（夹可能改名、增减）
@@ -2347,7 +2569,13 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                     continue;
                 }
 
-                _folders.Add(new UserProfileCollectFolderRow(one));
+                CollectFolder folder = knownCovers.TryGetValue(one.Id, out string? known)
+                    && known.Length > 0
+                    && !string.Equals(one.Cover, known, StringComparison.Ordinal)
+                        ? one with { Cover = known }
+                        : one;
+
+                _folders.Add(new UserProfileCollectFolderRow(folder));
             }
         }
 
@@ -2357,37 +2585,94 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// 收藏夹展卡的料：按夹取 <c>collects/video/list</c> 第一页（封面 + 标题），一行只发一次、结果就挂在那一行上。
-    /// 格子有 84 把夹，所以不随格子列表一起取——只有真把某张卡展开了才问这一发。
+    /// 收藏夹展卡的料，第一阶段：悬停只拉第一页（0.5 秒悬停窗口里就能铺好），结果挂在那一行上。
+    /// 格子有 84 把夹，不随格子列表一起取；<see cref="ExpandFolderPreviewsAsync"/> 负责展卡真浮起后的续拉。
     /// 页面从 UI 线程调进来，await 回来仍在本线程（要建 BitmapImage）。
     /// </summary>
-    public async Task EnsureFolderPreviewsAsync(UserProfileCollectFolderRow row)
+    public Task EnsureFolderPreviewsAsync(UserProfileCollectFolderRow row)
     {
-        if (!row.TryBeginPreviewLoad())
-        {
-            return;
-        }
+        // 点进夹内列表时 SuspendPreviews 让展卡链停手；退回格子后第一次悬停就把它恢复（幂等）。
+        row.ResumePreviews();
+        return LoadFolderPreviewsAsync(row, deep: false);
+    }
 
-        CollectedPage? page = null;
-        string error = string.Empty;
+    /// <summary>
+    /// 第二阶段：展卡已经浮起来，把这一把夹剩下的页续到「夹内条数 / 100 条 / 10 页」里最先到的那个上限。
+    /// 每页回来都增量 Add 进 Previews，用户翻 FlipView 时能从后面看到封面陆续补进来，SelectedIndex 不跳。
+    /// 只为真展开的夹深挖，扫过一排卡不会把 84 把夹全部拉满。
+    /// </summary>
+    public Task ExpandFolderPreviewsAsync(UserProfileCollectFolderRow row) =>
+        LoadFolderPreviewsAsync(row, deep: true);
+
+    private async Task LoadFolderPreviewsAsync(UserProfileCollectFolderRow row, bool deep)
+    {
+        // 同一把夹串行：悬停那一发还在飞时，展开触发的续拉排队等它落地，再从新游标继续，
+        // 不会出现两发同时 Append 或拿旧 cursor 重复问同一页。
+        await row.PreviewGate.WaitAsync();
         try
         {
-            page = await Task.Run(() => Douyin.Feed.CollectsVideosAsync(
-                row.Id, 0, FavoritePageSize, CancellationToken.None));
-        }
-        catch (Exception ex)
-        {
-            error = ex.Message;
-        }
+            int target = Math.Clamp(row.Folder.Count, FavoritePageSize, FolderPreviewMaxItems);
+            int pages = 0;
 
-        if (error.Length > 0)
-        {
-            MfLog.Write("profile: 收藏夹封面读取失败 " + row.Id + " · " + error);
-            row.MarkPreviewLoadFailed();
-            return;
-        }
+            while (row.PreviewHasMore
+                   && !row.PreviewSuspended
+                   && row.PreviewPageCount < FolderPreviewMaxPages
+                   && row.PreviewItemCount < target)
+            {
+                CollectedPage? page = null;
+                string error = string.Empty;
+                long cursor = row.PreviewCursor;
+                string id = row.Id;
 
-        row.SetPreviews(page?.Items ?? []);
+                await FolderPreviewNetworkGate.WaitAsync();
+                try
+                {
+                    page = await Task.Run(() => Douyin.Feed.CollectsVideosAsync(
+                        id, cursor, FavoritePageSize, CancellationToken.None));
+                }
+                catch (Exception ex)
+                {
+                    error = ex.Message;
+                }
+                finally
+                {
+                    FolderPreviewNetworkGate.Release();
+                }
+
+                if (page is null || error.Length > 0)
+                {
+                    MfLog.Write("profile: 收藏夹封面读取失败 " + row.Id + " · " + error);
+                    row.MarkPreviewPageFailed();
+                    break;
+                }
+
+                bool corrected = row.AppendPreviewPage(page);
+                pages++;
+
+                // 封面被夹内第一条作品纠正了：立刻写回落盘快照，否则下次启动
+                // HydrateFromCache 又拿旧 collects_cover 建行，第一格又显示成第二条作品。
+                if (corrected)
+                {
+                    SaveCache();
+                }
+
+                // 首拉只铺一页；深拉也别在空页 / 已到头时继续空转。
+                if (!deep || !page.HasMore || page.Items.Count == 0)
+                {
+                    break;
+                }
+            }
+
+            if (deep && pages > 0)
+            {
+                MfLog.Write("profile: 收藏夹 " + row.Id + " 展卡续拉 " + pages
+                    + " 页 · 累计 " + row.PreviewItemCount + " 条 · 还有 " + row.PreviewHasMore);
+            }
+        }
+        finally
+        {
+            row.PreviewGate.Release();
+        }
     }
 
     private static BitmapImage Decode(string url, int decodeWidth)

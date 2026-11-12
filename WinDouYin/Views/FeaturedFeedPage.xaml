@@ -122,6 +122,8 @@
                                     浮层打开即播的视频落在这一格：控件不直接写进模板——替身用的是同一张模板，
                                     写进来就是换一次卡多起一枚播放器、多连一路网，替身那一秒也不该自己起播。
                                     页面只有一枚 _growVideo，ShowGrowCard 按名字注进这个占位，关闭/换卡收源。
+                                    画面口径：按视频原比例整幅居中、四周空缺铺这张封面的糊图（FitToVideo + CoverSource）——
+                                    封面格是竖版，横屏视频按铺满摆会把两边裁掉，裁完就看不出构图了。
                                     第一帧前是透明的，封面照旧显示；不吃命中测试，滚轮/移出/点进播放页全归浮层自己
                                     —— 唯一例外是底边那条进度标尺（GrowSeekHost），它只吃自己那 14px。
                                 -->
@@ -155,6 +157,19 @@
                                                VerticalAlignment="Center" />
                                 </StackPanel>
 
+                                <!--
+                                    右下角一组：时长角标 + 声音开关。两枚钉在同一格（都贴右下），靠动画分开：
+                                    静态时声音透明、时长贴边（与卡面严丝合缝）；展开时长往左挪给声音腾位、随后淡出，
+                                    声音从右缘滑进来；收缩时长淡入并滑回贴边、把声音挤出右缘。位移/显隐全在
+                                    .cs 的 AnimateGrowFloat / RetireIntoGhost 里（与缩放/角标淡出同一块故事板）。
+                                    声音开关是浮层里第二个吃指针的媒体层：点它只切预览出不出声——写的是
+                                    卡片自己的独立开关（VideoPreviewSoundOn，随 settings.json 跨启动记住），
+                                    不写 VideoVolume，播放页的音量条/静音钮不被卡片牵动；出声时音量大小
+                                    仍跟视频那路。Tapped 在这里截住，不冒到浮层那枚"点卡进播放页"。
+                                    图标 E767 开 / E74F 关（Mute），由页面按开关现灌（SyncGrowSoundIcon，
+                                    换卡树重建后也要摆对）。深底白字与两枚角标同族（媒体覆盖层，固定不随主题翻）；
+                                    这枚不参与角标的淡出淡回。
+                                -->
                                 <Border x:Name="GrowDurationBadge"
                                         Height="20"
                                         Padding="6,0"
@@ -165,10 +180,34 @@
                                         CornerRadius="{ThemeResource ControlCornerRadius}"
                                         IsHitTestVisible="False"
                                         Visibility="{x:Bind DurationVisibility, Mode=OneWay}">
+                                    <Border.RenderTransform>
+                                        <TranslateTransform />
+                                    </Border.RenderTransform>
                                     <TextBlock Text="{x:Bind DurationText, Mode=OneWay}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="White"
                                                VerticalAlignment="Center" />
+                                </Border>
+
+                                <Border x:Name="GrowSoundBadge"
+                                        Width="20"
+                                        Height="20"
+                                        Margin="0,0,8,8"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Bottom"
+                                        Opacity="0"
+                                        Background="{ThemeResource FeaturedMediaBadgeBrush}"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                        Tapped="OnGrowSoundTapped">
+                                    <Border.RenderTransform>
+                                        <TranslateTransform X="8" />
+                                    </Border.RenderTransform>
+                                    <FontIcon x:Name="GrowSoundIcon"
+                                              FontSize="12"
+                                              Glyph="&#xE767;"
+                                              Foreground="White"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
                                 </Border>
 
                                 <!--

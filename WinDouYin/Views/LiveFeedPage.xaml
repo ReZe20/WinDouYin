@@ -255,6 +255,38 @@
                                        MaxLines="2"
                                        TextWrapping="Wrap"
                                        TextTrimming="CharacterEllipsis" />
+
+                            <!--
+                                右下角声音开关（照精选页扩展卡片那一套）：钉在同一格、静态时透明并藏在
+                                    右缘内（X=8），展开时滑到贴边满上、收起时被挤出右缘同时隐掉 —— 三枚封面
+                                    叠层（人数/渐隐/标题）淡回时它正好让位，互不打架。点它只切预览出不出声：
+                                    写的是卡片自己的独立开关（LivePreviewSoundOn，随 settings.json 跨启动
+                                    记住），不写 LiveVolume，直播间的音量条/静音钮不被卡片牵动；出声时音量
+                                    大小仍跟直播那路。Tapped 截住，不冒到浮层那枚"进观看页"。
+                                    图标 E767 开 / E74F 关（Mute），页面按开关现灌（SyncLiveSoundIcon）。
+                                ZIndex 压过三枚叠层：展开动画中半透明的标题不会盖在这枚按钮上。
+                            -->
+                            <Border x:Name="GrowSoundBadge"
+                                    Canvas.ZIndex="3"
+                                    Width="20"
+                                    Height="20"
+                                    Margin="0,0,10,10"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Bottom"
+                                    Opacity="0"
+                                    Background="{StaticResource LiveMediaBadgeBrush}"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    Tapped="OnLiveSoundTapped">
+                                <Border.RenderTransform>
+                                    <TranslateTransform X="8" />
+                                </Border.RenderTransform>
+                                <FontIcon x:Name="GrowSoundIcon"
+                                          FontSize="12"
+                                          Glyph="&#xE767;"
+                                          Foreground="White"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                            </Border>
                         </Grid>
                     </Border>
 

@@ -5,6 +5,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Windows.Media.Core;
 
 namespace WinDouYin.Controls;
@@ -47,6 +48,16 @@ public sealed partial class FeaturedPreviewControl : UserControl
     private HttpRangeStream? _stream;
     private MediaSource? _media;
 
+    /// <summary>这一发源是否已经出过帧/元数据（OnOpened 置真，Play/Stop 清零）：模糊铺底只在出帧后露。</summary>
+    private bool _opened;
+
+    /// <summary>上一拍量到的画面自然尺寸，比例没变就不重摆媒体元素。</summary>
+    private uint _fitWidth;
+    private uint _fitHeight;
+
+    /// <summary>声音跟不跟视频播放页那路（AppSettingsViewModel.VideoFactor）；false = 一律静音。</summary>
+    private bool _followVideoVolume;
+
     public FeaturedPreviewControl()
     {
         InitializeComponent();
@@ -54,16 +65,20 @@ public sealed partial class FeaturedPreviewControl : UserControl
         // 起播只由悬停那一发显式 Play；换源本身不许自己跑（大卡/小卡都取消自动播放）。
         _player.Mf.AutoPlay = false;
 
-        // 静音：硬解那条改 IsMuted，软解那条只能靠 Volume=0（libVLC 的 Mute 在部分 aout 上不生效，
-        // 见 VlcPlayback / HANDOVER §41）；门面的 Volume 两套后端一起转，0 就是两边都静音。
-        _player.Mf.IsMuted = true;
-        _player.Volume = 0;
+        // 静音/出声的口径由 ApplySound 一次写全：默认档（FollowVideoVolume 关）与改之前
+        // 逐位一致——硬解那条 IsMuted，软解那条只能靠 Volume=0（libVLC 的 Mute 在部分 aout 上
+        // 不生效，见 VlcPlayback / HANDOVER §41）；门面的 Volume 两套后端一起转，0 就是两边都静音。
+        ApplySound();
 
         // 硬解档自己循环（MediaEnded 不抛）；软解档没有 loop 开关，靠 Ended 回零重起，见 OnEnded
         _player.Mf.IsLoopingEnabled = true;
         _player.Ended += OnEnded;
 
         Video.SetMediaPlayer(_player.Mf);
+
+        // 首帧/元数据到位那一拍：这时才量得到画面比例，也才轮到模糊铺底露脸（见 OnOpened）
+        _player.Opened += OnOpened;
+        ApplyFit();
 
         _progress = DispatcherQueue.CreateTimer();
         _progress.Interval = TimeSpan.FromMilliseconds(100);
@@ -132,6 +147,92 @@ public sealed partial class FeaturedPreviewControl : UserControl
         set => SetValue(ShowProgressProperty, value);
     }
 
+    private bool _fitToVideo;
+
+    /// <summary>
+    /// 画面是「铺满格子、超出裁掉」（默认，卡面预览那一档）还是「按原比例整幅露出来，空缺留给模糊铺底」。
+    /// 精选浮层卡片要后者：小卡封面格是竖版，横屏视频按铺满摆会把两边裁掉。
+    /// 关着时与改之前逐像素一致（UniformToFill + 铺满对齐）。
+    /// Uno 档没有 <c>NaturalVideoWidth/NaturalVideoHeight</c>（Uno0001），这一档强制按铺满走
+    /// （与播放页 <c>VideoStageControl.LayoutVideo</c> 同一处理）。
+    /// </summary>
+    public bool FitToVideo
+    {
+        get => _fitToVideo;
+        set
+        {
+            if (_fitToVideo == value)
+            {
+                return;
+            }
+
+            _fitToVideo = value;
+            ApplyFit();
+            FitIfNeeded(force: true);
+        }
+    }
+
+    private string _coverSource = string.Empty;
+    private int _coverVersion;
+
+    /// <summary>
+    /// 模糊铺底的来源（封面地址）。只在 <see cref="FitToVideo"/> 档用得上：视频按原比例居中后，
+    /// 两侧/上下的空缺由这张封面糊图填上（与播放页同一套 <see cref="BlurCover"/> 管线、同一份缓存）。
+    /// 给空串即清掉。图到手也要等视频真出帧才露，浮层第一帧仍然是那张清晰封面。
+    /// </summary>
+    public string CoverSource
+    {
+        get => _coverSource;
+        set
+        {
+            if (string.Equals(_coverSource, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _coverSource = value;
+            LoadCover(value);
+        }
+    }
+
+    /// <summary>
+    /// 声音口径：false（默认）一律静音——网格卡面与别的浮卡预览都吃这条，别让它们突然出声；
+    /// true 跟视频播放页那一路走：生效音量 = 总闸 × 视频副开关 × 视频音量
+    /// （<see cref="ViewModels.AppSettingsViewModel.VideoFactor"/>）。播放页的音量条/静音钮改的就是
+    /// 同一枚 <c>VideoVolume</c>，两边天然同步，落盘也归它（外层 500ms 防抖）。
+    /// VM 变化的热应用挂在 <see cref="OnSettingsChanged"/>（Loaded 后才挂，与硬解开关同一处）。
+    /// </summary>
+    public bool FollowVideoVolume
+    {
+        get => _followVideoVolume;
+        set
+        {
+            if (_followVideoVolume == value)
+            {
+                return;
+            }
+
+            _followVideoVolume = value;
+            ApplySound();
+        }
+    }
+
+    /// <summary>把声音口径落实到播放核：跟视频路档还要过卡片自己的声音开关（VideoPreviewSoundOn，
+    /// 独立持久化，不写 VideoVolume——播放页的音量档不被卡片牵动）；过不了闸或静音档一律写死静音。</summary>
+    private void ApplySound()
+    {
+        ViewModels.AppSettingsViewModel vm = AppSettings();
+        if (_followVideoVolume && vm.VideoPreviewSoundOn)
+        {
+            _player.Mf.IsMuted = false;
+            _player.Volume = vm.VideoFactor;
+            return;
+        }
+
+        _player.Mf.IsMuted = true;
+        _player.Volume = 0;
+    }
+
     /// <summary>
     /// 确保当前源在播。源先到、Element 后挂上时用它补一拍；
     /// 已经出过画面就只是再喊一次 Play，不会重新装载。
@@ -178,6 +279,14 @@ public sealed partial class FeaturedPreviewControl : UserControl
         int version = ++_version;
         _loading = true;
         StopCurrent();
+
+        // 换源这一拍：铺底先收（换卡/收缩演的是封面），画面比例重新量（下一条可能是另一个比例）
+        _opened = false;
+        Backdrop.Visibility = Visibility.Collapsed;
+        _fitWidth = 0;
+        _fitHeight = 0;
+        FitContent();
+
         if (ShowProgress)
         {
             TimeText.Visibility = Visibility.Visible;
@@ -270,8 +379,13 @@ public sealed partial class FeaturedPreviewControl : UserControl
     {
         _version++;
         _loading = false;
+        _opened = false;
+        _fitWidth = 0;
+        _fitHeight = 0;
         StopCurrent();
         _progress.Stop();
+        Backdrop.Visibility = Visibility.Collapsed;
+        FitContent();
         Bar.Visibility = Visibility.Collapsed;
         TimeText.Visibility = Visibility.Collapsed;
     }
@@ -337,6 +451,163 @@ public sealed partial class FeaturedPreviewControl : UserControl
         _player.Play();
     }
 
+    // ===== 画面比例与模糊铺底 =====
+
+    /// <summary>
+    /// 视频出帧（MF 的 MediaOpened / libVLC 的首帧）那一拍：这时量得到自然尺寸，
+    /// 按原比例摆好媒体元素，并把模糊铺底露出来。出帧之前铺底收着，底下那张清晰封面照旧。
+    /// </summary>
+    private void OnOpened()
+    {
+        if (!_loaded)
+        {
+            return;
+        }
+
+        _opened = true;
+        FitIfNeeded(force: true);
+
+        if (Backdrop.Source is not null)
+        {
+            Backdrop.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void OnFrameSizeChanged(object sender, SizeChangedEventArgs e) => FitIfNeeded(force: true);
+
+    /// <summary>
+    /// 按当下量到的画面比例重摆媒体元素。比例没变就不重排（进度那一拍每 100ms 会来问一次）。
+    /// 源已摘（换卡/拆台）时不读 PlaybackSession —— 它随旧条目一起走了，迟到读会抛 ObjectDisposedException
+    /// （与播放页 LayoutVideo 的 SessionLive 同一条教训）。
+    /// </summary>
+    private void FitIfNeeded(bool force = false)
+    {
+        if (!_fitToVideo)
+        {
+            return;
+        }
+
+#if HAS_UNO
+        // Uno 的 MediaPlaybackSession 没有 NaturalVideoWidth/NaturalVideoHeight（Uno0001），量不到比例；
+        // ApplyFit 在这一档已把口径退回铺满，这里什么都不用做。
+        _ = force;
+#else
+        if (_player.Source is null)
+        {
+            return;
+        }
+
+        uint width = _player.PlaybackSession.NaturalVideoWidth;
+        uint height = _player.PlaybackSession.NaturalVideoHeight;
+        if (!force && width == _fitWidth && height == _fitHeight)
+        {
+            return;
+        }
+
+        _fitWidth = width;
+        _fitHeight = height;
+        FitContent();
+#endif
+    }
+
+    /// <summary>
+    /// 把视频元素缩到画面在格子里 Uniform 适配的实际尺寸并居中，画面表面就只盖住画面本身，
+    /// 四周让给 <c>Backdrop</c>。和播放页 LayoutVideo 同一笔账。
+    /// 比例还不知道时不能居中（元素按内容量出来的尺寸会溢出格子），退回铺满那一档。
+    /// </summary>
+    private void FitContent()
+    {
+        if (!_fitToVideo)
+        {
+            return;
+        }
+
+        double availWidth = Frame.ActualWidth;
+        double availHeight = Frame.ActualHeight;
+        if (_fitWidth > 0 && _fitHeight > 0 && availWidth > 0 && availHeight > 0)
+        {
+            double scale = Math.Min(availWidth / _fitWidth, availHeight / _fitHeight);
+            SetBoxes(measured: true, _fitWidth * scale, _fitHeight * scale);
+            return;
+        }
+
+        SetBoxes(measured: false, double.NaN, double.NaN);
+    }
+
+    /// <summary>媒体元素那对尺寸与对齐：量到比例才居中定尺寸，量不到就撑满格子（不溢出）。</summary>
+    private void SetBoxes(bool measured, double width, double height)
+    {
+        HorizontalAlignment horizontal = measured ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
+        VerticalAlignment vertical = measured ? VerticalAlignment.Center : VerticalAlignment.Stretch;
+
+        Video.Width = width;
+        Video.Height = height;
+        Video.HorizontalAlignment = horizontal;
+        Video.VerticalAlignment = vertical;
+
+        SoftwareFrame.Width = width;
+        SoftwareFrame.Height = height;
+        SoftwareFrame.HorizontalAlignment = horizontal;
+        SoftwareFrame.VerticalAlignment = vertical;
+    }
+
+    /// <summary>
+    /// 两档的静态口径：Stretch 只由档位决定（铺满档 UniformToFill、按比例档 Uniform），
+    /// 尺寸与对齐交给 <see cref="FitContent"/> 按「量没量到画面比例」摆。
+    /// </summary>
+    private void ApplyFit()
+    {
+        bool fit = _fitToVideo;
+#if HAS_UNO
+        fit = false;
+#endif
+        Stretch stretch = fit ? Stretch.Uniform : Stretch.UniformToFill;
+        Video.Stretch = stretch;
+        SoftwareFrame.Stretch = stretch;
+
+        if (fit)
+        {
+            FitContent();
+            return;
+        }
+
+        SetBoxes(measured: false, double.NaN, double.NaN);
+    }
+
+    /// <summary>
+    /// 铺底图装载。BlurCover 内部有 LRU（与播放页共用同一条），命中时几乎同步回来。
+    /// 版本号防换卡时旧图后到；拿到图也不急着露，等 <see cref="OnOpened"/>（视频真出帧）。
+    /// </summary>
+    private async void LoadCover(string url)
+    {
+        int version = ++_coverVersion;
+        if (url.Length == 0)
+        {
+            Backdrop.Source = null;
+            Backdrop.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        ImageSource? image = null;
+        try
+        {
+            image = await BlurCover.LoadAsync(url);
+        }
+        catch (Exception ex)
+        {
+            // 铺底拿不到不影响播放（BlurCover 自己多数时候已经吞了，Uno 档那条路可能抛 URL 非法）
+            MfLog.Write("app: 精选预览铺底失败 " + ex.GetType().Name + " · " + ex.Message);
+        }
+
+        if (version != _coverVersion)
+        {
+            return;
+        }
+
+        Backdrop.Source = image;
+        Backdrop.Visibility = _opened && image is not null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     // ===== 解码模式 =====
 
     /// <summary>进树时对一次表，并盯住设置页那枚开关（运行期热切换与舞台同一套）。</summary>
@@ -368,6 +639,15 @@ public sealed partial class FeaturedPreviewControl : UserControl
         if (e.PropertyName == nameof(ViewModels.AppSettingsViewModel.UseHardwareDecoding))
         {
             ApplyDecodingMode(reloadCurrent: true);
+        }
+        else if (_followVideoVolume && e.PropertyName is nameof(ViewModels.AppSettingsViewModel.SoundOn)
+            or nameof(ViewModels.AppSettingsViewModel.MasterVolume)
+            or nameof(ViewModels.AppSettingsViewModel.VideoSoundOn)
+            or nameof(ViewModels.AppSettingsViewModel.VideoVolume)
+            or nameof(ViewModels.AppSettingsViewModel.VideoPreviewSoundOn))
+        {
+            // 播放页/设置页/卡片开关动了声音账（总闸三枚、视频音量或卡片预览开关）：补一发
+            ApplySound();
         }
     }
 
@@ -412,6 +692,9 @@ public sealed partial class FeaturedPreviewControl : UserControl
             _progress.Stop();
             return;
         }
+
+        // 自然尺寸有时比 Opened 晚一拍才落地（软解档尤其），借这 100ms 的节拍补量
+        FitIfNeeded();
 
         double total = _player.PlaybackSession.NaturalDuration.TotalSeconds;
         if (!(total > 0))

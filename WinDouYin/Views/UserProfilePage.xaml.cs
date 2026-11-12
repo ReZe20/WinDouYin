@@ -239,12 +239,23 @@ public sealed partial class UserProfilePage : Page
 
     /// <summary>浮层打开即播的那枚视频：全页只一枚（与精选页/音乐页同家的 FeaturedPreviewControl），
     /// 模板里只摆 GrowVideoHost 占位由 ShowGrowCard 注入 —— 替身同一张模板，写进模板就是换一次卡多起一枚播放器。
-    /// 图文帖与没有播放地址的行连注都不注。</summary>
+    /// 图文帖与没有播放地址的行连注都不注。
+    /// 画面按原比例整幅露出来、空缺交给封面糊图（FitToVideo + CoverSource，与精选页浮层同一口径）；
+    /// 声音跟视频播放页那一路走（FollowVideoVolume）：右下角那枚声音开关切的是卡片自己的独立开关
+    /// （VideoPreviewSoundOn，不写 VideoVolume），出声时音量大小仍按视频那路。</summary>
     private readonly FeaturedPreviewControl _growVideo = new()
     {
         IsHitTestVisible = false,
         ShowProgress = false,
+        FitToVideo = true,
+        FollowVideoVolume = true,
     };
+
+    /// <summary>声音按钮滑出/滑入的位移：静态基准藏在右缘内这一截（不越出卡沿），展开滑到 0 贴边亮相。</summary>
+    private const double GrowSoundSlideOut = 8.0;
+
+    /// <summary>展开态时长角标往左让出的距离 = 声音按钮 20 宽 + 4 间距；静态 0（与卡面贴边重合）。</summary>
+    private const double GrowSoundSlot = 24.0;
 
     private readonly DispatcherQueueTimer _hoverGrowTimer;
     private FrameworkElement? _hoveredCard;
@@ -630,7 +641,8 @@ public sealed partial class UserProfilePage : Page
     /// <summary>音乐卡展开试听没有音量条：试听播放器直接吃音乐路的生效系数（总闸 × 副开关 × 音乐音量）。</summary>
     private void ApplyMusicGrowVolume() => _musicGrowAudio.Volume = Math.Clamp(AppSettings().MusicFactor, 0.0, 1.0);
 
-    /// <summary>设置页改了总闸/音乐副开关/音乐音量：展开卡正在响的话实时跟上。</summary>
+    /// <summary>设置页改了总闸/音乐副开关/音乐音量：展开卡正在响的话实时跟上。
+    /// 作品浮卡那枚声音开关（VideoPreviewSoundOn）变了也在这里摆一次图标——同一份 VM 监听，不另挂。</summary>
     private void OnSoundSettingsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(ViewModels.AppSettingsViewModel.SoundOn)
@@ -640,6 +652,34 @@ public sealed partial class UserProfilePage : Page
         {
             ApplyMusicGrowVolume();
         }
+
+        if (e.PropertyName == nameof(ViewModels.AppSettingsViewModel.VideoPreviewSoundOn))
+        {
+            SyncGrowSoundIcon();
+        }
+    }
+
+    /// <summary>作品浮卡右下角声音开关的图标口径：开 E767（Volume）、静音 E74F（Mute，与精选页同一枚）。</summary>
+    private void SyncGrowSoundIcon()
+    {
+        if (FindByName(GrowFloat, "GrowSoundIcon") is FontIcon icon)
+        {
+            icon.Glyph = AppSettings().VideoPreviewSoundOn ? "\uE767" : "\uE74F";
+        }
+    }
+
+    /// <summary>
+    /// 点作品浮卡右下角的声音开关：只切预览出不出声。写的是卡片自己的独立开关
+    /// （VideoPreviewSoundOn，随 settings.json 跨启动记住），<b>不写</b> VideoVolume——
+    /// 播放页的音量条/静音钮不被卡片牵动；预览出声时的音量大小仍跟视频那路
+    /// （播放页调音量，卡片跟着变）。Tapped 在这里截住，不冒到浮层那枚"点卡进播放页"。
+    /// </summary>
+    private void OnGrowSoundTapped(object sender, TappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+
+        ViewModels.AppSettingsViewModel vm = AppSettings();
+        vm.VideoPreviewSoundOn = !vm.VideoPreviewSoundOn;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -1571,6 +1611,14 @@ public sealed partial class UserProfilePage : Page
 
         HideGrowSeekTip();
 
+        // 声音开关的图标按当下那枚开关摆（模板树刚建好，XAML 里是写死的开态，
+        // 上次用完若是静音档，这里不补一拍图标就是错的）
+        SyncGrowSoundIcon();
+
+        // 模糊铺底跟着这一行走：视频按原比例居中后，四周那块空缺就是这张封面的糊图
+        // （BlurCover，与播放页铺底共用一条 LRU）。先给图再给源，出帧那一拍就能直接露出来。
+        // row.Cover 是解码好的位图（卡面在用），铺底要的是原始地址，从原条目上拿。
+        _growVideo.CoverSource = row.Card.Cover;
         _growVideo.Source = playable ? row.Play : string.Empty;
 
         // 展开到位比卡面多的那几截先量出来：标题超出卡面那 45 的部分、GrowExtra（作者行）
@@ -1680,6 +1728,14 @@ public sealed partial class UserProfilePage : Page
             .Select(name => (Name: name, Opacity: FindByName(GrowFloat, name)?.Opacity ?? 1.0))
             .ToList();
 
+        // 右下角这一组（时长 + 声音）按当下交接：时长让到哪儿、声音亮到哪儿，替身接着演完
+        var durationShiftLive = (FindByName(GrowFloat, "GrowDurationBadge") as FrameworkElement)?.RenderTransform as TranslateTransform;
+        var soundBadgeLive = FindByName(GrowFloat, "GrowSoundBadge");
+        var soundShiftLive = soundBadgeLive?.RenderTransform as TranslateTransform;
+        double durationShiftNow = durationShiftLive?.X ?? 0;
+        double soundOpacityNow = soundBadgeLive?.Opacity ?? 0;
+        double soundShiftNow = soundShiftLive?.X ?? 0;
+
         var (liveRest, liveHighlight) = GrowFills(GrowFloat);
         double restNow = liveRest?.Opacity ?? 1;
         double highlightNow = liveHighlight?.Opacity ?? 0;
@@ -1758,6 +1814,26 @@ public sealed partial class UserProfilePage : Page
             }
         }
 
+        // 右下角这组钉在被交接那一刻的值上（Content 是同一棵树，元素就是原来那两枚，
+        // 这里钉的是"Stop 撒手之后"的基准值），替身接着演：时长滑回贴边、声音被挤出去
+        var ghostDurationShift = (FindByName(GrowGhost, "GrowDurationBadge") as FrameworkElement)?.RenderTransform as TranslateTransform;
+        var ghostSoundBadge = FindByName(GrowGhost, "GrowSoundBadge");
+        var ghostSoundShift = ghostSoundBadge?.RenderTransform as TranslateTransform;
+        if (ghostDurationShift is not null)
+        {
+            ghostDurationShift.X = durationShiftNow;
+        }
+
+        if (ghostSoundBadge is not null)
+        {
+            ghostSoundBadge.Opacity = soundOpacityNow;
+        }
+
+        if (ghostSoundShift is not null)
+        {
+            ghostSoundShift.X = soundShiftNow;
+        }
+
         // 替身也要渐裁：交接的那些高度都钉完了，先排一次再量当下这一格（量早了会把起点算小，裁口一上来就露）
         GrowGhost.UpdateLayout();
         TranslateTransform? ghostClip = ArmRetractClip(GrowGhost, _ghostCard);
@@ -1823,6 +1899,36 @@ public sealed partial class UserProfilePage : Page
             board.Children.Add(fade);
         }
 
+        // 右下角这组：替身把"时长滑回贴边、声音被挤出去"演完（与角标淡回同拍、同一条收缩曲线）
+        if (ghostDurationShift is not null && Math.Abs(durationShiftNow) > 0.5)
+        {
+            Timeline move = GrowTimeline(durationShiftNow, 0, GrowBadgeFadeMilliseconds, 0, entering: false);
+            Storyboard.SetTarget(move, ghostDurationShift);
+            Storyboard.SetTargetProperty(move, "X");
+            board.Children.Add(move);
+        }
+
+        if (ghostSoundBadge is not null)
+        {
+            Timeline appear = new DoubleAnimation
+            {
+                From = soundOpacityNow,
+                To = 0.0,
+                Duration = TimeSpan.FromMilliseconds(GrowBadgeFadeMilliseconds),
+            };
+            Storyboard.SetTarget(appear, ghostSoundBadge);
+            Storyboard.SetTargetProperty(appear, "Opacity");
+            board.Children.Add(appear);
+        }
+
+        if (ghostSoundShift is not null && Math.Abs(GrowSoundSlideOut - soundShiftNow) > 0.5)
+        {
+            Timeline slide = GrowTimeline(soundShiftNow, GrowSoundSlideOut, GrowBadgeFadeMilliseconds, 0, entering: false);
+            Storyboard.SetTarget(slide, ghostSoundShift);
+            Storyboard.SetTargetProperty(slide, "X");
+            board.Children.Add(slide);
+        }
+
         board.Completed += (_, _) =>
         {
             if (version != _ghostVersion)
@@ -1850,6 +1956,22 @@ public sealed partial class UserProfilePage : Page
             foreach (var badge in ghostBadges)
             {
                 badge.Element.Opacity = 1;
+            }
+
+            // 右下角这组钉回静态：时长贴边、声音收没了（这枚替身下次被交接重用时，基准值才是干净的）
+            if (ghostDurationShift is not null)
+            {
+                ghostDurationShift.X = 0;
+            }
+
+            if (ghostSoundBadge is not null)
+            {
+                ghostSoundBadge.Opacity = 0;
+            }
+
+            if (ghostSoundShift is not null)
+            {
+                ghostSoundShift.X = GrowSoundSlideOut;
             }
 
             if (ghostRest is not null)
@@ -2191,6 +2313,14 @@ public sealed partial class UserProfilePage : Page
             .Select(element => (Element: element!, Opacity: element!.Opacity))
             .ToList();
 
+        // 右下角这一组（时长 + 声音）的位移与显隐当下值也要在 Stop 之前读 —— 打断续接同一条口径
+        var durationShift = (FindByName(GrowFloat, "GrowDurationBadge") as FrameworkElement)?.RenderTransform as TranslateTransform;
+        var soundBadge = FindByName(GrowFloat, "GrowSoundBadge");
+        var soundShift = soundBadge?.RenderTransform as TranslateTransform;
+        double durationShiftNow = durationShift?.X ?? 0;
+        double soundOpacityNow = soundBadge?.Opacity ?? 0;
+        double soundShiftNow = soundShift?.X ?? 0;
+
         var (restFill, highlightFill) = GrowFills(GrowFloat);
         double restNow = restFill?.Opacity ?? 1;
         double highlightNow = highlightFill?.Opacity ?? 0;
@@ -2207,6 +2337,22 @@ public sealed partial class UserProfilePage : Page
         foreach (var badge in currentBadges)
         {
             badge.Element.Opacity = badge.Opacity;
+        }
+
+        // 右下角这组的基准值同样钉回当下，停掉上一发时不闪回
+        if (durationShift is not null)
+        {
+            durationShift.X = durationShiftNow;
+        }
+
+        if (soundBadge is not null)
+        {
+            soundBadge.Opacity = soundOpacityNow;
+        }
+
+        if (soundShift is not null)
+        {
+            soundShift.X = soundShiftNow;
         }
 
         if (restFill is not null)
@@ -2329,6 +2475,45 @@ public sealed partial class UserProfilePage : Page
             board.Children.Add(fade);
         }
 
+        // 右下角这一组（时长 + 声音）：展开时长往左挪给声音腾位置（随后照常淡出），声音从右缘滑进来；
+        // 收缩时长滑回贴边、把声音挤出右缘（声音往右滑的同时隐掉）。位移与缩放同曲线，显隐与角标同拍。
+        if (durationShift is not null)
+        {
+            double toX = show ? -GrowSoundSlot : 0;
+            if (Math.Abs(toX - durationShiftNow) > 0.5)
+            {
+                Timeline move = GrowTimeline(durationShiftNow, toX, GrowBadgeFadeMilliseconds, 0, show);
+                Storyboard.SetTarget(move, durationShift);
+                Storyboard.SetTargetProperty(move, "X");
+                board.Children.Add(move);
+            }
+        }
+
+        if (soundBadge is not null)
+        {
+            Timeline appear = new DoubleAnimation
+            {
+                From = soundOpacityNow,
+                To = show ? 1.0 : 0.0,
+                Duration = TimeSpan.FromMilliseconds(GrowBadgeFadeMilliseconds),
+            };
+            Storyboard.SetTarget(appear, soundBadge);
+            Storyboard.SetTargetProperty(appear, "Opacity");
+            board.Children.Add(appear);
+        }
+
+        if (soundShift is not null)
+        {
+            double toX = show ? 0 : GrowSoundSlideOut;
+            if (Math.Abs(toX - soundShiftNow) > 0.5)
+            {
+                Timeline slide = GrowTimeline(soundShiftNow, toX, GrowBadgeFadeMilliseconds, 0, show);
+                Storyboard.SetTarget(slide, soundShift);
+                Storyboard.SetTargetProperty(slide, "X");
+                board.Children.Add(slide);
+            }
+        }
+
         board.Completed += (_, _) =>
         {
             if (show)
@@ -2344,6 +2529,22 @@ public sealed partial class UserProfilePage : Page
                     foreach (var badge in currentBadges)
                     {
                         badge.Element.Opacity = 0;
+                    }
+
+                    // 右下角这组钉在展开态：时长让完位、声音贴边满上
+                    if (durationShift is not null)
+                    {
+                        durationShift.X = -GrowSoundSlot;
+                    }
+
+                    if (soundBadge is not null)
+                    {
+                        soundBadge.Opacity = 1;
+                    }
+
+                    if (soundShift is not null)
+                    {
+                        soundShift.X = 0;
                     }
 
                     if (restFill is not null)
@@ -2383,6 +2584,22 @@ public sealed partial class UserProfilePage : Page
             foreach (var badge in currentBadges)
             {
                 badge.Element.Opacity = 1;
+            }
+
+            // 右下角这组钉回静态：时长贴边（与卡面重合）、声音收没了
+            if (durationShift is not null)
+            {
+                durationShift.X = 0;
+            }
+
+            if (soundBadge is not null)
+            {
+                soundBadge.Opacity = 0;
+            }
+
+            if (soundShift is not null)
+            {
+                soundShift.X = GrowSoundSlideOut;
             }
 
             if (restFill is not null)
@@ -3368,8 +3585,8 @@ public sealed partial class UserProfilePage : Page
             wasGrown ? HoverGrowSwitchDelayMilliseconds : HoverGrowDelayMilliseconds);
         _folderGrowTimer.Start();
 
-        // 只按"真被悬停的这一把夹"取一页封面 + 标题；结果挂在那一行上，一夹只发一次。
-        // 悬停这 0.5 秒正好当预取窗口，等展卡亮起来时多半已经铺好。
+        // 先按"真被悬停的这一把夹"取第一页封面 + 标题；结果挂在那一行上。
+        // 悬停这 0.5 秒正好当预取窗口；展卡真浮起后 ShowFolderGrowCard 会再续拉余下页。
         _ = ViewModel.EnsureFolderPreviewsAsync(row);
     }
 
@@ -3524,6 +3741,10 @@ public sealed partial class UserProfilePage : Page
         _folderClosingCard = null;
         FolderGrowHost.IsHitTestVisible = true;
         AnimateFolderGrow(show: true);
+
+        // 展卡真浮起来了才深挖这一把夹：悬停那发只拉了第一页，这里续拉到「夹内条数 / 100 条 / 10 页」
+        // 里最先到的上限。新封面走 ObservableCollection 增量进 FlipView，SelectedIndex 不动。
+        _ = ViewModel.ExpandFolderPreviewsAsync(row);
 
         // 卡面那一层收掉：浮卡压在它上面又比它大，两层一起画就是重影
         _folderFace = FindByName(card, "CardFace");
@@ -4128,12 +4349,17 @@ public sealed partial class UserProfilePage : Page
         }
     }
 
+    /// <summary>
+    /// 指针停在收藏夹展卡上滚滚轮：**这一发直接吞掉，既不转给外部列表，也不收层**。
+    /// FolderGrowHost 与 PageScroll 是兄弟，滚轮本来冒泡不到 ScrollViewer；以前这里手动
+    /// PageScroll.ChangeView 转一发、再 ClearHoveredCard()「一滚就收」，表现就是卡片还展开着
+    /// 底下列表却跟着滚、展卡当场消失。这枚展卡里压着 FlipView 要翻页，指针在卡上时
+    /// 滚轮不该驱动列表；想滚列表把指针移出浮层即可（PointerExited 照常收层，之后落回系统手感）。
+    /// e.Handled 同时挡住冒泡，免得页面上别的滚轮链接手。
+    /// 与作品卡 / 音乐卡那两套 OnGrowFloatWheel（转发 + 一滚就收）刻意不同，别顺手统一回去。
+    /// </summary>
     private void OnFolderGrowFloatWheel(object sender, PointerRoutedEventArgs e)
     {
-        double delta = e.GetCurrentPoint(FolderGrowFloat).Properties.MouseWheelDelta
-                       * GrowWheelPixelsPerNotch / WheelNotch;
-        PageScroll.ChangeView(null, Math.Max(0, PageScroll.VerticalOffset - delta), null, true);
-        ClearHoveredCard();
         e.Handled = true;
     }
 
