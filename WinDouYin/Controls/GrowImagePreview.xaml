@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="WinDouYin.Controls.GrowImagePreview"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    IsHitTestVisible="False">
+
+    <UserControl.Resources>
+        <!-- 页码是封面覆盖层：固定深底白字，与卡片上那几枚角标同口径，不随主题翻 -->
+        <SolidColorBrush x:Key="GrowPagerBackdrop" Color="#B3000000" />
+    </UserControl.Resources>
+
+    <Grid>
+        <!-- 这一层必须自己遮住底下那张 UniformToFill 的静态封面：整幅图的留白若透明，
+             透出来的是被裁切放大的封面（对图文帖就是第一张图），看起来就是「第一张图当背景板」。
+             **必须用不透明刷**：`ControlFillColorSecondaryBrush` 那类只有 5% 上下的白/黑，
+             盖在图上等于没盖（2026-11-12 踩过一次，用户第二次报同一现象就是它）。
+             这里是 SolidBackgroundFillColorBaseBrush —— 项目里浮卡/吸附面板当实心底用的同一枚，
+             深浅主题各自给一个不透明基色。
+             上一版还试过"再叠一张同一张图放大淡化"，本质上仍是两张图叠着，用户也点名乱。
+             播放页图文层 2026-10-31 定的口径同源：图没盖到的地方让给页面底，不铺黑也不铺图。
+             只在图解码成功后亮起，第一帧整层透明，仍与卡面逐像素重合。 -->
+        <Border x:Name="Backdrop"
+                Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                Visibility="Collapsed" />
+
+        <Image x:Name="Front" Stretch="Uniform" />
+
+        <Border x:Name="PagerBox"
+                Margin="8"
+                Padding="6,2"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Bottom"
+                Background="{StaticResource GrowPagerBackdrop}"
+                CornerRadius="{ThemeResource ControlCornerRadius}"
+                Visibility="Collapsed">
+            <TextBlock x:Name="PagerText"
+                       Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="White" />
+        </Border>
+    </Grid>
+</UserControl>

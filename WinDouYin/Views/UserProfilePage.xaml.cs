@@ -239,7 +239,7 @@ public sealed partial class UserProfilePage : Page
 
     /// <summary>浮层打开即播的那枚视频：全页只一枚（与精选页/音乐页同家的 FeaturedPreviewControl），
     /// 模板里只摆 GrowVideoHost 占位由 ShowGrowCard 注入 —— 替身同一张模板，写进模板就是换一次卡多起一枚播放器。
-    /// 图文帖与没有播放地址的行连注都不注。
+    /// 图文帖改注 <see cref="_growImages"/>，没有播放地址的行注 null。
     /// 画面按原比例整幅露出来、空缺交给封面糊图（FitToVideo + CoverSource，与精选页浮层同一口径）；
     /// 声音跟视频播放页那一路走（FollowVideoVolume）：右下角那枚声音开关切的是卡片自己的独立开关
     /// （VideoPreviewSoundOn，不写 VideoVolume），出声时音量大小仍按视频那路。</summary>
@@ -250,6 +250,13 @@ public sealed partial class UserProfilePage : Page
         FitToVideo = true,
         FollowVideoVolume = true,
     };
+
+    /// <summary>
+    /// 图文帖的浮卡预览，同样是全页唯一一枚，与 <see cref="_growVideo"/> 二选一注进 GrowVideoHost。
+    /// 图列表就在 row.Play 的 imagepost:// 串里（取数层 ParseCards 已抽好），不另发接口；
+    /// 控件自己逐张解码、3 秒轮播、换页还内存账，页面只在换卡/收起时调 Clear。
+    /// </summary>
+    private readonly GrowImagePreview _growImages = new();
 
     /// <summary>声音按钮滑出/滑入的位移：静态基准藏在右缘内这一截（不越出卡沿），展开滑到 0 贴边亮相。</summary>
     private const double GrowSoundSlideOut = 8.0;
@@ -1250,8 +1257,9 @@ public sealed partial class UserProfilePage : Page
         _growBoard?.Stop();
         _growBoard = null;
 
-        // 视频源、进度标尺：页面都换了，别在看不见的地方接着播
+        // 视频源、进度标尺：页面都换了，别在看不见的地方接着播 / 接着轮播
         _growVideo.Source = string.Empty;
+        _growImages.Clear();
         if (FindByName(GrowFloat, "GrowSeekHost") is { } seekHost)
         {
             seekHost.Visibility = Visibility.Collapsed;
@@ -1487,10 +1495,15 @@ public sealed partial class UserProfilePage : Page
         }
     }
 
-    /// <summary>图文帖那串 Play 是 <c>imagepost://</c> 方案（不是空串），喂给播放器只会白装载一次；
-    /// 没有播放地址的行同样不注。这两种都让封面照旧摆着。</summary>
+    /// <summary>
+    /// 能喂给播放器的源：图文帖的 <c>imagepost://</c> 与长文的 <c>article://</c> 都不是视频，
+    /// 喂进去只会白装载一次；没有播放地址的行同样不注。
+    /// 判据用 Play 方案而不是 Kind —— 取数层 Classify 给图文帖落的是中文「视频」。
+    /// </summary>
     private static bool HasPreview(UserProfilePostRow row) =>
-        row.ImageBadgeVisibility != Visibility.Visible && row.Play.Length > 0;
+        !row.IsImagePost
+        && row.Play.Length > 0
+        && !row.Play.StartsWith("article://", StringComparison.Ordinal);
 
     /// <summary>
     /// 浮详情卡：框就压在被悬停那枚卡的格子上（等大、同位，第一帧与固态卡逐像素重合），画在 GrowHost 这一层——
@@ -1511,7 +1524,9 @@ public sealed partial class UserProfilePage : Page
 
         // 先收掉上一发的视频源：控件搬进新树时会再走一次 Loaded，Loaded 那拍只要源还在就会把
         // 旧视频重连一遍；这里先收空，Loaded 落空，新源在下面注入之后才给。
+        // 图文那一路同样先停表、还掉上一张解码帧，免得换卡后旧图后到盖在新卡上。
         _growVideo.Source = string.Empty;
+        _growImages.Clear();
 
         // 上一张还浮着（或正在缩）：先把它交接给替身去演收缩，这一枚才腾出来装新卡。
         // 交接必须在改 Content / 摆缩放之前 —— 它读的就是这一枚当下的值。
@@ -1592,11 +1607,24 @@ public sealed partial class UserProfilePage : Page
             highlightFill.Opacity = 1;
         }
 
-        // 浮层打开即起播：把那一枚视频注进这棵新树的占位；图文帖与没有播放地址的行连注都不注。
+        // 浮层打开即起播 / 即轮播：视频与图文二选一注进这棵新树的占位。
+        // 两种都不是（没有播放地址、长文）就注 null，封面照旧摆着。
         bool playable = HasPreview(row);
+        bool imagePost = row.IsImagePost;
         if (FindByName(GrowFloat, "GrowVideoHost") is ContentPresenter videoHost)
         {
-            videoHost.Content = playable ? _growVideo : null;
+            if (imagePost)
+            {
+                videoHost.Content = _growImages;
+            }
+            else if (playable)
+            {
+                videoHost.Content = _growVideo;
+            }
+            else
+            {
+                videoHost.Content = null;
+            }
         }
 
         // 进度标尺先收起、归零；真有进度（PlaybackSession 报位置）再露出来 —— 第一帧与卡面重合的那一拍不带这条线。
@@ -1620,6 +1648,15 @@ public sealed partial class UserProfilePage : Page
         // row.Cover 是解码好的位图（卡面在用），铺底要的是原始地址，从原条目上拿。
         _growVideo.CoverSource = row.Card.Cover;
         _growVideo.Source = playable ? row.Play : string.Empty;
+
+        // 图文帖：把 imagepost:// 那串交给全页唯一一枚预览控件，由它拆图、解码、轮播；
+        // 同时把这条帖的 BGM（music.play_url）一起给过去——图文帖自己没有音轨，
+        // 右下角那枚声音开关要能出声就靠这一路（与视频预览同一套开关与音量口径）。
+        // 非图文这条路上控件已在开头 Clear，不会留着上一张卡的表、帧与声。
+        if (imagePost)
+        {
+            _growImages.SetSource(row.Play, row.Card.Music);
+        }
 
         // 展开到位比卡面多的那几截先量出来：标题超出卡面那 45 的部分、GrowExtra（作者行）
         // 与 GrowCountsHost（点赞右侧的评论/收藏/转发三项，展开时长出来）。
@@ -2083,7 +2120,9 @@ public sealed partial class UserProfilePage : Page
 
         // 收缩一开始就把视频的源收掉：换卡交接那条路控件离树 Unloaded 也停在这一拍，两边同口径 ——
         // 收缩这一秒演的是封面。不停它，收完之后 Content 还留在树里，视频就在看不见的地方接着播。
+        // 图文预览同样在这一拍停表还账。
         _growVideo.Source = string.Empty;
+        _growImages.Clear();
 
         // 进度标尺跟着收：收缩/换卡这一秒演的是封面，不该挂着一条停在半截的进度
         if (FindByName(GrowFloat, "GrowSeekHost") is { } seekHost)

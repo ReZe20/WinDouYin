@@ -43,14 +43,18 @@
             浮层不就地缩放：ItemsRepeater 不认 Canvas.ZIndex，ScrollViewer 又按视口裁——它画在页尾那枚
             GrowHost（排在列表之后的 Canvas）里，才盖得住邻卡、也不会被切掉。
             · 背景板 + 两层底 crossfade（GrowRestFill 常态 / GrowHighlight 悬停高亮）；
-            · 卡面上有的每一件（置顶/图文/观看时间/观看进度/时长五枚角标、点赞与发布日期那行）在浮层里
+            · 卡面上有的每一件（置顶/图文/观看时间/观看进度/时长五枚角标、卡底点赞那行）在浮层里
               同一份取值、同一处摆放，第一帧才真叫与固态卡逐像素重合；
+              **发布日期只写在作者行右侧**（卡面作者行 / 浮卡 GrowAuthorInline / 作品档展开补出的 GrowAuthor），
+              卡底那行整行留给四枚计数，不再与日期分列；
             · 卡面上没有的那一截（作者行）包在 GrowExtra 里，第一帧高度收成 0，由代码从 0 撑到实测值；
             · 评论/收藏/转发三项不另起一行，跟在卡底点赞右侧（GrowCountsHost，第一帧高 0），展开时
               从 0 撑到实测值；**点赞本身不动**——卡面就有的那枚，展开前后原地亮着，所以切换不闪；
               这三项的透明度全程不动，盒子涨到哪儿字就露到哪儿；
             · GrowVideoHost 只是占位，页面持那唯一一枚预览控件按名字注进来（替身同一张模板，写进模板
-              就是换一次卡多起一枚播放器、多连一路网）；图文帖与没有播放地址的行不注。
+              就是换一次卡多起一枚播放器、多连一路网）：视频帖注 FeaturedPreviewControl，
+              图文帖注 GrowImagePreview（把 imagepost:// 那串图逐张解码、3 秒轮播），
+              两种都没有（无播放地址 / 长文）就注 null、封面照旧摆着。
             x:Name 不是给代码当字段用的（模板名字域里拿不到），是给动画与换卡交接按名字找元素。
         -->
         <DataTemplate x:Key="ProfileGrowCardTemplate" x:DataType="vm:UserProfilePostRow">
@@ -93,8 +97,12 @@
                                        Stretch="UniformToFill"
                                        AutomationProperties.Name="{x:Bind Title, Mode=OneTime}" />
 
+                                <!-- 预览控件（视频 / 图文）要铺满整个封面格：显式写 Stretch，
+                                     别让 ContentPresenter 的默认对齐把画面缩到一角、边上露出静态封面。 -->
                                 <ContentPresenter x:Name="GrowVideoHost"
-                                                  IsHitTestVisible="False" />
+                                                  IsHitTestVisible="False"
+                                                  HorizontalContentAlignment="Stretch"
+                                                  VerticalContentAlignment="Stretch" />
 
                                 <!-- 置顶角标：与卡面同一份取值同一处摆放（封面左上），第一帧才真叫重合。
                                      三枚角标打开时淡出、收起时淡回——淡出后视频起播，卡面是干净的。 -->
@@ -314,14 +322,14 @@
                              评论 / 收藏 / 转发是卡面上没有的三项，展开时由 GrowCountsHost 从 0 撑出来、
                              紧跟在点赞右侧（不再另起一行，也不再让点赞淡出——上一版"点赞淡出 + 四项顶上"
                              切换起来太生硬，用户点名）。进度已经挪到封面右上角，所以这一行展开前后都只有点赞。
-                             右列日期单独一格、钉在顶 20 高，三项折行时它不会被挤得上下来回跑。 -->
+                             发布日期原先钉在右列单独一格，把中间那格挤到只剩一百来像素，三枚计数一长就被
+                             WrapCountsPanel 均分成 2+1、转发单挂一行（用户点名的"错误换行"）。现在日期统一
+                             挪去作者行右侧，这一整行都归四枚计数；**MaxRows=1 永不折行**：四枚之间 12、
+                             图标与数字 6、点赞与三项 12，长数字收掉万档末尾的 .0，列宽下限抬到 272。
+                             窄卡由面板逐像素让档距（不是一步压到 0），既保住间距又始终同一行；
+                             极端超长时才按可用宽均分、数字末尾省略。 -->
                         <Grid x:Name="GrowStatRow" Margin="0,6,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
-                            <Grid Grid.Column="0" ColumnSpacing="16">
+                            <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
@@ -344,17 +352,22 @@
 
                                 <!-- 三项计数：字形与舞台右侧那一排同源（评论 E8BD / 收藏 E734 / 分享 E72D）。
                                      赞不在这里——它就是左边那一份，展开前后都亮着，不再"淡出再长出来"。
-                                     这一格是点赞右边剩下的宽度（内容宽 194 − 点赞 − 16），三项放不下时由
-                                     WrapCountsPanel 均分成两行，行高跟着涨。高度由代码从 0 撑到实测值：
-                                     第一帧高度是 0，与卡面那一行严丝合缝。 -->
+                                     这一格现在拿到「整卡内容宽 − 点赞 − 12」（日期那一列已挪去作者行）。
+                                     MaxRows=1：只让档距、绝不折行，行高恒为 20，三项与点赞永远同一行；
+                                     Spacing=12 / MinimumSpacing=6、图标与数字 6（与点赞那枚同档）。
+                                     宽卡全用 12，窄卡逐像素让到 6 乃至 0，真有超长数字才按可用宽均分
+                                     + CharacterEllipsis 收尾。
+                                     高度仍由代码从 0 撑到实测值：第一帧高度是 0，与卡面那一行严丝合缝。 -->
                                 <StackPanel x:Name="GrowCountsHost"
                                             Grid.Column="1"
                                             Height="0"
                                             VerticalAlignment="Top">
                                     <controls:WrapCountsPanel x:Name="GrowCounts"
-                                                              Spacing="16"
+                                                              MaxRows="1"
+                                                              Spacing="12"
+                                                              MinimumSpacing="6"
                                                               RowSpacing="6">
-                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <StackPanel Orientation="Horizontal" Spacing="6" Height="20">
                                             <FontIcon FontSize="14"
                                                       Glyph="&#xE8BD;"
                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
@@ -362,10 +375,12 @@
                                             <TextBlock Text="{x:Bind CommentText, Mode=OneTime}"
                                                        Style="{StaticResource CaptionTextBlockStyle}"
                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       MaxLines="1"
+                                                       TextTrimming="CharacterEllipsis"
                                                        VerticalAlignment="Center" />
                                         </StackPanel>
 
-                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <StackPanel Orientation="Horizontal" Spacing="6" Height="20">
                                             <FontIcon FontSize="14"
                                                       Glyph="&#xE734;"
                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
@@ -373,10 +388,12 @@
                                             <TextBlock Text="{x:Bind CollectText, Mode=OneTime}"
                                                        Style="{StaticResource CaptionTextBlockStyle}"
                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       MaxLines="1"
+                                                       TextTrimming="CharacterEllipsis"
                                                        VerticalAlignment="Center" />
                                         </StackPanel>
 
-                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <StackPanel Orientation="Horizontal" Spacing="6" Height="20">
                                             <FontIcon FontSize="14"
                                                       Glyph="&#xE72D;"
                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
@@ -384,27 +401,22 @@
                                             <TextBlock Text="{x:Bind ShareText, Mode=OneTime}"
                                                        Style="{StaticResource CaptionTextBlockStyle}"
                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       MaxLines="1"
+                                                       TextTrimming="CharacterEllipsis"
                                                        VerticalAlignment="Center" />
                                         </StackPanel>
                                     </controls:WrapCountsPanel>
                                 </StackPanel>
                             </Grid>
 
-                            <Grid Grid.Column="1"
-                                  Height="20"
-                                  VerticalAlignment="Top">
-                                <TextBlock Text="{x:Bind PublishedText, Mode=OneTime}"
-                                           VerticalAlignment="Center"
-                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                           Visibility="{x:Bind StatPublishedVisibility, Mode=OneTime}" />
-                            </Grid>
                         </Grid>
 
                         <!-- 卡面上没有的那一截包在 GrowExtra 里（作者行），高度由代码从 0 撑到实测值。
                              评论/收藏/转发不在这里——它们跟在上面点赞右侧（GrowCountsHost），不另起一行。
-                             作者行照精选页那套摆（20 圆头像 + 8 间距 + @作者 · 时间）：卡面没有作者行的档
-                             （作品/收藏）到这里才补出来；推荐/稍后再看/喜欢/观看历史的卡面已经有，这一条收起。 -->
+                             作者行照精选页那套摆（20 圆头像 + 8 间距 + @作者 + 右侧发布日期）：卡面没有作者行的档
+                             （作品/收藏）到这里才把作者与日期一起补出来；推荐/稍后再看/喜欢/观看历史的卡面
+                             已经有作者行和日期（GrowAuthorInline），这一条收起。
+                             日期只摆这一处：AuthorLine 已不再拼相对时间，卡底点赞行也不再摆日期。 -->
                         <StackPanel x:Name="GrowExtra">
                             <Grid x:Name="GrowAuthor"
                                   Margin="0,6,0,0"
@@ -413,6 +425,7 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
                                 <Ellipse Width="20"
@@ -430,6 +443,14 @@
                                            TextTrimming="CharacterEllipsis"
                                            MaxLines="1"
                                            VerticalAlignment="Center" />
+
+                                <!-- 这张卡唯一的一处时间：作者行右侧。与卡面作者行、GrowAuthorInline 同一份 PublishedText。 -->
+                                <TextBlock Grid.Column="2"
+                                           Text="{x:Bind PublishedText, Mode=OneTime}"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                           VerticalAlignment="Center"
+                                           Visibility="{x:Bind PublishedVisibility, Mode=OneTime}" />
                             </Grid>
 
                         </StackPanel>
@@ -586,7 +607,7 @@
 
         <!--
             收藏 → 收藏夹的悬停展卡。几何与时序照精选页 / 本页作品卡那两套：
-            · 第一帧 = 卡面逐像素重合（封面 160 内缩 4、信息区 Padding 12 + Spacing 6），
+            · 第一帧 = 卡面逐像素重合（封面高由宽算 Ratio 0.69、内缩 4、信息区 Padding 12 + Spacing 6），
               底下压三层（浮层背景板 / GrowRestFill 常态 / GrowHighlight 悬停高亮）；
             · 展开只做 1.0→1.16 等比缩放（原点在封面中心）+ 下面那一截从 0 撑到实测高；
             · 与作品卡 / 音乐卡都不同：**展开时封面换成 FlipView**，一页一张夹内作品封面；
@@ -652,52 +673,55 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <!-- GrowCover：与卡面同一枚 160 高、4,4,4,0 内缩、ControlCornerRadius。
+                    <!-- GrowCover：与卡面同一套量法（高由宽算 Ratio 0.69，240 宽列里 232 × 160）、
+                         4,4,4,0 内缩、ControlCornerRadius。浮卡宽 = 卡面宽，所以这一格的高与卡面
+                         逐像素同值；封面没解码时也不会塌（全程不问 Image 要尺寸）。
                          FlipView 的容器描边/内边距全收 0，铺满这一格才与卡面同尺寸。 -->
                     <Border x:Name="GrowCover"
                             Grid.Row="0"
-                            Height="160"
                             Margin="4,4,4,0"
                             Background="{ThemeResource ControlFillColorSecondaryBrush}"
                             CornerRadius="{ThemeResource ControlCornerRadius}">
-                        <Grid>
-                            <FontIcon Glyph="&#xE8B7;"
-                                      FontSize="40"
-                                      HorizontalAlignment="Center"
-                                      VerticalAlignment="Center"
-                                      Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                            <!-- 第一帧那张静态封面：与卡面、FlipView 每页同一枚 BlurFillImage，
-                                 三处都是"整幅 + 糊底"，FlipView 淡上来时才不会从裁切填满跳成整幅。
-                                 名字留着（XAML 连接点），代码侧目前只按 GrowCover 的 Border 量位。 -->
-                            <controls:BlurFillImage x:Name="GrowCoverImage"
-                                                    Source="{x:Bind Cover, Mode=OneWay}"
-                                                    BlurUrl="{x:Bind CoverUrl, Mode=OneWay}"
-                                                    AutomationProperties.Name="{x:Bind Name, Mode=OneWay}" />
+                        <controls:AspectRatioPanel Ratio="0.69">
+                            <Grid>
+                                <FontIcon Glyph="&#xE8B7;"
+                                          FontSize="40"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center"
+                                          Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                <!-- 第一帧那张静态封面：与卡面、FlipView 每页同一枚 BlurFillImage，
+                                     三处都是"整幅 + 糊底"，FlipView 淡上来时才不会从裁切填满跳成整幅。
+                                     名字留着（XAML 连接点），代码侧目前只按 GrowCover 的 Border 量位。 -->
+                                <controls:BlurFillImage x:Name="GrowCoverImage"
+                                                        Source="{x:Bind Cover, Mode=OneWay}"
+                                                        BlurUrl="{x:Bind CoverUrl, Mode=OneWay}"
+                                                        AutomationProperties.Name="{x:Bind Name, Mode=OneWay}" />
 
-                            <FlipView x:Name="GrowFlip"
-                                      ItemsSource="{x:Bind Previews, Mode=OneWay}"
-                                      ItemTemplate="{StaticResource FolderPreviewTemplate}"
-                                      SelectedIndex="0"
-                                      SelectionChanged="OnFolderGrowFlipSelectionChanged"
-                                      Tapped="OnFolderGrowTapped"
-                                      Background="Transparent"
-                                      BorderThickness="0"
-                                      Padding="0"
-                                      Opacity="0">
-                                <FlipView.ItemContainerStyle>
-                                    <Style TargetType="FlipViewItem">
-                                        <Setter Property="Padding" Value="0" />
-                                        <Setter Property="Margin" Value="0" />
-                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                        <Setter Property="VerticalContentAlignment" Value="Stretch" />
-                                    </Style>
-                                </FlipView.ItemContainerStyle>
-                            </FlipView>
+                                <FlipView x:Name="GrowFlip"
+                                          ItemsSource="{x:Bind Previews, Mode=OneWay}"
+                                          ItemTemplate="{StaticResource FolderPreviewTemplate}"
+                                          SelectedIndex="0"
+                                          SelectionChanged="OnFolderGrowFlipSelectionChanged"
+                                          Tapped="OnFolderGrowTapped"
+                                          Background="Transparent"
+                                          BorderThickness="0"
+                                          Padding="0"
+                                          Opacity="0">
+                                    <FlipView.ItemContainerStyle>
+                                        <Style TargetType="FlipViewItem">
+                                            <Setter Property="Padding" Value="0" />
+                                            <Setter Property="Margin" Value="0" />
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                                        </Style>
+                                    </FlipView.ItemContainerStyle>
+                                </FlipView>
 
-                            <!-- 左右切换键完全交给 FlipView 自带的系统模板：不另摆按钮、不覆盖 Template，
-                                 也不在代码里压它们的显隐。第一帧 FlipView 整体 Opacity=0，
-                                 所以展开前不会提前冒出导航键。 -->
-                        </Grid>
+                                <!-- 左右切换键完全交给 FlipView 自带的系统模板：不另摆按钮、不覆盖 Template，
+                                     也不在代码里压它们的显隐。第一帧 FlipView 整体 Opacity=0，
+                                     所以展开前不会提前冒出导航键。 -->
+                            </Grid>
+                        </controls:AspectRatioPanel>
                     </Border>
 
                     <!-- 卡面本来就有的两行：夹名 + 条数，尺寸与卡面同一档。 -->
@@ -736,7 +760,7 @@
             · 文字条 = TextFillColorDisabled（色阶里"停用/占位"那一档，深色 #5DFFFFFF、浅色由系统配），
               高 12 对 Body 14、高 8 对 Caption 12，圆角同样取 ControlCornerRadius
             形状逐张抄真卡：封面内缩 4、封面高与真卡同一枚 AspectRatioPanel（作品/合集 Ratio 1.335，
-            音乐 168、收藏夹 160 仍是真卡那个写死的数）、信息区 Padding 12 加 Spacing 6、
+            音乐 168 仍是写死的数，收藏夹 Ratio 0.69 与真卡同一枚）、信息区 Padding 12 加 Spacing 6、
             标题那格钉死 45（两行 22.5）、底下那行 20，排格子用与真列表同参数的 UniformGridLayout。
             四种卡形（作品/合集/音乐/收藏夹）各一张模板，同一时刻只亮一张。
         -->
@@ -848,10 +872,13 @@
                     BorderThickness="1"
                     CornerRadius="{ThemeResource OverlayCornerRadius}">
                 <StackPanel>
-                    <Border Height="160"
-                            Margin="4,4,4,0"
+                    <!-- 与真卡同一枚 AspectRatioPanel、同一个比例：骨架与真卡等高，
+                         收掉骨架换真卡时不跳，也不会再出现"封面没到就塌一排"。 -->
+                    <Border Margin="4,4,4,0"
                             Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                            CornerRadius="{ThemeResource ControlCornerRadius}" />
+                            CornerRadius="{ThemeResource ControlCornerRadius}">
+                        <controls:AspectRatioPanel Ratio="0.69" />
+                    </Border>
 
                     <StackPanel Padding="12" Spacing="6">
                         <Border Height="12"
@@ -1719,8 +1746,11 @@
                                    VerticalAlignment="Center" />
                     </Border>
                     <!-- 作品 / 喜欢：竖封面。原来压在封面上的点赞数移到卡底信息区，封面只留置顶/图文角标，
-                         卡面更接近系统媒体列表。列宽下限 218，封面高不再写死：由 AspectRatioPanel 按"宽 × 1.335"
-                         现算（≈3:4，与音乐页作品卡同一枚控件同一个数）——封面还没解码时卡片不坍缩、不跳位。
+                         卡面更接近系统媒体列表。列宽下限 272（原 218，先抬到 240 仍不够四枚计数一行：
+                         给浮卡里并排的四枚计数腾一行，浮卡宽度是 card.ActualWidth 抄来的，
+                         卡面不宽它就宽不了），封面高不再写死：
+                         由 AspectRatioPanel 按"宽 × 1.335"现算（≈3:4，与音乐页作品卡同一枚控件同一个数）
+                         ——封面还没解码时卡片不坍缩、不跳位。骨架层那一档必须跟着同一份数。
                          ItemsSource 必须 Mode=OneWay：ViewModel.Posts 是"按当前档现取集合实例"的计算属性
                          （作品/喜欢/历史/收藏/夹内各一份账），OneTime 只在加载那一刻绑一次，
                          换页签就还挂着作品那份集合——表现就是喜欢、收藏视频、夹内全都"读不到"。 -->
@@ -1728,7 +1758,7 @@
                                    ItemsSource="{x:Bind ViewModel.Posts, Mode=OneWay}"
                                    Visibility="{x:Bind ViewModel.PostsViewVisibility, Mode=OneWay}">
                         <ItemsRepeater.Layout>
-                            <UniformGridLayout MinItemWidth="218"
+                            <UniformGridLayout MinItemWidth="272"
                                                MinColumnSpacing="12"
                                                MinRowSpacing="16"
                                                ItemsStretch="Fill" />
@@ -1904,9 +1934,10 @@
                                                 </Grid>
 
                                                 <!-- 卡上那个数实测是点赞（203.9万 ↔ digg_count=2038849），不是播放数；
-                                                     行高钉死 20；有作者行的档，发布日期已经挪到作者那一行右侧。
-                                                     这一行只留点赞——「已看xx%」已经挪到封面右上角那组角标里，
-                                                     卡底越干净，浮卡展开时点赞原地不动越不显眼（用户点名）。 -->
+                                                     行高钉死 20；发布日期一律写在作者行右侧（有作者行的档就在上面那行，
+                                                     作品/收藏档卡面没有作者行、由浮卡展开补出），这一行只留点赞。
+                                                     卡底越干净，浮卡展开时点赞原地不动越不显眼（用户点名），
+                                                     也让后面三项计数拿得到整行宽度。 -->
                                                 <Grid Height="20">
                                                     <StackPanel Orientation="Horizontal"
                                                                 Spacing="6"
@@ -1920,13 +1951,6 @@
                                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                                    VerticalAlignment="Center" />
                                                     </StackPanel>
-
-                                                    <TextBlock Text="{x:Bind PublishedText}"
-                                                               HorizontalAlignment="Right"
-                                                               VerticalAlignment="Center"
-                                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                               Visibility="{x:Bind StatPublishedVisibility}" />
                                                 </Grid>
                                             </StackPanel>
                                         </StackPanel>
@@ -2086,23 +2110,29 @@
                                             Loaded="OnCardFaceLoaded"
                                             Click="OnFolderClick">
                                         <StackPanel>
-                                            <Border Height="160"
-                                                    Margin="4,4,4,0"
+                                            <!-- 与作品/合集卡同一套量法：**高由宽算**（Ratio 0.69 ≈ 240 宽列里
+                                                 卡内 232 × 160），全程不问 Image 要尺寸。原来写死 Height="160"，
+                                                 封面还没解码、BlurFillImage 还没进树的那一拍这一格量出来是 0 高，
+                                                 UniformGridLayout 的"统一格高"就按那一版定死，整排卡跟着塌（用户点名）。
+                                                 列宽变大时封面也跟着等比变高，不再被压扁。 -->
+                                            <Border Margin="4,4,4,0"
                                                     Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                                     CornerRadius="{ThemeResource ControlCornerRadius}">
-                                                <Grid>
-                                                    <FontIcon Glyph="&#xE8B7;"
-                                                              FontSize="40"
-                                                              HorizontalAlignment="Center"
-                                                              VerticalAlignment="Center"
-                                                              Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                                    <!-- 与展卡第一帧、FlipView 每页同一枚控件：
-                                                         整幅显示 + 同一张封面的糊图填空缺，第一帧仍逐像素重合。
-                                                         OneWay（不是 OneTime）：卡面封面会被展卡预取按夹内第一条
-                                                         作品纠正，旧 collects_cover 过期时这里要跟着换。 -->
-                                                    <controls:BlurFillImage Source="{x:Bind Cover, Mode=OneWay}"
-                                                                            BlurUrl="{x:Bind CoverUrl, Mode=OneWay}" />
-                                                </Grid>
+                                                <controls:AspectRatioPanel Ratio="0.69">
+                                                    <Grid>
+                                                        <FontIcon Glyph="&#xE8B7;"
+                                                                  FontSize="40"
+                                                                  HorizontalAlignment="Center"
+                                                                  VerticalAlignment="Center"
+                                                                  Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                        <!-- 与展卡第一帧、FlipView 每页同一枚控件：
+                                                             整幅显示 + 同一张封面的糊图填空缺，第一帧仍逐像素重合。
+                                                             OneWay（不是 OneTime）：卡面封面会被展卡预取按夹内第一条
+                                                             作品纠正，旧 collects_cover 过期时这里要跟着换。 -->
+                                                        <controls:BlurFillImage Source="{x:Bind Cover, Mode=OneWay}"
+                                                                                BlurUrl="{x:Bind CoverUrl, Mode=OneWay}" />
+                                                    </Grid>
+                                                </controls:AspectRatioPanel>
                                             </Border>
                                             <StackPanel Padding="12" Spacing="6">
                                                 <TextBlock Text="{x:Bind Name}"
@@ -2150,7 +2180,7 @@
                                        ItemTemplate="{StaticResource ProfileSkeletonPostTemplate}"
                                        Visibility="{x:Bind ViewModel.SkeletonPostVisibility, Mode=OneWay}">
                             <ItemsRepeater.Layout>
-                                <UniformGridLayout MinItemWidth="218"
+                                <UniformGridLayout MinItemWidth="272"
                                                    MinColumnSpacing="12"
                                                    MinRowSpacing="16"
                                                    ItemsStretch="Fill" />
