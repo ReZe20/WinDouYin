@@ -232,7 +232,13 @@ namespace WinDouYin
             AppDomain.CurrentDomain.FirstChanceException += (_, e) =>
             {
                 Exception ex = e.Exception;
-                if (ex is ObjectDisposedException or NullReferenceException or InvalidOperationException)
+                // 「不支持此接口 / 未实现」(E_NOINTERFACE / E_NOTIMPL) 在 WinUI 3 里多半是 XAML 框架
+                // 对托管控件做 QI 失败，原先这钩子只记三种托管异常，日志里连一行都留不下，只能靠
+                // 用户在 VS 异常窗口手抄 Message。只放行这两个 HRESULT，其余 COM 异常太杂不放，免得刷屏。
+                bool qiFailure = ex is System.Runtime.InteropServices.COMException com
+                    && unchecked((uint)com.HResult) is 0x80004001 or 0x80004002;
+                if (ex is ObjectDisposedException or NullReferenceException or InvalidOperationException
+                    || qiFailure)
                 {
                     System.Diagnostics.Debug.WriteLine("[" + ex.GetType().Name + "] " + ex);
                     LogException("first-chance", ex);

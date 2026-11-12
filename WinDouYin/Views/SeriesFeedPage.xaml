@@ -311,10 +311,13 @@
                         </Grid>
                     </Border>
 
-                    <!-- 信息块：高度与卡面那 82 同账（标题 40 + 距 4 + 副行 20 + 上 8 + 下 10），第一帧才不错位。 -->
+                    <!-- 信息块：与卡面那 82 同账（上 8 + 标题 40 + 距 4 + 副行 20 + 下 10）。
+                         这里**不能再写 Height="82"**：Grid.Row 是 Auto，Margin 的上下 18 会加在 Height 之外，
+                         这一行就占成 100，浮层盒子比静态卡高 18px —— 展开第一帧被浮层盖住看不出，
+                         收缩回 scale=1 的最后一帧底边就多出一截，与卡面对不齐。
+                         去掉固定高，让内容 64 + Margin 18 自己凑成 82，与卡面那一行逐像素重合。 -->
                     <StackPanel x:Name="GrowInfo"
                                 Grid.Row="1"
-                                Height="82"
                                 Margin="12,8,12,10"
                                 Spacing="4">
                         <TextBlock Text="{x:Bind Name, Mode=OneWay}"

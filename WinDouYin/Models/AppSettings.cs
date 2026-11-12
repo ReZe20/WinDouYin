@@ -140,6 +140,19 @@ public class AppSettings
     /// <summary>音乐音量（0~100）。音乐路没有旧键可迁移（改制前音乐页恒满量），默认 100 起步。</summary>
     public int MusicVolume { get; set; } = 100;
 
+    /// <summary>
+    /// 视频卡片悬停预览（精选页扩展卡片右下角那枚）的声音开关：只切预览出不出声，
+    /// <b>不写</b> <see cref="VideoVolume"/>——播放页的音量条/静音钮不被它牵动。
+    /// 预览出声时的音量大小仍跟视频那路（播放页调音量，卡片跟着变）。跨启动记住。
+    /// </summary>
+    public bool VideoPreviewSoundOn { get; set; }
+
+    /// <summary>
+    /// 直播卡片悬停预览（直播页扩展卡片右下角那枚）的声音开关：只切预览出不出声，
+    /// 不写 <see cref="LiveVolume"/>，直播间那边不被牵动。跨启动记住。
+    /// </summary>
+    public bool LivePreviewSoundOn { get; set; }
+
     /// <summary>自动连播：一条播完自动放列表里的下一条。跨启动记住（用户 2026-10-13 点名要持久化）。</summary>
     public bool AutoPlay { get; set; }
 

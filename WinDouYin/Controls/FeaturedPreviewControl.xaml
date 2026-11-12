@@ -11,7 +11,20 @@
          圆角跟封面内圈对齐；白字、半透明白进度槽都是媒体覆盖层，固定不随主题翻。 -->
     <Border Background="Transparent"
             CornerRadius="{ThemeResource ControlCornerRadius}">
-        <Grid>
+        <Grid x:Name="Frame" SizeChanged="OnFrameSizeChanged">
+            <!--
+                模糊铺底（FitToVideo 档才用）：视频按画面原比例居中，让出来的那块由这张糊图填，
+                与播放页的 CoverA/CoverB 是同一套（BlurCover：128 宽 + 三趟盒式模糊）。
+                视频出帧之前不露（Visibility 收着），浮层第一帧好歹还是那张清晰封面。
+                图由 CoverSource 给；没给就是透明，空缺露出外层封面的底色。
+            -->
+            <Image x:Name="Backdrop"
+                   Stretch="UniformToFill"
+                   Visibility="Collapsed"
+                   IsHitTestVisible="False" />
+
+            <!-- 铺满档（默认）按 UniformToFill 裁切铺满；FitToVideo 档由代码把元素缩到画面实际尺寸并居中，
+                 四周让给上面那张糊图（Stretch/对齐在 ApplyFit 里切，两档同一枚元素）。 -->
             <MediaPlayerElement x:Name="Video"
                                 AreTransportControlsEnabled="False"
                                 Stretch="UniformToFill" />

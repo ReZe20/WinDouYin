@@ -165,6 +165,8 @@
                                     </Border>
                                 </StackPanel>
 
+                                <!-- 时长角标：展开时往左挪给声音开关腾位（位移在 AnimateGrowFloat 里）、随后照常淡出；
+                                     收缩时滑回贴边把声音挤出去。静态 X=0，与卡面严丝合缝。 -->
                                 <Border x:Name="GrowDurationBadge"
                                         Height="20"
                                         Padding="6,0"
@@ -175,10 +177,41 @@
                                         CornerRadius="{ThemeResource ControlCornerRadius}"
                                         IsHitTestVisible="False"
                                         Visibility="{x:Bind DurationVisibility, Mode=OneTime}">
+                                    <Border.RenderTransform>
+                                        <TranslateTransform />
+                                    </Border.RenderTransform>
                                     <TextBlock Text="{x:Bind DurationText, Mode=OneTime}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
                                                VerticalAlignment="Center" />
+                                </Border>
+
+                                <!-- 右下角声音开关（照精选页扩展卡片那一套）：钉在与时长同一格，静态时透明并
+                                     藏在右缘内（X=8）；展开时长左移让位、它滑到贴边满上；收缩被挤出右缘同时隐掉。
+                                     点它只切预览出不出声——写的是卡片自己的独立开关（VideoPreviewSoundOn，
+                                     随 settings.json 跨启动记住），不写 VideoVolume，播放页的音量条/静音钮
+                                     不被卡片牵动；出声时音量大小仍跟视频那路。Tapped 截住，不冒到浮层那枚
+                                     "点卡进播放页"。图标 E767 开 / E74F 关（Mute），页面按开关现灌
+                                     （SyncGrowSoundIcon，换卡树重建后也要摆对）。这枚不参与角标的淡出淡回。 -->
+                                <Border x:Name="GrowSoundBadge"
+                                        Width="20"
+                                        Height="20"
+                                        Margin="0,0,8,8"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Bottom"
+                                        Opacity="0"
+                                        Background="{StaticResource ProfileMediaBadgeBrush}"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                        Tapped="OnGrowSoundTapped">
+                                    <Border.RenderTransform>
+                                        <TranslateTransform X="8" />
+                                    </Border.RenderTransform>
+                                    <FontIcon x:Name="GrowSoundIcon"
+                                              FontSize="12"
+                                              Glyph="&#xE767;"
+                                              Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
                                 </Border>
 
                                 <!-- 浮层里唯一吃指针的媒体层：可拖的播放进度（与精选页同款）。第一帧收着，
@@ -560,8 +593,15 @@
               GrowExtra 里那行字是 FlipView 当前这页的作品标题，翻页就跟着换（CurrentPreviewTitle）。
               FlipView 上头还压着一张与卡面同图的静态封面：第一帧显示它，展开那一拍才把 FlipView
               淡上来，所以第一帧不会多出 FlipView 自带的左右翻页键。
-            数据面按夹懒取（EnsureFolderPreviewsAsync），第一格永远用卡面那张 collects_cover，
-            免得换源时第一帧跳图。
+            · 三处封面（收藏夹格子卡面 / 展卡第一帧静态封面 / FlipView 每页）都走 BlurFillImage：
+              整幅等比显示，四周空缺铺这张封面自己的糊图（BlurCover 缓存）。三处同口径才不会在
+              FlipView 淡入那一拍从「裁切填满」跳成「整幅 + 糊底」。FlipView 的 ItemsSource /
+              SelectionChanged / Tapped / SelectedIndex 一项没动，翻页、标题联动、点进夹内全照旧。
+            数据面按夹懒取：悬停 EnsureFolderPreviewsAsync 先铺第一页，展卡真浮起后
+            ExpandFolderPreviewsAsync 续拉到「夹内条数 / 100 条 / 10 页」里最先到的上限；
+            读到的原始卡片会留在行上，点进夹内列表直接拿它铺首屏、从同一游标继续，不重发前几页。
+            第一格与卡面共用夹内第一条作品的封面（预取回来时会纠正过期的 collects_cover，
+            并写回落盘快照），免得换源时第一帧跳图，也免得「标题是第一条、图却是第二条」。
         -->
         <DataTemplate x:Key="FolderPreviewTemplate" x:DataType="vm:UserProfileFolderPreview">
             <!-- 这一格必须有不透明底：FlipView 自己与 item 都是透明背景，而它下面还垫着
@@ -574,11 +614,14 @@
                           HorizontalAlignment="Center"
                           VerticalAlignment="Center"
                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                <!-- 不能省 Mode=OneWay：FlipView 复用 FlipViewItem 时只换 DataContext，
+                <!-- 整幅显示 + 模糊铺底（BlurFillImage，与卡面、展卡第一帧同一枚控件）：
+                     底层是这张封面自己的糊图，上层把原图等比整幅居中，不再 UniformToFill 裁成格子比例。
+                     不能省 Mode=OneWay：FlipView 复用 FlipViewItem 时只换 DataContext，
                      默认 x:Bind(OneTime) 不会重新求值，所有页就都停在第一次绑定的那张封面上
-                     （标题走 CurrentPreviewTitle 的 OneWay，所以会出现"字换了、图没换"）。 -->
-                <Image Source="{x:Bind Cover, Mode=OneWay}"
-                       Stretch="UniformToFill" />
+                     （标题走 CurrentPreviewTitle 的 OneWay，所以会出现"字换了、图没换"）。
+                     Cover 是已解码的位图、CoverUrl 是原始地址，铺底要后者走 BlurCover 拉图。 -->
+                <controls:BlurFillImage Source="{x:Bind Cover, Mode=OneWay}"
+                                        BlurUrl="{x:Bind CoverUrl, Mode=OneWay}" />
             </Grid>
         </DataTemplate>
 
@@ -623,10 +666,13 @@
                                       HorizontalAlignment="Center"
                                       VerticalAlignment="Center"
                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                            <Image x:Name="GrowCoverImage"
-                                   Source="{x:Bind Cover, Mode=OneWay}"
-                                   Stretch="UniformToFill"
-                                   AutomationProperties.Name="{x:Bind Name, Mode=OneWay}" />
+                            <!-- 第一帧那张静态封面：与卡面、FlipView 每页同一枚 BlurFillImage，
+                                 三处都是"整幅 + 糊底"，FlipView 淡上来时才不会从裁切填满跳成整幅。
+                                 名字留着（XAML 连接点），代码侧目前只按 GrowCover 的 Border 量位。 -->
+                            <controls:BlurFillImage x:Name="GrowCoverImage"
+                                                    Source="{x:Bind Cover, Mode=OneWay}"
+                                                    BlurUrl="{x:Bind CoverUrl, Mode=OneWay}"
+                                                    AutomationProperties.Name="{x:Bind Name, Mode=OneWay}" />
 
                             <FlipView x:Name="GrowFlip"
                                       ItemsSource="{x:Bind Previews, Mode=OneWay}"
@@ -2050,7 +2096,12 @@
                                                               HorizontalAlignment="Center"
                                                               VerticalAlignment="Center"
                                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                                    <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
+                                                    <!-- 与展卡第一帧、FlipView 每页同一枚控件：
+                                                         整幅显示 + 同一张封面的糊图填空缺，第一帧仍逐像素重合。
+                                                         OneWay（不是 OneTime）：卡面封面会被展卡预取按夹内第一条
+                                                         作品纠正，旧 collects_cover 过期时这里要跟着换。 -->
+                                                    <controls:BlurFillImage Source="{x:Bind Cover, Mode=OneWay}"
+                                                                            BlurUrl="{x:Bind CoverUrl, Mode=OneWay}" />
                                                 </Grid>
                                             </Border>
                                             <StackPanel Padding="12" Spacing="6">
@@ -2272,9 +2323,12 @@
 
         <!--
             收藏 → 收藏夹的悬停展卡。与作品卡 / 音乐卡同一套浮层骨架（画在列表之外的 Canvas 里，
-            等比放大、两层底、换卡交替身、滚轮转发、滚动补位），卡片长什么样在
+            等比放大、两层底、换卡交替身、滚动补位），卡片长什么样在
             Page.Resources 的 FolderGrowCardTemplate。这一枚不吃视频：封面是 FlipView，
             底下多出来那一截是当前封面的作品标题。
+            **滚轮口径与另外两套不同**：作品/音乐卡是「一滚就收并转一发给列表」；收藏夹展卡里
+            压着 FlipView，指针在卡上时滚轮由 OnFolderGrowFloatWheel 直接吞掉 —— 既不驱动
+            PageScroll 也不收层，外部 ScrollViewer 接不住这一发。想滚列表把指针移出浮层即可。
         -->
         <Canvas x:Name="FolderGrowHost" Grid.RowSpan="2" Visibility="Collapsed">
             <ContentPresenter x:Name="FolderGrowGhost"

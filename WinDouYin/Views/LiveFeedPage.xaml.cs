@@ -74,11 +74,21 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
     private static readonly string[] GrowOpenNames = { "GrowExtra" };
 
     /// <summary>浮层封面上唯一那一枚直播预览：全页只此一份，模板里只摆 GrowVideoHost 占位。
-    /// 替身用同一张模板，写进来就是换一次卡多起一枚播放器；关闭/换卡收源，替身那一秒演的是封面。</summary>
+    /// 替身用同一张模板，写进来就是换一次卡多起一枚播放器；关闭/换卡收源，替身那一秒演的是封面。
+    /// 声音跟直播间那一路走（FollowLiveVolume）：右下角那枚声音开关切的是卡片自己的独立开关
+    /// （LivePreviewSoundOn，不写 LiveVolume），出声时音量大小仍按直播那路；
+    /// 宫格卡面/别的预览仍是一律静音（默认关）。</summary>
     private readonly LivePreviewControl _growVideo = new()
     {
         IsHitTestVisible = false,
+        FollowLiveVolume = true,
     };
+
+    /// <summary>浮层声音开关对 VM 的监听已挂（页面 Loaded 挂、Unloaded 解，不占常驻）。</summary>
+    private bool _liveSoundHooked;
+
+    /// <summary>声音按钮滑出/滑入的位移：静态基准藏在右缘内这一截（不越出卡沿），展开滑到 0 贴边亮相。</summary>
+    private const double GrowSoundSlideOut = 8.0;
 
     private readonly DispatcherQueueTimer _hoverGrowTimer;
     private FrameworkElement? _hoveredCard;
@@ -183,6 +193,7 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
         UpdateSkeleton();
         QueueSkeletonFit();
         RestoreScrollSoon();
+        HookLiveSoundSettings();
     }
 
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
@@ -190,6 +201,66 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
         _loaded = false;
         SaveScroll();
         StopPageTransients();
+        UnhookLiveSoundSettings();
+    }
+
+    // ===== 浮层声音开关（封面右下角那枚）=====
+
+    private static ViewModels.AppSettingsViewModel LiveSoundVM() =>
+        ((App)Application.Current).ViewModel.AppSettingsVM;
+
+    /// <summary>VM 的声音账一变（本页按钮、直播间、设置页都可能改）就摆一次图标：图标只认卡片自己的开关。</summary>
+    private void OnLiveSoundSettingChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ViewModels.AppSettingsViewModel.LivePreviewSoundOn))
+        {
+            SyncLiveSoundIcon();
+        }
+    }
+
+    private void HookLiveSoundSettings()
+    {
+        if (_liveSoundHooked)
+        {
+            return;
+        }
+
+        _liveSoundHooked = true;
+        LiveSoundVM().PropertyChanged += OnLiveSoundSettingChanged;
+    }
+
+    private void UnhookLiveSoundSettings()
+    {
+        if (!_liveSoundHooked)
+        {
+            return;
+        }
+
+        _liveSoundHooked = false;
+        LiveSoundVM().PropertyChanged -= OnLiveSoundSettingChanged;
+    }
+
+    /// <summary>图标口径：开 E767（Volume）、静音 E74F（Mute，与精选页浮层同一枚）。有声无声只认卡片自己的开关。</summary>
+    private void SyncLiveSoundIcon()
+    {
+        if (FindByName(GrowFloat, "GrowSoundIcon") is FontIcon icon)
+        {
+            icon.Glyph = LiveSoundVM().LivePreviewSoundOn ? "\uE767" : "\uE74F";
+        }
+    }
+
+    /// <summary>
+    /// 点浮层右下角的声音开关：只切预览出不出声。写的是卡片自己的独立开关
+    /// （LivePreviewSoundOn，随 settings.json 跨启动记住），<b>不写</b> LiveVolume——
+    /// 直播间的音量条/静音钮不被卡片牵动；预览出声时的音量大小仍跟直播那路
+    /// （直播间调音量，卡片跟着变）。Tapped 在这里截住，不冒到浮层那枚"点卡进观看页"。
+    /// </summary>
+    private void OnLiveSoundTapped(object sender, TappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+
+        ViewModels.AppSettingsViewModel vm = LiveSoundVM();
+        vm.LivePreviewSoundOn = !vm.LivePreviewSoundOn;
     }
 
     /// <summary>壳页那颗刷新按钮：重取当前分类第一页并回到顶端。</summary>
@@ -598,6 +669,11 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
         // 主地址常是 H.265；预览取回包里那档 H.264 转码，没装 HEVC 解码也能出画面
         string previewUrl = row.Room.PreviewHlsUrl.Length > 0 ? row.Room.PreviewHlsUrl : row.Room.HlsUrl;
         bool playable = row.Room.IsPlayable && previewUrl.Length > 0;
+
+        // 声音开关的图标按当下那枚 LiveVolume 摆（模板树刚建好，XAML 里是写死的开态，
+        // 直播间那边若是静音档，这里不补一拍图标就是错的）
+        SyncLiveSoundIcon();
+
         _growVideo.Source = playable ? previewUrl : string.Empty;
         MfLog.Write($"app: 直播预览源 · playable={playable} · h264={row.Room.PreviewHlsUrl.Length} · hls={row.Room.HlsUrl.Length}");
 
@@ -688,6 +764,12 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
             .Select(name => (Name: name, Opacity: FindByName(GrowFloat, name)?.Opacity ?? 1.0))
             .ToList();
 
+        // 右下角声音开关按当下交接：亮到哪儿、滑到哪儿，替身接着演完
+        var soundBadgeLive = FindByName(GrowFloat, "GrowSoundBadge");
+        var soundShiftLive = soundBadgeLive?.RenderTransform as TranslateTransform;
+        double soundOpacityNow = soundBadgeLive?.Opacity ?? 0;
+        double soundShiftNow = soundShiftLive?.X ?? 0;
+
         _growBoard?.Stop();
         _growBoard = null;
 
@@ -768,6 +850,20 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
             }
         }
 
+        // 右下角声音开关钉在被交接那一刻的值上（Content 是同一棵树，元素就是原来那枚，
+        // 这里钉的是"Stop 撒手之后"的基准值），替身接着演：滑回右缘内、隐掉
+        var ghostSoundBadge = FindByName(GrowGhost, "GrowSoundBadge");
+        var ghostSoundShift = ghostSoundBadge?.RenderTransform as TranslateTransform;
+        if (ghostSoundBadge is not null)
+        {
+            ghostSoundBadge.Opacity = soundOpacityNow;
+        }
+
+        if (ghostSoundShift is not null)
+        {
+            ghostSoundShift.X = soundShiftNow;
+        }
+
         // 替身也要渐裁：交接的那些高度都钉完了，先排一次再量当下这一格（量早了会把起点算小，裁口一上来就露）
         GrowGhost.UpdateLayout();
         TranslateTransform? ghostClip = ArmRetractClip(GrowGhost, _ghostCard);
@@ -836,6 +932,28 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
             board.Children.Add(fade);
         }
 
+        // 右下角声音开关：替身把"被挤出右缘"演完（与叠层淡回同拍、同一条收缩曲线）
+        if (ghostSoundBadge is not null)
+        {
+            Timeline appear = new DoubleAnimation
+            {
+                From = soundOpacityNow,
+                To = 0.0,
+                Duration = TimeSpan.FromMilliseconds(GrowCoverFadeMilliseconds),
+            };
+            Storyboard.SetTarget(appear, ghostSoundBadge);
+            Storyboard.SetTargetProperty(appear, "Opacity");
+            board.Children.Add(appear);
+        }
+
+        if (ghostSoundShift is not null && Math.Abs(GrowSoundSlideOut - soundShiftNow) > 0.5)
+        {
+            Timeline slide = GrowTimeline(soundShiftNow, GrowSoundSlideOut, GrowCoverFadeMilliseconds, 0, entering: false);
+            Storyboard.SetTarget(slide, ghostSoundShift);
+            Storyboard.SetTargetProperty(slide, "X");
+            board.Children.Add(slide);
+        }
+
         board.Completed += (_, _) =>
         {
             if (version != _ghostVersion)
@@ -874,6 +992,17 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
             foreach (var overlay in ghostOverlays)
             {
                 overlay.Element.Opacity = 1;
+            }
+
+            // 声音开关钉回静态：收没了、藏回右缘内（下次交接重用时基准才干净）
+            if (ghostSoundBadge is not null)
+            {
+                ghostSoundBadge.Opacity = 0;
+            }
+
+            if (ghostSoundShift is not null)
+            {
+                ghostSoundShift.X = GrowSoundSlideOut;
             }
 
             GrowGhost.Clip = null;   // 裁框摘掉：下一次交接重用时别把上一张的切口压在下一张上
@@ -1076,6 +1205,12 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
         // 封面叠层（在线人数/渐隐/标题）的透明度同理：淡到一半被打断的，接着那半个透明度走
         var currentOverlays = GrowCoverOverlays(GrowFloat);
 
+        // 右下角声音开关的显隐与位移当下值也要在 Stop 之前读 —— 打断续接同一条口径
+        var soundBadge = FindByName(GrowFloat, "GrowSoundBadge");
+        var soundShift = soundBadge?.RenderTransform as TranslateTransform;
+        double soundOpacityNow = soundBadge?.Opacity ?? 0;
+        double soundShiftNow = soundShift?.X ?? 0;
+
         // 两层底的当前值：收缩到一半被打断时接着那一半走
         var (restFill, highlightFill) = GrowFills(GrowFloat);
         double restNow = restFill?.Opacity ?? 1;
@@ -1094,6 +1229,17 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
         foreach (var overlay in currentOverlays)
         {
             overlay.Element.Opacity = overlay.Opacity;
+        }
+
+        // 声音开关的基准值同样钉回当下，停掉上一发时不闪回
+        if (soundBadge is not null)
+        {
+            soundBadge.Opacity = soundOpacityNow;
+        }
+
+        if (soundShift is not null)
+        {
+            soundShift.X = soundShiftNow;
         }
 
         if (restFill is not null)
@@ -1220,6 +1366,33 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
             board.Children.Add(fade);
         }
 
+        // 右下角声音开关：展开时从右缘内滑到贴边满上（与缩放同一条曲线），收起时被挤出右缘、
+        // 同时隐掉（与三枚叠层的淡回同拍）——静态卡面上它不出现，第一帧仍与固态卡逐像素重合。
+        if (soundBadge is not null)
+        {
+            Timeline appear = new DoubleAnimation
+            {
+                From = soundOpacityNow,
+                To = show ? 1.0 : 0.0,
+                Duration = TimeSpan.FromMilliseconds(GrowCoverFadeMilliseconds),
+            };
+            Storyboard.SetTarget(appear, soundBadge);
+            Storyboard.SetTargetProperty(appear, "Opacity");
+            board.Children.Add(appear);
+        }
+
+        if (soundShift is not null)
+        {
+            double toX = show ? 0 : GrowSoundSlideOut;
+            if (Math.Abs(toX - soundShiftNow) > 0.5)
+            {
+                Timeline slide = GrowTimeline(soundShiftNow, toX, GrowCoverFadeMilliseconds, 0, show);
+                Storyboard.SetTarget(slide, soundShift);
+                Storyboard.SetTargetProperty(slide, "X");
+                board.Children.Add(slide);
+            }
+        }
+
         board.Completed += (_, _) =>
         {
             if (show)
@@ -1236,6 +1409,17 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
                     foreach (var overlay in currentOverlays)
                     {
                         overlay.Element.Opacity = 0;
+                    }
+
+                    // 声音开关钉在展开态：贴边满上
+                    if (soundBadge is not null)
+                    {
+                        soundBadge.Opacity = 1;
+                    }
+
+                    if (soundShift is not null)
+                    {
+                        soundShift.X = 0;
                     }
 
                     if (restFill is not null)
@@ -1277,6 +1461,17 @@ public sealed partial class LiveFeedPage : Page, INotifyPropertyChanged
             foreach (var overlay in currentOverlays)
             {
                 overlay.Element.Opacity = 1;
+            }
+
+            // 声音开关钉回静态：收没了（X 回右缘内的藏身处，下次展开从那儿滑出来）
+            if (soundBadge is not null)
+            {
+                soundBadge.Opacity = 0;
+            }
+
+            if (soundShift is not null)
+            {
+                soundShift.X = GrowSoundSlideOut;
             }
 
             // 两层底钉在常态：撤掉之后就是底下那张卡的样子

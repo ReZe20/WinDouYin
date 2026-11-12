@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="WinDouYin.Controls.BlurFillImage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    d:DesignHeight="160"
+    d:DesignWidth="240">
+
+    <!-- 底层：同一张封面的糊图铺满整格（裁切无所谓，它只是背景）。
+         上层：原图整幅等比居中；Image 的留白是透明的，正好把糊图透出来。
+         两枚都由 XAML 建树、InitializeComponent 装载 —— 别退回纯代码 UserControl：
+         WinUI 3 里没有 XAML 的托管 UserControl 子类首用会 QI 失败抛「不支持此接口」
+         （项目里 ChatInputBox.cs 记过同一家族的 0x80004001）。 -->
+    <Grid>
+        <Image x:Name="Backdrop"
+               Stretch="UniformToFill"
+               Visibility="Collapsed" />
+        <Image x:Name="FrontImage"
+               Stretch="Uniform" />
+    </Grid>
+</UserControl>
