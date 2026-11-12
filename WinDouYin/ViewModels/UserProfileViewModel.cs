@@ -78,10 +78,13 @@ public sealed class UserProfilePostRow
         Card = card;
         Id = card.Id;
         Desc = card.Desc.Length > 0 ? card.Desc : "无标题";
-        LikeText = CountText.FormatCn(card.Digg);
+        // 四枚计数并排在浮卡统计行里，用紧凑中文档（万档收掉无信息的 .0），别让长数字把转发挤到第二行。
+        LikeText = CountText.FormatCnCompact(card.Digg);
         PinnedVisibility = card.Pinned ? Visibility.Visible : Visibility.Collapsed;
-        bool pic = string.Equals(card.Kind, "pic", StringComparison.Ordinal);
-        ImageBadgeVisibility = pic ? Visibility.Visible : Visibility.Collapsed;
+        // 图文帖以 Play 的 imagepost:// 方案为准：取数层 Classify 产出的是中文 Kind，
+        // 且图文帖会落进「视频」那一档，拿 Kind == "pic" 判会整批漏掉（连带把图文串喂给播放器）。
+        IsImagePost = card.Play.StartsWith("imagepost://", StringComparison.Ordinal);
+        ImageBadgeVisibility = IsImagePost ? Visibility.Visible : Visibility.Collapsed;
         Cover = card.Cover.Length > 0 ? Decode(card.Cover) : null;
         // 历史档给「看过 · 时间」（封面角标）；稍后再看档给官方那行「已看81%」（同一处角标）。
         WatchedAtText = watchedAtMs > 0 ? "看过 · " + FormatWatchedAt(watchedAtMs) : string.Empty;
@@ -97,8 +100,8 @@ public sealed class UserProfilePostRow
 
         // 时长与发布时间都来自同一条 aweme：video.duration（毫秒）与 create_time（秒），
         // 2026-10-21 拿 aweme/post 的真实回包核过——21 条里 20 条时长 > 0、21 条都带 create_time。
-        // 图文帖（aweme_type=68）video.duration 是 0，实况图也可能有值，所以按 Kind 挡掉而不是按时长挡。
-        DurationText = pic ? string.Empty : FormatDuration(card.DurationMs);
+        // 图文帖（aweme_type=68）video.duration 是 0，实况图也可能有值，所以按 IsImagePost 挡掉而不是按时长挡。
+        DurationText = IsImagePost ? string.Empty : FormatDuration(card.DurationMs);
         DurationVisibility = DurationText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         PublishedText = FormatPublishedAt(card.CreateTime);
         PublishedVisibility = PublishedText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -114,6 +117,12 @@ public sealed class UserProfilePostRow
     public string LikeText { get; }
 
     public Visibility PinnedVisibility { get; }
+
+    /// <summary>
+    /// 图文帖（Play 是 <c>imagepost://url1|url2|…</c>）。角标、时长、浮卡注视频还是注图文预览
+    /// 都看这一位；别再用 <c>Kind == "pic"</c>（取数层不产这个值）。
+    /// </summary>
+    public bool IsImagePost { get; }
 
     public Visibility ImageBadgeVisibility { get; }
 
@@ -161,37 +170,39 @@ public sealed class UserProfilePostRow
 
     public Visibility DurationVisibility { get; }
 
-    /// <summary>卡底右侧的发布时间；当年只写「10月19日」，跨年补年份。</summary>
+    /// <summary>作者行右侧的发布时间；当年只写「10月19日」，跨年补年份。</summary>
     public string PublishedText { get; }
 
     public Visibility PublishedVisibility { get; }
 
-    /// <summary>
-    /// 发布日期摆哪儿：有作者行的档（推荐/稍后再看/喜欢/观看历史）写在作者那一行右侧，点赞那一行只留点赞；
-    /// 没有作者行的档（作品/收藏）仍留在点赞行右侧。
-    /// </summary>
-    public Visibility StatPublishedVisibility => AuthorVisibility == Visibility.Visible
-        ? Visibility.Collapsed
-        : PublishedVisibility;
+    // 一张卡上只写一次时间：一律摆在作者行右侧（卡面作者行 / 浮卡 GrowAuthorInline / 作品档展开后
+    // 补出的 GrowAuthor，三者同用 PublishedText）。卡底那一行只给四枚计数，不再放日期——
+    // 它原先占掉的那一列正是把「评论/收藏/转发」挤成 2+1 折行的原因。
+    // 作品/收藏档卡面没有作者行，所以未展开时不显示时间（与官方主页作品卡一致：卡面只有标题与点赞），
+    // 展开后由 GrowAuthor 把作者与日期一起补出来；混作者的档卡面上就有，第一帧照样逐像素重合。
 
-    // ==== 浮起的详情卡才用得到的：卡面只摆点赞与时间，展开才把作者与评论/收藏/分享计数摊开（与 FeaturedRow 同形同名）====
+    // ==== 浮起的详情卡才用得到的：卡面只摆点赞，展开才把作者与日期、评论/收藏/分享计数摊开（与 FeaturedRow 同形同名）====
 
     /// <summary>浮卡标题：与卡面同源（空描述已兜成「无标题」），限行那把尺子由页面按视口现算。</summary>
     public string Title => Desc;
 
-    /// <summary>浮卡要注的预览源：图文帖这串是 <c>imagepost://</c> 方案（不是空），页面那头按 <see cref="ImageBadgeVisibility"/> 挡掉不注播放器。</summary>
+    /// <summary>浮卡要注的预览源：图文帖这串是 <c>imagepost://</c> 方案（图片列表，不是空），页面那头按 <see cref="IsImagePost"/> 改注 GrowImagePreview 轮播，不喂播放器。</summary>
     public string Play => Card.Play;
 
-    /// <summary>作者行：主页作品的作者就是页主本人，昵称与时间取这条卡自己带的那份。</summary>
-    public string AuthorLine => "@" + Card.Author + " · " + RelativeTime.Format(Card.CreateTime);
+    /// <summary>
+    /// 作者行文本**只写昵称**：日期由同一行右侧的 PublishedText 给，不再在这儿拼 RelativeTime。
+    /// 原先「@昵称 · 1天前」加统计行右侧的「11月10日」是同一个 create_time 写了两遍，
+    /// 超过 30 天 RelativeTime 退化成日期后更是同一串字出现两次（用户点名）。
+    /// </summary>
+    public string AuthorLine => "@" + Card.Author;
 
     public string Avatar => Card.Avatar;
 
-    public string CommentText => CountText.FormatCn(Card.Comment);
+    public string CommentText => CountText.FormatCnCompact(Card.Comment);
 
-    public string CollectText => CountText.FormatCn(Card.Collect);
+    public string CollectText => CountText.FormatCnCompact(Card.Collect);
 
-    public string ShareText => CountText.FormatCn(Card.Share);
+    public string ShareText => CountText.FormatCnCompact(Card.Share);
 
     /// <summary>毫秒 → m:ss（过一小时补到 h:mm:ss）。四舍五入到秒，38820ms 记作 0:39 而不是 0:38。</summary>
     private static string FormatDuration(int durationMs)
