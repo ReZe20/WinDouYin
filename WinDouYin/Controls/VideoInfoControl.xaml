@@ -10,12 +10,13 @@
 
     <!-- 官方网页 d36606e4 实测（125% DPI 换算成 DIP）：
          文字左缘距画面左缘 16；正文折行宽约 300。
-         作者行：名 18 纯白 SemiBold，图文帖在名右侧带“图文”胶囊，"·"与时间 12 九成白；正文 14、行高 22.4；话题黄 #FACE15 SemiBold（行内）。
+         作者行：名 18 纯白 SemiBold，图文帖在名右侧带“图文”胶囊，"·"与时间 12 九成白；正文 14、行高 22.4。
+         话题（# 起到下一个 # 或空白）不再标黄：走主题强调色、可点（见 VideoInfoControl.xaml.cs 的 TopicInline）。
          名字放不下时在代码里截成"前缀…"，右侧"· 时间"整段永远完整。
          底边距取 16（与底部面板的 16 底边距同一档）：面板收起时标题沉到底，
          面板上浮时由 VideoStageControl.InfoLift 把整块抬到面板顶缘之上，所以这里不再预留控条高度。
-         图文切换按钮与合集入口卡是这块里仅有的可点元素；文本自己不吃指针（在这块里铺一层 Transparent 只是为了悬停背景板能命中），
-         滚轮照常冒泡给换台。 -->
+         图文切换按钮、合集入口卡与正文里的话题是这块里的可点元素；正文为了让话题点得到得可命中，
+         但普通字不处理指针（悬停仍冒泡给外层那块 Transparent 亮背景板），滚轮照常冒泡给换台。 -->
     <!-- 左下这一列：上面是原来的文字区（作者行 + 标题），下面是合集入口条（有才摆）。
          两条不是同一条命：文字区亮的是 InfoBackdrop，入口条是一枚独立按钮、亮它自己的系统悬停底；
          塞在同一层会叠成"板 + 条"两层亚克力，所以拆成兄弟行，板只包文字区。
@@ -132,18 +133,16 @@
             -->
             <Grid>
                 <!-- 展开档限高 + 可滚：标题再长也不让信息区无限往上长（上限见 code-behind 的 DescExpandedMaxHeight）。
-                     收起档把这一层整段关掉（限高撤掉、滚动关掉、也不吃指针）：没东西可滚，
-                     滚轮照旧冒泡给换台；展开且真溢出时才接管滚轮。
-                     Background 必须铺 Transparent：正文自己不吃指针（IsHitTestVisible=False），
-                     没这层底色整个滚动层就不可命中，滚轮永远轮不到它。 -->
+                     收起档把限高与滚动整段关掉（没东西可滚），但**这一层照样可命中**——正文里的话题要点得着；
+                     指针落在正文上时不处理滚轮，收起档由 code-behind 兜一手把 handled 抹回去，照旧冒泡给换台。
+                     展开且真溢出时才接管滚轮。 -->
                 <ScrollViewer x:Name="DescScroller"
                               Background="Transparent"
                               IsTabStop="False"
                               VerticalScrollBarVisibility="Disabled"
                               VerticalScrollMode="Disabled"
                               HorizontalScrollBarVisibility="Disabled"
-                              HorizontalScrollMode="Disabled"
-                              IsHitTestVisible="False">
+                              HorizontalScrollMode="Disabled">
                     <TextBlock x:Name="DescBlock"
                                FontFamily="Microsoft YaHei"
                                FontSize="14"
@@ -151,8 +150,7 @@
                                Margin="0,4,0,0"
                                TextWrapping="Wrap"
                                MaxLines="3"
-                               TextTrimming="CharacterEllipsis"
-                               IsHitTestVisible="False" />
+                               TextTrimming="CharacterEllipsis" />
                 </ScrollViewer>
 
                 <Button x:Name="DescExpandButton"

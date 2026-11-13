@@ -8,24 +8,60 @@
     mc:Ignorable="d">
 
     <!-- 右侧面板「详情」页：这条视频的元信息。
-         只读、不取数——舞台上本来就有这些字段（作者/时间/四个计数/时长/分辨率/清晰度/音乐/合集/ID），
+         只读、不取数——舞台上本来就有这些字段（作者/时间/四个计数/时长/分辨率/码率/清晰度/音乐/合集/ID），
          换条时由舞台重新摊一遍，不为一页静态信息再打请求。
-         全部走系统样式与 ThemeResource，不写死颜色；值可选中复制（ID 这类东西总有人要拷）。 -->
+         全部走系统样式与 ThemeResource，不写死颜色；值可选中复制（ID 这类东西总有人要拷）。
+         标题里的 #话题与画面左下那块同一套（解析与配色都在 TopicText 里）：主题强调色、可点、点了去搜。 -->
     <ScrollViewer VerticalScrollBarVisibility="Auto"
                   VerticalScrollMode="Auto"
                   Padding="0,2,4,2">
         <StackPanel Spacing="10">
+            <!-- 标题（简介）：Inlines 由 code-behind 铺（#话题要单独成段），没有标题就整段收掉 -->
             <TextBlock x:Name="TitleText"
                        Style="{StaticResource BodyStrongTextBlockStyle}"
                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                        TextWrapping="Wrap"
-                       IsTextSelectionEnabled="True"
                        Visibility="Collapsed" />
 
+            <!-- 标题与下面内容之间那条：WinUI 自己的分割线笔刷（与消息面板/分享面板同一条，
+                 不是卡片描边那一支——后者在深色下几乎看不见） -->
             <Border x:Name="TitleDivider"
                     Height="1"
-                    Background="{ThemeResource CardStrokeColorDefaultBrush}"
+                    Background="{ThemeResource DividerStrokeColorDefaultBrush}"
                     Visibility="Collapsed" />
+
+            <!-- 规格标签：分辨率 / 码率，各一枚 **主题色实底** 的胶囊
+                 （AccentFillColorDefaultBrush + TextOnAccentFillColorPrimaryBrush 那对系统笔刷，
+                  与全站 AI 提问气泡、短剧标签同一套；圆角取 ControlCornerRadius）。
+                 没有当前播放流的真实规格就整排不摆，绝不画一枚空壳。
+                 不做自绘控件、不加 NuGet 包。 -->
+            <StackPanel x:Name="SpecTags"
+                        Orientation="Horizontal"
+                        Spacing="8"
+                        Visibility="Collapsed">
+                <Border x:Name="ResolutionTag"
+                        Visibility="Collapsed"
+                        Padding="8,2"
+                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                        Background="{ThemeResource AccentFillColorDefaultBrush}">
+                    <TextBlock x:Name="ResolutionTagText"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                </Border>
+                <Border x:Name="BitRateTag"
+                        Visibility="Collapsed"
+                        Padding="8,2"
+                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                        Background="{ThemeResource AccentFillColorDefaultBrush}">
+                    <TextBlock x:Name="BitRateTagText"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                </Border>
+            </StackPanel>
+
+            <!-- 可选清晰度：每档一枚标签，当前正在播的那枚主题色实底（与上面两枚同一对笔刷）。
+                 与右键菜单「视频信息」对话框共用 Controls/QualityTagStrip；没有档位数据整排收起。 -->
+            <controls:QualityTagStrip x:Name="QualityTagsStrip" />
 
             <ItemsControl ItemsSource="{x:Bind Rows}">
                 <ItemsControl.ItemTemplate>

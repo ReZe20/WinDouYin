@@ -14,15 +14,14 @@ using Windows.UI;
 namespace WinDouYin.Controls;
 
 /// <summary>
-/// 信息区浮层（画面左下）：作者行 @昵称 · 相对时间，下面是描述，#话题在本地解析成黄字加粗。
+/// 信息区浮层（画面左下）：作者行 @昵称 · 相对时间，下面是描述，#话题在本地解析成主题强调色、可点（点了去搜）。
 /// 只吃展示数据：作者昵称、预格式化好的时间文本、描述原文。
 /// </summary>
 public sealed partial class VideoInfoControl : UserControl
 {
-    // 官方取样：正文纯白；时间与"·"约九成白（叠在模糊底上实测 241/255）；话题 (250,206,21)
+    // 官方取样：正文纯白；时间与"·"约九成白（叠在模糊底上实测 241/255）
     private static readonly SolidColorBrush NameBrush = new(Color.FromArgb(255, 255, 255, 255));
     private static readonly SolidColorBrush DimBrush = new(Color.FromArgb(230, 255, 255, 255));
-    private static readonly SolidColorBrush TagBrush = new(Color.FromArgb(255, 250, 206, 21));
 
     // 行宽/字号跟 XAML 里的 MaxWidth=300、作者行两档字号保持一致，量宽用的探针也必须同字体
     private const double InfoMaxWidth = 300;
@@ -128,6 +127,10 @@ public sealed partial class VideoInfoControl : UserControl
         // 收着的时候才关心"裁没裁"：溢出与否决定那枚展开键露不露
         DescBlock.IsTextTrimmedChanged += OnDescTextTrimmedChanged;
 
+        // 正文为了让话题点得到而可命中（见 XAML 那层的说明）：滚轮进到这一层时兜一手——
+        // 没展开就没东西可滚，把 handled 抹回去让事件继续往上冒泡，换台那一滚照旧。
+        DescScroller.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(OnDescWheel), true);
+
         // 预载的舞台可能先设数据、后进树：进树那一拍再确认一次（事件在那条路上不一定翻值）
         Loaded += (_, _) => SyncDescTrim();
         ApplyDescMode();
@@ -202,7 +205,26 @@ public sealed partial class VideoInfoControl : UserControl
     /// <summary>点了合集那张卡：交给宿主开合集（控件自己不导航，与作者头像、音频块同一个口径）。</summary>
     public event EventHandler? MixOpenRequested;
 
+    /// <summary>
+    /// 点了标题里的 #话题：参数是含 # 的那一段（如 <c>#美食</c>，与官方点话题时填进搜索框的字面一致）。
+    /// 控件自己不导航——搜索框与搜索历史都在外壳手上，由舞台转给宿主/外壳去搜。
+    /// </summary>
+    public event EventHandler<string>? TopicSearchRequested;
+
     private void OnMixInvoked(object? sender, EventArgs e) => MixOpenRequested?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>
+    /// 正文这一层的滚轮兜底：收起档没有任何可滚的东西，但这一层为了话题可点必须能命中，
+    /// 于是 ScrollViewer 有可能把滚轮标成已处理。这里（handledEventsToo）把它抹回去，
+    /// 让事件继续往上冒泡给宿主换台——展开档不动，那一滚本来就该给它自己滚。
+    /// </summary>
+    private void OnDescWheel(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_descExpanded)
+        {
+            e.Handled = false;
+        }
+    }
 
     private void OnImagePrevClick(object sender, RoutedEventArgs e) => ImageStepRequested?.Invoke(this, -1);
 
@@ -315,7 +337,8 @@ public sealed partial class VideoInfoControl : UserControl
     /// 标题两档：收起 = 三行 + 省略号 + 下箭头（只溢出才露键）；展开 = 不限行、但整块钉在
     /// <see cref="DescExpandedMaxHeight"/> 这一档（超了在那块里滚）+ 上箭头。
     /// 键摆在右下角：收起时正好接在省略号后面；展开时跟着信息区底边（这块本来就贴底往上长）。
-    /// 滚动那层只在展开档打开：收起档没东西可滚，留着它会把滚轮（换台）吃掉。
+    /// 滚动只在展开档打开：收起档没东西可滚。但那两层照样可命中（话题要点）；
+    /// 收起档的滚轮由 <see cref="OnDescWheel"/> 抹掉 handled 之后继续冒泡给换台。
     /// </summary>
     private void ApplyDescMode()
     {
@@ -326,7 +349,6 @@ public sealed partial class VideoInfoControl : UserControl
             DescScroller.MaxHeight = DescExpandedMaxHeight;
             DescScroller.VerticalScrollMode = ScrollMode.Auto;
             DescScroller.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-            DescScroller.IsHitTestVisible = true;
             DescExpandGlyph.Glyph = "\uE70E";
             DescExpandButton.Visibility = Visibility.Visible;
         }
@@ -337,7 +359,6 @@ public sealed partial class VideoInfoControl : UserControl
             DescScroller.MaxHeight = double.PositiveInfinity;
             DescScroller.VerticalScrollMode = ScrollMode.Disabled;
             DescScroller.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
-            DescScroller.IsHitTestVisible = false;
 
             // 收起把读到的位置送回顶上：下次展开还是从头读，不接着上次滚到的地方
             DescScroller.ChangeView(null, 0, null, true);
@@ -410,7 +431,8 @@ public sealed partial class VideoInfoControl : UserControl
         DescBlock.Inlines.Clear();
         if (desc.Length > 0)
         {
-            AppendDesc(desc);
+            // #话题在本地解析成主题强调色 + 可点（点了去顶部搜索框搜）；解析规则与右侧详情页共用一份
+            TopicText.Fill(DescBlock, desc, NameBrush, topic => TopicSearchRequested?.Invoke(this, topic));
         }
 
         DescBlock.Visibility = desc.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -456,42 +478,4 @@ public sealed partial class VideoInfoControl : UserControl
         _probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         return _probe.DesiredSize.Width;
     }
-
-    /// <summary># 起到下一个 # 或空白为止算一个话题，行内跟正文一起折行。</summary>
-    private void AppendDesc(string desc)
-    {
-        int at = 0;
-        while (at < desc.Length)
-        {
-            int hash = desc.IndexOf('#', at);
-            if (hash < 0)
-            {
-                AddRun(desc[at..], tag: false);
-                return;
-            }
-
-            if (hash > at)
-            {
-                AddRun(desc[at..hash], tag: false);
-            }
-
-            int end = hash + 1;
-            while (end < desc.Length && desc[end] != '#' && !char.IsWhiteSpace(desc[end]))
-            {
-                end++;
-            }
-
-            // 光一个 "#"（后面就是空白或结尾）不算话题，按正文走
-            AddRun(desc[hash..end], tag: end > hash + 1);
-            at = end;
-        }
-    }
-
-    private void AddRun(string text, bool tag) =>
-        DescBlock.Inlines.Add(new Run
-        {
-            Text = text,
-            Foreground = tag ? TagBrush : NameBrush,
-            FontWeight = tag ? FontWeights.SemiBold : FontWeights.Normal,
-        });
 }

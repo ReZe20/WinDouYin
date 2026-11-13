@@ -389,6 +389,13 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>当前在放的 BGM 地址（换个图文帖要换歌，同一地址不重开）。</summary>
     private string _bgmUrl = string.Empty;
 
+    /// <summary>
+    /// 详情页「音频」那一行：视频条解 mp4 音轨、图文/文章条解 BGM 的 mp3 帧头（见 Controls/AudioProbe.cs）。
+    /// 结果只属这一条流/这一首歌，换条就 cancel 上一发，晚到的旧包不许盖到新条上。
+    /// </summary>
+    private string _audioInfo = string.Empty;
+    private CancellationTokenSource? _audioCts;
+
     /// <summary>页面被换掉时整套拆干净（一条视频一个页面，见 Views/VideoPage），
     /// 之后迟到的媒体线程回调一律不许再碰 XAML。</summary>
     private bool _tornDown;
@@ -1058,6 +1065,13 @@ public sealed partial class MfStageControl : UserControl
         // 合集那一条：直接把右侧面板切到「合集」页——面板就在本控件里，不用惊动宿主。
         Info.MixOpenRequested += (_, _) => OpenMixPanel();
 
+        // 标题里的 #话题：与作者头像/音频块同一个口径，本控件不导航——搜索框与搜索历史都在外壳手上，
+        // 交给它把词填进顶栏再走那条搜索路（见 MainWindow.SearchFromShell）。
+        Info.TopicSearchRequested += (_, topic) => (App.Shell as MainWindow)?.SearchFromShell(topic);
+
+        // 右侧「详情」页标题里的 #话题走同一条路（两个地方的解析与配色都在 TopicText 里）
+        DetailPage.TopicSearchRequested += (_, topic) => (App.Shell as MainWindow)?.SearchFromShell(topic);
+
         // 图文自动切换的表：每落到一张静态图上起一发，翻页/换帖/拆台都会重摆或停掉
         _imageDwell = _ui.CreateTimer();
         _imageDwell.Interval = TimeSpan.FromMilliseconds(ImageDwellMilliseconds);
@@ -1285,6 +1299,7 @@ public sealed partial class MfStageControl : UserControl
         _watch.Stop();
         _watchLastMs = 0;
         _loadWatch?.Stop();
+        CancelAudioProbe();
 
         // AI 页那台滚底表与共享对话的订阅一起收掉（舞台换页后还会回来，别叠两发）
         _aiSideScroll?.Stop();
@@ -3019,6 +3034,8 @@ public sealed partial class MfStageControl : UserControl
         try
         {
             _bgm.Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(url));
+            // 图文/文章没有视频流，音频那一行得读这条独立 BGM 的 mp3 帧头
+            StartAudioProbe(url);
             // 与 ApplyVolume 同一口径：该路百分比 × 总闸（总开关×总音量×视频副开关），候场一律静音。
             // 早先这里只乘了百分比，用户把"视频出声"关掉后图文 BGM 还会响——长文也吃这条链，一并修。
             _bgm.Volume = _standby ? 0 : Math.Clamp(Volume, 0, 100) / 100.0 * AppSettings().VideoOutFactor;
@@ -3038,6 +3055,9 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>收掉 BGM（切到视频、拆台、或者这条本来就没有音乐）。</summary>
     private void StopImageMusic()
     {
+        // 这首歌的探测连同结果一起作废：换到视频条由 MediaOpened 另起一发
+        CancelAudioProbe();
+
         if (_bgmUrl.Length == 0 && _bgm.Source is null)
         {
             return;
@@ -4016,6 +4036,78 @@ public sealed partial class MfStageControl : UserControl
         // 装载的账在 MediaOpened 就基本定了（_playing 早在 LoadAsync 开局就落了）：档位那几行在这里先对一次，
         // Playing 那一档不一定会再走到（换档就是这种情况），脸上不能一直空着
         SyncQualityMenu();
+
+        // 当前播放流换了（切清晰度/换条）：详情页若正开着就重摊那两枚规格标签。
+        // 页面停在详情档时没有别的事件会来，不补这一拍会一直留着上一条流的分辨率/码率。
+        if (_sidePage == SidePage.Detail)
+        {
+            RefreshDetailPage();
+        }
+
+        // 音频那一行：等首帧落地再探，别跟播放器抢首块带宽；只认 _playing 这条真在播的地址
+        StartAudioProbe(_playing);
+    }
+
+    /// <summary>
+    /// 起一发容器头探测（mp4 音轨 / 图文 BGM 的 mp3 帧头，见 <see cref="AudioProbe"/>）。
+    /// 结果只认发起那一刻的 url：换条或换歌会 cancel 上一发，晚到的旧包不许盖到新条上。
+    /// 解析不出来就空串，详情页那一行自动不摆，不编参数。
+    /// </summary>
+    private void StartAudioProbe(string url)
+    {
+        _audioCts?.Cancel();
+        _audioCts?.Dispose();
+        _audioCts = null;
+        _audioInfo = string.Empty;
+
+        if (url.Length == 0 || !Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _audioCts = cts;
+        _ = Task.Run(async () =>
+        {
+            string text;
+            try
+            {
+                text = await AudioProbe.DescribeAsync(url, cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                MfLog.Write("app: 音频参数解析失败 " + ex.GetType().Name + " · " + ex.Message);
+                return;
+            }
+
+            _ui.TryEnqueue(() =>
+            {
+                if (_tornDown || !ReferenceEquals(cts, _audioCts) || cts.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                _audioInfo = text;
+                if (_sidePage == SidePage.Detail)
+                {
+                    RefreshDetailPage();
+                }
+            });
+        }, cts.Token);
+    }
+
+    /// <summary>收掉在飞的那一发（换条/拆台），免得旧结果回来盖住新条。</summary>
+    private void CancelAudioProbe()
+    {
+        _audioCts?.Cancel();
+        _audioCts?.Dispose();
+        _audioCts = null;
+        _audioInfo = string.Empty;
     }
 
     /// <summary>
@@ -4386,7 +4478,10 @@ public sealed partial class MfStageControl : UserControl
         CtxReload.IsEnabled = video;
     }
 
-    /// <summary>视频信息：标题/作者/ID/画面/时长/清晰度/发布时间/计数/链接，主按钮复制链接、次按钮复制 ID。</summary>
+    /// <summary>
+    /// 视频信息：标题 / 分割线 + 两枚规格标签 / 作者 / ID / 画面 / 时长 / 清晰度 / 音频 / 发布时间 / 计数 / 链接，
+    /// 主按钮复制链接、次按钮复制 ID。与右侧「详情」页共用 TopicText 与 PlaySpec，不另立口径。
+    /// </summary>
     private async void OnContextVideoInfoClick(object sender, RoutedEventArgs e)
     {
         if (_tornDown)
@@ -4403,14 +4498,50 @@ public sealed partial class MfStageControl : UserControl
         }
 
         string id = ItemId ?? string.Empty;
-        InfoTitleText.Text = OrDash(Desc);
+        string title = OrDash(Desc);
+        bool hasTitle = !string.IsNullOrWhiteSpace(Desc);
+
+        // 标题里的 #话题：主题强调色、可点（点了去顶栏搜索），与画面左下 / 右侧「详情」页同一份解析。
+        // 有话题就关掉选中——可选中那一档会把指针先交给选择器，链接点不动。
+        InfoTitleText.IsTextSelectionEnabled = !TopicText.HasTag(title);
+        TopicText.Fill(InfoTitleText, title, plain: null, onTopic: OnInfoTopicClick);
+
+        // 标题下方那条 WinUI 分割线随标题在；两枚主题色实底标签只认「当前正在播的那条流」，
+        // 分辨率与它对应的码率都齐才一起摆（认不出/图文帖/没给码率就整排不摆，不拿卡片声明值凑）。
+        (string resolution, string bitRate) = VideoDetailPanel.PlaySpec(Qualities, _playing, Source);
+        IReadOnlyList<VideoQualityTag> qualityTags = VideoDetailPanel.QualityTagsOf(Qualities, _playing, Source);
+        bool specs = resolution.Length > 0 && bitRate.Length > 0;
+        InfoResolutionTagText.Text = specs ? resolution : string.Empty;
+        InfoBitRateTagText.Text = specs ? bitRate : string.Empty;
+        InfoSpecTags.Visibility = specs ? Visibility.Visible : Visibility.Collapsed;
+        InfoQualityTags.SetTags(qualityTags);
+        InfoTitleDivider.Visibility = hasTitle ? Visibility.Visible : Visibility.Collapsed;
+        InfoSpecBlock.Visibility = hasTitle || specs || qualityTags.Count > 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
         InfoAuthorText.Text = OrDash(Author);
         InfoIdText.Text = OrDash(id);
-        InfoFrameText.Text = image
-            ? "图文帖 · " + ImageCount() + " 张"
-            : VideoWidth > 0 && VideoHeight > 0 ? VideoWidth + " × " + VideoHeight : "—";
+        // 视频条的分辨率已经由上面那枚标签按「当前播放流」展示，这行只留给图文帖的图片张数
+        InfoFrameText.Text = image ? "图文帖 · " + ImageCount() + " 张" : string.Empty;
+        Visibility frameVisibility = image ? Visibility.Visible : Visibility.Collapsed;
+        InfoFrameLabel.Visibility = frameVisibility;
+        InfoFrameText.Visibility = frameVisibility;
         InfoDurationText.Text = image || total <= 0 ? "—" : FormatTime(total);
+        // 有档位表就让上面那排标签说事（当前档主题色实底）；没有档位数据时留这行文字兜底
         InfoQualityText.Text = image ? "—" : quality;
+        Visibility qualityRowVisibility = qualityTags.Count > 0
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+        InfoQualityLabel.Visibility = qualityRowVisibility;
+        InfoQualityText.Visibility = qualityRowVisibility;
+        // 音频参数来自容器解析（mp4 音轨 / 图文 BGM 的 mp3 帧头），没解析出来整行不摆
+        InfoAudioText.Text = _audioInfo;
+        Visibility audioVisibility = string.IsNullOrWhiteSpace(_audioInfo)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+        InfoAudioLabel.Visibility = audioVisibility;
+        InfoAudioText.Visibility = audioVisibility;
         InfoTimeText.Text = OrDash(TimeText);
         InfoStatsText.Text = "赞 " + CountText.Format(DiggRaw)
             + " · 评 " + CountText.Format(CommentRaw)
@@ -4446,6 +4577,23 @@ public sealed partial class MfStageControl : UserControl
         {
             MfLog.Write("app: 视频信息弹窗打不开 " + ex.GetType().Name + " · " + ex.Message);
         }
+    }
+
+    /// <summary>
+    /// 信息对话框里点了 #话题：先把这张卡收掉（与作者名那条同一个口径，别盖在新页上面），
+    /// 再走外壳那条搜索老路——词填进顶栏、收建议面板、记历史、进搜索页。
+    /// </summary>
+    private void OnInfoTopicClick(string topic)
+    {
+        try
+        {
+            VideoInfoDialog.Hide();   // WinUI 的 ContentDialog 没有 IsOpen，没开着时 Hide 也无害
+        }
+        catch (InvalidOperationException)
+        {
+        }
+
+        (App.Shell as MainWindow)?.SearchFromShell(topic);
     }
 
     private static string OrDash(string? value) =>
@@ -8645,14 +8793,16 @@ public sealed partial class MfStageControl : UserControl
             ? string.Empty
             : mixProgress.Length > 0 ? $"{mixTitle} · {mixProgress}" : mixTitle;
 
+        // 规格标签与清晰度标签都只认「当前正在播的那条流」：以 _playing 在档位表里认档。
+        // 切档换流后 _playing 一变，两枚规格标签与那一排清晰度标签（当前档主题色实底）一起跟着变；
+        // 认档与格式化都在 VideoDetailPanel 里，两档舞台共用同一份。
         DetailPage.SetContent(
             Desc ?? string.Empty,
             [
                 new VideoDetailRow("作者", author.Length > 0 ? "@" + author : string.Empty),
                 new VideoDetailRow("发布", TimeText ?? string.Empty),
                 new VideoDetailRow("时长", FormatDuration(DurationMs)),
-                new VideoDetailRow("分辨率", VideoWidth > 0 && VideoHeight > 0 ? $"{VideoWidth} × {VideoHeight}" : string.Empty),
-                new VideoDetailRow("清晰度", QualityLine()),
+                new VideoDetailRow("音频", _audioInfo),
                 new VideoDetailRow("点赞", FormatExact(DiggRaw)),
                 new VideoDetailRow("评论", FormatExact(CommentRaw)),
                 new VideoDetailRow("收藏", FormatExact(CollectRaw)),
@@ -8662,7 +8812,8 @@ public sealed partial class MfStageControl : UserControl
                 new VideoDetailRow("视频 ID", ItemId ?? string.Empty),
                 new VideoDetailRow("作者 ID", AuthorId ?? string.Empty),
                 new VideoDetailRow("sec_uid", AuthorSecUid ?? string.Empty),
-            ]);
+            ],
+            Qualities, _playing, Source);
     }
 
     /// <summary>毫秒 → 「01:23」/「1:02:03」；0 或负数给空串（详情页那一行就不摆）。</summary>
@@ -8682,21 +8833,8 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>精确计数（详情页看的是真数，不是「6w」那个格式）。0 当没有。</summary>
     private static string FormatExact(int value) => value > 0 ? value.ToString("N0") : string.Empty;
 
-    /// <summary>清晰度那一行：当前档（用户选的，没选就是默认流）+ 可选档位。</summary>
-    private string QualityLine()
-    {
-        VideoQualitySet? set = Qualities;
-        if (set is null || set.Items.Count == 0)
-        {
-            return QualityKey ?? string.Empty;
-        }
-
-        string key = (QualityKey ?? string.Empty).Length > 0 ? QualityKey! : set.DefaultKey;
-        string current = set.Items.FirstOrDefault(q => string.Equals(q.Key, key, StringComparison.Ordinal))?.Label
-            ?? string.Empty;
-        string all = string.Join(" / ", set.Items.Select(q => q.Label));
-        return current.Length > 0 ? $"{current}（可选 {all}）" : all;
-    }
+    // 原先这里有一行 QualityLine()：「1080P（可选 1080P / 720P / 540P）」那种文字。
+    // 已撤：每档一枚标签、当前档主题色实底，全部由 VideoDetailPanel.QualityTagsOf 摊（见那一页）。
 
     // ===== AI抖音页（窄版：最近几轮 + 一行输入） =====
 
