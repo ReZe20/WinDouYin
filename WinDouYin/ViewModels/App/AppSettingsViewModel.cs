@@ -50,10 +50,10 @@ public partial class AppSettingsViewModel : ObservableObject
     /// </summary>
     public ObservableCollection<AppTheme> ThemeOptions { get; } = [.. AppThemes.Choices];
 
-    /// <summary>应用主题：Default/Light/Dark，取值见 <see cref="AppThemes.Choices"/>。</summary>
+    /// <summary>应用主题：Default/Light/Dark，取值见 <see cref="AppThemes.Choices"/>；初值跟模型默认档（深色）。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SelectedTheme))]
-    public partial string Theme { get; set; } = "Default";
+    public partial string Theme { get; set; } = AppSettings.DefaultTheme;
 
     /// <summary>下拉那格实际选中的主题对象：读按 <see cref="AppThemes.Find"/>，写回落成 <see cref="Theme"/>
     /// 那枚 Tag 字符串（落盘口径不变，也避开 ComboBox 的 SelectedValuePath 反射路径）。</summary>
@@ -546,11 +546,50 @@ public partial class AppSettingsViewModel : ObservableObject
         PlaylistEdgeMode == PlaylistEdgeModes.ListTag ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>
-    /// 清晰度档（空串=默认）：面板上那枚「清晰度」写它即防抖落盘，换台时新上场那页从这儿读。
-    /// 存的是分辨率数字（"1080"/"720"…），这条视频没有那一档就自动降档（逻辑在舞台控件里）。
+    /// 清晰度档：面板上那枚「清晰度」写它即防抖落盘，换台时新上场那页从这儿读。
+    /// 存的是档位键——分辨率数字（"2160"/"1440"/"1080"…，见 <see cref="QualityTiers"/>）；
+    /// 这条视频没有那一档时按 <see cref="QualityFallback"/> 的方向挑最接近的一档（逻辑在舞台控件里）。
+    /// 设置页那枚「默认播放画质」滑杆写的是同一格：下标与档位键的换算见 <see cref="QualityTiers"/>，
+    /// 所以面板里换档、设置里拖滑杆都会回到这一枚上（也就会把对方那处界面一起带着走）。
     /// </summary>
     [ObservableProperty]
-    public partial string QualityKey { get; set; } = string.Empty;
+    [NotifyPropertyChangedFor(nameof(DefaultQualityIndex), nameof(DefaultQualityLabel))]
+    public partial string QualityKey { get; set; } = QualityTiers.DefaultKey;
+
+    /// <summary>
+    /// 「默认播放画质」滑杆停在第几档（0..4 = 540…2160）：读、写都落到
+    /// <see cref="QualityKey"/>，这里只做下标换算，不另存一份值——设置页那枚滑杆与播放面板里那枚「清晰度」
+    /// 是同一个设置的两个入口。滑杆的 Maximum 绑 <see cref="DefaultQualityMaxIndex"/>，档位表在 <see cref="QualityTiers"/>。
+    /// </summary>
+    public double DefaultQualityIndex
+    {
+        get => QualityTiers.IndexOf(QualityKey);
+        set => QualityKey = QualityTiers.KeyAt(value);
+    }
+
+    /// <summary>滑杆上限：直接取档位表末位，别在 XAML 里再写一个数字。</summary>
+    public double DefaultQualityMaxIndex => QualityTiers.MaxIndex;
+
+    /// <summary>滑杆右侧那行字（"自动" / "1080P"），与 <see cref="QualityKey"/> 同一出处。</summary>
+    public string DefaultQualityLabel => QualityTiers.LabelOf(QualityKey);
+
+    /// <summary>下拉数据源：与 <see cref="PlaylistEdgeModeOptions"/> 同一口径（WinRT 向量那道口只认 ObservableCollection）。</summary>
+    public ObservableCollection<QualityFallback> QualityFallbackOptions { get; } = [.. QualityFallbacks.Choices];
+
+    /// <summary>
+    /// 选中的画质这条视频没有时往哪边退（Tag 见 <see cref="QualityFallbacks.Choices"/>）：改它即防抖落盘；
+    /// 舞台订阅设置变更，当场按新方向重挑当前这条流。
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedQualityFallback))]
+    public partial string QualityFallback { get; set; } = QualityFallbacks.DefaultTag;
+
+    /// <summary>下拉那格选中的档：读按 Find 收敛脏值，写回落到那枚 Tag 字符串。</summary>
+    public QualityFallback SelectedQualityFallback
+    {
+        get => QualityFallbacks.Find(QualityFallback);
+        set => QualityFallback = value.Tag;
+    }
 
     // ==== 硬解开关（设置 → 播放与缓存）====
 
@@ -994,7 +1033,8 @@ public partial class AppSettingsViewModel : ObservableObject
         StageBackdropImage = settings.StageBackdropImage ?? string.Empty;
         StageBackdropImageMode = StageBackdrops.FindFill(settings.StageBackdropImageMode).Tag;
         PlaylistEdgeMode = PlaylistEdgeModes.Find(settings.PlaylistEdgeMode).Tag;
-        QualityKey = settings.QualityKey ?? string.Empty;
+        QualityKey = QualityTiers.Normalize(settings.QualityKey);
+        QualityFallback = QualityFallbacks.Find(settings.QualityFallback).Tag;
         UseHardwareDecoding = settings.UseHardwareDecoding;
         CommentsPaneOpen = settings.CommentsPaneOpen;
         AiEnterSends = settings.AiEnterSends;
@@ -1061,6 +1101,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.StageBackdropImageMode = StageBackdropImageMode;
         settings.PlaylistEdgeMode = PlaylistEdgeMode;
         settings.QualityKey = QualityKey;
+        settings.QualityFallback = QualityFallback;
         settings.UseHardwareDecoding = UseHardwareDecoding;
         settings.CommentsPaneOpen = CommentsPaneOpen;
         settings.AiEnterSends = AiEnterSends;

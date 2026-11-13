@@ -45,6 +45,7 @@ public partial class SettingsViewModel
         nameof(AppSettingsViewModel.StageBackdropImageMode),
         nameof(AppSettingsViewModel.PlaylistEdgeMode),
         nameof(AppSettingsViewModel.QualityKey),
+        nameof(AppSettingsViewModel.QualityFallback),
         nameof(AppSettingsViewModel.UseHardwareDecoding),
         nameof(AppSettingsViewModel.AiEnterSends),
         nameof(AppSettingsViewModel.McpEnabled),

@@ -936,6 +936,9 @@ public sealed partial class MfStageControl : UserControl
             AppSettings().PropertyChanged += OnSoundSettingsChanged;
             // 切页签回来只是把软帧出口接回；模式没变就不必重开正在播的流
             ApplyDecodingMode(reloadOnChange: false);
+            // 停在别的页面时改过清晰度/退让方向：回来按当下的设置与档位表重认一次
+            // （与正在放的是同一档就不动，不会白重装）
+            ApplyQuality();
         };
         Unloaded += (_, _) =>
         {
@@ -7812,10 +7815,9 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
-    /// 这条视频该用哪一档：两端是自适应档——<c>"max"</c> / <c>"min"</c> 取这条视频真有的最高 / 最低那一档
-    /// （键见 <see cref="QualityTiers"/>）；中间档命中就是它；没有那一档就**自动降档**——挑不高于它、
-    /// 最接近的那一档，整条视频都比它糊就挑最低那档；记的是空串（老配置的"默认"）、或这条视频没有档位数据时
-    /// 给空串，表示就用 feed 下发的那条。
+    /// 这条视频该用哪一档：选中的档命中就是它；没有那一档就按设置退到这条视频的端点——
+    /// 「优先更低」取这条视频**最低**那一档、「优先更高」取**最高**那一档；
+    /// 这条视频没有档位数据时给空串，表示就用 feed 下发的那条。（档位键见 <see cref="QualityTiers"/>。）
     /// </summary>
     private string PickKey()
     {
@@ -7826,18 +7828,6 @@ public sealed partial class MfStageControl : UserControl
         }
 
         string key = QualityKey ?? string.Empty;
-
-        // 两端自适应档：表是从高到低排好的，取头/尾那一档
-        if (key == QualityTiers.MaxKey)
-        {
-            return items[0].Key;
-        }
-
-        if (key == QualityTiers.MinKey)
-        {
-            return items[^1].Key;
-        }
-
         if (key.Length == 0)
         {
             return string.Empty;
@@ -7848,21 +7838,15 @@ public sealed partial class MfStageControl : UserControl
             return key;
         }
 
-        if (!int.TryParse(key, out int want))
+        if (!int.TryParse(key, out _))
         {
             return string.Empty;
         }
 
-        // 表是从高到低排好的：从尾往前找第一档不高于它的（降档）
-        for (int i = items.Count - 1; i >= 0; i--)
-        {
-            if (int.TryParse(items[i].Key, out int height) && height <= want)
-            {
-                return items[i].Key;
-            }
-        }
-
-        return items[^1].Key;   // 存的那档比这条视频所有档都低：给最低的那档，别再退回默认
+        // 表是从高到低排好的：优先更高取头、优先更低取尾
+        bool preferHigher = string.Equals(
+            AppSettings().QualityFallback, QualityFallbacks.HigherTag, StringComparison.Ordinal);
+        return preferHigher ? items[0].Key : items[^1].Key;
     }
 
     /// <summary>这条视频该播哪条流：<see cref="PickKey"/> 挑出来的那一档；挑不出来就 feed 下发的那条。</summary>
@@ -12245,6 +12229,11 @@ public sealed partial class MfStageControl : UserControl
         else if (e.PropertyName == nameof(ViewModels.AppSettingsViewModel.UseHardwareDecoding))
         {
             ApplyDecodingMode();
+        }
+        else if (e.PropertyName == nameof(ViewModels.AppSettingsViewModel.QualityFallback))
+        {
+            // 退让方向变了：按新方向重挑当前这条流（档位命中时 PickKey 的结果不变，不会白换）
+            ApplyQuality();
         }
     }
 
