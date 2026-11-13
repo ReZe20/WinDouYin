@@ -149,10 +149,6 @@ public sealed partial class ForYouPage : Page
         PageA.MixEpisodeSelected += (_, e) => PlayMixEpisode(e.Card);
         PageB.MixEpisodeSelected += (_, e) => PlayMixEpisode(e.Card);
 
-        // 右侧面板「AI抖音」页的「打开 AI 抖音」：进完整页（与左侧导航同一个落点）
-        PageA.AiOpenRequested += (_, _) => Frame.Navigate(typeof(AiPage));
-        PageB.AiOpenRequested += (_, _) => Frame.Navigate(typeof(AiPage));
-
         // 作者作品栏：点一条作品 / 栏头那枚「播放作者作品列表」＝ push 二级页（视频列表换成该作者的作品）；
         // 栏头作者那一行＝进主页，×＝收栏。
         Works.WorkSelected += OnWorkSelected;

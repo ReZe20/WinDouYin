@@ -325,7 +325,8 @@ public sealed partial class Vlc4Presenter : Grid
                 // VLC 每帧自己绑目标（select_plane → OM），所以这里解开是安全的。
                 unsafe
                 {
-                    SharedContext!.OMSetRenderTargets(0, null, null!);
+                    // NumViews=0 时这三枚就是「解绑」，ppRenderTargetViews 传 null 是 D3D11 允许的用法（签名标成非空，补 !）
+                    SharedContext!.OMSetRenderTargets(0, null!, null!);
                 }
 
                 _swapChain.Present(1, PresentFlags.None);
@@ -563,7 +564,7 @@ public sealed partial class Vlc4Presenter : Grid
             foreach (string text in guids)
             {
                 Guid iid = new(text);
-                int hr = Marshal.QueryInterface(panelUnknown, ref iid, out IntPtr native);
+                int hr = Marshal.QueryInterface(panelUnknown, in iid, out IntPtr native);
                 if (hr < 0 || native == IntPtr.Zero)
                 {
                     continue;

@@ -29,11 +29,20 @@ public enum AiEventKind
     /// <summary>正文增量（typewriter 那一格，已经按到达顺序拼好的一段）。</summary>
     Text,
 
+    /// <summary>
+    /// 正文整段换（A2UI 那一档：服务端每次给的是**累计全文**，不是增量）。
+    /// 界面收到它直接替换正文，不要再往上拼。
+    /// </summary>
+    Replace,
+
     /// <summary>视频卡整组换（官方是 Replace 语义，后到的覆盖先到的）。</summary>
     Videos,
 
     /// <summary>被追问的下一组问题。</summary>
     Suggestions,
+
+    /// <summary>这一发开场的会话号（<see cref="AiStreamEvent.ConversationId"/> 与 search_id）：续问要用。</summary>
+    Session,
 
     /// <summary>这一发答完（带回 search_id，下一问的 pre_search_id 用它）。</summary>
     Done,
@@ -72,4 +81,29 @@ public sealed record AiStreamEvent(
     string Text = "",
     IReadOnlyList<AiVideoCard>? Videos = null,
     IReadOnlyList<string>? Suggestions = null,
-    string SearchId = "");
+    string SearchId = "",
+    string ConversationId = "");
+
+/// <summary>
+/// 右侧面板「AI 抖音」那一档的问题（官方 <c>study/ai_assistant/watch/sug/get</c> 回的一组）。
+/// <c>Kind</c>：0 = 普通推荐问（不带时间）、1 = 挂时间点的问（<c>StartMs</c> 有值，点它官方是带着进度去问的）、
+/// 2 = 那条特制的「视频总结」（带图标，点了才向 AI 要总结）。
+/// <c>SubType</c> 是官方给的分类（剧情后续 / 视频内容拓扑 / 视频无关但评论相关 …），界面上不显示，留着排词用。
+/// </summary>
+public sealed record AiWatchQuestion(string Content, string SubType, int Kind, long StartMs = 0);
+
+/// <summary>
+/// 右侧面板「AI 抖音」的一问（官方 <c>POST aweme/v1/flower/stream/</c>，与完整页那条 SSE 同族但不同端点）。
+/// <c>Summary</c>=true 是面板一打开就自动要的那发「总结当前视频内容」：<c>EnterMethod=video_summary</c>、
+/// <c>SearchSource=comment_ai_analysis_first_default</c>、<c>YummeScene=video_summary</c>、<c>IsUserTriggered=0</c>；
+/// 追问（用户点推荐问或在输入行发）走 <c>ai_input</c>，并把上一发拿到的 conversation_id / search_id 带上。
+/// <c>Rank</c> 从 1 起：总结那发是 1，之后每问 +1。
+/// </summary>
+public sealed record AiWatchAsk(
+    string ItemId,
+    string Query,
+    bool Summary,
+    string ConversationId = "",
+    string PreSearchId = "",
+    int Rank = 1,
+    int DurationMs = 0);

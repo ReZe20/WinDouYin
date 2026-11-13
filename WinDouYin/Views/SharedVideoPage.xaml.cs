@@ -235,10 +235,6 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         StageA.MixEpisodeSelected += (_, e) => OnMixEpisodeSelected(e.Card);
         StageB.MixEpisodeSelected += (_, e) => OnMixEpisodeSelected(e.Card);
 
-        // 右侧面板「AI抖音」页的「打开 AI 抖音」：进完整页
-        StageA.AiOpenRequested += (_, _) => Frame.Navigate(typeof(AiPage));
-        StageB.AiOpenRequested += (_, _) => Frame.Navigate(typeof(AiPage));
-
         // 右缘那列播放列表刻度条：钉在本页上（不跟着两页滑），所以只有一枚，点一杠直接交给宿主。
         // 第一个参数点名写死（不叫 _）：这里要扔掉 SwitchToIndex 那发 Task，`_ =` 得是真丢弃、不能撞上同名参数。
         // 右侧「上下按钮」那一档：两枚箭头只报方向，换台仍走下面那条滚轮/键盘路径。

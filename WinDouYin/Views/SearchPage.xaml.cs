@@ -347,7 +347,7 @@ public sealed partial class SearchPage : Page
         }
 
         // 页签按 Tag 认（两个范围摆的页签不同，索引会变，不能按 index 写死）
-        SearchKind kind = (Tabs.SelectedItem as PivotItem)?.Tag as string switch
+        SearchKind kind = ((Tabs.SelectedItem as PivotItem)?.Tag as string) switch
         {
             "video" => SearchKind.Video,
             "user" => SearchKind.User,

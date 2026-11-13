@@ -89,6 +89,19 @@ public interface IDouyinFeed
     /// </summary>
     Task<AiHistoryPage> AiHistoryAsync(long messageTs, int pageSize, CancellationToken ct = default);
 
+    // ── AI 抖音 · 右侧面板（跟着当前这条视频走）────────────────────
+    /// <summary>
+    /// 这条视频的推荐问（官方 <c>study/ai_assistant/watch/sug/get</c>）。不挂 a_bogus/msToken；
+    /// 拿不到就回空表。返回的 <see cref="AiWatchQuestion.Kind"/>=2 那条是「视频总结」。
+    /// </summary>
+    Task<IReadOnlyList<AiWatchQuestion>> AiWatchSuggestionsAsync(string itemId, CancellationToken ct = default);
+
+    /// <summary>
+    /// 面板里发一问：<c>Summary</c>=true 是自动要的那份视频总结，false 是追问（带上一发的会话号与 search_id）。
+    /// 走 <c>POST aweme/v1/flower/stream/</c>，正文按 A2UI 累计全文给 <see cref="AiEventKind.Replace"/>。
+    /// </summary>
+    IAsyncEnumerable<AiStreamEvent> AiWatchAskAsync(AiWatchAsk ask, CancellationToken ct = default);
+
     // ── 点赞 / 收藏 / 历史 ─────────────────────────────────────────
     Task<(bool Ok, bool Liked, string Note)> LikeAsync(string awemeId, bool like, CancellationToken ct, bool flush = true);
 
