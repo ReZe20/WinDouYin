@@ -1427,6 +1427,13 @@ public sealed partial class MainWindow : Window
         OpenSearch(word);
     }
 
+    /// <summary>
+    /// 别处（视频页标题里的 #话题）点了要搜：与"点中一条建议"走同一条路——
+    /// 词填进顶栏搜索框（搜完回头看得到搜的是什么，官方点话题也是这样），收面板、记历史、进搜索页。
+    /// 归外壳管：只有它拿得住那枚框与那本历史账。
+    /// </summary>
+    internal void SearchFromShell(string keyword) => Choose(keyword);
+
     /// <summary>复合面板的一行（历史词 / 猜你想搜 / 热点词）：Tag 就是那颗词。</summary>
     private void OnSuggestRowClick(object sender, RoutedEventArgs e)
     {

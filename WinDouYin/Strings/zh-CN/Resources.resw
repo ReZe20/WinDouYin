@@ -802,6 +802,9 @@
   <data name="MfStageUno_InfoQuality.Text" xml:space="preserve">
     <value>清晰度</value>
   </data>
+  <data name="MfStageUno_InfoAudio.Text" xml:space="preserve">
+    <value>音频</value>
+  </data>
   <data name="MfStageUno_InfoPublishedAt.Text" xml:space="preserve">
     <value>发布时间</value>
   </data>
@@ -1245,6 +1248,9 @@
   </data>
   <data name="MfStage_InfoQuality.Text" xml:space="preserve">
     <value>清晰度</value>
+  </data>
+  <data name="MfStage_InfoAudio.Text" xml:space="preserve">
+    <value>音频</value>
   </data>
   <data name="MfStage_InfoPublishedAt.Text" xml:space="preserve">
     <value>发布时间</value>

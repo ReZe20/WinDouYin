@@ -1828,7 +1828,10 @@
         </Grid>
 
         <!-- 视频信息：系统 ContentDialog 默认样式（遮罩、卡片、按钮排布都交给系统），内容按 WinUI 3 属性行排版。
-             值由 OnContextVideoInfoClick 在弹出前填好；正文可选中复制。 -->
+             值由 OnContextVideoInfoClick 在弹出前填好；正文可选中复制。
+             与右侧「详情」页同一套口径：标题里的 #话题走 TopicText（系统主题强调色、可点、点了去搜），
+             标题下方是 WinUI 自己那条分割线（DividerStrokeColorDefaultBrush）加两枚主题色实底规格标签
+             ——分辨率/码率只认「当前正在播的那条流」，认不出就整排不摆；下面多一行「音频」。 -->
         <ContentDialog x:Name="VideoInfoDialog"
                        x:Uid="MfStage_VideoInfoDialog"
                        DefaultButton="Close">
@@ -1851,6 +1854,8 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0"
@@ -1858,6 +1863,8 @@
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
+                    <!-- 标题的 Inlines 由 code-behind 铺（#话题要单独成段、还要能点）；有话题时关掉选中，
+                         不然可选中那一档会先把指针接走，链接点不动。 -->
                     <TextBlock x:Name="InfoTitleText"
                                Grid.Row="0"
                                Grid.Column="1"
@@ -1866,13 +1873,50 @@
                                TextWrapping="Wrap"
                                IsTextSelectionEnabled="True" />
 
-                    <TextBlock Grid.Row="1"
+                    <!-- 标题下面：WinUI 那条分割线 + 两枚主题色实底规格标签（与右侧「详情」页逐字同款：
+                         AccentFillColorDefaultBrush / TextOnAccentFillColorPrimaryBrush / ControlCornerRadius）。
+                         分割线随标题在，标签只在「当前播放流的分辨率 + 对应码率」都认出来时摆；
+                         两者都空时整块收掉，免得白占一行间距。 -->
+                    <StackPanel x:Name="InfoSpecBlock"
+                                Grid.Row="1"
+                                Grid.ColumnSpan="2"
+                                Spacing="10"
+                                Visibility="Collapsed">
+                        <Border x:Name="InfoTitleDivider"
+                                Height="1"
+                                Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                        <StackPanel x:Name="InfoSpecTags"
+                                    Orientation="Horizontal"
+                                    Spacing="8"
+                                    Visibility="Collapsed">
+                            <Border x:Name="InfoResolutionTag"
+                                    Padding="8,2"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    Background="{ThemeResource AccentFillColorDefaultBrush}">
+                                <TextBlock x:Name="InfoResolutionTagText"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                            </Border>
+                            <Border x:Name="InfoBitRateTag"
+                                    Padding="8,2"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    Background="{ThemeResource AccentFillColorDefaultBrush}">
+                                <TextBlock x:Name="InfoBitRateTagText"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                            </Border>
+                        </StackPanel>
+                        <!-- 可选清晰度：与右侧「详情」页共用 QualityTagStrip，当前正在播的那档主题色实底 -->
+                        <controls:QualityTagStrip x:Name="InfoQualityTags" />
+                    </StackPanel>
+
+                    <TextBlock Grid.Row="2"
                                x:Uid="MfStage_InfoAuthorLabel"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
                     <TextBlock x:Name="InfoAuthorText"
-                               Grid.Row="1"
+                               Grid.Row="2"
                                Grid.Column="1"
                                Style="{StaticResource BodyTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
@@ -1881,25 +1925,12 @@
                                Tapped="OnInfoAuthorTapped"
                                x:Uid="MfStage_InfoAuthorText" />
 
-                    <TextBlock Grid.Row="2"
+                    <TextBlock Grid.Row="3"
                                x:Uid="MfStage_InfoVideoId"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
                     <TextBlock x:Name="InfoIdText"
-                               Grid.Row="2"
-                               Grid.Column="1"
-                               Style="{StaticResource BodyTextBlockStyle}"
-                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                               TextWrapping="Wrap"
-                               IsTextSelectionEnabled="True" />
-
-                    <TextBlock Grid.Row="3"
-                               x:Uid="MfStage_InfoVideoSize"
-                               Style="{StaticResource CaptionTextBlockStyle}"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               VerticalAlignment="Top" />
-                    <TextBlock x:Name="InfoFrameText"
                                Grid.Row="3"
                                Grid.Column="1"
                                Style="{StaticResource BodyTextBlockStyle}"
@@ -1907,12 +1938,15 @@
                                TextWrapping="Wrap"
                                IsTextSelectionEnabled="True" />
 
-                    <TextBlock Grid.Row="4"
-                               x:Uid="MfStage_InfoDuration"
+                    <!-- 「画面」这行只留给图文帖（几张图）：视频条的分辨率已经由上面那枚标签以
+                         「当前正在播的那条流」的口径展示，不再拿 feed 卡片声明的默认流数值重复一遍。 -->
+                    <TextBlock x:Name="InfoFrameLabel"
+                               Grid.Row="4"
+                               x:Uid="MfStage_InfoVideoSize"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
-                    <TextBlock x:Name="InfoDurationText"
+                    <TextBlock x:Name="InfoFrameText"
                                Grid.Row="4"
                                Grid.Column="1"
                                Style="{StaticResource BodyTextBlockStyle}"
@@ -1921,11 +1955,11 @@
                                IsTextSelectionEnabled="True" />
 
                     <TextBlock Grid.Row="5"
-                               x:Uid="MfStage_InfoQuality"
+                               x:Uid="MfStage_InfoDuration"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
-                    <TextBlock x:Name="InfoQualityText"
+                    <TextBlock x:Name="InfoDurationText"
                                Grid.Row="5"
                                Grid.Column="1"
                                Style="{StaticResource BodyTextBlockStyle}"
@@ -1933,12 +1967,13 @@
                                TextWrapping="Wrap"
                                IsTextSelectionEnabled="True" />
 
-                    <TextBlock Grid.Row="6"
-                               x:Uid="MfStage_InfoPublishedAt"
+                    <TextBlock x:Name="InfoQualityLabel"
+                               Grid.Row="6"
+                               x:Uid="MfStage_InfoQuality"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
-                    <TextBlock x:Name="InfoTimeText"
+                    <TextBlock x:Name="InfoQualityText"
                                Grid.Row="6"
                                Grid.Column="1"
                                Style="{StaticResource BodyTextBlockStyle}"
@@ -1946,12 +1981,15 @@
                                TextWrapping="Wrap"
                                IsTextSelectionEnabled="True" />
 
-                    <TextBlock Grid.Row="7"
-                               x:Uid="MfStage_InfoStats"
+                    <!-- 音频参数来自容器解析（视频走 mp4 音轨、图文走 BGM 的 mp3 帧头），
+                         解析不出来时 label 与值一起收掉，不留一行「—」。 -->
+                    <TextBlock x:Name="InfoAudioLabel"
+                               Grid.Row="7"
+                               x:Uid="MfStage_InfoAudio"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
-                    <TextBlock x:Name="InfoStatsText"
+                    <TextBlock x:Name="InfoAudioText"
                                Grid.Row="7"
                                Grid.Column="1"
                                Style="{StaticResource BodyTextBlockStyle}"
@@ -1960,12 +1998,38 @@
                                IsTextSelectionEnabled="True" />
 
                     <TextBlock Grid.Row="8"
+                               x:Uid="MfStage_InfoPublishedAt"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Top" />
+                    <TextBlock x:Name="InfoTimeText"
+                               Grid.Row="8"
+                               Grid.Column="1"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                               TextWrapping="Wrap"
+                               IsTextSelectionEnabled="True" />
+
+                    <TextBlock Grid.Row="9"
+                               x:Uid="MfStage_InfoStats"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Top" />
+                    <TextBlock x:Name="InfoStatsText"
+                               Grid.Row="9"
+                               Grid.Column="1"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                               TextWrapping="Wrap"
+                               IsTextSelectionEnabled="True" />
+
+                    <TextBlock Grid.Row="10"
                                x:Uid="MfStage_InfoLink"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
                     <TextBlock x:Name="InfoLinkText"
-                               Grid.Row="8"
+                               Grid.Row="10"
                                Grid.Column="1"
                                Style="{StaticResource BodyTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
