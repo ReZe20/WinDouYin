@@ -683,9 +683,12 @@
                                                    Grid.RowSpan="2"
                                                    Visibility="Collapsed" />
 
-                        <!-- AI抖音页：第四页。账在 AiViewModel.Shared（与左侧导航那页是同一段对话），
-                             这里只做「在面板里问一句」的窄版：最近几轮的问题与正文 + 输入行 + 进完整页的入口。
-                             完整页那套 Markdown 渲染、视频卡、追问、查找条不搬进来——360 宽里塞不下。 -->
+                        <!-- AI抖音页：第四页，**跟着当前这条视频走**（2026-11-13 按官方推荐页那枚 AI 图标页签对齐）。
+                             链路：进页自动要一份「总结当前视频内容」（POST aweme/v1/flower/stream/，A2UI 正文），
+                             正文下面挂官方那三条推荐问（stream 里的 comp_search_ai_recommend_card，
+                             拿不到时退回 study/ai_assistant/watch/sug/get 那组），底部一行输入接着问。
+                             账在 AiWatchPanel.For(id)（按 aweme id 缓存，换条再回来不重打）；与左侧完整页
+                             「AI 抖音」是两段对话，互不覆盖。 -->
                         <Grid x:Name="AiSidePage"
                               Grid.Row="1"
                               Grid.RowSpan="2"
@@ -694,48 +697,198 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="*" />
                                 <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
                             <ScrollViewer x:Name="AiSideScroll"
                                           Grid.Row="0"
                                           VerticalScrollBarVisibility="Auto"
                                           VerticalScrollMode="Auto">
-                                <ItemsControl ItemsSource="{x:Bind AiTurns}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:AiTurn">
-                                            <StackPanel Spacing="6" Margin="0,0,4,16">
-                                                <TextBlock Text="{x:Bind Question}"
-                                                           Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                                           TextWrapping="Wrap"
-                                                           IsTextSelectionEnabled="True" />
-                                                <TextBlock Text="{x:Bind Answer, Mode=OneWay}"
-                                                           Style="{StaticResource BodyTextBlockStyle}"
-                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                           TextWrapping="Wrap"
-                                                           IsTextSelectionEnabled="True" />
-                                                <TextBlock Text="{x:Bind StatusText, Mode=OneWay}"
-                                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                           TextWrapping="Wrap"
-                                                           Visibility="{x:Bind StatusVisibility, Mode=OneWay}" />
-                                            </StackPanel>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </ScrollViewer>
+                                <!-- 右侧留白：2px 给滚动条（正文最宽时不该压在条子上）+ 4px 呼吸位 -->
+                                <StackPanel Spacing="10" Margin="0,0,6,0">
 
-                            <TextBlock x:Name="AiSideEmpty"
-                                       Grid.Row="0"
-                                       Style="{StaticResource CaptionTextBlockStyle}"
-                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                       TextAlignment="Center"
-                                       TextWrapping="Wrap"
-                                       HorizontalAlignment="Center"
-                                       VerticalAlignment="Center"
-                                       IsHitTestVisible="False"
-                                       Visibility="Collapsed" />
+                                    <!-- 面板抬头：一枚 AI 小牌 + 名字 + 转圈（这一格就是"总结"那条 AI 消息的头） -->
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Border Width="26"
+                                                Height="26"
+                                                CornerRadius="8"
+                                                Background="{ThemeResource AccentFillColorDefaultBrush}">
+                                            <TextBlock Text="AI"
+                                                       FontSize="11"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center" />
+                                        </Border>
+                                        <TextBlock Text="AI 抖音"
+                                                   Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                   VerticalAlignment="Center" />
+                                        <ProgressRing Width="14"
+                                                      Height="14"
+                                                      IsActive="True"
+                                                      Visibility="{x:Bind AiWatch.BusyVisibility, Mode=OneWay}" />
+                                    </StackPanel>
+
+                                    <!-- 状态行：正在总结 / 失败原因 -->
+                                    <TextBlock Text="{x:Bind AiWatch.StatusText, Mode=OneWay}"
+                                               Visibility="{x:Bind AiWatch.StatusVisibility, Mode=OneWay}"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                               TextWrapping="Wrap" />
+
+                                    <!-- 空态 / 未登录 -->
+                                    <TextBlock x:Name="AiSideEmpty"
+                                               Text="这条视频还没有 AI 总结 · 在下面问点什么"
+                                               Visibility="{x:Bind AiWatch.EmptyVisibility, Mode=OneWay}"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                               TextAlignment="Center"
+                                               TextWrapping="Wrap"
+                                               HorizontalAlignment="Center"
+                                               Margin="0,24,0,0"
+                                               IsHitTestVisible="False" />
+
+                                    <!-- 第一条 AI 消息（视频总结）：气泡与完整页主面板同一套——
+                                         浅卡片 + 1px 卡描边 + 10 圆角，正文走 markdown-lite。
+                                         推荐问与"AI 生成"免责都收在这张卡的底上（官方窄面板也是挂在总结下面）。 -->
+                                    <Border Padding="12,10"
+                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="10"
+                                            Visibility="{x:Bind AiWatch.SummaryVisibility, Mode=OneWay}">
+                                        <StackPanel Spacing="8">
+                                            <controls:AiMarkdownView x:Name="AiSummaryView"
+                                                                     Text="{x:Bind AiWatch.Summary, Mode=OneWay}"
+                                                                     SeekRequested="OnAiSeekRequested" />
+
+                                            <!-- 官方那三条推荐问（点一下直接在这一页追问） -->
+                                            <ItemsControl ItemsSource="{x:Bind AiWatch.Suggestions, Mode=OneWay}"
+                                                          Visibility="{x:Bind AiWatch.SuggestionsVisibility, Mode=OneWay}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="x:String">
+                                                        <Button Style="{StaticResource SubtleButtonStyle}"
+                                                                HorizontalAlignment="Stretch"
+                                                                HorizontalContentAlignment="Left"
+                                                                MinHeight="30"
+                                                                Padding="10,4"
+                                                                Margin="0,0,0,2"
+                                                                Tag="{x:Bind}"
+                                                                Click="OnAiSuggestionClick">
+                                                            <TextBlock Text="{x:Bind}"
+                                                                       FontSize="12"
+                                                                       TextWrapping="Wrap"
+                                                                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                                        </Button>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+
+                                            <TextBlock Text="以上内容由 AI 生成，仅供参考"
+                                                       FontSize="11"
+                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- 追问轮：用户气泡靠右、AI 回答走左侧卡片（与完整页主面板同形，按 360 宽收窄） -->
+                                    <ItemsControl ItemsSource="{x:Bind AiWatch.Turns, Mode=OneWay}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:AiWatchTurn">
+                                                <StackPanel Spacing="8" Margin="0,4,0,10">
+
+                                                    <!-- 用户那一问：昵称 + 头像一行在上，强调色气泡在下（头像与气泡同一列，右下角收口） -->
+                                                    <StackPanel HorizontalAlignment="Right" Spacing="4">
+                                                        <Grid x:Name="SelfHead"
+                                                              HorizontalAlignment="Right"
+                                                              ColumnSpacing="8"
+                                                              Visibility="{x:Bind HeadVisibility}">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Text="{x:Bind SelfName}"
+                                                                       MaxWidth="160"
+                                                                       FontSize="12"
+                                                                       FontWeight="SemiBold"
+                                                                       VerticalAlignment="Center"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                            <Ellipse Grid.Column="1"
+                                                                     Width="22"
+                                                                     Height="22"
+                                                                     VerticalAlignment="Center">
+                                                                <Ellipse.Fill>
+                                                                    <ImageBrush ImageSource="{x:Bind SelfAvatar}"
+                                                                                Stretch="UniformToFill" />
+                                                                </Ellipse.Fill>
+                                                            </Ellipse>
+                                                        </Grid>
+
+                                                        <Border HorizontalAlignment="Right"
+                                                                MaxWidth="280"
+                                                                Padding="12,8"
+                                                                Background="{ThemeResource AccentFillColorSecondaryBrush}"
+                                                                CornerRadius="14,14,4,14">
+                                                            <TextBlock Text="{x:Bind Question}"
+                                                                       FontSize="14"
+                                                                       LineHeight="20"
+                                                                       TextWrapping="Wrap"
+                                                                       IsTextSelectionEnabled="True"
+                                                                       Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                                        </Border>
+                                                    </StackPanel>
+
+                                                    <!-- AI 回答：小牌 + 名字一行在上，浅卡片在下（与总结那条、与官方面板同一列排法） -->
+                                                    <StackPanel Spacing="6">
+                                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                                            <Border Width="26"
+                                                                    Height="26"
+                                                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                                    CornerRadius="8">
+                                                                <TextBlock Text="AI"
+                                                                           FontSize="11"
+                                                                           FontWeight="SemiBold"
+                                                                           HorizontalAlignment="Center"
+                                                                           VerticalAlignment="Center"
+                                                                           Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                                            </Border>
+                                                            <TextBlock Text="AI 抖音"
+                                                                       FontSize="13"
+                                                                       FontWeight="SemiBold"
+                                                                       VerticalAlignment="Center"
+                                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                        </StackPanel>
+
+                                                        <Border Padding="12,10"
+                                                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="10">
+                                                            <StackPanel Spacing="6">
+                                                                <controls:AiMarkdownView Text="{x:Bind Answer, Mode=OneWay}"
+                                                                                         SeekRequested="OnAiSeekRequested" />
+                                                                <TextBlock Text="{x:Bind StatusText, Mode=OneWay}"
+                                                                           Visibility="{x:Bind StatusVisibility, Mode=OneWay}"
+                                                                           FontSize="12"
+                                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                           TextWrapping="Wrap" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <!-- 总结没取到：给一次重试 -->
+                                    <Button Content="重新总结"
+                                            Visibility="{x:Bind AiWatch.RetryVisibility, Mode=OneWay}"
+                                            Style="{StaticResource SubtleButtonStyle}"
+                                            HorizontalAlignment="Left"
+                                            MinHeight="30"
+                                            Padding="10,4"
+                                            Click="OnAiRetryClick" />
+                                </StackPanel>
+                            </ScrollViewer>
 
                             <Grid Grid.Row="1" ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
@@ -743,7 +896,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBox x:Name="AiSideInput"
-                                         PlaceholderText="问 AI 抖音…"
+                                         PlaceholderText="问这条视频…"
                                          AcceptsReturn="False"
                                          IsSpellCheckEnabled="False"
                                          IsTextPredictionEnabled="False"
@@ -757,23 +910,6 @@
                                         Content="发送"
                                         Click="OnAiSideSendClick" />
                             </Grid>
-
-                            <Button Grid.Row="2"
-                                    Style="{StaticResource SubtleButtonStyle}"
-                                    HorizontalAlignment="Left"
-                                    MinWidth="0"
-                                    MinHeight="0"
-                                    Padding="0"
-                                    Click="OnAiSideOpenFullClick">
-                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                    <TextBlock Style="{StaticResource CaptionTextBlockStyle}"
-                                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                               Text="打开 AI 抖音" />
-                                    <FontIcon FontSize="10"
-                                              Glyph="&#xE8A7;"
-                                              Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                </StackPanel>
-                            </Button>
                         </Grid>
                     </Grid>
                 </Border>

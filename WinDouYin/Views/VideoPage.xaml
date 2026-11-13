@@ -43,7 +43,6 @@
                                   MixProgress="{x:Bind Entry.MixProgress, Mode=OneWay}"
                                   MixEpisode="{x:Bind Entry.MixEpisode, Mode=OneWay}"
                                   MixEpisodeSelected="OnMixEpisodeSelected"
-                                  AiOpenRequested="OnAiOpen"
                                   TimeText="{x:Bind Entry.TimeText, Mode=OneWay}"
                                   Desc="{x:Bind Entry.Desc, Mode=OneWay}"
                                   DurationMs="{x:Bind Entry.DurationMs, Mode=OneWay}"

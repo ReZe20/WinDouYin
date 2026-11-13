@@ -691,14 +691,34 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>面板此刻停在哪一页。合集页签会被收起，用它在收起时判断"要不要把面板叫回评论页"。</summary>
     private SidePage _sidePage = SidePage.Comments;
 
-    /// <summary>「AI抖音」页绑的最近几轮（镜像自 <see cref="ViewModels.AiViewModel.Shared"/> 的 Turns）。</summary>
-    private readonly System.Collections.ObjectModel.ObservableCollection<ViewModels.AiTurn> _aiTurns = [];
+    /// <summary>
+    /// 「AI抖音」页绑的那本账（跟着当前这条视频走，按 aweme id 缓存）。
+    /// 换条时由 <c>SwitchItem</c> 换成新那条的账，然后 <see cref="Bindings"/> 重算一遍——
+    /// **刻意不做成 DP**：<c>AiWatchPanel</c> 是托管类，WinUI 的 DP 类型表不认它（注册即抛），
+    /// 而 x:Bind 对普通属性只要求宿主在变化时喊一声 Update。
+    /// </summary>
+    private ViewModels.AiWatchPanel? _aiWatch;
 
-    /// <summary>XAML 里那张列表绑它。</summary>
-    public System.Collections.ObjectModel.ObservableCollection<ViewModels.AiTurn> AiTurns => _aiTurns;
+    public ViewModels.AiWatchPanel? AiWatch
+    {
+        get => _aiWatch;
+        private set
+        {
+            if (ReferenceEquals(_aiWatch, value))
+            {
+                return;
+            }
 
-    /// <summary>AI 页最多摊几轮（再往前翻就进完整页）。</summary>
-    private const int AiSideMaxTurns = 6;
+            HookAiWatch(_aiWatch, value);
+            _aiWatch = value;
+            Bindings.Update();
+            RefreshAiPage();
+            if (!_tornDown && _sidePage == SidePage.Ai)
+            {
+                LoadAiWatch();
+            }
+        }
+    }
 
     /// <summary>流式时把 AI 页滚到底的那台表：只在页签停在 AI 页、且还在流式时跑。</summary>
     private DispatcherQueueTimer? _aiSideScroll;
@@ -990,9 +1010,8 @@ public sealed partial class MfStageControl : UserControl
         _toastTimer.IsRepeating = false;
         _toastTimer.Tick += (_, _) => StageToast.Visibility = Visibility.Collapsed;
 
-        // 右侧「AI抖音」页：账与完整页是同一段（AiViewModel.Shared），这里只镜像最近几轮；
+        // 右侧「AI抖音」页：换条时换成那条视频的账（见 SwitchItem / AiWatch DP），
         // 流式增长时靠下面这台表把视口跟到底，只在页签停在 AI 页且还在流式时跑
-        ViewModels.AiViewModel.Shared.Turns.CollectionChanged += OnAiTurnsChanged;
         _aiSideScroll = _ui.CreateTimer();
         _aiSideScroll.Interval = TimeSpan.FromMilliseconds(150);
         _aiSideScroll.IsRepeating = true;
@@ -1301,9 +1320,10 @@ public sealed partial class MfStageControl : UserControl
         _loadWatch?.Stop();
         CancelAudioProbe();
 
-        // AI 页那台滚底表与共享对话的订阅一起收掉（舞台换页后还会回来，别叠两发）
+        // AI 页那台滚底表收掉（舞台换页后还会回来，别叠两发）；在飞的那一发也停掉，回来时按账上的进度接着看
         _aiSideScroll?.Stop();
-        ViewModels.AiViewModel.Shared.Turns.CollectionChanged -= OnAiTurnsChanged;
+        HookAiWatch(AiWatch, null);
+        AiWatch?.Stop();
 
         // 拆台时幕布可能还盖着：把揭幕表停掉并当场复位，别让它在页面拆完之后
         // 回来操作已经失效的控件（也别把 Opacity=0 留到下一次 Rearm）。
@@ -7247,6 +7267,9 @@ public sealed partial class MfStageControl : UserControl
 
         RefreshRail();
         ResetDanmaku(id);
+
+        // 右侧「AI抖音」：换成这条视频的账（按 id 缓存；换回来时接着上次的总结与追问）
+        AiWatch = id.Length > 0 ? ViewModels.AiWatchPanel.For(id) : null;
     }
 
     /// <summary>换了一条：弹幕清空重取（先要第一页，剩下的随播放进度要）。</summary>
@@ -8836,40 +8859,62 @@ public sealed partial class MfStageControl : UserControl
     // 原先这里有一行 QualityLine()：「1080P（可选 1080P / 720P / 540P）」那种文字。
     // 已撤：每档一枚标签、当前档主题色实底，全部由 VideoDetailPanel.QualityTagsOf 摊（见那一页）。
 
-    // ===== AI抖音页（窄版：最近几轮 + 一行输入） =====
+    // ===== AI抖音页（跟着当前这条视频走：官方那块窄面板） =====
 
-    /// <summary>共享对话里多了/少了一轮：镜像重摊（面板开着且停在 AI 页才动）。</summary>
-    private void OnAiTurnsChanged(object? sender, NotifyCollectionChangedEventArgs e) => _ui.TryEnqueue(() =>
+    /// <summary>
+    /// 换本账时把订阅挪过去：忙碌态一变就重算输入行/发送钮（这两个按 <c>IsBusy</c> 收放，
+    /// 而 <c>IsBusy</c> 不在 XAML 上直接绑，省得为它单开一枚转换器）。
+    /// </summary>
+    private void HookAiWatch(ViewModels.AiWatchPanel? oldPanel, ViewModels.AiWatchPanel? newPanel)
     {
-        if (_tornDown || _sidePage != SidePage.Ai)
+        if (oldPanel is not null)
+        {
+            oldPanel.PropertyChanged -= OnAiWatchPropertyChanged;
+        }
+
+        if (newPanel is not null)
+        {
+            newPanel.PropertyChanged += OnAiWatchPropertyChanged;
+        }
+    }
+
+    private void OnAiWatchPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ViewModels.AiWatchPanel.IsBusy) or nameof(ViewModels.AiWatchPanel.SignedOut))
+        {
+            _ui.TryEnqueue(RefreshAiPage);
+        }
+    }
+
+    /// <summary>这一刻该显示的那本账（换条那一拍 DP 还没到也不要紧：ItemId 一变就会换）。</summary>
+    private void LoadAiWatch()
+    {
+        if (AiWatch is not { } panel || panel.ItemId.Length == 0)
         {
             return;
         }
 
-        RebuildAiTurns();
-        StartAiSideScroll();
-    });
+        _ = EnsureAiWatchAsync(panel);
+    }
 
-    /// <summary>镜像最近 <see cref="AiSideMaxTurns"/> 轮（完整对话在左侧导航那一页里）。</summary>
-    private void RebuildAiTurns()
+    private async Task EnsureAiWatchAsync(ViewModels.AiWatchPanel panel, bool force = false)
     {
-        _aiTurns.Clear();
-        IReadOnlyList<ViewModels.AiTurn> all = ViewModels.AiViewModel.Shared.Turns;
-        int start = Math.Max(0, all.Count - AiSideMaxTurns);
-        for (int i = start; i < all.Count; i++)
+        try
         {
-            _aiTurns.Add(all[i]);
+            await panel.EnsureAsync(Douyin.Feed, force);
         }
-
-        bool has = _aiTurns.Count > 0;
-        AiSideEmpty.Visibility = has ? Visibility.Collapsed : Visibility.Visible;
-        if (!has)
+        catch (Exception ex)
         {
-            AiSideEmpty.Text = NoAccount ? "登录后才能用 AI 抖音" : "在 AI 抖音里问点什么…";
+            MfLog.Write("app: 面板 AI 取数抛了 " + ex.GetType().Name + " · " + ex.Message);
+        }
+        finally
+        {
+            RefreshAiPage();
+            StartAiSideScroll();
         }
     }
 
-    /// <summary>切到 AI 页时：空态、按钮可用性、列表都按当下的账重摆一遍。</summary>
+    /// <summary>切到 AI 页时：输入行可用性、滚动到底、没取过就发起总结。</summary>
     private void RefreshAiPage()
     {
         if (AiSidePage is null)
@@ -8877,14 +8922,22 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        bool noAccount = NoAccount;
-        AiSideInput.IsEnabled = !noAccount;
-        AiSideSend.IsEnabled = !noAccount && !ViewModels.AiViewModel.Shared.IsStreaming;
-        AiSideEmpty.Text = noAccount
+        ViewModels.AiWatchPanel? panel = AiWatch;
+        bool noAccount = NoAccount || panel is null || panel.SignedOut;
+        AiSideInput.IsEnabled = !noAccount && panel is not { IsBusy: true };
+        AiSideSend.IsEnabled = !noAccount && panel is not { IsBusy: true };
+
+        AiSideEmpty.Text = panel is null || panel.SignedOut
             ? "登录后才能用 AI 抖音"
-            : _aiTurns.Count > 0 ? string.Empty : "在 AI 抖音里问点什么…";
-        RebuildAiTurns();
+            : "这条视频还没有 AI 总结 · 在下面问点什么";
+
         ScrollAiToBottom();
+
+        // 换进来的是一个还没取过的账：这一页正开着就把总结发出去
+        if (_sidePage == SidePage.Ai && panel is { } p && !p.Attempted && !p.IsBusy && p.Summary.Length == 0)
+        {
+            _ = EnsureAiWatchAsync(p);
+        }
     }
 
     private void StartAiSideScroll() => _aiSideScroll?.Start();
@@ -8892,7 +8945,7 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>流式增长时跟到底：表每 150ms 一拍，流结束自己停（别一直拽着用户的视口）。</summary>
     private void OnAiSideScrollTick()
     {
-        if (_sidePage != SidePage.Ai || !ViewModels.AiViewModel.Shared.IsStreaming)
+        if (_sidePage != SidePage.Ai || AiWatch is not { IsBusy: true })
         {
             _aiSideScroll?.Stop();
         }
@@ -8913,45 +8966,105 @@ public sealed partial class MfStageControl : UserControl
         }
     }
 
-    /// <summary>面板里发一问：直接交给共享账（与完整页同一段对话），回来把输入行恢复。</summary>
+    /// <summary>点官方那三条推荐问：直接在这一页追问（官方那一版是跳到搜索页，这里就地答更顺手）。</summary>
+    private async void OnAiSuggestionClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string question } && question.Length > 0)
+        {
+            await AskAiWatchAsync(question);
+        }
+    }
+
+    /// <summary>总结没取到：原样再要一发。</summary>
+    private async void OnAiRetryClick(object sender, RoutedEventArgs e)
+    {
+        if (AiWatch is { } panel)
+        {
+            await EnsureAiWatchAsync(panel, force: true);
+        }
+    }
+
+    /// <summary>面板输入行：接着这条视频问一句（带上会话号与上一发的 search_id，见 AiWatchPanel.AskAsync）。</summary>
     private async Task SendAiSideAsync()
     {
         string text = AiSideInput.Text.Trim();
-        if (text.Length == 0 || ViewModels.AiViewModel.Shared.IsStreaming)
+        if (text.Length == 0)
         {
             return;
         }
 
-        if (NoAccount)
+        if (NoAccount || AiWatch is not { } panel)
         {
-            AiSideEmpty.Text = "登录后才能用 AI 抖音";
-            AiSideEmpty.Visibility = Visibility.Visible;
             return;
         }
 
         AiSideInput.Text = string.Empty;
+        await AskAiWatchAsync(text);
+    }
+
+    private async Task AskAiWatchAsync(string question)
+    {
+        if (AiWatch is not { } panel || panel.SignedOut)
+        {
+            return;
+        }
+
         AiSideSend.IsEnabled = false;
+        StartAiSideScroll();
         try
         {
-            await ViewModels.AiViewModel.Shared.SendAsync(text);
+            await panel.AskAsync(Douyin.Feed, question);
         }
         catch (Exception ex)
         {
-            MfLog.Write("app: 面板 AI 发送抛了 " + ex.GetType().Name + " · " + ex.Message);
+            MfLog.Write("app: 面板 AI 追问抛了 " + ex.GetType().Name + " · " + ex.Message);
         }
         finally
         {
-            AiSideSend.IsEnabled = !NoAccount && !ViewModels.AiViewModel.Shared.IsStreaming;
-            RebuildAiTurns();
+            AiSideSend.IsEnabled = !NoAccount;
             StartAiSideScroll();
         }
     }
 
-    /// <summary>「打开 AI 抖音」：控件自己没有 Frame，交给宿主去导航。</summary>
-    public event EventHandler? AiOpenRequested;
+    /// <summary>
+    /// AI 正文里点了一枚 <c>&lt;timestamp-title&gt;</c> 小卡：把当前这条视频跳到那个位置
+    /// （落点与拖进度条那一发同一个：进度条、时间字、弹幕表一起对齐）。
+    /// </summary>
+    private void OnAiSeekRequested(object? sender, AiSeekRequestedEventArgs e) => SeekTo(e.Seconds);
 
-    private void OnAiSideOpenFullClick(object sender, RoutedEventArgs e) =>
-        AiOpenRequested?.Invoke(this, EventArgs.Empty);
+    /// <summary>绝对跳转（秒）。与 <see cref="SeekBy"/> 同一套收尾，只是落点是绝对值。</summary>
+    public void SeekTo(double seconds)
+    {
+        if (_tornDown || _player.Source is null)
+        {
+            return;
+        }
+
+        var session = _player.PlaybackSession;
+        double total = session.NaturalDuration.TotalSeconds;
+        if (total <= 0 || !session.CanSeek)
+        {
+            return;
+        }
+
+        double target = Math.Clamp(seconds, 0, Math.Max(0, total - 0.25));
+        _resumeTarget = 0;   // 用户亲手给的落点优先，换档还没落地的那笔续播账当场销掉
+
+        try
+        {
+            session.Position = TimeSpan.FromSeconds(target);
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 时间戳跳转失败 " + ex.GetType().Name + " · " + ex.Message);
+            return;
+        }
+
+        ProgressSlider.Value = target;
+        UpdateTimeLabel();
+        SeekDanmaku(target);
+        Toast("跳到 " + AiTimestamps.Format((int)target));
+    }
 
     /// <summary>
     /// 合集页要摆的内容：标题/进度取条目自带的 <c>mix_info</c>，逐集现取（一页 15）。

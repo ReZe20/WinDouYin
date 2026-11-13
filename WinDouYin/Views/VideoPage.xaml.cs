@@ -380,8 +380,4 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
     private void OnMixEpisodeSelected(object sender, Controls.MfStageControl.MixEpisodeEventArgs e) =>
         MixEpisodeSelected?.Invoke(this, e);
 
-    /// <summary>右侧「AI抖音」页点了「打开 AI 抖音」：本页没有 Frame，原样上抛给宿主去导航。</summary>
-    public event EventHandler? AiOpenRequested;
-
-    private void OnAiOpen(object sender, EventArgs e) => AiOpenRequested?.Invoke(this, e);
 }

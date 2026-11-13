@@ -109,10 +109,6 @@ public sealed partial class FollowingPage : Page
         PageA.MixEpisodeSelected += (_, e) => PlayMixEpisode(e.Card);
         PageB.MixEpisodeSelected += (_, e) => PlayMixEpisode(e.Card);
 
-        // 右侧面板「AI抖音」页的「打开 AI 抖音」：进完整页
-        PageA.AiOpenRequested += (_, _) => Frame.Navigate(typeof(AiPage));
-        PageB.AiOpenRequested += (_, _) => Frame.Navigate(typeof(AiPage));
-
         // 右缘那列播放列表刻度条：钉在本页上（不跟着两页滑），所以只有一枚，点一杠直接交给宿主。
         // 右侧「上下按钮」那一档：两枚箭头只报方向，换台仍走下面那条滚轮/键盘路径。
         Steps.DirectionRequested += OnPlaylistStepRequested;

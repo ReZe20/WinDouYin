@@ -17,9 +17,9 @@ public sealed class VideoQualityTag(string key, string label, bool isCurrent)
 
     public bool IsCurrent { get; } = isCurrent;
 
-    public Visibility ActiveVisibility => isCurrent ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ActiveVisibility => IsCurrent ? Visibility.Visible : Visibility.Collapsed;
 
-    public Visibility IdleVisibility => isCurrent ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility IdleVisibility => IsCurrent ? Visibility.Collapsed : Visibility.Visible;
 }
 
 /// <summary>
