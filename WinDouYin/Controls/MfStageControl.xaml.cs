@@ -321,7 +321,7 @@ public sealed partial class MfStageControl : UserControl
         nameof(MixProgress),
         typeof(string),
         typeof(MfStageControl),
-        new PropertyMetadata(string.Empty, OnInfoChanged));
+        new PropertyMetadata(string.Empty, OnMixProgressChanged));
 
     // 当前这条在合集里的集号（1 基，0 = 不知道）：合集页靠它从当前那一页铺起，而不是永远从第 1 集铺
     public static readonly DependencyProperty MixEpisodeProperty = DependencyProperty.Register(
@@ -662,6 +662,10 @@ public sealed partial class MfStageControl : UserControl
     /// 所以刻度条那档黄只认这本会话账：跨会话不保留，也不拿没验过的字段名去凑。</summary>
     private static readonly HashSet<string> _collectedVideos = [];
 
+    /// <summary>本会话收藏过的合集 id。初始态来自 <c>mix/detail</c> 的 <c>status.is_collected</c>，
+    /// 写回执成功也跟着改；面板抬头那枚星只认这一本（静态，跨舞台共享）。</summary>
+    private static readonly HashSet<string> _collectedMixes = [];
+
     /// <summary>收藏那枚星的"已收藏"色：抖音的金黄（点赞那枚用 DanmakuAccent 的红）。</summary>
     private static readonly Windows.UI.Color CollectGold = Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xC3, 0x00);
 
@@ -678,6 +682,12 @@ public sealed partial class MfStageControl : UserControl
     public System.Collections.ObjectModel.ObservableCollection<MixEpisodeRow> MixRows => _mixRows;
 
     private const int MixPageSize = 15;
+
+    /// <summary>每次触发续页时额外多取的分组数（限速下先备货，往回/往下滚不用等）。</summary>
+    private const int MixStockPages = 2;
+
+    /// <summary>备货两发之间歇一拍：连打三发同族读请求，给限速留点余量。</summary>
+    private const int MixStockGapMs = 120;
 
     /// <summary>右侧面板的那几页（SelectorBar 上的页签顺序：评论 / 详情 / AI抖音 / 合集）。</summary>
     private enum SidePage
@@ -766,6 +776,19 @@ public sealed partial class MfStageControl : UserControl
     private long _mixPanelCursor;
     private bool _mixPanelHasMore;
     private bool _mixPanelLoading;
+
+    /// <summary>
+    /// 合集向上续页的页首游标（列表最上面那条之前「已消费集数」）；0 = 已经顶到第 1 集。
+    /// 与 <see cref="_mixPanelCursor"/> 同一套语义，只是一头一尾：往前往后都插进同一张列表。
+    /// </summary>
+    private long _mixPanelTopCursor;
+
+    /// <summary>合集播放数那一段文案（「8731.8万次播放」）；空串＝没取到/不摆。</summary>
+    private string _mixPanelPlayText = string.Empty;
+
+    /// <summary>按 mix_id 记住播放数文案：同一合集来回进出不必重打 mix/detail（11KB 一发）。
+    /// 这一发同时读收藏态（<c>status.is_collected</c>），所以有这条缓存也就意味着认识这本合集的收藏态。</summary>
+    private readonly Dictionary<string, string> _mixPlayTextCache = new(StringComparer.Ordinal);
 
     /// <summary>这一本合集取回第一页后还要不要滚到「播放中」那一行（按集号定位时置一次，滚完清掉）。</summary>
     private bool _mixScrollToCurrent;
@@ -1787,6 +1810,20 @@ public sealed partial class MfStageControl : UserControl
     private static void OnVideoSizeChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
         ((MfStageControl)d).LayoutVideo();
 
+    /// <summary>
+    /// 进度文案也进合集抬头第二行：它与 MixEpisode 都是条目落位时一个个写下来的，先后不保证，
+    /// 这里按值刷新抬头，换集那一路就不必赌 MixProgress 已经先到。
+    /// </summary>
+    private static void OnMixProgressChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        OnInfoChanged(d, e);
+        var stage = (MfStageControl)d;
+        if (stage.MixPanelSubtitle is not null)
+        {
+            stage.RefreshMixHeader();
+        }
+    }
+
     private static void OnInfoChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         var stage = (MfStageControl)d;
@@ -1810,13 +1847,29 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>
     /// 换到另一条视频（MixId 变了）：合集页那一本账整本作废——游标、行、认账的 id 全清。
     /// 面板正停在合集页就当场重取，否则等用户切过去再取（<see cref="EnsureMixPage"/> 认账）。
+    /// 同一本合集里只换集、且新集已经在列表里：列表是连续一条账，不重铺，只挪「播放中」标记。
     /// </summary>
     private static void OnMixIdChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         var stage = (MfStageControl)d;
+
+        // 同一本合集里换了集、而这一集已经在列表里：这本账连续一条列表（两向翻页），
+        // 不能因为换集就整本作废重铺；只把「播放中」标记挪过去，再把面板滚到它。
+        if (e.Property == MixEpisodeProperty
+            && stage._mixPanelFor.Length > 0
+            && stage._mixRows.Any(r => r.Number == (int)e.NewValue))
+        {
+            stage.SyncMixCurrent();
+            stage.RefreshMixHeader();
+            stage.ScrollMixToCurrent();
+            return;
+        }
+
         stage._mixPanelFor = string.Empty;
         stage._mixRows.Clear();
         stage._mixPanelCursor = 0;
+        stage._mixPanelTopCursor = 0;
+        stage._mixPanelPlayText = string.Empty;
         stage._mixPanelHasMore = true;
         stage._mixScrollToCurrent = false;
 
@@ -7759,14 +7812,33 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
-    /// 这条视频该用哪一档：记住的档命中就是它；没有那一档就**自动降档**——挑不高于它、最接近的那一档，
-    /// 整条视频都比它糊就挑最低那档；记的是"默认"（或这条视频没有档位数据）时给空串，表示就用 feed 下发的那条。
+    /// 这条视频该用哪一档：两端是自适应档——<c>"max"</c> / <c>"min"</c> 取这条视频真有的最高 / 最低那一档
+    /// （键见 <see cref="QualityTiers"/>）；中间档命中就是它；没有那一档就**自动降档**——挑不高于它、
+    /// 最接近的那一档，整条视频都比它糊就挑最低那档；记的是空串（老配置的"默认"）、或这条视频没有档位数据时
+    /// 给空串，表示就用 feed 下发的那条。
     /// </summary>
     private string PickKey()
     {
         IReadOnlyList<VideoQuality> items = Qualities?.Items ?? [];
+        if (items.Count == 0)
+        {
+            return string.Empty;   // 没有档位数据（图文帖、老报文）：就用 feed 下发的那条
+        }
+
         string key = QualityKey ?? string.Empty;
-        if (key.Length == 0 || items.Count == 0)
+
+        // 两端自适应档：表是从高到低排好的，取头/尾那一档
+        if (key == QualityTiers.MaxKey)
+        {
+            return items[0].Key;
+        }
+
+        if (key == QualityTiers.MinKey)
+        {
+            return items[^1].Key;
+        }
+
+        if (key.Length == 0)
         {
             return string.Empty;
         }
@@ -8789,11 +8861,14 @@ public sealed partial class MfStageControl : UserControl
 
         bool has = (MixId ?? string.Empty).Length > 0;
         MixTab.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+        RefreshMixCollectButton();
 
         if (!has)
         {
             _mixPanelFor = string.Empty;
             _mixRows.Clear();
+            _mixPanelTopCursor = 0;
+            _mixPanelPlayText = string.Empty;
             if (_sidePage == SidePage.Mix && CommentSplit is not null && CommentSplit.IsPaneOpen)
             {
                 SelectSidePage(SidePage.Comments);
@@ -9076,16 +9151,27 @@ public sealed partial class MfStageControl : UserControl
         if (id.Length == 0)
         {
             _mixRows.Clear();
+            _mixPanelTopCursor = 0;
+            _mixPanelPlayText = string.Empty;
             MixPanelTitle.Text = Strings.Get("MfStage_SideTabMix/Text");
             MixPanelSubtitle.Text = string.Empty;
             MixStatus.Text = "这条视频不在合集里";
             MixStatus.Visibility = Visibility.Visible;
+            RefreshMixCollectButton();
             return;
         }
 
         if (string.Equals(_mixPanelFor, id, StringComparison.Ordinal)
             && (_mixRows.Count > 0 || _mixPanelLoading))
         {
+            // 目录已经不重取，但播放数上一发可能抛了（没进缓存）：切回来时再补一次
+            if (!_mixPlayTextCache.ContainsKey(id))
+            {
+                _ = LoadMixInfoAsync(id);
+            }
+
+            // 上一次离开时列表可能没铺满一屏（滚不动、两条触发都不来）：切回来补一次
+            MaybeFillMixViewport();
             return;
         }
 
@@ -9097,13 +9183,152 @@ public sealed partial class MfStageControl : UserControl
         int episode = MixEpisode;
         long start = episode > MixPageSize ? (long)(episode - 1) / MixPageSize * MixPageSize : 0;
         _mixPanelCursor = start;
+        _mixPanelTopCursor = start;        // 页首也停在这一页；再往上是还没取过的集（滚到顶往回补）
         _mixScrollToCurrent = start > 0;   // 取回第一页后滚到「播放中」那一行
         _mixPanelHasMore = true;
         MixPanelTitle.Text = MixTitle ?? Strings.Get("MfStage_SideTabMix/Text");
-        MixPanelSubtitle.Text = MixProgress ?? string.Empty;
+        _mixPanelPlayText = _mixPlayTextCache.TryGetValue(id, out string? playText) ? playText : string.Empty;
+        RefreshMixHeader();
+        RefreshMixCollectButton();
         MixStatus.Text = "正在取合集…";
         MixStatus.Visibility = Visibility.Visible;
         _ = LoadMixRowsAsync();
+        _ = LoadMixInfoAsync(id);
+    }
+
+    /// <summary>
+    /// 合集抬头第二行：进度（条目自带的 <c>mix_info</c>）+ 播放数（<c>mix/detail</c> 的 play_vv）。
+    /// 两段谁有摆谁，都有就「·」隔开；换集只改进度这一段。
+    /// </summary>
+    private void RefreshMixHeader()
+    {
+        string progress = MixProgress ?? string.Empty;
+        MixPanelSubtitle.Text = progress.Length == 0
+            ? _mixPanelPlayText
+            : _mixPanelPlayText.Length == 0 ? progress : progress + " · " + _mixPanelPlayText;
+    }
+
+    /// <summary>
+    /// 补一发 <c>mix/detail</c>：抬头要的播放数（<c>statis.play_vv</c>，逐集回包只带集号）
+    /// 与收藏态（<c>status.is_collected</c>，面板那枚星先按服务端摆）。
+    /// 同一合集的结果按 id 记住；失败只记日志，不挡目录，也不在面板上摊错误。
+    /// </summary>
+    private async Task LoadMixInfoAsync(string mixId)
+    {
+        if (_mixPlayTextCache.ContainsKey(mixId))
+        {
+            return;
+        }
+
+        try
+        {
+            MixDetail detail = await Task.Run(() => Douyin.Feed.MixDetailAsync(mixId, CancellationToken.None));
+            string text = detail.PlayCount > 0 ? CountText.FormatCn(detail.PlayCount) + "次播放" : string.Empty;
+            _mixPlayTextCache[mixId] = text;
+            if (detail.IsCollected)
+            {
+                _collectedMixes.Add(mixId);
+            }
+
+            // 这一发期间换合集了：数据已经进缓存，但别写到当前抬头
+            if (!string.Equals(_mixPanelFor, mixId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _mixPanelPlayText = text;
+            RefreshMixHeader();
+            RefreshMixCollectButton();
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 面板合集资料取数抛了 " + ex.GetType().Name + " · " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// 合集抬头右上角那枚收藏键：只认当前合集；实心金星 E735＝已收藏，空心 E734＝未收藏。
+    /// 没拿到 <c>mix/detail</c> 时按"未收藏"摆——点下去以写回执为准，不在界面上猜。
+    /// </summary>
+    private void RefreshMixCollectButton()
+    {
+        if (MixCollectButton is null)
+        {
+            return;
+        }
+
+        string id = MixId ?? string.Empty;
+        MixCollectButton.Visibility = id.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        bool collected = id.Length > 0 && _collectedMixes.Contains(id);
+        MixCollectGlyph.Glyph = collected ? "\uE735" : "\uE734";
+        MixCollectGlyph.Foreground = new SolidColorBrush(collected ? CollectGold : Microsoft.UI.Colors.White);
+        MixCollectText.Text = collected ? "已收藏" : "收藏";
+    }
+
+    private void OnMixCollectClick(object sender, RoutedEventArgs e) => _ = ToggleMixCollectAsync();
+
+    /// <summary>
+    /// 收藏整本合集：GET <c>aweme/v1/web/mix/collect/</c>（<c>mix_id</c> + <c>action</c>，1 收 / 0 取消）。
+    /// 判据只有 status_code（与视频收藏同一条滞后一拍的写链），界面星跟着写回执走。
+    /// </summary>
+    private async Task ToggleMixCollectAsync()
+    {
+        string id = MixId ?? string.Empty;
+        if (id.Length == 0 || _tornDown)
+        {
+            return;
+        }
+
+        if (NoAccount)
+        {
+            Toast("登录之后才能收藏");
+            return;
+        }
+
+        bool collect = !_collectedMixes.Contains(id);
+        Toast(collect ? "正在收藏合集…" : "正在取消收藏合集…");
+        MixCollectButton.IsEnabled = false;
+
+        // 与视频收藏共用一条写链：这类写接口滞后一拍，两族交叉发会互相刷
+        await _collectWriteGate.WaitAsync();
+        try
+        {
+            (bool ok, string note) = await Douyin.Feed.MixCollectAsync(
+                id, collect, ItemId ?? string.Empty, CancellationToken.None);
+            if (_tornDown)
+            {
+                return;
+            }
+
+            if (ok)
+            {
+                if (collect)
+                {
+                    _collectedMixes.Add(id);
+                }
+                else
+                {
+                    _collectedMixes.Remove(id);
+                }
+            }
+
+            Toast(note);
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 合集收藏抛了 " + ex.GetType().Name + " · " + ex.Message);
+            Toast("合集收藏没发出去（网络？）");
+        }
+        finally
+        {
+            MixCollectButton.IsEnabled = true;
+            _collectWriteGate.Release();
+        }
+
+        if (!_tornDown && string.Equals(MixId ?? string.Empty, id, StringComparison.Ordinal))
+        {
+            RefreshMixCollectButton();
+        }
     }
 
     /// <summary>把「正在放的是哪一集」落到列表行上（换条、取到新一页都调一次）。</summary>
@@ -9120,7 +9345,7 @@ public sealed partial class MfStageControl : UserControl
     /// 把「播放中」那一行滚进视口：按集号定位时（第 100 集 → 第 91…105 集那一页）它通常不在页首。
     /// 行高按封面 58 + 上下 8 + 行距 2 估 76——标题两行的行会高一点，这里只求"能看见"，不求贴顶。
     /// </summary>
-    private void ScrollMixToCurrent()
+    private int ScrollMixToCurrent()
     {
         int index = -1;
         for (int i = 0; i < _mixRows.Count; i++)
@@ -9134,15 +9359,19 @@ public sealed partial class MfStageControl : UserControl
 
         if (index < 0)
         {
-            return;
+            return index;
         }
 
         double offset = Math.Max(0, index * 76 - 38);
         // 这一发还在布局里：等一拍再滚，ChangeView 在布局之前可能被丢掉
         _ui.TryEnqueue(() => MixScroll.ChangeView(null, offset, null, true));
+        return index;
     }
 
-    /// <summary>合集逐集续页：cursor 原样回传（实测是「已消费集数」），一页 15 集。</summary>
+    /// <summary>
+    /// 合集逐集续页：cursor 原样回传（实测是「已消费集数」），一页 15 集。
+    /// 触发这一发顺带再备 <see cref="MixStockPages"/> 页——限速下先囤一两个分组，滚到底不用等下一发往返。
+    /// </summary>
     private async Task LoadMixRowsAsync()
     {
         if (_mixPanelLoading || !_mixPanelHasMore || _mixPanelFor.Length == 0)
@@ -9154,32 +9383,74 @@ public sealed partial class MfStageControl : UserControl
         try
         {
             string id = _mixPanelFor;
-            long cursor = _mixPanelCursor;
-            MixEpisodePage page = await Task.Run(
-                () => Douyin.Feed.MixEpisodesAsync(id, cursor, MixPageSize, CancellationToken.None));
 
-            // 这一发期间换条/换合集了：整页作废（别把上一本的集数并到这一本里）
-            if (!string.Equals(_mixPanelFor, id, StringComparison.Ordinal))
+            for (int batch = 0; batch <= MixStockPages && _mixPanelHasMore; batch++)
             {
-                return;
+                if (batch > 0)
+                {
+                    await Task.Delay(MixStockGapMs);
+                }
+
+                // 备货的间隙里换条了：别拿清过零的游标给上一本再打一发
+                if (!string.Equals(_mixPanelFor, id, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                long cursor = _mixPanelCursor;
+                MixEpisodePage page = await Task.Run(
+                    () => Douyin.Feed.MixEpisodesAsync(id, cursor, MixPageSize, CancellationToken.None));
+
+                // 这一发期间换条/换合集了：整页作废（别把上一本的集数并到这一本里）
+                if (!string.Equals(_mixPanelFor, id, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                bool firstPage = _mixRows.Count == 0;
+                int oldest = int.MaxValue;
+                foreach (MixEpisode one in page.Items)
+                {
+                    if (one.Number > 0 && one.Number < oldest)
+                    {
+                        oldest = one.Number;
+                    }
+
+                    _mixRows.Add(new MixEpisodeRow(one.Number, one.Card));
+                }
+
+                // 首屏的页首以「回来的最小集号」为准：服务端页边界不一定正好落在请求的 cursor 上，
+                // 按它往前续才不会漏集（第 91…105 集回来最小是 91 → 向上下一页取 76…90）。
+                if (firstPage && oldest != int.MaxValue)
+                {
+                    _mixPanelTopCursor = Math.Max(0, oldest - 1);
+                }
+
+                // 第一页一落就收掉"正在取"：后面几发是备货，不该继续挂着加载文案
+                if (_mixRows.Count > 0)
+                {
+                    MixStatus.Text = string.Empty;
+                    MixStatus.Visibility = Visibility.Collapsed;
+                }
+
+                // 这一页里可能就含着正在放的那一集（从第 100 集进、第一页正好盖住）：标记在这儿落一次
+                SyncMixCurrent();
+
+                if (_mixScrollToCurrent)
+                {
+                    // 当前集正好是这一页第一行时列表停在顶部，再往上滚不会再有 ViewChanged：
+                    // 滚完由 MaybeFillMixViewport 看「停在顶部/铺不满一屏」再主动往回补。
+                    _mixScrollToCurrent = false;
+                    ScrollMixToCurrent();
+                }
+
+                // 游标没往前走就别再备货（服务端原样回同一页时会把同一页又接一遍）；
+                // 触发这一发本身照旧信服务端的 has_more。
+                bool advanced = page.Cursor != cursor;
+                _mixPanelCursor = page.Cursor;
+                _mixPanelHasMore = page.HasMore && (batch == 0 || advanced);
             }
 
-            foreach (MixEpisode one in page.Items)
-            {
-                _mixRows.Add(new MixEpisodeRow(one.Number, one.Card));
-            }
-
-            // 这一页里可能就含着正在放的那一集（从第 100 集进、第一页正好盖住）：标记在这儿落一次
-            SyncMixCurrent();
-
-            if (_mixScrollToCurrent)
-            {
-                _mixScrollToCurrent = false;
-                ScrollMixToCurrent();
-            }
-
-            _mixPanelCursor = page.Cursor;
-            _mixPanelHasMore = page.HasMore;
             MixStatus.Text = _mixRows.Count == 0 ? "这个合集还没取到内容" : string.Empty;
             MixStatus.Visibility = _mixRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -9193,18 +9464,183 @@ public sealed partial class MfStageControl : UserControl
         {
             _mixPanelLoading = false;
         }
+
+        MaybeFillMixViewport();
     }
 
-    /// <summary>滚到底（留 60px 提前量）且还有下一页就续页；ViewChanged 一页里连发，靠 _mixPanelLoading 挡重入。</summary>
-    private void OnMixScrollChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    /// <summary>
+    /// 合集向上续页：从列表最上面那条再往前取一页（cursor 是「已消费集数」，页首 = 当前页首 - 15）。
+    /// 不按集数分段：取回来的行直接插进同一张列表，插完把滚动位置补上新增高度——
+    /// 用户眼前那一行留在原处，看着就是列表从上面长出来。
+    /// 触发这一发同样顺带再备 <see cref="MixStockPages"/> 页（往回滚时上一两个分组已经在手）。
+    /// </summary>
+    private async Task LoadMixOlderRowsAsync()
     {
-        if (_mixPanelLoading || !_mixPanelHasMore || _mixRows.Count == 0)
+        if (_mixPanelLoading || _mixPanelFor.Length == 0 || _mixPanelTopCursor <= 0 || _mixRows.Count == 0)
         {
             return;
         }
 
+        _mixPanelLoading = true;
+        try
+        {
+            string id = _mixPanelFor;
+
+            for (int batch = 0; batch <= MixStockPages && _mixPanelTopCursor > 0; batch++)
+            {
+                if (batch > 0)
+                {
+                    await Task.Delay(MixStockGapMs);
+                }
+
+                // 备货的间隙里换条了：别拿清过零的游标给上一本再打一发
+                if (!string.Equals(_mixPanelFor, id, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                long cursor = Math.Max(0, _mixPanelTopCursor - MixPageSize);
+                MixEpisodePage page = await Task.Run(
+                    () => Douyin.Feed.MixEpisodesAsync(id, cursor, MixPageSize, CancellationToken.None));
+
+                // 这一发期间换条/换合集了：整页作废（别把上一本的集数并到这一本里）
+                if (!string.Equals(_mixPanelFor, id, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                // 服务端页边界不一定正好是 15：回来的可能和列表里已有的重叠。
+                // 只认比当前页首更早的集号，按集号挡重复——不往前面的页里再插一遍。
+                HashSet<int> known = [.. _mixRows.Select(static r => r.Number)];
+                List<MixEpisodeRow> older = [];
+                int oldest = int.MaxValue;
+                foreach (MixEpisode one in page.Items)
+                {
+                    if (one.Number <= 0 || one.Card.Id.Length == 0 || one.Number > _mixPanelTopCursor)
+                    {
+                        continue;
+                    }
+
+                    if (one.Number < oldest)
+                    {
+                        oldest = one.Number;
+                    }
+
+                    if (known.Add(one.Number))
+                    {
+                        older.Add(new MixEpisodeRow(one.Number, one.Card));
+                    }
+                }
+
+                // 一条更早的都没拿到（服务端没认这次 cursor / 已经回到第一页）：关掉向上这一路，别再打
+                if (oldest == int.MaxValue)
+                {
+                    _mixPanelTopCursor = 0;
+                    break;
+                }
+
+                older.Sort(static (a, b) => a.Number.CompareTo(b.Number));
+
+                if (older.Count > 0)
+                {
+                    double anchor = MixScroll.VerticalOffset;
+                    double before = MixScroll.ExtentHeight;
+                    for (int i = 0; i < older.Count; i++)
+                    {
+                        _mixRows.Insert(i, older[i]);
+                    }
+
+                    // 插进来的行把后面的内容整体推下去：把高度差补回滚动位置，眼前那一行不动。
+                    // 用 ExtentHeight 而不是 ScrollableHeight——内容还没占满一屏时后者恒 0，算不出真正长高了多少。
+                    MixScroll.UpdateLayout();
+                    double grown = MixScroll.ExtentHeight - before;
+                    if (grown > 0)
+                    {
+                        MixScroll.ChangeView(null, anchor + grown, null, true);
+                    }
+                }
+
+                // 下一页首 = 回来的最小集号 - 1；没往前走就收手，免得原地打转
+                long next = oldest - 1L;
+                if (next >= _mixPanelTopCursor)
+                {
+                    _mixPanelTopCursor = 0;
+                    break;
+                }
+
+                _mixPanelTopCursor = next;
+            }
+        }
+        catch (Exception ex)
+        {
+            MixStatus.Text = "合集没取回来：" + ex.Message;
+            MixStatus.Visibility = Visibility.Visible;
+            MfLog.Write("app: 面板合集向上取数抛了 " + ex.GetType().Name + " · " + ex.Message);
+        }
+        finally
+        {
+            _mixPanelLoading = false;
+        }
+
+        MaybeFillMixViewport();
+    }
+
+    /// <summary>
+    /// 续页之后看一眼列表停在哪：铺不满一屏＝根本滚不动、或自动滚完正停在顶部，这两种情况
+    /// ViewChanged 都不会再来，主动把缺的那一头补上（上面还有集就先往上补，否则往下接），
+    /// 补到能滚/离开顶部或者两头都到头为止。
+    /// </summary>
+    private void MaybeFillMixViewport()
+    {
+        _ui.TryEnqueue(() =>
+        {
+            // 面板不在合集页（或已收起）时不补：那时 ScrollableHeight 恒 0，会把整本合集一路取完
+            if (_mixPanelLoading || _mixRows.Count == 0 || _mixPanelFor.Length == 0
+                || _sidePage != SidePage.Mix || MixPage.Visibility != Visibility.Visible
+                || CommentSplit is null || !CommentSplit.IsPaneOpen)
+            {
+                return;
+            }
+
+            MixScroll.UpdateLayout();
+            bool scrollable = MixScroll.ScrollableHeight > 0;
+            if (scrollable && MixScroll.VerticalOffset > 60)
+            {
+                return;
+            }
+
+            if (_mixPanelTopCursor > 0)
+            {
+                _ = LoadMixOlderRowsAsync();
+            }
+            else if (!scrollable && _mixPanelHasMore)
+            {
+                _ = LoadMixRowsAsync();
+            }
+        });
+    }
+
+    /// <summary>
+    /// 两个方向都接页：滚到顶（离顶 60px 内）且上面还有没取的集，往回补一批（触发页 + 备货页）；
+    /// 滚到底（离底 60px 内）且还有下一页，往后接一批。ViewChanged 连发，靠 _mixPanelLoading 挡重入。
+    /// 列表本身铺不满一屏时这两条都不会来，改由 <see cref="MaybeFillMixViewport"/> 主动补。
+    /// </summary>
+    private void OnMixScrollChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (_mixPanelLoading || _mixRows.Count == 0)
+        {
+            return;
+        }
+
+        double offset = MixScroll.VerticalOffset;
+        if (offset <= 60 && _mixPanelTopCursor > 0)
+        {
+            _ = LoadMixOlderRowsAsync();
+            return;
+        }
+
         double scrollable = MixScroll.ScrollableHeight;
-        if (scrollable > 0 && MixScroll.VerticalOffset >= scrollable - 60)
+        if (_mixPanelHasMore && scrollable > 0 && offset >= scrollable - 60)
         {
             _ = LoadMixRowsAsync();
         }

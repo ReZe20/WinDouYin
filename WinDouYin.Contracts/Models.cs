@@ -117,10 +117,11 @@ public sealed record SeriesCard(string Id, string Name, string Desc, string Cove
 /// <summary>一页合集/短剧。两档各管一侧，用不上的那侧给空表。</summary>
 public sealed record MixListPage(IReadOnlyList<MixCard> Mixes, IReadOnlyList<SeriesCard> Series, long Cursor, bool HasMore, int Total);
 
-/// <summary>合集二级页的资料。</summary>
+/// <summary>合集二级页的资料；<see cref="IsCollected"/> 是当前账号收没收藏这个合集。</summary>
 public sealed record MixDetail(
     string Id, string Name, string Desc, string Cover, int PlayCount, int EpisodeCount,
-    long CreateTime, long UpdateTime, string Author, string AuthorSecUid, string AuthorAvatar);
+    long CreateTime, long UpdateTime, string Author, string AuthorSecUid, string AuthorAvatar,
+    bool IsCollected);
 
 /// <summary>合集里的一集：卡片 + 服务端给的集序号。</summary>
 public sealed record MixEpisode(VideoCard Card, int Number);

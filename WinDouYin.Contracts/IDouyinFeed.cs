@@ -224,6 +224,10 @@ public interface IDouyinFeed
 
     Task<MixDetail> MixDetailAsync(string mixId, CancellationToken ct);
 
+    /// <summary>收藏/取消收藏整个合集（<c>mix/collect</c>，action 1/0）。<paramref name="refererAwemeId"/>
+    /// 只用于写请求的 Referer（官方那一发是从视频页发的），空串时按合集页发。</summary>
+    Task<(bool Ok, string Note)> MixCollectAsync(string mixId, bool collect, string refererAwemeId, CancellationToken ct);
+
     Task<MixEpisodePage> MixEpisodesAsync(string mixId, long cursor, int count, CancellationToken ct);
 
     // ── 短剧（官方 /series 页） ────────────────────────────────────

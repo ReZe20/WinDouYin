@@ -16,11 +16,13 @@
                   VerticalScrollMode="Auto"
                   Padding="0,2,4,2">
         <StackPanel Spacing="10">
-            <!-- 标题（简介）：Inlines 由 code-behind 铺（#话题要单独成段），没有标题就整段收掉 -->
+            <!-- 标题（简介）：Inlines 由 code-behind 铺（#话题要单独成段），没有标题就整段收掉。
+                 标题本身可选中复制（与下面各行一样），#话题仍是可点的超链接。 -->
             <TextBlock x:Name="TitleText"
                        Style="{StaticResource BodyStrongTextBlockStyle}"
                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                        TextWrapping="Wrap"
+                       IsTextSelectionEnabled="True"
                        Visibility="Collapsed" />
 
             <!-- 标题与下面内容之间那条：WinUI 自己的分割线笔刷（与消息面板/分享面板同一条，

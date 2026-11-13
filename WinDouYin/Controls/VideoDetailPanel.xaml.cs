@@ -18,7 +18,8 @@ public sealed class VideoDetailRow(string label, string value)
 /// 右侧面板「详情」页的视图：一行标题（简介）+ 两枚规格标签（分辨率 / 码率）+ 若干「标签 / 值」。
 /// <para>它不认识视频，也不发请求：行与两枚标签的字面由 <see cref="MfStageControl"/> 那边摊好递进来
 /// （舞台手里已经有作者、时间、四个计数、时长、分辨率、清晰度、音乐、合集与各种 id）。</para>
-/// <para>标题里的 #话题与画面左下那块共用 <see cref="TopicText"/>：主题强调色、可点，点了报给宿主去搜。</para>
+/// <para>标题里的 #话题与画面左下那块共用 <see cref="TopicText"/>：主题强调色；标题整段可选中复制，
+/// 所以这一页的话题点不动（画面下那块仍可点）。</para>
 /// <para>值里空串的行不收——少一行比留一行「—」干净。</para>
 /// </summary>
 public sealed partial class VideoDetailPanel : UserControl
@@ -47,9 +48,8 @@ public sealed partial class VideoDetailPanel : UserControl
         title ??= string.Empty;
         playingUrl ??= string.Empty;
 
-        // 标题里有话题就不让选中：可选中那一档指针会先交给选择器，链接点不动。
-        // 没有话题时维持原样（标题仍可选中复制）；值那几列一律可选中，不受这条影响。
-        TitleText.IsTextSelectionEnabled = !TopicText.HasTag(title);
+        // 标题一律可选中复制。代价：可选中那一档的指针会先交给选择器，标题里的 #话题
+        // 在这一页点不动了——画面下那块标题（InfoTitleText）话题仍可点。
         TopicText.Fill(TitleText, title, plain: null, onTopic: topic => TopicSearchRequested?.Invoke(this, topic));
         TitleText.Visibility = title.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         TitleDivider.Visibility = title.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
