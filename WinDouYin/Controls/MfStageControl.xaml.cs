@@ -3568,6 +3568,10 @@ public sealed partial class MfStageControl : UserControl
 
     private void Load(string url)
     {
+        // 这次目标取代旧的候场预约：即使回到已装载的地址、空地址或拆台态，
+        // 也不能让上台时再补装旧的下一条（快下两条再回退会把第 2 条换成第 4 条）。
+        _pendingLoad = string.Empty;
+
         // 拆台期间只落属性：Suspend 后宿主换条会改 Source，但媒体等 Resume 再开，
         // 否则缓存页每 Bind 一次就要白开一路源再马上扔掉。
         if (_tornDown)
@@ -3575,8 +3579,21 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        if (url.Length == 0 || url == _playing)
+        if (url.Length == 0)
         {
+            return;
+        }
+
+        if (url == _playing)
+        {
+            // 候场曾为别的条目盖幕，回到已装好的这一条时不用重装，
+            // 但要恢复它的就绪状态，否则清掉旧预约后只能等硬兜底揭幕。
+            if (!_opening && _player.Source is not null)
+            {
+                _curtainSourceReady = true;
+                RequestReveal();
+            }
+
             return;
         }
 
@@ -6499,7 +6516,7 @@ public sealed partial class MfStageControl : UserControl
         }
 
         bool mine = IsMine(item);
-        var label = new TextBlock
+        var label = new DanmakuText
         {
             Text = text,
             Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
@@ -6525,6 +6542,7 @@ public sealed partial class MfStageControl : UserControl
         }
 
         // 宽度先自己量：动画终点（完全滑出左边）与"挑哪条道"都要用它，等布局回填太晚
+        label.PrepareForMeasure();
         view.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
         double width = view.DesiredSize.Width;
 
@@ -6585,6 +6603,7 @@ public sealed partial class MfStageControl : UserControl
         // （见 DanmakuAt）——这样重叠时也只认真正被指着的那条。
         var run = new DanmakuRun(view, label, slide, story, move, item, lane, width, speed);
         story.Completed += (_, _) => RetireDanmaku(run);
+        view.SizeChanged += (_, e) => ResizeDanmaku(run, e.NewSize.Width);
 
         DanmakuLayer.Children.Add(view);
         _danmakuRuns.Add(run);
@@ -6608,6 +6627,25 @@ public sealed partial class MfStageControl : UserControl
         {
             _danmakuPushed = true;
             MfLog.Write($"app: 弹幕首次上屏 · 层 {DanmakuLayer.ActualWidth:F0}x{DanmakuLayer.ActualHeight:F0} · 字宽 {width:F0} · 速率 {DanmakuRate():0.##}");
+        }
+    }
+
+    /// <summary>表情表晚到、字号改变时更新宽度；动画终点和命中范围一起换，当前位置不动。</summary>
+    private void ResizeDanmaku(DanmakuRun run, double width)
+    {
+        if (!_danmakuRuns.Contains(run) || width <= 0 || Math.Abs(width - run.Width) < 0.5)
+        {
+            return;
+        }
+
+        double x = DanmakuX(run);
+        run.Width = width;
+        run.Move.To = -width;
+        if (!run.Frozen)
+        {
+            run.Story.Stop();
+            run.Slide.X = x;
+            ResumeFromCurrent(run);
         }
     }
 
@@ -7071,14 +7109,16 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        var text = new TextBlock
+        var text = new RichTextBlock
         {
-            Text = run.Item.Text,
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 3,
             TextTrimming = TextTrimming.CharacterEllipsis,
             FontSize = 13,
+            IsTextSelectionEnabled = false,
         };
+        EmojiText.SetInlineSize(text, text.FontSize);
+        EmojiText.SetText(text, run.Item.Text);
 
         var panel = new StackPanel { Spacing = 8, Width = 224 };
         panel.Children.Add(text);
@@ -7362,6 +7402,8 @@ public sealed partial class MfStageControl : UserControl
         _danmakuLoading = true;
         try
         {
+            // 与弹幕并行取表情表，不要求先打开评论/表情面板；表晚到时 EmojiText 会刷新场上的码。
+            _ = EnsureEmojiAsync();
             DanmakuPage page = await Douyin.Feed.DanmakuPageAsync(id, startMs, CancellationToken.None);
             if (_tornDown || !string.Equals(_danmakuFor, id, StringComparison.Ordinal))
             {
@@ -7539,7 +7581,7 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>在飞的一条：一条合成器动画 + 它属于视频里的第几秒（同步与交互都靠它）。</summary>
     private sealed class DanmakuRun(
         FrameworkElement view,
-        TextBlock label,
+        DanmakuText label,
         TranslateTransform slide,
         Storyboard story,
         DoubleAnimation move,
@@ -7552,7 +7594,7 @@ public sealed partial class MfStageControl : UserControl
         public FrameworkElement View { get; } = view;
 
         /// <summary>壳里的文字：悬停变色、改字号都落在它身上（Border 没有 Foreground）。</summary>
-        public TextBlock Label { get; } = label;
+        public DanmakuText Label { get; } = label;
 
         public TranslateTransform Slide { get; } = slide;
 
@@ -7567,7 +7609,7 @@ public sealed partial class MfStageControl : UserControl
         public int Lane { get; } = lane;
 
         /// <summary>入场时量下来的字宽。</summary>
-        public double Width { get; } = width;
+        public double Width { get; set; } = width;
 
         /// <summary>
         /// 这条的入场速度（px/s）。默认入场时量下来就定了；**改速度档时要连它带位置一起换**
