@@ -231,7 +231,11 @@ public sealed class StubFeed : IDouyinFeed
 
     public Task<MixDetail> MixDetailAsync(string mixId, CancellationToken ct) =>
         Task.FromResult(new MixDetail(
-            string.Empty, string.Empty, string.Empty, string.Empty, 0, 0, 0, 0, string.Empty, string.Empty, string.Empty));
+            string.Empty, string.Empty, string.Empty, string.Empty, 0, 0, 0, 0, string.Empty, string.Empty, string.Empty,
+            false));
+
+    public Task<(bool Ok, string Note)> MixCollectAsync(string mixId, bool collect, string refererAwemeId, CancellationToken ct) =>
+        Task.FromResult((false, Msg));
 
     public Task<MixEpisodePage> MixEpisodesAsync(string mixId, long cursor, int count, CancellationToken ct) =>
         Task.FromResult(new MixEpisodePage([], 0, false));

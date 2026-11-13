@@ -532,9 +532,9 @@
                         </Grid>
 
                         <!-- 合集页：与评论页同一块面板，SelectorBar 切过来。
-                             内容是"当前这条视频所属合集"的逐集目录：集号 + 标题 + 时长，一页 15 集、滚到底续页。
+                             内容是"当前这条视频所属合集"的逐集目录：集号 + 标题 + 时长，一页 15 集；
+                             滚到底往后接、滚到顶往回补，两个方向都插进同一张列表（不按集数分段）。
                              点某一集把 aweme_id 抛给宿主去换台（舞台只管一条视频，切条是宿主的账）。
-                             列表不取封面：一行 40px 见方的图位要下 720px 的图，177 集就是几十 MB 的解码。
                              RowSpan=2：评论页的列表与输入两行都收起来时，这一页正好铺满同一块区域。 -->
                         <Grid x:Name="MixPage"
                               Grid.Row="1"
@@ -546,23 +546,49 @@
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
 
-                            <StackPanel Grid.Row="0" Spacing="2">
-                                <TextBlock x:Name="MixPanelTitle"
-                                           Style="{StaticResource BodyStrongTextBlockStyle}"
-                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                           TextWrapping="NoWrap"
-                                           TextTrimming="CharacterEllipsis" />
-                                <TextBlock x:Name="MixPanelSubtitle"
-                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            </StackPanel>
+                            <!-- 抬头：左列标题/进度/播放数，右上角一枚「收藏合集」。
+                                 按钮只在合集页里出现（页本身跟着当前条走），实心星＝已收藏。 -->
+                            <Grid Grid.Row="0" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Spacing="2">
+                                    <TextBlock x:Name="MixPanelTitle"
+                                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                               TextWrapping="NoWrap"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="MixPanelSubtitle"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+
+                                <Button x:Name="MixCollectButton"
+                                        Grid.Column="1"
+                                        VerticalAlignment="Top"
+                                        Click="OnMixCollectClick">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon x:Name="MixCollectGlyph"
+                                                  FontSize="14"
+                                                  Glyph="&#xE734;"
+                                                  VerticalAlignment="Center" />
+                                        <TextBlock x:Name="MixCollectText"
+                                                   Text="收藏"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
 
                             <Grid Grid.Row="1">
                                 <ScrollViewer x:Name="MixScroll"
                                               VerticalScrollBarVisibility="Auto"
                                               VerticalScrollMode="Auto"
                                               ViewChanged="OnMixScrollChanged">
-                                    <ItemsControl ItemsSource="{x:Bind MixRows}">
+                                    <!-- 右侧 6px 留给滚动条：条的浮层就压在内容右缘，不留这一截行底/悬停色会被它压住 -->
+                                    <ItemsControl ItemsSource="{x:Bind MixRows}" Margin="0,0,6,0">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="controls:MixEpisodeRow">
                                                 <Button Style="{StaticResource SubtleButtonStyle}"
