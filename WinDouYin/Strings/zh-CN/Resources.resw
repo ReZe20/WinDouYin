@@ -2656,4 +2656,184 @@
   <data name="Settings_PresetNameInvalid.Text" xml:space="preserve">
     <value>请输入不与现有配置重复的名称。</value>
   </data>
+  <data name="Settings_About.Text" xml:space="preserve">
+    <value>关于</value>
+  </data>
+  <data name="Settings_AboutApp.Text" xml:space="preserve">
+    <value>WinDouYin</value>
+  </data>
+  <data name="Settings_AboutReleasesLink.Content" xml:space="preserve">
+    <value>更新日志</value>
+  </data>
+  <data name="Settings_AboutThirdPartyShow.Content" xml:space="preserve">
+    <value>第三方声明</value>
+  </data>
+  <data name="Settings_AboutFeedback.Text" xml:space="preserve">
+    <value>反馈</value>
+  </data>
+  <data name="Settings_AboutCredits.Text" xml:space="preserve">
+    <value>致谢</value>
+  </data>
+  <data name="Settings_AboutCreditsHint.Text" xml:space="preserve">
+    <value>本程序建立在下面这些开源项目之上，各自遵循其许可协议。</value>
+  </data>
+  <data name="Settings_AboutCreditDotNet.Content" xml:space="preserve">
+    <value>.NET</value>
+  </data>
+  <data name="Settings_AboutCreditWindowsSdk.Content" xml:space="preserve">
+    <value>Windows App SDK</value>
+  </data>
+  <data name="Settings_AboutCreditUno.Content" xml:space="preserve">
+    <value>Uno Platform</value>
+  </data>
+  <data name="Settings_AboutCreditToolkit.Content" xml:space="preserve">
+    <value>Windows Community Toolkit</value>
+  </data>
+  <data name="Settings_AboutCreditMvvm.Content" xml:space="preserve">
+    <value>CommunityToolkit.Mvvm</value>
+  </data>
+  <data name="Settings_AboutCreditVlc.Content" xml:space="preserve">
+    <value>libVLC</value>
+  </data>
+  <data name="Settings_AboutCreditVortice.Content" xml:space="preserve">
+    <value>Vortice</value>
+  </data>
+  <data name="Settings_AboutCreditWebView.Content" xml:space="preserve">
+    <value>WebView2</value>
+  </data>
+  <data name="Settings_AboutCreditWebKit.Content" xml:space="preserve">
+    <value>WebKitGTK</value>
+  </data>
+  <data name="Settings_AboutDataSection.Text" xml:space="preserve">
+    <value>数据与诊断</value>
+  </data>
+  <data name="Settings_AboutVersionHint.Text" xml:space="preserve">
+    <value>复制版本号与运行环境，反馈问题时贴进 Issue。</value>
+  </data>
+  <data name="Settings_AboutCopy.Text" xml:space="preserve">
+    <value>复制版本信息</value>
+  </data>
+  <data name="Settings_AboutCopiedTip.Subtitle" xml:space="preserve">
+    <value>版本信息已复制到剪贴板</value>
+  </data>
+  <data name="Settings_AboutEnvironment.Text" xml:space="preserve">
+    <value>运行环境</value>
+  </data>
+  <data name="Settings_AboutEnvironmentHint.Text" xml:space="preserve">
+    <value>反馈问题时附上这几行，能省一轮来回。</value>
+  </data>
+  <data name="Settings_AboutAppVersion.Text" xml:space="preserve">
+    <value>应用版本</value>
+  </data>
+  <data name="Settings_AboutRuntime.Text" xml:space="preserve">
+    <value>运行时</value>
+  </data>
+  <data name="Settings_AboutFramework.Text" xml:space="preserve">
+    <value>界面框架</value>
+  </data>
+  <data name="Settings_AboutOperatingSystem.Text" xml:space="preserve">
+    <value>操作系统</value>
+  </data>
+  <data name="Settings_AboutArchitecture.Text" xml:space="preserve">
+    <value>进程架构</value>
+  </data>
+  <data name="Settings_AboutCompilation.Text" xml:space="preserve">
+    <value>编译形态</value>
+  </data>
+  <data name="Settings_AboutDataFolder.Header" xml:space="preserve">
+    <value>数据目录</value>
+  </data>
+  <data name="Settings_AboutSettingsFile.Header" xml:space="preserve">
+    <value>设置文件</value>
+  </data>
+  <data name="Settings_AboutStartupLog.Header" xml:space="preserve">
+    <value>启动日志</value>
+  </data>
+  <data name="Settings_AboutExceptionLog.Header" xml:space="preserve">
+    <value>异常日志</value>
+  </data>
+  <data name="Settings_AboutPlaybackLog.Header" xml:space="preserve">
+    <value>播放日志</value>
+  </data>
+  <data name="Settings_AboutOpen.Text" xml:space="preserve">
+    <value>打开</value>
+  </data>
+  <data name="Settings_AboutRepoLink.Content" xml:space="preserve">
+    <value>GitHub 仓库</value>
+  </data>
+  <data name="Settings_AboutIssuesLink.Content" xml:space="preserve">
+    <value>提交 Issue</value>
+  </data>
+  <data name="Settings_AboutLicenseShow.Content" xml:space="preserve">
+    <value>许可协议</value>
+  </data>
+  <data name="Settings_AboutLicenseDialog.Title" xml:space="preserve">
+    <value>许可协议</value>
+  </data>
+  <data name="Settings_AboutLicenseDialog.CloseButtonText" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="Settings_AboutThirdPartyDialog.Title" xml:space="preserve">
+    <value>第三方声明</value>
+  </data>
+  <data name="Settings_AboutThirdPartyDialog.CloseButtonText" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="Settings_AboutThirdPartyText" xml:space="preserve">
+    <value>本程序使用了下列第三方组件。许可口径取自各组件随包的 nuspec / LICENSE 文件；版本以工程引用为准。
+
+.NET 运行时
+  许可：MIT
+  项目：https://github.com/dotnet/runtime
+
+Windows App SDK 2.5.1（含 WinUI 3）
+  许可：MICROSOFT SOFTWARE LICENSE TERMS — MICROSOFT WINDOWS APP SDK
+  项目：https://github.com/microsoft/WindowsAppSDK
+
+Microsoft WebView2 SDK 1.0.4258.31
+  许可：BSD 风格许可（Copyright (C) Microsoft Corporation. All rights reserved.）
+  项目：https://developer.microsoft.com/microsoft-edge/webview2/
+
+Windows Community Toolkit — SettingsControls / Primitives 8.2.251219
+  许可：MIT
+  项目：https://github.com/CommunityToolkit/Windows
+
+CommunityToolkit.Mvvm 8.4.2
+  许可：MIT
+  项目：https://github.com/CommunityToolkit/dotnet
+
+LibVLCSharp 3.10.1
+  许可：LGPL-2.1-or-later
+  项目：https://github.com/videolan/libvlcsharp
+
+VideoLAN.LibVLC.Windows 3.0.24（libvlc.dll / libvlccore.dll 与插件随包分发）
+  许可：LGPL-2.1-or-later
+  项目：https://www.videolan.org/vlc/libvlc.html
+
+Vortice.Direct3D11 3.8.2
+  许可：MIT
+  项目：https://github.com/amerkoleci/Vortice.Windows
+
+Uno Platform（Linux / macOS 档）
+  许可：Apache-2.0
+  项目：https://github.com/unoplatform/uno
+
+WebKitGTK（Linux 档登录框）
+  许可：见项目仓库
+  项目：https://webkitgtk.org/</value>
+  </data>
+  <data name="Settings_AboutLicenseText" xml:space="preserve">
+    <value>MIT License
+
+Copyright (c) 2026 Reze20
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.</value>
+  </data>
+  <data name="Settings_AboutDisclaimer.Text" xml:space="preserve">
+    <value>本项目仅供学习交流，与抖音官方无关。视频、音乐与图片等内容来自抖音，相关权利归原作者所有。</value>
+  </data>
 </root>

@@ -25,6 +25,7 @@ public sealed partial class SettingsPage : Page
         typeof(SettingsPlaybackPage),
         typeof(SettingsShortcutsPage),
         typeof(SettingsMcpPage),
+        typeof(SettingsAboutPage),
     ];
 
     private bool _ready;
