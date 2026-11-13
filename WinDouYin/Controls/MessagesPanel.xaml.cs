@@ -2242,6 +2242,8 @@ public sealed partial class MessagesPanel : UserControl
         try
         {
             _liveTick++;
+            // 火花按天算：跨过本地零点要把会话列表重拉一版（同一天里这一发直接返回）
+            await Messages.RefreshStreaksAsync(force: false);
             if (Messages.PushConnected && _liveTick % 12 != 0)
             {
                 return;   // 推送在线：轮询退成兜底

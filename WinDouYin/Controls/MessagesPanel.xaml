@@ -56,6 +56,50 @@
             <Setter Property="MaxWidth" Value="260" />
         </Style>
 
+        <!-- 火花（连续聊天天数）：图标是官方静态资源，字色照官网默认表；灰/待重燃/可点亮
+             没有品牌色，退回系统三级文字色，label 档（「可点亮」「6 天后消失」）套一层淡胶囊底。 -->
+        <DataTemplate x:Key="StreakBadgeTemplate" x:DataType="vm:StreakBadge">
+            <Grid VerticalAlignment="Center"
+                  Visibility="{x:Bind Visibility}">
+                <!-- 胶囊底从图标一半处起、往右罩住标签字（官网 commonStreakbackGround 的取景）。 -->
+                <Border Visibility="{x:Bind LabelVisibility}"
+                        Height="17"
+                        Margin="8,0,0,0"
+                        VerticalAlignment="Center"
+                        CornerRadius="0,4,4,0"
+                        Background="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                <StackPanel Orientation="Horizontal"
+                            VerticalAlignment="Center">
+                    <Image Source="{x:Bind Icon}"
+                           Height="21.5"
+                           MaxWidth="24"
+                           Stretch="Uniform"
+                           VerticalAlignment="Center" />
+                    <TextBlock Text="{x:Bind Text}"
+                               Visibility="{x:Bind ColoredVisibility}"
+                               Margin="4,0,0,0"
+                               FontSize="13"
+                               LineHeight="18"
+                               Foreground="{x:Bind TextBrush}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="{x:Bind Text}"
+                               Visibility="{x:Bind PlainVisibility}"
+                               Margin="4,0,0,0"
+                               FontSize="13"
+                               LineHeight="18"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="{x:Bind Text}"
+                               Visibility="{x:Bind LabelVisibility}"
+                               Padding="4,0,4,0"
+                               FontSize="10"
+                               LineHeight="14"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
         <!-- 会话行：没有彩色气泡；对方在左、自己在右。头像与名字只在一次连续发言的第一条出现，
              自己的名字走系统 Accent；文字与引用一起装进系统卡片，时间统一一行放在消息下面。 -->
         <DataTemplate x:Key="ChatMessageTemplate" x:DataType="vm:ChatMessageRow">
@@ -455,8 +499,9 @@
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="vm:MessageRow">
                                 <!-- 会话行钉死固定高：标题/预览两行字随字号、文本缩放长高也不许把行撑开，
-                                     40 的头像与两行字在槽位里垂直居中（左右各留 4，上下不再另加 Padding）。 -->
-                                <Grid Height="64"
+                                     72 是给标题旁那枚 21.5 高的火花留余量；40 的头像与两行字在槽位里垂直居中
+                                     （左右各留 4，上下不再另加 Padding）。 -->
+                                <Grid Height="72"
                                       Padding="4,0"
                                       ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
@@ -471,16 +516,24 @@
                                     <StackPanel Grid.Column="1"
                                                 Spacing="4"
                                                 VerticalAlignment="Center">
-                                        <Grid ColumnSpacing="8">
+                                        <Grid ColumnSpacing="6">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Text="{x:Bind Title}"
                                                        Style="{StaticResource BodyStrongTextBlockStyle}"
                                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                       TextWrapping="NoWrap"
+                                                       MaxLines="1"
                                                        TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Grid.Column="1"
+                                            <ContentControl Grid.Column="1"
+                                                            VerticalAlignment="Center"
+                                                            Content="{x:Bind Streak}"
+                                                            ContentTemplate="{StaticResource StreakBadgeTemplate}"
+                                                            Visibility="{x:Bind StreakVisibility}" />
+                                            <TextBlock Grid.Column="2"
                                                        Text="{x:Bind TimeText}"
                                                        Style="{StaticResource CaptionTextBlockStyle}"
                                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
@@ -496,6 +549,8 @@
                                             <TextBlock Text="{x:Bind Preview}"
                                                        Style="{StaticResource CaptionTextBlockStyle}"
                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       TextWrapping="NoWrap"
+                                                       MaxLines="1"
                                                        TextTrimming="CharacterEllipsis"
                                                        VerticalAlignment="Center" />
                                             <InfoBadge Grid.Column="1"
@@ -571,12 +626,28 @@
                                        VerticalAlignment="Center"
                                        ProfilePicture="{x:Bind Messages.ChatAvatar, Mode=OneWay}"
                                        Initials="{x:Bind Messages.ChatInitials, Mode=OneWay}" />
-                        <TextBlock Grid.Column="2"
-                                   Text="{x:Bind Messages.ChatTitle, Mode=OneWay}"
-                                   Style="{StaticResource BodyStrongTextBlockStyle}"
-                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                   TextTrimming="CharacterEllipsis"
-                                   VerticalAlignment="Center" />
+                        <Grid Grid.Column="2"
+                              ColumnSpacing="6"
+                              VerticalAlignment="Center">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{x:Bind Messages.ChatTitle, Mode=OneWay}"
+                                       MaxWidth="{x:Bind Messages.ChatTitleMaxWidth, Mode=OneWay}"
+                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                       TextWrapping="NoWrap"
+                                       MaxLines="1"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+                            <ContentControl Grid.Column="1"
+                                            VerticalAlignment="Center"
+                                            Content="{x:Bind Messages.ChatStreak, Mode=OneWay}"
+                                            ContentTemplate="{StaticResource StreakBadgeTemplate}"
+                                            Visibility="{x:Bind Messages.ChatStreakVisibility, Mode=OneWay}" />
+                        </Grid>
                         <Button Grid.Column="3"
                                 Style="{StaticResource SubtleButtonStyle}"
                                 Width="32"

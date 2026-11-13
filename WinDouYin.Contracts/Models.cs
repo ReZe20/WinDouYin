@@ -258,7 +258,13 @@ public sealed record LiveRoomResult(LiveRoom? Room, int StatusCode, string Note)
 public sealed record ImConversation(
     string Id, long ShortId, int Type, string Title, string AvatarUrl, string Preview,
     long LastTimeMs, long LastSortUs, string Ticket, int Unread, string PeerUid, string PeerSecUid,
-    int BadgeCount = 0, long ReadIndexV2 = 0, IReadOnlyList<ImMember>? Members = null);
+    int BadgeCount = 0, long ReadIndexV2 = 0, IReadOnlyList<ImMember>? Members = null,
+    ImStreak? Streak = null);
+
+/// <summary>会话当前这一档「火花」（连续聊天天数）。<see cref="Level"/> 是官方等级名
+/// （normal/green/blue/purple/closeFriend/new_friend…），<see cref="State"/> 1=亮 2=灰 3=待重燃，
+/// <see cref="Label"/> 表示 <c>text_styles</c> 要的是「可点亮」那种胶囊小字。</summary>
+public sealed record ImStreak(int Days, string Level, int State, string Text, bool Label);
 
 /// <summary>会话参与者：数字 uid ↔ sec_uid。</summary>
 public sealed record ImMember(string Uid, string SecUid);
