@@ -65,6 +65,11 @@ public static class SettingsSearchIndex
         new("mcp-enable", 4, "Settings_McpEnable/Header", "Settings_McpEnable/Description", "Settings_Mcp/Text"),
         new("mcp-access-config", 4, "Settings_McpAccessHeader/Text", "Settings_McpPerClientConfig/Text", "Settings_Mcp/Text"),
         new("mcp-access-list", 4, "Settings_McpAccessListHeader/Text", "Settings_McpAccessListDescription/Text", "Settings_Mcp/Text"),
+        // 关于页那四块：不是设置项，但「版本」「日志」「数据目录」「致谢/开源组件」都是会被搜的词
+        new("about-version", 5, "Settings_AboutApp/Text", "Settings_AboutVersionHint/Text", "Settings_About/Text"),
+        new("about-environment", 5, "Settings_AboutEnvironment/Text", "Settings_AboutEnvironmentHint/Text", "Settings_About/Text"),
+        new("about-data", 5, "Settings_AboutDataSection/Text", "Settings_AboutDataFolder/Header", "Settings_About/Text"),
+        new("about-components", 5, "Settings_AboutCredits/Text", "Settings_AboutCreditsHint/Text", "Settings_About/Text"),
     ];
 
     /// <summary>可搜条目的总数，给段标题那句「设置项（共 N 条）」用。</summary>

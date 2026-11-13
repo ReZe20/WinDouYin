@@ -4,6 +4,16 @@
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>WinDouYin</RootNamespace>
+    <!--
+      关于页（Views/SettingsAboutPage）版本读数的唯一事实源：改版本只动 Version 这一行。
+      运行时经 Assembly.GetName().Version 读 AssemblyVersion（由 Version 推导），
+      不读 AssemblyInformationalVersionAttribute 那类特性反射——Native AOT 裁剪下不保证还在。
+      Uno 头那边对应的是 ApplicationDisplayVersion，升版本时两处一起改。
+    -->
+    <Version>0.1.0</Version>
+    <Product>WinDouYin</Product>
+    <Company>ReZe20</Company>
+    <Copyright>Copyright (c) 2026 Reze20</Copyright>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Platforms>x86;x64;ARM64</Platforms>
     <RuntimeIdentifiers>win-x86;win-x64;win-arm64</RuntimeIdentifiers>
@@ -125,6 +135,9 @@
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="CommunityToolkit.WinUI.Controls.SettingsControls" Version="8.2.251219" />
+    <!-- 关于页的芯片流式布局（WrapPanel）出自这枚，与 SettingsControls 同族同版本；
+         lib 目标与 SettingsControls 逐条相同（含 Uno 档用的 net9.0），两档都吃得下 -->
+    <PackageReference Include="CommunityToolkit.WinUI.Controls.Primitives" Version="8.2.251219" />
     <!--
       真软解后端：只用 LibVLCSharp 的 Core API + vmem 回调自己上屏。
       **故意不引 LibVLCSharp.WinUI**：§5 记过它的 VideoView 会另开顶层窗口盖住 XAML 弹幕层，

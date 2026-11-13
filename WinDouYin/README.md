@@ -55,6 +55,24 @@ Windows 桌面端界面与播放：`net10.0-windows10.0.19041.0`、Windows App S
 
 `Models/AppSettings.cs`（POCO+Version）→ `Service/ConfigService.cs`（唯一读写入口，`%LOCALAPPDATA%\WinDouYin\settings.json`）→ `ViewModels/SettingsViewModel.cs`（**App 构造时创建的共享单例**，子 VM 属性变化 500ms 防抖自动保存）→ `ViewModels/App/AppSettingsViewModel.cs`（LoadFrom/SaveTo）。页面从 `Application.Current as App` 取 ViewModel，**禁止自建 ConfigService**。预设在 `SettingsViewModel.Presets.cs`：默认/游戏内置档，改动自动派生自定义。
 
+设置外壳的页签顺序＝`SettingsPage.Pages` 数组下标：程序 0 / 页面 1 / 播放与缓存 2 / 快捷键 3 / MCP 4 / **关于 5**。加页签要同时动四处：`SettingsPage.xaml` 的 `SelectorBarItem`、`Pages` 数组、resw 的 `Settings_XXX.Text`、（若要可搜）`SettingsSearchIndex.Entries` 里那个 Tab 号 + 该页 `FindLocateTarget` 的 case。
+
+### 关于页（`Views/SettingsAboutPage`）
+
+**单产品版式：顶部居中放大身份区 + 一叠 `SettingsCard`，不摆 `SettingsExpander`**（展开器是 WE Tool 双产品形态的骨架，这里没有第二个产品可折叠）。身份区＝96px 图标（用 `Square150x150Logo.scale-200.png`，源 300px；44 那张只有 88px，放大会虚）＋ `TitleTextBlockStyle` 程序名＋版本号；卡片内部排版照 WE Tool 的 `Views/Info.xaml`：链接芯片 `WrapPanel` + 分组小标题（`BodyStrongTextBlockStyle`）+ 致谢芯片 + 读数小卡。这类内容卡**不摆 HeaderIcon**（摆了会把整块内容往右挤），与参照一致。
+
+**这一页不写设置，所以不取共享 ViewModel**——读数全部来自程序集与运行时，构造时算一次，且必须在 `InitializeComponent()` **之前**算完（x:Bind 在 Connect 那一拍取值）。
+
+- **新增依赖**：`CommunityToolkit.WinUI.Controls.Primitives` 8.2.251219（`WrapPanel` 出自这枚，SettingsControls 里没有）。与 SettingsControls 同族同版本，`lib` 目标逐条相同（含 Uno 档用的 `net9.0`），两枚 csproj 都加了。
+- `ExternalLinkButtonStyle` 照抄 WE Tool，但放在**本页 `Page.Resources`**（只这一页用，不动两档共用的 `App.xaml`）：悬停时文字淡到 0.3、`E8A7` 外链徽标淡入，无阴影无背景。与参照唯一差别是去掉了 `ContentPresenter.BackgroundTransition`——那套状态只改 Foreground、背景恒不变，过渡是空转，去掉无视觉差异，也免得在 Uno 档赌 `BrushTransition` 有没有实现。**开应用内对话框的两颗（许可协议 / 第三方声明）不套这个样式**，它们不是外链，不该浮 E8A7。
+- 致谢是纯文字芯片（12 号；`x:Uid` 的 `.Content` 落在 `HyperlinkButton` 上），按档收起不适用那几枚。
+- 版本号唯一事实源是 `WinDouYin.csproj` 的 `<Version>`，运行时经 `Assembly.GetName().Version` 读；**不读 `AssemblyInformationalVersionAttribute` 那类特性反射**（Native AOT 裁剪下不保证还在）。Uno 头对应 `ApplicationDisplayVersion`，升版本两处一起改。
+- 运行环境六枚小卡（照 WE Tool 的翻译状态卡形：`CardBackgroundFillColorDefaultBrush` + `CardStrokeColorDefaultBrush` + `CornerRadius=4` + `Padding="12,4"`）：应用版本 / 运行时（`RuntimeInformation.FrameworkDescription`）/ 界面框架（`typeof(Page).Assembly` 的版本——Windows 档落在 Microsoft.WinUI、Skia 档落在 Uno.UI，同一行两档都对）/ 操作系统 / 进程架构 / 编译形态（`RuntimeFeature.IsDynamicCodeCompiled` 判 JIT 与 Native AOT）。「复制版本信息」把六行拼成贴进 Issue 的文本，行标题直接取页面上那几条 resw；剪贴板被占时抛异常就**不弹"已复制"**（同音乐页复制音频链接的口径）。
+- 数据与诊断五行（`SubtitleTextBlockStyle` 分节 + 一行一卡）指向 `%LOCALAPPDATA%\WinDouYin` 下的目录、settings.json、startup.log、exception.log、mf.log；文件还没生成时「打开」退到所在目录（没崩过就没有 exception.log，按钮不能按了没反应）。Skia 档走 `xdg-open`。
+- 致谢芯片按档收：Windows 档收 Uno Platform / WebKitGTK，Skia 档收 Windows App SDK / Vortice / WebView2（同「程序」页收托盘/自启那几张的口径）。外链走 `Launcher.LaunchUriAsync`，不用 `HyperlinkButton.NavigateUri`（与推荐页「在抖音中打开」同一条路，两档都编得过）。
+- 许可（MIT）与第三方声明全文嵌在 resw 的 `Settings_AboutLicenseText` / `Settings_AboutThirdPartyText`，离线弹 `ContentDialog`（Consolas 12、可选中、`MaxHeight=400`，照 WE Tool 的 `ShowTextFileDialogAsync`）。**第三方声明的许可口径取自本机 NuGet 缓存里各包自己的 nuspec / LICENSE**，不凭记忆写：Toolkit 三枚与 Vortice 是 MIT、LibVLCSharp 与 VideoLAN.LibVLC.Windows 是 LGPL-2.1-or-later、Uno 是 Apache-2.0、WASDK 是 Microsoft 软件许可条款、WebView2 是 BSD 风格；WebKitGTK 未取证，只写"见项目仓库"。改依赖版本时这段要跟着改。
+- 程序图标用 `ms-appx:///Assets/Square44x44Logo.scale-200.png`（托盘那一张，不新增素材）——**这是本仓 XAML 里第一处 `ms-appx`**，两档的 Assets 都落在输出目录，F5 时留意它真出画。
+
 ## 常驻托盘与开机自启（Windows 档）
 
 `Service/TrayIcon.cs`、`Service/StartupRegistration.cs` 与 `Views/TrayMenuWindow.xaml(.cs)` 是 Win32-only：前两份 `#if HAS_UNO` 退成空桩，菜单窗由 Uno 工程 `_WinOnly` 整份排除；Uno 档「程序」设置页那三张卡也跟着收起（同系统热键那组）。
@@ -146,6 +164,7 @@ resw 里 `X.Text`/`X.Content` 是给 `x:Uid="X"` 用的（x:Uid 的属性段必�
 - ContentDialog：同一 XamlRoot 上第二枚 ShowAsync 会排进看不见的队（登录面板挂着时别再弹确认框，做 Toast+按两下）；UserControl 里弹要显式 XamlRoot；FolderPicker/FilePicker 需要 InitializeWithWindow 绑 HWND。
 - CheckBox.IsChecked=null 画半勾（动态行显式给 false）；TextBox 压高度先看样式 MinHeight=32；代码现建 TextBox 时 AcceptsReturn 要早于 Text 赋值。
 - SettingsCard：卡片级 x:Uid 的 .Header 资源会覆盖显式 Header 子元素；ContentAlignment=Vertical 内容仍右对齐——整宽内容用自定义 Border 卡。WinUI3 没有 DataGrid：表格式列表 = ListView + Grid 行模板 + 手拼表头。
+- **TeachingTip 没有 `Opened` 事件**（2026-11-13 编译期实测；WinUI 3 只给 ActionButtonClick / CloseButtonClick / Closed / Closing）。所以弹层主题那套"Opened 里补一次"对它不成立，改成在 `IsOpen = true` **之前**直接 `App.ApplyPopupTheme(tip)`。Flyout / MenuFlyout 才有 Opened，别把两者当同一条路。
 - 圆头像：UIElement.Clip 只收 RectangleGeometry（无圆角）——用 Ellipse + ImageBrush。
 - 系统 TitleBar：命中区账本要么全交它自管、要么全自己记，别混写；它自己给系统三颗按钮让位，别再补 RightInset margin。焦点元素被 Collapsed 后焦点按 tab 序递进（不是看起来最近的那枚），要垫一枚无害落点。
 
