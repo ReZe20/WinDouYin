@@ -38,10 +38,17 @@ public class AppSettings
     public string CloseAction { get; set; } = CloseActions.AskTag;
 
     /// <summary>
-    /// 应用主题：Default＝跟随系统（默认，不覆写任何东西），Light/Dark＝自己钉死一档。
+    /// 默认主题档：首启（盘上还没有 settings.json）、旧档缺这一格、以及「默认」预设都落这一档。
+    /// 取值必须是 <see cref="AppThemes.Choices"/> 里某一枚 Tag；启动前那一读（<c>ConfigService.ReadStartupTheme</c>）
+    /// 也回这一枚，保证第一帧就是深色。
+    /// </summary>
+    public const string DefaultTheme = "Dark";
+
+    /// <summary>
+    /// 应用主题：Dark＝深色（默认），Default＝跟随系统，Light＝浅色。
     /// 取值就是 <see cref="AppThemes.Choices"/> 那三枚 Tag；背景色仍全走系统 ThemeResource，这里只决定翻哪一档。
     /// </summary>
-    public string Theme { get; set; } = "Default";
+    public string Theme { get; set; } = DefaultTheme;
 
     /// <summary>
     /// 切页动画：开＝主 Frame 用官方那套页转场（ContentTransitions 里的 NavigationThemeTransition），
@@ -219,10 +226,17 @@ public class AppSettings
     public bool VideoDiskCache { get; set; } = true;
 
     /// <summary>
-    /// 清晰度档：空串 = 默认（feed 下发的那条流），否则是分辨率数字（"1080" / "720" / "540"…）。
-    /// 跟着一条条视频沿用；这条视频没有该档时自动降档（见 MfStageControl.PickQuality）。
+    /// 清晰度档：分辨率数字（"2160" / "1440" / "1080" / "720" / "540"，见 <see cref="QualityTiers"/>）。
+    /// 跟着一条条视频沿用；这条视频没有该档时按 <see cref="QualityFallback"/> 的方向挑最接近的一档
+    /// （见 MfStageControl.PickKey）。旧档里的空串 / "max" 读盘时并到默认档、 "min" 并到最低档。
     /// </summary>
     public string QualityKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 选中的画质这条视频没有时往哪边退：<c>Lower</c> = 取这条视频最低的一档（默认），
+    /// <c>Higher</c> = 取最高的一档。取值见 <see cref="QualityFallbacks"/>；选中的档存在时不生效。
+    /// </summary>
+    public string QualityFallback { get; set; } = QualityFallbacks.DefaultTag;
 
     /// <summary>
     /// 要不要用显卡硬解视频（默认开）。

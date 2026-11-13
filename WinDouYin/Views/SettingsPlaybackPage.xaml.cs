@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Windows.Storage.Pickers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using WinDouYin.Converters;
 using WinDouYin.Service;
 using WinDouYin.ViewModels;
 
@@ -46,6 +47,8 @@ public sealed partial class SettingsPlaybackPage : Page, ISettingsLocateTarget
                 return SoundCard;
             case "stage-backdrop":
                 return StageBackdropCard;
+            case "default-quality":
+                return DefaultQualityCard;
             case "playlist-edge-mode":
                 return PlaylistEdgeModeCard;
             case "hardware-decoding":
@@ -64,6 +67,11 @@ public sealed partial class SettingsPlaybackPage : Page, ISettingsLocateTarget
         ViewModel = app?.ViewModel ?? new SettingsViewModel(new ConfigService());
         InitializeComponent();
         DataContext = this;
+
+        // 画质滑杆的拇指气泡默认吐下标（0…4），换成档名（"1080P" / "2160P"）。
+        // Slider.ThumbToolTipValueConverter 不是依赖属性、XAML 里设不了，只能在这一拍挂上
+        // （与播放条那几枚滑杆同一做法，见 MfStageControl 的 SecondsToolTipConverter）。
+        DefaultQualitySlider.ThumbToolTipValueConverter = new QualityTierToolTipConverter();
 
         // 页面是 Frame 缓存的（Required）：订阅挂在 Loaded/Unloaded 上，离开就摘，回来再接
         Loaded += OnLoaded;

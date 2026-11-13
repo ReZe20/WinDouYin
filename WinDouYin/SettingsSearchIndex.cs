@@ -52,6 +52,7 @@ public static class SettingsSearchIndex
         // 硬解这枚卡只挂一行生效提示，搜索候选也把它带上（见 ScopedSearchHit）
         new("stage-backdrop", 2, "Settings_StageBackdrop/Header", "Settings_StageBackdrop/Description", "Settings_Playback/Text"),
         new("playlist-edge-mode", 2, "Settings_PlaylistEdgeMode/Header", "Settings_PlaylistEdgeMode/Description", "Settings_Playback/Text"),
+        new("default-quality", 2, "Settings_DefaultQuality/Header", "Settings_DefaultQuality/Description", "Settings_Playback/Text"),
         new("hardware-decoding", 2, "Settings_HardwareDecoding/Header", "Settings_HardwareDecoding/Description", "Settings_Playback/Text"),
         new("video-cache", 2, "Settings_VideoCache/Header", "Settings_VideoCache/Description", "Settings_Playback/Text"),
         // 快捷键四组各占一条：搜索的落点是那一组的行容器，整组都在视野里

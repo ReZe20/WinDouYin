@@ -397,6 +397,30 @@
   <data name="Settings_PlaybackGroup.Text" xml:space="preserve">
     <value>播放</value>
   </data>
+  <data name="Settings_DefaultQuality.Header" xml:space="preserve">
+    <value>默认播放画质</value>
+  </data>
+  <data name="Settings_DefaultQuality.Description" xml:space="preserve">
+    <value>新视频按这一档起播；展开可调档位本身与「没有这一档时」往哪边找。播放中在清晰度菜单里换档，也会记到这里。</value>
+  </data>
+  <data name="Settings_DefaultQualityTier.Header" xml:space="preserve">
+    <value>画质档位</value>
+  </data>
+  <data name="Settings_DefaultQualityTier.Description" xml:space="preserve">
+    <value>540P / 720P / 1080P / 1440P / 2160P；这条视频没有选中的档时，按下面「没有这一档时」的方向退让。</value>
+  </data>
+  <data name="Settings_QualityFallback.Header" xml:space="preserve">
+    <value>没有这一档时</value>
+  </data>
+  <data name="Settings_QualityFallback.Description" xml:space="preserve">
+    <value>选中的画质这条视频没有时，直接取这条视频最低或最高的一档。</value>
+  </data>
+  <data name="Settings_QualityFallbackLower.Text" xml:space="preserve">
+    <value>优先更低</value>
+  </data>
+  <data name="Settings_QualityFallbackHigher.Text" xml:space="preserve">
+    <value>优先更高</value>
+  </data>
   <data name="Settings_PlaylistEdgeMode.Header" xml:space="preserve">
     <value>右侧列表条</value>
   </data>

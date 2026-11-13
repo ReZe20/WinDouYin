@@ -247,6 +247,85 @@
                        Style="{StaticResource BodyStrongTextBlockStyle}"
                        Margin="4,24,0,4" />
 
+            <!-- 默认播放画质：一张展开卡，里面两行。
+                 第一张卡是那枚五档滑杆：540P / 720P / 1080P / 1440P / 2160P，全是写死的档
+                 （两端不再放"最低画质 / 最高画质"自适应项）。
+                 写的就是播放面板上那枚「清晰度」的同一格（settings.json 的 QualityKey）——在这儿拖、播放中在菜单里点，
+                 落的是同一个值；换台/下一条视频照着它挑流。档位表在 QualityTiers（下标 ↔ 键），
+                 气泡的档名由页面后台挂的 QualityTierToolTipConverter 翻。
+                 第二张卡是「没有这一档时」退到最低还是最高（QualityFallbacks），舞台当场按新方向重挑流。 -->
+            <controls:SettingsExpander x:Name="DefaultQualityCard"
+                                       x:Uid="Settings_DefaultQuality">
+                <controls:SettingsExpander.HeaderIcon>
+                    <FontIcon Glyph="&#xE7F4;" />
+                </controls:SettingsExpander.HeaderIcon>
+                <controls:SettingsExpander.Items>
+                    <controls:SettingsCard x:Uid="Settings_DefaultQualityTier">
+                        <StackPanel Orientation="Horizontal"
+                                    Spacing="12"
+                                    VerticalAlignment="Center">
+                            <StackPanel VerticalAlignment="Center">
+                                <Slider x:Name="DefaultQualitySlider"
+                                        Width="180"
+                                        Minimum="0"
+                                        StepFrequency="1"
+                                        Maximum="{x:Bind ViewModel.AppSettingsVM.DefaultQualityMaxIndex}"
+                                        Value="{x:Bind ViewModel.AppSettingsVM.DefaultQualityIndex, Mode=TwoWay}" />
+                                <!-- 刻度：Fluent 的 Slider 模板不画 TickPlacement（WinUI 3 那套模板里根本没有刻度那一层，
+                                     设了 TickFrequency 也是白设），所以自己摆一排——五格等宽、每格正中一枚 2×4 小竖线。
+                                     等宽排法不去赌拇指内缩多少，Win / Skia 两档同一份 markup 都对得上格子。 -->
+                                <Grid Height="4" Margin="0,-5,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0"
+                                            Width="2" Height="4" CornerRadius="1"
+                                            HorizontalAlignment="Center"
+                                            Background="{ThemeResource TextFillColorTertiaryBrush}" />
+                                    <Border Grid.Column="1"
+                                            Width="2" Height="4" CornerRadius="1"
+                                            HorizontalAlignment="Center"
+                                            Background="{ThemeResource TextFillColorTertiaryBrush}" />
+                                    <Border Grid.Column="2"
+                                            Width="2" Height="4" CornerRadius="1"
+                                            HorizontalAlignment="Center"
+                                            Background="{ThemeResource TextFillColorTertiaryBrush}" />
+                                    <Border Grid.Column="3"
+                                            Width="2" Height="4" CornerRadius="1"
+                                            HorizontalAlignment="Center"
+                                            Background="{ThemeResource TextFillColorTertiaryBrush}" />
+                                    <Border Grid.Column="4"
+                                            Width="2" Height="4" CornerRadius="1"
+                                            HorizontalAlignment="Center"
+                                            Background="{ThemeResource TextFillColorTertiaryBrush}" />
+                                </Grid>
+                            </StackPanel>
+                            <!-- 值的出处与滑杆同一个（QualityKey）：面板里换档，这行字当场跟着变 -->
+                            <TextBlock Width="68"
+                                       TextAlignment="Right"
+                                       VerticalAlignment="Center"
+                                       Text="{x:Bind ViewModel.AppSettingsVM.DefaultQualityLabel, Mode=OneWay}" />
+                        </StackPanel>
+                    </controls:SettingsCard>
+
+                    <controls:SettingsCard x:Uid="Settings_QualityFallback">
+                        <ComboBox MinWidth="150"
+                                  ItemsSource="{x:Bind ViewModel.AppSettingsVM.QualityFallbackOptions}"
+                                  SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedQualityFallback, Mode=TwoWay}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="root:QualityFallback">
+                                    <TextBlock Text="{x:Bind DisplayName}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </controls:SettingsCard>
+                </controls:SettingsExpander.Items>
+            </controls:SettingsExpander>
+
             <!-- 播放页背景板：视频黑边那圈铺什么底。卡面是"当前档的预览 + 档名"，展开区是网格缩略图。
                  画刷与各档的对应关系见 Controls\StageBackdropLayer.xaml；改它当场生效——推荐 / 关注 / 朋友 / 分享
                  四个播放页各自把这枚 Tag x:Bind 给那一层，落盘交防抖。 -->

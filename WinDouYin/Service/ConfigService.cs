@@ -26,7 +26,8 @@ public sealed class ConfigService : IConfigService
     /// 启动前那一读：只为把主题赶在窗口建起来之前定下来——应用级主题运行期写会抛
     /// （官方 Remarks 明写 "The theme can only be set when the app is started"）。
     /// 就取一个键，同步读 + <see cref="JsonDocument"/> 现查，不整套反序列化，也不在这儿建模型。
-    /// 读不出来（首启、文件损坏）回 null＝不覆写，跟随系统。
+    /// 读不出来（首启、文件损坏、旧档缺这一格）回 <see cref="AppSettings.DefaultTheme"/>，
+    /// 与设置模型自己的默认值同一口径，第一帧不会是别的档。
     /// </summary>
     public static string? ReadStartupTheme()
     {
@@ -34,19 +35,19 @@ public sealed class ConfigService : IConfigService
         {
             if (!File.Exists(FilePath))
             {
-                return null;
+                return AppSettings.DefaultTheme;
             }
 
             using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(FilePath));
             return doc.RootElement.TryGetProperty("Theme", out JsonElement theme) &&
                    theme.ValueKind == JsonValueKind.String
                 ? theme.GetString()
-                : null;
+                : AppSettings.DefaultTheme;
         }
         catch
         {
-            // 读不到就按跟随系统起，绝不因为主题把启动带走
-            return null;
+            // 读不到就按默认档起，绝不因为主题把启动带走
+            return AppSettings.DefaultTheme;
         }
     }
 

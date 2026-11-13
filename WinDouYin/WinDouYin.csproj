@@ -287,6 +287,23 @@
   </Target>
 
   <!--
+    发布清单里的 pdb 只有两种合法形态：正式包一个都没有，符号档案（win-x64-symbols）全留。
+    档案里的 DebugType=none / CopyOutputSymbolsToPublishDirectory=false 只管本工程，管不到被引用工程——
+    Contracts / Core / Douyin 在 Release 下照各自默认 DebugType=portable 编出 pdb，顺着
+    ReferenceCopyLocalPaths 混进 ResolvedFileToPublish（2026-11-13 实测正式包多出三枚）。
+    这里在清单定稿后、拷贝前统一摘掉；符号档案把 CopyOutputSymbolsToPublishDirectory 置 true，
+    本闸门自动让路。AOT 原生 pdb 不走清单——ILCompiler 的 _CopyAotSymbols 在 Publish 之后才搬。
+  -->
+  <Target Name="StripPublishPdbs" AfterTargets="ComputeResolvedFilesToPublishList"
+          Condition="'$(CopyOutputSymbolsToPublishDirectory)' != 'true'">
+    <ItemGroup>
+      <_PublishPdb Include="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.pdb'" />
+      <ResolvedFileToPublish Remove="@(_PublishPdb)" />
+    </ItemGroup>
+    <Message Importance="high" Text="StripPublishPdbs：从发布清单摘掉 pdb @(_PublishPdb->Count()) 个（@(_PublishPdb->'%(Filename)%(Extension)', ', ')）" />
+  </Target>
+
+  <!--
     裁剪粒度闸门：读 ILC 实收参数（obj/.../native/*.ilc.rsp），出现 defaultrooting 说明裁剪
     退化成 partial（被引用的第三方程序集整块编进镜像），不是成员级裁剪。改 TrimMode、
     换依赖或升级 SDK 后先看这条有没有炸。

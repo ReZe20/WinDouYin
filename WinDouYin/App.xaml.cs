@@ -27,7 +27,7 @@ namespace WinDouYin
         /// 共享设置账的静态入口（<see cref="ViewModel"/> 那条快捷路）：给没有 ViewModel 字段的调用点用，
         /// 与各页头自己取的那份是同一个实例——设置依旧只有一本账，这里不多存任何东西。
         /// </summary>
-        public static AppSettingsViewModel Settings => ((App)Application.Current).ViewModel.AppSettingsVM;
+        public static AppSettingsViewModel Settings =>  ((App)Application.Current).ViewModel.AppSettingsVM;
 
         private static readonly string StartupLogPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin", "startup.log");
