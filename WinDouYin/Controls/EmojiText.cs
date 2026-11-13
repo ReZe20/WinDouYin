@@ -46,6 +46,37 @@ public static class EmojiText
 
     public static void SetText(DependencyObject obj, string value) => obj.SetValue(TextProperty, value);
 
+    /// <summary>这个正文块的行内表情边长；弹幕跟着字号变，评论仍用默认的 18 DIP。</summary>
+    public static readonly DependencyProperty InlineSizeProperty = DependencyProperty.RegisterAttached(
+        "InlineSize", typeof(double), typeof(EmojiText), new PropertyMetadata((double)EmojiInlineSize, OnInlineSizeChanged));
+
+    public static double GetInlineSize(DependencyObject obj) => (double)obj.GetValue(InlineSizeProperty);
+
+    public static void SetInlineSize(DependencyObject obj, double value) => obj.SetValue(InlineSizeProperty, value);
+
+    private static void OnInlineSizeChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not RichTextBlock block)
+        {
+            return;
+        }
+
+#if !HAS_UNO
+        double size = GetInlineSize(block);
+        foreach (Paragraph paragraph in block.Blocks.OfType<Paragraph>())
+        {
+            foreach (InlineUIContainer host in paragraph.Inlines.OfType<InlineUIContainer>())
+            {
+                if (host.Child is Image image)
+                {
+                    image.Width = size;
+                    image.Height = size;
+                }
+            }
+        }
+#endif
+    }
+
     /// <summary>
     /// 正文里的 @提及段（服务端 <c>text_extra</c> type=0）。与 <see cref="TextProperty"/> 一起决定怎么排版：
     /// 落在这些区间里的字画成指向用户主页的链接，区间外的照旧逐字排。
@@ -189,7 +220,7 @@ public static class EmojiText
                     if (EmojiCatalog.TryGetUrl(code, out string url))
                     {
                         Flush();
-                        paragraph.Inlines.Add(EmojiInline(url, code));
+                        paragraph.Inlines.Add(EmojiInline(url, code, GetInlineSize(block)));
                         i = close;
                         continue;
                     }
@@ -263,7 +294,7 @@ public static class EmojiText
 #endif
     }
 
-    private static Inline EmojiInline(string url, string code)
+    private static Inline EmojiInline(string url, string code, double size)
     {
 #if HAS_UNO
         // Uno 的 InlineUIContainer 是空壳：Child 写进去是空转、读出来当场抛（元数据实测）。
@@ -273,8 +304,8 @@ public static class EmojiText
 #else
         var image = new Image
         {
-            Width = EmojiInlineSize,
-            Height = EmojiInlineSize,
+            Width = size,
+            Height = size,
             Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(url)),
             VerticalAlignment = VerticalAlignment.Center,
         };

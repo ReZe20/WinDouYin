@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="WinDouYin.Controls.DanmakuText"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:WinDouYin.Controls"
+    IsTabStop="False">
+
+    <RichTextBlock controls:EmojiText.Text="{x:Bind Text, Mode=OneWay}"
+                   controls:EmojiText.InlineSize="{x:Bind FontSize, Mode=OneWay}"
+                   FontSize="{x:Bind FontSize, Mode=OneWay}"
+                   FontWeight="{x:Bind FontWeight, Mode=OneWay}"
+                   Foreground="{x:Bind Foreground, Mode=OneWay}"
+                   IsTextSelectionEnabled="False"
+                   TextWrapping="NoWrap" />
+</UserControl>
