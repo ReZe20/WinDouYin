@@ -23,19 +23,25 @@ public sealed class MessageRow
     {
         Conversation = conversation;
         string title = conversation.Title.Length > 0 ? conversation.Title : "抖音用户";
-        Title = title;
-        Preview = conversation.Preview.Length > 0 ? conversation.Preview : "暂无消息";
+        Title = title.ReplaceLineEndings(" ");
+        Preview = (conversation.Preview.Length > 0 ? conversation.Preview : "暂无消息").ReplaceLineEndings(" ");
         TimeText = conversation.LastTimeMs > 0
             ? RelativeTime.Format(conversation.LastTimeMs / 1000)
             : string.Empty;
         Avatar = ImageOf(conversation.AvatarUrl);
-        Initials = title[..1];
+        Initials = Title[..1];
         Unread = conversation.Unread;
         UnreadText = Unread > UnreadCap ? UnreadCap + "+" : Unread.ToString();
+        Streak = conversation.Streak is { } streak ? new StreakBadge(streak) : null;
     }
 
     /// <summary>点进去聊天要用的原始会话（ticket、short id、对端资料都在里面）。</summary>
     public ImConversation Conversation { get; }
+
+    /// <summary>昵称旁那枚火花（连续聊天天数）；没有当前档时为 null。</summary>
+    public StreakBadge? Streak { get; }
+
+    public Visibility StreakVisibility => Streak?.Visibility ?? Visibility.Collapsed;
 
     public string Title { get; }
 
@@ -92,6 +98,84 @@ public sealed class MessageRow
         double scale = Math.Min(1, Math.Min(maxWidth / width, maxHeight / height));
         return (Math.Round(width * scale), Math.Round(height * scale));
     }
+}
+
+/// <summary>
+/// 昵称旁那枚火花（连续聊天天数）。画法照官网 commonStreak：图标取官方静态资源（按等级换色），
+/// 字色取官方默认表；灰、待重燃、可点亮这几档没有品牌色，字走系统三级色，
+/// <c>text_styles=label</c> 的再套一层淡胶囊底（官方是右半边圆角的 17 高小块）。
+/// </summary>
+public sealed class StreakBadge
+{
+    private const string IconRoot = "https://p3.douyinpic.com/aweme-client-static-resource/";
+
+    private static readonly Dictionary<string, string> IconUrls = new(StringComparer.Ordinal)
+    {
+        ["normal"] = IconRoot + "chat_days_normal_3140%403x.png~tplv-obj.image",
+        ["gray"] = IconRoot + "chat_days_disable_3140%403x.png~tplv-obj.image",
+        ["green"] = IconRoot + "chat_days_green_3140%403x.png~tplv-obj.image",
+        ["purple"] = IconRoot + "chat_days_purple_3140%403x.png~tplv-obj.image",
+        ["blue"] = IconRoot + "chat_days_blue_3140%403x.png~tplv-obj.image",
+        ["closeFriend"] = IconRoot + "chat_days_closeFriend_3140%403x.png~tplv-obj.image",
+        ["new_friend"] = IconRoot + "new_friend%403x.png~tplv-obj.image",
+    };
+
+    /// <summary>官方 im_streak_text_color_config 的默认表；gray / to_recover / guide 不在表里，退回三级色。</summary>
+    private static readonly Dictionary<string, Windows.UI.Color> TextColors = new(StringComparer.Ordinal)
+    {
+        ["normal"] = Microsoft.UI.ColorHelper.FromArgb(0xFF, 0xFF, 0x4C, 0x13),
+        ["green"] = Microsoft.UI.ColorHelper.FromArgb(0xFF, 0x4F, 0xD2, 0x2A),
+        ["purple"] = Microsoft.UI.ColorHelper.FromArgb(0xFF, 0x96, 0x62, 0xFF),
+        ["blue"] = Microsoft.UI.ColorHelper.FromArgb(0xFF, 0x2E, 0xBC, 0xC8),
+        ["closeFriend"] = Microsoft.UI.ColorHelper.FromArgb(0xFF, 0x96, 0x62, 0xFF),
+        ["new_friend"] = Microsoft.UI.ColorHelper.FromArgb(0xFF, 0x51, 0xB1, 0x54),
+    };
+
+    public StreakBadge(ImStreak streak)
+    {
+        // 灰档与待重燃档不管 level 写什么，官网都退回那枚灰色图标（getIconUrl 的 fallback）。
+        bool gray = streak.State is 2 or 3;
+        string iconUrl = gray
+            ? IconUrls["gray"]
+            : IconUrls.TryGetValue(streak.Level, out string? url) ? url : IconUrls["normal"];
+        Icon = MessageRow.ImageOf(iconUrl);
+        Text = streak.Text;
+        Visibility = Visibility.Visible;
+        // 只认亮着的那档（state 1）；灰/待重燃本来就是没点亮，guide「可点亮」也还没点着。
+        IsLit = !gray && streak.State == 1 && !string.Equals(streak.Level, "guide", StringComparison.Ordinal);
+
+        if (!gray && !streak.Label && TextColors.TryGetValue(streak.Level, out Windows.UI.Color color))
+        {
+            TextBrush = new SolidColorBrush(color);
+            ColoredVisibility = Visibility.Visible;
+        }
+        else if (streak.Label)
+        {
+            LabelVisibility = Visibility.Visible;
+        }
+        else
+        {
+            PlainVisibility = Visibility.Visible;
+        }
+    }
+
+    public ImageSource? Icon { get; }
+
+    public string Text { get; }
+
+    /// <summary>真点着了的火花（发消息能不能把它点亮，看的是这一格）。</summary>
+    public bool IsLit { get; }
+
+    /// <summary>有品牌色的档才给这枚刷子；灰/标签档留 null，XAML 用系统三级色画。</summary>
+    public Brush? TextBrush { get; }
+
+    public Visibility Visibility { get; }
+
+    public Visibility ColoredVisibility { get; } = Visibility.Collapsed;
+
+    public Visibility PlainVisibility { get; } = Visibility.Collapsed;
+
+    public Visibility LabelVisibility { get; } = Visibility.Collapsed;
 }
 
 /// <summary>会话行的种类：右键菜单按它摆项（照官网——文字有复制、分享卡有下载、贴纸有表情添加）。</summary>
@@ -1141,6 +1225,15 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     private string _status = string.Empty;
 
     private ImConversation? _chat;
+    private StreakBadge? _chatStreak;
+
+    /// <summary>会话列表这一版是什么日期从服务端拉回来的。火花按天算，跨过本地零点就得重问一发；
+    /// 同一天里重新打开面板吃那两分钟缓存不算脏。</summary>
+    private DateOnly _streakDate = DateOnly.MinValue;
+
+    /// <summary>火花重认在飞（一次 ~1MB 的初次同步）：别让连拍叠成几发。</summary>
+    private bool _refreshingStreaks;
+
     private bool _chatOpen;
     private bool _chatLoading;
     private bool _loadingOlder;
@@ -1269,6 +1362,15 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     public Visibility OlderVisibility => _hasMore && !_chatLoading ? Visibility.Visible : Visibility.Collapsed;
 
     public string ChatTitle => _chat?.Title is { Length: > 0 } title ? title : "抖音用户";
+
+    /// <summary>聊天页头里的火花：与列表行用的是同一份会话数据，换会话时换。</summary>
+    public StreakBadge? ChatStreak => _chatStreak;
+
+    public Visibility ChatStreakVisibility => _chatStreak?.Visibility ?? Visibility.Collapsed;
+
+    /// <summary>页头标题的宽度上限：有火花时让出右侧那一格，免得长昵称把火花挤出按钮底下。</summary>
+    public double ChatTitleMaxWidth =>
+        _chatStreak is { Visibility: Visibility.Visible } ? 150 : double.PositiveInfinity;
 
     public string ChatInitials => ChatTitle[..1];
 
@@ -1479,20 +1581,15 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         NotifyState();
         try
         {
-            IReadOnlyList<ImConversation> list =
-                await Douyin.Feed.ImConversationsAsync(force: false, CancellationToken.None);
+            // 跨过零点就绕开那两分钟缓存：缓存里那版火花还是昨天的
+            IReadOnlyList<ImConversation> list = await Douyin.Feed.ImConversationsAsync(
+                force: _streakDate != DateOnly.FromDateTime(DateTime.Now), CancellationToken.None);
             if (WorkStale(gen, "会话列表", startedAt))
             {
                 return;   // finally 照旧把灯关掉，重开时重新拉
             }
 
-            Rows.Clear();
-            foreach (ImConversation conversation in list)
-            {
-                Rows.Add(new MessageRow(conversation));
-            }
-
-            _status = Rows.Count == 0 ? "还没有消息" : string.Empty;
+            ApplyConversations(list);
         }
         catch (Exception ex)
         {
@@ -1516,6 +1613,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         CancelReply();
         ExitMerge();   // 聊天记录查看器同理：A 会话里点开的那几行不能留在 B 会话这面上
         _chat = row.Conversation;
+        _chatStreak = row.Streak;
         _chatOpen = true;
         _chatLoading = true;
         _chatStatus = string.Empty;
@@ -1787,6 +1885,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         CancelReply();
         ExitMerge();
         _chat = null;
+        _chatStreak = null;
         _chatOpen = false;
         _pendingMessage = null;
         _expandedRecalls.Clear();
@@ -1805,6 +1904,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         CancelReply();
         ExitMerge();
         _chat = null;
+        _chatStreak = null;
         _chatOpen = false;
         _chatLoading = false;
         _loadingOlder = false;
@@ -1835,6 +1935,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _searchHasMore = false;
         _status = string.Empty;
         _isLoading = false;
+        _streakDate = DateOnly.MinValue;   // 换号/重开：下一版必须真拉，上一个号的日期不算数
         NotifyState();
         NotifyChatState();
         NotifyStickerState();
@@ -1935,6 +2036,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
             SettlePending(content, 7, serverId, replyTo is null ? null : ReferOf(replyTo));
             TouchPreview(text);
+            RefreshStreakAfterSend();
             if (replyTo is not null)
             {
                 // 引用条是一次性的：发出去这一发就算用掉了，下一句想再引用得重新点「回复」。
@@ -1995,6 +2097,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
             SettlePending(content, 5, serverId);
             TouchPreview("[表情]");
+            RefreshStreakAfterSend();
             return true;
         }
         catch (Exception ex)
@@ -2036,6 +2139,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
             AppendOwn(content, 27, serverId, await DecodeLocalPhotoAsync(data));
             TouchPreview("[图片]");
+            RefreshStreakAfterSend();
             return true;
         }
         catch (Exception ex)
@@ -3174,16 +3278,11 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
             if (SameConversations(list))
             {
+                _streakDate = DateOnly.FromDateTime(DateTime.Now);   // 这一版是刚拉回来的，日期照记
                 return;
             }
 
-            Rows.Clear();
-            foreach (ImConversation conversation in list)
-            {
-                Rows.Add(new MessageRow(conversation));
-            }
-
-            _status = Rows.Count == 0 ? "还没有消息" : string.Empty;
+            ApplyConversations(list);
             NotifyState();
         }
         catch
@@ -3195,6 +3294,109 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             _pollingList = false;
         }
     }
+
+    /// <summary>
+    /// 把一版会话列表铺回列表页，顺手把正开着的聊天页头火花对齐这一版（按会话 id 找，
+    /// 换过会话也不会把别人的火花挂上来）。只动火花那一格：正文先写在 <see cref="TouchPreview"/>，
+    /// 别让服务端晚到的那一版把刚发出去的摘要倒回去。
+    /// </summary>
+    private void ApplyConversations(IReadOnlyList<ImConversation> list)
+    {
+        _streakDate = DateOnly.FromDateTime(DateTime.Now);
+        Rows.Clear();
+        foreach (ImConversation conversation in list)
+        {
+            Rows.Add(new MessageRow(conversation));
+        }
+
+        _status = Rows.Count == 0 ? "还没有消息" : string.Empty;
+
+        if (_chat is { } chat)
+        {
+            ImConversation? fresh = list.FirstOrDefault(
+                c => string.Equals(c.Id, chat.Id, StringComparison.Ordinal));
+            if (fresh is not null && !Equals(fresh.Streak, chat.Streak))
+            {
+                _chat = chat with { Streak = fresh.Streak };
+                _chatStreak = fresh.Streak is { } streak ? new StreakBadge(streak) : null;
+                Notify(nameof(ChatStreak));
+                Notify(nameof(ChatStreakVisibility));
+                Notify(nameof(ChatTitleMaxWidth));
+            }
+        }
+    }
+
+    /// <summary>
+    /// 重认一遍火花（只换列表与页头那枚徽记，不碰聊天记录）。两个入口：跨过本地零点由面板的 live 表
+    /// 每拍问一次（同一天直接返回），以及没点亮的会话发完消息后（见 <see cref="RefreshStreakAfterSend"/>）。
+    /// </summary>
+    public async Task RefreshStreaksAsync(bool force)
+    {
+        if (!Douyin.Feed.IsLoggedIn || _refreshingStreaks)
+        {
+            return;
+        }
+
+        DateOnly today = DateOnly.FromDateTime(DateTime.Now);
+        if (!force && today == _streakDate)
+        {
+            return;
+        }
+
+        int gen = _paneGen;
+        long startedAt = Environment.TickCount64;
+        _refreshingStreaks = true;
+        try
+        {
+            IReadOnlyList<ImConversation> list =
+                await Douyin.Feed.ImConversationsAsync(force: true, CancellationToken.None);
+            if (WorkStale(gen, "火花刷新", startedAt))
+            {
+                return;
+            }
+
+            ApplyConversations(list);
+            NotifyState();
+        }
+        catch (Exception ex)
+        {
+            App.Log("MSG 火花刷新失败 · " + ex.Message);
+        }
+        finally
+        {
+            _refreshingStreaks = false;
+        }
+    }
+
+    /// <summary>
+    /// 刚发出去一条：这枚火花原来没点亮就问一遍服务端——点着没有要它说了算，回执那一拍问还可能读到旧状态。
+    /// 没有火花徽记的会话（群聊等）不发这一问；已经亮着的也不用问，当天天数不会再涨。
+    /// </summary>
+    private void RefreshStreakAfterSend()
+    {
+        if (_chatStreak is not { IsLit: false })
+        {
+            return;
+        }
+
+        _ = RefreshStreakAfterSendAsync();
+    }
+
+    private async Task RefreshStreakAfterSendAsync()
+    {
+        try
+        {
+            // 给服务端一点把状态改过来的时间，太早问会读到没点亮的那一版
+            await Task.Delay(StreakAfterSendDelayMs);
+            await RefreshStreaksAsync(force: true);
+        }
+        catch (Exception ex)
+        {
+            App.Log("MSG 火花刷新失败 · " + ex.Message);
+        }
+    }
+
+    private const int StreakAfterSendDelayMs = 1200;
 
     /// <summary>开推送长连接（面板打开、已登录时叫一次）。连不上不影响列表/聊天。**UI 线程调用**。</summary>
     public async Task StartPushAsync()
@@ -3428,7 +3630,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             ImConversation fresh = list[i];
             ImConversation current = Rows[i].Conversation;
             if (fresh.Id != current.Id || fresh.Title != current.Title || fresh.Preview != current.Preview ||
-                fresh.LastTimeMs != current.LastTimeMs || fresh.Unread != current.Unread)
+                fresh.LastTimeMs != current.LastTimeMs || fresh.Unread != current.Unread ||
+                !Equals(fresh.Streak, current.Streak))
             {
                 return false;
             }
@@ -3990,6 +4193,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         Notify(nameof(ChatStatusVisibility));
         Notify(nameof(OlderVisibility));
         Notify(nameof(ChatTitle));
+        Notify(nameof(ChatStreak));
+        Notify(nameof(ChatStreakVisibility));
+        Notify(nameof(ChatTitleMaxWidth));
         Notify(nameof(ChatInitials));
         Notify(nameof(ChatAvatar));
         Notify(nameof(ChatStatus));
