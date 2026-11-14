@@ -92,6 +92,23 @@ public sealed partial class MessagesPanel : UserControl
 
         // 同一条道理：TextBox.IsTextPredictionEnabled 在 Uno 也是 Uno0001，只有 Windows 侧需要关掉输入预测。
         ChatInput.IsTextPredictionEnabled = false;
+
+        // 气泡正文可选中之后，系统复制会把行内表情图丢掉（或写成 U+FFFC 占位符）。
+        // 官方给的正规口子是替换文本控件默认的命令栏（SelectionFlyout / ContextFlyout，
+        // 见 Command bar flyout 文档），在 OnChatBodyLoaded 里挂；Ctrl+C 没有「复制前」事件
+        // （RichTextBlock 不像 TextBox 有 CopyingToClipboard），只能在键盘这一层直达。
+        // AddHandler 的 handler 是 object，CsWinRT 会拿它去 QueryInterface 事件登记表里那枚委托的 IID：
+        // KeyDown 登记的是 KeyEventHandler（sender 为 object），不是 TypedEventHandler<UIElement, …>。
+        // 传错泛型委托编译期不报，运行时才抛 InvalidCastException 0x80004002（E_NOINTERFACE）。
+        ChatList.AddHandler(
+            UIElement.KeyDownEvent,
+            new KeyEventHandler(OnChatCopyKeyDown),
+            handledEventsToo: true);
+
+        // 粘贴纯文字进输入框：官方给文本控件的接管口子是 Paste 事件，在 OnChatInputPaste 里
+        // 把 [码] 换成表情图。挂在这里而不是 XAML 上：Uno 档的输入框是纯文本影子控件，
+        // 那档没有 Paste、也画不出图，贴进来保持字面码即可。
+        ChatInput.Paste += OnChatInputPaste;
 #endif
     }
 
@@ -1116,6 +1133,81 @@ public sealed partial class MessagesPanel : UserControl
         return null;
     }
 
+#if !HAS_UNO
+    /// <summary>
+    /// 正文块装好文本命令栏。官方 <c>TextCommandBarFlyout</c> 的「复制」是内置命令、改不了内容，
+    /// 所以按 Command bar flyout 文档的口径（"A CommandBarFlyout can be used to replace the default
+    /// text commands on text controls" / "assign a flyout to SelectionFlyout"）把
+    /// SelectionFlyout / ContextFlyout 换掉：复制走我们自己那份带 <c>[码]</c> 的选区文本。
+    /// 这里用工程里右键菜单统一的 MenuFlyout（同为系统原生控件），两个属性各挂一份实例。
+    /// </summary>
+    private void OnChatBodyLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RichTextBlock block)
+        {
+            return;
+        }
+
+        block.SelectionFlyout = MakeChatTextMenu(block);
+        block.ContextFlyout = MakeChatTextMenu(block);
+    }
+
+    private static MenuFlyout MakeChatTextMenu(RichTextBlock block)
+    {
+        var menu = new MenuFlyout();
+
+        var copy = new MenuFlyoutItem { Text = "复制" };
+        copy.Click += (_, _) =>
+        {
+            string text = EmojiText.SelectionWithCodes(block);
+            if (text.Length > 0)
+            {
+                WriteChatClipboard(text);
+            }
+        };
+        menu.Items.Add(copy);
+
+        var all = new MenuFlyoutItem { Text = "全选" };
+        all.Click += (_, _) => block.SelectAll();
+        menu.Items.Add(all);
+        return menu;
+    }
+
+    /// <summary>Ctrl+C 直达：RichTextBlock 没有 TextBox 那种 CopyingToClipboard 事件，只能在键盘这一层拦。</summary>
+    private void OnChatCopyKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key != VirtualKey.C
+            || !InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down))
+        {
+            return;
+        }
+
+        string? wanted = EmojiText.ActiveSelectionWithCodes();
+        if (string.IsNullOrEmpty(wanted))
+        {
+            return;
+        }
+
+        WriteChatClipboard(wanted);
+        args.Handled = true;
+    }
+
+    private static void WriteChatClipboard(string text)
+    {
+        var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        pkg.SetText(text);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
+        try
+        {
+            Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
+        }
+        catch (Exception flushEx)
+        {
+            App.Log("MSG 选区复制 Flush 没成（忽略）" + flushEx.GetType().Name);
+        }
+    }
+#endif
+
     /// <summary>复制这一行的文字。表情码按原样进剪贴板（<c>[捂脸]</c> 这种），与输入框取正文同一口径，
     /// 粘到别处或粘回输入框都还能认。Flush 是免打包 WinUI3 那一步：不 Flush，关掉应用剪贴板就空了。</summary>
     private void OnChatCopyClick(object sender, RoutedEventArgs e)
@@ -1382,7 +1474,7 @@ public sealed partial class MessagesPanel : UserControl
     /// 插一个官方表情（真图片 + 透明标签）。图先转 PNG——RichEditBox.InsertImage 不认图床给的 webp
     /// （见 <see cref="EmojiImage"/>）。Skia 档的输入框是纯文本，只能把官方码原样插进去。
     /// </summary>
-    private async Task InsertEmojiAsync(EmojiItem emoji)
+    private async Task InsertEmojiAsync(EmojiItem emoji, byte[]? preparedPng = null)
     {
         int index = EmojiCatalog.IndexOf(emoji);
         if (index < 0 || index > char.MaxValue - EmojiTagBase)
@@ -1392,6 +1484,7 @@ public sealed partial class MessagesPanel : UserControl
 
 #if HAS_UNO
         _ = index;
+        _ = preparedPng;
         int caret = ChatInput.SelectionStart;
         ChatInput.Text = ChatInput.Text.Insert(caret, emoji.Code);
         ChatInput.SelectionStart = caret + emoji.Code.Length;
@@ -1399,7 +1492,9 @@ public sealed partial class MessagesPanel : UserControl
         UpdateSendState();
         return;
 #else
-        byte[]? png = await EmojiImage.LoadPngAsync(emoji.ImageUrl);
+        // 粘贴那一路已经并行预热过所有图：直接复用字节，别再查一次缓存
+        // （缓存按预算淘汰，预热到插入之间可能刚被挤掉，那时静默取不到就会把码吞掉）。
+        byte[]? png = preparedPng ?? await EmojiImage.LoadPngAsync(emoji.ImageUrl);
         if (png is null)
         {
             SetPickerStatus("这个表情的图取不到");
@@ -1409,6 +1504,16 @@ public sealed partial class MessagesPanel : UserControl
         try
         {
             ITextSelection selection = ChatInput.Document.Selection;
+            // SetText 插完文字后，范围仍盖着刚插入的那段文字（TOM: ITextRange::SetText 不收起选区，
+            // 只有 TypeText 才把选区收成插入点）。粘贴路径刚用 SetText 插过一段文字，这里若不先收起，
+            // InsertImage 会把那段文字整个替换掉 —— 症状就是「粘 666[色] 只剩一枚表情」。
+            // 表情面板那一路选区本来就是收起的，这一段对它没有作用。
+            if (selection.StartPosition != selection.EndPosition)
+            {
+                int tail = selection.EndPosition;
+                selection.SetRange(tail, tail);
+            }
+
             // 光标处原本的字号/颜色，插完标签要照原样还回去。
             // 不能拿 Document.GetDefaultCharacterFormat() 当"原本"：那份文档默认不跟着 XAML 的 FontSize 走
             // （RichEditBox 里它回 0），照它还回去＝后面打的字全塌成 1 个点高——输入框看着是空的。
@@ -1460,6 +1565,149 @@ public sealed partial class MessagesPanel : UserControl
         }
 #endif
     }
+
+#if !HAS_UNO
+    /// <summary>
+    /// 粘贴纯文字进输入框：官方给文本控件的接管口子是 <c>Paste</c> 事件，
+    /// <c>Handled = true</c> 取消控件默认那一粘，再按官方表情码切段自己插 ——
+    /// 码走 <see cref="InsertEmojiAsync"/> 那套「真图片 + 透明标签」，其余文字原样落进去。
+    /// 于是复制出来的 <c>666[色]</c> 粘回来当下就是图，发送时 <see cref="ChatBoxText"/>
+    /// 又把标签还原成 <c>[色]</c>，与气泡的复制口径闭环。
+    /// <para>Handled 必须在第一个 await 之前设：async void 一 await 就把控制权还给控件，
+    /// 之后再设来不及。带图剪贴板不进门，仍走 <see cref="OnChatInputPreviewKeyDown"/>
+    /// 那套「取图到待发条 + 粘完贴回正文」。</para>
+    /// </summary>
+    private async void OnChatInputPaste(object sender, TextControlPasteEventArgs e)
+    {
+        if (ClipboardCarriesImage())
+        {
+            return;
+        }
+
+        e.Handled = true;
+        try
+        {
+            ITextSelection caret = ChatInput.Document.Selection;
+            int start = caret.StartPosition;      // 粘贴会替换这一段选区，先记下落点
+            int replaced = caret.EndPosition - start;
+            ChatInput.Document.GetText(TextGetOptions.None, out string baseline);
+
+            string text = await ClipboardTextAsync();
+            if (text.Length > 0)
+            {
+                await PasteChatTextAsync(text, baseline, start, replaced);
+            }
+        }
+        catch (Exception ex)
+        {
+            App.Log("MSG 粘贴换图没成：" + ex.GetType().Name + " 0x" + ex.HResult.ToString("X8"));
+        }
+    }
+
+    /// <summary>
+    /// 控件如果没吃 <c>Handled</c>、照旧把字面码粘了一遍，把那一截删掉，免得按段插出两份。
+    /// 只认「文档确实变了 + 落点处正是刚粘的文本 + 长度差也对得上」三个条件，识别不了就原样往下走，
+    /// 绝不误删用户原有文字（单看长度差会碰上「选中 N 字、粘贴 N 字」这种巧合）。
+    /// 放在图片预热之后、插入之前最后一刻检查：控件的默认粘贴有可能到这一步才落地。
+    /// </summary>
+    private void UndoDefaultPaste(string text, string baseline, int start, int replaced)
+    {
+        string normalized = text.Replace("\r\n", "\r").Replace('\n', '\r');
+        ChatInput.Document.GetText(TextGetOptions.None, out string now);
+        if (now == baseline)   // Handled 生效时文档没动，整段跳过
+        {
+            return;
+        }
+
+        ITextSelection caret = ChatInput.Document.Selection;
+        if (start + text.Length <= now.Length
+            && now.Length - baseline.Length == text.Length - replaced
+            && string.CompareOrdinal(now, start, text, 0, text.Length) == 0)
+        {
+            caret.SetRange(start, start + text.Length);
+            caret.SetText(TextSetOptions.None, string.Empty);
+        }
+        else if (start + normalized.Length <= now.Length
+                 && now.Length - baseline.Length == normalized.Length - replaced
+                 && string.CompareOrdinal(now, start, normalized, 0, normalized.Length) == 0)
+        {
+            caret.SetRange(start, start + normalized.Length);
+            caret.SetText(TextSetOptions.None, string.Empty);
+        }
+    }
+
+    /// <summary>按 <see cref="EmojiText"/> 那一份判据切段：码换成图，其余文字整段插入，不吞字。</summary>
+    private async Task PasteChatTextAsync(string text, string baseline, int start, int replaced)
+    {
+        // 先扫一遍，把这一发要用的表情图并行热好：首次粘贴不必逐枚等网络，
+        // 也免得 InsertEmojiAsync 在"图取不到"时静默 return、把那个码整枚吞掉。
+        var hits = new List<(int Start, int End, EmojiItem Item)>();
+        for (int i = 0; i < text.Length;)
+        {
+            if (text[i] == '['
+                && EmojiText.TryEmojiAt(text, i, out int close, out string code, out string url))
+            {
+                // record 是值相等：码与图地址都对得上表里那一条，IndexOf 认得出。
+                hits.Add((i, close + 1, new EmojiItem(code, url)));
+                i = close + 1;
+                continue;
+            }
+
+            i++;
+        }
+
+        var loads = new Task<byte[]?>[hits.Count];
+        for (int k = 0; k < hits.Count; k++)
+        {
+            loads[k] = EmojiImage.LoadPngAsync(hits[k].Item.ImageUrl);
+        }
+
+        byte[]?[] pngs = await Task.WhenAll(loads);
+
+        UndoDefaultPaste(text, baseline, start, replaced);
+
+        int plain = 0;
+        for (int k = 0; k < hits.Count; k++)
+        {
+            (int hitStart, int hitEnd, EmojiItem item) = hits[k];
+            if (hitStart > plain)
+            {
+                InsertPastedRun(text[plain..hitStart]);
+            }
+
+            if (pngs[k] is not null)
+            {
+                await InsertEmojiAsync(item, pngs[k]);   // 直接复用预热好的字节
+            }
+            else
+            {
+                InsertPastedRun(item.Code);     // 图取不到就留字面码，绝不吞字
+            }
+
+            plain = hitEnd;
+        }
+
+        if (plain < text.Length)
+        {
+            InsertPastedRun(text[plain..]);
+        }
+
+        UpdateSendState();
+    }
+
+    /// <summary>文字段原样插入选区。剪贴板的 \r\n / \n 在文档里都是段落符 \r，别把 \n 单独塞进去。
+    /// 插完必须把选区收起到文字末尾：ITextRange::SetText 之后范围仍盖着刚插入的文字，
+    /// 不收起的话下一枚表情的 InsertImage 会把它整个替换掉（11-14 实测「粘 666[色] 只剩表情」）。</summary>
+    private void InsertPastedRun(string text)
+    {
+        ITextSelection selection = ChatInput.Document.Selection;
+        int start = selection.StartPosition;
+        string run = text.Replace("\r\n", "\r").Replace('\n', '\r');
+        selection.SetText(TextSetOptions.None, run);
+        int end = start + run.Length;
+        selection.SetRange(end, end);
+    }
+#endif
 
     /// <summary>
     /// 一次退格删掉一枚表情。图（U+FFFC）与紧跟它右边的透明标签是**两枚字符**，控件自己只会先吃掉
