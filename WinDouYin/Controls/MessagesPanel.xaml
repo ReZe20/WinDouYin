@@ -150,9 +150,13 @@
                                 <TextBlock Text="{x:Bind ReviewAuthor}"
                                            Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <!-- 评论原文里同样会带官方表情码（用户 10-31 点名的就是这一处）：走 EmojiText 换图。 -->
+                                <!-- 评论原文里同样会带官方表情码（用户 10-31 点名的就是这一处）：走 EmojiText 换图。
+                                     分享卡整张是按钮，卡内文字一律不可框选（RichTextBlock 默认是可选的，
+                                     拖一下就出蓝底选中，还会把整行的右键菜单吃掉）——与正文同口径。 -->
                                 <RichTextBlock controls:EmojiText.Text="{x:Bind ReviewText}"
+                                               controls:EmojiText.BaselineOffset="4"
                                                TextWrapping="Wrap"
+                                               IsTextSelectionEnabled="False"
                                                Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                 <!-- 评论配图最多一张（报文里 comment_url 只给一组 url_list），所以直接摆一枚 Image。
                                      原先那是 ItemsControl：把数组/IReadOnlyList 交上 ItemsSource 会被投影层拒掉
@@ -177,10 +181,13 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Spacing="2"
                                             VerticalAlignment="Center">
-                                    <!-- 分享卡的标题同样可能带官方表情码：走 EmojiText 换图，别按字面量排。 -->
+                                    <!-- 分享卡的标题同样可能带官方表情码：走 EmojiText 换图，别按字面量排。
+                                         同卡内评论原文一样，按钮里的文字不开放框选。 -->
                                     <RichTextBlock controls:EmojiText.Text="{x:Bind ShareTitle}"
+                                                   controls:EmojiText.BaselineOffset="4"
                                                    MaxLines="2"
                                                    TextWrapping="Wrap"
+                                                   IsTextSelectionEnabled="False"
                                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                     <TextBlock Text="{x:Bind ShareSubtitle}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
@@ -243,13 +250,20 @@
                             HorizontalAlignment="{x:Bind AttachmentAlign}"
                             Visibility="{x:Bind BodyCardVisibility}">
                         <StackPanel Spacing="6">
-                            <!-- 正文不可选中：RichTextBlock 一开选区，右键就被它自带的原生菜单（全选/复制）吃掉，
-                                 整行的操作菜单再也进不来（10-29 实测：右键只出「全选 Ctrl+A」那一格）。
-                                 要复制走菜单里那枚「复制」，与官网私信的口径一致。 -->
+                            <!-- 正文要能拖选（用户 11-14：正常对话气泡内容要可以框选）——分享卡那类卡片文字
+                                 仍然一律不可选。代价照 10-29 实测记着：RichTextBlock 一开选区，右键落在文字上
+                                 就是它自带的文本菜单（全选/复制所选），整行那张操作菜单得从卡片空白处、时间或
+                                 头像上右键才进得来；整行菜单的「复制」复制的是整条原文，不是选中的那一截。 -->
+                            <!-- BaselineOffset=4：18 DIP 的官方表情图默认整枚悬在基线上方，比 14 号正文
+                                 高出一截；与输入框 InsertImage 的 ascent=14 对齐，把图往下挪 4 DIP
+                                 （只平移渲染，行内框与折行不变）。聊天面板里另三处正文同口径。 -->
                             <RichTextBlock controls:EmojiText.Text="{x:Bind Text}"
+                                           controls:EmojiText.BaselineOffset="4"
+                                           controls:EmojiText.CopyAsCode="True"
+                                           Loaded="OnChatBodyLoaded"
                                            Visibility="{x:Bind TextVisibility}"
                                            TextWrapping="Wrap"
-                                           IsTextSelectionEnabled="False"
+                                           IsTextSelectionEnabled="True"
                                            FontSize="14"
                                            LineHeight="20"
                                            Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
@@ -306,9 +320,13 @@
                                 HorizontalAlignment="{x:Bind AttachmentAlign}"
                                 Visibility="{x:Bind RecallBubbleVisibility}">
                         <Border Style="{StaticResource ChatBodyCardStyle}">
+                            <!-- 撤回展开的原文也是同一张正文气泡，框选口径与上面的正文一致。 -->
                             <RichTextBlock controls:EmojiText.Text="{x:Bind RecallOriginalText}"
+                                           controls:EmojiText.BaselineOffset="4"
+                                           controls:EmojiText.CopyAsCode="True"
+                                           Loaded="OnChatBodyLoaded"
                                            TextWrapping="Wrap"
-                                           IsTextSelectionEnabled="False"
+                                           IsTextSelectionEnabled="True"
                                            FontSize="14"
                                            LineHeight="20"
                                            Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
@@ -321,9 +339,10 @@
                             <FontIcon Glyph="&#xE711;" FontSize="12" />
                         </Button>
                     </StackPanel>
-                    <!-- 时间统一一行放在消息下面，跟着自己/对方贴边。 -->
+                    <!-- 时间统一一行放在消息下面，跟着自己/对方贴边。连续几条撞上同一分钟只留一条：
+                         TimeVisibility 会在行集合变动后被重算，所以这一格要 OneWay 跟着刷新。 -->
                     <TextBlock Text="{x:Bind TimeText}"
-                               Visibility="{x:Bind TimeVisibility}"
+                               Visibility="{x:Bind TimeVisibility, Mode=OneWay}"
                                HorizontalAlignment="{x:Bind AttachmentAlign}"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
@@ -503,13 +522,20 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Text="{x:Bind Preview}"
-                                                       Style="{StaticResource CaptionTextBlockStyle}"
-                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                       TextWrapping="NoWrap"
-                                                       MaxLines="1"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       VerticalAlignment="Center" />
+                                            <!-- 摘要里也会带官方表情码：走 EmojiText 换成行内图，别按字面量排。
+                                                 RichTextBlock 不认 TargetType=TextBlock 的 Caption 样式，字号照它
+                                                 的 Caption 值显式给（12）；图比正文那档收小些、基线照小字下沉，
+                                                 免得把钉死 72 高的会话行撑开。整行是列表项，文字不开放框选。 -->
+                                            <RichTextBlock controls:EmojiText.Text="{x:Bind Preview}"
+                                                           controls:EmojiText.InlineSize="14"
+                                                           controls:EmojiText.BaselineOffset="3"
+                                                           FontSize="12"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                           TextWrapping="NoWrap"
+                                                           MaxLines="1"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           IsTextSelectionEnabled="False"
+                                                           VerticalAlignment="Center" />
                                             <Border Grid.Column="1"
                                                     MinWidth="16"
                                                     Height="16"

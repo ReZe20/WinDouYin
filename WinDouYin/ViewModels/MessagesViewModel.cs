@@ -238,7 +238,8 @@ public enum ChatKind
 /// 聊天窗里的一条消息。正文 JSON 按消息类型拆成：文本（含 [码] → 表情图）、表情包、
 /// 图片、分享卡片、系统提示；界面按可见性挑一种画。界面是「会话行」——没有彩色气泡，
 /// 但文字与引用一起装进系统卡片框住；头像与名字只在一次连续发言的第一条出现，
-/// 时间每条都出、统一一行放在消息下面；对方在左、自己在右，自己的名字用系统 Accent 标出。
+/// 时间统一一行放在消息下面，但连续几条显示同一个时间（分钟粒度、不含秒）时只留最底下那条
+/// （由 <c>MergeChatTimes</c> 在行集合变动后统一重算）；对方在左、自己在右，自己的名字用系统 Accent 标出。
 /// </summary>
 public sealed partial class ChatMessageRow : INotifyPropertyChanged
 {
@@ -301,8 +302,9 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         long timeMs = TimeOf(message);
         SourceTimeMs = timeMs;
         SourceSenderUid = message.SenderUid;
-        // 时间不再跟着发言头分组，每条消息下面都出一行（系统提示本来就没有时间）；
-        // 还没拿到回执的那条先不出时间，位置留给"发送中"圈。
+        // 时间不跟发言头分组：系统提示本来就没有时间，还没拿到回执的那条先让位给"发送中"圈。
+        // 这里只定"能不能出时间"；连续几条撞上同一个显示时间要合并成一枚，由 VM 的
+        // MergeChatTimes 在行集合变了之后统一收（那时才看得到后面的行）。
         TimeText = IsSystem ? string.Empty : FormatTime(timeMs);
         SendingVisibility = sending ? Visibility.Visible : Visibility.Collapsed;
         TimeVisibility = !sending && TimeText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -554,7 +556,28 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
 
     public string TimeText { get; }
 
-    public Visibility TimeVisibility { get; }
+    /// <summary>时间那一行的可见性：行集合变动后由 VM 重算（合并重复时间），所以是一枚活属性。</summary>
+    public Visibility TimeVisibility
+    {
+        get => _timeVisibility;
+        private set
+        {
+            if (_timeVisibility == value)
+            {
+                return;
+            }
+
+            _timeVisibility = value;
+            Notify(nameof(TimeVisibility));
+        }
+    }
+
+    private Visibility _timeVisibility = Visibility.Collapsed;
+
+    /// <summary>这行有没有资格出时间：系统提示没有时间文本，发送中的那行让位给 ProgressRing。</summary>
+    internal bool TimeEligible => TimeText.Length > 0 && SendingVisibility != Visibility.Visible;
+
+    internal void SetTimeVisible(bool visible) => TimeVisibility = visible ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>还在等发送回执：时间那行换成 ProgressRing。</summary>
     public Visibility SendingVisibility { get; }
@@ -3027,6 +3050,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 ChatRows.RemoveAt(i);
             }
         }
+
+        MergeChatTimes();
     }
 
     /// <summary>
@@ -3339,6 +3364,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 previous = ChatMessageRow.TimeOf(message);
                 previousSender = message.SenderUid;
             }
+
+            MergeChatTimes();   // 这一批新消息直接 Add，没走 AppendChatRow，自己补一次合并
 
             // 空会话第一次来消息：把"还没有消息"那层空态收掉
             if (_chatStatus.Length > 0)
@@ -3715,6 +3742,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             else
             {
                 ChatRows.RemoveAt(original);
+                MergeChatTimes();
             }
             if (!message.IsMine && message.SenderSecUid.Length > 0
                 && !_chatUsers.ContainsKey(message.SenderSecUid) && _chat.Type == 2)
@@ -3826,6 +3854,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         long previous = index > 0 ? ChatMessageRow.TimeOf(_chatMessages[index - 1]) : 0;
         string previousSender = index > 0 ? _chatMessages[index - 1].SenderUid : string.Empty;
         ChatRows.Add(CreateRow(message, group, previous, previousSender));
+        MergeChatTimes();
         return true;
     }
 
@@ -3993,6 +4022,31 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <summary>给发送行留一句话（选图/粘图这类界面侧失败也用同一处显示，不另起提示）。</summary>
     public void NoteSendStatus(string note) => SetSendNote(note);
 
+    /// <summary>
+    /// 合并重复时间：连续几条显示的时间文本一样就只留一枚，放在这一组最底下那条下面。
+    /// <para>判据用 <see cref="ChatMessageRow.TimeText"/> 而不是消息的毫秒时间戳——FormatTime 只到
+    /// 分钟（HH:mm / 昨天 HH:mm / M月d日 HH:mm）、不含秒，所以同一分钟内相差几十秒的几条也算重复；
+    /// 反过来跨天、跨月的同一钟点文本不同，不会被误合。</para>
+    /// 从后往前走：后一条（有资格出时间的）与自己同文本就收起自己，不同就自己出；
+    /// 系统提示与"发送中"占位不出时间，也不打断这一组。行集合任何一次增删改都要重跑一遍
+    /// （撤回/删除摘掉组里第一条时，得把剩下那条的这一枚时间补回来）。
+    /// </summary>
+    private void MergeChatTimes()
+    {
+        string laterTime = string.Empty;
+        for (int i = ChatRows.Count - 1; i >= 0; i--)
+        {
+            ChatMessageRow row = ChatRows[i];
+            if (!row.TimeEligible)
+            {
+                continue;
+            }
+
+            row.SetTimeVisible(row.TimeText != laterTime);
+            laterTime = row.TimeText;
+        }
+    }
+
     private void RebuildChatRows()
     {
         ChatRows.Clear();
@@ -4028,6 +4082,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
 
         ApplyPeerRead();   // 整表重铺会把「已读」章一起冲掉，按手上那个已读位补盖一次
+        MergeChatTimes();
     }
 
     /// <summary>
@@ -4039,6 +4094,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         long previous = ChatRows.Count > 0 ? ChatRows[^1].SourceTimeMs : 0;
         string previousSender = ChatRows.Count > 0 ? ChatRows[^1].SourceSenderUid : string.Empty;
         ChatRows.Add(CreateRow(message, group, previous, previousSender));
+        MergeChatTimes();   // 新贴一条若与上一条同分钟，上一条那枚时间要让给这条
         ApplyPeerRead();   // 新贴一条，「已读」章要跟着挪到最后一条自己发的上面
     }
 
@@ -4049,6 +4105,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         long previous = at > 0 ? ChatRows[at - 1].SourceTimeMs : 0;
         string previousSender = at > 0 ? ChatRows[at - 1].SourceSenderUid : string.Empty;
         ChatRows[at] = CreateRow(message, group, previous, previousSender);
+        MergeChatTimes();
         ApplyPeerRead();
     }
 
@@ -4075,6 +4132,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         if (at >= 0)
         {
             ChatRows.RemoveAt(at);
+            MergeChatTimes();
         }
     }
 
