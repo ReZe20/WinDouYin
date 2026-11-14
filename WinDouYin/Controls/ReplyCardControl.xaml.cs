@@ -72,6 +72,9 @@ public sealed partial class ReplyCardControl : UserControl
         }
     }
 
+    /// <summary>点折叠提示：放开这条回复的全文，赞踩状态不动。</summary>
+    private void OnFoldClick(object sender, RoutedEventArgs e) => Row?.ExpandFold();
+
     private void OnExpandClick(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is CommentReplyRowViewModel reply)

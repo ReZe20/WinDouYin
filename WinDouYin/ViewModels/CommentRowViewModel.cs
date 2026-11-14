@@ -142,6 +142,34 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
     /// <summary>当前会话踩没踩过（<c>user_buried</c>）。与赞互斥——官方那发就是两个状态一起算的。</summary>
     public bool Buried => _buried;
 
+    private bool _foldExpanded;
+
+    /// <summary>折叠提示文案（一级评论与回复共用）。</summary>
+    internal const string FoldText = "该评论已折叠 · 点击展开";
+
+    /// <summary>踩过的评论整条折成一行提示；点过"展开"就临时放开，踩态不变。</summary>
+    public bool IsFolded => _buried && !_foldExpanded;
+
+    public Visibility FoldVisibility => IsFolded ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>头像、昵称、正文、尾注、回复区在折叠时一起隐藏，整张卡只剩提示那一行。</summary>
+    public Visibility ContentVisibility => IsFolded ? Visibility.Collapsed : Visibility.Visible;
+
+    public string FoldLabel => FoldText;
+
+    /// <summary>点折叠提示：只放开这一条的显示，不动赞踩状态；再点一次踩会重新折上。</summary>
+    public void ExpandFold()
+    {
+        if (!_buried || _foldExpanded)
+        {
+            return;
+        }
+
+        _foldExpanded = true;
+        Notify(nameof(FoldVisibility));
+        Notify(nameof(ContentVisibility));
+    }
+
     /// <summary>官方评论状态（1 正常；分享门控照官方 <c>![5,1].includes(status)</c>）。报文没带时按 1。</summary>
     public int Status => _status;
 
@@ -191,6 +219,7 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
                 }
 
                 _buried = true;
+                _foldExpanded = false;      // 每次点踩都重新折上（哪怕上次展开过）
                 break;
             default:
                 if (!_buried)
@@ -204,6 +233,8 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
 
         Notify(nameof(Liked));
         Notify(nameof(Buried));
+        Notify(nameof(FoldVisibility));
+        Notify(nameof(ContentVisibility));
         Notify(nameof(LikeLabel));
     }
 
@@ -218,6 +249,8 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
         _digg = state.Digg;
         Notify(nameof(Liked));
         Notify(nameof(Buried));
+        Notify(nameof(FoldVisibility));
+        Notify(nameof(ContentVisibility));
         Notify(nameof(LikeLabel));
     }
 
@@ -503,6 +536,30 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
     /// <summary>当前会话踩没踩过（<c>user_buried</c>）；与赞互斥。</summary>
     public bool Buried => _buried;
 
+    private bool _foldExpanded;
+
+    /// <summary>踩过的回复整条折成一行提示；点过"展开"就临时放开，踩态不变。</summary>
+    public bool IsFolded => _buried && !_foldExpanded;
+
+    public Visibility FoldVisibility => IsFolded ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility ContentVisibility => IsFolded ? Visibility.Collapsed : Visibility.Visible;
+
+    public string FoldLabel => CommentRowViewModel.FoldText;
+
+    /// <summary>点折叠提示：只放开这一条的显示，不动赞踩状态。</summary>
+    public void ExpandFold()
+    {
+        if (!_buried || _foldExpanded)
+        {
+            return;
+        }
+
+        _foldExpanded = true;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FoldVisibility)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ContentVisibility)));
+    }
+
     /// <summary>官方评论状态（1 正常；分享门控照官方）。报文没带时按 1。</summary>
     public int Status => _status;
 
@@ -549,6 +606,7 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
                 }
 
                 _buried = true;
+                _foldExpanded = false;      // 每次点踩都重新折上（哪怕上次展开过）
                 break;
             default:
                 if (!_buried)
@@ -562,6 +620,8 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
 
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Liked)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Buried)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FoldVisibility)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ContentVisibility)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LikeLabel)));
     }
 
@@ -576,6 +636,8 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
         _digg = state.Digg;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Liked)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Buried)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FoldVisibility)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ContentVisibility)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LikeLabel)));
     }
 
