@@ -944,6 +944,8 @@ public sealed partial class MainWindow : Window
 
         MessagesSplit.IsPaneOpen = false;
         MessagesLayer.Reset();
+        // 换号/登录/退出：头像角标的消息数按新号重取一遍（未登录会自己跳过，清空那一路在 Reset 里）
+        _ = MessagesLayer.PrepareBadgeAsync();
         _noticesFlyout?.Hide();
 
         // 池里的 Enabled 详情页（关系列表等）还挂着上一个号的名单，一律丢掉；

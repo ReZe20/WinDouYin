@@ -1,7 +1,9 @@
 
-using WinDouYin.Contracts;
+using System.ComponentModel;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using WinDouYin.Contracts;
 using WinDouYin.ViewModels;
 
 namespace WinDouYin.Controls;
@@ -13,9 +15,48 @@ namespace WinDouYin.Controls;
 /// 已保存的账号在那页点谁切谁，列表最后一项"添加账号"喊宿主开登录框，
 /// "退出登录"先弹绑在按钮自己的确认 Flyout，确认后才只清当前号，其他号留在档案里等下一次点回来。
 /// </summary>
-public sealed partial class AccountBadge : UserControl
+public sealed partial class AccountBadge : UserControl, INotifyPropertyChanged
 {
+    private const int NoticesPollSeconds = 60;
+
+    private DispatcherQueueTimer? _noticesTimer;
+
     public SettingsViewModel ViewModel { get; } = ((App)Application.Current).ViewModel;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>头像右上角那枚角标：消息未读 + 通知未读。</summary>
+    public int UnreadTotal => ViewModel.MessagesVM.TotalUnread + ViewModel.NoticesVM.UnreadTotal;
+
+    /// <summary>角标字面：到 99 就停，三位数不能把胶囊越拉越长。</summary>
+    public string UnreadText => Cap(UnreadTotal);
+
+    public Visibility UnreadVisibility => UnreadTotal > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>账号菜单「消息」那一项的角标：只算会话未读，不含通知。</summary>
+    public string MessagesUnreadText => Cap(ViewModel.MessagesVM.TotalUnread);
+
+    public Visibility MessagesUnreadVisibility =>
+        ViewModel.MessagesVM.TotalUnread > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>账号菜单「通知」那一项的角标：只算互动通知未读。</summary>
+    public string NoticesUnreadText => Cap(ViewModel.NoticesVM.UnreadTotal);
+
+    public Visibility NoticesUnreadVisibility =>
+        ViewModel.NoticesVM.UnreadTotal > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    private static string Cap(int value) => value > 99 ? "99+" : value.ToString();
+
+    private void NotifyUnread()
+    {
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(UnreadTotal)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(UnreadText)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(UnreadVisibility)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(MessagesUnreadText)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(MessagesUnreadVisibility)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NoticesUnreadText)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NoticesUnreadVisibility)));
+    }
 
     public string AccountTip => Strings.Get("TitleBar_Account");
 
@@ -28,7 +69,7 @@ public sealed partial class AccountBadge : UserControl
     /// <summary>账号页标题。</summary>
     public string ChooseAccountTitle => Strings.Get("AccountFlyout_ChooseAccount");
 
-    /// <summary>列表最后一项"添加账号"的字面：复用 resw 那枚 Button 文案键（与 UpdateNoticesLabel 同口径）。</summary>
+    /// <summary>列表最后一项"添加账号"的字面：复用 resw 那枚 Button 文案键。</summary>
     public string AddAccountLabel => Strings.Get("AccountFlyout_Add/Content");
 
     /// <summary>菜单里"登录"被按了就喊宿主把居中登录面板弹出来。</summary>
@@ -56,14 +97,48 @@ public sealed partial class AccountBadge : UserControl
         // 菜单内容跟着登录态走：开的那一刻现算，省得为两种状态各养一套绑定
         AccountFlyout.Opening += (_, _) => SyncMenuState();
 
-        // 面板里那一发已标已读后未读数会归零（通知接口的回包），菜单关着也要把「通知（N）」改对
+        // 头像与账号菜单里那两枚角标共用同一份未读账：消息/通知任何一路变了都重算。
         ViewModel.NoticesVM.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(NoticesViewModel.UnreadTotal))
             {
-                UpdateNoticesLabel();
+                NotifyUnread();
             }
         };
+        ViewModel.MessagesVM.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MessagesViewModel.TotalUnread))
+            {
+                NotifyUnread();
+            }
+        };
+
+        // 通知没有推送长连接：登录态下每分钟取一次未读（与桌面通知服务同一节奏），首帧先取一次。
+        Loaded += (_, _) =>
+        {
+            if (_noticesTimer is null)
+            {
+                _noticesTimer = DispatcherQueue.CreateTimer();
+                _noticesTimer.Interval = TimeSpan.FromSeconds(NoticesPollSeconds);
+                _noticesTimer.IsRepeating = true;
+                _noticesTimer.Tick += async (_, _) => await RefreshNoticesAsync();
+            }
+
+            _noticesTimer.Start();
+            _ = RefreshNoticesAsync();
+        };
+        Unloaded += (_, _) => _noticesTimer?.Stop();
+    }
+
+    private async Task RefreshNoticesAsync()
+    {
+        if (!ViewModel.LoginVM.IsLoggedIn)
+        {
+            return;
+        }
+
+        await ViewModel.NoticesVM.RefreshUnreadAsync();
+        NotifyUnread();   // 数没变也重算一次：登录后第一次要把角标从"无"翻出来
     }
 
     private void SyncMenuState()
@@ -81,11 +156,10 @@ public sealed partial class AccountBadge : UserControl
         FlyoutLogin.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         FlyoutSignOut.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
 
-        // 开菜单顺手把未读数取新（原来的顶栏铃铛角标就靠这一下），回来再改一次字面
-        UpdateNoticesLabel();
+        // 开菜单顺手把通知未读取新：菜单里那枚角标等这一发回来再翻
         if (on)
         {
-            _ = RefreshNoticesLabelAsync();
+            _ = RefreshNoticesAsync();
         }
     }
 
@@ -105,22 +179,6 @@ public sealed partial class AccountBadge : UserControl
     }
 
     private void OnAccountsBackClick(object sender, RoutedEventArgs e) => ShowMainPanel();
-
-    /// <summary>「通知」后面跟上未读数（超过 99 写 99+），没有就不带。</summary>
-    private void UpdateNoticesLabel()
-    {
-        string label = Strings.Get("AccountFlyout_Notices/Content");
-        int unread = ViewModel.NoticesVM.UnreadTotal;
-        FlyoutNotices.Content = unread > 0
-            ? label + "（" + ViewModel.NoticesVM.UnreadText + "）"
-            : label;
-    }
-
-    private async Task RefreshNoticesLabelAsync()
-    {
-        await ViewModel.NoticesVM.RefreshUnreadAsync();
-        UpdateNoticesLabel();
-    }
 
     private void OnFlyoutMessages(object sender, RoutedEventArgs e)
     {
