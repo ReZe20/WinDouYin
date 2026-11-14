@@ -14,10 +14,12 @@ using WinDouYin.Views;
 namespace WinDouYin.ViewModels;
 
 /// <summary>消息列表里的一行：头像 + 会话名 + 最后一条摘要 + 相对时间 +（有未读时）右上角那枚红点数字。</summary>
-public sealed class MessageRow
+public sealed partial class MessageRow : INotifyPropertyChanged
 {
     /// <summary>红点上的数字过百就写「99+」（官方那格也是这么截的）。</summary>
     private const int UnreadCap = 99;
+
+    private StreakBadge? _streak;
 
     public MessageRow(ImConversation conversation)
     {
@@ -32,16 +34,42 @@ public sealed class MessageRow
         Initials = Title[..1];
         Unread = conversation.Unread;
         UnreadText = Unread > UnreadCap ? UnreadCap + "+" : Unread.ToString();
-        Streak = conversation.Streak is { } streak ? new StreakBadge(streak) : null;
+        Streak = conversation.Streak is { } streak ? new StreakBadge(streak, conversation.Id) : null;
     }
 
+    public event PropertyChangedEventHandler? PropertyChanged;
+
     /// <summary>点进去聊天要用的原始会话（ticket、short id、对端资料都在里面）。</summary>
-    public ImConversation Conversation { get; }
+    public ImConversation Conversation { get; private set; }
 
     /// <summary>昵称旁那枚火花（连续聊天天数）；没有当前档时为 null。</summary>
-    public StreakBadge? Streak { get; }
+    public StreakBadge? Streak
+    {
+        get => _streak;
+        private set
+        {
+            _streak = value;
+            Notify(nameof(Streak));
+            Notify(nameof(StreakVisibility));
+        }
+    }
 
     public Visibility StreakVisibility => Streak?.Visibility ?? Visibility.Collapsed;
+
+    /// <summary>火花重认回来：只换徽记（行还在原处，列表不重铺）。</summary>
+    internal void ApplyStreak(ImConversation fresh)
+    {
+        if (Equals(fresh.Streak, Conversation.Streak))
+        {
+            return;
+        }
+
+        Conversation = fresh;
+        Streak = fresh.Streak is { } streak ? new StreakBadge(streak, fresh.Id) : null;
+    }
+
+    private void Notify(string name) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
     public string Title { get; }
 
@@ -101,25 +129,12 @@ public sealed class MessageRow
 }
 
 /// <summary>
-/// 昵称旁那枚火花（连续聊天天数）。画法照官网 commonStreak：图标取官方静态资源（按等级换色），
-/// 字色取官方默认表；灰、待重燃、可点亮这几档没有品牌色，字走系统三级色，
+/// 昵称旁那枚火花（连续聊天天数）。图标用 WinUI3 的 Segoe Fluent 字形 ECAD（火焰），
+/// 填充色与字色同一张官方表：有品牌色的档填品牌色；灰、待重燃、可点亮退回系统三级色，
 /// <c>text_styles=label</c> 的再套一层淡胶囊底（官方是右半边圆角的 17 高小块）。
 /// </summary>
 public sealed class StreakBadge
 {
-    private const string IconRoot = "https://p3.douyinpic.com/aweme-client-static-resource/";
-
-    private static readonly Dictionary<string, string> IconUrls = new(StringComparer.Ordinal)
-    {
-        ["normal"] = IconRoot + "chat_days_normal_3140%403x.png~tplv-obj.image",
-        ["gray"] = IconRoot + "chat_days_disable_3140%403x.png~tplv-obj.image",
-        ["green"] = IconRoot + "chat_days_green_3140%403x.png~tplv-obj.image",
-        ["purple"] = IconRoot + "chat_days_purple_3140%403x.png~tplv-obj.image",
-        ["blue"] = IconRoot + "chat_days_blue_3140%403x.png~tplv-obj.image",
-        ["closeFriend"] = IconRoot + "chat_days_closeFriend_3140%403x.png~tplv-obj.image",
-        ["new_friend"] = IconRoot + "new_friend%403x.png~tplv-obj.image",
-    };
-
     /// <summary>官方 im_streak_text_color_config 的默认表；gray / to_recover / guide 不在表里，退回三级色。</summary>
     private static readonly Dictionary<string, Windows.UI.Color> TextColors = new(StringComparer.Ordinal)
     {
@@ -131,18 +146,22 @@ public sealed class StreakBadge
         ["new_friend"] = Microsoft.UI.ColorHelper.FromArgb(0xFF, 0x51, 0xB1, 0x54),
     };
 
-    public StreakBadge(ImStreak streak)
+    public StreakBadge(ImStreak streak, string ownerId)
     {
-        // 灰档与待重燃档不管 level 写什么，官网都退回那枚灰色图标（getIconUrl 的 fallback）。
-        bool gray = streak.State is 2 or 3;
-        string iconUrl = gray
-            ? IconUrls["gray"]
-            : IconUrls.TryGetValue(streak.Level, out string? url) ? url : IconUrls["normal"];
-        Icon = MessageRow.ImageOf(iconUrl);
+        Source = streak;
+        OwnerId = ownerId;
+        // 灰档与待重燃档不管 level 写什么，官网都退回灰图标与三级色（getIconUrl 的 fallback）；
+        // guide「可点亮」也还没点着，图标同样走灰的那一档。
+        bool gray = streak.State is 2 or 3 || string.Equals(streak.Level, "guide", StringComparison.Ordinal);
         Text = streak.Text;
         Visibility = Visibility.Visible;
-        // 只认亮着的那档（state 1）；灰/待重燃本来就是没点亮，guide「可点亮」也还没点着。
-        IsLit = !gray && streak.State == 1 && !string.Equals(streak.Level, "guide", StringComparison.Ordinal);
+
+        // 图标不跟字色的 label 档走：label 只说明字要小号，亮着的火花仍按等级填品牌色。
+        if (!gray)
+        {
+            IconBrush = new SolidColorBrush(
+                TextColors.TryGetValue(streak.Level, out Windows.UI.Color icon) ? icon : TextColors["normal"]);
+        }
 
         if (!gray && !streak.Label && TextColors.TryGetValue(streak.Level, out Windows.UI.Color color))
         {
@@ -159,15 +178,19 @@ public sealed class StreakBadge
         }
     }
 
-    public ImageSource? Icon { get; }
+    /// <summary>这枚徽记属于哪条会话：列表容器回收换行时，界面据此只对同一条会话的火花做过渡。</summary>
+    public string OwnerId { get; }
+
+    /// <summary>原始档位数据：换徽记时用它判断火花是否真的变了。</summary>
+    public ImStreak Source { get; }
 
     public string Text { get; }
 
-    /// <summary>真点着了的火花（发消息能不能把它点亮，看的是这一格）。</summary>
-    public bool IsLit { get; }
-
     /// <summary>有品牌色的档才给这枚刷子；灰/标签档留 null，XAML 用系统三级色画。</summary>
     public Brush? TextBrush { get; }
+
+    /// <summary>字形填充色：灰/待重燃/可点亮留 null 走三级色，其余按等级品牌色（未知等级退回 normal）。</summary>
+    public Brush? IconBrush { get; }
 
     public Visibility Visibility { get; }
 
@@ -176,6 +199,11 @@ public sealed class StreakBadge
     public Visibility PlainVisibility { get; } = Visibility.Collapsed;
 
     public Visibility LabelVisibility { get; } = Visibility.Collapsed;
+
+    public Visibility IconVisibility => IconBrush is null ? Visibility.Collapsed : Visibility.Visible;
+
+    /// <summary>没有品牌色的档（灰/待重燃/可点亮）：字形走系统三级色。</summary>
+    public Visibility NeutralIconVisibility => IconBrush is null ? Visibility.Visible : Visibility.Collapsed;
 }
 
 /// <summary>会话行的种类：右键菜单按它摆项（照官网——文字有复制、分享卡有下载、贴纸有表情添加）。</summary>
@@ -1234,6 +1262,21 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <summary>火花重认在飞（一次 ~1MB 的初次同步）：别让连拍叠成几发。</summary>
     private bool _refreshingStreaks;
 
+    /// <summary>发/收消息触发的那一发火花重认：连拍合并成最后一条之后的一发。</summary>
+    private int _streakRefreshVersion;
+
+    private bool _streakRefreshQueued;
+
+    /// <summary>上一发重认落地的时刻（TickCount64）：连拍时两发之间至少隔 <see cref="StreakRefreshMinGapMs"/>。</summary>
+    private long _streakRefreshedAt;
+
+    /// <summary>面板开着才值得为重认火花去拉那 1MB；收起后推送还会来，等重开那一拍再对齐。</summary>
+    private bool _panelOpen;
+
+    /// <summary>头像角标预取的代：只有换号/退出（<see cref="Reset"/>）才抬，面板收起不抬——
+    /// 角标要数，不管面板开没开。</summary>
+    private int _dataGen;
+
     private bool _chatOpen;
     private bool _chatLoading;
     private bool _loadingOlder;
@@ -1326,6 +1369,29 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     public ObservableCollection<MessageRow> Rows { get; } = [];
 
     public ObservableCollection<ChatMessageRow> ChatRows { get; } = [];
+
+    /// <summary>所有会话未读之和（标题栏头像角标的消息数）。由行上的 Unread 现算，
+    /// 只在会话行增删/替换后重算——不要挂 CollectionChanged 逐条算，整表刷新会闪一串中间值。</summary>
+    public int TotalUnread => _totalUnread;
+
+    private int _totalUnread;
+
+    private void RefreshTotalUnread()
+    {
+        int total = 0;
+        foreach (MessageRow row in Rows)
+        {
+            total += row.Unread;
+        }
+
+        if (total == _totalUnread)
+        {
+            return;
+        }
+
+        _totalUnread = total;
+        Notify(nameof(TotalUnread));
+    }
 
     /// <summary>表情包面板当前这一页的格子（最近/收藏/热门/搜索结果共用）。</summary>
     public ObservableCollection<StickerItem> StickerItems => _stickerItems;
@@ -1581,9 +1647,11 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         NotifyState();
         try
         {
-            // 跨过零点就绕开那两分钟缓存：缓存里那版火花还是昨天的
+            // 跨过零点就绕开那两分钟缓存：缓存里那版火花还是昨天的。
+            // 首次装载（_streakDate 还没记过）不强制：启动那发预取已经刚拉过一版，别把 1MB 再来一遍。
             IReadOnlyList<ImConversation> list = await Douyin.Feed.ImConversationsAsync(
-                force: _streakDate != DateOnly.FromDateTime(DateTime.Now), CancellationToken.None);
+                force: _streakDate != DateOnly.MinValue && _streakDate != DateOnly.FromDateTime(DateTime.Now),
+                CancellationToken.None);
             if (WorkStale(gen, "会话列表", startedAt))
             {
                 return;   // finally 照旧把灯关掉，重开时重新拉
@@ -1599,6 +1667,39 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         {
             _isLoading = false;
             NotifyState();
+        }
+    }
+
+    /// <summary>
+    /// 头像角标那一发预取：只认换号/退出抬的 <see cref="_dataGen"/>，面板收没收都接着落账。
+    /// 不能借用 <see cref="LoadAsync"/>：那一路看 <see cref="_paneGen"/>，面板一收，回来的整版会话
+    /// （未读在内）就被当"没有读者"丢掉——角标于是永远等不到启动那一版数。
+    /// 取数与 LoadAsync 共用 Feed 那两分钟缓存；面板若在中途打开，让 LoadAsync 落账，这里不重复铺。
+    /// </summary>
+    public async Task PrefetchUnreadAsync()
+    {
+        if (!Douyin.Feed.IsLoggedIn || _isLoading)
+        {
+            return;
+        }
+
+        int gen = _dataGen;
+        try
+        {
+            // 不做"在飞就跳过"：换号时上一发会被 _dataGen 作废，跳过反而让新号一直等不到数。
+            // 连着的两发由 Feed 的 _imLock 串行、两分钟缓存去重，不会多发网络。
+            IReadOnlyList<ImConversation> list = await Douyin.Feed.ImConversationsAsync(
+                force: false, CancellationToken.None);
+            if (gen != _dataGen || _panelOpen)
+            {
+                return;
+            }
+
+            ApplyConversations(list);
+        }
+        catch (Exception ex)
+        {
+            App.Log("MSG 角标预取失败 · " + ex.Message);
         }
     }
 
@@ -1872,6 +1973,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             if (string.Equals(Rows[i].Conversation.Id, conversationId, StringComparison.Ordinal) && Rows[i].Unread > 0)
             {
                 Rows[i] = new MessageRow(Rows[i].Conversation with { Unread = 0 });
+                RefreshTotalUnread();
                 return;
             }
         }
@@ -1927,6 +2029,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _chatUsers.Clear();
         ChatRows.Clear();
         Rows.Clear();
+        _dataGen++;   // 在飞的角标预取作废
+        RefreshTotalUnread();
         _stickerItems.Clear();
         _stickerStatus = string.Empty;
         _stickerPane = StickerSource.Trending;
@@ -2036,7 +2140,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
             SettlePending(content, 7, serverId, replyTo is null ? null : ReferOf(replyTo));
             TouchPreview(text);
-            RefreshStreakAfterSend();
+            ScheduleStreakRefresh();
             if (replyTo is not null)
             {
                 // 引用条是一次性的：发出去这一发就算用掉了，下一句想再引用得重新点「回复」。
@@ -2097,7 +2201,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
             SettlePending(content, 5, serverId);
             TouchPreview("[表情]");
-            RefreshStreakAfterSend();
+            ScheduleStreakRefresh();
             return true;
         }
         catch (Exception ex)
@@ -2139,7 +2243,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
             AppendOwn(content, 27, serverId, await DecodeLocalPhotoAsync(data));
             TouchPreview("[图片]");
-            RefreshStreakAfterSend();
+            ScheduleStreakRefresh();
             return true;
         }
         catch (Exception ex)
@@ -3196,6 +3300,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 return false;
             }
 
+            ScheduleStreakRefresh();   // 长连接断着时新消息从这里进来：同样重认一次火花
+
             _chatMessages.AddRange(added);
             _ = MarkChatReadAsync();   // 开着聊天窗读到了新消息：顺手报已读（里面自带 3 秒节流）
             _chatMessages.Sort(static (a, b) =>
@@ -3282,6 +3388,12 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 return;
             }
 
+            if (OnlyStreaksChanged(list))
+            {
+                ApplyStreaks(list);   // 只差火花：就地换徽记，别重铺整张列表
+                return;
+            }
+
             ApplyConversations(list);
             NotifyState();
         }
@@ -3310,6 +3422,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
 
         _status = Rows.Count == 0 ? "还没有消息" : string.Empty;
+        RefreshTotalUnread();
 
         if (_chat is { } chat)
         {
@@ -3318,7 +3431,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             if (fresh is not null && !Equals(fresh.Streak, chat.Streak))
             {
                 _chat = chat with { Streak = fresh.Streak };
-                _chatStreak = fresh.Streak is { } streak ? new StreakBadge(streak) : null;
+                _chatStreak = fresh.Streak is { } streak ? new StreakBadge(streak, chat.Id) : null;
                 Notify(nameof(ChatStreak));
                 Notify(nameof(ChatStreakVisibility));
                 Notify(nameof(ChatTitleMaxWidth));
@@ -3327,8 +3440,71 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// 重认一遍火花（只换列表与页头那枚徽记，不碰聊天记录）。两个入口：跨过本地零点由面板的 live 表
-    /// 每拍问一次（同一天直接返回），以及没点亮的会话发完消息后（见 <see cref="RefreshStreakAfterSend"/>）。
+    /// 只把一版会话列表里的火花贴回现有行与页头：行容器的位置、滚动位置、正文都不动，
+    /// 徽记换新后由控件自己做渐隐渐显。新冒出来的会话不在这里补，交给下一版整表刷新。
+    /// </summary>
+    private void ApplyStreaks(IReadOnlyList<ImConversation> list)
+    {
+        _streakDate = DateOnly.FromDateTime(DateTime.Now);
+        var fresh = new Dictionary<string, ImConversation>(StringComparer.Ordinal);
+        foreach (ImConversation conversation in list)
+        {
+            fresh[conversation.Id] = conversation;
+        }
+
+        foreach (MessageRow row in Rows)
+        {
+            if (fresh.TryGetValue(row.Conversation.Id, out ImConversation? updated))
+            {
+                row.ApplyStreak(updated);
+            }
+        }
+
+        if (_chat is { } chat && fresh.TryGetValue(chat.Id, out ImConversation? freshChat)
+            && !Equals(freshChat.Streak, chat.Streak))
+        {
+            _chat = chat with { Streak = freshChat.Streak };
+            _chatStreak = freshChat.Streak is { } streak ? new StreakBadge(streak, chat.Id) : null;
+            Notify(nameof(ChatStreak));
+            Notify(nameof(ChatStreakVisibility));
+            Notify(nameof(ChatTitleMaxWidth));
+        }
+    }
+
+    /// <summary>
+    /// 这一版和现有列表只差火花（顺序、摘要、时间、未读都没变）：交给 <see cref="ApplyStreaks"/> 就地换徽记，
+    /// 不重铺整张列表。文字/未读有任何变化仍走整表刷新。
+    /// </summary>
+    private bool OnlyStreaksChanged(IReadOnlyList<ImConversation> list)
+    {
+        if (list.Count != Rows.Count)
+        {
+            return false;
+        }
+
+        bool any = false;
+        for (int i = 0; i < list.Count; i++)
+        {
+            ImConversation fresh = list[i];
+            ImConversation current = Rows[i].Conversation;
+            if (fresh.Id != current.Id || fresh.Title != current.Title || fresh.Preview != current.Preview ||
+                fresh.LastTimeMs != current.LastTimeMs || fresh.Unread != current.Unread)
+            {
+                return false;
+            }
+
+            if (!Equals(fresh.Streak, current.Streak))
+            {
+                any = true;
+            }
+        }
+
+        return any;
+    }
+
+    /// <summary>
+    /// 重认一遍火花（只换列表与页头那枚徽记，不碰聊天记录、不重铺列表）。两个入口：跨过本地零点由面板的
+    /// live 表每拍问一次（同一天直接返回），以及发/收消息后由 <see cref="ScheduleStreakRefresh"/> 排的那一发。
     /// </summary>
     public async Task RefreshStreaksAsync(bool force)
     {
@@ -3355,8 +3531,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 return;
             }
 
-            ApplyConversations(list);
-            NotifyState();
+            ApplyStreaks(list);
+            _streakRefreshedAt = Environment.TickCount64;
         }
         catch (Exception ex)
         {
@@ -3369,34 +3545,90 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// 刚发出去一条：这枚火花原来没点亮就问一遍服务端——点着没有要它说了算，回执那一拍问还可能读到旧状态。
-    /// 没有火花徽记的会话（群聊等）不发这一问；已经亮着的也不用问，当天天数不会再涨。
+    /// 发出去或收到一条消息：排一发火花重认（点没点亮、天数、等级都可能变）。
+    /// 连拍（自己发 + 推送回显 + 对方连着发）合并成"最后一条之后 1.2 秒"的一发；
+    /// 两发之间至少隔 <see cref="StreakRefreshMinGapMs"/>——一次重认是整包 ~1MB 的会话同步，逐条问会打爆限速。
     /// </summary>
-    private void RefreshStreakAfterSend()
+    private void ScheduleStreakRefresh()
     {
-        if (_chatStreak is not { IsLit: false })
+        if (!_panelOpen || !Douyin.Feed.IsLoggedIn)
         {
             return;
         }
 
-        _ = RefreshStreakAfterSendAsync();
+        _streakRefreshVersion++;
+        if (_streakRefreshQueued)
+        {
+            return;
+        }
+
+        _streakRefreshQueued = true;
+        _ = RunStreakRefreshLoopAsync();
     }
 
-    private async Task RefreshStreakAfterSendAsync()
+    private async Task RunStreakRefreshLoopAsync()
     {
         try
         {
-            // 给服务端一点把状态改过来的时间，太早问会读到没点亮的那一版
-            await Task.Delay(StreakAfterSendDelayMs);
-            await RefreshStreaksAsync(force: true);
+            while (true)
+            {
+                int seen = _streakRefreshVersion;
+                await Task.Delay(StreakRefreshDelayMs);   // 给服务端一点把状态改过来的时间
+                if (seen != _streakRefreshVersion)
+                {
+                    continue;   // 等的时候又来了消息：重新按最后一条计时
+                }
+
+                long sinceLast = Environment.TickCount64 - _streakRefreshedAt;
+                if (sinceLast < StreakRefreshMinGapMs)
+                {
+                    await Task.Delay((int)(StreakRefreshMinGapMs - sinceLast));
+                }
+
+                if (seen != _streakRefreshVersion)
+                {
+                    continue;   // 冷却期间又来了消息：重新计时
+                }
+
+                while (_refreshingStreaks)
+                {
+                    await Task.Delay(200);   // 上一发还在飞：等它落地，别把这一发丢了
+                }
+
+                if (seen != _streakRefreshVersion)
+                {
+                    continue;
+                }
+
+                if (!_panelOpen)
+                {
+                    return;   // 等的时候面板收起了：火花没人看，重开那几拍会补
+                }
+
+                await RefreshStreaksAsync(force: true);
+                if (seen == _streakRefreshVersion)
+                {
+                    return;
+                }
+            }
         }
         catch (Exception ex)
         {
             App.Log("MSG 火花刷新失败 · " + ex.Message);
         }
+        finally
+        {
+            _streakRefreshQueued = false;
+        }
     }
 
-    private const int StreakAfterSendDelayMs = 1200;
+    private const int StreakRefreshDelayMs = 1200;
+
+    /// <summary>连拍时两发重认的最小间隔（一次 ~1MB 的会话同步）。</summary>
+    private const int StreakRefreshMinGapMs = 8000;
+
+    /// <summary>面板开/收（见面板的 OpenAsync/Suspend）：收起后推送还会来，但火花没人看，不排重认。</summary>
+    public void SetPanelOpen(bool open) => _panelOpen = open;
 
     /// <summary>开推送长连接（面板打开、已登录时叫一次）。连不上不影响列表/聊天。**UI 线程调用**。</summary>
     public async Task StartPushAsync()
@@ -3447,6 +3679,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     {
         Remember(message);
         UpdateRowFromPush(message);
+        ScheduleStreakRefresh();   // 收/发一条都可能让火花换档：统一排一发重认（连拍会合并）
 
         if (_chat is null || !string.Equals(_chat.Id, message.ConversationId, StringComparison.Ordinal))
         {
@@ -3555,11 +3788,13 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             if (i == 0)
             {
                 Rows[0] = new MessageRow(updated);
+                RefreshTotalUnread();
                 return;
             }
 
             Rows.RemoveAt(i);
             Rows.Insert(0, new MessageRow(updated));
+            RefreshTotalUnread();
             return;
         }
 

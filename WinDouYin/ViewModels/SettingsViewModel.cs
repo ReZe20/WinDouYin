@@ -34,6 +34,10 @@ public partial class SettingsViewModel : ObservableObject
     /// <summary>右上角通知面板的账（未读角标 + 分页列表）。不落 settings.json，全是服务端读回来的。</summary>
     public NoticesViewModel NoticesVM { get; } = new();
 
+    /// <summary>右侧消息面板的账（会话列表 + 聊天窗）。放全局是因为标题栏头像角标要读它的总未读，
+    /// 面板没开也要有数；面板那一头只是用同一份。</summary>
+    public MessagesViewModel MessagesVM { get; } = new();
+
     /// <summary>
     /// 设置页里那枚"添加账号"喊宿主开登录面板（MCP 接入记录的账号菜单用）。
     /// 页面只报事件、不认识窗口：与标题栏头像格 <c>AddAccountRequested</c> 同一扇门、同一个处理器。

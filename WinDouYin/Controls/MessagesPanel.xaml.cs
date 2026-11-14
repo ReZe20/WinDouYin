@@ -82,6 +82,9 @@ public sealed partial class MessagesPanel : UserControl
             new Windows.Foundation.TypedEventHandler<UIElement, ContextRequestedEventArgs>(OnChatRowContextRequested),
             handledEventsToo: false);
 
+        // 面板收起时标题栏头像角标也要有数：登录/换号后在后台把会话未读预取进账，并挂上私信推送。
+        Loaded += (_, _) => _ = PrepareBadgeAsync();
+
 #if !HAS_UNO
         // 表情面板不许跑出窗口外。与原来 XAML 上那枚 ShouldConstrainToRootBounds="True" 同值，
         // 只是换了位置：Uno 没实现这枚属性（Uno0001），而 XAML 不能条件编译，所以只有 Windows 侧设它。
@@ -92,7 +95,10 @@ public sealed partial class MessagesPanel : UserControl
 #endif
     }
 
-    public MessagesViewModel Messages { get; } = new();
+    public SettingsViewModel ViewModel { get; } = ((App)Application.Current).ViewModel;
+
+    /// <summary>右侧面板与标题栏头像角标共用同一份账：角标读它的总未读，面板没开也要有数。</summary>
+    public MessagesViewModel Messages => ViewModel.MessagesVM;
 
     public event EventHandler? CloseRequested;
 
@@ -102,6 +108,7 @@ public sealed partial class MessagesPanel : UserControl
     public async Task OpenAsync()
     {
         _suspended = false;
+        Messages.SetPanelOpen(true);
         PickerFlyout.Hide();
         AnimatedSticker.SetSuspended(false);
         WirePush();
@@ -117,6 +124,23 @@ public sealed partial class MessagesPanel : UserControl
         _ = PrefetchPickerAsync();
         await Messages.StartPushAsync();
         StartLiveUpdates();
+    }
+
+    /// <summary>
+    /// 登录/换号后给标题栏头像角标备料：先把手里的推送事件挂上、再把会话列表（含未读）预取进账。
+    /// 面板没开也要有数；开面板时这一份就是缓存，不会多拉。未登录直接跳过。
+    /// </summary>
+    public async Task PrepareBadgeAsync()
+    {
+        if (!Douyin.Feed.IsLoggedIn)
+        {
+            return;
+        }
+
+        WirePush();
+        // 角标走独立预取，不走 LoadAsync：后者按面板代作废，面板收起时回来那一版会被丢掉，角标就没数了。
+        await Messages.PrefetchUnreadAsync();   // 开推送放在后面，避免首包在飞的推送落空
+        await Messages.StartPushAsync();
     }
 
     /// <summary>面板一开就把表情表/表情包取上（用户真去点表情时不再等）。失败就等打开时重试。</summary>
@@ -154,6 +178,7 @@ public sealed partial class MessagesPanel : UserControl
     public void Suspend()
     {
         _suspended = true;
+        Messages.SetPanelOpen(false);
         Messages.CancelPendingWork();   // 先抬代：在飞的那几发回来就不许再动集合
         StopLiveUpdates();
         _chatFollowTimer?.Stop();
