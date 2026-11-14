@@ -10098,6 +10098,17 @@ public sealed partial class MfStageControl : UserControl
         _ = SendCommentVoteAsync(row, row.Buried ? CommentVote.Undislike : CommentVote.Dislike);
     }
 
+    /// <summary>点折叠提示：只把这一条评论的内容放出来，赞踩状态不动（再点碎心才取消踩）。</summary>
+    private void OnCommentFoldClick(object sender, RoutedEventArgs e)
+    {
+        if (_tornDown || (sender as FrameworkElement)?.DataContext is not ViewModels.CommentRowViewModel row)
+        {
+            return;
+        }
+
+        row.ExpandFold();
+    }
+
     /// <summary>
     /// 评论动作那一发（写）：形状 2026-10-27 改回官方口径——参数全在 query、body 空，
     /// 一级评论 <c>level=1</c>（旧写法把参数塞 body，服务端回 0 却不动账，赞谁都落不了）。

@@ -3,20 +3,18 @@ using Microsoft.UI.Xaml.Data;
 namespace WinDouYin.Converters;
 
 /// <summary>
-/// 评论/回复那颗倒拇指：没踩过是空心（U+E8E0），踩过是实心（U+F3C0）。
-/// 码位 2026-10-27 从本机 Segoe Fluent Icons 实渲染确认（EB55/EB56 是麦克风那对，别用）。
-/// 颜色沿用 <see cref="CommentLikeBrushConverter"/>——两态同一套规则：选中=强调色，没选=三级文字色。
+/// 评论/回复那颗「踩」：2026-11-14 按用户要求统一改成 U+EA92（Segoe Fluent Icons 的
+/// HeartBroken，碎心），不再用倒拇指那对 U+E8E0 / U+F3C0。
+/// 碎心没有配套的空心/实心码位，两态同形；踩没踩过由
+/// <see cref="CommentLikeBrushConverter"/> 的颜色区分。
 /// </summary>
 public sealed partial class CommentDislikeGlyphConverter : IValueConverter
 {
-    /// <summary>空心倒拇指（没踩过）。</summary>
-    public const string OutlineGlyph = "\uE8E0";
-
-    /// <summary>实心倒拇指（踩过）。</summary>
-    public const string SolidGlyph = "\uF3C0";
+    /// <summary>碎心（U+EA92）。</summary>
+    public const string BrokenHeartGlyph = "\uEA92";
 
     public object Convert(object value, Type targetType, object parameter, string language) =>
-        value is true ? SolidGlyph : OutlineGlyph;
+        BrokenHeartGlyph;
 
     public object ConvertBack(object value, Type targetType, object parameter, string language) =>
         throw new System.NotSupportedException();

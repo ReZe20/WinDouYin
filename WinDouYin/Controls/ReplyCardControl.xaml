@@ -20,7 +20,22 @@
     <Border Style="{StaticResource CommentCardStyle}"
             Padding="10"
             Margin="0,6,0,0">
-        <StackPanel Spacing="4">
+        <StackPanel>
+            <!-- 踩过：整条回复只留这一行提示；点它展开全文（踩态保留，再点碎心可取消踩） -->
+            <Button Padding="0"
+                    MinHeight="0"
+                    MinWidth="0"
+                    BorderThickness="0"
+                    Background="Transparent"
+                    HorizontalAlignment="Left"
+                    Visibility="{x:Bind Row.FoldVisibility, Mode=OneWay}"
+                    Click="OnFoldClick">
+                <TextBlock Text="{x:Bind Row.FoldLabel}"
+                           FontSize="12"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            </Button>
+            <StackPanel Spacing="4"
+                        Visibility="{x:Bind Row.ContentVisibility, Mode=OneWay}">
             <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -157,14 +172,14 @@
                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                     <FontIcon FontSize="12"
                                               Glyph="{x:Bind Row.Liked, Mode=OneWay, Converter={StaticResource CommentLikeGlyphConverter}}"
-                                              Foreground="{x:Bind Row.Liked, Mode=OneWay, Converter={StaticResource CommentLikeBrushConverter}}" />
+                                              Foreground="{x:Bind Row.Liked, Mode=OneWay, Converter={StaticResource CommentLikeBrushConverter}, ConverterParameter=Red}" />
                                     <TextBlock Text="{x:Bind Row.LikeLabel, Mode=OneWay}"
                                                FontSize="12"
                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
-                            <!-- 踩：官方没有踩数，就一颗倒拇指；踩上翻实心+强调色 -->
+                            <!-- 踩：官方没有踩数，就一颗碎心（U+EA92）；两态同形，踩上只换颜色 -->
                             <Button Padding="4,1"
                                     MinHeight="0"
                                     MinWidth="0"
@@ -233,6 +248,7 @@
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
+            </StackPanel>
         </StackPanel>
     </Border>
 </UserControl>
