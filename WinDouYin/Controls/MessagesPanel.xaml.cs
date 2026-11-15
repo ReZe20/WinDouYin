@@ -42,13 +42,13 @@ public sealed partial class MessagesPanel : UserControl
     /// <summary>同一张官方表情图复用同一份 ImageSource：本地过滤会重铺整张表，跟着重新解码就是白干。</summary>
     private readonly Dictionary<string, ImageSource> _emojiImages = new(StringComparer.Ordinal);
 
-    /// <summary>聊天列表的常驻跟底定时器：在聊天窗里一直跑，已经贴底就什么都不做（见 <see cref="ScrollChatToEnd"/>）。</summary>
+    /// <summary>
+    /// 聊天跟底：只在「明确要贴底」那一刻跑有限几拍，把最新一行按进视口，然后自己停。
+    /// 这里不保存「用户是否在底部」的持久状态：那个判定每次要用时直接读 ScrollViewer
+    /// 的当前视口，数据层怎么增删改、布局怎么抖，都污染不了它。
+    /// </summary>
     private DispatcherQueueTimer? _chatFollowTimer;
-    private ScrollViewer? _chatScroll;
-    private double _lastScrollOffset;
-    private double _lastExtent = -1;
-    private int _settledTicks;
-    private bool _stickToBottom;
+    private int _followTicks;
 
     /// <summary>面板收起闸。收起那一路 <see cref="Suspend"/> 不叫 CloseChat（下次打开要回到原来那个会话），
     /// 所以 ChatVisibility 仍是 Visible，拿它当"还能不能碰视觉树"的判据是空的；而祖先整条链 Collapsed 不升 Unloaded、
@@ -110,6 +110,7 @@ public sealed partial class MessagesPanel : UserControl
         // 那档没有 Paste、也画不出图，贴进来保持字面码即可。
         ChatInput.Paste += OnChatInputPaste;
 #endif
+
     }
 
     public SettingsViewModel ViewModel { get; } = ((App)Application.Current).ViewModel;
@@ -131,11 +132,10 @@ public sealed partial class MessagesPanel : UserControl
         WirePush();
         await Messages.LoadAsync();
 
-        // 收起期间进来的新消息，跟底那一路被 _suspended 挡在外面没跟上：重开这里补一发（只在本来就钉着底时补）。
-        if (_stickToBottom)
+        // 收起期间进来的新消息没跟上：本来就贴着底就补一发。判据读当前视口，不记状态。
+        if (IsChatAtBottom())
         {
-            ScrollChatToEnd();
-            SnapChatToBottom();
+            FollowChatBottom();
         }
 
         _ = PrefetchPickerAsync();
@@ -198,7 +198,7 @@ public sealed partial class MessagesPanel : UserControl
         Messages.SetPanelOpen(false);
         Messages.CancelPendingWork();   // 先抬代：在飞的那几发回来就不许再动集合
         StopLiveUpdates();
-        _chatFollowTimer?.Stop();
+        StopFollow();
         PickerFlyout.Hide();
         StopFlash();
         AnimatedSticker.SetSuspended(true);
@@ -235,17 +235,14 @@ public sealed partial class MessagesPanel : UserControl
 
     /// <summary>
     /// 从外部（系统通知点击）按会话行进聊天窗。必须走这一条，不能直接调
-    /// <c>Messages.OpenChatAsync</c>：那一发只把 ChatRows 重灌一遍，虚拟化列表重建后视口会停在
-    /// 最顶上（看着像"跳到了很旧的消息"）；<c>ScrollChatToEnd</c> + <c>SnapChatToBottom</c>
-    /// 才是把最新一条按进视口的那一手，本来只挂在点会话行这条路上。
+    /// <c>Messages.OpenChatAsync</c>：那一发只把 ChatRows 重灌一遍，还得由界面把最新一条按进视口。
     /// </summary>
     public async Task OpenConversationAsync(MessageRow row)
     {
         PickerFlyout.Hide();
         StopFlash();
         await Messages.OpenChatAsync(row);
-        ScrollChatToEnd();
-        SnapChatToBottom();
+        FollowChatBottom();   // 进会话一律从最新一条开始
     }
 
     private void OnChatBackClick(object sender, RoutedEventArgs e)
@@ -310,20 +307,152 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>
-    /// 翻更早的消息。这是用户主动往回看，跟底就此撒手（否则重建列表后会被拽回底部）。
-    /// LoadOlder 走的是整表重建（ChatRows 里的行是新对象），虚拟化面板在头部多了一批之后会把视口挪走，
-    /// 所以先把"翻之前那第一条"的 server id 记住，重建完按 server id 找回那一行、把它按回视口，读的位置才不跳。
+    /// 翻更早：记住翻之前那第一条，回来把同一行按回视口（头部插了新行，读的位置不能跳）。
+    /// 跳行会顺手停掉跟底，这一下之后就不自动往下拉了。
     /// </summary>
     private async void OnOlderClick(object sender, RoutedEventArgs e)
     {
-        _stickToBottom = false;
         long anchorId = Messages.ChatRows.Count > 0 ? Messages.ChatRows[0].ServerId : 0;
         await Messages.LoadOlderAsync();
 
         if (anchorId > 0 && Messages.ChatRows.FirstOrDefault(r => r.ServerId == anchorId) is { } anchor)
         {
-            // 与 OnQuoteClick 同口径：重建后要等一拍，容器才在这一趟布局里生得出来。
-            DispatcherQueue.TryEnqueue(() => ChatList.ScrollIntoView(anchor));
+            JumpToChatRow(anchor);
+        }
+    }
+
+    /// <summary>搜索框：连打交给 ViewModel 的 200ms 防抖（靠 _searchGen 作废旧发）。</summary>
+    private void OnMessageSearchTextChanged(object sender, TextChangedEventArgs args)
+    {
+        if (sender is TextBox box)
+        {
+            _ = Messages.SearchMessagesAsync(box.Text);
+        }
+    }
+
+    /// <summary>回车不等防抖，立刻查一发。</summary>
+    private void OnMessageSearchKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter && sender is TextBox box)
+        {
+            _ = Messages.SearchMessagesAsync(box.Text, immediate: true);
+            e.Handled = true;
+        }
+    }
+
+    // ── 聊天页顶部的会话内历史搜索 ────────────────────────────────────
+    // 与上面那套列表页跨会话搜索是两回事：这里整面盖住聊天区，只搜当前会话。
+
+    /// <summary>点头部那颗放大镜：翻出搜索面板并夺焦点。面板刚变可见时布局还没走完，夺焦点排下一拍。</summary>
+    private void OnHistorySearchClick(object sender, RoutedEventArgs e)
+    {
+        Messages.OpenHistorySearch();
+        DispatcherQueue.TryEnqueue(() => HistorySearchBox.Focus(FocusState.Programmatic));
+    }
+
+    private void OnHistorySearchCloseClick(object sender, RoutedEventArgs e) =>
+        Messages.CloseHistorySearch();
+
+    private void OnHistorySearchTextChanged(object sender, TextChangedEventArgs args)
+    {
+        if (sender is TextBox box)
+        {
+            _ = Messages.SearchHistoryAsync(box.Text);
+        }
+    }
+
+    /// <summary>回车立刻查；Esc 收起面板（与点返回同一手）。</summary>
+    private void OnHistorySearchKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Escape)
+        {
+            Messages.CloseHistorySearch();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == VirtualKey.Enter && sender is TextBox box)
+        {
+            _ = Messages.SearchHistoryAsync(box.Text, immediate: true);
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>
+    /// 点命中：收起面板 → 把这一会话按锚点重开（Around 拼出命中那条所在的一屏）→ 滚过去并高亮。
+    /// 定位这一步与列表页搜索、点引用同一条路：OpenChatAsync 只负责铺行，落点是调用方的事。
+    /// </summary>
+    private async void OnHistoryResultClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not MessageSearchHit hit)
+        {
+            return;
+        }
+
+        StopFlash();
+        await Messages.OpenHistoryHitAsync(hit);
+        if (Messages.ChatRows.FirstOrDefault(r => r.ServerId == hit.ServerId) is { } target)
+        {
+            JumpToChatRow(target, () => FlashRow(target));
+        }
+    }
+
+    /// <summary>SelectorBar 换栏：两栏结果在输入时已一次算齐，这里只让 ViewModel 切可见性。</summary>
+    private void OnSearchTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        Messages.SetSearchTab(ReferenceEquals(sender.SelectedItem, SearchChatTab)
+            ? MessagesViewModel.TabChats
+            : MessagesViewModel.TabUsers);
+    }
+
+    /// <summary>兜底：个别情况下第一次点击只落到焦点、没提交选择（表情面板那枚 SelectorBar 踩过）。
+    /// 选中只写 SelectedItem 这一面，别碰 item.IsSelected。</summary>
+    private void OnSearchTabItemTapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (sender is SelectorBarItem item && !ReferenceEquals(SearchTabs.SelectedItem, item))
+        {
+            SearchTabs.SelectedItem = item;
+            // 有些档位 SelectedItem 不抬 SelectionChanged，这里补一刀（SetSearchTab 幂等）。
+            Messages.SetSearchTab(ReferenceEquals(item, SearchChatTab)
+                ? MessagesViewModel.TabChats
+                : MessagesViewModel.TabUsers);
+        }
+    }
+
+    /// <summary>点「用户」栏结果：这一行本来就是会话行，直接开对应聊天。</summary>
+    private async void OnUserSearchResultClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is MessageRow row)
+        {
+            await OpenConversationAsync(row);
+        }
+    }
+
+    /// <summary>点搜索结果：开会话并把命中那条滚进视野 + 高亮，不贴底。</summary>
+    private async void OnMessageSearchResultClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not MessageSearchHit hit || hit.Row is null)
+        {
+            return;
+        }
+
+        await OpenConversationAtAsync(hit);
+    }
+
+    private async Task OpenConversationAtAsync(MessageSearchHit hit)
+    {
+        PickerFlyout.Hide();
+        StopFlash();
+        await Messages.OpenChatAsync(hit.Row!, hit.SortUs);
+
+        if (Messages.ChatRows.FirstOrDefault(r => r.ServerId == hit.ServerId) is { } target)
+        {
+            JumpToChatRow(target, () => FlashRow(target));
+        }
+        else
+        {
+            // 本地库里没拼出那一屏（Around 返回空、已回落最新一页）时，别把用户留在空窗里。
+            FollowChatBottom();
         }
     }
 
@@ -349,12 +478,7 @@ public sealed partial class MessagesPanel : UserControl
             return;
         }
 
-        // 翻页后整表重建，给系统一拍把容器实例化出来再滚、再高亮（与 ScrollChatToEnd 同口径）。
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            ChatList.ScrollIntoView(target);
-            FlashRow(target);
-        });
+        JumpToChatRow(target, () => FlashRow(target));
     }
 
     /// <summary>点撤回提示：这一行在「名称 已撤销」与原文之间切换（原文只有本机缓存里有才展得开）。</summary>
@@ -1960,15 +2084,17 @@ public sealed partial class MessagesPanel : UserControl
 
         _sending = true;
         UpdateSendState();
+        // 贴底与否必须在集合改动**之前**读：VM 一进去就加了「发送中」占位行，改完再读
+        // 就是「offset 没变、extent 变长」的假象，会把本来贴底判成用户翻上去了。
+        bool atBottom = IsChatAtBottom();
         bool ok = true;
         if (text.Length > 0)
         {
-            // VM 在第一个 await 之前就把"发送中"这条推到了列表：输入框立刻清、视图立刻跟到底，
-            // 回执是之后的事（回来换成正式条目；发不出去把字还给用户）。
+            // VM 在第一个 await 之前就把"发送中"这条推到了列表：输入框立刻清，回执是之后的事
+            //（回来换成正式条目；发不出去把字还给用户）。
             Task<bool> sendingText = Messages.SendTextAsync(text);
             ClearInput();
             PickerFlyout.Hide();
-            ScrollChatToEnd();
             PlaySentRowMotion();
 
             ok = await sendingText;
@@ -1989,9 +2115,9 @@ public sealed partial class MessagesPanel : UserControl
             }
         }
 
-        if (ok && _stickToBottom)
+        if (ok && atBottom)
         {
-            ScrollChatToEnd();   // 回执落定时整表重铺过一遍，还贴着底就再补一发
+            FollowChatBottom();   // 回执落定换了行对象，还贴着底就补一发
         }
 
         _sending = false;
@@ -2007,16 +2133,16 @@ public sealed partial class MessagesPanel : UserControl
 
         _sending = true;
         UpdateSendState();
+        bool atBottom = IsChatAtBottom();
 
         Task<bool> sending = Messages.SendStickerAsync(sticker);
         PickerFlyout.Hide();
-        ScrollChatToEnd();
         PlaySentRowMotion();
 
         bool ok = await sending;
-        if (ok && _stickToBottom)
+        if (ok && atBottom)
         {
-            ScrollChatToEnd();
+            FollowChatBottom();
         }
 
         _sending = false;
@@ -2279,22 +2405,35 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>
-    /// 钉住聊天末尾（最新一条）。列表现在是虚拟化面板，落点一律交回 ScrollIntoView 让面板自己去寻那一行的容器：
-    /// 范围是按已量到的行估的，手动 ChangeView 算出来的偏移永远追不上估值的变动（前面两版就栽在这里——
-    /// 估大了冲过内容尾，最后一条悬在半空、底下留一截滚不完的空白；探针实测同一会话 extent 一次跳 +3663）。
-    /// 行尺寸仍提前钉死（图片/表情包按报文宽高算），估算才不至于差太远。
-    /// 定时器多跑几拍再收摊：布局要好几拍才稳（第 98 条同族）。用户自己往上翻就撒手（_stickToBottom=false），翻回底部再钉上。
+    /// 此刻视口贴不贴底。不缓存、不订阅 ViewChanged：每次要用时现读，
+    /// 数据层怎么改集合、布局怎么抖，都不可能把「用户是不是在底部」记错。
+    /// 拿不到 ScrollViewer（聊天窗还没量过）时按贴底算——进会话本来就要落在最新一条。
     /// </summary>
-    private void ScrollChatToEnd()
+    private bool IsChatAtBottom()
     {
-        if (_suspended)
+        if (FindChatScrollViewer(ChatList) is not { } viewer)
         {
-            return;   // 面板已经收起：这一路会把跟底定时器重新点着，下一拍就去摸不在布局里的那棵树
+            return true;
         }
 
-        _stickToBottom = true;
-        _lastExtent = -1;
-        _settledTicks = 0;
+        return viewer.ScrollableHeight - viewer.VerticalOffset <= 24;
+    }
+
+    /// <summary>
+    /// 跟底：把最新一行按进视口，跑有限几拍就自己停。虚拟化 ItemsStackPanel 的行高是估出来的，
+    /// 图片/表情晚到还会再变，一发 ScrollIntoView 常常落在旧的估算范围里，所以要多跟几拍。
+    /// 落点一律交给 ScrollIntoView 让面板自己 realize 那一行，不用 ChangeView(ScrollableHeight)
+    /// ——估大了会冲过内容尾、留一截滚不完的空白。
+    /// 重入只重置拍数、不叠加定时器；用户跳历史由 JumpToChatRow 直接停表。
+    /// </summary>
+    private void FollowChatBottom()
+    {
+        if (_suspended || Messages.ChatVisibility != Visibility.Visible || Messages.ChatRows.Count == 0)
+        {
+            return;
+        }
+
+        _followTicks = 0;
         if (_chatFollowTimer is null)
         {
             _chatFollowTimer = DispatcherQueue.CreateTimer();
@@ -2303,109 +2442,49 @@ public sealed partial class MessagesPanel : UserControl
             _chatFollowTimer.Tick += OnChatFollowTick;
         }
 
-        _chatFollowTimer.Stop();
         _chatFollowTimer.Start();
+        ChatList.UpdateLayout();   // 先把容器逼出来，第一拍就能滚准
+        ScrollLastChatRowIntoView();
+        App.Log($"MSG 跟底 · {Messages.ChatRows.Count} 行");
     }
+
+    private void StopFollow() => _chatFollowTimer?.Stop();
 
     private void OnChatFollowTick(DispatcherQueueTimer sender, object args)
     {
-        if (_suspended || Messages.ChatVisibility != Visibility.Visible)
+        if (_suspended || Messages.ChatVisibility != Visibility.Visible || Messages.ChatRows.Count == 0)
         {
             sender.Stop();
             return;
         }
 
-        if (FindChatScrollViewer(ChatList) is not { } viewer)
-        {
-            return;
-        }
-
-        HookChatScroll(viewer);
-        FollowChatBottom();
-
-        // 布局稳定就收摊：之后再长高（晚到的图片、补进来的行）也不再跟着跳，免得反复抽动。
-        double extent = viewer.ScrollableHeight;
-        if (Math.Abs(extent - _lastExtent) > 0.5)
-        {
-            _lastExtent = extent;
-            _settledTicks = 0;
-            return;
-        }
-
-        if (extent - viewer.VerticalOffset > 0.5)
-        {
-            _settledTicks = 0;
-            return;
-        }
-
-        if (++_settledTicks >= 6)
+        ScrollLastChatRowIntoView();
+        if (++_followTicks >= 8)   // 400ms，够覆盖布局与晚到的图片
         {
             sender.Stop();
         }
     }
 
-    /// <summary>
-    /// 进会话/来新消息/回执落定后：把列表量出来直接摆到最新一条，第一帧就是底部，
-    /// 不让用户看到"从最旧一条往下铺、再跳到底"的过程（用户点名：从最晚的开始）。
-    /// </summary>
-    private void SnapChatToBottom()
-    {
-        if (_suspended || Messages.ChatRows.Count == 0 || Messages.ChatVisibility != Visibility.Visible)
-        {
-            return;
-        }
-
-        ChatList.UpdateLayout();
-
-        if (FindChatScrollViewer(ChatList) is { } viewer)
-        {
-            HookChatScroll(viewer);
-        }
-
-        FollowChatBottom();
-    }
-
-    /// <summary>把聊天列表内层那面 ScrollViewer 记下来、挂上 ViewChanged（换模板实例时改挂新的）。</summary>
-    private void HookChatScroll(ScrollViewer viewer)
-    {
-        if (ReferenceEquals(viewer, _chatScroll))
-        {
-            return;
-        }
-
-        if (_chatScroll is not null)
-        {
-            _chatScroll.ViewChanged -= OnChatScrollViewChanged;
-        }
-
-        _chatScroll = viewer;
-        _lastScrollOffset = viewer.VerticalOffset;
-        viewer.ViewChanged += OnChatScrollViewChanged;
-    }
+    private void ScrollLastChatRowIntoView() => ChatList.ScrollIntoView(Messages.ChatRows[^1]);
 
     /// <summary>
-    /// 还钉着底就把最新一条按进视口。虚拟化下这是唯一靠得住的落点说法——面板自己去 realize 那一行再对齐，
-    /// 落点最多到"最后一条的底"，不会像手动 ChangeView(ScrollableHeight) 那样冲进估算范围里那截空白。
+    /// 主动跳到某一行（翻更早 / 点引用 / 搜索落点）：停掉跟底，排到下一拍滚过去。
+    /// 入队比数据层的重建晚，容器才生成得出来；after 跟在同一拍里做高亮。
     /// </summary>
-    private void FollowChatBottom()
+    private void JumpToChatRow(ChatMessageRow row, Action? after = null)
     {
-        if (!_stickToBottom || Messages.ChatRows.Count == 0)
+        StopFollow();
+        DispatcherQueue.TryEnqueue(() =>
         {
-            return;
-        }
-
-        ChatList.ScrollIntoView(Messages.ChatRows[^1]);
-
-        if (FindChatScrollViewer(ChatList) is { } viewer)
-        {
-            _lastScrollOffset = viewer.VerticalOffset;
-        }
+            ChatList.ScrollIntoView(row);
+            after?.Invoke();
+        });
     }
 
     /// <summary>
     /// 自己发出去的那条进场：上浮 12px + 淡入整套写在 ItemContainerStyle 的 <c>SendIn</c> 状态里，
     /// 这里只负责把容器逼出来再切状态。布局不能省——容器要到下一趟布局才生成，晚一拍再切状态的话
-    /// 那行会先以静止态画出来一下再"啪"地开演（闪一下）；顺带把视图拉到新底，动起来这一段才看得见。
+    /// 那行会先以静止态画出来一下再"啪"地开演（闪一下）。滚到底由发送流程统一调 FollowChatBottom。
     /// </summary>
     private void PlaySentRowMotion()
     {
@@ -2415,13 +2494,6 @@ public sealed partial class MessagesPanel : UserControl
         }
 
         ChatList.UpdateLayout();
-
-        if (FindChatScrollViewer(ChatList) is { } viewer)
-        {
-            HookChatScroll(viewer);
-        }
-
-        FollowChatBottom();
 
         if (ChatList.ContainerFromItem(Messages.ChatRows[^1]) is not ListViewItem item)
         {
@@ -2456,14 +2528,12 @@ public sealed partial class MessagesPanel : UserControl
 
     private void OnImMessagePushed(ImMessage message) => DispatcherQueue.TryEnqueue(() =>
     {
-        bool stick = _stickToBottom;
+        bool atBottom = IsChatAtBottom();   // 补行进集合之前读，别拿改动后的 extent 判
         bool openHere = Messages.IsChatOpen(message.ConversationId);
         Messages.OnPushedMessage(message);
-        if (openHere && stick && Messages.ChatVisibility == Visibility.Visible)
+        if (openHere && atBottom && Messages.ChatVisibility == Visibility.Visible)
         {
-            // 本来就贴着底：新消息进场动画同时把视图摆到新底
-            ScrollChatToEnd();
-            SnapChatToBottom();
+            FollowChatBottom();
         }
     });
 
@@ -2524,11 +2594,10 @@ public sealed partial class MessagesPanel : UserControl
 
             if (Messages.ChatVisibility == Visibility.Visible)
             {
-                if (await Messages.PollChatAsync() && _stickToBottom)
+                bool atBottom = IsChatAtBottom();   // 同样要在 PollChatAsync 改集合之前读
+                if (await Messages.PollChatAsync() && atBottom)
                 {
-                    // 来新消息且本来就贴着底：同步摆到新底，别再让它先闪一下再跳
-                    ScrollChatToEnd();
-                    SnapChatToBottom();
+                    FollowChatBottom();
                 }
             }
             else if (Messages.ListVisibility == Visibility.Visible && _liveTick % 2 == 0)
@@ -2546,31 +2615,11 @@ public sealed partial class MessagesPanel : UserControl
         }
     }
 
-    /// <summary>
-    /// 用户自己把视图挪开就撒手；挪回底部附近重新钉上。判定只看"离底还差多少"，
-    /// 所以自己那发 ScrollIntoView（滚到底）算出来还是贴着底，不会被误当用户表态。
-    /// 只认"偏移真的动了"的事件：内容长高/视口变化也会进这里，但那不是用户在滚。
-    /// </summary>
-    private void OnChatScrollViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
-    {
-        if (sender is not ScrollViewer viewer)
-        {
-            return;
-        }
-
-        double offset = viewer.VerticalOffset;
-        if (Math.Abs(offset - _lastScrollOffset) < 1)
-        {
-            return;
-        }
-
-        _lastScrollOffset = offset;
-        bool stick = viewer.ScrollableHeight - offset <= 24;
-        if (stick != _stickToBottom)
-        {
-            _stickToBottom = stick;
-        }
-    }
+    // 这里**故意没有**「重建前记落点 / 重建后摆回去 / ViewChanged 静默期」那一套。
+    // 三层补丁互相打架：由 ViewChanged 推断的贴底状态会被数据层 Clear 引起的布局事件改成 false，
+    // 静默期过了又立刻反转，落点恢复那一拍还可能盖掉用户刚做的跳转。
+    // 现在数据层（MessagesViewModel.SyncChatRows）保证集合永不发 Reset、稳态一个 Replace 都不发，
+    // 视口本来就不需要人去救；界面只在明确要贴底时 FollowChatBottom，判据每次现读视口。
 
     /// <summary>取 ListView 模板里那面 ScrollViewer（会话行模板里没有别的 ScrollViewer，第一个就是它）。</summary>
     private static ScrollViewer? FindChatScrollViewer(DependencyObject root)

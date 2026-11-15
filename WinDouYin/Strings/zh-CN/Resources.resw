@@ -901,6 +901,15 @@
   <data name="Messages_LoadingMessages.Text" xml:space="preserve">
     <value>正在加载消息…</value>
   </data>
+  <data name="Messages_SearchBox.PlaceholderText" xml:space="preserve">
+    <value>搜索用户或聊天记录</value>
+  </data>
+  <data name="Messages_SearchUserTab.Text" xml:space="preserve">
+    <value>用户</value>
+  </data>
+  <data name="Messages_SearchChatTab.Text" xml:space="preserve">
+    <value>聊天</value>
+  </data>
   <data name="Messages_BackButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>返回消息列表</value>
   </data>
@@ -909,6 +918,24 @@
   </data>
   <data name="Messages_Collapse.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>收起消息</value>
+  </data>
+  <data name="Messages_HistorySearchButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>搜索聊天记录</value>
+  </data>
+  <data name="Messages_HistorySearchButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>搜索聊天记录</value>
+  </data>
+  <data name="Messages_HistorySearchClose.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>返回聊天</value>
+  </data>
+  <data name="Messages_HistorySearchClose.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>返回聊天</value>
+  </data>
+  <data name="Messages_HistorySearchTitle.Text" xml:space="preserve">
+    <value>搜索聊天记录</value>
+  </data>
+  <data name="Messages_HistorySearchBox.PlaceholderText" xml:space="preserve">
+    <value>对本地历史记录进行搜索</value>
   </data>
   <data name="Messages_LoadEarlierMessages.Content" xml:space="preserve">
     <value>查看更早的消息</value>

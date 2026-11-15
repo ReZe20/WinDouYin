@@ -18,4 +18,18 @@
     <IsTrimmable>true</IsTrimmable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!--
+      私信历史消息影子库要按契约层那枚 ImMessage 原样存取，两边共用一份形状，别再抄一遍 24 个字段。
+      Contracts 是纯模型、零依赖，依赖方向 Core → Contracts 不会成环；Uno 档也同时引用这两层。
+    -->
+    <ProjectReference Include="..\WinDouYin.Contracts\WinDouYin.Contracts.csproj" />
+    <!--
+      本地消息库：Microsoft.Data.Sqlite 主包传递带进 SQLitePCLRaw.bundle_e_sqlite3（内含 FTS5）。
+      故意不显式引 bundle 包：版本由主包钉死，2.x/3.x 混引会让 provider 在 AOT 下找不到入口。
+      真实档与 Uno 档共用这一层；native 初始化在 ImMessageStore 里显式调 Batteries_V2.Init()。
+    -->
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
+  </ItemGroup>
+
 </Project>

@@ -14,6 +14,23 @@ using WinDouYin.Views;
 namespace WinDouYin.ViewModels;
 
 /// <summary>消息列表里的一行：头像 + 会话名 + 最后一条摘要 + 相对时间 +（有未读时）右上角那枚红点数字。</summary>
+/// <summary>
+/// 本地消息库搜出来的一行。带上会话行，点一下就能开会话并滚到具体那条；
+/// <c>Row</c> 为 null 表示这个会话已不在当前会话列表里（init 包只带回来有限个会话）。
+/// </summary>
+public sealed class MessageSearchHit(
+    string conversationId, string title, string preview, string timeText,
+    long serverId, long sortUs, MessageRow? row)
+{
+    public string ConversationId { get; } = conversationId;
+    public string Title { get; } = title;
+    public string Preview { get; } = preview;
+    public string TimeText { get; } = timeText;
+    public long ServerId { get; } = serverId;
+    public long SortUs { get; } = sortUs;
+    public MessageRow? Row { get; } = row;
+}
+
 public sealed partial class MessageRow : INotifyPropertyChanged
 {
     /// <summary>红点上的数字过百就写「99+」（官方那格也是这么截的）。</summary>
@@ -26,6 +43,7 @@ public sealed partial class MessageRow : INotifyPropertyChanged
         Conversation = conversation;
         string title = conversation.Title.Length > 0 ? conversation.Title : "抖音用户";
         Title = title.ReplaceLineEndings(" ");
+        Nickname = conversation.Nickname.ReplaceLineEndings(" ");
         Preview = (conversation.Preview.Length > 0 ? conversation.Preview : "暂无消息").ReplaceLineEndings(" ");
         TimeText = conversation.LastTimeMs > 0
             ? RelativeTime.Format(conversation.LastTimeMs / 1000)
@@ -73,6 +91,21 @@ public sealed partial class MessageRow : INotifyPropertyChanged
 
     public string Title { get; }
 
+    /// <summary>
+    /// 对方自己起的昵称（账号原名）。<see cref="Title"/> 走的是 DisplayName，
+    /// 设过备注名之后原昵称就看不到了；这一格单独留着，让搜索能按原名命中。
+    /// </summary>
+    public string Nickname { get; }
+
+    /// <summary>只在标题是备注名（与原名不同）时给一句「原名：xxx」，让用户看得出为什么这条命中。</summary>
+    public string NicknameHint =>
+        Nickname.Length > 0 && !string.Equals(Nickname, Title, StringComparison.Ordinal)
+            ? "原名：" + Nickname
+            : string.Empty;
+
+    public Visibility NicknameHintVisibility =>
+        NicknameHint.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
     public string Preview { get; }
 
     public string TimeText { get; }
@@ -103,7 +136,11 @@ public sealed partial class MessageRow : INotifyPropertyChanged
 
         try
         {
-            return new BitmapImage(new Uri(url));
+            // 会话头像复用主页那套磁盘缓存：命中就给 file:///，没命中照原网络地址并后台补落一份。
+            // 图床 URL 带 x-expires / x-signature，ImageDiskCache 只按 AbsolutePath 分键，
+            // 所以同一张头像跨进程、换了签名仍能命中；开关沿用「主页封面与头像」。
+            // 注意首次 miss 时会多一份后台补盘下载，这一项的收益主要在第二次起（见方案 F）。
+            return new BitmapImage(ImageDiskCache.Resolve(url));
         }
         catch (UriFormatException)
         {
@@ -452,6 +489,22 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
 
     public bool CanDelete => ServerId > 0 && !IsSystem && !IsRecallNotice;
 
+    /// <summary>
+    /// 这一行的行对象要不要重做。建行时固化的显示值 + 消息本体都一样 ⇒ 复用旧对象，
+    /// 不给 ChatRows 发 Replace（虚拟化列表就不会拆容器重建，视口保持原样）。
+    /// 已读章 / 时间合并由 FinishChatRows 在复用的行上重新盖章，故意不比。
+    /// </summary>
+    internal bool RenderEquals(ChatMessageRow other) =>
+        ServerId == other.ServerId
+        && Kind == other.Kind
+        && Source == other.Source                       // record 值相等：正文、撤回态、引用、时间全在里面
+        && SenderName == other.SenderName
+        && AvatarInitials == other.AvatarInitials
+        && QuoteText == other.QuoteText
+        && RecallHint == other.RecallHint
+        && RecallOriginalText == other.RecallOriginalText
+        && SendingVisibility == other.SendingVisibility;
+
     /// <summary>「名称 已撤销」那行小字的可见性；展开原文时收起。</summary>
     public Visibility RecallVisibility { get; private set; } = Visibility.Collapsed;
 
@@ -770,8 +823,11 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
 
     public Visibility ReviewVisibility => ReviewArgs is not null ? Visibility.Visible : Visibility.Collapsed;
 
-    internal static long TimeOf(ImMessage message) =>
-        message.TimeMs > 0 ? message.TimeMs : message.SortUs / 1000;
+    /// <summary>
+    /// 显示与分组只认 TimeMs（Unix 毫秒）。SortUs 是服务端以 2023-01-01 为原点的相对排序序号，
+    /// **不是时间**；没有 create_time 时宁可不显示时间，也不能拿 SortUs/1000 凑一个 2023 年出来。
+    /// </summary>
+    internal static long TimeOf(ImMessage message) => message.TimeMs > 0 ? message.TimeMs : 0;
 
     private void Parse(ImMessage message, ImageSource? localPhoto)
     {
@@ -1351,6 +1407,16 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     private bool _chatOpen;
     private bool _chatLoading;
     private bool _loadingOlder;
+
+    /// <summary>
+    /// 本地影子库先显之后，后台那一发「首屏补洞」还在飞。它和 2.5 秒轮询、向上翻页都会改
+    /// <c>_chatMessages</c>，用一个独立闸门挡开；不复用 <c>_chatLoading</c>——那枚会让
+    /// <c>ChatStatusVisibility</c>/<c>OlderVisibility</c> 误判成「还在等首屏」，而此刻气泡已经可见了。
+    /// </summary>
+    private bool _chatRefreshing;
+
+    /// <summary>每开一次会话抬一代：快速连点时，上一会话那发后台补洞回来不许动新会话的集合或闸门。</summary>
+    private int _chatRefreshGen;
     private bool _sending;
     private string _chatStatus = string.Empty;
     private string _sendStatus = string.Empty;
@@ -1481,10 +1547,311 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
     // 居中的转圈只在"还没有东西可摆"时出现：拿"有一发在飞"当判据的话，会话列表早就铺好了，
     // 后台那一发（实测 0.8–4 秒）一在飞，圈就压在就绪的列表中间——现场行是 列表灯=True 列表数=44。
-    public Visibility LoadingVisibility =>
-        _isLoading && Rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    // ── 消息面板搜索（用户 / 聊天两栏）────────────────────────────────
+    private bool _searchActive;
+    private int _searchTab;
+    private string _userSearchStatus = string.Empty;
+    private string _chatSearchStatus = string.Empty;
+    private string _messageSearchText = string.Empty;
+    private int _searchGen;
 
-    public Visibility StatusVisibility => !_isLoading && _status.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>与 SelectorBar 两项的顺序一致：用户在前、聊天在后，默认停在用户。</summary>
+    public const int TabUsers = 0;
+    public const int TabChats = 1;
+
+    /// <summary>搜索框双向绑定的那一格：换号/退出时由 <see cref="Reset"/> 清空，输入框跟着回到空。</summary>
+    public string MessageSearchText
+    {
+        get => _messageSearchText;
+        set
+        {
+            if (_messageSearchText != value)
+            {
+                _messageSearchText = value;
+                Notify(nameof(MessageSearchText));
+            }
+        }
+    }
+
+    /// <summary>「用户」栏：复用会话列表里的行对象，点一下直接开对应会话。</summary>
+    public ObservableCollection<MessageRow> UserSearchResults { get; } = [];
+
+    /// <summary>「聊天」栏：跨会话消息命中。结果集合用 ObservableCollection + XAML x:Bind。</summary>
+    public ObservableCollection<MessageSearchHit> SearchResults { get; } = [];
+
+    /// <summary>SelectorBar 只在搜索激活时露出来。</summary>
+    public Visibility SearchTabsVisibility => _searchActive ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility UserResultVisibility =>
+        _searchActive && _searchTab == TabUsers ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility ChatResultVisibility =>
+        _searchActive && _searchTab == TabChats ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility ConversationListVisibility => _searchActive ? Visibility.Collapsed : Visibility.Visible;
+
+    public Visibility SearchStatusVisibility =>
+        _searchActive && SearchStatus.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>两栏各记各的空态，切页签时状态文字跟着换。</summary>
+    public string SearchStatus => _searchTab == TabUsers ? _userSearchStatus : _chatSearchStatus;
+
+    /// <summary>SelectorBar 选中项变化时由面板调用；两栏结果早已算齐，这里只切可见性。</summary>
+    public void SetSearchTab(int tab)
+    {
+        int next = tab == TabChats ? TabChats : TabUsers;
+        if (_searchTab == next)
+        {
+            return;
+        }
+
+        _searchTab = next;
+        NotifySearchState();
+    }
+
+    /// <summary>
+    /// 一次输入把两栏结果都算齐：用户栏纯内存匹配会话列表（昵称 / 对端 uid），聊天栏读影子库
+    ///（FTS5 trigram，少于 3 字由 Store 自动回退 LIKE）。切 SelectorBar 只切可见性，不再重查。
+    /// 防抖放在这里而不是面板定时器：连打时靠 <c>_searchGen</c> 作废旧发，回车传
+    /// <paramref name="immediate"/> 跳过等待。读库整段挪后台，搜再大的库也不压 UI 线程。
+    /// </summary>
+    public async Task SearchMessagesAsync(string keyword, bool immediate = false)
+    {
+        int gen = ++_searchGen;
+        string kw = keyword.Trim();
+        if (kw.Length == 0)
+        {
+            _searchActive = false;
+            _userSearchStatus = string.Empty;
+            _chatSearchStatus = string.Empty;
+            UserSearchResults.Clear();
+            SearchResults.Clear();
+            NotifySearchState();
+            return;
+        }
+
+        _searchActive = true;
+        _userSearchStatus = "搜索中…";
+        _chatSearchStatus = "搜索中…";
+        NotifySearchState();
+
+        // ① 用户栏：会话列表本来就在内存里，不用等读库，先摆出来。
+        // 三路匹配：显示名（备注名优先）、账号原名（被备注名遮住的那个昵称）、对端 uid。
+        UserSearchResults.Clear();
+        foreach (MessageRow row in Rows)
+        {
+            bool hit = row.Title.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                || row.Nickname.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                || (row.Conversation.PeerUid is { Length: > 0 } uid
+                    && uid.Contains(kw, StringComparison.Ordinal));
+            if (hit)
+            {
+                UserSearchResults.Add(row);
+            }
+        }
+
+        _userSearchStatus = UserSearchResults.Count == 0 ? "没有找到相关用户" : string.Empty;
+        NotifySearchState();
+
+        if (!immediate)
+        {
+            await Task.Delay(200);
+            if (gen != _searchGen)
+            {
+                return;
+            }
+        }
+
+        // ② 聊天栏：跨会话全文搜索，命中后带出真实时间并定位到那一条。
+        IReadOnlyList<ImMessageStore.Hit> hits = await Task.Run(() => ImMessageStore.Search(kw, 50));
+        if (gen != _searchGen)
+        {
+            return;
+        }
+
+        SearchResults.Clear();
+        foreach (ImMessageStore.Hit hit in hits)
+        {
+            MessageRow? row = Rows.FirstOrDefault(r => r.Conversation.Id == hit.ConversationId);
+            SearchResults.Add(new MessageSearchHit(
+                hit.ConversationId,
+                // 本地历史库里可能还留着「已不在当前 31 个会话里」的旧会话：标出来，
+                // 点不动总比静默无反应好。完整的会话元数据要等历史记录那一步落库。
+                row?.Title ?? "（会话已不在列表）",
+                hit.Preview,
+                // SortUs 是服务端以 2023-01-01 为原点的相对排序序号，不是 Unix 时间；
+                // 拿它 /1e6 会把所有命中显示成 2023年1月1日。显示时间只认 time_ms。
+                hit.TimeMs > 0 ? RelativeTime.Format(hit.TimeMs / 1000) : string.Empty,
+                hit.ServerId,
+                hit.SortUs,
+                row));
+        }
+
+        _chatSearchStatus = SearchResults.Count == 0 ? "没有找到相关消息" : string.Empty;
+        NotifySearchState();
+    }
+
+    private void NotifySearchState()
+    {
+        Notify(nameof(SearchTabsVisibility));
+        Notify(nameof(UserResultVisibility));
+        Notify(nameof(ChatResultVisibility));
+        Notify(nameof(ConversationListVisibility));
+        Notify(nameof(SearchStatusVisibility));
+        Notify(nameof(SearchStatus));
+        Notify(nameof(MessageSearchText));
+        Notify(nameof(LoadingVisibility));
+        Notify(nameof(StatusVisibility));
+    }
+
+    // ── 会话内历史搜索（聊天页顶部那颗按钮）─────────────────────────────
+    // 和上面那套「列表页跨会话搜索」是两件事：这里只搜当前会话，整面盖住聊天区，
+    // 点命中就重开这个会话并定位到那条（复用 OpenChatAsync 的锚点分支）。
+
+    private bool _historySearchActive;
+    private string _historySearchText = string.Empty;
+    private string _historySearchStatus = string.Empty;
+    private int _historySearchGen;
+
+    /// <summary>搜索框双向绑定的那一格；收起面板时清空，输入框跟着回空。</summary>
+    public string HistorySearchText
+    {
+        get => _historySearchText;
+        set
+        {
+            if (_historySearchText != value)
+            {
+                _historySearchText = value;
+                Notify(nameof(HistorySearchText));
+            }
+        }
+    }
+
+    /// <summary>当前会话里的命中，按真实时间倒序。行对象留 null：这里不需要会话名。</summary>
+    public ObservableCollection<MessageSearchHit> HistoryResults { get; } = [];
+
+    /// <summary>整面盖住聊天区（含输入栏），与合并转发查看器同一层级。</summary>
+    public Visibility HistorySearchVisibility =>
+        _historySearchActive ? Visibility.Visible : Visibility.Collapsed;
+
+    public string HistorySearchStatus => _historySearchStatus;
+
+    public Visibility HistorySearchStatusVisibility =>
+        _historySearchActive && _historySearchStatus.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public void OpenHistorySearch()
+    {
+        if (_chat is null)
+        {
+            return;
+        }
+
+        _historySearchActive = true;
+        _historySearchStatus = string.Empty;
+        NotifyHistorySearch();
+    }
+
+    public void CloseHistorySearch()
+    {
+        if (!_historySearchActive && _historySearchText.Length == 0 && HistoryResults.Count == 0)
+        {
+            return;
+        }
+
+        _historySearchActive = false;
+        _historySearchText = string.Empty;
+        _historySearchStatus = string.Empty;
+        _historySearchGen++;   // 作废在飞的那一发，别把上一个会话的命中铺回来
+        HistoryResults.Clear();
+        NotifyHistorySearch();
+    }
+
+    /// <summary>
+    /// 只在当前会话里搜本地库。范围是本机已经缓存下来的消息——没缓存过的更早历史搜不到，
+    /// 所以空态文案要把这句说明白，别让人以为搜的是服务端全量。
+    /// </summary>
+    public async Task SearchHistoryAsync(string keyword, bool immediate = false)
+    {
+        int gen = ++_historySearchGen;
+        string kw = keyword.Trim();
+        if (kw.Length == 0)
+        {
+            HistoryResults.Clear();
+            _historySearchStatus = string.Empty;
+            NotifyHistorySearch();
+            return;
+        }
+
+        if (_chat is not { } chat)
+        {
+            return;
+        }
+
+        _historySearchStatus = "搜索中…";
+        NotifyHistorySearch();
+
+        if (!immediate)
+        {
+            await Task.Delay(200);
+            if (gen != _historySearchGen)
+            {
+                return;
+            }
+        }
+
+        string cid = chat.Id;
+        IReadOnlyList<ImMessageStore.Hit> hits = await Task.Run(() => ImMessageStore.Search(kw, 100, cid));
+        if (gen != _historySearchGen)
+        {
+            return;
+        }
+
+        HistoryResults.Clear();
+        foreach (ImMessageStore.Hit hit in hits)
+        {
+            HistoryResults.Add(new MessageSearchHit(
+                cid,
+                string.Empty,
+                hit.Preview,
+                // 与列表页同口径：只认 time_ms，别拿 sort_us（那是 2023 起点的序号）。
+                hit.TimeMs > 0 ? RelativeTime.Format(hit.TimeMs / 1000) : string.Empty,
+                hit.ServerId,
+                hit.SortUs,
+                null));
+        }
+
+        _historySearchStatus = HistoryResults.Count == 0
+            ? "本机缓存里没找到（更早的历史还没下载）"
+            : string.Empty;
+        NotifyHistorySearch();
+    }
+
+    /// <summary>点命中：收起面板，把这个会话重开到命中那条所在的一屏并定位高亮。</summary>
+    public async Task OpenHistoryHitAsync(MessageSearchHit hit)
+    {
+        if (_chat is not { } chat)
+        {
+            return;
+        }
+
+        MessageRow row = Rows.FirstOrDefault(r => r.Conversation.Id == chat.Id) ?? new MessageRow(chat);
+        CloseHistorySearch();
+        await OpenChatAsync(row, hit.SortUs);
+    }
+
+    private void NotifyHistorySearch()
+    {
+        Notify(nameof(HistorySearchVisibility));
+        Notify(nameof(HistorySearchStatus));
+        Notify(nameof(HistorySearchStatusVisibility));
+        Notify(nameof(HistorySearchText));
+    }
+
+    public Visibility LoadingVisibility =>
+        _isLoading && Rows.Count == 0 && !_searchActive ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility StatusVisibility =>
+        !_isLoading && _status.Length > 0 && !_searchActive ? Visibility.Visible : Visibility.Collapsed;
 
     public Visibility ListVisibility => _chatOpen ? Visibility.Collapsed : Visibility.Visible;
 
@@ -1775,8 +2142,13 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     }
 
     /// <summary>点会话 → 进聊天窗，先拉最新一页（50 条）。</summary>
-    public async Task OpenChatAsync(MessageRow row)
+    /// <param name="anchorSortUs">
+    /// 非 0 表示「从搜索结果跳进来」：本地先显改成以这条为中心拼一屏，并且不做后台补洞。
+    /// </param>
+    public async Task OpenChatAsync(MessageRow row, long anchorSortUs = 0)
     {
+        App.Log($"MSG 打开会话 · 锚点 {anchorSortUs} · 会话 " +
+            row.Conversation.Id[..Math.Min(12, row.Conversation.Id.Length)] + "…");
         // 后台线程的桌面通知服务靠这枚字段判断「正看着这个会话就别弹」
         NotificationState.OpenConversationId = row.Conversation.Id;
         // 换会话前把两个"挂在输入框上的状态"收掉：多选命令条与引用条都是这一屏的事，
@@ -1784,6 +2156,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         ExitSelect();
         CancelReply();
         ExitMerge();   // 聊天记录查看器同理：A 会话里点开的那几行不能留在 B 会话这面上
+        CloseHistorySearch();   // 会话内搜索面板同理，且它盖住的那一面已经不是这个会话了
         _chat = row.Conversation;
         _chatStreak = row.Streak;
         _chatOpen = true;
@@ -1805,7 +2178,71 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         ChatRows.Clear();
         NotifyChatState();
 
-        await LoadChatPageAsync(first: true);
+        int refreshGen = ++_chatRefreshGen;   // 作废上一会话那发还在飞的补洞
+        int gen = _paneGen;
+        long startedAt = Environment.TickCount64;
+        string conversationId = row.Conversation.Id;
+
+        // ① 本地影子库先顶上：一次磁盘读 vs 一发网络 RTT + 联系人/表情表补齐。
+        // 读盘挪后台，别把「打开会话」那一拍压在 SQLite 上；读不到就整条退回原网络路径。
+        IReadOnlyList<ImMessage> local;
+        ImMessageStore.Range? range;
+        if (anchorSortUs > 0)
+        {
+            // 搜索落点：以命中那条为中心前后各拼半屏，别拿最新 50 条把落点冲掉。
+            local = await Task.Run(() => ImMessageStore.Around(conversationId, anchorSortUs, 25, 25));
+            range = null;
+        }
+        else
+        {
+            (local, range) = await Task.Run(() =>
+                (ImMessageStore.Page(conversationId, 0, 50), ImMessageStore.GetRange(conversationId)));
+        }
+        if (WorkStale(gen, "本地聊天首屏", startedAt))
+        {
+            _chatLoading = false;
+            NotifyChatState();
+            return;
+        }
+
+        if (_chat is null || _chat.Id != conversationId)
+        {
+            return;   // 读盘这一会儿用户又点了别的会话
+        }
+
+        if (local.Count == 0)
+        {
+            App.Log("MSG 本地首屏未命中 · 走原网络路径");
+            await LoadChatPageAsync(first: true);   // 没缓存：完全走原路径，行为逐字不变
+            return;
+        }
+
+        App.Log(anchorSortUs > 0
+            ? $"MSG 搜索落点命中 {local.Count} 条 · 读盘 {Environment.TickCount64 - startedAt}ms"
+            : $"MSG 本地首屏命中 {local.Count} 条 · 读盘 {Environment.TickCount64 - startedAt}ms · 后台补洞");
+
+        foreach (ImMessage message in local)
+        {
+            Remember(message);
+        }
+
+        _chatMessages.AddRange(local);
+        _olderCursor = local.Min(static m => m.SortUs);
+        _hasMore = range?.HasMore ?? true;   // 没记过区间就先放行「加载更早」，让后台那一发去校准
+        RebuildChatRows();
+        _chatStatus = string.Empty;
+        _chatLoading = false;
+        NotifyChatState();
+
+        if (anchorSortUs > 0)
+        {
+            // 锚点屏只读本地：后台那一发会换成最新一页，把刚滚到的落点冲掉。
+            return;
+        }
+
+        // ② 不等网络：调用方（MessagesPanel.OpenConversationAsync）一返回就 FollowChatBottom，
+        // 首帧就是底部。补洞在后台跑，回来只按 server id 覆盖/追加，集合不发 Reset。
+        _ = RefreshChatFromNetworkAsync(row.Conversation, gen, refreshGen);
     }
 
     /// <summary>
@@ -2057,6 +2494,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         ExitSelect();
         CancelReply();
         ExitMerge();
+        CloseHistorySearch();
         _chat = null;
         _chatStreak = null;
         _chatOpen = false;
@@ -2076,11 +2514,14 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         ExitSelect();
         CancelReply();
         ExitMerge();
+        CloseHistorySearch();
         _chat = null;
         _chatStreak = null;
         _chatOpen = false;
         _chatLoading = false;
         _loadingOlder = false;
+        _chatRefreshing = false;
+        _chatRefreshGen++;   // 作废在飞的后台补洞
         _sending = false;
         _chatStatus = string.Empty;
         _sendStatus = string.Empty;
@@ -2111,15 +2552,24 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _status = string.Empty;
         _isLoading = false;
         _streakDate = DateOnly.MinValue;   // 换号/重开：下一版必须真拉，上一个号的日期不算数
+        _searchActive = false;
+        _userSearchStatus = string.Empty;
+        _chatSearchStatus = string.Empty;
+        MessageSearchText = string.Empty;
+        _searchGen++;   // 作废在飞的那一发搜索，别把上一个号的结果铺回来
+        SearchResults.Clear();
+        UserSearchResults.Clear();
+        // 故意不动 _searchTab：SelectorBar 的选中项在界面那一侧，换号后要保持一致。
         NotifyState();
         NotifyChatState();
         NotifyStickerState();
+        NotifySearchState();
     }
 
     /// <summary>向上翻一页更早的消息（往 _chatMessages 头部并，重建时间分隔）。</summary>
     public async Task LoadOlderAsync()
     {
-        if (_chat is null || _chatLoading || _loadingOlder || !_hasMore)
+        if (_chat is null || _chatLoading || _loadingOlder || _chatRefreshing || !_hasMore)
         {
             return;
         }
@@ -3238,6 +3688,193 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         Notify(nameof(StickerMoreVisibility));
     }
 
+    /// <summary>
+    /// 本地先显之后的后台补洞：拉服务端最新一页，用它校准本地快照的「最新区间」。
+    ///
+    /// 覆盖口径：这一页带回来的最老 <c>sort_us</c> 往上一律以服务端为准（撤回、只删自己那侧的
+    /// invisible、离线期间的新消息一次性对齐），更老的本地消息保留——用户可能刚翻过历史。
+    /// 这和原先首屏「整表替换」的结果一致，不会比走网络慢的那条路更不准。
+    ///
+    /// 铺行尽量不重铺：稳态下前后逐条相等，集合一个通知都不发；只有确实换了内容、补了群昵称/
+    /// 表情表、或出现撤回才替换那几格（SyncChatRows 永不发 Reset，视口不会被归零）。
+    /// 失败就留着本地快照，2.5 秒轮询继续补，不弹错误盖住已经可见的气泡。
+    /// </summary>
+    private async Task RefreshChatFromNetworkAsync(ImConversation chat, int gen, int refreshGen)
+    {
+        long startedAt = Environment.TickCount64;
+        _chatRefreshing = true;
+        try
+        {
+            long before = chat.LastSortUs > 0
+                ? chat.LastSortUs + 10_000
+                : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000 + 10_000;
+            ImMessagePage page = await Douyin.Feed.ImMessagesAsync(chat, before, CancellationToken.None);
+            if (WorkStale(gen, "聊天首屏补洞", startedAt) || refreshGen != _chatRefreshGen)
+            {
+                return;
+            }
+
+            if (_chat is null || _chat.Id != chat.Id || _sending || page.Items.Count == 0)
+            {
+                return;   // 换了会话/正在发/空页：本地快照原样留着
+            }
+
+            int usersBefore = _chatUsers.Count;
+            int emojiBefore = EmojiCatalog.Count;
+            Task usersTask = LoadChatUsersAsync(page.Items);
+            try
+            {
+                await EnsureEmojisAsync();   // 盘上那份通常是现成的，不联网
+            }
+            catch
+            {
+            }
+
+            await usersTask;
+            if (WorkStale(gen, "聊天首屏补洞（资料）", startedAt)
+                || refreshGen != _chatRefreshGen || _chat?.Id != chat.Id)
+            {
+                return;   // 等联系人资料这一会儿用户又切了会话
+            }
+
+            foreach (ImMessage message in page.Items)
+            {
+                Remember(message);
+            }
+
+            // 服务端首页只用来「对齐状态 + 补新消息」，不把它带的更早历史插进当前列表。
+            //
+            // 为什么不能整页替换：本地先显那 20 条是服务端 50 条的**后缀**，按整页替换会让
+            // ChatRows 从 20 行变 50 行 → RebuildChatRows 走 Clear → 虚拟化面板 VerticalOffset
+            // 归 0 → 视口弹到最顶上。这正是「先在最下面、又弹到最上面」且**只有有本地缓存的
+            // 会话才弹**的原因。更早那 30 条已由 ShadowRecordPage 写进影子库并记了覆盖区间，
+            // 用户往上翻时再取，不会丢。
+            //
+            // ① 本地已有的按 server_id 换成服务端版本：撤回换正文、删除改可见性都靠这一步；
+            // ② 服务端页里比本地最新还新的（离线期间漏掉的）追加到末尾；
+            // ③ 其余更早的不进当前列表。行数因此稳定 → 重铺走逐格 Replace，视口一动不动。
+            var freshById = new Dictionary<long, ImMessage>();
+            foreach (ImMessage m in page.Items)
+            {
+                if (m.ServerId > 0)
+                {
+                    freshById[m.ServerId] = m;
+                }
+            }
+
+            long localMaxSortUs = 0;
+            foreach (ImMessage m in _chatMessages)
+            {
+                if (m.SortUs > localMaxSortUs)
+                {
+                    localMaxSortUs = m.SortUs;
+                }
+            }
+
+            var merged = new List<ImMessage>(_chatMessages.Count + page.Items.Count);
+            var knownServers = new HashSet<long>();
+            foreach (ImMessage m in _chatMessages)
+            {
+                ImMessage kept = m.ServerId > 0 && freshById.TryGetValue(m.ServerId, out ImMessage? fresh)
+                    ? fresh
+                    : m;
+                merged.Add(kept);
+                if (kept.ServerId > 0)
+                {
+                    knownServers.Add(kept.ServerId);
+                }
+            }
+
+            foreach (ImMessage m in page.Items)
+            {
+                if (m.SortUs > localMaxSortUs && m.ServerId > 0 && knownServers.Add(m.ServerId))
+                {
+                    merged.Add(m);
+                }
+            }
+
+            merged.Sort(static (a, b) =>
+            {
+                long ta = ChatMessageRow.TimeOf(a);
+                long tb = ChatMessageRow.TimeOf(b);
+                int byTime = ta.CompareTo(tb);
+                return byTime != 0 ? byTime : a.Seq.CompareTo(b.Seq);
+            });
+
+            int common = 0;
+            int max = Math.Min(_chatMessages.Count, merged.Count);
+            while (common < max && _chatMessages[common] == merged[common])
+            {
+                common++;
+            }
+
+            bool unchanged = common == _chatMessages.Count && common == merged.Count;
+            bool appendOnly = !unchanged && common == _chatMessages.Count;
+            // 行里的发送者名字与表情图是建行时固化的：补到群昵称/表情表就得重铺，哪怕消息一条没变。
+            bool metadataChanged = usersBefore != _chatUsers.Count || emojiBefore != EmojiCatalog.Count;
+            bool recallInPage = page.Items.Any(
+                static m => m.Recalled || (m.MessageType == 40001 && m.RecallTargetServerId > 0));
+
+            if (!unchanged)
+            {
+                _chatMessages.Clear();
+                _chatMessages.AddRange(merged);
+            }
+
+            // 当前列表最老的一条才是往上翻的游标：服务端页里更早那批没进列表，
+            // 沿用 page.MinSortUs 会把中间那一段永久跳过。
+            long oldestInList = 0;
+            foreach (ImMessage m in merged)
+            {
+                if (m.SortUs > 0 && (oldestInList == 0 || m.SortUs < oldestInList))
+                {
+                    oldestInList = m.SortUs;
+                }
+            }
+
+            _olderCursor = oldestInList > 0 ? oldestInList : _olderCursor;
+            _hasMore = page.HasMore && page.Items.Count > 0;
+            _chatStatus = _chatMessages.Count == 0 ? "还没有消息" : string.Empty;
+
+            string how;
+            if (unchanged && !metadataChanged)
+            {
+                // 稳态：本地快照与服务端一致，一行都不碰，滚动位置原样保留
+                how = "无变化";
+            }
+            else if (appendOnly && !metadataChanged && !recallInPage)
+            {
+                for (int i = common; i < merged.Count; i++)
+                {
+                    AppendChatRow(merged[i]);
+                }
+
+                how = $"增量追加 {merged.Count - common} 条";
+            }
+            else
+            {
+                RebuildChatRows();   // SyncChatRows 只做最小增删改，永不发 Reset
+                how = "行对象重做";
+            }
+
+            App.Log($"MSG 首屏补洞完成 · {Environment.TickCount64 - startedAt}ms · {how}");
+            _ = MarkChatReadAsync();
+        }
+        catch (Exception ex)
+        {
+            App.Log("MSG 本地首屏补洞失败 · " + ex.Message);
+        }
+        finally
+        {
+            // 旧会话那发回来时别把新会话的闸门清掉，也别替新会话抬通知。
+            if (refreshGen == _chatRefreshGen)
+            {
+                _chatRefreshing = false;
+                NotifyChatState();
+            }
+        }
+    }
+
     private async Task LoadChatPageAsync(bool first)
     {
         if (_chat is null)
@@ -3292,24 +3929,25 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 _chatMessages.Sort(static (a, b) => ChatMessageRow.TimeOf(a).CompareTo(ChatMessageRow.TimeOf(b)));
             }
 
+            int usersBefore = _chatUsers.Count;
+            int emojiBefore = EmojiCatalog.Count;
             Task usersTask = LoadChatUsersAsync(page.Items);
+            Task<IReadOnlyList<EmojiItem>> emojiTask = EnsureEmojisAsync();
             _olderCursor = page.MinSortUs > 0 ? page.MinSortUs : _olderCursor;
             _hasMore = page.HasMore && page.Items.Count > 0;
 
-            // 气泡里的 [码] 要在建行之前有表情表，否则首开会一直显示字面码。
-            // 表是一次运行一份的缓存，取不到就照常出字（不阻塞聊天）；群成员资料与表情表并行取。
-            try
-            {
-                await EnsureEmojisAsync();
-            }
-            catch
-            {
-            }
-
-            await usersTask;
+            // 先用现有资料建行，气泡立刻上屏，不再把群昵称 / 表情表那两发网络 await 在首屏之前。
+            // 资料本来就在手（盘上表情表、单聊不补人）时这一发就是最终版，与旧路径逐字等价；
+            // 只有资料真要联网，才排一发后台补齐（回来逐格替换行对象，不整表 Clear、不弹顶）。
+            // 表拿不到就照常显示字面码，与旧实现「catch 后照常出字」同一口径。
             RebuildChatRows();
             _chatStatus = _chatMessages.Count == 0 ? "还没有消息，发一条打个招呼吧" : string.Empty;
             _ = MarkChatReadAsync();
+
+            if (!usersTask.IsCompletedSuccessfully || !emojiTask.IsCompletedSuccessfully)
+            {
+                _ = CompleteChatMetadataAsync(gen, startedAt, usersTask, emojiTask, usersBefore, emojiBefore);
+            }
         }
         catch (Exception ex)
         {
@@ -3323,13 +3961,44 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     }
 
     /// <summary>
+    /// 首屏资料（群昵称 / 表情表）在气泡上屏之后才补齐：回来只就地替换行对象，
+    /// 不整表 Clear（见 <see cref="RebuildChatRows"/> 的同形逐格 Replace），视口不会归 0 弹到顶。
+    /// </summary>
+    private async Task CompleteChatMetadataAsync(
+        int gen, long startedAt, Task usersTask, Task<IReadOnlyList<EmojiItem>> emojiTask,
+        int usersBefore, int emojiBefore)
+    {
+        try
+        {
+            await Task.WhenAll(usersTask, emojiTask);
+        }
+        catch
+        {
+            return;   // 资料没拿到：气泡照旧（表情显示字面码），下一轮补洞再补
+        }
+
+        if (WorkStale(gen, "聊天首屏补资料", startedAt) || _chat is null)
+        {
+            return;
+        }
+
+        if (_chatUsers.Count == usersBefore && EmojiCatalog.Count == emojiBefore)
+        {
+            return;   // 资料没变：一行都不碰
+        }
+
+        RebuildChatRows();
+        NotifyChatState();
+    }
+
+    /// <summary>
     /// 面板开着时的聊天轮询（界面每 2.5 秒叫一次）：拉最新一页，把没见过的消息按 KeyOf 去重追加。
     /// 只往末尾加行、不整表重铺——用户可能正翻着历史，重建会把滚动位置和图片都重来一遍。
     /// 返回是否真有新消息，界面据此决定还要不要继续贴底。
     /// </summary>
     public async Task<bool> PollChatAsync()
     {
-        if (_chat is null || _chatLoading || _loadingOlder || _sending || _pollingChat)
+        if (_chat is null || _chatLoading || _loadingOlder || _chatRefreshing || _sending || _pollingChat)
         {
             return false;
         }
@@ -4009,7 +4678,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         ChatMessageRow? hit = MatchQuote(source);
         for (int attempt = 0; hit is null && attempt < 6; attempt++)
         {
-            if (!_hasMore || _chatLoading || _loadingOlder)
+            if (!_hasMore || _chatLoading || _loadingOlder || _chatRefreshing)
             {
                 break;
             }
@@ -4097,7 +4766,6 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
     private void RebuildChatRows()
     {
-        ChatRows.Clear();
         if (_localPhotos.Count > 0)
         {
             // 换会话或重读历史之后，本地那一份就没用了：只还赖在列表里的那几条留着。
@@ -4108,27 +4776,137 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             }
         }
 
-        if (_chat is null)
+        // 先把新行算出来，这一程不碰集合。ChatList 是虚拟化 ItemsStackPanel，任何一次
+        // ChatRows.Clear()（Reset）都会把 VerticalOffset 归 0、容器全拆重建 —— 界面侧无论
+        // 怎么「重建前记落点、重建后摆回去」都追不上那串异步布局。所以这里算完只交给
+        // SyncChatRows 做最小增删改；稳态（最常见的是后台补洞一条没变）零通知，视口不动。
+        var next = new List<ChatMessageRow>();
+        if (_chat is not null)
         {
+            HashSet<long> recalled = RecalledServerIds();
+            bool group = _chat.Type == 2;
+            long previous = 0;
+            string previousSender = string.Empty;
+            foreach (ImMessage message in _chatMessages)
+            {
+                if (IsHiddenRow(message, recalled))
+                {
+                    continue;
+                }
+
+                next.Add(CreateRow(message, group, previous, previousSender));
+                previous = ChatMessageRow.TimeOf(message);
+                previousSender = message.SenderUid;
+            }
+        }
+
+        // 只对齐行数与内容，绝不发 Reset。虚拟化 ItemsStackPanel 一收到 Clear 就会把
+        // VerticalOffset 归 0（视口弹到最顶上），而且容器全拆重建要几拍才量稳——界面侧
+        // 无论怎么补「重建前记落点、重建后摆回去」都追不上这串异步布局。
+        // 换会话那一支的 Clear 在 OpenChatAsync 里（那时聊天窗还没上屏），不在这里。
+        SyncChatRows(next);
+        FinishChatRows();
+    }
+
+    /// <summary>
+    /// 把 ChatRows 对齐到 next，全程只发 Add / Remove / Replace，永不发 Reset。
+    /// 私信列表常态是两种形状：① 旧表是新表前缀（末尾来新消息、同形重做）→ 只补尾部；
+    /// ② 旧表是新表后缀（翻更早、补洞把历史插到头部）→ 只动头部。按形状对齐行数，
+    /// 视口相对内容的锚点才不会被挪走；剩下逐格只在渲染内容真的变了时才 Replace。
+    /// </summary>
+    private void SyncChatRows(List<ChatMessageRow> next)
+    {
+        int oldCount = ChatRows.Count;
+        int newCount = next.Count;
+        if (newCount == 0)
+        {
+            for (int i = oldCount - 1; i >= 0; i--)
+            {
+                ChatRows.RemoveAt(i);
+            }
+
             return;
         }
 
-        HashSet<long> recalled = RecalledServerIds();
-        bool group = _chat.Type == 2;
-        long previous = 0;
-        string previousSender = string.Empty;
-        foreach (ImMessage message in _chatMessages)
+        if (oldCount == 0)
         {
-            if (IsHiddenRow(message, recalled))
+            foreach (ChatMessageRow row in next)
             {
-                continue;
+                ChatRows.Add(row);
             }
 
-            ChatRows.Add(CreateRow(message, group, previous, previousSender));
-            previous = ChatMessageRow.TimeOf(message);
-            previousSender = message.SenderUid;
+            return;
         }
 
+        // ① 前缀：旧表每一行都还在新表同一个位置上 → 尾巴补上新增的几行。
+        int head = 0;
+        while (head < oldCount && head < newCount
+            && ChatRows[head].ServerId == next[head].ServerId)
+        {
+            head++;
+        }
+
+        if (head == oldCount)
+        {
+            for (int i = oldCount; i < newCount; i++)
+            {
+                ChatRows.Add(next[i]);
+            }
+        }
+        else
+        {
+            // ② 后缀：从尾部数公共 server id，公共段够长就把差异全压在头部，
+            //    否则（换了一批 id）按索引对齐行数，一样不发 Reset。
+            int tail = 0;
+            while (tail < oldCount && tail < newCount
+                && ChatRows[oldCount - 1 - tail].ServerId == next[newCount - 1 - tail].ServerId)
+            {
+                tail++;
+            }
+
+            if (tail > 0 && tail * 2 >= Math.Min(oldCount, newCount))
+            {
+                int headOld = oldCount - tail;
+                int headNew = newCount - tail;
+                for (int i = 0; i < headNew - headOld; i++)
+                {
+                    // 按位置插正确的那一行，别用占位值——占位会让后面逐格比较出一串假差异
+                    ChatRows.Insert(i, next[i]);
+                }
+
+                for (int i = 0; i < headOld - headNew; i++)
+                {
+                    ChatRows.RemoveAt(0);
+                }
+            }
+            else
+            {
+                for (int i = oldCount; i < newCount; i++)
+                {
+                    ChatRows.Add(next[i]);
+                }
+
+                for (int i = oldCount - 1; i >= newCount; i--)
+                {
+                    ChatRows.RemoveAt(i);
+                }
+            }
+        }
+
+        // 行对象只在渲染内容真的变了时才换。稳态轮询/补洞时一条都没变 ⇒ 一个 Replace
+        // 都不发，容器原样留着，视口一动不动。已读章与时间合并由 FinishChatRows 事后
+        // 在复用下来的行对象上重新盖章，不参与这里的比较。
+        for (int i = 0; i < newCount; i++)
+        {
+            if (!ChatRows[i].RenderEquals(next[i]))
+            {
+                ChatRows[i] = next[i];
+            }
+        }
+    }
+
+    private void FinishChatRows()
+    {
         ApplyPeerRead();   // 整表重铺会把「已读」章一起冲掉，按手上那个已读位补盖一次
         MergeChatTimes();
     }
