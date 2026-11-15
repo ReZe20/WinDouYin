@@ -262,8 +262,9 @@ public sealed record ImConversation(
     ImStreak? Streak = null);
 
 /// <summary>会话当前这一档「火花」（连续聊天天数）。<see cref="Level"/> 是官方等级名
-/// （normal/green/blue/purple/closeFriend/new_friend…），<see cref="State"/> 1=亮 2=灰 3=待重燃，
-/// <see cref="Label"/> 表示 <c>text_styles</c> 要的是「可点亮」那种胶囊小字。</summary>
+/// （normal/green/blue/purple/closeFriend/new_friend，重燃档为 to_recover / recover_*），
+/// <see cref="State"/> 1=亮 2=灰 3=待重燃或重燃中，
+/// <see cref="Label"/> 表示 <c>text_styles</c> 要的是「可点亮」「重燃中 x/y」那种胶囊小字。</summary>
 public sealed record ImStreak(int Days, string Level, int State, string Text, bool Label);
 
 /// <summary>会话参与者：数字 uid ↔ sec_uid。</summary>

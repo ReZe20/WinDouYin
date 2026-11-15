@@ -132,6 +132,8 @@ public sealed partial class MessageRow : INotifyPropertyChanged
 /// 昵称旁那枚火花（连续聊天天数）。图标用 WinUI3 的 Segoe Fluent 字形 ECAD（火焰），
 /// 填充色与字色同一张官方表：有品牌色的档填品牌色；灰、待重燃、可点亮退回系统三级色，
 /// <c>text_styles=label</c> 的再套一层淡胶囊底（官方是右半边圆角的 17 高小块）。
+/// state=3 里「重燃中」是例外：官网 im_streak_icon_config 给 recover_* 配的是恢复后那档的彩色图标
+/// （to_recover 才是灰的），所以这一档连胶囊里的字一起按等级上色。
 /// </summary>
 public sealed class StreakBadge
 {
@@ -146,24 +148,61 @@ public sealed class StreakBadge
         ["new_friend"] = Microsoft.UI.ColorHelper.FromArgb(0xFF, 0x51, 0xB1, 0x54),
     };
 
+    /// <summary>
+    /// state=3 有两档：<c>to_recover</c> 是「待重燃」（还没动，官网灰图标），
+    /// <c>recover_*</c> 是「重燃中 x/y」（官网 im_streak_icon_config 给的是彩色图标）。
+    /// level 没写明时，文案里的「重燃中」也算一个凭据，免得这一档退回灰。
+    /// </summary>
+    private static bool IsRecovering(ImStreak streak) =>
+        streak.Level.StartsWith("recover_", StringComparison.Ordinal)
+        || streak.Text.Contains("重燃中", StringComparison.Ordinal);
+
+    /// <summary>重燃中按它要恢复到的那一档取色（recover_normal → normal），认不出就退回 normal 的橙。</summary>
+    private static Windows.UI.Color RecoverColor(ImStreak streak)
+    {
+        string level = streak.Level.StartsWith("recover_", StringComparison.Ordinal)
+            ? streak.Level["recover_".Length..]
+            : streak.Level;
+        return TextColors.TryGetValue(level, out Windows.UI.Color color) ? color : TextColors["normal"];
+    }
+
     public StreakBadge(ImStreak streak, string ownerId)
     {
         Source = streak;
         OwnerId = ownerId;
-        // 灰档与待重燃档不管 level 写什么，官网都退回灰图标与三级色（getIconUrl 的 fallback）；
-        // guide「可点亮」也还没点着，图标同样走灰的那一档。
-        bool gray = streak.State is 2 or 3 || string.Equals(streak.Level, "guide", StringComparison.Ordinal);
+        bool recovering = IsRecovering(streak);
+        // 灰档、guide「可点亮」、以及还没开始重燃的 to_recover 都没有品牌色；
+        // 只有真正在「重燃中」的那一档按等级上色（图标与字一起）。
+        bool gray = !recovering
+            && (streak.State is 2 or 3 || string.Equals(streak.Level, "guide", StringComparison.Ordinal));
         Text = streak.Text;
         Visibility = Visibility.Visible;
 
         // 图标不跟字色的 label 档走：label 只说明字要小号，亮着的火花仍按等级填品牌色。
+        Windows.UI.Color iconColor = recovering
+            ? RecoverColor(streak)
+            : TextColors.TryGetValue(streak.Level, out Windows.UI.Color levelColor)
+                ? levelColor
+                : TextColors["normal"];
         if (!gray)
         {
-            IconBrush = new SolidColorBrush(
-                TextColors.TryGetValue(streak.Level, out Windows.UI.Color icon) ? icon : TextColors["normal"]);
+            IconBrush = new SolidColorBrush(iconColor);
         }
 
-        if (!gray && !streak.Label && TextColors.TryGetValue(streak.Level, out Windows.UI.Color color))
+        if (recovering)
+        {
+            TextBrush = new SolidColorBrush(iconColor);
+            // label 档还得留住胶囊底，所以走「彩色胶囊」那一格，不是普通彩色大字。
+            if (streak.Label)
+            {
+                ColoredLabelVisibility = Visibility.Visible;
+            }
+            else
+            {
+                ColoredVisibility = Visibility.Visible;
+            }
+        }
+        else if (!gray && !streak.Label && TextColors.TryGetValue(streak.Level, out Windows.UI.Color color))
         {
             TextBrush = new SolidColorBrush(color);
             ColoredVisibility = Visibility.Visible;
@@ -186,10 +225,10 @@ public sealed class StreakBadge
 
     public string Text { get; }
 
-    /// <summary>有品牌色的档才给这枚刷子；灰/标签档留 null，XAML 用系统三级色画。</summary>
+    /// <summary>有品牌色的档（含重燃中）才给这枚刷子；灰/普通标签档留 null，XAML 用系统三级色画。</summary>
     public Brush? TextBrush { get; }
 
-    /// <summary>字形填充色：灰/待重燃/可点亮留 null 走三级色，其余按等级品牌色（未知等级退回 normal）。</summary>
+    /// <summary>字形填充色：灰/待重燃(to_recover)/可点亮留 null 走三级色，其余按等级品牌色（未知等级退回 normal）。</summary>
     public Brush? IconBrush { get; }
 
     public Visibility Visibility { get; }
@@ -199,6 +238,15 @@ public sealed class StreakBadge
     public Visibility PlainVisibility { get; } = Visibility.Collapsed;
 
     public Visibility LabelVisibility { get; } = Visibility.Collapsed;
+
+    /// <summary>「重燃中」+ label：字按等级上色，但仍套那层淡胶囊底。</summary>
+    public Visibility ColoredLabelVisibility { get; } = Visibility.Collapsed;
+
+    /// <summary>胶囊底：普通 label 与重燃中的彩色 label 都要，其余不占位。</summary>
+    public Visibility CapsuleVisibility =>
+        LabelVisibility == Visibility.Visible || ColoredLabelVisibility == Visibility.Visible
+            ? Visibility.Visible
+            : Visibility.Collapsed;
 
     public Visibility IconVisibility => IconBrush is null ? Visibility.Collapsed : Visibility.Visible;
 

@@ -8,10 +8,11 @@
     Visibility="Collapsed">
 
     <UserControl.Resources>
-        <!-- 火花本体的画法：胶囊底 + WinUI3 火焰字形 + 天数/标签字（图标与字各走各的状态色，见 StreakBadge）。 -->
+        <!-- 火花本体的画法：胶囊底 + WinUI3 火焰字形 + 天数/标签字（图标与字各走各的状态色，见 StreakBadge）。
+             label 有两份字：普通灰字与「重燃中」的彩色字，胶囊底两格共用。 -->
         <DataTemplate x:Key="StreakFaceTemplate" x:DataType="vm:StreakBadge">
             <Grid>
-                <Border Visibility="{x:Bind LabelVisibility}"
+                <Border Visibility="{x:Bind CapsuleVisibility}"
                         Height="17"
                         Margin="8,0,0,0"
                         VerticalAlignment="Center"
@@ -49,6 +50,13 @@
                                FontSize="10"
                                LineHeight="14"
                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="{x:Bind Text}"
+                               Visibility="{x:Bind ColoredLabelVisibility}"
+                               Padding="4,0,4,0"
+                               FontSize="10"
+                               LineHeight="14"
+                               Foreground="{x:Bind TextBrush}"
                                VerticalAlignment="Center" />
                 </StackPanel>
             </Grid>
