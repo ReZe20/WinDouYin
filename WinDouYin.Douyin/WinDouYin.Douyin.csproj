@@ -40,6 +40,16 @@
     <DefineConstants Condition="'$(DouyinBackend)' == 'Stub'">$(DefineConstants);DOUYIN_STUB</DefineConstants>
   </PropertyGroup>
 
+  <!--
+    Stub 档的输出必须与 Real 档分开。两档编出来是**同名**的 WinDouYin.Douyin.dll，谁最后编谁赢：
+    11-15 用 -p:DouyinBackend=Stub 做构建验证，它排在五档最后，把 bin\Debug 的 Real dll 覆盖成
+    28KB 的空实现，主工程跟着拷走，运行时界面弹「这套构建没带取数实现」，视频整片不加载。
+    Stub 只用来证明"没有闭源源码也能编过"，没有任何人消费它的 dll，丢到 bin-stub\ 最省事。
+  -->
+  <PropertyGroup Condition="'$(DouyinBackend)' == 'Stub'">
+    <BaseOutputPath>$(MSBuildProjectDirectory)\bin-stub\</BaseOutputPath>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\WinDouYin.Contracts\WinDouYin.Contracts.csproj" />
     <ProjectReference Include="..\WinDouYin.Core\WinDouYin.Core.csproj" />

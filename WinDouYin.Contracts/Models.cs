@@ -328,7 +328,7 @@ public sealed record ImConversation(
     string Id, long ShortId, int Type, string Title, string AvatarUrl, string Preview,
     long LastTimeMs, long LastSortUs, string Ticket, int Unread, string PeerUid, string PeerSecUid,
     int BadgeCount = 0, long ReadIndexV2 = 0, IReadOnlyList<ImMember>? Members = null,
-    ImStreak? Streak = null);
+    ImStreak? Streak = null, string Nickname = "");
 
 /// <summary>会话当前这一档「火花」（连续聊天天数）。<see cref="Level"/> 是官方等级名
 /// （normal/green/blue/purple/closeFriend/new_friend，重燃档为 to_recover / recover_*），

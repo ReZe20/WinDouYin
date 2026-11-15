@@ -425,6 +425,8 @@
                   Visibility="{x:Bind Messages.ListVisibility, Mode=OneWay}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
@@ -454,7 +456,32 @@
                     </Button>
                 </Grid>
 
-                <Grid Grid.Row="1">
+                <!-- 本地聊天记录搜索：停手 200ms 由 ViewModel 防抖，回车立即查。
+                     结果列表与会话列表共用下面那一格，靠 Visibility 切换，不另开弹层。 -->
+                <TextBox Grid.Row="1"
+                         x:Uid="Messages_SearchBox"
+                         Text="{x:Bind Messages.MessageSearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         TextChanged="OnMessageSearchTextChanged"
+                         KeyDown="OnMessageSearchKeyDown" />
+
+                <!-- 结果分「用户 / 聊天」两栏。选中只认 SearchTabs.SelectedItem 这一面，
+                     别往 item 的 IsSelected 上写（表情面板那枚 SelectorBar 踩过：会两枚同时亮）。
+                     默认亮第一项＝用户；两栏结果由 ViewModel 一次算齐，切页签只切可见性。 -->
+                <SelectorBar x:Name="SearchTabs"
+                             Grid.Row="2"
+                             Padding="0"
+                             Visibility="{x:Bind Messages.SearchTabsVisibility, Mode=OneWay}"
+                             SelectionChanged="OnSearchTabChanged">
+                    <SelectorBarItem x:Name="SearchUserTab"
+                                     x:Uid="Messages_SearchUserTab"
+                                     IsSelected="True"
+                                     Tapped="OnSearchTabItemTapped" />
+                    <SelectorBarItem x:Name="SearchChatTab"
+                                     x:Uid="Messages_SearchChatTab"
+                                     Tapped="OnSearchTabItemTapped" />
+                </SelectorBar>
+
+                <Grid Grid.Row="3">
                     <!-- 行尾不再让 16 给滚动条（用户 10-31：scrollbar 离列表太远）：WinUI 3 那根条是**浮在内容上**的
                          （包内 generic.xaml 实测 ScrollBarSize=16），现在行贴到控件边、条压在行尾上——
                          静止时条是细线不碍事，悬停展开那一下会盖到行尾的时间/未读点，这是这笔交换的代价。 -->
@@ -463,7 +490,8 @@
                               SelectionMode="None"
                               IsItemClickEnabled="True"
                               ItemClick="OnConversationClick"
-                              Padding="0,0,8,0">
+                              Padding="0,0,8,0"
+                              Visibility="{x:Bind Messages.ConversationListVisibility, Mode=OneWay}">
                         <ListView.ItemContainerStyle>
                             <Style TargetType="ListViewItem">
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -557,6 +585,111 @@
                         </ListView.ItemTemplate>
                     </ListView>
 
+                    <!-- 「用户」栏：命中的会话行原样摆出来，点一下直接开对应聊天。 -->
+                    <ListView ItemsSource="{x:Bind Messages.UserSearchResults}"
+                              SelectionMode="None"
+                              IsItemClickEnabled="True"
+                              ItemClick="OnUserSearchResultClick"
+                              Padding="0,0,8,0"
+                              Visibility="{x:Bind Messages.UserResultVisibility, Mode=OneWay}">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="MinHeight" Value="0" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="vm:MessageRow">
+                                <Grid MinHeight="60"
+                                      Padding="4,6"
+                                      ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <PersonPicture Width="40"
+                                                   Height="40"
+                                                   VerticalAlignment="Center"
+                                                   ProfilePicture="{x:Bind Avatar}"
+                                                   Initials="{x:Bind Initials}" />
+                                    <StackPanel Grid.Column="1"
+                                                Spacing="2"
+                                                VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind Title}"
+                                                   Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   MaxLines="1" />
+                                        <!-- 标题是备注名时补一句「原名：xxx」：不加这一行，搜原名命中会像搜错了 -->
+                                        <TextBlock Text="{x:Bind NicknameHint}"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   MaxLines="1"
+                                                   Visibility="{x:Bind NicknameHintVisibility}" />
+                                        <TextBlock Text="{x:Bind Preview}"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   MaxLines="1" />
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <!-- 「聊天」栏：跨会话搜索结果，一行＝会话名 + 时间 + 命中摘要，点一下开会话并滚到那条。 -->
+                    <ListView ItemsSource="{x:Bind Messages.SearchResults}"
+                              SelectionMode="None"
+                              IsItemClickEnabled="True"
+                              ItemClick="OnMessageSearchResultClick"
+                              Padding="0,0,8,0"
+                              Visibility="{x:Bind Messages.ChatResultVisibility, Mode=OneWay}">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="MinHeight" Value="0" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="vm:MessageSearchHit">
+                                <Grid Padding="4,8" RowSpacing="4">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{x:Bind Title}"
+                                                   Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{x:Bind TimeText}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </Grid>
+                                    <TextBlock Grid.Row="1"
+                                               Text="{x:Bind Preview}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <TextBlock HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               MaxWidth="280"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               Text="{x:Bind Messages.SearchStatus, Mode=OneWay}"
+                               Visibility="{x:Bind Messages.SearchStatusVisibility, Mode=OneWay}" />
+
                     <StackPanel HorizontalAlignment="Center"
                                 VerticalAlignment="Center"
                                 Spacing="10"
@@ -589,7 +722,7 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <!-- 页头 48 高：返回 / 头像 / 标题 / 收起。图标钮走 SubtleButtonStyle，
+                <!-- 页头 48 高：返回 / 头像 / 标题 / 搜记录 / 收起。图标钮走 SubtleButtonStyle，
                      悬停、按下、焦点框都交回系统视觉状态。 -->
                 <Border BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="0,0,0,1">
@@ -600,6 +733,7 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <Button Style="{StaticResource SubtleButtonStyle}"
@@ -641,6 +775,18 @@
                                                       Visibility="{x:Bind Messages.ChatStreakVisibility, Mode=OneWay}" />
                         </Grid>
                         <Button Grid.Column="3"
+                                Style="{StaticResource SubtleButtonStyle}"
+                                Width="32"
+                                Height="32"
+                                Padding="0"
+                                VerticalAlignment="Center"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                x:Uid="Messages_HistorySearchButton"
+                                Click="OnHistorySearchClick">
+                            <FontIcon FontSize="14"
+                                      Glyph="&#xE721;" />
+                        </Button>
+                        <Button Grid.Column="4"
                                 Style="{StaticResource SubtleButtonStyle}"
                                 Width="32"
                                 Height="32"
@@ -1339,6 +1485,103 @@
                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                TextWrapping="Wrap"
                                Padding="14,6,14,10" />
+                </Grid>
+
+                <!-- 会话内历史搜索：整面盖住聊天窗（含输入栏），与合并转发查看器同一层级。
+                     范围只到本机已缓存的消息，空态里那句「更早的历史还没下载」就是这么来的。 -->
+                <Grid Grid.RowSpan="5"
+                      Visibility="{x:Bind Messages.HistorySearchVisibility, Mode=OneWay}"
+                      Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Border BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="0,0,0,1">
+                        <Grid Height="48"
+                              Padding="12,0"
+                              ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button Style="{StaticResource SubtleButtonStyle}"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    VerticalAlignment="Center"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    x:Uid="Messages_HistorySearchClose"
+                                    Click="OnHistorySearchCloseClick">
+                                <FontIcon FontSize="14"
+                                          Glyph="&#xE72B;" />
+                            </Button>
+                            <TextBlock Grid.Column="1"
+                                       x:Uid="Messages_HistorySearchTitle"
+                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"
+                                       MaxLines="1" />
+                        </Grid>
+                    </Border>
+
+                    <TextBox Grid.Row="1"
+                             x:Name="HistorySearchBox"
+                             x:Uid="Messages_HistorySearchBox"
+                             Margin="12,8,12,8"
+                             Text="{x:Bind Messages.HistorySearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             TextChanged="OnHistorySearchTextChanged"
+                             KeyDown="OnHistorySearchKeyDown" />
+
+                    <ListView Grid.Row="2"
+                              ItemsSource="{x:Bind Messages.HistoryResults}"
+                              SelectionMode="None"
+                              IsItemClickEnabled="True"
+                              ItemClick="OnHistoryResultClick"
+                              Padding="4,0,8,8">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="MinHeight" Value="0" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="vm:MessageSearchHit">
+                                <Grid MinHeight="52"
+                                      Padding="12,8"
+                                      RowSpacing="2">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Text="{x:Bind Preview}"
+                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                               TextWrapping="Wrap"
+                                               MaxLines="2"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Row="1"
+                                               Text="{x:Bind TimeText}"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <TextBlock Grid.Row="2"
+                               Text="{x:Bind Messages.HistorySearchStatus, Mode=OneWay}"
+                               Visibility="{x:Bind Messages.HistorySearchStatusVisibility, Mode=OneWay}"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               MaxWidth="280"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </Grid>
             </Grid>
         </Grid>
