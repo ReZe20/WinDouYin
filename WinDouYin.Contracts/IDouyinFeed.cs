@@ -467,4 +467,41 @@ public interface ISignIn
     Task<OwnProfile> ProfileAsync(CancellationToken ct);
 
     Task<(bool? LoggedIn, string Uid)> CheckLoginAsync(CancellationToken ct);
+
+    // ── 产品化登录：隐藏铸罐灌进来，后续全走 passport 协议 ──────────────
+    /// <summary>
+    /// 用一枚匿名引导罐（由界面侧的隐藏 WebView2 铸出）开始一趟登录：罐只带设备/风控 cookie，
+    /// 不许带 sessionid；登录协议从此独立于刷信息的会话罐，失败也不会碰当前号。
+    /// </summary>
+    Task<PassportTicket> BeginPassportAsync(IReadOnlyList<SessionCookie> jar, PassportBrowserSample? sample, CancellationToken ct);
+
+    /// <summary>要一张新码（过期/换码时点）。沿用 <see cref="BeginPassportAsync"/> 灌进来的那枚罐。</summary>
+    Task<PassportTicket> IssuePassportAsync(CancellationToken ct);
+
+    /// <summary>轮一次状态。界面按 5.5 秒节奏调；确认后回执里带整罐会话。</summary>
+    Task<PassportTicket> PollPassportAsync(CancellationToken ct);
+
+    /// <summary>二次验证：选定一种服务端下发的方式（当前只有短信链有实录）。</summary>
+    Task<PassportTicket> SelectPassportMethodAsync(string way, CancellationToken ct);
+
+    /// <summary>为本次扫码身份请求短信。只有显式点按钮才发，不自动发。</summary>
+    Task<PassportTicket> SendPassportCodeAsync(CancellationToken ct);
+
+    /// <summary>重发短信验证码：沿用本次二次验证材料，不重新选方式。</summary>
+    Task<PassportTicket> ResendPassportCodeAsync(CancellationToken ct);
+
+    /// <summary>校验六位验证码，通过后继续轮询完成登录交割。</summary>
+    Task<PassportTicket> ValidatePassportCodeAsync(string code, CancellationToken ct);
+
+    /// <summary>确认用户已按提示发出上行短信；服务端确认后继续轮询交割。</summary>
+    Task<PassportTicket> ConfirmPassportUpSmsAsync(CancellationToken ct);
+
+    /// <summary>开始手机刷脸验证：取 auth_ticket 并返回二维码深链。</summary>
+    Task<PassportTicket> BeginPassportFaceAsync(CancellationToken ct);
+
+    /// <summary>轮询手机刷脸结果；通过后继续轮询交割。</summary>
+    Task<PassportTicket> PollPassportFaceAsync(CancellationToken ct);
+
+    /// <summary>丢掉这一趟（面板关闭/换号）：清内存里的协议状态与罐，不动已登录的会话。</summary>
+    void ResetPassport();
 }

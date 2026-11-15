@@ -3,6 +3,7 @@
     x:Class="WinDouYin.Controls.LoginPanel"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:contracts="using:WinDouYin.Contracts"
     xmlns:controls="using:WinDouYin.Controls"
     xmlns:conv="using:WinDouYin.Converters"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -13,25 +14,379 @@
         <conv:BoolToVisibilityConverter x:Key="BoolToVisibility" />
     </UserControl.Resources>
 
-    <!-- 居中面板与"我的"站共用这一块。登录框本体是官方的（见 LoginWebView），这里只加一句状态话。
-         宽度不写死：登录框按 726:483 的比例由宿主给预算（LoginPanel.FitTo），472 那个临时值撤掉 -->
-    <StackPanel Spacing="10">
-        <TextBlock x:Uid="LoginPanel_Title"
-                   HorizontalAlignment="Center" />
-        <!-- 内核只在真正要登录时才建：启动路径上绝不能碰 WebView2 -->
-        <Grid x:Name="WebHost"
-              HorizontalAlignment="Center" />
-        <TextBlock x:Name="Status"
-                   HorizontalAlignment="Center"
-                   TextAlignment="Center"
-                   TextWrapping="Wrap" />
-        <Button x:Uid="LoginPanel_Reload"
+    <!-- 登录面板两条路：
+         ① 默认是产品化的 XAML 登录（隐藏铸罐 + 纯 C# passport），见 PassportLoginViewModel；
+         ② 只有在人机验证/协议失败时才亮“使用 WebView2 登录”，把官方登录框（LoginWebView）挂出来。
+         可见性全部走 VM 的派生属性绑定；代码只负责挂/摘 WebView2 这种"宿主"动作。 -->
+    <Grid>
+        <StackPanel
+            x:Name="NativeBlock"
+            MaxWidth="440"
+            HorizontalAlignment="Center"
+            Spacing="10"
+            Visibility="{x:Bind Passport.ShowNativeForm, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+            <TextBlock x:Uid="LoginPanel_Title"
+                       HorizontalAlignment="Center" />
+
+            <!-- 验证码被退回：顶部只留一句书面提示，六格内容保留并由控件标红 -->
+            <TextBlock
+                Text="验证码不正确，请核对后重新输入。"
+                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
                 HorizontalAlignment="Center"
-                Click="OnReload" />
-        <!-- 登进来的是哪个号由官方说了算，所以必须留一条"换号"的路：清罐子 + 清登录框 profile -->
-        <Button x:Uid="LoginPanel_SignOut"
+                TextAlignment="Center"
+                TextWrapping="Wrap"
+                Visibility="{x:Bind Passport.IsCodeError, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+
+            <!-- 二维码/转圈：码只在这块画，尺寸固定，换码时布局不跳 -->
+            <Grid
+                Width="260"
+                Height="260"
                 HorizontalAlignment="Center"
-                Visibility="{x:Bind ViewModel.LoginVM.IsLoggedIn, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
-                Click="OnSignOut" />
-    </StackPanel>
+                Visibility="{x:Bind Passport.ShowQrBlock, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                <Border
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    CornerRadius="8"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1" />
+                <Image
+                    Margin="12"
+                    Source="{x:Bind Passport.QrImage, Mode=OneWay}"
+                    Stretch="Uniform"
+                    Visibility="{x:Bind Passport.ShowQr, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                <StackPanel
+                    VerticalAlignment="Center"
+                    HorizontalAlignment="Center"
+                    Spacing="10"
+                    Visibility="{x:Bind Passport.ShowPlaceholder, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                    <ProgressRing
+                        Width="36"
+                        Height="36"
+                        HorizontalAlignment="Center"
+                        IsActive="{x:Bind Passport.IsBusy, Mode=OneWay}" />
+                    <TextBlock
+                        MaxWidth="210"
+                        Text="{x:Bind Passport.Placeholder, Mode=OneWay}"
+                        TextAlignment="Center"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+            </Grid>
+
+            <TextBlock
+                MinHeight="36"
+                MaxWidth="420"
+                HorizontalAlignment="Center"
+                Text="{x:Bind Passport.StatusText, Mode=OneWay}"
+                TextAlignment="Center"
+                TextWrapping="Wrap"
+                Visibility="{x:Bind Passport.ShowStatusText, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+
+            <!-- 二次验证：服务端下发的几种方式；两颗按钮，按下即请求验证 -->
+            <StackPanel
+                Spacing="8"
+                Visibility="{x:Bind Passport.IsVerify, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                <TextBlock
+                    x:Uid="LoginPanel_VerifyHint"
+                    HorizontalAlignment="Center"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap"
+                    Visibility="{x:Bind Passport.ShowVerifyChoices, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                <StackPanel
+                    Spacing="8"
+                    Width="320"
+                    HorizontalAlignment="Center"
+                    Visibility="{x:Bind Passport.ShowVerifyChoices, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                    <!-- 三颗都是动作按钮：按下即选中该方式并发码/转验证，不做单选圆点 -->
+                    <Button
+                        Height="40"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Center"
+                        Click="OnSelectMethod0"
+                        IsEnabled="{x:Bind Passport.CanChooseMethod, Mode=OneWay}"
+                        Content="{x:Bind Passport.Method0Label, Mode=OneWay}" />
+                    <Button
+                        Height="40"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Center"
+                        Click="OnSelectMethod1"
+                        IsEnabled="{x:Bind Passport.CanChooseMethod, Mode=OneWay}"
+                        Visibility="{x:Bind Passport.HasMethod1, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
+                        Content="{x:Bind Passport.Method1Label, Mode=OneWay}" />
+                    <Button
+                        Height="40"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Center"
+                        Click="OnSelectMethod2"
+                        IsEnabled="{x:Bind Passport.CanChooseMethod, Mode=OneWay}"
+                        Visibility="{x:Bind Passport.HasMethod2, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
+                        Content="{x:Bind Passport.Method2Label, Mode=OneWay}" />
+                </StackPanel>
+                <!-- 发码请求已发出：选择项让位给等待态，避免连点或误以为界面没反应 -->
+                <StackPanel
+                    Spacing="10"
+                    HorizontalAlignment="Center"
+                    Visibility="{x:Bind Passport.IsSendingCode, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                    <ProgressRing
+                        Width="36"
+                        Height="36"
+                        HorizontalAlignment="Center"
+                        IsActive="True" />
+                    <TextBlock
+                        Text="验证码正在发送，请稍候。"
+                        HorizontalAlignment="Center"
+                        TextAlignment="Center"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+            </StackPanel>
+
+            <!-- 手机刷脸验证：官方二次验证的二维码脸证；二维码由本地 QR 编码器画 aweme:// 深链 -->
+            <StackPanel
+                MaxWidth="420"
+                Spacing="12"
+                HorizontalAlignment="Center"
+                Visibility="{x:Bind Passport.ShowFace, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    Style="{StaticResource SubtitleTextBlockStyle}"
+                    Text="手机刷脸验证" />
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    Text="为保护账号安全，请使用已登录该账号的「抖音APP」扫码验证身份。"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap" />
+
+                <Grid
+                    Width="232"
+                    Height="232"
+                    HorizontalAlignment="Center">
+                    <Border
+                        Background="White"
+                        CornerRadius="8"
+                        Padding="10">
+                        <Image
+                            Stretch="Uniform"
+                            Source="{x:Bind Passport.FaceQrImage, Mode=OneWay}"
+                            Visibility="{x:Bind Passport.ShowFaceQr, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                    </Border>
+                    <ProgressRing
+                        Width="40"
+                        Height="40"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        IsActive="True"
+                        Visibility="{x:Bind Passport.ShowFaceQrLoading, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                </Grid>
+
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    Text="{x:Bind Passport.FaceStatusText, Mode=OneWay}"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap" />
+
+                <StackPanel
+                    Orientation="Horizontal"
+                    Spacing="8"
+                    HorizontalAlignment="Center">
+                    <Button
+                        MinWidth="140"
+                        Content="重新获取二维码"
+                        Click="OnRefreshFace" />
+                    <Button
+                        MinWidth="96"
+                        Content="取消"
+                        Click="OnCancelFace" />
+                </StackPanel>
+
+                <HyperlinkButton
+                    HorizontalAlignment="Center"
+                    Click="OnCancelFace"
+                    Content="无法验证通过？选择其他验证方式" />
+            </StackPanel>
+
+            <!-- 发送短信验证：按服务端下发的手机号/短信正文/上行号码给出操作说明 -->
+            <StackPanel
+                x:Name="UpSmsBlock"
+                MaxWidth="420"
+                Spacing="12"
+                HorizontalAlignment="Center"
+                Visibility="{x:Bind Passport.ShowUpSms, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    Style="{StaticResource SubtitleTextBlockStyle}"
+                    Text="发送短信验证" />
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    Text="{x:Bind Passport.UpSmsPrompt, Mode=OneWay}"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap" />
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                    HorizontalAlignment="Center"
+                    Text="发送短信可能产生费用，一般为 0.1 元/条，全部由运营商收取。"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap" />
+
+                <Border
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                    Padding="14">
+                    <StackPanel Spacing="10">
+                        <TextBlock FontWeight="SemiBold" Text="① 编辑短信内容" />
+                        <Border
+                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                            CornerRadius="6"
+                            Padding="12,8">
+                            <TextBlock
+                                FontSize="20"
+                                FontWeight="SemiBold"
+                                HorizontalAlignment="Center"
+                                IsTextSelectionEnabled="True"
+                                Text="{x:Bind Passport.UpSmsContent, Mode=OneWay}" />
+                        </Border>
+
+                        <TextBlock FontWeight="SemiBold" Text="② 发送至" />
+                        <Border
+                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                            CornerRadius="6"
+                            Padding="12,8">
+                            <TextBlock
+                                FontSize="20"
+                                FontWeight="SemiBold"
+                                HorizontalAlignment="Center"
+                                IsTextSelectionEnabled="True"
+                                Text="{x:Bind Passport.UpSmsDestination, Mode=OneWay}" />
+                        </Border>
+
+                        <TextBlock
+                            Text="③ 发送后回到本页面，点击“我已发送”。"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <StackPanel
+                    Orientation="Horizontal"
+                    Spacing="8"
+                    HorizontalAlignment="Center">
+                    <Button
+                        MinWidth="120"
+                        Content="取消"
+                        Click="OnCancelUpSms" />
+                    <Button
+                        MinWidth="180"
+                        Style="{StaticResource AccentButtonStyle}"
+                        Content="{x:Bind Passport.UpSmsConfirmLabel, Mode=OneWay}"
+                        Click="OnConfirmUpSms"
+                        IsEnabled="{x:Bind Passport.CanConfirmUpSms, Mode=OneWay}" />
+                </StackPanel>
+
+                <HyperlinkButton
+                    HorizontalAlignment="Center"
+                    Click="OnCancelUpSms"
+                    Content="无法验证通过？选择其他验证方式" />
+            </StackPanel>
+
+            <!-- 短信码：WinUI3 的主次层级，一个居中大号输入框 + 强调色主按钮 -->
+            <StackPanel
+                Spacing="12"
+                Width="320"
+                HorizontalAlignment="Center"
+                Visibility="{x:Bind Passport.IsCode, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    Style="{StaticResource SubtitleTextBlockStyle}"
+                    Text="输入验证码" />
+                <controls:VerificationCodeBox
+                    x:Name="CodeInput"
+                    HorizontalAlignment="Center"
+                    IsEnabled="{x:Bind Passport.CanEditCode, Mode=OneWay}"
+                    IsError="{x:Bind Passport.IsCodeError, Mode=OneWay}"
+                    Code="{x:Bind Passport.Code, Mode=TwoWay}" />
+                <Button
+                    x:Uid="LoginPanel_SubmitCode"
+                    Style="{StaticResource AccentButtonStyle}"
+                    Width="280"
+                    Height="40"
+                    HorizontalAlignment="Center"
+                    Click="OnSubmitCode"
+                    IsEnabled="{x:Bind Passport.CanSubmitCode, Mode=OneWay}" />
+                <Button
+                    x:Name="ResendButton"
+                    Width="280"
+                    Height="32"
+                    HorizontalAlignment="Center"
+                    HorizontalContentAlignment="Center"
+                    Click="OnResendCode"
+                    Content="{x:Bind Passport.ResendLabel, Mode=OneWay}"
+                    IsEnabled="{x:Bind Passport.CanResend, Mode=OneWay}" />
+            </StackPanel>
+
+            <StackPanel
+                Orientation="Horizontal"
+                Spacing="8"
+                HorizontalAlignment="Center"
+                Visibility="{x:Bind Passport.ShowFooterActions, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                <Button
+                    x:Uid="LoginPanel_Reload"
+                    Click="OnReload"
+                    IsEnabled="{x:Bind Passport.CanRetry, Mode=OneWay}" />
+                <Button
+                    x:Uid="LoginPanel_Close"
+                    Click="OnClose" />
+            </StackPanel>
+
+            <!-- 只有本机处理不了才亮：人机验证、协议失败、验证材料不完整 -->
+            <HyperlinkButton
+                x:Uid="LoginPanel_WebFallback"
+                HorizontalAlignment="Center"
+                Click="OnWebFallback"
+                Visibility="{x:Bind Passport.ShowFallback, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+        </StackPanel>
+
+        <!-- 验证码已通过、会话正在交割：整张登录卡只留这一圈加载指示 -->
+        <StackPanel
+            Spacing="12"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Visibility="{x:Bind Passport.IsFinalizing, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+            <ProgressRing
+                Width="40"
+                Height="40"
+                HorizontalAlignment="Center"
+                IsActive="True" />
+            <TextBlock
+                Text="正在加载"
+                HorizontalAlignment="Center"
+                TextAlignment="Center" />
+        </StackPanel>
+
+        <!-- 兜底：官方登录框挂在这儿，初始隐藏；只在点了 HyperlinkButton 之后出现 -->
+        <StackPanel
+            Spacing="8"
+            HorizontalAlignment="Center"
+            Visibility="{x:Bind Passport.IsWebFallback, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+            <Grid x:Name="WebHost" HorizontalAlignment="Center" />
+            <TextBlock
+                MaxWidth="420"
+                HorizontalAlignment="Center"
+                Text="{x:Bind Passport.StatusText, Mode=OneWay}"
+                TextAlignment="Center"
+                TextWrapping="Wrap" />
+            <Button
+                x:Uid="LoginPanel_WebReload"
+                HorizontalAlignment="Center"
+                Click="OnWebReload" />
+        </StackPanel>
+
+        <!-- 隐藏铸罐的宿主：2x2、全透明、不吃点击。WebView2 必须进可视树才能起内核，
+             所以不能用 Collapsed；铸完 MintJar 会立刻把它摘掉并关内核。 -->
+        <Grid
+            x:Name="MintHost"
+            Width="2"
+            Height="2"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            IsHitTestVisible="False"
+            Opacity="0" />
+    </Grid>
 </UserControl>

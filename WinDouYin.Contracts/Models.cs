@@ -75,6 +75,75 @@ public enum SignInStatus
 /// <summary>扫码这一拍。<see cref="Token"/> 是这一张码的身份（轮询要带回）；<see cref="ErrorCode"/> 是「太频繁」那类要退避的码。</summary>
 public sealed record SignInTicket(SignInStatus Status, string Token, byte[]? Png, string Note, int ErrorCode = 0);
 
+/// <summary>
+/// 产品化登录（隐藏铸罐 + 纯 C# passport 协议）的阶段。与 <see cref="SignInStatus"/> 分开：
+/// 那一套是"只要一张码"的瘦流程，这一套还要演二次验证和人机验证，状态多了两档。
+/// </summary>
+public enum PassportStatus
+{
+    Idle,
+    /// <summary>正在准备登录环境/请求二维码（铸罐、出码都算这一档）。</summary>
+    Working,
+    /// <summary>码已给出，等手机扫。</summary>
+    Waiting,
+    /// <summary>手机上已扫，等 App 里点确认。</summary>
+    Scanned,
+    /// <summary>服务端要求二次验证：先选方式（短信等），再发码/输码。</summary>
+    Verify,
+    /// <summary>短信请求已被接口接受，等用户输入六位验证码。</summary>
+    Code,
+    /// <summary>确认完成、会话已拿到并通过身份查询。</summary>
+    Confirmed,
+    /// <summary>这张码过期了，要重新出码。</summary>
+    Expired,
+    /// <summary>被风控/参数不过，带着一句服务端原文。</summary>
+    Refused,
+    /// <summary>服务端要求安全/人机验证。本机不猜答案，只能转 WebView2 兜底。</summary>
+    Challenge,
+}
+
+/// <summary>服务端下发的一种二次验证方式；<see cref="Way"/> 是协议值，<see cref="Label"/> 是给人看的名字。</summary>
+public sealed record PassportMethod(
+    string Way,
+    string Label,
+    string Mobile = "",
+    string SmsContent = "",
+    string ChannelMobile = "",
+    string Scene = "",
+    string CertAppId = "",
+    string Flow = "",
+    string AuthTicket = "",
+    string VerifyScene = "");
+
+/// <summary>
+/// 隐藏铸罐从真实浏览器里抓到的一发 passport 轮询样本（只留签名所需的 URL/UA/提示头）。
+/// 产品侧用它重建登录专用的 a_bogus 画像；**不带 cookie、二维码或会话**。
+/// </summary>
+public sealed record PassportBrowserSample(
+    string Url,
+    string UserAgent,
+    IReadOnlyDictionary<string, string> ClientHints);
+
+/// <summary>
+/// 产品化登录这一拍的回执。<see cref="Png"/> 只在出码/换码时带；<see cref="Session"/> 只在
+/// <see cref="PassportStatus.Confirmed"/> 时带（整罐 cookie，交给 AdoptSessionAsync 落档）。
+/// </summary>
+public sealed record PassportTicket(
+    PassportStatus Status,
+    string Note,
+    byte[]? Png = null,
+    int ErrorCode = 0,
+    IReadOnlyList<PassportMethod>? Methods = null,
+    bool CanSend = false,
+    bool CanCode = false,
+    IReadOnlyList<SessionCookie>? Session = null,
+    bool CodeRejected = false,
+    string FacePayload = "",
+    string FaceAuthTicket = "",
+    string FaceScene = "",
+    string FaceCertAppId = "",
+    string FaceFlow = "");
+
 /// <summary>一个收藏夹。<see cref="Count"/> 是夹内作品数。</summary>
 public sealed record CollectFolder(string Id, string Name, int Count, string Cover = "");
 

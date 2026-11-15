@@ -138,6 +138,8 @@
     <!-- 关于页的芯片流式布局（WrapPanel）出自这枚，与 SettingsControls 同族同版本；
          lib 目标与 SettingsControls 逐条相同（含 Uno 档用的 net9.0），两档都吃得下 -->
     <PackageReference Include="CommunityToolkit.WinUI.Controls.Primitives" Version="8.2.251219" />
+    <!-- 手机刷脸验证的二维码：纯托管 QR 编码，不引原生负载；只把 aweme:// 深链画成 PNG 给 Image。 -->
+    <PackageReference Include="QRCoder" Version="1.6.0" />
     <!--
       真软解后端：只用 LibVLCSharp 的 Core API + vmem 回调自己上屏。
       **故意不引 LibVLCSharp.WinUI**：§5 记过它的 VideoView 会另开顶层窗口盖住 XAML 弹幕层，

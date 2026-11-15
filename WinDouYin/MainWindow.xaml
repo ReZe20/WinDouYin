@@ -767,9 +767,10 @@
         </Canvas>
 
         <!-- 登录面板 = WinUI3 默认样式的 ContentDialog：遮罩、居中浮动卡片都吃系统那一套，不自己刷底色/圆角/投影。
-             内容就是 LoginPanel；登录成功面板会自己请宿主 Hide；Esc 兜底收起。
+             内容就是 LoginPanel：默认演 XAML 登录（隐藏铸罐 + 纯 C# passport），人机验证/失败时才在里面挂官方登录框兜底；
+             登录成功面板会自己请宿主 Hide；Esc 兜底收起。
              加速器跟着面板走（不再挂整窗——挂整窗时 WinUI 会把"Esc"当 tooltip 满窗弹），PlacementMode=Hidden 再兜一道。
-             宽窄由代码按登录卡片比例（726:483）吃窗口预算，见 FitLoginOverlay；开合见 OpenLoginDialogAsync。 -->
+             宽窄由代码按窗口预算放开；兜底的官方登录框仍按登录卡片比例（726:483）缩放，见 FitLoginOverlay。 -->
         <ContentDialog x:Name="LoginDialog"
                        Grid.RowSpan="2"
                        KeyboardAcceleratorPlacementMode="Hidden">

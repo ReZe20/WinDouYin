@@ -463,5 +463,32 @@ public sealed class StubFeed : IDouyinFeed
 
         public Task<(bool? LoggedIn, string Uid)> CheckLoginAsync(CancellationToken ct) =>
             Task.FromResult<(bool?, string)>((false, string.Empty));
+
+        public Task<PassportTicket> BeginPassportAsync(IReadOnlyList<SessionCookie> jar, PassportBrowserSample? sample, CancellationToken ct) =>
+            Task.FromResult(NoPassport());
+
+        public Task<PassportTicket> IssuePassportAsync(CancellationToken ct) => Task.FromResult(NoPassport());
+
+        public Task<PassportTicket> PollPassportAsync(CancellationToken ct) => Task.FromResult(NoPassport());
+
+        public Task<PassportTicket> SelectPassportMethodAsync(string way, CancellationToken ct) => Task.FromResult(NoPassport());
+
+        public Task<PassportTicket> SendPassportCodeAsync(CancellationToken ct) => Task.FromResult(NoPassport());
+
+        public Task<PassportTicket> ResendPassportCodeAsync(CancellationToken ct) => Task.FromResult(NoPassport());
+
+        public Task<PassportTicket> ValidatePassportCodeAsync(string code, CancellationToken ct) => Task.FromResult(NoPassport());
+
+        public Task<PassportTicket> ConfirmPassportUpSmsAsync(CancellationToken ct) => Task.FromResult(NoPassport());
+
+        public Task<PassportTicket> BeginPassportFaceAsync(CancellationToken ct) => Task.FromResult(NoPassport());
+
+        public Task<PassportTicket> PollPassportFaceAsync(CancellationToken ct) => Task.FromResult(NoPassport());
+
+        public void ResetPassport()
+        {
+        }
+
+        private static PassportTicket NoPassport() => new(PassportStatus.Refused, Msg);
     }
 }
