@@ -605,10 +605,22 @@
     <value>已登录</value>
   </data>
   <data name="LoginPanel_Reload.Content" xml:space="preserve">
-    <value>重新打开登录窗口</value>
+    <value>重新出码</value>
   </data>
-  <data name="LoginPanel_SignOut.Content" xml:space="preserve">
-    <value>退出登录</value>
+  <data name="LoginPanel_VerifyHint.Text" xml:space="preserve">
+    <value>请选择一种验证方式以完成二次验证。</value>
+  </data>
+  <data name="LoginPanel_SubmitCode.Content" xml:space="preserve">
+    <value>验证并登录</value>
+  </data>
+  <data name="LoginPanel_WebFallback.Content" xml:space="preserve">
+    <value>使用 WebView2 登录</value>
+  </data>
+  <data name="LoginPanel_WebReload.Content" xml:space="preserve">
+    <value>重新打开官方登录窗口</value>
+  </data>
+  <data name="LoginPanel_Close.Content" xml:space="preserve">
+    <value>关闭</value>
   </data>
   <data name="LoginWebView_Hint.Text" xml:space="preserve">
     <value>正在打开官方登录窗口</value>

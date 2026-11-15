@@ -3,6 +3,11 @@
     "WinDouYin (Unpackaged)": {
       "commandName": "Project",
       "nativeDebugging": true
+    },
+    "WinDouYin (Login Mock)": {
+      "commandName": "Project",
+      "nativeDebugging": true,
+      "commandLineArgs": "--login-mock"
     }
   }
 }

@@ -44,10 +44,11 @@ Windows 桌面端界面与播放：`net10.0-windows10.0.19041.0`、Windows App S
 
 ## 登录与账号
 
-`LoginPanel`（ContentDialog）+ `LoginWebView`（WebView2 承载官方登录框，注入脚本裁出登录卡）：扫码/验证由用户在官方页面走完，落地那拍从内核罐读 httpOnly 会话 cookie 灌回原生罐 + 抓 guard 材料/msToken/webid，此后取数纯 C#。硬规则：
+`LoginPanel`（ContentDialog）默认演产品化登录：`MintJar` 用一块**隐藏的** WebView2 打开个人主页铸出匿名引导罐（ttwid/`__ac_signature`/UIFID…），协议层按 `tools/PassportProbe` 移植的 passport 链做纯 C# 出码/轮询/二次验证；会话落地后灌回原生罐。只有人机验证或协议失败时才出现「使用 WebView2 登录」，挂 `LoginWebView`（官方登录框，注入脚本裁出登录卡）兜底。硬规则：
 
-- 登录框 profile 必须专属（`webview2-login`），每次开框先整罐清（`DeleteAllCookies`，逐个 DeleteCookie 遇非法 cookie 会抛）——**profile 共用会静默把别人的号登进来**。
-- 验证/短信这类二次页面别替它点（handoff 永久放手）。
+- 铸罐 profile 专属（`mintjar-profile`），罐只用于登录握手：20 分钟内复用，失败/ec=7 重铸并清旧 cookie；**绝不能当长期凭据**。铸完立刻摘控件并 `WebView2.Close()`（峰值 ~800MB / 7 进程不常驻）。
+- 兜底登录框 profile 必须专属（`webview2-login`），每次开框先整罐清（`DeleteAllCookies`，逐个 DeleteCookie 遇非法 cookie 会抛）——**profile 共用会静默把别人的号登进来**。
+- 验证/短信这类二次页面别替它点（fallback 里 handoff 永久放手）；产品化链里人机验证不猜答案、不重复发短信，只转兜底。
 - 多账号正档在 Douyin 侧 `AccountStore`（accounts.json）；标题栏右上角 `AccountBadge` + Flyout 分两页：主页只摆消息/通知/登录/退出，头部右上角那颗按钮翻到「选择账号」页（已保存账号点谁切谁，同一个滚动列表的最后一项是带 `E710` 加号图标的「添加账号」）。两页同住一枚 Flyout、用 `Visibility` 翻；「退出登录」不直接退，点它只弹绑在按钮自己的确认 Flyout，确认后才走 `SignOutAsync`。
 - WinUI3 的 WebView2 不是 WPF 那份：没有 `CoreWebView2InitializationCompleted`，`EnsureCoreWebView2Async()` 给 `IAsyncAction`（要 `.AsTask()`），用户数据目录走 `WEBVIEW2_USER_DATA_FOLDER` 环境变量。
 

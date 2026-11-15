@@ -36,7 +36,14 @@ internal sealed class WebProbeWindow : Window
     private static readonly string FolderPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin");
 
-    private static readonly string ProfileDir = Path.Combine(FolderPath, "webprobe-profile");
+    /// <summary>
+    /// <c>--webprobe-profile=&lt;目录&gt;</c>：换一个全新的 WebView2 profile（默认 webprobe-profile）。
+    /// 默认目录会复用登录态；要验证“新设备/新会话”时给它一个空目录，避免旧 cookie、Local Storage、
+    /// Service Worker 或设备指纹把上一趟的状态带回来。
+    /// </summary>
+    private static readonly string ProfileDir = GetArg("--webprobe-profile=") is { Length: > 0 } custom
+        ? custom
+        : Path.Combine(FolderPath, "webprobe-profile");
     private static readonly string LogPath = Path.Combine(FolderPath, "webprobe.log");
     private static readonly object Gate = new();
 

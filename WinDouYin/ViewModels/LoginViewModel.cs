@@ -114,8 +114,10 @@ public sealed partial class LoginViewModel : ObservableObject
     /// 登录框摸到 sessionid 之后的收尾：这条会话可能是"第一次登录"，也可能是"再加一个号"。
     /// 会话罐与账号档案的搬迁、失败回滚都在 <see cref="Douyin.Feed.AdoptSessionAsync"/> 里；
     /// 这里只把回执写成界面状态。**判"登上了没"以认得出 uid 为准**（刚登完服务端偶尔慢半拍，见 FeedService）。
+    /// 返回的是"这一次真的把这个号装上了没"——加号失败会回滚到原号，此时 <see cref="IsLoggedIn"/>
+    /// 仍是 true，不能拿它当成功判据。
     /// </summary>
-    public async Task AdoptSessionAsync(IReadOnlyList<SessionCookie> seeds)
+    public async Task<bool> AdoptSessionAsync(IReadOnlyList<SessionCookie> seeds)
     {
         AccountMessage = string.Empty;
         AccountResult result = await Douyin.Feed.AdoptSessionAsync(seeds);
@@ -131,14 +133,14 @@ public sealed partial class LoginViewModel : ObservableObject
             await LoadSelfAsync();
             RaiseAccountChanged();
             _ = ReverifyLoginLaterAsync();
+            return true;
         }
-        else
-        {
-            await RestoreUiFromCurrentSessionAsync();
-            StatusText = result.Message;
-            AccountMessage = result.Message;
-            RaiseAccountChanged();
-        }
+
+        await RestoreUiFromCurrentSessionAsync();
+        StatusText = result.Message;
+        AccountMessage = result.Message;
+        RaiseAccountChanged();
+        return false;
     }
 
     /// <summary>开"添加账号"面板之前先把当前号落档；登录框那一下会换掉全局 guard 材料。</summary>

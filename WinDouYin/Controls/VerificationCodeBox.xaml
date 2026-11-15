@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="WinDouYin.Controls.VerificationCodeBox"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    Width="304">
+
+    <UserControl.Resources>
+        <Style x:Key="OtpDigitBoxStyle" TargetType="TextBox">
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Height" Value="52" />
+            <Setter Property="MaxLength" Value="1" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="FontSize" Value="24" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="TextAlignment" Value="Center" />
+            <Setter Property="Foreground" Value="{ThemeResource TextControlForeground}" />
+            <Setter Property="Background" Value="{ThemeResource TextControlBackground}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource TextControlBorderBrush}" />
+            <Setter Property="BorderThickness" Value="{ThemeResource TextControlBorderThemeThickness}" />
+            <Setter Property="SelectionHighlightColor" Value="{ThemeResource TextControlSelectionHighlightColor}" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="IsSpellCheckEnabled" Value="False" />
+            <Setter Property="IsTextPredictionEnabled" Value="False" />
+            <Setter Property="InputScope" Value="Number" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Grid>
+                            <Border
+                                x:Name="BorderElement"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}" />
+                            <!-- 内容自身居中，避免默认模板把单行字顶在格子上边 -->
+                            <ScrollViewer
+                                x:Name="ContentElement"
+                                Margin="{TemplateBinding BorderThickness}"
+                                Padding="0"
+                                VerticalAlignment="Center"
+                                HorizontalScrollMode="Disabled"
+                                HorizontalScrollBarVisibility="Hidden"
+                                VerticalScrollMode="Disabled"
+                                VerticalScrollBarVisibility="Hidden"
+                                Foreground="{TemplateBinding Foreground}"
+                                IsTabStop="False"
+                                ZoomMode="Disabled" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <!-- 六个等宽星列：宽度由 UserControl 的 304 固定，列间距 8，避免被父容器裁掉右边框 -->
+    <Grid ColumnSpacing="8">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <TextBox x:Name="Digit0" Grid.Column="0" Style="{StaticResource OtpDigitBoxStyle}" AutomationProperties.Name="验证码第 1 位"
+                 BeforeTextChanging="OnBeforeTextChanging" TextChanged="OnDigitTextChanged"
+                 KeyDown="OnDigitKeyDown" GotFocus="OnDigitGotFocus" Loaded="OnDigitLoaded" Paste="OnDigitPaste" />
+        <TextBox x:Name="Digit1" Grid.Column="1" Style="{StaticResource OtpDigitBoxStyle}" AutomationProperties.Name="验证码第 2 位"
+                 BeforeTextChanging="OnBeforeTextChanging" TextChanged="OnDigitTextChanged"
+                 KeyDown="OnDigitKeyDown" GotFocus="OnDigitGotFocus" Loaded="OnDigitLoaded" Paste="OnDigitPaste" />
+        <TextBox x:Name="Digit2" Grid.Column="2" Style="{StaticResource OtpDigitBoxStyle}" AutomationProperties.Name="验证码第 3 位"
+                 BeforeTextChanging="OnBeforeTextChanging" TextChanged="OnDigitTextChanged"
+                 KeyDown="OnDigitKeyDown" GotFocus="OnDigitGotFocus" Loaded="OnDigitLoaded" Paste="OnDigitPaste" />
+        <TextBox x:Name="Digit3" Grid.Column="3" Style="{StaticResource OtpDigitBoxStyle}" AutomationProperties.Name="验证码第 4 位"
+                 BeforeTextChanging="OnBeforeTextChanging" TextChanged="OnDigitTextChanged"
+                 KeyDown="OnDigitKeyDown" GotFocus="OnDigitGotFocus" Loaded="OnDigitLoaded" Paste="OnDigitPaste" />
+        <TextBox x:Name="Digit4" Grid.Column="4" Style="{StaticResource OtpDigitBoxStyle}" AutomationProperties.Name="验证码第 5 位"
+                 BeforeTextChanging="OnBeforeTextChanging" TextChanged="OnDigitTextChanged"
+                 KeyDown="OnDigitKeyDown" GotFocus="OnDigitGotFocus" Loaded="OnDigitLoaded" Paste="OnDigitPaste" />
+        <TextBox x:Name="Digit5" Grid.Column="5" Style="{StaticResource OtpDigitBoxStyle}" AutomationProperties.Name="验证码第 6 位"
+                 BeforeTextChanging="OnBeforeTextChanging" TextChanged="OnDigitTextChanged"
+                 KeyDown="OnDigitKeyDown" GotFocus="OnDigitGotFocus" Loaded="OnDigitLoaded" Paste="OnDigitPaste" />
+    </Grid>
+</UserControl>
