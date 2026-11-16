@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="WinDouYin.Views.SettingsMessagesPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:root="using:WinDouYin"
+    xmlns:viewmodels="using:WinDouYin.ViewModels"
+    d:DataContext="{d:DesignInstance Type=viewmodels:SettingsViewModel}"
+    mc:Ignorable="d"
+    NavigationCacheMode="Required">
+
+    <!-- 设置的二级页：消息。只管"打开会话之后怎么用"，不碰取数与账号：
+         · 发送键——聊天输入框回车那一下的行为（消费方 MessagesPanel.OnChatInputKeyDown）；
+         · 自动标已读——服务端读指针推不推（消费方 MessagesViewModel.MarkChatReadAsync）；
+         · 历史搜索条数——会话内搜索一次翻多少条（消费方 SearchHistoryAsync）；
+         · 通知内容——系统通知里露不露消息摘要与头像（消费方 DesktopNotificationService）。
+         页名与页签由 SettingsPage 外壳负责；Required 让 Frame 缓存页面实例。 -->
+    <Grid>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <!-- 底部 24 与页面/MCP 那两页同口径 -->
+        <StackPanel Margin="25,10,25,24">
+
+            <!-- 发送键：E724 = 发送字形。候选项灌成 ObservableCollection，选中项直接绑对象本身
+                 （与「启动页面」「页面缓存大小」同一条 AOT 口径，不走 DisplayMemberPath 反射）。 -->
+            <controls:SettingsCard x:Name="MessageSendKeyCard"
+                                   x:Uid="Settings_MessageSendKey"
+                                   Margin="0,0,0,10">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE724;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ComboBox MinWidth="170"
+                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.MessageSendKeyOptions}"
+                          SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedMessageSendKey, Mode=TwoWay}">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="root:MessageSendKeyOption">
+                            <TextBlock Text="{x:Bind DisplayName}" />
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+            </controls:SettingsCard>
+
+            <!-- 自动标已读：二值开关按本页规范放 Header 槽，文案由 CheckBox 自己带。E73E = 对勾字形。 -->
+            <controls:SettingsCard x:Name="MessageAutoMarkReadCard"
+                                   x:Uid="Settings_MessageAutoMarkRead"
+                                   Margin="0,0,0,10">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE73E;" />
+                </controls:SettingsCard.HeaderIcon>
+                <controls:SettingsCard.Header>
+                    <CheckBox x:Uid="Settings_MessageAutoMarkReadToggle"
+                              IsChecked="{x:Bind ViewModel.AppSettingsVM.MessageAutoMarkRead, Mode=TwoWay}" />
+                </controls:SettingsCard.Header>
+            </controls:SettingsCard>
+
+            <!-- 历史搜索条数：E721 = 放大镜。 -->
+            <controls:SettingsCard x:Name="MessageHistoryLimitCard"
+                                   x:Uid="Settings_MessageHistoryLimit"
+                                   Margin="0,0,0,10">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE721;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ComboBox MinWidth="170"
+                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.MessageHistoryLimitOptions}"
+                          SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedMessageHistoryLimit, Mode=TwoWay}">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="root:MessageHistoryLimitOption">
+                            <TextBlock Text="{x:Bind DisplayName}" />
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+            </controls:SettingsCard>
+
+            <!-- 通知内容：E8BD = 消息字形。总闸仍在「程序」那一页，这里只是子项。 -->
+            <controls:SettingsCard x:Name="MessageNotificationPreviewCard"
+                                   x:Uid="Settings_MessageNotificationPreview"
+                                   Margin="0,0,0,10">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE8BD;" />
+                </controls:SettingsCard.HeaderIcon>
+                <controls:SettingsCard.Header>
+                    <CheckBox x:Uid="Settings_MessageNotificationPreviewToggle"
+                              IsEnabled="{x:Bind ViewModel.AppSettingsVM.MessageNotificationEnabled, Mode=OneWay}"
+                              IsChecked="{x:Bind ViewModel.AppSettingsVM.MessageNotificationPreview, Mode=TwoWay}" />
+                </controls:SettingsCard.Header>
+            </controls:SettingsCard>
+
+            <!-- 本地保存聊天记录：E8B7 = 存储字形。关掉只停"写新的"，已存的不删——
+                 描述里写明历史搜索会因此搜不到之后的消息。 -->
+            <controls:SettingsCard x:Name="MessageLocalHistoryCard"
+                                   x:Uid="Settings_MessageLocalHistory">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE8B7;" />
+                </controls:SettingsCard.HeaderIcon>
+                <controls:SettingsCard.Header>
+                    <CheckBox x:Uid="Settings_MessageLocalHistoryToggle"
+                              IsChecked="{x:Bind ViewModel.AppSettingsVM.MessageLocalHistory, Mode=TwoWay}" />
+                </controls:SettingsCard.Header>
+            </controls:SettingsCard>
+
+            <!-- 清理本地聊天数据：E74D = 删除字形。只删本机已存的那几份，不碰服务端。
+                 点按钮先弹勾选框（选清哪几类 + 预计释放多少），确认后才真删。 -->
+            <controls:SettingsCard x:Name="MessageCleanupCard"
+                                   x:Uid="Settings_MessageCleanup"
+                                   Margin="0,10,0,0">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE74D;" />
+                </controls:SettingsCard.HeaderIcon>
+                <Button x:Uid="Settings_MessageCleanupButton"
+                        Click="OnClearDataClick" />
+            </controls:SettingsCard>
+        </StackPanel>
+    </ScrollViewer>
+
+    <!-- 系统对话框：勾选要清的类别。默认勾前三类（聊天记录、会话快照、撤回原文），
+         图片缓存不默认勾——它同时给主页封面用，清了只是下次访问重新落盘，收益有限。 -->
+    <ContentDialog x:Name="ClearDataDialog"
+                   x:Uid="Settings_MessageCleanupDialog"
+                   DefaultButton="Primary">
+        <StackPanel Spacing="12" MinWidth="400">
+            <TextBlock x:Uid="Settings_MessageCleanupHint"
+                       TextWrapping="Wrap" />
+            <CheckBox x:Name="CleanMessagesCheck"
+                      Checked="OnCleanupOptionChanged"
+                      Unchecked="OnCleanupOptionChanged"
+                      x:Uid="Settings_MessageCleanupMessages"
+                      IsChecked="True" />
+            <CheckBox x:Name="CleanConversationsCheck"
+                      Checked="OnCleanupOptionChanged"
+                      Unchecked="OnCleanupOptionChanged"
+                      x:Uid="Settings_MessageCleanupConversations"
+                      IsChecked="True" />
+            <CheckBox x:Name="CleanRecallCheck"
+                      Checked="OnCleanupOptionChanged"
+                      Unchecked="OnCleanupOptionChanged"
+                      x:Uid="Settings_MessageCleanupRecall"
+                      IsChecked="True" />
+            <CheckBox x:Name="CleanImagesCheck"
+                      Checked="OnCleanupOptionChanged"
+                      Unchecked="OnCleanupOptionChanged"
+                      x:Uid="Settings_MessageCleanupImages"
+                      IsChecked="False" />
+            <TextBlock x:Name="CleanupSizeText"
+                       TextWrapping="Wrap" />
+            <TextBlock x:Uid="Settings_MessageCleanupNote"
+                       TextWrapping="Wrap" />
+        </StackPanel>
+    </ContentDialog>
+
+    <!-- 清理结果 / 未登录提示共用一个对话框，标题与按钮文字走资源。 -->
+    <ContentDialog x:Name="CleanupResultDialog"
+                   x:Uid="Settings_MessageCleanupResult">
+        <TextBlock x:Name="CleanupResultText"
+                   TextWrapping="Wrap" />
+    </ContentDialog>
+    </Grid>
+</Page>

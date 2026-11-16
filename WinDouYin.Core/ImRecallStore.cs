@@ -46,6 +46,9 @@ public static class ImRecallStore
     private static bool _loaded;
     private static bool _saveScheduled;
 
+    /// <summary>清理代次：清理后仍在飞的延迟写一发，靠对不上号直接放弃，别把原文写回来。</summary>
+    private static int _generation;
+
     /// <summary>切换留档归属（登录/换号/退出时调，跟 <see cref="UsageStore.SetAccount"/> 一处叫）。
     /// 同一个号重复调是空操作；换号先把旧号没落盘的写掉。</summary>
     public static void SetAccount(string uid)
@@ -181,11 +184,62 @@ public static class ImRecallStore
 
     private static async Task SaveSoonAsync()
     {
+        int gen = Volatile.Read(ref _generation);
         await Task.Delay(SaveDelayMs).ConfigureAwait(false);
         lock (Gate)
         {
             _saveScheduled = false;
+            // 这 3 秒里用户点了「清理本地聊天数据」：内存已清空、文件已删，
+            // 这一发要是照常 SaveLocked 会把旧原文整本写回来。
+            if (gen != Volatile.Read(ref _generation))
+            {
+                return;
+            }
+
             SaveLocked();
+        }
+    }
+
+    /// <summary>
+    /// 清掉当前账号的撤回留档（设置→消息「清理本地聊天数据」）。
+    /// 除了删盘上那份，还要把内存本子清空、作废在飞的延迟写——SaveSoonAsync 睡 3 秒才醒，
+    /// 不靠代次挡一下的话，清完没多久原文又被整本写回文件。
+    /// </summary>
+    public static void ClearAll()
+    {
+        try
+        {
+            lock (Gate)
+            {
+                if (_accountKey.Length == 0)
+                {
+                    return;
+                }
+
+                Interlocked.Increment(ref _generation);
+                _entries = null;
+                _loaded = false;
+                _saveScheduled = false;
+                string path = FilePathFor(_accountKey);
+                foreach (string file in new[] { path, path + ".tmp" })
+                {
+                    try
+                    {
+                        if (File.Exists(file))
+                        {
+                            File.Delete(file);
+                        }
+                    }
+                    catch
+                    {
+                        // 删不掉也不把清理动作带失败：界面照常提示完成
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // 与其余公开方法同一口径：留档的任何故障都不许影响主链路
         }
     }
 

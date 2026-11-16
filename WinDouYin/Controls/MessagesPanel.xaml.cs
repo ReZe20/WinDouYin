@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Input;
 using Microsoft.UI.Text;
@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Foundation;
 using Windows.Storage.Streams;
 using Windows.System;
 using Windows.UI.Core;
@@ -50,6 +51,28 @@ public sealed partial class MessagesPanel : UserControl
     private DispatcherQueueTimer? _chatFollowTimer;
     private int _followTicks;
 
+    /// <summary>
+    /// 跳转落点（引用/搜索命中）：先按 Leading 贴顶，再等容器真生成。
+    /// 虚拟化列表里 <c>ScrollIntoView</c> 只保证「进入视口」，容器要到下一趟布局才实例化——
+    /// 原来滚完立刻 <c>GoToState(Flashed)</c>，<c>ContainerFromItem</c> 拿不到就静默 return，
+    /// 高亮于是从来不出现（看着像「没跳准」）。这里跟跟底定时器一个写法：50ms 一拍，最多 12 拍。
+    /// </summary>
+    private DispatcherQueueTimer? _chatJumpTimer;
+    private ChatMessageRow? _jumpRow;
+    private Action? _jumpAfter;
+    private int _jumpTicks;
+
+    /// <summary>
+    /// 居中后"期望停住的垂直偏移"，<see cref="double.NaN"/> 表示还没居中过。
+    /// <c>ChangeView</c> 要到下一帧才真改 <c>VerticalOffset</c>，而虚拟化面板在 realize 一批行之后
+    /// 还会按真实行高校正一次偏移、排队的 bring-into-view 也可能晚到——所以居中**不算完**，
+    /// 要连着两拍读数都贴着这个值才算停稳，才去点高亮。
+    /// </summary>
+    private double _jumpTarget = double.NaN;
+
+    /// <summary>连续几拍视口仍在 <see cref="_jumpTarget"/> 上。被外力挪走就归零、重新居中。</summary>
+    private int _jumpHolds;
+
     /// <summary>面板收起闸。收起那一路 <see cref="Suspend"/> 不叫 CloseChat（下次打开要回到原来那个会话），
     /// 所以 ChatVisibility 仍是 Visible，拿它当"还能不能碰视觉树"的判据是空的；而祖先整条链 Collapsed 不升 Unloaded、
     /// WinUI 3 又没有 IsVisible/IsVisibleChanged 可挂（同 <see cref="AnimatedSticker.SetSuspended"/>），只能自己记这一笔。
@@ -84,6 +107,14 @@ public sealed partial class MessagesPanel : UserControl
 
         // 面板收起时标题栏头像角标也要有数：登录/换号后在后台把会话未读预取进账，并挂上私信推送。
         Loaded += (_, _) => _ = PrepareBadgeAsync();
+
+        // 会话资料（备注名/昵称/头像）在后台补齐后会抬一发：切回 UI 线程静默刷新一次列表。
+        // 首屏用的是 init 包里那份（标题与头像大多本来就有），这一发只把"备注名/新头像"换上去。
+        Douyin.Feed.ImProfilesRefreshed += OnImProfilesRefreshed;
+
+        // 设置页清完本地聊天数据后抬一发：屏上那些消息已经从盘上删了，别继续留着。
+        // 面板是常驻单例，跟 ImProfilesRefreshed 一样只挂一次、不退订。
+        ImDataCleanup.Cleared += OnLocalDataCleared;
 
 #if !HAS_UNO
         // 表情面板不许跑出窗口外。与原来 XAML 上那枚 ShouldConstrainToRootBounds="True" 同值，
@@ -144,6 +175,39 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>
+    /// 后台补齐会话资料：切回 UI 线程静默换一版。`RefreshConversationsAsync` 命中的是同一份
+    /// 两分钟缓存，不会多发网络；没有实质变化时它连整表都不重铺。
+    /// </summary>
+    private void OnImProfilesRefreshed(object? sender, EventArgs e)
+    {
+        if (DispatcherQueue.HasThreadAccess)
+        {
+            _ = Messages.RefreshConversationsAsync();
+            return;
+        }
+
+        DispatcherQueue.TryEnqueue(() => _ = Messages.RefreshConversationsAsync());
+    }
+
+    /// <summary>
+    /// 本地聊天数据被清掉：把聊天窗与会话列表里的旧行一起撤了。不清的话屏上还留着
+    /// 已经从影子库删掉的消息，点历史搜索又搜不到，看起来像"清了没生效"。
+    /// 面板还开着就顺手重拉一版远端列表（快照刚删，这一趟本来就要走网络）；
+    /// 关着就只清状态，下次打开时自然重拉。
+    /// </summary>
+    private void OnLocalDataCleared(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(() =>
+    {
+        StopFlash();
+        StopJump();
+        StopFollow();
+        Messages.Reset();
+        if (Messages.ChatVisibility == Visibility.Visible)
+        {
+            _ = Messages.LoadAsync();
+        }
+    });
+
+    /// <summary>
     /// 登录/换号后给标题栏头像角标备料：先把手里的推送事件挂上、再把会话列表（含未读）预取进账。
     /// 面板没开也要有数；开面板时这一份就是缓存，不会多拉。未登录直接跳过。
     /// </summary>
@@ -199,6 +263,7 @@ public sealed partial class MessagesPanel : UserControl
         Messages.CancelPendingWork();   // 先抬代：在飞的那几发回来就不许再动集合
         StopLiveUpdates();
         StopFollow();
+        StopJump();   // 落点定时器也别留到下一屏：它每拍都在碰 ChatList
         PickerFlyout.Hide();
         StopFlash();
         AnimatedSticker.SetSuspended(true);
@@ -241,6 +306,7 @@ public sealed partial class MessagesPanel : UserControl
     {
         PickerFlyout.Hide();
         StopFlash();
+        StopJump();   // 上一屏的落点定时器作废，别追着旧行滚
         await Messages.OpenChatAsync(row);
         FollowChatBottom();   // 进会话一律从最新一条开始
     }
@@ -353,6 +419,90 @@ public sealed partial class MessagesPanel : UserControl
     private void OnHistorySearchCloseClick(object sender, RoutedEventArgs e) =>
         Messages.CloseHistorySearch();
 
+    /// <summary>
+    /// 面板上那几枚类型按钮：控件自己会把 IsChecked 翻一下，状态一律以 ViewModel 那份账为准——
+    /// 这里只把「点的是哪一枚」告诉它，回头它用 OneWay 把五枚一起对齐（再点同一枚＝取消）。
+    /// Tag 直接写死对照，不走 <c>Enum.TryParse</c>（发布档是 Native AOT，少一处反射入口）。
+    /// </summary>
+    private void OnHistoryFilterClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleButton { Tag: string tag })
+        {
+            return;
+        }
+
+        Messages.ToggleHistoryFilter(tag switch
+        {
+            "Text" => MessageKindFilter.Text,
+            "Sticker" => MessageKindFilter.Sticker,
+            "Photo" => MessageKindFilter.Photo,
+            "Share" => MessageKindFilter.Share,
+            "Merge" => MessageKindFilter.Merge,
+            _ => MessageKindFilter.All,
+        });
+    }
+
+    /// <summary>
+    /// 缩略图那一格真上屏了才去取图（虚拟化回收后滚回来还会再来一次，Item 侧幂等）。
+    /// 图片消息是密文，这一下背后要走下载 + AES 解密，所以不能在建行时就全铺开。
+    /// </summary>
+    private void OnHistoryMediaLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement element)
+        {
+            PrimeHistoryThumb("loaded", MediaItemOf(element));
+        }
+    }
+
+    /// <summary>
+    /// ItemsRepeater 把一格准备好时按**数据索引**回集合取项——这条路不碰元素上的 Tag / DataContext
+    /// （那两样在复用/新建元素上未必及时，之前就是栽在这儿：格子在、`Loaded` 也来了，但 DataContext
+    /// 还是空，图一张都没取）。Item 侧幂等，和 `Loaded` 谁先到都行。
+    /// </summary>
+    private void OnHistoryMediaPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    {
+        if (Messages.HistoryMedia is { } items && args.Index >= 0 && args.Index < items.Count)
+        {
+            PrimeHistoryThumb("prepared", items[args.Index]);
+        }
+    }
+
+    /// <summary>两条上屏事件都只是"该给这一格取图了"：记一条前几格的诊断，再交给幂等的 Item 侧。</summary>
+    private void PrimeHistoryThumb(string path, HistoryMediaItem? item)
+    {
+        if (item is null)
+        {
+            return;
+        }
+
+        if (_mediaPathLogged < MediaPathLogCap)
+        {
+            _mediaPathLogged++;
+            App.Log($"MSG 历史缩略图 {path} id={item.ServerId}");
+        }
+
+        item.EnsureThumbnail();
+    }
+
+    private const int MediaPathLogCap = 6;
+    private int _mediaPathLogged;
+
+    /// <summary>
+    /// 元素 → 那一行数据。`Tag`（模板里 x:Bind 到数据本身）比 DataContext 可靠：
+    /// ItemsRepeater 不保证在 Loaded/Click 之前把 DataContext 摆好，Tag 是编译期绑的。
+    /// </summary>
+    private static HistoryMediaItem? MediaItemOf(FrameworkElement element) =>
+        element.Tag as HistoryMediaItem ?? element.DataContext as HistoryMediaItem;
+
+    /// <summary>点一格缩略图：与点一条文字命中同一条路——收起面板、按锚点重开这一屏、定位高亮。</summary>
+    private async void OnHistoryMediaClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement element && MediaItemOf(element) is { } item)
+        {
+            await OpenHitAsync(item.ServerId, () => Messages.OpenHistoryMediaHitAsync(item));
+        }
+    }
+
     private void OnHistorySearchTextChanged(object sender, TextChangedEventArgs args)
     {
         if (sender is TextBox box)
@@ -389,11 +539,29 @@ public sealed partial class MessagesPanel : UserControl
             return;
         }
 
+        await OpenHitAsync(hit.ServerId, () => Messages.OpenHistoryHitAsync(hit));
+    }
+
+    /// <summary>
+    /// 文字命中与缩略图格的共同收尾：收起面板、按锚点重开这一屏，再滚到那一行并点高亮。
+    /// 两条入口只差"从哪个对象取 server id"以及交给 ViewModel 的是哪一份命中，其余逐字相同。
+    /// 铺出来的屏里没有这条（被删/被撤回/服务端也没翻到）就写一行日志，别让人以为是"没跳准"；
+    /// 跨会话搜索那一栏还要求兜底贴底（那张屏可能是回落出来的最新一页，不贴底就停在半空）。
+    /// </summary>
+    private async Task OpenHitAsync(long serverId, Func<Task> reopen, bool fallbackToBottom = false)
+    {
         StopFlash();
-        await Messages.OpenHistoryHitAsync(hit);
-        if (Messages.ChatRows.FirstOrDefault(r => r.ServerId == hit.ServerId) is { } target)
+        await reopen();
+        if (Messages.ChatRows.FirstOrDefault(r => r.ServerId == serverId) is { } target)
         {
             JumpToChatRow(target, () => FlashRow(target));
+            return;
+        }
+
+        App.Log($"MSG 命中不在这一屏 · server={serverId} · 行数={Messages.ChatRows.Count}");
+        if (fallbackToBottom)
+        {
+            FollowChatBottom();
         }
     }
 
@@ -439,21 +607,17 @@ public sealed partial class MessagesPanel : UserControl
         await OpenConversationAtAsync(hit);
     }
 
-    private async Task OpenConversationAtAsync(MessageSearchHit hit)
+    private Task OpenConversationAtAsync(MessageSearchHit hit)
     {
         PickerFlyout.Hide();
-        StopFlash();
-        await Messages.OpenChatAsync(hit.Row!, hit.SortUs);
+        if (hit.Row is not { } row)
+        {
+            // 调用方已经拦过这一档；留一道保险，别把 null 带进 OpenChatAsync。
+            App.Log($"MSG 命中会话已不在列表 · cid={hit.ConversationId}");
+            return Task.CompletedTask;
+        }
 
-        if (Messages.ChatRows.FirstOrDefault(r => r.ServerId == hit.ServerId) is { } target)
-        {
-            JumpToChatRow(target, () => FlashRow(target));
-        }
-        else
-        {
-            // 本地库里没拼出那一屏（Around 返回空、已回落最新一页）时，别把用户留在空窗里。
-            FollowChatBottom();
-        }
+        return OpenHitAsync(hit.ServerId, () => Messages.OpenChatAsync(row, hit.SortUs), fallbackToBottom: true);
     }
 
     /// <summary>点引用：跳到被回复那条（没加载就先往上翻几页），并把落点那一行淡入淡出高亮一下。</summary>
@@ -556,6 +720,7 @@ public sealed partial class MessagesPanel : UserControl
 
         if (ChatList.ContainerFromItem(target) is not ListViewItem item)
         {
+            App.Log("MSG 高亮失败 · 容器不在（虚拟化还没 realize 这一行）");
             return;
         }
 
@@ -2059,7 +2224,14 @@ public sealed partial class MessagesPanel : UserControl
         bool shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
         if (shift)
         {
-            return;   // Shift+Enter 换行
+            return;   // Shift+Enter 两档下都换行
+        }
+
+        // Ctrl+Enter 档：光按 Enter 交给控件换行，带着 Ctrl 才发（见设置→消息「发送键」）。
+        if (App.Settings.MessageSendKey == MessageSendKeys.CtrlEnterTag
+            && !InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down))
+        {
+            return;
         }
 
         e.Handled = true;
@@ -2428,7 +2600,11 @@ public sealed partial class MessagesPanel : UserControl
     /// </summary>
     private void FollowChatBottom()
     {
-        if (_suspended || Messages.ChatVisibility != Visibility.Visible || Messages.ChatRows.Count == 0)
+        // 正在跳落点：谁也别在这 600ms 里把视图往底部拽（发送回执、轮询都会来这一发）。
+        // 停在历史锚点那一屏时同理：那一屏的落点是用户点出来的，跟底会把它一脚踢回最新。
+        if (_suspended || _jumpRow is not null || Messages.ChatAtHistoryAnchor
+            || Messages.ChatVisibility != Visibility.Visible
+            || Messages.ChatRows.Count == 0)
         {
             return;
         }
@@ -2468,17 +2644,193 @@ public sealed partial class MessagesPanel : UserControl
     private void ScrollLastChatRowIntoView() => ChatList.ScrollIntoView(Messages.ChatRows[^1]);
 
     /// <summary>
-    /// 主动跳到某一行（翻更早 / 点引用 / 搜索落点）：停掉跟底，排到下一拍滚过去。
-    /// 入队比数据层的重建晚，容器才生成得出来；after 跟在同一拍里做高亮。
+    /// 跳到某一行并点高亮。三段走：
+    /// ① 容器还没 realize 时只做一件事——<c>ScrollIntoView(Leading)</c> 把它催出来；
+    /// ② 容器一出现就**不再碰 ScrollIntoView**（它排下的 bring-into-view 常常晚于居中那一发
+    /// <c>ChangeView</c> 生效，会把视图从正中拽回贴顶——"高亮一闪又被刷走"就是这么来的），
+    /// 改发一发瞬时 <c>ChangeView</c> 把行中心对到视口中心；
+    /// ③ 虚拟化的行高在 realize 之后还会校正、滚动条 extent 也会重算，所以居中后要连看两拍：
+    /// 视口仍贴着目标才点高亮，被挪走就重新居中。
+    /// 12 拍（600ms）还没停稳就按当前位置高亮（有偏差也比不亮好），别让定时器常驻。
+    /// 用户切会话/收面板时由 <see cref="StopJump"/> 立刻停掉。
     /// </summary>
     private void JumpToChatRow(ChatMessageRow row, Action? after = null)
     {
         StopFollow();
-        DispatcherQueue.TryEnqueue(() =>
+        StopJump();
+
+        _jumpRow = row;
+        _jumpAfter = after;
+        _jumpTicks = 0;
+        _jumpTarget = double.NaN;
+        _jumpHolds = 0;
+        if (_chatJumpTimer is null)
+        {
+            _chatJumpTimer = DispatcherQueue.CreateTimer();
+            _chatJumpTimer.Interval = TimeSpan.FromMilliseconds(50);
+            _chatJumpTimer.IsRepeating = true;
+            _chatJumpTimer.Tick += OnChatJumpTick;
+        }
+
+        ChatList.UpdateLayout();   // 先把容器逼出来，第一拍就能量准
+        JumpOnce();
+        _chatJumpTimer.Start();
+    }
+
+    private void OnChatJumpTick(DispatcherQueueTimer sender, object args)
+    {
+        if (_suspended || Messages.ChatVisibility != Visibility.Visible || _jumpRow is null)
+        {
+            StopJump();
+            return;
+        }
+
+        _jumpTicks++;
+        JumpOnce();
+        if (_jumpRow is null)
+        {
+            return;   // JumpOnce 已经收尾（高亮或作废）
+        }
+
+        if (_jumpTicks < JumpMaxTicks)
+        {
+            return;
+        }
+
+        // 600ms 了还没停稳：容器在就按当前位置亮一下，至少让用户看见落点在哪。
+        if (ChatList.ContainerFromItem(_jumpRow) is ListViewItem { ActualHeight: > 0 })
+        {
+            App.Log($"MSG 跳转落点未稳 · {_jumpTicks}拍 · 仍按当前位置高亮");
+            AfterJump();
+        }
+        else
+        {
+            App.Log($"MSG 跳转落点超时 · {_jumpTicks} 拍没量到容器 · 行数={Messages.ChatRows.Count}");
+            StopJump();
+        }
+    }
+
+    /// <summary>跳转最多跑几拍（50ms 一拍）。</summary>
+    private const int JumpMaxTicks = 12;
+
+    /// <summary>视口与目标偏移差多少以内算"停住了"（DIP）。</summary>
+    private const double JumpSettleTolerance = 4;
+
+    /// <summary>
+    /// 一拍：
+    /// - 容器没量出来 → 用 <c>ScrollIntoView(Leading)</c> 催一下，这一阶段允许它排队；
+    /// - 容器就位、还没居中 → 发一发居中的 <c>ChangeView</c>，**这一拍不点高亮**（偏移下一帧才生效）；
+    /// - 已经居中 → 看偏移是否还贴着目标：连着两拍都贴住才算停稳，才点高亮；
+    ///   被挪走（排队的 bring-into-view / 行高校正）就重新居中，重新数。
+    /// </summary>
+    private void JumpOnce()
+    {
+        if (_jumpRow is not { } row || !Messages.ChatRows.Contains(row))
+        {
+            StopJump();
+            return;
+        }
+
+        if (ChatList.ContainerFromItem(row) is not ListViewItem item || item.ActualHeight <= 0)
+        {
+            _jumpTarget = double.NaN;
+            _jumpHolds = 0;
+            ChatList.ScrollIntoView(row, ScrollIntoViewAlignment.Leading);
+            return;   // 容器还没量出来，下一拍再看
+        }
+
+        if (FindChatScrollViewer(ChatList) is not { } viewer || viewer.ViewportHeight <= 0)
+        {
+            // 量不到视口（还没布局）：退回贴顶，至少让人看见
+            ChatList.ScrollIntoView(row, ScrollIntoViewAlignment.Leading);
+            AfterJump();
+            return;
+        }
+
+        if (double.IsNaN(_jumpTarget))
+        {
+            // 先把前面几拍攒下的 bring-into-view / 布局请求一口气消化掉，再量位置——
+            // 否则居中那一发刚发出去，这些请求才姗姗生效。
+            ChatList.UpdateLayout();
+            _jumpTarget = CenterChatRow(item, row, viewer);
+            _jumpHolds = 0;
+            return;
+        }
+
+        if (Math.Abs(viewer.VerticalOffset - _jumpTarget) <= JumpSettleTolerance)
+        {
+            if (++_jumpHolds >= 2)
+            {
+                AfterJump();
+            }
+
+            return;
+        }
+
+        // 被外力挪走了：重新居中，重新数两拍。
+        if (_jumpHolds > 0 || _jumpTicks > 1)
+        {
+            App.Log($"MSG 跳转落点被挪动 · 期望 {_jumpTarget:F0} 实际 {viewer.VerticalOffset:F0} · 重新居中");
+        }
+
+        _jumpHolds = 0;
+        _jumpTarget = CenterChatRow(item, row, viewer);
+    }
+
+    /// <summary>收尾：停表、报一句日志、点高亮。<c>after</c> 要在 StopJump 之前取出来。</summary>
+    private void AfterJump()
+    {
+        Action? after = _jumpAfter;
+        int ticks = _jumpTicks;
+        string where = FindChatScrollViewer(ChatList) is { } viewer
+            ? $"偏移 {viewer.VerticalOffset:F0}/{viewer.ScrollableHeight:F0} · 期望 {_jumpTarget:F0}"
+            : "视口量不到";
+        StopJump();
+        App.Log($"MSG 跳转落点就位 · {ticks + 1}拍 · {where}");
+        after?.Invoke();   // 点高亮（Flashed 状态由 ItemContainerStyle 里的模板演）
+    }
+
+    /// <summary>
+    /// 把一行的中心对到视口中心，返回**期望停住的垂直偏移**（<c>ChangeView</c> 是异步的，
+    /// 当场读 <c>VerticalOffset</c> 拿到的还是旧值，所以不能返回它）。虚拟化列表没有"居中"这个 API——
+    /// <c>ScrollIntoView</c> 只保证"进入视口"。量一次容器相对 ChatList 的位置，按差值补一发
+    /// <c>ChangeView</c>；量不到就退回 <c>ScrollIntoView</c> 保底，至少是可见的。
+    /// </summary>
+    private double CenterChatRow(ListViewItem item, ChatMessageRow row, ScrollViewer viewer)
+    {
+        if (item.ActualHeight <= 0)
         {
             ChatList.ScrollIntoView(row);
-            after?.Invoke();
-        });
+            return double.NaN;
+        }
+
+        // y 是"已经应用当前 VerticalOffset 之后"的位置，所以差值直接加在 VerticalOffset 上。
+        double y = item.TransformToVisual(ChatList).TransformPoint(new Point(0, 0)).Y;
+        double delta = y - ((viewer.ViewportHeight - item.ActualHeight) / 2);
+        if (Math.Abs(delta) < 1)
+        {
+            return viewer.VerticalOffset;
+        }
+
+        double target = Math.Clamp(viewer.VerticalOffset + delta, 0, Math.Max(0, viewer.ScrollableHeight));
+        if (Math.Abs(target - viewer.VerticalOffset) < 1)
+        {
+            return viewer.VerticalOffset;   // 已经在头/尾顶住了：命中那条本来就落在最早或最新那一屏
+        }
+
+        // 瞬时到位而不是带动画：动画这几百毫秒里 ListView 可能把容器回收重建，
+        // 紧接着的 GoToState(Flashed) 就落在一个已经不显示的空壳上（"跳了但没高亮"）。
+        viewer.ChangeView(null, target, null, disableAnimation: true);
+        return target;
+    }
+
+    private void StopJump()
+    {
+        _chatJumpTimer?.Stop();
+        _jumpRow = null;
+        _jumpAfter = null;
+        _jumpTarget = double.NaN;
+        _jumpHolds = 0;
     }
 
     /// <summary>
@@ -2531,7 +2883,11 @@ public sealed partial class MessagesPanel : UserControl
         bool atBottom = IsChatAtBottom();   // 补行进集合之前读，别拿改动后的 extent 判
         bool openHere = Messages.IsChatOpen(message.ConversationId);
         Messages.OnPushedMessage(message);
-        if (openHere && atBottom && Messages.ChatVisibility == Visibility.Visible)
+
+        // 停在搜索命中的历史那一屏时不跟底：那是用户点出来的落点，
+        // 被一条推送拽回底部比"没跟上新消息"更难受（想看最新，退回列表重开一次会话）。
+        if (openHere && atBottom && Messages.ChatVisibility == Visibility.Visible
+            && !Messages.ChatAtHistoryAnchor)
         {
             FollowChatBottom();
         }

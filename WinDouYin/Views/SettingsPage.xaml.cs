@@ -23,6 +23,7 @@ public sealed partial class SettingsPage : Page
         typeof(SettingsGeneralPage),
         typeof(SettingsPagesPage),
         typeof(SettingsPlaybackPage),
+        typeof(SettingsMessagesPage),
         typeof(SettingsShortcutsPage),
         typeof(SettingsMcpPage),
         typeof(SettingsAboutPage),

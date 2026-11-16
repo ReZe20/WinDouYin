@@ -118,6 +118,39 @@ public static class ImImageCache
 
     private static string FolderPath => RootOverride.Length > 0 ? RootOverride : DefaultRoot;
 
+    /// <summary>
+    /// 清掉全部已解密的私信图片（设置→消息「清理本地聊天数据」）。
+    /// 这个目录不按账号分——文件名是「地址 + skey」的哈希，看不出归属，所以这里是全局清理；
+    /// 下次打开历史里那张图会重新下载解密。正在 in-flight 的解码落盘后仍会留一张，属正常竞态，
+    /// 再点一次清理即可；不引入"清完锁住目录"那种复杂状态。
+    /// </summary>
+    public static void ClearAll()
+    {
+        try
+        {
+            if (!Directory.Exists(FolderPath))
+            {
+                return;
+            }
+
+            foreach (string file in Directory.EnumerateFiles(FolderPath))
+            {
+                try
+                {
+                    File.Delete(file);
+                }
+                catch
+                {
+                    // 单张删不掉（句柄占用/权限）不影响其余的
+                }
+            }
+        }
+        catch
+        {
+            // 与其余公开方法同一口径：图片缓存的故障不许影响主链路
+        }
+    }
+
     /// <summary>已经解好落在盘上就回全路径，没落回 null。</summary>
     public static string? TryGet(string url, string skeyHex)
     {

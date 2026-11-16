@@ -404,6 +404,13 @@ public sealed class StubFeed : IDouyinFeed
     {
     }
 
+    /// <summary>这一档不会真去取数，也就没有"资料补齐"这回事。</summary>
+    public event EventHandler? ImProfilesRefreshed
+    {
+        add { }
+        remove { }
+    }
+
     // ── 取图/取流的头 ──────────────────────────────────────────────
     /// <summary>真实现里这里带 UA/Referer/cookie。空实现什么都不加：官方图床会按缺头拒（403），
     /// 表现就是图片与视频取不到——与"没有后端"这个前提一致，不额外装样子。</summary>

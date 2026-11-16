@@ -30,6 +30,41 @@ public class AppSettings
     public bool MessageNotificationEnabled { get; set; } = true;
 
     /// <summary>
+    /// 聊天输入框的发送键，Tag 见 <see cref="MessageSendKeys"/>：<c>Enter</c>（默认，Shift+Enter 换行）
+    /// 或 <c>CtrlEnter</c>（Enter 换行、Ctrl+Enter 发）。两档都把 Shift+Enter 留给换行。
+    /// 本机行为，不属于配置预设。
+    /// </summary>
+    public string MessageSendKey { get; set; } = MessageSendKeys.EnterTag;
+
+    /// <summary>
+    /// 打开会话时替用户把这一屏标成已读（本地红点照抹）。关掉之后只抹本地红点、
+    /// 不向服务端上报读指针——适合"点开看一眼但不想让对方看到已读"。
+    /// 本机行为，不属于配置预设。
+    /// </summary>
+    public bool MessageAutoMarkRead { get; set; } = true;
+
+    /// <summary>
+    /// 会话内历史搜索一次最多取多少条，Tag 见 <see cref="MessageHistoryLimits"/>（50/100/200）。
+    /// 条数越多翻得越全，代价是一次读盘与铺格的时间。本机行为，不属于配置预设。
+    /// </summary>
+    public string MessageHistoryLimit { get; set; } = MessageHistoryLimits.NormalTag;
+
+    /// <summary>
+    /// 系统通知里是否带上消息内容：开着是「会话名 + 一条摘要（图片还带缩略图）」，
+    /// 关掉只显示「新私信」与「收到一条新消息」，不露头像、不取图片。默认开。
+    /// 总闸仍是 <see cref="MessageNotificationEnabled"/>。本机行为，不属于配置预设。
+    /// </summary>
+    public bool MessageNotificationPreview { get; set; } = true;
+
+    /// <summary>
+    /// 是否把聊天记录存到本机（影子库 <c>im-msg.&lt;账号键&gt;.db</c> + 全文索引）。
+    /// 关掉只是**不再写新的**：已存的内容不删，历史搜索仍能搜到关闭之前那一批；
+    /// 会话列表的标题、最后一条摘要仍走 <see cref="ImConversationStore"/> 的快照（冷启动先铺列表要用），
+    /// 那里面不带完整正文。默认开。本机行为，不属于配置预设。
+    /// </summary>
+    public bool MessageLocalHistory { get; set; } = true;
+
+    /// <summary>
     /// 点关闭按钮时怎么办，Tag 见 <see cref="CloseActions"/>：<c>Ask</c>（默认，每次弹三选）/
     /// <c>Tray</c>（直接缩托盘）/ <c>Exit</c>（直接退出）。由关窗确认框里的「记住此选项」写入，
     /// 设置→程序「关闭窗口时」可随时改回来。<see cref="TrayEnabled"/> 关掉时这一枚不生效（X 照常直接退出）。

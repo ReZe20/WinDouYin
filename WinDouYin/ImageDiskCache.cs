@@ -45,6 +45,41 @@ internal static class ImageDiskCache
     /// <summary>与设置里「主页封面与头像」那枚开关联动；关掉只是停读写，不删已有文件。</summary>
     public static bool Enabled { get; set; } = true;
 
+    /// <summary>
+    /// 清掉盘上所有公开图缓存（设置→消息「清理本地聊天数据」的勾选项之一）。
+    /// 这个目录不按账号分——键只取 URL 的 AbsolutePath，看不出归属，所以是全局清理；
+    /// 它同时服务主页封面/头像与聊天里的公开图（表情、分享封面），下次访问会重新落盘。
+    /// 正在下载中的那几张可能在清理后才写完，属正常竞态，再清一次即可。
+    /// </summary>
+    public static void ClearAll()
+    {
+        try
+        {
+            if (!Directory.Exists(FolderPath))
+            {
+                return;
+            }
+
+            foreach (string file in Directory.EnumerateFiles(FolderPath, "*.img"))
+            {
+                try
+                {
+                    File.Delete(file);
+                }
+                catch
+                {
+                    // 单张删不掉（句柄占用/权限）不影响其余的
+                }
+            }
+
+            _lastTrimMs = 0;   // 水位归零，下一写不用再等那 10 分钟清理间隔
+        }
+        catch
+        {
+            // 缓存故障不许影响主链路
+        }
+    }
+
     private static readonly string FolderPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin", "images");
 

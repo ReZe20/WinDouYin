@@ -255,40 +255,53 @@ internal static class DesktopNotificationService
             ImConversation? conversation = await FindConversationAsync(message.ConversationId, force: false)
                 ?? await FindConversationAsync(message.ConversationId, force: true);
 
-            string title = string.IsNullOrWhiteSpace(conversation?.Title) ? "新私信" : conversation!.Title;
-            string preview;
-            try
-            {
-                preview = Douyin.Feed.ImPreview(message);
-            }
-            catch
-            {
-                preview = string.Empty;
-            }
+            // 设置→消息「通知显示消息内容」关掉时：标题退回「新私信」，摘要留空（Toast 自己会写
+            // 「收到一条新消息」），头像与图片也不去取——否则内容还是从 AV/主图里漏出去了。
+            bool showPreview = App.Settings.MessageNotificationPreview;
+            bool isPhoto = IsPhotoMessage(message.MessageType);
 
-            // 空正文的富媒体推送：ImPreview 那一发没有正文可摘，按类型补 "[图片]/[视频]/[语音]"。
-            if (string.IsNullOrWhiteSpace(preview))
+            string title = !showPreview || string.IsNullOrWhiteSpace(conversation?.Title)
+                ? "新私信"
+                : conversation!.Title;
+
+            string preview = string.Empty;
+            if (showPreview)
             {
                 try
                 {
-                    preview = Douyin.Feed.ImTypeLabel(message.MessageType);
+                    preview = Douyin.Feed.ImPreview(message);
                 }
                 catch
                 {
-                    // 兜不住就交给 Toast 里的「收到一条新消息」
+                    preview = string.Empty;
+                }
+
+                // 空正文的富媒体推送：ImPreview 那一发没有正文可摘，按类型补 "[图片]/[视频]/[语音]"。
+                if (string.IsNullOrWhiteSpace(preview))
+                {
+                    try
+                    {
+                        preview = Douyin.Feed.ImTypeLabel(message.MessageType);
+                    }
+                    catch
+                    {
+                        // 兜不住就交给 Toast 里的「收到一条新消息」
+                    }
                 }
             }
 
-            string? avatar = await EnsureAvatarAsync(conversation?.AvatarUrl);
-            string? photo = IsPhotoMessage(message.MessageType)
+            string? avatar = showPreview ? await EnsureAvatarAsync(conversation?.AvatarUrl) : null;
+            string? photo = showPreview && isPhoto
                 ? await ResolveChatPhotoAsync(message, conversation)
                 : null;
-            if (IsPhotoMessage(message.MessageType))
+            if (showPreview && isPhoto)
             {
                 App.Log(photo is null ? "桌面通知：图片未取到，退回文字" : "桌面通知：图片已落盘");
             }
 
-            await ShowChatAsync(conversation?.Id ?? message.ConversationId, title, OneLine(preview), avatar, photo);
+            await ShowChatAsync(
+                conversation?.Id ?? message.ConversationId, title,
+                showPreview ? OneLine(preview) : string.Empty, avatar, photo);
         }
         catch (Exception ex)
         {

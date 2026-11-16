@@ -8,6 +8,16 @@
     Width="380">
 
     <UserControl.Resources>
+        <!-- 会话内历史搜索那五枚分类按钮：系统 ToggleButton，这里只收一下尺寸与字号
+             （选中态 accent 实底、悬停与焦点框都是系统自带，别自绘）。面板 380 宽，
+             12 号字 + 8 的左右内边距刚好一行放得下「文字/表情/图片/分享内容/聊天记录分享」。 -->
+        <Style x:Key="HistoryFilterToggleStyle" TargetType="ToggleButton">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Padding" Value="8,0" />
+        </Style>
+
         <!-- 分享卡：整张卡是一个按钮，点卡开视频。卡片样式收发共用；
              左右位置由会话行里的 HorizontalAlignment 绑各自一侧。 -->
         <Style x:Key="ChatCardStyle"
@@ -482,6 +492,13 @@
                 </SelectorBar>
 
                 <Grid Grid.Row="3">
+                    <!-- 最后一行留给"远端还在拉"的小转圈：单独 Auto 行，不叠在列表上挡最后一条；
+                         不拉取时 Collapsed，连高度都不占。 -->
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
                     <!-- 行尾不再让 16 给滚动条（用户 10-31：scrollbar 离列表太远）：WinUI 3 那根条是**浮在内容上**的
                          （包内 generic.xaml 实测 ScrollBarSize=16），现在行贴到控件边、条压在行尾上——
                          静止时条是细线不碍事，悬停展开那一下会盖到行尾的时间/未读点，这是这笔交换的代价。 -->
@@ -511,11 +528,13 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
+                                    <!-- 整行七处绑定都必须是 OneWay：行对象在列表生命周期里不换，
+                                         内容由 MessageRow.Apply 就地更新（x:Bind 默认 OneTime 会听不到）。 -->
                                     <PersonPicture Width="40"
                                                    Height="40"
                                                    VerticalAlignment="Center"
-                                                   ProfilePicture="{x:Bind Avatar}"
-                                                   Initials="{x:Bind Initials}" />
+                                                   ProfilePicture="{x:Bind Avatar, Mode=OneWay}"
+                                                   Initials="{x:Bind Initials, Mode=OneWay}" />
                                     <StackPanel Grid.Column="1"
                                                 Spacing="4"
                                                 VerticalAlignment="Center">
@@ -525,7 +544,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Text="{x:Bind Title}"
+                                            <TextBlock Text="{x:Bind Title, Mode=OneWay}"
                                                        Style="{StaticResource BodyStrongTextBlockStyle}"
                                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                                        TextWrapping="NoWrap"
@@ -537,7 +556,7 @@
                                                                       Badge="{x:Bind Streak, Mode=OneWay}"
                                                                       Visibility="{x:Bind StreakVisibility, Mode=OneWay}" />
                                             <TextBlock Grid.Column="2"
-                                                       Text="{x:Bind TimeText}"
+                                                       Text="{x:Bind TimeText, Mode=OneWay}"
                                                        Style="{StaticResource CaptionTextBlockStyle}"
                                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                        VerticalAlignment="Center" />
@@ -554,7 +573,7 @@
                                                  RichTextBlock 不认 TargetType=TextBlock 的 Caption 样式，字号照它
                                                  的 Caption 值显式给（12）；图比正文那档收小些、基线照小字下沉，
                                                  免得把钉死 72 高的会话行撑开。整行是列表项，文字不开放框选。 -->
-                                            <RichTextBlock controls:EmojiText.Text="{x:Bind Preview}"
+                                            <RichTextBlock controls:EmojiText.Text="{x:Bind Preview, Mode=OneWay}"
                                                            controls:EmojiText.InlineSize="14"
                                                            controls:EmojiText.BaselineOffset="3"
                                                            FontSize="12"
@@ -570,8 +589,8 @@
                                                     CornerRadius="8"
                                                     Background="{ThemeResource AccentFillColorDefaultBrush}"
                                                     VerticalAlignment="Center"
-                                                    Visibility="{x:Bind UnreadVisibility}">
-                                                <TextBlock Text="{x:Bind UnreadText}"
+                                                    Visibility="{x:Bind UnreadVisibility, Mode=OneWay}">
+                                                <TextBlock Text="{x:Bind UnreadText, Mode=OneWay}"
                                                            FontSize="11"
                                                            Margin="4,0,4,2"
                                                            Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
@@ -672,10 +691,15 @@
                                                    Text="{x:Bind TimeText}"
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                     </Grid>
-                                    <TextBlock Grid.Row="1"
-                                               Text="{x:Bind Preview}"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                               TextTrimming="CharacterEllipsis" />
+                                    <!-- 命中摘要同样带表情码，与会话列表/聊天正文一个口径换图。 -->
+                                    <RichTextBlock Grid.Row="1"
+                                                   controls:EmojiText.Text="{x:Bind Preview}"
+                                                   controls:EmojiText.InlineSize="18"
+                                                   controls:EmojiText.BaselineOffset="4"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   TextWrapping="NoWrap"
+                                                   MaxLines="1"
+                                                   TextTrimming="CharacterEllipsis" />
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
@@ -709,6 +733,14 @@
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                Text="{x:Bind Messages.Status, Mode=OneWay}"
                                Visibility="{x:Bind Messages.StatusVisibility, Mode=OneWay}" />
+
+                    <ProgressRing Grid.Row="1"
+                                  Width="16"
+                                  Height="16"
+                                  Margin="0,6,0,0"
+                                  HorizontalAlignment="Center"
+                                  IsActive="{x:Bind Messages.RemoteLoadingActive, Mode=OneWay}"
+                                  Visibility="{x:Bind Messages.RemoteLoadingVisibility, Mode=OneWay}" />
                 </Grid>
             </Grid>
 
@@ -784,7 +816,7 @@
                                 x:Uid="Messages_HistorySearchButton"
                                 Click="OnHistorySearchClick">
                             <FontIcon FontSize="14"
-                                      Glyph="&#xE721;" />
+                                      Glyph="&#xE81C;" />
                         </Button>
                         <Button Grid.Column="4"
                                 Style="{StaticResource SubtleButtonStyle}"
@@ -1495,6 +1527,7 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
@@ -1536,7 +1569,107 @@
                              TextChanged="OnHistorySearchTextChanged"
                              KeyDown="OnHistorySearchKeyDown" />
 
-                    <ListView Grid.Row="2"
+                    <!-- 消息类型分类：整排在面板里居中，五枚都是系统 ToggleButton（选中态、悬停、焦点框全自带）。
+                         再点同一枚＝取消筛选，回「不限类型」；有关键词时两者一起卡。
+                         文案与 ChatMessageRow.Kind 那五档一一对应，宽度按面板 380 估过，一行放得下。 -->
+                    <StackPanel Grid.Row="2"
+                                Orientation="Horizontal"
+                                HorizontalAlignment="Center"
+                                Spacing="6"
+                                Margin="12,0,12,8">
+                        <ToggleButton Content="文字"
+                                      Tag="Text"
+                                      Style="{StaticResource HistoryFilterToggleStyle}"
+                                      IsChecked="{x:Bind Messages.HistoryFilterText, Mode=OneWay}"
+                                      Click="OnHistoryFilterClick" />
+                        <ToggleButton Content="表情"
+                                      Tag="Sticker"
+                                      Style="{StaticResource HistoryFilterToggleStyle}"
+                                      IsChecked="{x:Bind Messages.HistoryFilterSticker, Mode=OneWay}"
+                                      Click="OnHistoryFilterClick" />
+                        <ToggleButton Content="图片"
+                                      Tag="Photo"
+                                      Style="{StaticResource HistoryFilterToggleStyle}"
+                                      IsChecked="{x:Bind Messages.HistoryFilterPhoto, Mode=OneWay}"
+                                      Click="OnHistoryFilterClick" />
+                        <ToggleButton Content="分享内容"
+                                      Tag="Share"
+                                      Style="{StaticResource HistoryFilterToggleStyle}"
+                                      IsChecked="{x:Bind Messages.HistoryFilterShare, Mode=OneWay}"
+                                      Click="OnHistoryFilterClick" />
+                        <ToggleButton Content="聊天记录分享"
+                                      Tag="Merge"
+                                      Style="{StaticResource HistoryFilterToggleStyle}"
+                                      IsChecked="{x:Bind Messages.HistoryFilterMerge, Mode=OneWay}"
+                                      Click="OnHistoryFilterClick" />
+                    </StackPanel>
+
+                    <!-- 表情 / 图片 / 分享内容：这三类本身就是一张图，铺成缩略图网格（3 列）。
+                         虚拟化面板只解看得见的那几格——每格在 Image.Loaded 时才去取图，
+                         图片消息那一路还要下回来解 AES（ImImageCache），一次全铺开会把内存与网络打满。 -->
+                    <ScrollViewer Grid.Row="3"
+                                  Visibility="{x:Bind Messages.HistoryMediaVisibility, Mode=OneWay}"
+                                  Padding="12,0,12,8"
+                                  VerticalScrollBarVisibility="Auto"
+                                  VerticalScrollMode="Auto">
+                        <ItemsRepeater ItemsSource="{x:Bind Messages.HistoryMedia}"
+                                       ElementPrepared="OnHistoryMediaPrepared">
+                            <ItemsRepeater.Layout>
+                                <UniformGridLayout MinItemWidth="104"
+                                                   MinItemHeight="128"
+                                                   MinColumnSpacing="6"
+                                                   MinRowSpacing="6"
+                                                   MaximumRowsOrColumns="3"
+                                                   ItemsStretch="Fill" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="vm:HistoryMediaItem">
+                                    <Button Padding="0"
+                                            Tag="{x:Bind}"
+                                            HorizontalAlignment="Stretch"
+                                            VerticalAlignment="Stretch"
+                                            HorizontalContentAlignment="Stretch"
+                                            VerticalContentAlignment="Stretch"
+                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                            ToolTipService.ToolTip="{x:Bind Caption}"
+                                            Loaded="OnHistoryMediaLoaded"
+                                            Click="OnHistoryMediaClick">
+                                        <Grid>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="*" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <Grid>
+                                                <Image Source="{x:Bind Thumbnail, Mode=OneWay}"
+                                                       Stretch="Uniform"
+                                                       Visibility="{x:Bind ThumbnailVisibility, Mode=OneWay}" />
+                                                <!-- 还没图时那一格：类型标签摆中间，点进去照样能定位到那条。 -->
+                                                <TextBlock Text="{x:Bind Label}"
+                                                           Visibility="{x:Bind LabelVisibility, Mode=OneWay}"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center"
+                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                            </Grid>
+                                            <TextBlock Grid.Row="1"
+                                                       Text="{x:Bind Caption}"
+                                                       Margin="6,4,6,5"
+                                                       FontSize="11"
+                                                       TextWrapping="NoWrap"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                        </Grid>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+                    </ScrollViewer>
+
+                    <ListView Grid.Row="3"
+                              Visibility="{x:Bind Messages.HistoryListVisibility, Mode=OneWay}"
                               ItemsSource="{x:Bind Messages.HistoryResults}"
                               SelectionMode="None"
                               IsItemClickEnabled="True"
@@ -1558,11 +1691,15 @@
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
-                                    <TextBlock Text="{x:Bind Preview}"
-                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                               TextWrapping="Wrap"
-                                               MaxLines="2"
-                                               TextTrimming="CharacterEllipsis" />
+                                    <!-- 摘要里带官方表情码：与会话列表、聊天正文同一口径走 EmojiText 换成行内图。
+                                         正文字号 14 对应 InlineSize 18 / BaselineOffset 4（见 EmojiText 的说明）。 -->
+                                    <RichTextBlock controls:EmojiText.Text="{x:Bind Preview}"
+                                                   controls:EmojiText.InlineSize="18"
+                                                   controls:EmojiText.BaselineOffset="4"
+                                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   MaxLines="2"
+                                                   TextTrimming="CharacterEllipsis" />
                                     <TextBlock Grid.Row="1"
                                                Text="{x:Bind TimeText}"
                                                Style="{StaticResource CaptionTextBlockStyle}"
@@ -1572,7 +1709,7 @@
                         </ListView.ItemTemplate>
                     </ListView>
 
-                    <TextBlock Grid.Row="2"
+                    <TextBlock Grid.Row="3"
                                Text="{x:Bind Messages.HistorySearchStatus, Mode=OneWay}"
                                Visibility="{x:Bind Messages.HistorySearchStatusVisibility, Mode=OneWay}"
                                HorizontalAlignment="Center"

@@ -670,6 +670,105 @@
   <data name="Settings_MessageNotification.Description" xml:space="preserve">
     <value>收到私信或新的赞、评论、粉丝、@ 时，在 Windows 通知中心弹一条提醒；通知上可以直接快速回复或标记已读。正看着那个会话或通知面板时不弹。关闭后应用内的红点与未读数字照常。</value>
   </data>
+  <data name="Settings_Messages.Text" xml:space="preserve">
+    <value>消息</value>
+  </data>
+  <data name="Settings_MessageSendKey.Header" xml:space="preserve">
+    <value>发送键</value>
+  </data>
+  <data name="Settings_MessageSendKey.Description" xml:space="preserve">
+    <value>聊天输入框里回车那一下是直接发送还是换行。Shift+Enter 在两档下都换行。</value>
+  </data>
+  <data name="Settings_MessageSendKeyEnter" xml:space="preserve">
+    <value>Enter 发送（Shift+Enter 换行）</value>
+  </data>
+  <data name="Settings_MessageSendKeyCtrlEnter" xml:space="preserve">
+    <value>Ctrl+Enter 发送（Enter 换行）</value>
+  </data>
+  <data name="Settings_MessageAutoMarkRead.Header" xml:space="preserve">
+    <value>自动标记已读</value>
+  </data>
+  <data name="Settings_MessageAutoMarkRead.Description" xml:space="preserve">
+    <value>打开会话时把读指针推给服务端。关闭后只清掉本机的红点，对方看不到「已读」；适合点开看一眼又不想打扰对方的时候。改动即时生效。</value>
+  </data>
+  <data name="Settings_MessageAutoMarkReadToggle.Content" xml:space="preserve">
+    <value>打开会话时标记已读</value>
+  </data>
+  <data name="Settings_MessageHistoryLimit.Header" xml:space="preserve">
+    <value>历史搜索条数</value>
+  </data>
+  <data name="Settings_MessageHistoryLimit.Description" xml:space="preserve">
+    <value>会话内历史搜索一次最多取多少条。条数越多翻得越全，代价是一次读盘与铺格的时间；只影响本机已缓存的范围。</value>
+  </data>
+  <data name="Settings_MessageHistoryLimit50" xml:space="preserve">
+    <value>50 条</value>
+  </data>
+  <data name="Settings_MessageHistoryLimit100" xml:space="preserve">
+    <value>100 条</value>
+  </data>
+  <data name="Settings_MessageHistoryLimit200" xml:space="preserve">
+    <value>200 条</value>
+  </data>
+  <data name="Settings_MessageNotificationPreview.Header" xml:space="preserve">
+    <value>通知显示消息内容</value>
+  </data>
+  <data name="Settings_MessageNotificationPreview.Description" xml:space="preserve">
+    <value>关闭后系统通知只显示「新私信」与「收到一条新消息」，不显示摘要、头像与图片。总开关仍在「程序」页的「桌面消息通知」。</value>
+  </data>
+  <data name="Settings_MessageNotificationPreviewToggle.Content" xml:space="preserve">
+    <value>在通知里显示消息摘要</value>
+  </data>
+  <data name="Settings_MessageLocalHistory.Header" xml:space="preserve">
+    <value>本地保存聊天记录</value>
+  </data>
+  <data name="Settings_MessageLocalHistory.Description" xml:space="preserve">
+    <value>把私信消息存一份到本机，用来做会话内的历史搜索、以及重开程序时先把上一屏铺出来。关掉后不再写入新的消息，历史搜索只能搜到关闭之前的那批；已经存下的内容不会被删除。只停消息正文，会话列表的标题与最后一条摘要仍会缓存（冷启动先铺列表要用）。改动即时生效。</value>
+  </data>
+  <data name="Settings_MessageLocalHistoryToggle.Content" xml:space="preserve">
+    <value>在本机保存聊天记录</value>
+  </data>
+  <data name="Settings_MessageCleanup.Header" xml:space="preserve">
+    <value>清理本地聊天数据</value>
+  </data>
+  <data name="Settings_MessageCleanup.Description" xml:space="preserve">
+    <value>删掉本机已经保存的那几份数据，不碰抖音服务端、也不会删除任何消息。可以只勾其中几类；图片缓存不按账号分，勾选后会连所有账号共用的那一份一起清掉。此操作不可撤销。</value>
+  </data>
+  <data name="Settings_MessageCleanupButton.Content" xml:space="preserve">
+    <value>清理…</value>
+  </data>
+  <data name="Settings_MessageCleanupDialog.Title" xml:space="preserve">
+    <value>清理本地聊天数据</value>
+  </data>
+  <data name="Settings_MessageCleanupDialog.PrimaryButtonText" xml:space="preserve">
+    <value>清理</value>
+  </data>
+  <data name="Settings_MessageCleanupDialog.CloseButtonText" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="Settings_MessageCleanupHint.Text" xml:space="preserve">
+    <value>只删本机已保存的数据，抖音服务端不受影响。请勾选要清理的内容：</value>
+  </data>
+  <data name="Settings_MessageCleanupMessages.Content" xml:space="preserve">
+    <value>聊天记录与全文索引（历史搜索将搜不到这批消息）</value>
+  </data>
+  <data name="Settings_MessageCleanupConversations.Content" xml:space="preserve">
+    <value>会话列表快照（备注名、原名、头像地址、最后一条摘要）</value>
+  </data>
+  <data name="Settings_MessageCleanupRecall.Content" xml:space="preserve">
+    <value>撤回原文留档</value>
+  </data>
+  <data name="Settings_MessageCleanupImages.Content" xml:space="preserve">
+    <value>图片缓存（所有账号共用，含主页封面，不默认勾选）</value>
+  </data>
+  <data name="Settings_MessageCleanupNote.Text" xml:space="preserve">
+    <value>清理后若「本地保存聊天记录」仍是打开的，之后收发消息会重新写入本地；会话列表快照也会在下次联网后自动重建。此操作不可撤销。</value>
+  </data>
+  <data name="Settings_MessageCleanupResult.Title" xml:space="preserve">
+    <value>清理完成</value>
+  </data>
+  <data name="Settings_MessageCleanupResult.CloseButtonText" xml:space="preserve">
+    <value>知道了</value>
+  </data>
   <data name="Settings_AutoStart.Header" xml:space="preserve">
     <value>开机自启</value>
   </data>
