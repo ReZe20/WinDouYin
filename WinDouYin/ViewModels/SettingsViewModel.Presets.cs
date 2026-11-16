@@ -261,6 +261,12 @@ public partial class SettingsViewModel
         // 系统通知更是系统级权限，不该由预设替用户打开或关掉。
         target.TrayEnabled = _settings.TrayEnabled;
         target.MessageNotificationEnabled = _settings.MessageNotificationEnabled;
+        // 消息那四枚同样是本机行为（发送键、自动已读、搜索条数、通知内容）：切预设不该把它们拽回默认值
+        target.MessageSendKey = _settings.MessageSendKey;
+        target.MessageAutoMarkRead = _settings.MessageAutoMarkRead;
+        target.MessageHistoryLimit = _settings.MessageHistoryLimit;
+        target.MessageNotificationPreview = _settings.MessageNotificationPreview;
+        target.MessageLocalHistory = _settings.MessageLocalHistory;
         target.CloseAction = _settings.CloseAction;
         target.MiniWidth = _settings.MiniWidth;
         target.MiniHeight = _settings.MiniHeight;

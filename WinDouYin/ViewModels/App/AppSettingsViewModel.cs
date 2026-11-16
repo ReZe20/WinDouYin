@@ -113,6 +113,60 @@ public partial class AppSettingsViewModel : ObservableObject
 
     partial void OnMessageNotificationEnabledChanged(bool value) => NotificationState.Enabled = value;
 
+    // ==== 消息（设置页「消息」那一档）====
+    // 四枚都是本机行为，不进配置预设；改动当场生效，落盘仍走外层那套 500ms 防抖。
+
+    /// <summary>发送键下拉数据源（<see cref="ObservableCollection{T}"/> 的理由同启动页面那条）。</summary>
+    public ObservableCollection<MessageSendKeyOption> MessageSendKeyOptions { get; } = [.. MessageSendKeys.Choices];
+
+    /// <summary>发送键 Tag，见 <see cref="MessageSendKeys"/>。默认 Enter（与加这枚设置之前一致）。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedMessageSendKey))]
+    public partial string MessageSendKey { get; set; } = WinDouYin.MessageSendKeys.EnterTag;
+
+    /// <summary>下拉那格实际选中的对象；写回落成 Tag 字符串（AOT 下不走 SelectedValuePath 反射）。</summary>
+    public MessageSendKeyOption SelectedMessageSendKey
+    {
+        get => WinDouYin.MessageSendKeys.Find(MessageSendKey);
+        set => MessageSendKey = value.Tag;
+    }
+
+    /// <summary>
+    /// 打开会话时替用户上报已读。关掉之后本地红点照抹，只是不把读指针推给服务端——
+    /// 适合"点开看一眼、不想让对方看到已读"。手工点「标记已读」之类的入口仍会照常上报。
+    /// </summary>
+    [ObservableProperty]
+    public partial bool MessageAutoMarkRead { get; set; } = true;
+
+    /// <summary>会话内历史搜索条数下拉数据源。</summary>
+    public ObservableCollection<MessageHistoryLimitOption> MessageHistoryLimitOptions { get; } = [.. MessageHistoryLimits.Choices];
+
+    /// <summary>历史搜索条数 Tag，见 <see cref="MessageHistoryLimits"/>（50/100/200）。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedMessageHistoryLimit))]
+    public partial string MessageHistoryLimit { get; set; } = MessageHistoryLimits.NormalTag;
+
+    /// <summary>下拉那格实际选中的对象。</summary>
+    public MessageHistoryLimitOption SelectedMessageHistoryLimit
+    {
+        get => MessageHistoryLimits.Find(MessageHistoryLimit);
+        set => MessageHistoryLimit = value.Tag;
+    }
+
+    /// <summary>系统通知里是否带消息内容（关掉只显示「新私信」，不露头像与图片）。</summary>
+    [ObservableProperty]
+    public partial bool MessageNotificationPreview { get; set; } = true;
+
+    /// <summary>
+    /// 本地保存聊天记录：关掉之后影子库不再写入新的消息（已存的不删，历史搜索只能搜到之前那一批）。
+    /// 变更当场同步到 <see cref="ImMessageStore.StoreEnabled"/>——那一头是 Core 的静态闸，
+    /// 每发写入都要读，不能等落盘。装载时也要显式对一次（值没变就不会抬变更钩子）。
+    /// </summary>
+    [ObservableProperty]
+    public partial bool MessageLocalHistory { get; set; } = true;
+
+    partial void OnMessageLocalHistoryChanged(bool value) => ImMessageStore.StoreEnabled = value;
+
     partial void OnAutoStartEnabledChanged(bool value)
     {
         if (_suppressAutoStartApply || StartupRegistration.SetEnabled(value))
@@ -983,6 +1037,14 @@ public partial class AppSettingsViewModel : ObservableObject
         MessageNotificationEnabled = settings.MessageNotificationEnabled;
         // 灌值时若与旧值相同，ObservableProperty 不会抬变更钩子，闸要显式对一次
         NotificationState.Enabled = settings.MessageNotificationEnabled;
+        // 消息四枚：认不出来的 Tag（旧档、手改的 json）由 Find 收敛回默认档
+        MessageSendKey = WinDouYin.MessageSendKeys.Find(settings.MessageSendKey).Tag;
+        MessageHistoryLimit = MessageHistoryLimits.Find(settings.MessageHistoryLimit).Tag;
+        MessageAutoMarkRead = settings.MessageAutoMarkRead;
+        MessageNotificationPreview = settings.MessageNotificationPreview;
+        MessageLocalHistory = settings.MessageLocalHistory;
+        // 影子库那道闸同理：值没变不会抬变更钩子，装载这一拍显式对一次
+        ImMessageStore.StoreEnabled = settings.MessageLocalHistory;
         // 认不出来的 Tag 收敛回「每次询问」，别让手改过的 json 把确认框永久关掉
         CloseAction = CloseActions.Find(settings.CloseAction).Tag;
         // 自启只认注册表：这一拍是读，不算用户表态，别顺手去写 Run 项
@@ -1060,6 +1122,11 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.StartupPage = StartupPage;
         settings.TrayEnabled = TrayEnabled;
         settings.MessageNotificationEnabled = MessageNotificationEnabled;
+        settings.MessageSendKey = MessageSendKey;
+        settings.MessageHistoryLimit = MessageHistoryLimit;
+        settings.MessageAutoMarkRead = MessageAutoMarkRead;
+        settings.MessageNotificationPreview = MessageNotificationPreview;
+        settings.MessageLocalHistory = MessageLocalHistory;
         settings.CloseAction = CloseAction;
         // AutoStartEnabled 不写：它的正档在注册表，见属性注释
         settings.Theme = Theme;

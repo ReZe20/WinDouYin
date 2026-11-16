@@ -411,6 +411,14 @@ public interface IDouyinFeed
 
     void PrefetchMessages();
 
+    /// <summary>
+    /// 会话资料（备注名 / 昵称 / 头像）在后台补齐后抬一发。冷启动时会话列表先用 init 包里那份
+    /// （标题、头像大多本来就有）上屏，补资料那一发要过 900ms 取数闸、被限流时还退避到十几秒，
+    /// 不能压在"点开消息"那一拍等。界面收到这一发做一次静默刷新即可，不重开面板、不转圈。
+    /// 触发在后台线程，订阅方自己切回 UI 线程。
+    /// </summary>
+    event EventHandler? ImProfilesRefreshed;
+
     // ── 取图/取流那一发的头（域名、UA、Referer、cookie 全留在取数层）──
     void ApplyMediaHeaders(HttpRequestMessage request);
 

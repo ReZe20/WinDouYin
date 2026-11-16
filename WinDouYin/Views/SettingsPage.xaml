@@ -86,6 +86,7 @@
             <SelectorBarItem x:Uid="Settings_Program" IsSelected="True" />
             <SelectorBarItem x:Uid="Settings_Pages" />
             <SelectorBarItem x:Uid="Settings_Playback" />
+            <SelectorBarItem x:Uid="Settings_Messages" />
             <SelectorBarItem x:Uid="Settings_Shortcuts" />
             <SelectorBarItem x:Uid="Settings_Mcp" />
             <SelectorBarItem x:Uid="Settings_About" />

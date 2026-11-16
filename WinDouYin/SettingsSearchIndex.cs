@@ -55,22 +55,29 @@ public static class SettingsSearchIndex
         new("default-quality", 2, "Settings_DefaultQuality/Header", "Settings_DefaultQuality/Description", "Settings_Playback/Text"),
         new("hardware-decoding", 2, "Settings_HardwareDecoding/Header", "Settings_HardwareDecoding/Description", "Settings_Playback/Text"),
         new("video-cache", 2, "Settings_VideoCache/Header", "Settings_VideoCache/Description", "Settings_Playback/Text"),
+        // 消息四枚：发送键 / 自动已读 / 历史搜索条数 / 通知内容
+        new("message-send-key", 3, "Settings_MessageSendKey/Header", "Settings_MessageSendKey/Description", "Settings_Messages/Text"),
+        new("message-auto-read", 3, "Settings_MessageAutoMarkRead/Header", "Settings_MessageAutoMarkRead/Description", "Settings_Messages/Text"),
+        new("message-history-limit", 3, "Settings_MessageHistoryLimit/Header", "Settings_MessageHistoryLimit/Description", "Settings_Messages/Text"),
+        new("message-notification-preview", 3, "Settings_MessageNotificationPreview/Header", "Settings_MessageNotificationPreview/Description", "Settings_Messages/Text"),
+        new("message-local-history", 3, "Settings_MessageLocalHistory/Header", "Settings_MessageLocalHistory/Description", "Settings_Messages/Text"),
+        new("message-cleanup", 3, "Settings_MessageCleanup/Header", "Settings_MessageCleanup/Description", "Settings_Messages/Text"),
         // 快捷键四组各占一条：搜索的落点是那一组的行容器，整组都在视野里
-        new("shortcut-interaction", 3, "Settings_ShortcutInteractionGroup/Text", "Settings_ShortcutInteractionHint/Text", "Settings_Shortcuts/Text"),
-        new("shortcut-function", 3, "Settings_ShortcutFunctionGroup/Text", "Settings_ShortcutFunctionHint/Text", "Settings_Shortcuts/Text"),
-        new("shortcut-playback", 3, "Settings_ShortcutPlaybackGroup/Text", "Settings_ShortcutPlaybackHint/Text", "Settings_Shortcuts/Text"),
+        new("shortcut-interaction", 4, "Settings_ShortcutInteractionGroup/Text", "Settings_ShortcutInteractionHint/Text", "Settings_Shortcuts/Text"),
+        new("shortcut-function", 4, "Settings_ShortcutFunctionGroup/Text", "Settings_ShortcutFunctionHint/Text", "Settings_Shortcuts/Text"),
+        new("shortcut-playback", 4, "Settings_ShortcutPlaybackGroup/Text", "Settings_ShortcutPlaybackHint/Text", "Settings_Shortcuts/Text"),
 #if !HAS_UNO
         // 全局组只在 Windows 档摆（Skia 档没有系统热键），搜索项也只在那一档进表
-        new("shortcut-global", 3, "Settings_ShortcutGlobalGroup/Text", "Settings_ShortcutGlobalHint/Text", "Settings_Shortcuts/Text"),
+        new("shortcut-global", 4, "Settings_ShortcutGlobalGroup/Text", "Settings_ShortcutGlobalHint/Text", "Settings_Shortcuts/Text"),
 #endif
-        new("mcp-enable", 4, "Settings_McpEnable/Header", "Settings_McpEnable/Description", "Settings_Mcp/Text"),
-        new("mcp-access-config", 4, "Settings_McpAccessHeader/Text", "Settings_McpPerClientConfig/Text", "Settings_Mcp/Text"),
-        new("mcp-access-list", 4, "Settings_McpAccessListHeader/Text", "Settings_McpAccessListDescription/Text", "Settings_Mcp/Text"),
+        new("mcp-enable", 5, "Settings_McpEnable/Header", "Settings_McpEnable/Description", "Settings_Mcp/Text"),
+        new("mcp-access-config", 5, "Settings_McpAccessHeader/Text", "Settings_McpPerClientConfig/Text", "Settings_Mcp/Text"),
+        new("mcp-access-list", 5, "Settings_McpAccessListHeader/Text", "Settings_McpAccessListDescription/Text", "Settings_Mcp/Text"),
         // 关于页那四块：不是设置项，但「版本」「日志」「数据目录」「致谢/开源组件」都是会被搜的词
-        new("about-version", 5, "Settings_AboutApp/Text", "Settings_AboutVersionHint/Text", "Settings_About/Text"),
-        new("about-environment", 5, "Settings_AboutEnvironment/Text", "Settings_AboutEnvironmentHint/Text", "Settings_About/Text"),
-        new("about-data", 5, "Settings_AboutDataSection/Text", "Settings_AboutDataFolder/Header", "Settings_About/Text"),
-        new("about-components", 5, "Settings_AboutCredits/Text", "Settings_AboutCreditsHint/Text", "Settings_About/Text"),
+        new("about-version", 6, "Settings_AboutApp/Text", "Settings_AboutVersionHint/Text", "Settings_About/Text"),
+        new("about-environment", 6, "Settings_AboutEnvironment/Text", "Settings_AboutEnvironmentHint/Text", "Settings_About/Text"),
+        new("about-data", 6, "Settings_AboutDataSection/Text", "Settings_AboutDataFolder/Header", "Settings_About/Text"),
+        new("about-components", 6, "Settings_AboutCredits/Text", "Settings_AboutCreditsHint/Text", "Settings_About/Text"),
     ];
 
     /// <summary>可搜条目的总数，给段标题那句「设置项（共 N 条）」用。</summary>

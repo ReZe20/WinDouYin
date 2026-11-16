@@ -38,6 +38,14 @@ public static class ImMessageStore
     private static bool _ftsReady;
     private static bool _providerReady;
 
+    /// <summary>
+    /// 是否把新消息落进影子库（设置→消息「本地保存聊天记录」）。
+    /// 关掉后 <see cref="Write"/> 直接返回：不建库、不写正文、不写索引；**已存的内容不删**，
+    /// 历史搜索仍能搜到关闭之前那一批。Core 不认识设置模型，初值由外层在装载设置时灌进来
+    /// （<c>AppSettingsViewModel.LoadFrom</c>），默认 true＝维持加这枚开关之前的行为。
+    /// </summary>
+    public static bool StoreEnabled { get; set; } = true;
+
     /// <summary>一条待落库的消息 + 已经折好的可搜索文本（取数层按消息类型算，Core 不认识私信报文）。</summary>
     public readonly record struct ImRecord(ImMessage Message, string Preview);
 
@@ -46,8 +54,19 @@ public static class ImMessageStore
     /// 见 ImProto.SortEpochUs），只用来拼锚点那一屏与翻页游标，**绝不能当时间戳**；
     /// 显示时间一律用 <c>TimeMs</c>（Unix 毫秒，来自消息 create_time）。
     /// 早先拿 SortUs/1e6 当 Unix 秒，结果所有命中都显示「2023年1月1日」。
+    /// <para>
+    /// <c>MessageType</c> 是服务端那枚 message_type 原值：会话内历史搜索的「文字 / 表情 / 图片 /
+    /// 分享内容 / 聊天记录分享」五档分类就按它归组（与 <c>ChatMessageRow.Kind</c> 同一口径）。
+    /// FTS 派生库只存可搜索文本、没有这一列，那一档留 0 由 <c>AttachFacts</c> 回主库补。
+    /// </para>
+    /// <para>
+    /// <c>Content</c> 只在"要画缩略图"的那几条路上带回来（分类浏览表情/图片/分享）：网格里每一格
+    /// 都要从正文 JSON 里掏封面地址，预览那一行文字不够用。文字搜索不带它，省一次字符串搬运。
+    /// </para>
     /// </summary>
-    public sealed record Hit(string ConversationId, long ServerId, long SortUs, long TimeMs, string Preview);
+    public sealed record Hit(
+        string ConversationId, long ServerId, long SortUs, long TimeMs, string Preview,
+        int MessageType = 0, string Content = "");
 
     /// <summary>本库已抓过的区间；<c>HasMore</c> 表示服务端那一侧还有更早的没回填。</summary>
     public sealed record Range(string ConversationId, long MinSortUs, long MaxSortUs, bool HasMore, long SyncedAtSeconds);
@@ -142,6 +161,16 @@ public static class ImMessageStore
     }
 
     /// <summary>
+    /// 当前账号的文件名键（uid 的 SHA256 前 16 位），没登录时为空串。
+    /// 给「清理本地聊天数据」精确找本账号那几个文件用——文件名里本来就是这个值，
+    /// 不算额外暴露账号 ID。只读，改归属仍只走 <see cref="SetAccount"/>。
+    /// </summary>
+    public static string AccountKey
+    {
+        get { lock (Gate) { return _accountKey; } }
+    }
+
+    /// <summary>
     /// 切换归属（登录/换号/退出时由 FeedService.SyncUsageAccount 统一叫）。
     /// 这里只改钥匙，schema 预热丢后台；真有消息要写时 <see cref="EnsureReady"/> 会在锁内同步补齐，
     /// 所以启动路径不因建表卡 UI，也不会丢掉开头几条。
@@ -161,7 +190,9 @@ public static class ImMessageStore
             _ftsReady = false;
         }
 
-        if (key.Length > 0)
+        // 关掉「本地保存聊天记录」时连库都不预热：改用历史搜索时那条路会自己 EnsureReady，
+        // 读到的仍是关掉之前那一批（已存的不删）。
+        if (key.Length > 0 && StoreEnabled)
         {
             _ = Task.Run(() =>
             {
@@ -319,7 +350,9 @@ public static class ImMessageStore
         IReadOnlyList<ImRecord> items, string? rangeConversationId,
         long minSortUs, long maxSortUs, bool hasMore)
     {
-        if (items.Count == 0)
+        // 设置里关掉「本地保存聊天记录」：连库都不建（EnsureReady 会把文件与表建出来）。
+        // 放在 lock 之前，关着的时候这一路是纯 no-op。
+        if (items.Count == 0 || !StoreEnabled)
         {
             return;
         }
@@ -614,15 +647,29 @@ public static class ImMessageStore
     /// 搜内容。trigram 按三字符滑窗切，中文没有词边界也能搜「一句话中间的一段」；
     /// 少于 3 字 trigram 回答不了，退回主库 LIKE（这是 QQ NT 那套索引的同一口径）。
     /// <paramref name="conversationId"/> 给了就只搜那一个会话（聊天页顶部的历史搜索），
-    /// 不给就是跨会话（列表页那栏）。
+    /// 不给就是跨会话（列表页那栏）。<paramref name="messageTypes"/> 非空时只留这几种
+    /// message_type 的命中（历史搜索面板上那几枚分类按钮，空着就是不限类型）。
+    /// <paramref name="withContent"/> 要把正文带回来给缩略图用（分类浏览那一档）：
+    /// FTS 派生库没有正文，所以这一档**必须走主库 LIKE**，别绕去 FTS。
     /// </summary>
-    public static IReadOnlyList<Hit> Search(string keyword, int limit = 50, string? conversationId = null)
+    public static IReadOnlyList<Hit> Search(
+        string keyword, int limit = 50, string? conversationId = null, IReadOnlyList<int>? messageTypes = null,
+        bool withContent = false)
     {
         string kw = keyword.Trim();
         if (kw.Length == 0)
         {
             return [];
         }
+
+        bool typed = messageTypes is { Count: > 0 };
+        // 类型过滤只能在回主库补齐 message_type 之后做（FTS 派生库没有这一列），所以那一档
+        // 先把取数上限放大几倍再筛，免得命中被 LIMIT 截在前一条只剩零星几条。
+        int fetch = typed ? Math.Min(limit * 5, 500) : limit;
+
+        IReadOnlyList<Hit> Slice(IReadOnlyList<Hit> hits) => typed
+            ? hits.Where(h => messageTypes!.Contains(h.MessageType)).Take(limit).ToArray()
+            : hits;
 
         try
         {
@@ -636,11 +683,11 @@ public static class ImMessageStore
                 // FTS 索引是独立库；跨进程重启后 _ftsReady 归零，按文件在不在判断。
                 // 万一那座库是「FTS5 不可用」降级路径留下的空壳，SearchFts 会抛，
                 // 退回 LIKE，别让搜索直接变空。
-                if (kw.Length >= TrigramMinChars && (_ftsReady || File.Exists(FtsPath)))
+                if (!withContent && kw.Length >= TrigramMinChars && (_ftsReady || File.Exists(FtsPath)))
                 {
                     try
                     {
-                        return AttachTimes(SearchFts(kw, limit, conversationId));
+                        return Slice(AttachFacts(SearchFts(kw, fetch, conversationId)));
                     }
                     catch (Exception ex)
                     {
@@ -648,7 +695,7 @@ public static class ImMessageStore
                     }
                 }
 
-                return AttachTimes(SearchLike(kw, limit, conversationId));
+                return Slice(AttachFacts(SearchLike(kw, fetch, conversationId, messageTypes, withContent)));
             }
         }
         catch (Exception ex)
@@ -659,20 +706,79 @@ public static class ImMessageStore
     }
 
     /// <summary>
-    /// 把命中里的真实时间补齐并按它排序。FTS 派生库只存 rowid / 会话 / sort_us / 正文，
-    /// 没有 time_ms（索引不该背这些列），所以那一路要回主库按 server_id 批量补一次。
+    /// 不按关键词、只按消息类型翻当前会话的本机缓存：历史搜索面板上那五枚分类按钮走这条路。
+    /// 范围与 <see cref="Search"/> 完全一致——只到影子库已经镜像下来的消息，更早的没下载就翻不到，
+    /// 所以界面空态里那句「更早的历史还没下载」同样适用。
+    /// </summary>
+    public static IReadOnlyList<Hit> Browse(
+        string conversationId, IReadOnlyList<int> messageTypes, int limit = 100)
+    {
+        if (conversationId.Length == 0 || messageTypes.Count == 0)
+        {
+            return [];
+        }
+
+        try
+        {
+            lock (Gate)
+            {
+                if (!EnsureReadable(MainPath))
+                {
+                    return [];
+                }
+
+                using SqliteConnection conn = Open(MainPath);
+                using SqliteCommand cmd = conn.CreateCommand();
+                var names = new List<string>(messageTypes.Count);
+                for (int i = 0; i < messageTypes.Count; i++)
+                {
+                    string name = "$t" + i;
+                    names.Add(name);
+                    cmd.Parameters.AddWithValue(name, messageTypes[i]);
+                }
+
+                cmd.CommandText = "SELECT conversation_id, server_id, sort_us, time_ms, preview, message_type, content"
+                    + " FROM im_message WHERE conversation_id = $cid AND message_type IN ("
+                    + string.Join(",", names) + ")"
+                    + " ORDER BY time_ms DESC LIMIT $n;";
+                cmd.Parameters.AddWithValue("$cid", conversationId);
+                cmd.Parameters.AddWithValue("$n", limit);
+
+                var hits = new List<Hit>(limit);
+                using SqliteDataReader r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    hits.Add(new Hit(
+                        r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetString(4),
+                        r.GetInt32(5), r.GetString(6)));
+                }
+
+                return hits;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log("im-db 分类浏览失败 · " + ex.GetType().Name + " · " + ex.Message);
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// 把命中缺的那几格补齐并按真实时间排序。FTS 派生库只存 rowid / 会话 / sort_us / 正文，
+    /// 没有 time_ms、也没有 message_type（索引不该背这些列），所以 FTS 那一路要回主库
+    /// 按 server_id 批量补一次；LIKE 那一路本来就带着两格，不会多跑这一发。
     /// 顺带把两条搜索路径统一成「按真实时间倒序」，不再一条按 sort_us、一条按 time_ms。
     /// </summary>
-    private static IReadOnlyList<Hit> AttachTimes(IReadOnlyList<Hit> raw)
+    private static IReadOnlyList<Hit> AttachFacts(IReadOnlyList<Hit> raw)
     {
         if (raw.Count == 0)
         {
             return raw;
         }
 
-        List<long> missing = raw.Where(static h => h.TimeMs <= 0)
+        List<long> missing = raw.Where(static h => h.TimeMs <= 0 || h.MessageType == 0)
             .Select(static h => h.ServerId).Distinct().ToList();
-        var times = new Dictionary<long, long>(missing.Count);
+        var facts = new Dictionary<long, (long TimeMs, int MessageType)>(missing.Count);
         if (missing.Count > 0)
         {
             try
@@ -687,12 +793,13 @@ public static class ImMessageStore
                     cmd.Parameters.AddWithValue(name, missing[i]);
                 }
 
-                cmd.CommandText = "SELECT server_id, time_ms FROM im_message WHERE time_ms > 0 AND server_id IN ("
+                // 不再加 time_ms > 0：这一发同时是 message_type 的唯一来源，脏时间的行也得带回来。
+                cmd.CommandText = "SELECT server_id, time_ms, message_type FROM im_message WHERE server_id IN ("
                     + string.Join(",", names) + ");";
                 using SqliteDataReader r = cmd.ExecuteReader();
                 while (r.Read())
                 {
-                    times[r.GetInt64(0)] = r.GetInt64(1);
+                    facts[r.GetInt64(0)] = (r.GetInt64(1), r.GetInt32(2));
                 }
             }
             catch (Exception ex)
@@ -701,7 +808,20 @@ public static class ImMessageStore
             }
         }
 
-        return raw.Select(h => h.TimeMs > 0 ? h : h with { TimeMs = times.GetValueOrDefault(h.ServerId) })
+        return raw.Select(h =>
+            {
+                if (h.TimeMs > 0 && h.MessageType != 0)
+                {
+                    return h;
+                }
+
+                (long timeMs, int messageType) = facts.GetValueOrDefault(h.ServerId);
+                return h with
+                {
+                    TimeMs = h.TimeMs > 0 ? h.TimeMs : timeMs,
+                    MessageType = h.MessageType != 0 ? h.MessageType : messageType,
+                };
+            })
             .OrderByDescending(static h => h.TimeMs)
             .ToArray();
     }
@@ -728,14 +848,15 @@ public static class ImMessageStore
         using SqliteDataReader r = cmd.ExecuteReader();
         while (r.Read())
         {
-            // FTS 派生库里没有 time_ms，留 0 由 AttachTimes 回主库补
+            // FTS 派生库里没有 time_ms 与 message_type，留 0 由 AttachFacts 回主库补
             hits.Add(new Hit(r.GetString(1), r.GetInt64(0), r.GetInt64(2), 0L, r.GetString(3)));
         }
 
         return hits;
     }
 
-    private static IReadOnlyList<Hit> SearchLike(string keyword, int limit, string? conversationId)
+    private static IReadOnlyList<Hit> SearchLike(
+        string keyword, int limit, string? conversationId, IReadOnlyList<int>? messageTypes, bool withContent)
     {
         string escaped = keyword
             .Replace("\\", "\\\\", StringComparison.Ordinal)
@@ -744,9 +865,23 @@ public static class ImMessageStore
         bool scoped = conversationId is { Length: > 0 };
         using SqliteConnection conn = Open(MainPath);
         using SqliteCommand cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT conversation_id, server_id, sort_us, time_ms, preview FROM im_message"
+        var typeNames = new List<string>();
+        if (messageTypes is { Count: > 0 } types)
+        {
+            for (int i = 0; i < types.Count; i++)
+            {
+                string name = "$t" + i;
+                typeNames.Add(name);
+                cmd.Parameters.AddWithValue(name, types[i]);
+            }
+        }
+
+        cmd.CommandText = "SELECT conversation_id, server_id, sort_us, time_ms, preview, message_type"
+            + (withContent ? ", content" : string.Empty)
+            + " FROM im_message"
             + " WHERE (content LIKE $k ESCAPE '\\' OR preview LIKE $k ESCAPE '\\')"
             + (scoped ? " AND conversation_id = $cid" : string.Empty)
+            + (typeNames.Count > 0 ? " AND message_type IN (" + string.Join(",", typeNames) + ")" : string.Empty)
             + " ORDER BY time_ms DESC LIMIT $n;";
         cmd.Parameters.AddWithValue("$k", "%" + escaped + "%");
         cmd.Parameters.AddWithValue("$n", limit);
@@ -759,7 +894,9 @@ public static class ImMessageStore
         using SqliteDataReader r = cmd.ExecuteReader();
         while (r.Read())
         {
-            hits.Add(new Hit(r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetString(4)));
+            hits.Add(new Hit(
+                r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetString(4), r.GetInt32(5),
+                withContent ? r.GetString(6) : string.Empty));
         }
 
         return hits;
@@ -794,6 +931,66 @@ public static class ImMessageStore
             Log("im-db 区间读取失败 · " + ex.GetType().Name + " · " + ex.Message);
             return null;
         }
+    }
+
+    /// <summary>
+    /// 清掉当前账号的全部消息与全文索引（设置→消息「清理本地聊天数据」）。
+    /// <para>
+    /// 两个必须注意的点：① 平时 Open 带 <c>Pooling=true</c>，using 关闭只是把连接还池、句柄还握着，
+    /// Windows 上直接删文件会吃 IOException——所以先 <c>ClearAllPools()</c>；② 必须连
+    /// <c>.db-wal</c> / <c>.db-shm</c> 一起删，只删 .db 的话下次建库时 SQLite 会回放孤儿 WAL，
+    /// 刚清掉的消息又冒回来。
+    /// </para>
+    /// 清完把 <c>_schemaReady</c> / <c>_ftsReady</c> 归零：下一发写入重新建表；读路径只认文件在不在，
+    /// 库没了就是「没缓存」，不会自己把空库捡回来。
+    /// </summary>
+    public static void ClearAll()
+    {
+        try
+        {
+            lock (Gate)
+            {
+                if (_accountKey.Length == 0)
+                {
+                    return;
+                }
+
+                EnsureProvider();
+                SqliteConnection.ClearAllPools();
+                int removed = DeleteDbFiles(MainPath) + DeleteDbFiles(FtsPath);
+                _schemaReady = false;
+                _ftsReady = false;
+                Log($"im-db 已清理 · 账号 {_accountKey} · 删除 {removed} 个文件");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log("im-db 清理失败 · " + ex.GetType().Name + " · " + ex.Message);
+        }
+    }
+
+    /// <summary>删一个库文件连同它的 WAL / SHM / journal 伴生文件，返回真删掉的个数。</summary>
+    private static int DeleteDbFiles(string path)
+    {
+        int removed = 0;
+        foreach (string suffix in new[] { string.Empty, "-wal", "-shm", "-journal" })
+        {
+            string file = path + suffix;
+            try
+            {
+                if (File.Exists(file))
+                {
+                    File.Delete(file);
+                    removed++;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("im-db 清理删文件失败 · " + Path.GetFileName(file) + " · " + ex.Message);
+            }
+        }
+
+        return removed;
     }
 
     /// <summary>导出/备份前调：WAL 里的帧落回主库，别只拷 .db（QQ 实测主库能落后 WAL 十几分钟）。</summary>
