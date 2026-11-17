@@ -118,23 +118,22 @@ internal sealed partial class MintJar
                 _sample);
         }
 
-        MintOutcome last = new(false, 0, "铸罐没有开始", []);
-        for (int attempt = 1; attempt <= 2; attempt++)
+        // 铸罐这半边退成纯 HTTP 自举（2026-11-17 实测）：登录不需要 __ac_signature，
+        // 自举四跳就能把出码/轮询/二次验证要的 cookie 拿齐。WebView2 只在登录后的「收养」里用一次。
+        try
         {
-            last = await MintOnceAsync(attempt, force || attempt > 1, ct);
-            if (last.Ok)
-            {
-                _jar = last.Cookies;
-                _mintedAt = DateTimeOffset.UtcNow;
-                SaveJar(JarPath, last.Cookies);
-                Note($"铸罐成功 · {last.Count} 枚 · 已落 {JarPath}");
-                return last;
-            }
-
-            Note($"铸罐第 {attempt} 次失败 · {last.Note}");
+            IReadOnlyList<SessionCookie> bootstrap = await BootstrapJar.FetchAsync(ct);
+            _jar = bootstrap;
+            _mintedAt = DateTimeOffset.UtcNow;
+            SaveJar(JarPath, bootstrap);
+            Note($"HTTP 自举成功 · {bootstrap.Count} 枚 · 已落 {JarPath}");
+            return new MintOutcome(true, bootstrap.Count, $"HTTP 自举（{bootstrap.Count} 枚）", bootstrap, _sample);
         }
-
-        return last;
+        catch (Exception ex)
+        {
+            Note("HTTP 自举失败 · " + ex.GetType().Name + ": " + ex.Message);
+            return new MintOutcome(false, 0, "HTTP 自举失败：" + ex.Message, []);
+        }
     }
 
     /// <summary>
