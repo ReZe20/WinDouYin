@@ -4904,11 +4904,28 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     {
         _streakDate = DateOnly.FromDateTime(DateTime.Now);
 
+        // 冷启动先铺盘上快照，网络 init 紧随其后。init 对私聊只给 sec_uid，
+        // 标题/头像还没补；直接整版覆盖会把快照里已经认出来的真名真图打回「抖」。
+        // 先按现有行把这一版缺的身份字段补回去，再走原来的按 id 对齐。
+        var cachedById = new Dictionary<string, ImConversation>(Rows.Count, StringComparer.Ordinal);
+        foreach (MessageRow row in Rows)
+        {
+            cachedById[row.Conversation.Id] = row.Conversation;
+        }
+
+        ImConversation[] merged = new ImConversation[list.Count];
+        for (int i = 0; i < list.Count; i++)
+        {
+            merged[i] = cachedById.TryGetValue(list[i].Id, out ImConversation? cached)
+                ? PreserveKnownIdentity(cached, list[i])
+                : list[i];
+        }
+
         // 按 id 对齐，不整表重铺：会话可能上千条，Clear + 逐行 Add 是 O(n) 次 CollectionChanged，
         // 每收一次 ListView 都要重算面板、滚动位置还归零。这里只对「消失 / 新增 / 挪位」动手，
         // 留下的行交给 MessageRow.Apply 就地吸收（只抬真变了的那几格）——稳态一行通知都不发。
-        var incoming = new Dictionary<string, ImConversation>(list.Count, StringComparer.Ordinal);
-        foreach (ImConversation conversation in list)
+        var incoming = new Dictionary<string, ImConversation>(merged.Length, StringComparer.Ordinal);
+        foreach (ImConversation conversation in merged)
         {
             incoming[conversation.Id] = conversation;
         }
@@ -4929,10 +4946,10 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
 
         // 3) 顺序对齐。乱到一定程度的（比如整版倒过来）逐个 Move 不划算，回退成整表重建。
-        if (!AlignRows(list))
+        if (!AlignRows(merged))
         {
             Rows.Clear();
-            foreach (ImConversation conversation in list)
+            foreach (ImConversation conversation in merged)
             {
                 Rows.Add(new MessageRow(conversation));
             }
@@ -4945,7 +4962,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
         if (_chat is { } chat)
         {
-            ImConversation? fresh = list.FirstOrDefault(
+            ImConversation? fresh = merged.FirstOrDefault(
                 c => string.Equals(c.Id, chat.Id, StringComparison.Ordinal));
             if (fresh is not null && !Equals(fresh.Streak, chat.Streak))
             {
@@ -4956,6 +4973,33 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 Notify(nameof(ChatTitleMaxWidth));
             }
         }
+    }
+
+    /// <summary>
+    /// 网络这一版还没带上私聊身份时，保留快照/界面里已经认出来的名字、原名与头像。
+    /// 只在 type=1 且标题是占位时动手；群聊标题/头像本来就在 init 包里，不碰。
+    /// 真资料到货后（标题不再是占位）这一层自动放行，差异照常更新。
+    /// </summary>
+    private static ImConversation PreserveKnownIdentity(ImConversation cached, ImConversation fresh)
+    {
+        if (fresh.Type != 1)
+        {
+            return fresh;
+        }
+
+        bool fallbackTitle = fresh.Title.Length == 0 || fresh.Title == "抖音用户";
+        bool cachedTitleUsable = cached.Title.Length > 0 && cached.Title != "抖音用户";
+        string title = fallbackTitle && cachedTitleUsable ? cached.Title : fresh.Title;
+        string nickname = fallbackTitle && cachedTitleUsable && fresh.Nickname.Length == 0
+            ? cached.Nickname
+            : fresh.Nickname;
+        string avatar = fresh.AvatarUrl.Length == 0 && cached.AvatarUrl.Length > 0
+            ? cached.AvatarUrl
+            : fresh.AvatarUrl;
+
+        return title == fresh.Title && nickname == fresh.Nickname && avatar == fresh.AvatarUrl
+            ? fresh
+            : fresh with { Title = title, Nickname = nickname, AvatarUrl = avatar };
     }
 
     /// <summary>
