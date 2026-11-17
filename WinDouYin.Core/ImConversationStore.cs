@@ -12,7 +12,9 @@ namespace WinDouYin.Service;
 /// 与 <see cref="ImMessageStore"/> 同一套口径：落盘
 /// <c>%LOCALAPPDATA%\WinDouYin\im-conv.&lt;账号键&gt;.db</c>，账号键是 uid 的 SHA256 前 16 位
 /// （文件名里不摊账号 ID）；只是缓存镜像，服务端才是事实源，坏了删库重拉即可。
-/// 所有公开方法吞异常并写 mf.log：快照任何故障都不许把"打开消息面板"这条链路带下水。
+/// 与消息库一样整库加密：主密钥 DPAPI 保护、每账号独立派生密码，provider 和迁移都收在
+/// <see cref="ImDbSecurity"/>。所有公开方法吞异常并写 mf.log：快照任何故障都不许把
+/// "打开消息面板"这条链路带下水。
 ///
 /// 为什么不跟消息挤一个库：会话是「整份替换」的元数据（几十行），消息是「增量 upsert」的大宗数据。
 /// 分成两个文件，重写快照不会去抢消息库的写锁，删快照也碰不到消息。
@@ -257,7 +259,7 @@ public static class ImConversationStore
                     return;
                 }
 
-                SqliteConnection.ClearAllPools();
+                ImDbSecurity.ClearAllPools();
                 string path = PathOf(_accountKey);
                 foreach (string suffix in new[] { string.Empty, "-wal", "-shm", "-journal" })
                 {
@@ -296,18 +298,7 @@ public static class ImConversationStore
         return Convert.ToInt64(cmd.ExecuteScalar()) > 0;
     }
 
-    private static SqliteConnection Open(string path)
-    {
-        var cs = new SqliteConnectionStringBuilder
-        {
-            DataSource = path,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            Pooling = true,
-        };
-        var conn = new SqliteConnection(cs.ToString());
-        conn.Open();
-        return conn;
-    }
+    private static SqliteConnection Open(string path) => ImDbSecurity.Open(path, _accountKey);
 
     private static void Exec(SqliteConnection conn, string sql, SqliteTransaction? tx = null)
     {

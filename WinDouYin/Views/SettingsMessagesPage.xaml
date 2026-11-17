@@ -10,7 +10,8 @@
     xmlns:viewmodels="using:WinDouYin.ViewModels"
     d:DataContext="{d:DesignInstance Type=viewmodels:SettingsViewModel}"
     mc:Ignorable="d"
-    NavigationCacheMode="Required">
+    NavigationCacheMode="Required"
+    Loaded="Page_Loaded">
 
     <!-- 设置的二级页：消息。只管"打开会话之后怎么用"，不碰取数与账号：
          · 发送键——聊天输入框回车那一下的行为（消费方 MessagesPanel.OnChatInputKeyDown）；

@@ -29,6 +29,28 @@ public sealed partial class SettingsMessagesPage : Page, ISettingsLocateTarget
         DataContext = this;
     }
 
+    private bool _dbErrorShown;
+
+    /// <summary>迁移失败只在首次进这页弹一次；本地库已停用，文件原样留着等下次启动重试。</summary>
+    private async void Page_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (_dbErrorShown)
+        {
+            return;
+        }
+
+        string error = ImMessageStore.LocalDbError;
+        if (error.Length == 0)
+        {
+            return;
+        }
+
+        _dbErrorShown = true;
+        await ShowResult("本地聊天库加密不可用，已暂停本地保存。" + Environment.NewLine
+            + error + Environment.NewLine + Environment.NewLine
+            + "文件仍保留，下次启动会重试。");
+    }
+
     /// <summary>顶栏搜索框在设置页里命中这一条时来这儿找回那颗控件（键见 <see cref="SettingsSearchIndex"/>）。</summary>
     FrameworkElement? ISettingsLocateTarget.FindLocateTarget(string key) => key switch
     {

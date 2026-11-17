@@ -17,10 +17,10 @@ namespace WinDouYin.Service;
 /// 所以不做损坏修复/备份迁移那一套（微信手机端是主本才需要 RepairKit）——
 /// <c>integrity_check</c> 挂了直接删库重拉即可；FTS 索引同理可重建。
 ///
-/// 隐私口径：这一步是<b>明文 SQLite + 用户目录 ACL 隔离</b>。FTS 索引里必然要放可搜索的文本，
-/// 单独给正文加密又留一份明文索引等于自欺；整库加密（SQLCipher 类）要换 SQLitePCLRaw provider，
-/// 在 Native AOT 下是另一笔成本，留到影子库验证完再做。撤回原文仍走 <see cref="ImRecallStore"/>
-/// 那份 AES-GCM 留档，不在这里重复存。
+/// 隐私口径：整库走 SQLite3 Multiple Ciphers 透明加密，主密钥由 DPAPI 按当前用户保护，
+/// 每个账号再派生独立密码；FTS 索引和正文一起进密文库，不存在「正文加密、索引裸奔」。
+/// 密钥丢失即数据不可恢复；迁移失败的本账号本地库会被禁用，不回退明文。撤回原文仍走
+/// <see cref="ImRecallStore"/> 那份 AES-GCM 留档，不在这里重复存。
 ///
 /// 所有公开方法都吞异常并写 mf.log：影子库任何故障都不许把取数/展示链路带下水。
 /// </summary>
@@ -36,7 +36,6 @@ public static class ImMessageStore
     private static string _accountKey = string.Empty;
     private static bool _schemaReady;
     private static bool _ftsReady;
-    private static bool _providerReady;
 
     /// <summary>
     /// 是否把新消息落进影子库（设置→消息「本地保存聊天记录」）。
@@ -161,6 +160,12 @@ public static class ImMessageStore
     }
 
     /// <summary>
+    /// 密钥/加密迁移失败时给设置页展示的原因；正常路径为空。此时本地库已停用，
+    /// 但文件原样保留，下次启动会重试，不会写回明文。
+    /// </summary>
+    public static string LocalDbError => ImDbSecurity.LastError;
+
+    /// <summary>
     /// 当前账号的文件名键（uid 的 SHA256 前 16 位），没登录时为空串。
     /// 给「清理本地聊天数据」精确找本账号那几个文件用——文件名里本来就是这个值，
     /// 不算额外暴露账号 ID。只读，改归属仍只走 <see cref="SetAccount"/>。
@@ -242,33 +247,8 @@ public static class ImMessageStore
     private static string KeyOf(string uid) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(uid)))[..16];
 
-    /// <summary>
-    /// Native AOT 下不走 Batteries_V2.Init() 那种按程序集探 native provider 的路子，
-    /// 直接把 e_sqlite3 钉死，避免 ILC 裁掉反射可达的那几枚类型。调用方必须持 Gate。
-    /// </summary>
-    private static void EnsureProvider()
-    {
-        if (_providerReady)
-        {
-            return;
-        }
-
-        SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_e_sqlite3());
-        _providerReady = true;
-    }
-
-    private static SqliteConnection Open(string path)
-    {
-        var cs = new SqliteConnectionStringBuilder
-        {
-            DataSource = path,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            Pooling = true,
-        };
-        var conn = new SqliteConnection(cs.ToString());
-        conn.Open();
-        return conn;
-    }
+    /// <summary>provider、密钥与存量库迁移统一收在 Core 层，这里只拿开好的连接。</summary>
+    private static SqliteConnection Open(string path) => ImDbSecurity.Open(path, _accountKey);
 
     private static void Exec(SqliteConnection conn, string sql, SqliteTransaction? tx = null)
     {
@@ -291,7 +271,6 @@ public static class ImMessageStore
             return;
         }
 
-        EnsureProvider();
         Directory.CreateDirectory(FolderPath);
 
         using (SqliteConnection main = Open(MainPath))
@@ -551,8 +530,7 @@ public static class ImMessageStore
             return false;
         }
 
-        EnsureProvider();   // 打开连接仍要 provider；只钉死 native dll，不建任何表
-        return true;
+        return true;   // provider/迁移由 ImDbSecurity.Open 在真正打开时处理
     }
 
     /// <summary>按会话 + 服务端排序序号游标取一页，返回升序，与 <c>ImMessagePage</c> 同序。
@@ -955,8 +933,7 @@ public static class ImMessageStore
                     return;
                 }
 
-                EnsureProvider();
-                SqliteConnection.ClearAllPools();
+                ImDbSecurity.ClearAllPools();
                 int removed = DeleteDbFiles(MainPath) + DeleteDbFiles(FtsPath);
                 _schemaReady = false;
                 _ftsReady = false;
@@ -1006,7 +983,6 @@ public static class ImMessageStore
                 }
 
                 // 维护路径同样不建库：下面每个文件都先 File.Exists，没建过就整段跳过。
-                EnsureProvider();
                 foreach (string path in new[] { MainPath, FtsPath })
                 {
                     if (!File.Exists(path))

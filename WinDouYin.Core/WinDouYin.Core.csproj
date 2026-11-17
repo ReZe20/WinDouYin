@@ -25,11 +25,14 @@
     -->
     <ProjectReference Include="..\WinDouYin.Contracts\WinDouYin.Contracts.csproj" />
     <!--
-      本地消息库：Microsoft.Data.Sqlite 主包传递带进 SQLitePCLRaw.bundle_e_sqlite3（内含 FTS5）。
-      故意不显式引 bundle 包：版本由主包钉死，2.x/3.x 混引会让 provider 在 AOT 下找不到入口。
-      真实档与 Uno 档共用这一层；native 初始化在 ImMessageStore 里显式调 Batteries_V2.Init()。
+      本地消息库走 SQLite3 Multiple Ciphers 做整库透明加密：只引 Core 版 ADO.NET 驱动，
+      native provider 由 SQLite3MC.PCLRaw.bundle 提供（内含 FTS5）。不要引 Microsoft.Data.Sqlite
+      主包，否则会再把 bundle_e_sqlite3 拖进来，和加密 provider 抢默认实现。
+      两档共用这一层；provider 初始化统一在 Core 的连接工厂里显式完成。
     -->
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="11.0.0" />
+    <PackageReference Include="SQLite3MC.PCLRaw.bundle" Version="2.7.1" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
   </ItemGroup>
 
 </Project>
