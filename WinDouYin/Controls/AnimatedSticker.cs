@@ -23,6 +23,14 @@ namespace WinDouYin.Controls;
 /// </summary>
 public sealed partial class AnimatedSticker : Grid
 {
+    /// <summary>
+    /// 表情显示框最大 140×140；动画帧按这个上限解码（含高分屏留量），
+    /// 别把 1224×1168 的原始帧每 80ms 解一遍再缩到 140。
+    /// </summary>
+    private const int MaxDecodePixels = 320;
+
+    private const int FirstFrameDecodeWidth = 160;
+
     public static readonly DependencyProperty UrlProperty = DependencyProperty.Register(
         nameof(Url),
         typeof(string),
@@ -113,7 +121,9 @@ public sealed partial class AnimatedSticker : Grid
         try
         {
             // 静态图直接靠它；动画 WebP 也先出这帧当占位，WIC 那边解好再接手
-            _image.Source = new BitmapImage(new Uri(_url));
+            var first = new BitmapImage { DecodePixelWidth = FirstFrameDecodeWidth };
+            first.UriSource = new Uri(_url);
+            _image.Source = first;
         }
         catch (UriFormatException)
         {
@@ -241,7 +251,21 @@ public sealed partial class AnimatedSticker : Grid
     private async Task ShowAsync(int index)
     {
         BitmapFrame frame = await _decoder!.GetFrameAsync((uint)index);
-        using SoftwareBitmap bitmap = await frame.GetSoftwareBitmapAsync();
+        // 按显示尺寸缩着解：一帧 1224×1168 全解再交给 140px 的 Image 是纯浪费，
+        // 动画每 20–100ms 一拍，这个差别会直接落在 UI 线程的帧预算上。
+        double max = Math.Max(_decoder.PixelWidth, _decoder.PixelHeight);
+        double scale = max > 0 ? Math.Min(1d, MaxDecodePixels / max) : 1d;
+        uint width = (uint)Math.Max(1d, Math.Round(_decoder.PixelWidth * scale));
+        uint height = (uint)Math.Max(1d, Math.Round(_decoder.PixelHeight * scale));
+        var transform = new BitmapTransform
+        {
+            ScaledWidth = width,
+            ScaledHeight = height,
+            InterpolationMode = BitmapInterpolationMode.Fant,
+        };
+        using SoftwareBitmap bitmap = await frame.GetSoftwareBitmapAsync(
+            BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+            transform, ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
         var source = new SoftwareBitmapSource();
         await source.SetBitmapAsync(bitmap);
         _image.Source = source;
@@ -352,9 +376,12 @@ public sealed partial class AnimatedSticker : Grid
 
     private static async Task<byte[]> DownloadAsync(string url)
     {
+        // 图床每次重签只换 query，path 不变；按 path 缓存，同一张表情在历史里
+        // 换了签名地址也不重新下载、不重复占 24MB 里的位置。
+        string cacheKey = CacheKeyOf(url);
         lock (CacheGate)
         {
-            if (Cache.TryGetValue(url, out byte[]? cached))
+            if (Cache.TryGetValue(cacheKey, out byte[]? cached))
             {
                 return cached;
             }
@@ -385,10 +412,10 @@ public sealed partial class AnimatedSticker : Grid
                 }
             }
 
-            if (!Cache.ContainsKey(url))
+            if (!Cache.ContainsKey(cacheKey))
             {
-                Cache[url] = bytes;
-                CacheOrder.Enqueue(url);
+                Cache[cacheKey] = bytes;
+                CacheOrder.Enqueue(cacheKey);
                 _cacheBytes += bytes.Length;
                 added = true;
             }
@@ -405,6 +432,19 @@ public sealed partial class AnimatedSticker : Grid
         }
 
         return bytes;
+    }
+
+    private static string CacheKeyOf(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+        {
+            return url;
+        }
+
+        // 只留对象 path：host 会轮换（p26/p3/p5/p11），query 是签名，都不参与身份。
+        // `~tplv-...` 转码模板保留：同一对象的不同编码（静态/动画）不保证字节相同。
+        string path = uri.AbsolutePath.TrimStart('/');
+        return path.StartsWith("obj/", StringComparison.Ordinal) ? path[4..] : path;
     }
 #endif
 }

@@ -1235,7 +1235,10 @@ public sealed partial class PassportLoginViewModel : ObservableObject
         }
 
         _completed = true;
-        if (_jar is not null)
+        // 实验开关：WINDOUYIN_SKIP_ADOPT=1 时不跑「收养」（登录后开页采集 guard 材料），
+        // 用来验证写接口是否真的不需要它（2026-11-17 铸罐已退场，这一格在盘）。
+        bool skipAdopt = Environment.GetEnvironmentVariable("WINDOUYIN_SKIP_ADOPT") == "1";
+        if (_jar is not null && !skipAdopt)
         {
             StatusText = "正在取回写接口用的浏览器钥匙…";
             bool ok = await _jar.CaptureGuardAsync(session, ct);

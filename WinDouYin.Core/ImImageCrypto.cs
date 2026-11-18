@@ -104,9 +104,76 @@ public static class ImImageCrypto
 }
 
 /// <summary>
-/// 解出来的图落在 <c>%LOCALAPPDATA%\WinDouYin\im-images\</c>，文件名取"地址+钥匙"的 SHA-256：
-/// 同一条消息每次重读历史都会换一枚签名地址，钥匙也跟着正文走，所以只认这两枚拼出来的哈希，
-/// 认地址前缀会把同一张图存成几十份。与官方那发 <c>bigDataCacheManager</c> 的缓存是同一件事。
+/// 图片缓存的落盘加密：AES-256-GCM，密钥从 DPAPI 主密钥按用途派生。
+/// 文件格式 <c>WDIY | version(1) | nonce(12) | tag(16) | ciphertext</c>；
+/// 旧明文缓存头不是 WDIY，调用方据此识别并删除/重下，不做原地迁移。
+/// </summary>
+public static class ImImageFileCrypto
+{
+    private const int NonceSize = 12;
+    private const int TagSize = 16;
+    private const int HeaderSize = 5 + NonceSize + TagSize;
+
+    private static readonly byte[] Magic = "WDIY"u8.ToArray();
+    private static readonly byte[] Aad = "WDIY1"u8.ToArray();
+    private const byte Version = 1;
+
+    public static bool IsEncrypted(ReadOnlySpan<byte> blob) =>
+        blob.Length >= 5 && blob[..4].SequenceEqual(Magic) && blob[4] == Version;
+
+    public static byte[] Encrypt(ReadOnlySpan<byte> plain, string purpose)
+    {
+        byte[] key = ImDbSecurity.DeriveSubkey("image|" + purpose);
+        byte[] nonce = RandomNumberGenerator.GetBytes(NonceSize);
+        byte[] cipher = new byte[plain.Length];
+        byte[] tag = new byte[TagSize];
+        using (var aes = new AesGcm(key, TagSize))
+        {
+            aes.Encrypt(nonce, plain, cipher, tag, Aad);
+        }
+
+        byte[] blob = new byte[HeaderSize + cipher.Length];
+        Magic.CopyTo(blob, 0);
+        blob[4] = Version;
+        nonce.CopyTo(blob, 5);
+        tag.CopyTo(blob, 17);
+        cipher.CopyTo(blob, HeaderSize);
+        return blob;
+    }
+
+    public static byte[]? Decrypt(ReadOnlySpan<byte> blob, string purpose)
+    {
+        if (blob.Length < HeaderSize || !IsEncrypted(blob))
+        {
+            return null;
+        }
+
+        try
+        {
+            byte[] key = ImDbSecurity.DeriveSubkey("image|" + purpose);
+            ReadOnlySpan<byte> nonce = blob.Slice(5, NonceSize);
+            ReadOnlySpan<byte> tag = blob.Slice(17, TagSize);
+            ReadOnlySpan<byte> cipher = blob[HeaderSize..];
+            byte[] plain = new byte[cipher.Length];
+            using (var aes = new AesGcm(key, TagSize))
+            {
+                aes.Decrypt(nonce, cipher, tag, plain, Aad);
+            }
+
+            return plain;
+        }
+        catch (CryptographicException)
+        {
+            return null;
+        }
+    }
+}
+
+/// <summary>
+/// 私信图片的密文缓存：文件落在 <c>%LOCALAPPDATA%\WinDouYin\im-images\</c>，内容用
+/// <see cref="ImImageFileCrypto"/> 再包一层，**盘上不再有解密后的图片**。
+/// 文件名取"对象路径+钥匙"的 SHA-256：同一条消息每次重读历史都会换签名地址，
+/// host 也会轮换；只认路径与钥匙，同一张图不会因为 query 变了就存成几十份。
 /// </summary>
 public static class ImImageCache
 {
@@ -119,13 +186,81 @@ public static class ImImageCache
     private static string FolderPath => RootOverride.Length > 0 ? RootOverride : DefaultRoot;
 
     /// <summary>
-    /// 清掉全部已解密的私信图片（设置→消息「清理本地聊天数据」）。
+    /// 已解密字节的内存缓存：聊天里同一张图会随重建行反复要（补洞、推送、换会话再回来），
+    /// 每次都「读密文 + AES 解密」纯属白烧 CPU；盘上仍是密文，这里只放进程内存。
+    /// </summary>
+    private const long MemoryBudgetBytes = 16L * 1024 * 1024;
+
+    private sealed class MemEntry
+    {
+        public required string Key { get; init; }
+
+        public required byte[] Plain { get; init; }
+    }
+
+    private static readonly object MemGate = new();
+    private static readonly Dictionary<string, LinkedListNode<MemEntry>> MemIndex = new(StringComparer.Ordinal);
+    private static readonly LinkedList<MemEntry> MemOrder = new();
+    private static long _memBytes;
+
+    private static byte[]? MemoryGet(string key)
+    {
+        lock (MemGate)
+        {
+            if (!MemIndex.TryGetValue(key, out LinkedListNode<MemEntry>? node))
+            {
+                return null;
+            }
+
+            MemOrder.Remove(node);
+            MemOrder.AddLast(node);
+            return node.Value.Plain;
+        }
+    }
+
+    private static void MemoryPut(string key, byte[] plain)
+    {
+        if (plain.Length > MemoryBudgetBytes / 4)
+        {
+            return;   // 单张大图不占内存预算
+        }
+
+        lock (MemGate)
+        {
+            if (MemIndex.TryGetValue(key, out LinkedListNode<MemEntry>? old))
+            {
+                MemOrder.Remove(old);
+                _memBytes -= old.Value.Plain.Length;
+                MemIndex.Remove(key);
+            }
+
+            LinkedListNode<MemEntry> node = MemOrder.AddLast(new MemEntry { Key = key, Plain = plain });
+            MemIndex[key] = node;
+            _memBytes += plain.Length;
+            while (_memBytes > MemoryBudgetBytes && MemOrder.First is { } first)
+            {
+                MemOrder.RemoveFirst();
+                MemIndex.Remove(first.Value.Key);
+                _memBytes -= first.Value.Plain.Length;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 清掉全部私信图片密文缓存（设置→消息「清理本地聊天数据」）。
     /// 这个目录不按账号分——文件名是「地址 + skey」的哈希，看不出归属，所以这里是全局清理；
-    /// 下次打开历史里那张图会重新下载解密。正在 in-flight 的解码落盘后仍会留一张，属正常竞态，
-    /// 再点一次清理即可；不引入"清完锁住目录"那种复杂状态。
+    /// 下次打开历史里那张图会重新下载解密。正在 in-flight 的落盘仍会留一张，属正常竞态，
+    /// 再点一次清理即可。
     /// </summary>
     public static void ClearAll()
     {
+        lock (MemGate)
+        {
+            MemIndex.Clear();
+            MemOrder.Clear();
+            _memBytes = 0;
+        }
+
         try
         {
             if (!Directory.Exists(FolderPath))
@@ -151,65 +286,38 @@ public static class ImImageCache
         }
     }
 
-    /// <summary>已经解好落在盘上就回全路径，没落回 null。</summary>
-    public static string? TryGet(string url, string skeyHex)
-    {
-        string stem = Path.Combine(FolderPath, HashOf(url, skeyHex));
-        foreach (string ext in new[] { ".png", ".jpg", ".webp", ".gif", ".img" })
-        {
-            string path = stem + ext;
-            if (File.Exists(path))
-            {
-                return path;
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>把解出来的字节存好并回全路径；磁盘不让写就回 null（图照样能"取到"，只是下回还得解一遍）。</summary>
-    public static string? Save(string url, string skeyHex, ReadOnlySpan<byte> plain)
-    {
-        string path = Path.Combine(FolderPath, HashOf(url, skeyHex) + ExtOf(plain));
-        try
-        {
-            if (File.Exists(path))
-            {
-                return path;
-            }
-
-            Directory.CreateDirectory(FolderPath);
-            string temp = path + ".tmp";
-            File.WriteAllBytes(temp, plain);
-            File.Move(temp, path, overwrite: false);
-            return path;
-        }
-        catch (IOException)
-        {
-            return null;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
+    private static readonly object PurgeGate = new();
+    private static string _purgedRoot = string.Empty;
 
     /// <summary>
-    /// 把一条加密图地址变成能画的本地文件：先命中缓存，再取网络、解开、落盘。
-    /// 回本地全路径；地址空、没钥匙（那本来就不是密文）、取不到或解不开都回 null，
-    /// 由调用方决定是退回普通地址还是摆"取不到"。
+    /// 把一条加密图地址变成**已解密字节**：缓存也是密文，读出来在后台解密；
+    /// 地址空、没钥匙（那本来就不是密文）、取不到或解不开都回 null，调用方退回占位。
+    /// 不再往盘上写明文图片。
     /// </summary>
-    public static async Task<string?> ResolveAsync(string url, string skeyHex, CancellationToken ct)
+    public static async Task<byte[]?> ResolveBytesAsync(string url, string skeyHex, CancellationToken ct)
     {
         if (url.Length == 0 || !ImImageCrypto.HasKey(skeyHex))
         {
             return null;
         }
 
-        string? hit = TryGet(url, skeyHex);
-        if (hit is not null)
+        EnsureLegacyPurged();
+        string path = PathOf(url, skeyHex);
+        if (MemoryGet(HashOf(url, skeyHex)) is { } warm)
         {
-            return hit;
+            return warm;
+        }
+
+        if (File.Exists(path))
+        {
+            byte[]? cached = await Task.Run(() => ReadEncrypted(path), ct).ConfigureAwait(false);
+            if (cached is not null)
+            {
+                MemoryPut(HashOf(url, skeyHex), cached);
+                return cached;
+            }
+
+            TryDelete(path);   // 坏密文/旧格式：当没命中，重下重解
         }
 
         try
@@ -221,13 +329,120 @@ public static class ImImageCache
             response.EnsureSuccessStatusCode();
             byte[] payload = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
             byte[]? plain = ImImageCrypto.Decrypt(payload, skeyHex);
-            return plain is null ? null : Save(url, skeyHex, plain);
+            if (plain is not null)
+            {
+                await Task.Run(() => SaveEncrypted(path, plain), ct).ConfigureAwait(false);
+                MemoryPut(HashOf(url, skeyHex), plain);
+            }
+
+            return plain;
         }
         catch (Exception ex) when (ex is HttpRequestException or FormatException or UriFormatException
             or OperationCanceledException or TaskCanceledException or IOException)
         {
             // 这一发只是"那张图没取到"，不该往上冒成一条崩溃；调用方拿到 null 会退回占位那一格。
             return null;
+        }
+    }
+
+    private static string PathOf(string url, string skeyHex) =>
+        Path.Combine(FolderPath, HashOf(url, skeyHex) + ".imgc");
+
+    /// <summary>
+    /// 这张私信图的稳定键（与磁盘文件名同一个哈希）。界面拿它当已解码位图的内存键，
+    /// 换签名地址、重建行都不会变，同一张图只解一次。
+    /// </summary>
+    public static string CacheKeyOf(string url, string skeyHex) =>
+        url.Length == 0 || !ImImageCrypto.HasKey(skeyHex) ? string.Empty : HashOf(url, skeyHex);
+
+    private static byte[]? ReadEncrypted(string path)
+    {
+        try
+        {
+            byte[] blob = File.ReadAllBytes(path);
+            return ImImageFileCrypto.Decrypt(blob, "private");
+        }
+        catch
+        {
+            return null;   // 读不到 / 密钥不可用 / 密文坏了：都当没命中，重下重解
+        }
+    }
+
+    private static void SaveEncrypted(string path, byte[] plain)
+    {
+        try
+        {
+            byte[] blob = ImImageFileCrypto.Encrypt(plain, "private");
+            Directory.CreateDirectory(FolderPath);
+            string temp = path + ".tmp";
+            File.WriteAllBytes(temp, blob);
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            // 密钥不可用/磁盘不让写：图照样能显示，只是不落缓存；绝不回退明文。
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch
+        {
+            // 被占用就留到下次
+        }
+    }
+
+    /// <summary>旧版本落的是明文图（.png/.jpg/.webp/.gif/.img），一次性删掉；它们都能重下。</summary>
+    private static void EnsureLegacyPurged()
+    {
+        string root = FolderPath;
+        lock (PurgeGate)
+        {
+            if (string.Equals(root, _purgedRoot, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _purgedRoot = root;
+        }
+
+        _ = Task.Run(() => PurgeLegacy(root));
+    }
+
+    private static void PurgeLegacy(string root)
+    {
+        try
+        {
+            if (!Directory.Exists(root))
+            {
+                return;
+            }
+
+            foreach (string file in Directory.EnumerateFiles(root))
+            {
+                try
+                {
+                    using FileStream fs = File.OpenRead(file);
+                    Span<byte> head = stackalloc byte[5];
+                    int read = fs.Read(head);
+                    if (read < head.Length || !ImImageFileCrypto.IsEncrypted(head))
+                    {
+                        File.Delete(file);
+                    }
+                }
+                catch
+                {
+                    // 单张删不掉不影响其余的
+                }
+            }
+        }
+        catch
+        {
+            // 清理是隐私收口，失败不挡图片显示
         }
     }
 
@@ -241,7 +456,7 @@ public static class ImImageCache
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
     /// <summary>按文件头认扩展名（解出来的是 PNG 还是 JPEG，只有字节自己知道）。</summary>
-    private static string ExtOf(ReadOnlySpan<byte> plain) => plain switch
+    public static string ExtOf(ReadOnlySpan<byte> plain) => plain switch
     {
         { Length: >= 4 } when plain[0] == 0x89 && plain[1] == 0x50 && plain[2] == 0x4E && plain[3] == 0x47 => ".png",
         { Length: >= 3 } when plain[0] == 0xFF && plain[1] == 0xD8 && plain[2] == 0xFF => ".jpg",
@@ -253,7 +468,19 @@ public static class ImImageCache
 
     private static string HashOf(string url, string skeyHex)
     {
-        byte[] raw = SHA256.HashData(Encoding.UTF8.GetBytes(url + "|" + skeyHex));
+        // 图床签名只换 query，host 也会轮换；盘上的键只认对象 path + skey。
+        // 否则同一张图在每次重读历史时都会落一份新密文，缓存永远不命中。
+        string identity = url;
+        if (Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+        {
+            identity = uri.AbsolutePath.TrimStart('/');
+            if (identity.StartsWith("obj/", StringComparison.Ordinal))
+            {
+                identity = identity[4..];
+            }
+        }
+
+        byte[] raw = SHA256.HashData(Encoding.UTF8.GetBytes(identity + "|" + skeyHex));
         var sb = new StringBuilder(raw.Length * 2);
         foreach (byte b in raw)
         {

@@ -93,12 +93,11 @@ public static class DiskSave
     }
 
     /// <summary>
-    /// 从本地一份已经解开的文件搬一发到用户挑的文件夹。私信图片走这一发而不是
-    /// <see cref="SaveFromUrlAsync"/>：那地址取回来是 AES-GCM 密文，流式存只会落一张打不开的"图"
-    /// （见 <see cref="WinDouYin.Service.ImImageCrypto"/>）。
+    /// 从内存里已经解开的图片字节写进用户挑的文件夹。私信图片缓存现在也是密文，
+    /// 没有明文源文件可 <c>File.Copy</c>，解密后直接落用户选的位置。
     /// </summary>
-    public static async Task<string?> SaveFromLocalAsync(
-        Microsoft.UI.Xaml.XamlRoot xamlRoot, string sourcePath, string title, string tail, string ext,
+    public static async Task<string?> SaveFromBytesAsync(
+        Microsoft.UI.Xaml.XamlRoot xamlRoot, byte[] bytes, string title, string tail, string ext,
         bool fromPicturesLibrary)
     {
         var picker = new Windows.Storage.Pickers.FolderPicker
@@ -118,7 +117,7 @@ public static class DiskSave
         }
 
         string path = UniquePath(folder.Path, SafeBaseName(title, "抖音", tail), ext);
-        File.Copy(sourcePath, path, overwrite: false);
+        await File.WriteAllBytesAsync(path, bytes);
         return path;
     }
 #else

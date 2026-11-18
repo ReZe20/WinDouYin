@@ -51,6 +51,12 @@ public sealed partial class MessagesPanel : UserControl
     private DispatcherQueueTimer? _chatFollowTimer;
     private int _followTicks;
 
+    /// <summary>历史分批补进头部之前，视口是不是贴着底；贴底才在插完后把它钉回去。</summary>
+    private bool _fillWasAtBottom;
+
+    /// <summary>同一帧里可能连插几批：只排一次"钉回底部"，别让回调叠成一串。</summary>
+    private bool _fillRestoreQueued;
+
     /// <summary>
     /// 跳转落点（引用/搜索命中）：先按 Leading 贴顶，再等容器真生成。
     /// 虚拟化列表里 <c>ScrollIntoView</c> 只保证「进入视口」，容器要到下一趟布局才实例化——
@@ -87,8 +93,21 @@ public sealed partial class MessagesPanel : UserControl
     /// <summary>推送事件只往 UI 线程转一次；换号会重挂门面，按实例对账，别只记一个 bool。</summary>
     private IDouyinFeed? _wiredFeed;
 
+    /// <summary>
+    /// 本轮连接里是否已经见过「在线」。启动后第一次连上不算重连，不该再补拉一版——
+    /// PrepareBadgeAsync 刚预取过；断开时清掉，下一次连上才按重连补。
+    /// </summary>
+    private bool _pushSeenConnected;
+
     /// <summary>实时刷新节拍：聊天窗拉最新一页（每拍）、列表页拉会话摘要（每两拍）。想更勤/更省就改这一个数。</summary>
     private static readonly TimeSpan LiveInterval = TimeSpan.FromMilliseconds(2500);
+
+    /// <summary>
+    /// 推送在线时的对账节拍：2.5s × 48 = 2 分钟。
+    /// 新消息本身由 frontier-im 推送即时上屏，这一拍只兜底「漏帧 / 另一台设备已读 / 资料变化」，
+    /// 没必要每 30 秒把 1MB 的 init 整包重拉一遍。
+    /// </summary>
+    private const int LiveReconcileTicks = 48;
 
     /// <summary>当前正放着落点高亮的那一个列表项容器（换会话、关面板、重铺列表时都要掐回 Normal，免得留着半截动画）。</summary>
     private ListViewItem? _flashedItem;
@@ -115,6 +134,10 @@ public sealed partial class MessagesPanel : UserControl
         // 设置页清完本地聊天数据后抬一发：屏上那些消息已经从盘上删了，别继续留着。
         // 面板是常驻单例，跟 ImProfilesRefreshed 一样只挂一次、不退订。
         ImDataCleanup.Cleared += OnLocalDataCleared;
+
+        // 历史消息分批补进头部：插入前记一次贴底状态，插完由这里把视口钉回底部。
+        Messages.ChatOlderBatchAdding += OnChatOlderBatchAdding;
+        Messages.ChatOlderBatchAdded += OnChatOlderBatchAdded;
 
 #if !HAS_UNO
         // 表情面板不许跑出窗口外。与原来 XAML 上那枚 ShouldConstrainToRootBounds="True" 同值，
@@ -370,6 +393,30 @@ public sealed partial class MessagesPanel : UserControl
         // CloseChat() 会 ChatRows.Clear()（Reset＝虚拟化列表把全部容器拆掉重建），
         // 那一下正好压在 SplitView 把宽度还给后面那页的第一帧上。
         CloseRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// 会话列表右上角刷新：只有用户手动按这一颗才 force 拉一版。
+    /// 推送在线时定时器已经不再主动拉列表；拉取期间按住按钮，底部小圈由 ViewModel 的
+    /// <c>RemoteLoading</c> 负责，失败也照常恢复。
+    /// </summary>
+    private async void OnRefreshConversationsClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button)
+        {
+            await Messages.RefreshConversationsAsync(force: true);
+            return;
+        }
+
+        button.IsEnabled = false;
+        try
+        {
+            await Messages.RefreshConversationsAsync(force: true);
+        }
+        finally
+        {
+            button.IsEnabled = true;
+        }
     }
 
     /// <summary>
@@ -1198,7 +1245,7 @@ public sealed partial class MessagesPanel : UserControl
             string tail;
             string ext;
             bool pictures;
-            string? plainFile = null;
+            byte[]? plainBytes = null;
 
             if (row.Kind == ChatKind.Photo)
             {
@@ -1212,14 +1259,14 @@ public sealed partial class MessagesPanel : UserControl
                     // 私信图片的地址取回来是密文（钥匙在正文 skey 里），照原样流式存会落一张打不开的"图"。
                     // 先解开落到本地缓存，再从那儿搬去用户挑的文件夹——文件名里的扩展名是按文件头认的。
                     Messages.NoteSendStatus("正在解这张图…");
-                    plainFile = await ImImageCache.ResolveAsync(url, row.PhotoSkey, CancellationToken.None);
-                    if (plainFile is null)
+                    plainBytes = await ImImageCache.ResolveBytesAsync(url, row.PhotoSkey, CancellationToken.None);
+                    if (plainBytes is null)
                     {
                         Messages.NoteSendStatus("这张图解不开（钥匙或地址不对），没存");
                         return;
                     }
 
-                    ext = Path.GetExtension(plainFile);
+                    ext = ImImageCache.ExtOf(plainBytes);
                 }
             }
             else
@@ -1248,10 +1295,10 @@ public sealed partial class MessagesPanel : UserControl
             Messages.NoteSendStatus("选个文件夹就开始保存…");
             try
             {
-                string? saved = plainFile is null
+                string? saved = plainBytes is null
                     ? await DiskSave.SaveFromUrlAsync(
                         XamlRoot, url, title, tail, ext, pictures, progress, job.Token)
-                    : await DiskSave.SaveFromLocalAsync(XamlRoot, plainFile, title, tail, ext, pictures);
+                    : await DiskSave.SaveFromBytesAsync(XamlRoot, plainBytes, title, tail, ext, pictures);
                 if (saved is null)
                 {
                     DownloadTracker.Drop(job);   // 文件夹没选：这行没意义，别留在屏上
@@ -1439,6 +1486,18 @@ public sealed partial class MessagesPanel : UserControl
 
         block.SelectionFlyout = MakeChatTextMenu(block);
         block.ContextFlyout = MakeChatTextMenu(block);
+    }
+
+    /// <summary>
+    /// 图片消息那一格真正进入视觉树时才让行去取图。这里不能把它当成"每次滚回来都重试"：
+    /// 行的 <see cref="ChatMessageRow.EnsurePhotoLoaded"/> 自己幂等，失败就留占位，重进会话再说。
+    /// </summary>
+    private void OnChatPhotoLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Image { Tag: ChatMessageRow row })
+        {
+            row.EnsurePhotoLoaded();
+        }
     }
 
     private static MenuFlyout MakeChatTextMenu(RichTextBlock block)
@@ -2591,6 +2650,69 @@ public sealed partial class MessagesPanel : UserControl
         return viewer.ScrollableHeight - viewer.VerticalOffset <= 24;
     }
 
+    /// <summary>历史批次插入前记一笔"当时是不是贴着底"（跟底定时器还在跑也算）。</summary>
+    private void OnChatOlderBatchAdding(object? sender, EventArgs e)
+    {
+        _fillWasAtBottom = !_suspended
+            && Messages.ChatVisibility == Visibility.Visible
+            && (IsChatAtBottom() || _chatFollowTimer?.IsRunning == true);
+    }
+
+    /// <summary>
+    /// 一批更早的消息插进头部以后：如果插入前贴着底，就在下一拍把视口重新钉到 ScrollableHeight。
+    /// 不这么做的话，ItemsStackPanel 会把 VerticalOffset 留在旧值（内容长高了、偏移没跟上），
+    /// 滚动条拇指就落到轨道中间，接着下一次布局又把它拽回底部——看着就是来回抖。
+    /// </summary>
+    private void OnChatOlderBatchAdded(object? sender, EventArgs e)
+    {
+        if (!_fillWasAtBottom || _suspended || Messages.ChatVisibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        if (_fillRestoreQueued)
+        {
+            return;
+        }
+
+        _fillRestoreQueued = true;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _fillRestoreQueued = false;
+            if (_suspended || Messages.ChatVisibility != Visibility.Visible || Messages.ChatRows.Count == 0)
+            {
+                return;
+            }
+
+            if (FindChatScrollViewer(ChatList) is not { } viewer)
+            {
+                return;
+            }
+
+            double gap = viewer.ScrollableHeight - viewer.VerticalOffset;
+            if (gap <= 2)
+            {
+                if (Messages.ChatRenderRemaining == 0)
+                {
+                    App.Log($"MSG 填充落定视口 · 内容 {viewer.ScrollableHeight:F0} · " +
+                        $"偏移 {viewer.VerticalOffset:F0} · 视口 {viewer.ViewportHeight:F0}");
+                }
+
+                return;   // 面板自己已经把锚点守住了，不用再动
+            }
+
+            // 先把这批新行的布局走完，再一次性落到底（瞬时，不做动画——动画本身就是"抖"）。
+            ChatList.UpdateLayout();
+            viewer.ChangeView(null, viewer.ScrollableHeight, null, disableAnimation: true);
+            App.Log($"MSG 填充校正 · 补 {gap:F0}px · {Messages.ChatRows.Count} 行");
+            if (Messages.ChatRenderRemaining == 0)
+            {
+                App.Log($"MSG 填充落定视口 · 内容 {viewer.ScrollableHeight:F0} · " +
+                    $"偏移 {viewer.VerticalOffset:F0} · 视口 {viewer.ViewportHeight:F0}");
+            }
+        });
+    }
+
     /// <summary>
     /// 跟底：把最新一行按进视口，跑有限几拍就自己停。虚拟化 ItemsStackPanel 的行高是估出来的，
     /// 图片/表情晚到还会再变，一发 ScrollIntoView 常常落在旧的估算范围里，所以要多跟几拍。
@@ -2619,9 +2741,17 @@ public sealed partial class MessagesPanel : UserControl
         }
 
         _chatFollowTimer.Start();
-        ChatList.UpdateLayout();   // 先把容器逼出来，第一拍就能滚准
+        // 不再在这里同步 UpdateLayout()：那一下会在点会话的这一拍里把 50 行的容器全量一遍，
+        // 实测 Re 这种 50 条多图会话会多堵 ~100ms。ScrollIntoView 自己会排一次 realize，
+        // 后面 50ms 一拍的定时器负责把虚拟化面板估偏的行高再跟准。
+        long startedAt = Environment.TickCount64;
         ScrollLastChatRowIntoView();
-        App.Log($"MSG 跟底 · {Messages.ChatRows.Count} 行");
+        App.Log($"MSG 跟底 · {Messages.ChatRows.Count} 行 · {Environment.TickCount64 - startedAt}ms");
+        if (FindChatScrollViewer(ChatList) is { } viewer)
+        {
+            App.Log($"MSG 跟底视口 · 内容 {viewer.ScrollableHeight:F0} · 偏移 {viewer.VerticalOffset:F0}" +
+                $" · 视口 {viewer.ViewportHeight:F0}");
+        }
     }
 
     private void StopFollow() => _chatFollowTimer?.Stop();
@@ -2635,7 +2765,16 @@ public sealed partial class MessagesPanel : UserControl
         }
 
         ScrollLastChatRowIntoView();
-        if (++_followTicks >= 8)   // 400ms，够覆盖布局与晚到的图片
+        _followTicks++;
+        // 行高现在都按报文/cover 尺寸先钉住，贴到底后再反复 ScrollIntoView 只会让
+        // 右侧滚动条来回抖；两拍确认已到底就收手，最多 6 拍兜底。
+        if (_followTicks >= 2 && IsChatAtBottom())
+        {
+            sender.Stop();
+            return;
+        }
+
+        if (_followTicks >= 6)
         {
             sender.Stop();
         }
@@ -2897,10 +3036,21 @@ public sealed partial class MessagesPanel : UserControl
     {
         if (!Messages.PushConnected)
         {
+            _pushSeenConnected = false;   // 断开：下一次连上按重连补拉
             return;
         }
 
-        // 刚连上（或重连上）：断线期间可能漏了消息，补一发
+        bool firstConnect = !_pushSeenConnected;
+        _pushSeenConnected = true;
+
+        // 启动/登录后的第一次连上：PrepareBadgeAsync 刚预取过一版，Rows 已经有内容，
+        // 这一发不重复拉；只有首次就连不上数据（Rows 空）才补。
+        if (firstConnect && Messages.Rows.Count > 0)
+        {
+            return;
+        }
+
+        // 重连（或首次连接但列表还是空的）：断线期间可能漏了消息，补一发
         if (Messages.ChatVisibility == Visibility.Visible)
         {
             _ = Messages.PollChatAsync();
@@ -2912,8 +3062,8 @@ public sealed partial class MessagesPanel : UserControl
     });
 
     /// <summary>
-    /// 面板开着就跑：长连接在线时推送即时上屏，这一拍只当 30 秒一次的兜底；
-    /// 长连接断着才回到 2.5 秒轮询（聊天拉最新一页、列表每两拍拉摘要）。
+    /// 面板开着就跑：长连接在线时推送即时上屏，会话列表**不再自动拉**（只认右上角刷新钮）；
+    /// 聊天页留 2 分钟一次兜底。长连接断着才回到 2.5 秒轮询（聊天拉最新一页、列表每两拍拉摘要）。
     /// </summary>
     private void StartLiveUpdates()
     {
@@ -2943,9 +3093,15 @@ public sealed partial class MessagesPanel : UserControl
             _liveTick++;
             // 火花按天算：跨过本地零点要把会话列表重拉一版（同一天里这一发直接返回）
             await Messages.RefreshStreaksAsync(force: false);
-            if (Messages.PushConnected && _liveTick % 12 != 0)
+            if (Messages.PushConnected)
             {
-                return;   // 推送在线：轮询退成兜底
+                // 推送在线：会话列表不再自动拉，等用户点右上角刷新钮；
+                // 聊天页仍留 2 分钟兜底（漏帧 / 半开连接），不至于一直停在旧一页。
+                if (Messages.ChatVisibility != Visibility.Visible
+                    || _liveTick % LiveReconcileTicks != 0)
+                {
+                    return;
+                }
             }
 
             if (Messages.ChatVisibility == Visibility.Visible)

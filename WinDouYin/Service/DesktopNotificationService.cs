@@ -377,7 +377,7 @@ internal static class DesktopNotificationService
     /// <para>
     /// 推送常常只带类型不带正文（见 <c>ImPushProto</c> 的空正文放行），先回读最新一页历史按 server id
     /// 把正文补齐。取图**高清优先**：<c>resource_url.large_url_list</c> + <c>skey</c> 走
-    /// <see cref="ImImageCache.ResolveAsync"/> 下载并解 AES-256-GCM。2026-11-09 拿真实报文实测过四档：
+    /// <see cref="ImImageCache.ResolveBytesAsync"/> 下载并解 AES-256-GCM（缓存里也是密文）。2026-11-09 拿真实报文实测过四档：
     /// <c>large</c> 密文 21.8KB / 解出 576×768 WebP、<c>medium</c> 11.5KB / 320×427、
     /// <c>origin</c> 4.23MB / 4096×3072、正文 <c>inline_pic</c> 只有 160×213。
     /// 主图位 364×180，large 已经绰绰有余，没必要下 4MB 原图；inline_pic 只当兜底（放大就糊）。
@@ -444,14 +444,14 @@ internal static class DesktopNotificationService
                             continue;
                         }
 
-                        string? local = await ImImageCache.ResolveAsync(url, skey, budget.Token);
-                        if (local is null || !File.Exists(local))
+                        byte[]? plain = await ImImageCache.ResolveBytesAsync(url, skey, budget.Token);
+                        if (plain is null)
                         {
                             continue;
                         }
 
                         string? jpeg = await ReencodeForToastAsync(
-                            File.ReadAllBytes(local), HashName(url + "|" + skey));
+                            plain, HashName(url + "|" + skey));
                         if (jpeg is not null)
                         {
                             App.Log("桌面通知：高清图取自 " + name);

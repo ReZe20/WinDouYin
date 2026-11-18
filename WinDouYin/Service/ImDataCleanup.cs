@@ -116,7 +116,7 @@ public static class ImDataCleanup
     private static void ClearImages()
     {
         ImageDiskCache.ClearAll();   // images\ 下的公开图
-        ImImageCache.ClearAll();     // im-images\ 下解密后的私信图
+        ImImageCache.ClearAll();     // im-images\ 下私信图的密文缓存
     }
 
     private static long SizeOf(params string[] paths)

@@ -17,7 +17,7 @@ namespace WinDouYin.Controls;
 /// </para>
 /// <para>
 /// 两枚属性分开给是有原因的：<see cref="Source"/> 是已经解码好的 BitmapImage
-/// （<c>ImageDiskCache.Resolve</c> 出来的本地缓存 URI），而糊图要的是原始网络地址——
+/// （<c>ImageDiskCache.Decode</c> 从密文缓存解出来的位图），而糊图要的是原始网络地址——
 /// BlurCover 走 HttpClient 拉图解码，喂本地文件路径是取不到的。
 /// </para>
 /// 标准 XAML UserControl（与项目里其余 21 枚同一形态）。**别退回纯代码构造 Content**：
