@@ -290,7 +290,7 @@ public static class ImImageCache
     private static string _purgedRoot = string.Empty;
 
     /// <summary>老键（path + skey）换成内容 md5 后的一次性清目录标记。</summary>
-    private const string KeyMigrationMarker = ".keys-v3";
+    private const string KeyMigrationMarker = ".keys-v4";
 
     private static int _keyMigrationStarted;
 
@@ -301,11 +301,12 @@ public static class ImImageCache
     /// <para>
     /// <paramref name="md5Hex"/> 是报文里的内容 md5（<c>resource_url.md5</c>）：给了就按"同一张图"认身份，
     /// 同一张图在不同消息里换了 skey、换了签名地址也只占一份；没给才退回老的「path + skey」。
-    /// 注意它是**原图**的 md5，缓存里可能落的是 large/medium 转码，所以只当身份用、不校验字节。
+    /// 注意它是**原图**的 md5，缓存里可能落的是 large/medium 转码，所以默认只当身份用、不校验字节；
+    /// 传 <paramref name="verifyContent"/>＝true（另存原图 / 原图兜底）时才按它核一次完整性。
     /// </para>
     /// </summary>
     public static async Task<byte[]?> ResolveBytesAsync(
-        string url, string skeyHex, CancellationToken ct, string md5Hex = "")
+        string url, string skeyHex, CancellationToken ct, string md5Hex = "", bool verifyContent = false)
     {
         if (url.Length == 0 || !ImImageCrypto.HasKey(skeyHex))
         {
@@ -345,8 +346,15 @@ public static class ImImageCache
             byte[]? plain = ImImageCrypto.Decrypt(payload, skeyHex);
             if (plain is not null)
             {
-                // 键是报文里的**原图** md5，缓存里落的却可能是 large/medium 那档转码——
-                // 两者字节不同，所以这里不做内容校验：键只当"同一张图"的身份用。
+                // 键是报文里的**原图** md5，缓存里落的可能是 large/medium 那档转码——
+                // 两者字节不同，所以默认不校验，键只当"同一张图"的身份用。
+                // 只有调用方明说要原图（另存、原图兜底）时才核一次：那一档的字节应当与 md5 一致。
+                if (verifyContent && IsMd5(md5Hex) && !string.Equals(Md5Of(plain), md5Hex, StringComparison.OrdinalIgnoreCase))
+                {
+                    MfLog.Write("[im-images] 原图 md5 校验不过，这一发结果丢弃（不落盘）");
+                    return null;
+                }
+
                 await Task.Run(() => SaveEncrypted(path, plain), ct).ConfigureAwait(false);
                 MemoryPut(key, plain);
             }
@@ -551,30 +559,24 @@ public static class ImImageCache
 
     private static string HashOf(string url, string skeyHex, string md5Hex)
     {
-        string identity;
-        if (IsMd5(md5Hex))
+        // 对象路径：签名只换 query、host 也会轮换，只认 path。
+        string identity = url;
+        if (Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
         {
-            // 内容身份：同一张图换了 skey、换了签名地址都落到同一个键，只存一份。
-            // 文件名不直接用 md5，再哈希一道——不让"手里有一张图"的人确认这台机器上有没有它。
-            identity = "md5:" + md5Hex;
-        }
-        else
-        {
-            // 老口径（报文没带 md5 时兜底）：签名只换 query、host 会轮换，只认对象 path + skey。
-            identity = url;
-            if (Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+            identity = uri.AbsolutePath.TrimStart('/');
+            if (identity.StartsWith("obj/", StringComparison.Ordinal))
             {
-                identity = uri.AbsolutePath.TrimStart('/');
-                if (identity.StartsWith("obj/", StringComparison.Ordinal))
-                {
-                    identity = identity[4..];
-                }
+                identity = identity[4..];
             }
-
-            identity += "|" + skeyHex;
         }
 
-        byte[] raw = SHA256.HashData(Encoding.UTF8.GetBytes(identity));
+        // 有报文 md5 就把它折进去：同一张图换了 skey、换了签名地址仍是同一个键。
+        // 但**不能只用 md5**——path 里那截 `~tplv-...:large/medium/.image` 是转码档，
+        // 原图与 two 档转码的字节不同（实测 168,162 / 15,828 / 10,138 B），
+        // 只按 md5 存会让"另存原图"命中先缓存下来的 large，存出一张缩水图。
+        string key = IsMd5(md5Hex) ? "md5:" + md5Hex + "|" + identity : identity + "|" + skeyHex;
+
+        byte[] raw = SHA256.HashData(Encoding.UTF8.GetBytes(key));
         var sb = new StringBuilder(raw.Length * 2);
         foreach (byte b in raw)
         {
@@ -600,5 +602,12 @@ public static class ImImageCache
         }
 
         return true;
+    }
+
+    private static string Md5Of(byte[] plain)
+    {
+#pragma warning disable CA5351 // 只给"原图完整性"用，服务端本来就是按 md5 给的
+        return Convert.ToHexStringLower(MD5.HashData(plain));
+#pragma warning restore CA5351
     }
 }

@@ -1376,7 +1376,8 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         {
             // large/medium 那一档万一没解出来（签名或密钥对不上），退回原图链再试一次；
             // 原图几 MB，只有失败这一路才付这个代价。
-            plain = await ImImageCache.ResolveBytesAsync(PhotoSourceUrl, skey, CancellationToken.None, md5);
+            plain = await ImImageCache.ResolveBytesAsync(
+                PhotoSourceUrl, skey, CancellationToken.None, md5, verifyContent: true);
         }
 
         if (plain is null)

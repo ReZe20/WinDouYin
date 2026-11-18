@@ -1260,7 +1260,7 @@ public sealed partial class MessagesPanel : UserControl
                     // 先解开落到本地缓存，再从那儿搬去用户挑的文件夹——文件名里的扩展名是按文件头认的。
                     Messages.NoteSendStatus("正在解这张图…");
                     plainBytes = await ImImageCache.ResolveBytesAsync(
-                        url, row.PhotoSkey, CancellationToken.None, row.PhotoMd5);
+                        url, row.PhotoSkey, CancellationToken.None, row.PhotoMd5, verifyContent: true);
                     if (plainBytes is null)
                     {
                         Messages.NoteSendStatus("这张图解不开（钥匙或地址不对），没存");
