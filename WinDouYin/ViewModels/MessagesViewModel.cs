@@ -2046,12 +2046,6 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    /// <summary>一批更早的消息即将插到 ChatRows 头部：界面在此刻记下"插之前是不是贴底"。</summary>
-    public event EventHandler? ChatOlderBatchAdding;
-
-    /// <summary>一批更早的消息已经插好：界面据此把刚才贴底的视口钉回底部。</summary>
-    public event EventHandler? ChatOlderBatchAdded;
-
     public ObservableCollection<MessageRow> Rows { get; } = [];
 
     public ObservableCollection<ChatMessageRow> ChatRows { get; } = [];
@@ -3179,12 +3173,10 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 int from = before - take;
                 long batchAt = Environment.TickCount64;
 
-                // 界面在这一拍之前记下"是不是贴着底"：插完由它把视口钉回底部，
-                // 免得 ItemsStackPanel 把偏移留在半空、滚动条看着跳到中间。
-                ChatOlderBatchAdding?.Invoke(this, EventArgs.Empty);
+                // 倒序列表：历史追加在尾部，视口原点在另一端，插入不动偏移——
+                // 所以不再需要给界面抬“插入/插完”两个事件去补偿锚点。
                 _chatRenderStart = from;
                 PrependChatOlderBatch(from, before);
-                ChatOlderBatchAdded?.Invoke(this, EventArgs.Empty);
 
                 filled += take;
                 App.Log($"MSG 历史填充 · +{take} 条 · 共 {filled} 条 · " +
@@ -3234,7 +3226,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             break;
         }
 
-        int insertAt = 0;
+        // 倒序列表：更早的消息在尾部，所以这一批要按「新→旧」追加（最旧的排在最后）。
+        ChatMessageRow? firstOld = ChatRows.Count > 0 ? ChatRows[^1] : null;
+        var batch = new List<ChatMessageRow>(to - from);
         for (int i = from; i < to; i++)
         {
             ImMessage message = _chatMessages[i];
@@ -3244,7 +3238,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             }
 
             ChatMessageRow row = CreateRow(message, group, previous, previousSender);
-            ChatRows.Insert(insertAt, row);
+            batch.Add(row);
             if (row.Kind == ChatKind.Photo)
             {
                 // 这一批在视口上方，虚拟化面板不会马上 realize 它；主动把图排进解码队列，
@@ -3252,16 +3246,19 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 row.EnsurePhotoLoaded();
             }
 
-            insertAt++;
             previous = ChatMessageRow.TimeOf(message);
             previousSender = message.SenderUid;
         }
 
-        if (insertAt > 0 && insertAt < ChatRows.Count)
+        for (int i = batch.Count - 1; i >= 0; i--)
         {
-            // 这批插完以后，原来那一屏的第一条要按新的前一条重算"出不出名字/头像"。
+            ChatRows.Add(batch[i]);
+        }
+
+        if (batch.Count > 0 && firstOld is not null)
+        {
+            // 这批追加在视觉上方：原来最旧那条的前序换成了这批里最新的那条，重算它的发言头。
             // 只改可见性，图片、表情、已解好的位图都留在原行对象上。
-            ChatMessageRow firstOld = ChatRows[insertAt];
             bool showTime = previous == 0
                 || ChatMessageRow.TimeOf(firstOld.Source) - previous >= 5 * 60 * 1000;
             bool showSender = showTime || firstOld.SourceSenderUid != previousSender;
@@ -3487,12 +3484,14 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <summary>把读位门槛盖章到自己发出的最后一条消息上（前面挂读者的头像）；其余行一律收起（重铺聊天窗后也要补盖一次）。</summary>
     private void ApplyPeerRead()
     {
+        // 倒序列表：最新的一条在 index 0，所以"最后一条自己发的"是**最小的那个 index**。
         int lastMine = -1;
         for (int i = 0; i < ChatRows.Count; i++)
         {
             if (ChatRows[i].IsMine && !ChatRows[i].IsSystem)
             {
                 lastMine = i;
+                break;
             }
         }
 
@@ -3506,17 +3505,15 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <summary>我发出的最后一条可见消息的排序位（已读门槛拿它当基准；没有就回 0）。</summary>
     private long LastMineSortUs()
     {
-        long sort = 0;
-        for (int i = ChatRows.Count - 1; i >= 0; i--)
+        for (int i = 0; i < ChatRows.Count; i++)
         {
             if (ChatRows[i].IsMine && !ChatRows[i].IsSystem)
             {
-                sort = ChatRows[i].SortUs;
-                break;
+                return ChatRows[i].SortUs;
             }
         }
 
-        return sort;
+        return 0;
     }
 
     /// <summary>
@@ -5229,12 +5226,19 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             bool group = _chat.Type == 2;
             long previous = firstNew > 0 ? ChatMessageRow.TimeOf(_chatMessages[firstNew - 1]) : 0;
             string previousSender = firstNew > 0 ? _chatMessages[firstNew - 1].SenderUid : string.Empty;
+            var addedRows = new List<ChatMessageRow>(_chatMessages.Count - firstNew);
             for (int i = firstNew; i < _chatMessages.Count; i++)
             {
                 ImMessage message = _chatMessages[i];
-                ChatRows.Add(CreateRow(message, group, previous, previousSender));
+                addedRows.Add(CreateRow(message, group, previous, previousSender));
                 previous = ChatMessageRow.TimeOf(message);
                 previousSender = message.SenderUid;
+            }
+
+            // 倒序列表：这一批是最新的，要落到 index 0；逐条前插正好把升序翻成新→旧。
+            foreach (ChatMessageRow row in addedRows)
+            {
+                ChatRows.Insert(0, row);
             }
 
             MergeChatTimes();   // 这一批新消息直接 Add，没走 AppendChatRow，自己补一次合并
@@ -5858,7 +5862,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         bool group = _chat.Type == 2;
         long previous = index > 0 ? ChatMessageRow.TimeOf(_chatMessages[index - 1]) : 0;
         string previousSender = index > 0 ? _chatMessages[index - 1].SenderUid : string.Empty;
-        ChatRows.Add(CreateRow(message, group, previous, previousSender));
+        ChatRows.Insert(0, CreateRow(message, group, previous, previousSender));   // 倒序列表：最新的那条在 index 0
         MergeChatTimes();
         return true;
     }
@@ -6032,14 +6036,14 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <para>判据用 <see cref="ChatMessageRow.TimeText"/> 而不是消息的毫秒时间戳——FormatTime 只到
     /// 分钟（HH:mm / 昨天 HH:mm / M月d日 HH:mm）、不含秒，所以同一分钟内相差几十秒的几条也算重复；
     /// 反过来跨天、跨月的同一钟点文本不同，不会被误合。</para>
-    /// 从后往前走：后一条（有资格出时间的）与自己同文本就收起自己，不同就自己出；
+    /// 从前往后走：倒序列表里 index 0 是最新，所以"后一条"就是刚看过的上一条。
     /// 系统提示与"发送中"占位不出时间，也不打断这一组。行集合任何一次增删改都要重跑一遍
     /// （撤回/删除摘掉组里第一条时，得把剩下那条的这一枚时间补回来）。
     /// </summary>
     private void MergeChatTimes()
     {
         string laterTime = string.Empty;
-        for (int i = ChatRows.Count - 1; i >= 0; i--)
+        for (int i = 0; i < ChatRows.Count; i++)
         {
             ChatMessageRow row = ChatRows[i];
             if (!row.TimeEligible)
@@ -6098,6 +6102,10 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 previousSender = message.SenderUid;
             }
         }
+
+        // 倒序上屏：ChatRows[0] 是最新一条，越往后越旧。视觉底部（翻转后）就是 index 0。
+        // 分组状态在上面那趟升序里已经算好，这里只把顺序翻过来，不改任何行内容。
+        next.Reverse();
 
         // 只对齐行数与内容，绝不发 Reset。虚拟化 ItemsStackPanel 一收到 Clear 就会把
         // VerticalOffset 归 0（视口弹到最顶上），而且容器全拆重建要几拍才量稳——界面侧
@@ -6217,24 +6225,25 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// 末尾补一行（新消息、刚按下发送的占位）。只发一次 Add：虚拟化列表只多一个容器。
+    /// 头部补一行（新消息、刚按下发送的占位）。倒序列表里最新的一条永远在 index 0。
     /// </summary>
     private void AppendChatRow(ImMessage message)
     {
         bool group = _chat!.Type == 2;
-        long previous = ChatRows.Count > 0 ? ChatRows[^1].SourceTimeMs : 0;
-        string previousSender = ChatRows.Count > 0 ? ChatRows[^1].SourceSenderUid : string.Empty;
-        ChatRows.Add(CreateRow(message, group, previous, previousSender));
+        long previous = ChatRows.Count > 0 ? ChatRows[0].SourceTimeMs : 0;
+        string previousSender = ChatRows.Count > 0 ? ChatRows[0].SourceSenderUid : string.Empty;
+        ChatRows.Insert(0, CreateRow(message, group, previous, previousSender));
         MergeChatTimes();   // 新贴一条若与上一条同分钟，上一条那枚时间要让给这条
-        ApplyPeerRead();   // 新贴一条，「已读」章要跟着挪到最后一条自己发的上面
+        ApplyPeerRead();   // 新贴一条，「已读」章要跟着挪到最新一条自己发的上面
     }
 
-    /// <summary>只重做第 at 格（占位换回执、撤回点开/收回）。续排照它上面那一格算，其余行一个都不碰。</summary>
+    /// <summary>只重做第 at 格（占位换回执、撤回点开/收回）。倒序列表里"上一条"是更旧的那格（at + 1）。</summary>
     private void ReplaceChatRow(int at, ImMessage message)
     {
         bool group = _chat!.Type == 2;
-        long previous = at > 0 ? ChatRows[at - 1].SourceTimeMs : 0;
-        string previousSender = at > 0 ? ChatRows[at - 1].SourceSenderUid : string.Empty;
+        int older = at + 1;
+        long previous = older < ChatRows.Count ? ChatRows[older].SourceTimeMs : 0;
+        string previousSender = older < ChatRows.Count ? ChatRows[older].SourceSenderUid : string.Empty;
         ChatRows[at] = CreateRow(message, group, previous, previousSender);
         MergeChatTimes();
         ApplyPeerRead();
@@ -6552,9 +6561,10 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             refer?.SenderName ?? string.Empty, refer?.ServerId ?? 0, 0);
         _chatMessages.Add(settled);
 
-        // 占位在末尾就把那一格换成正式条目（位置不动、只重做一格的容器）；没有占位就往末尾追加
+        // 占位在头部（倒序列表 index 0）就把那一格换成正式条目（位置不动、只重做一格的容器）；
+        // 没有占位就往头部补。占位后面还压着更新的消息时顺序得按时间重排，这一格不能就地换。
         int at = PendingRowIndex();
-        if (at == ChatRows.Count - 1)
+        if (at == 0)
         {
             ReplaceChatRow(at, settled);
         }
