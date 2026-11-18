@@ -337,11 +337,41 @@ internal static class ImageDiskCache
         try
         {
             byte[] blob = File.ReadAllBytes(path);
-            return ImImageFileCrypto.Decrypt(blob, "public");
+            byte[]? plain = ImImageFileCrypto.Decrypt(blob, "public", IdentityOf(path));
+            if (plain is not null && ImImageFileCrypto.IsLegacy(blob))
+            {
+                RewriteBound(path, plain);   // 老格式顺手升级，不清缓存也不重下
+            }
+
+            return plain;
         }
         catch
         {
             return null;   // 读不到 / 密钥不可用 / 密文坏了：都当没命中
+        }
+    }
+
+    /// <summary>把老格式（AAD 是常量）就地重写成 v2；失败只是下次再写一遍。</summary>
+    private static void RewriteBound(string path, byte[] plain)
+    {
+        // 升级发生在读路径上：两个读可能同时命中同一份老密文，临时名必须各自唯一。
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            byte[] blob = ImImageFileCrypto.Encrypt(plain, "public", IdentityOf(path));
+            File.WriteAllBytes(temp, blob);
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            // 缓存是优化，不是功能
+            try
+            {
+                File.Delete(temp);
+            }
+            catch
+            {
+            }
         }
     }
 #endif
@@ -564,7 +594,7 @@ internal static class ImageDiskCache
             }
 
             // 先加密再落盘；密钥不可用时宁可不缓存，也绝不写明文。
-            byte[] encrypted = ImImageFileCrypto.Encrypt(bytes, "public");
+            byte[] encrypted = ImImageFileCrypto.Encrypt(bytes, "public", IdentityOf(path));
             Directory.CreateDirectory(FolderPath);
             string temp = path + ".tmp";
             await File.WriteAllBytesAsync(temp, encrypted).ConfigureAwait(false);
@@ -623,4 +653,10 @@ internal static class ImageDiskCache
     }
 
     private static string PathOf(string key) => Path.Combine(FolderPath, key + ".img");
+
+    /// <summary>
+    /// 落盘身份：文件名去扩展名。写/读两侧必须一致——它进 AAD，改名就解不开。
+    /// 放在条件编译外面：Windows 档的读路径与两档共用的写路径都要用它。
+    /// </summary>
+    private static string IdentityOf(string path) => Path.GetFileNameWithoutExtension(path);
 }
