@@ -243,19 +243,15 @@ public sealed class UserProfilePostRow
         return day + " " + at.ToString("HH:mm");
     }
 
-    private static BitmapImage Decode(string url)
+    private static BitmapImage? Decode(string url)
     {
-        var bitmap = new BitmapImage { DecodePixelWidth = CoverDecodeWidth };
-        bitmap.UriSource = ImageDiskCache.Resolve(url);
-        return bitmap;
+        return ImageDiskCache.Decode(url, CoverDecodeWidth);
     }
 
     /// <summary>卡面作者头像：走同一份图片磁盘缓存，尺寸按 20 的 2 倍多一点解码。</summary>
-    private static BitmapImage DecodeAvatar(string url)
+    private static BitmapImage? DecodeAvatar(string url)
     {
-        var bitmap = new BitmapImage { DecodePixelWidth = AvatarDecodeWidth };
-        bitmap.UriSource = ImageDiskCache.Resolve(url);
-        return bitmap;
+        return ImageDiskCache.Decode(url, AvatarDecodeWidth);
     }
 }
 
@@ -317,11 +313,9 @@ public sealed class UserProfileMixRow
 
     public ImageSource? Cover { get; }
 
-    private static BitmapImage Decode(string url)
+    private static BitmapImage? Decode(string url)
     {
-        var bitmap = new BitmapImage { DecodePixelWidth = CoverDecodeWidth };
-        bitmap.UriSource = ImageDiskCache.Resolve(url);
-        return bitmap;
+        return ImageDiskCache.Decode(url, CoverDecodeWidth);
     }
 }
 
@@ -368,11 +362,9 @@ public sealed class UserProfileMusicRow
 
     public ImageSource? Cover { get; }
 
-    private static BitmapImage Decode(string url)
+    private static BitmapImage? Decode(string url)
     {
-        var bitmap = new BitmapImage { DecodePixelWidth = CoverDecodeWidth };
-        bitmap.UriSource = ImageDiskCache.Resolve(url);
-        return bitmap;
+        return ImageDiskCache.Decode(url, CoverDecodeWidth);
     }
 }
 
@@ -678,11 +670,9 @@ public sealed partial class UserProfileCollectFolderRow : INotifyPropertyChanged
 
     private void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
-    private static BitmapImage Decode(string url)
+    private static BitmapImage? Decode(string url)
     {
-        var bitmap = new BitmapImage { DecodePixelWidth = CoverDecodeWidth };
-        bitmap.UriSource = ImageDiskCache.Resolve(url);
-        return bitmap;
+        return ImageDiskCache.Decode(url, CoverDecodeWidth);
     }
 }
 
@@ -2686,11 +2676,9 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
         }
     }
 
-    private static BitmapImage Decode(string url, int decodeWidth)
+    private static BitmapImage? Decode(string url, int decodeWidth)
     {
-        var bitmap = new BitmapImage { DecodePixelWidth = decodeWidth };
-        bitmap.UriSource = ImageDiskCache.Resolve(url);
-        return bitmap;
+        return ImageDiskCache.Decode(url, decodeWidth);
     }
 
     /// <summary>主页的账面都从一份资料与几个游标派生，翻一处就整串通知——比一个个点名少漏。</summary>

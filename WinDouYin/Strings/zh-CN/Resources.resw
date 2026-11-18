@@ -997,6 +997,12 @@
   <data name="Messages_Collapse.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>收起消息</value>
   </data>
+  <data name="Messages_Refresh.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>刷新会话列表</value>
+  </data>
+  <data name="Messages_Refresh.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>刷新会话列表</value>
+  </data>
   <data name="Messages_LoadingMessages.Text" xml:space="preserve">
     <value>正在加载消息…</value>
   </data>

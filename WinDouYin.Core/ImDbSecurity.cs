@@ -35,6 +35,11 @@ internal static class ImDbSecurity
     private static readonly byte[] PlainHeader = "SQLite format 3\0"u8.ToArray();
 
     private static readonly HashSet<string> Disabled = new(StringComparer.Ordinal);
+    private static readonly HashSet<string> Ready = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, string> Passwords = new(StringComparer.Ordinal);
+
+    /// <summary>图片缓存等旁路用途的子密钥：同一份主密钥按用途派生，算一次就缓存。</summary>
+    private static readonly Dictionary<string, byte[]> Subkeys = new(StringComparer.Ordinal);
 
     private static bool _providerReady;
     private static byte[]? _masterKey;
@@ -80,20 +85,24 @@ internal static class ImDbSecurity
             throw new ArgumentException("账号键不能为空", nameof(accountKey));
         }
 
+        SqliteConnectionStringBuilder cs;
         lock (Gate)
         {
+            // 迁移/派生只在首次碰到账号时做；conn.Open() 本身不占全局锁，避免进入聊天时
+            // Page/GetRange/影子写几路开库互相排队。
             EnsureAccountReadyLocked(accountKey);
-            var cs = new SqliteConnectionStringBuilder
+            cs = new SqliteConnectionStringBuilder
             {
                 DataSource = path,
                 Mode = SqliteOpenMode.ReadWriteCreate,
                 Pooling = true,
                 Password = PasswordOfLocked(accountKey),
             };
-            var conn = new SqliteConnection(cs.ToString());
-            conn.Open();
-            return conn;
         }
+
+        var conn = new SqliteConnection(cs.ToString());
+        conn.Open();
+        return conn;
     }
 
     private static void EnsureAccountReadyLocked(string accountKey)
@@ -101,6 +110,11 @@ internal static class ImDbSecurity
         if (Disabled.Contains(accountKey))
         {
             throw new UnavailableException(_lastError);
+        }
+
+        if (Ready.Contains(accountKey))
+        {
+            return;
         }
 
         try
@@ -120,6 +134,7 @@ internal static class ImDbSecurity
             bool anyPlain = paths.Any(p => File.Exists(p) && LooksPlaintext(p));
             if (!paths.Any(File.Exists) || (HasValidMarker(accountKey) && !anyPlain))
             {
+                Ready.Add(accountKey);
                 return;
             }
 
@@ -147,6 +162,7 @@ internal static class ImDbSecurity
             }
 
             WriteMarker(accountKey);
+            Ready.Add(accountKey);
         }
         catch (Exception ex)
         {
@@ -319,13 +335,42 @@ internal static class ImDbSecurity
         _salt = salt;
     }
 
+    /// <summary>
+    /// 从主密钥派生一枚用途子密钥（图片缓存用）：不落盘，换用户/丢 key 同样不可恢复。
+    /// 与数据库密码分开 info，图片缓存和聊天库互不通用。
+    /// </summary>
+    internal static byte[] DeriveSubkey(string purpose)
+    {
+        lock (Gate)
+        {
+            if (Subkeys.TryGetValue(purpose, out byte[]? cached))
+            {
+                return cached;
+            }
+
+            EnsureKeyLocked();
+            byte[] derived = HKDF.DeriveKey(
+                HashAlgorithmName.SHA256, _masterKey!, KeySize, _salt!,
+                Encoding.UTF8.GetBytes("WinDouYin.Image.v1|" + purpose));
+            Subkeys[purpose] = derived;
+            return derived;
+        }
+    }
+
     private static string PasswordOfLocked(string accountKey)
     {
+        if (Passwords.TryGetValue(accountKey, out string? cached))
+        {
+            return cached;
+        }
+
         EnsureKeyLocked();
         byte[] info = Encoding.UTF8.GetBytes("WinDouYin.ImDb.v1|" + accountKey);
         byte[] derived = HKDF.DeriveKey(
             HashAlgorithmName.SHA256, _masterKey!, KeySize, _salt!, info);
-        return Convert.ToHexStringLower(derived);
+        string password = Convert.ToHexStringLower(derived);
+        Passwords[accountKey] = password;
+        return password;
     }
 
     private static string MarkerPath(string accountKey) =>

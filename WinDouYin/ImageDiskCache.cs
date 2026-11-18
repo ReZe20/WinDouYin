@@ -1,13 +1,17 @@
 using System.Collections.Concurrent;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Storage.Streams;
+using WinDouYin.Service;
 
 namespace WinDouYin;
 
 /// <summary>
-/// 主页封面与头像的小图磁盘缓存：把进过的主页那些图原样落一张文件，下次再进同一个主页时
-/// <see cref="Resolve"/> 直接把 <c>file:///</c> 交给 <c>BitmapImage</c>，
-/// 省掉一次网络往返；没命中就照旧走网络地址，同时在后台补落一份。
+/// 主页封面与头像的小图磁盘缓存：下载后先 AES-256-GCM 加密再落盘，下次再进同一个主页时
+/// <see cref="Decode"/> 在后台解密并解码成 <see cref="BitmapImage"/>，省掉一次网络往返；
+/// 没命中就照旧走网络地址，同时在后台补落一份密文。
 ///
 /// 为什么不按整条 URL 分键：抖音图床的地址带 <c>x-expires</c> / <c>x-signature</c>，同一个对象
 /// 每次取都可能换一串签名，按整串存等于永远不命中。这里只取 <see cref="Uri.AbsolutePath"/>——
@@ -24,6 +28,11 @@ namespace WinDouYin;
 /// </summary>
 internal static class ImageDiskCache
 {
+    static ImageDiskCache()
+    {
+        _ = Task.Run(PurgeLegacy);
+    }
+
     /// <summary>磁盘硬上限（字节）。张封面几十 KB，256MB 够存几万张。</summary>
     private const long BudgetBytes = 256L * 1024 * 1024;
 
@@ -37,6 +46,101 @@ internal static class ImageDiskCache
     private const int MaxBytes = 8 * 1024 * 1024;
 
     private static readonly ConcurrentDictionary<string, byte> InFlight = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 已解码位图的内存缓存（只在内存，不落盘）。加密缓存把「命中」变成了
+    /// 「读盘 → AES 解密 → 重新解码」，而一张头像在聊天里会被几十行共用、
+    /// 每次重建行还会再来一遍；没有这一层，进会话那一下就是几十份重复解码堆在 UI 线程。
+    /// 键 = 磁盘键 + 解码宽度（同一张图在小头像与大封面要各留一份）。
+    /// </summary>
+    private const long MemoryBudgetBytes = 32L * 1024 * 1024;
+
+    /// <summary>同一张图并发来要时共用一枚位图：50 行同头像只解一次，不是 50 次。</summary>
+    private static readonly ConcurrentDictionary<string, BitmapImage> Building = new(StringComparer.Ordinal);
+
+    private sealed class MemEntry
+    {
+        public required string Key { get; init; }
+
+        public required BitmapImage Image { get; init; }
+
+        public required long Bytes { get; init; }
+    }
+
+    private static readonly object MemGate = new();
+    private static readonly Dictionary<string, LinkedListNode<MemEntry>> MemIndex = new(StringComparer.Ordinal);
+    private static readonly LinkedList<MemEntry> MemOrder = new();
+    private static long _memBytes;
+
+    private static BitmapImage? MemoryGet(string key)
+    {
+        lock (MemGate)
+        {
+            if (!MemIndex.TryGetValue(key, out LinkedListNode<MemEntry>? node))
+            {
+                return null;
+            }
+
+            MemOrder.Remove(node);
+            MemOrder.AddLast(node);   // 命中的挪到队尾，挤掉时先丢最久没用的
+            return node.Value.Image;
+        }
+    }
+
+    private static void MemoryPut(string key, BitmapImage image)
+    {
+#if HAS_UNO
+        // Uno 档不落这份公开图缓存，也就没有重复解密要省；别去碰 Skia 档的位图尺寸属性。
+        return;
+#else
+        int width = image.PixelWidth;
+        int height = image.PixelHeight;
+        if (width <= 0 || height <= 0)
+        {
+            return;   // 没解出来：不进缓存
+        }
+
+        long bytes = (long)width * height * 4;
+        if (bytes > MemoryBudgetBytes / 4)
+        {
+            return;   // 单张就吃掉四分之一预算的大图别进内存，留位置给几十张头像
+        }
+
+        lock (MemGate)
+        {
+            if (MemIndex.TryGetValue(key, out LinkedListNode<MemEntry>? old))
+            {
+                MemOrder.Remove(old);
+                _memBytes -= old.Value.Bytes;
+                MemIndex.Remove(key);
+            }
+
+            LinkedListNode<MemEntry> node = MemOrder.AddLast(
+                new MemEntry { Key = key, Image = image, Bytes = bytes });
+            MemIndex[key] = node;
+            _memBytes += bytes;
+            while (_memBytes > MemoryBudgetBytes && MemOrder.First is { } first)
+            {
+                MemOrder.RemoveFirst();
+                MemIndex.Remove(first.Value.Key);
+                _memBytes -= first.Value.Bytes;
+            }
+        }
+#endif
+    }
+
+    /// <summary>清空内存里已解码的位图（清理本地缓存后调，免得刚删完还拿旧的顶着）。</summary>
+    public static void ClearMemory()
+    {
+        lock (MemGate)
+        {
+            MemIndex.Clear();
+            MemOrder.Clear();
+            _memBytes = 0;
+        }
+
+        Building.Clear();
+    }
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
 
@@ -72,6 +176,7 @@ internal static class ImageDiskCache
                 }
             }
 
+            ClearMemory();     // 盘上删了，内存里那几枚已解码的也别再摆着
             _lastTrimMs = 0;   // 水位归零，下一写不用再等那 10 分钟清理间隔
         }
         catch
@@ -84,38 +189,243 @@ internal static class ImageDiskCache
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin", "images");
 
     /// <summary>
-    /// 给一张网络图地址，返回该喂给 <c>BitmapImage.UriSource</c> 的 Uri：
-    /// 命中磁盘就是本地文件，否则是原地址（并顺手排一次后台落盘）。
+    /// 给一张网络图地址，返回一枚 <see cref="BitmapImage"/>：
+    /// 命中磁盘就在后台解密再解码；没命中照原地址走网络，同时排一次后台落盘（密文）。
     /// </summary>
-    public static Uri Resolve(string url)
+    public static BitmapImage? Decode(string url, int decodeWidth)
     {
-        if (!Enabled || url.Length == 0)
-        {
-            return new Uri(url);
-        }
-
-        // 一张图只算一次键、一次 stat：进一页 120 张封面时这省下来的是可感的几十毫秒。
-        string key = KeyOf(url);
-        string path = PathOf(key);
-        if (TryHit(path))
-        {
-            return LocalUri(path);
-        }
-
-        Enqueue(key, url, path);
-        return new Uri(url);
-    }
-
-    /// <summary>命中磁盘的本地路径；没开缓存、没落过、读不到都是 null。</summary>
-    public static string? TryGetPath(string url)
-    {
-        if (!Enabled || url.Length == 0)
+        if (url.Length == 0)
         {
             return null;
         }
 
-        string path = PathOf(KeyOf(url));
-        return TryHit(path) ? path : null;
+        if (!Enabled)
+        {
+            return NetworkDecode(url, decodeWidth);
+        }
+
+#if HAS_UNO
+        // Uno/Skia 档不落这份公开图缓存，直接走网络，避免引入 Windows-only 的密钥链。
+        return NetworkDecode(url, decodeWidth);
+#else
+        // 一张图只算一次键、一次 stat：进一页 120 张封面时这省下来的是可感的几十毫秒。
+        string key = KeyOf(url);
+        string memKey = key + "|" + decodeWidth;
+        if (MemoryGet(memKey) is { } cached)
+        {
+            return cached;
+        }
+
+        string path = PathOf(key);
+        if (TryHit(path))
+        {
+            var fresh = new BitmapImage { DecodePixelWidth = decodeWidth };
+            BitmapImage shared = Building.GetOrAdd(memKey, fresh);
+            if (!ReferenceEquals(shared, fresh))
+            {
+                return shared;   // 同一张图正在解：几十行共用这一枚，别再各解一遍
+            }
+
+            _ = LoadCachedAsync(shared, path, url, memKey);
+            return shared;
+        }
+
+        Enqueue(key, url, path);
+        return NetworkDecode(url, decodeWidth);
+#endif
+    }
+
+    /// <summary>
+    /// 把已经解密的图片字节解码成 <see cref="BitmapImage"/>；解码在后台完成，调用方不必等。
+    /// <paramref name="cacheKey"/> 给了稳定键（同一张图在多次重建行之间不变）就进内存缓存，
+    /// 换会话再回来、后台补洞重建行时不用再解一遍。
+    /// </summary>
+    public static BitmapImage? DecodeBytes(byte[] plain, int decodeWidth, string? cacheKey = null)
+    {
+        if (plain.Length == 0)
+        {
+            return null;
+        }
+
+        if (cacheKey is not { Length: > 0 })
+        {
+            var bitmap = new BitmapImage { DecodePixelWidth = decodeWidth };
+            _ = SetBitmapAsync(bitmap, plain);
+            return bitmap;
+        }
+
+        string memKey = cacheKey + "|" + decodeWidth;
+        if (MemoryGet(memKey) is { } cached)
+        {
+            return cached;
+        }
+
+        var fresh = new BitmapImage { DecodePixelWidth = decodeWidth };
+        BitmapImage shared = Building.GetOrAdd(memKey, fresh);
+        if (!ReferenceEquals(shared, fresh))
+        {
+            return shared;
+        }
+
+        _ = LoadBytesAsync(shared, plain, memKey);
+        return shared;
+    }
+
+    private static async Task LoadBytesAsync(BitmapImage bitmap, byte[] plain, string memKey)
+    {
+        try
+        {
+            if (await SetBitmapAsync(bitmap, plain))
+            {
+                MemoryPut(memKey, bitmap);
+            }
+        }
+        finally
+        {
+            Building.TryRemove(memKey, out _);
+        }
+    }
+
+#if !HAS_UNO
+    private static async Task LoadCachedAsync(BitmapImage bitmap, string path, string url, string memKey)
+    {
+        try
+        {
+            byte[]? plain = await Task.Run(() => ReadAndDecrypt(path));
+            if (plain is null)
+            {
+                // 旧明文/坏密文：删掉当没命中，退回网络并重落一份。
+                TryDelete(path);
+                Enqueue(KeyOf(url), url, path);
+                try
+                {
+                    bitmap.UriSource = new Uri(url);
+                }
+                catch (UriFormatException)
+                {
+                    // 脏地址：保持空白
+                }
+
+                return;
+            }
+
+            if (await SetBitmapAsync(bitmap, plain))
+            {
+                MemoryPut(memKey, bitmap);
+                return;
+            }
+
+            // 密文解得开但图本身坏了：删缓存，退回网络再落一份。
+            TryDelete(path);
+            Enqueue(KeyOf(url), url, path);
+            try
+            {
+                bitmap.UriSource = new Uri(url);
+            }
+            catch (UriFormatException)
+            {
+            }
+        }
+        finally
+        {
+            Building.TryRemove(memKey, out _);
+        }
+    }
+
+    private static byte[]? ReadAndDecrypt(string path)
+    {
+        try
+        {
+            byte[] blob = File.ReadAllBytes(path);
+            return ImImageFileCrypto.Decrypt(blob, "public");
+        }
+        catch
+        {
+            return null;   // 读不到 / 密钥不可用 / 密文坏了：都当没命中
+        }
+    }
+#endif
+
+    private static async Task<bool> SetBitmapAsync(BitmapImage bitmap, byte[] plain)
+    {
+        InMemoryRandomAccessStream? stream = null;
+        try
+        {
+            stream = new InMemoryRandomAccessStream();
+            await stream.WriteAsync(plain.AsBuffer());
+            stream.Seek(0);
+            await bitmap.SetSourceAsync(stream);
+            return true;
+        }
+        catch
+        {
+            // 解码失败：控件保持空白，不影响其它图
+            return false;
+        }
+        finally
+        {
+            stream?.Dispose();
+        }
+    }
+
+    private static BitmapImage? NetworkDecode(string url, int decodeWidth)
+    {
+        try
+        {
+            var bitmap = new BitmapImage { DecodePixelWidth = decodeWidth };
+            bitmap.UriSource = new Uri(url);
+            return bitmap;
+        }
+        catch (UriFormatException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>旧版本落的是明文 .img，一次性删掉；它们都能重下。</summary>
+    private static void PurgeLegacy()
+    {
+        try
+        {
+            if (!Directory.Exists(FolderPath))
+            {
+                return;
+            }
+
+            foreach (string file in Directory.EnumerateFiles(FolderPath, "*.img"))
+            {
+                try
+                {
+                    using FileStream fs = File.OpenRead(file);
+                    Span<byte> head = stackalloc byte[5];
+                    int read = fs.Read(head);
+                    if (read < head.Length || !ImImageFileCrypto.IsEncrypted(head))
+                    {
+                        File.Delete(file);
+                    }
+                }
+                catch
+                {
+                    // 单张删不掉不影响其余的
+                }
+            }
+        }
+        catch
+        {
+            // 清理失败不挡图片显示
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch
+        {
+            // 被占用就留到下一轮清理
+        }
     }
 
     /// <summary>没命中时排一次后台下载；同一张图在飞的只留一发。</summary>
@@ -253,9 +563,11 @@ internal static class ImageDiskCache
                 return;
             }
 
+            // 先加密再落盘；密钥不可用时宁可不缓存，也绝不写明文。
+            byte[] encrypted = ImImageFileCrypto.Encrypt(bytes, "public");
             Directory.CreateDirectory(FolderPath);
             string temp = path + ".tmp";
-            await File.WriteAllBytesAsync(temp, bytes).ConfigureAwait(false);
+            await File.WriteAllBytesAsync(temp, encrypted).ConfigureAwait(false);
             File.Move(temp, path, overwrite: true);
             MaybeTrim();
         }
@@ -311,6 +623,4 @@ internal static class ImageDiskCache
     }
 
     private static string PathOf(string key) => Path.Combine(FolderPath, key + ".img");
-
-    private static Uri LocalUri(string path) => new("file:///" + path.Replace('\\', '/'));
 }

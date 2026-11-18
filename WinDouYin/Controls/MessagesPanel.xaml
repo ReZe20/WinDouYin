@@ -107,13 +107,13 @@
                             Spacing="4">
                     <!-- 发言头只出名字（时间统一挪到消息下面）；连续同一人的后续消息两侧都收起。 -->
                     <TextBlock Text="{x:Bind SenderName}"
-                               Visibility="{x:Bind PeerNameVisibility}"
+                               Visibility="{x:Bind PeerNameVisibility, Mode=OneWay}"
                                Style="{StaticResource BodyStrongTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                TextTrimming="CharacterEllipsis" />
                     <TextBlock Text="{x:Bind SenderName}"
                                HorizontalAlignment="Right"
-                               Visibility="{x:Bind MineHeaderVisibility}"
+                               Visibility="{x:Bind MineHeaderVisibility, Mode=OneWay}"
                                Style="{StaticResource BodyStrongTextBlockStyle}"
                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                     <!-- 图片尺寸提前钉死（NaN=上游没给宽高，退回 Auto 由控件自己量）：
@@ -131,7 +131,7 @@
                                                   MaxWidth="140"
                                                   MaxHeight="140" />
                     </Border>
-                    <Border Visibility="{x:Bind PhotoVisibility}"
+                    <Border Visibility="{x:Bind PhotoVisibility, Mode=OneWay}"
                             HorizontalAlignment="{x:Bind AttachmentAlign}"
                             Padding="2"
                             Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
@@ -139,7 +139,12 @@
                             BorderThickness="1"
                             CornerRadius="{ThemeResource OverlayCornerRadius}">
                         <Border CornerRadius="{ThemeResource ControlCornerRadius}">
-                            <Image Source="{x:Bind PhotoImage}"
+                            <!-- 图片真正的下载/解密/解码等这一格被列表 realize 后再发：
+                                 50 条历史里只有视口内那几条需要立刻出图。占位卡按报文宽高先钉住，
+                                 行高不会因为图片晚到而再撑一次。 -->
+                            <Image Source="{x:Bind PhotoImage, Mode=OneWay}"
+                                   Tag="{x:Bind}"
+                                   Loaded="OnChatPhotoLoaded"
                                    Width="{x:Bind PhotoWidth}"
                                    Height="{x:Bind PhotoHeight}"
                                    MaxWidth="232"
@@ -400,7 +405,7 @@
                                Width="32"
                                Height="32"
                                VerticalAlignment="Top"
-                               Visibility="{x:Bind MineAvatarVisibility}"
+                               Visibility="{x:Bind MineAvatarVisibility, Mode=OneWay}"
                                ProfilePicture="{x:Bind Avatar}"
                                Initials="{x:Bind AvatarInitials}" />
             </Grid>
@@ -440,19 +445,34 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <Grid ColumnSpacing="8">
+                <Grid ColumnSpacing="4">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Uid="Messages_Title"
                                Style="{StaticResource SubtitleTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                VerticalAlignment="Center" />
+                    <!-- 推送在线时列表不再自动拉（消息由 frontier-im 推送即时上屏）；
+                         这一颗是用户手动对账入口，和聊天窗右上角那颗关闭钮同尺寸同底。 -->
+                    <Button Grid.Column="1"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Width="32"
+                            Height="32"
+                            Padding="0"
+                            VerticalAlignment="Center"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            x:Uid="Messages_Refresh"
+                            Click="OnRefreshConversationsClick">
+                        <FontIcon FontSize="14"
+                                  Glyph="&#xE72C;" />
+                    </Button>
                     <!-- 这颗原先是"默认按钮 + 自造透明底 + 去边框 + Padding 8"：圆角只剩控件默认那 4 个点，
                          而且整块比聊天窗右上角那颗（Subtle 32×32）宽一截，两颗关闭钮摆在一个面板里不是一套东西。
                          现在照那颗逐元素对齐：Subtle 底、32×32、Padding 归零、颜色挂在钮上。 -->
-                    <Button Grid.Column="1"
+                    <Button Grid.Column="2"
                             Style="{StaticResource SubtleButtonStyle}"
                             Width="32"
                             Height="32"
@@ -849,6 +869,13 @@
                               ItemTemplateSelector="{StaticResource ChatTemplateSelector}"
                               SelectionMode="None"
                               Padding="12,2,16,8">
+                        <!-- 显式写死默认的滚动锚定策略：头部插历史时让面板守住"当前可见的第一条"，
+                             而不是把 VerticalOffset 留在原处（那会让滚动条拇指先跑到中间、再被拉回底部）。 -->
+                        <ListView.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <ItemsStackPanel ItemsUpdatingScrollMode="KeepItemsInView" />
+                            </ItemsPanelTemplate>
+                        </ListView.ItemsPanel>
                         <!-- 虚拟化：走默认那面 ItemsStackPanel（此前这里塞的是普通 StackPanel＝整块铺开）。
                              账在两处：一是贴纸——不虚拟化时 50 行全常驻，11 枚动画表情包即使滚出视野也一直在逐帧解码；
                              虚拟化之后离屏容器被回收，AnimatedSticker 的 Unloaded 自然停表。

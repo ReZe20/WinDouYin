@@ -95,11 +95,6 @@ public sealed class MixEpisodeRow : INotifyPropertyChanged
         return h > 0 ? $"{h}:{m:D2}:{s:D2}" : $"{m:D2}:{s:D2}";
     }
 
-    /// <summary>封面走与主页卡同一份磁盘缓存；解码宽度封在 208。</summary>
-    private static BitmapImage Decode(string url)
-    {
-        var bitmap = new BitmapImage { DecodePixelWidth = CoverDecodeWidth };
-        bitmap.UriSource = ImageDiskCache.Resolve(url);
-        return bitmap;
-    }
+    /// <summary>封面走与主页卡同一份密文磁盘缓存；解码宽度封在 208。</summary>
+    private static BitmapImage? Decode(string url) => ImageDiskCache.Decode(url, CoverDecodeWidth);
 }
