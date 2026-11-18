@@ -6,7 +6,8 @@
     xmlns:controls="using:WinDouYin.Controls"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    mc:Ignorable="d">
+    mc:Ignorable="d"
+    RequestedTheme="{x:Bind ForcedTheme, Mode=OneWay}">
 
     <!-- 官方网页 d36606e4 实测（125% DPI 换算成 DIP）：
          文字左缘距画面左缘 16；正文折行宽约 300。
@@ -55,6 +56,7 @@
                            FontFamily="Microsoft YaHei"
                            FontSize="18"
                            FontWeight="SemiBold"
+                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                            TextWrapping="NoWrap"
                            IsHitTestVisible="False"
                            VerticalAlignment="Center" />
@@ -65,15 +67,15 @@
                         Margin="8,0,0,0"
                         Padding="6,1,6,2"
                         CornerRadius="{ThemeResource ControlCornerRadius}"
-                        Background="#26FFFFFF"
-                        BorderBrush="#33FFFFFF"
+                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1"
                         VerticalAlignment="Center">
                     <TextBlock x:Uid="VideoInfo_ImagePost"
                                FontFamily="Microsoft YaHei"
                                FontSize="11"
                                LineHeight="14"
-                               Foreground="#E6FFFFFF" />
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                 </Border>
                 <!-- 图文切换：贴在"图文"标识右边。 -->
                 <StackPanel x:Name="ImageNav"
@@ -93,7 +95,7 @@
                             Background="Transparent"
                             BorderThickness="0"
                             x:Uid="VideoInfo_ImagePrevButton">
-                        <FontIcon Glyph="&#xE76B;" FontSize="10" Foreground="#CCFFFFFF" />
+                        <FontIcon Glyph="&#xE76B;" FontSize="10" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                     </Button>
                     <Button x:Name="ImageNextButton"
                             Click="OnImageNextClick"
@@ -106,12 +108,13 @@
                             Background="Transparent"
                             BorderThickness="0"
                             x:Uid="VideoInfo_ImageNextButton">
-                        <FontIcon Glyph="&#xE76C;" FontSize="10" Foreground="#CCFFFFFF" />
+                        <FontIcon Glyph="&#xE76C;" FontSize="10" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                     </Button>
                 </StackPanel>
                 <TextBlock x:Name="TimeLine"
                            FontFamily="Microsoft YaHei"
                            FontSize="12"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                            TextWrapping="NoWrap"
                            IsHitTestVisible="False"
                            VerticalAlignment="Center" />
@@ -123,6 +126,7 @@
                        FontSize="12"
                        LineHeight="16.8"
                        Margin="0,3,0,0"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                        TextWrapping="Wrap"
                        IsHitTestVisible="False" />
             <!--
@@ -148,6 +152,7 @@
                                FontSize="14"
                                LineHeight="22.4"
                                Margin="0,4,0,0"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                TextWrapping="Wrap"
                                MaxLines="3"
                                TextTrimming="CharacterEllipsis" />
@@ -162,13 +167,11 @@
                         Padding="0"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Bottom"
-                        Foreground="#CCFFFFFF"
                         Visibility="Collapsed"
                         Click="OnDescExpandClick">
                     <FontIcon x:Name="DescExpandGlyph"
                               Glyph="&#xE70D;"
-                              FontSize="10"
-                              Foreground="#CCFFFFFF" />
+                              FontSize="10" />
                 </Button>
             </Grid>
         </StackPanel>

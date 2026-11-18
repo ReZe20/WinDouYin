@@ -9,8 +9,17 @@ namespace WinDouYin.Converters;
 /// "Cannot create instance of type"（警告 CsWinRT1028）。所有被 XAML 实例化的 WinRT 类型同理。</remarks>
 public sealed partial class BoolToVisibilityConverter : IValueConverter
 {
-    public object Convert(object value, Type targetType, object parameter, string language) =>
-        value is true ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>value=true 时 Visible；传 ConverterParameter=Inverse 则反过来（false 才 Visible）。</summary>
+    public object Convert(object value, Type targetType, object parameter, string language)
+    {
+        bool visible = value is true;
+        if (parameter is string p && p.Equals("Inverse", StringComparison.OrdinalIgnoreCase))
+        {
+            visible = !visible;
+        }
+
+        return visible ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     public object ConvertBack(object value, Type targetType, object parameter, string language) =>
         value is Visibility.Visible;

@@ -97,8 +97,9 @@ namespace WinDouYin
             }
         }
 
-        /// <summary>按设置里的当前值给根元素刷一次（建窗与重置设置之后都走这里）。</summary>
-        public static void ApplyTheme() => ApplyRuntimeTheme(((App)Current).ViewModel.AppSettingsVM.Theme);
+        /// <summary>按设置里的当前值给根元素刷一次（建窗与重置设置之后都走这里）。
+        /// 认 EffectiveTheme：自定义档下真正生效的是展开区选的「应用默认主题」。</summary>
+        public static void ApplyTheme() => ApplyRuntimeTheme(((App)Current).ViewModel.AppSettingsVM.EffectiveTheme);
 
         /// <summary>
         /// 运行期换肤只认这一条路：<see cref="FrameworkElement.RequestedTheme"/> 写在主窗 Content 根上，
@@ -328,6 +329,10 @@ namespace WinDouYin
                 // 建窗之后再给根元素刷一次（次序照 WE Tool）：应用级那一枚只管"第一帧与弹层的基线"，
                 // 运行期真正让整棵树翻档靠的是根上的 RequestedTheme，两者都要有。
                 ApplyTheme();
+
+                // 标题区「跟随系统」要独立读 Windows 真实明暗（不受应用钉死的那档影响），
+                // 变化走主窗 WM_SETTINGCHANGE；subclass 必须在窗口建好后挂。Uno 档这里是空实现。
+                SystemThemeService.Attach(_window);
 
                 // 收藏夹在登录态就绪后立刻预取，悬停面板直接用缓存（读失败不影响首屏）
                 if (ViewModel.LoginVM.IsLoggedIn)

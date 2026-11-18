@@ -51,12 +51,12 @@
         <!-- 图文分段进度看得见的那根 4 高小条：底下是暗条、里面再叠一截亮条。
              亮的那截吃系统强调色（与系统 ProgressBar 的 Foreground 同源，随主题/强调色变化）：
              静态页的当前段整段点亮；实况页按实拍的播放进度从左往右长，按住该段还能拖着定位。
-             暗的保持半透明白——底面板恒为深色，白色才是"没走到"的样子。 -->
+             暗的那截走系统次级填充（浅色档浅灰、深色档半透明白），随面板一起翻档。 -->
         <Style x:Key="ImageProgressPillStyle" TargetType="Border">
             <Setter Property="Height" Value="4" />
             <Setter Property="CornerRadius" Value="2" />
             <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="Background" Value="#46FFFFFF" />
+            <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
         </Style>
         <Style x:Key="ImageProgressPillFillStyle" TargetType="Border">
             <Setter Property="CornerRadius" Value="2" />
@@ -1126,7 +1126,8 @@
                                 Visibility="Collapsed" />
 
         <!-- 信息区：不参与浮动面板显隐，常驻；但有自己的位移变换，面板上浮时跟着一起上浮 -->
-        <controls:VideoInfoControl x:Name="Info">
+        <controls:VideoInfoControl x:Name="Info"
+                                   ForcedTheme="{x:Bind Settings.ResolvedVideoTitleTheme, Mode=OneWay}">
             <controls:VideoInfoControl.RenderTransform>
                 <TranslateTransform x:Name="InfoTransform" />
             </controls:VideoInfoControl.RenderTransform>
@@ -1148,7 +1149,7 @@
         <Border x:Name="ControlPanel"
                 VerticalAlignment="Bottom"
                 Margin="16,0,16,16"
-                Background="#B31A1A1A"
+                Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
                 CornerRadius="8"
                 Padding="8,2,8,2">
             <Border.RenderTransform>
@@ -1192,7 +1193,7 @@
                             <FontIcon x:Name="PlayPauseIcon"
                                       FontSize="16"
                                       Glyph="&#xE769;"
-                                      Foreground="#FFFFFFFF" />
+                                      Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                         </Button>
 
                         <!-- 时间 -->
@@ -1200,7 +1201,7 @@
                                    VerticalAlignment="Center"
                                    Margin="4,0,8,0"
                                    FontSize="12"
-                                   Foreground="#CCFFFFFF"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                    Text="00:00 / 00:00" />
 
                         <!-- 章节信息（抖音长视频有，短视频无数据时隐藏） -->
@@ -1208,7 +1209,7 @@
                                    VerticalAlignment="Center"
                                    Margin="0,0,8,0"
                                    FontSize="12"
-                                   Foreground="#CCFFFFFF"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                    Visibility="Collapsed" />
 
                         <!-- 弹幕开关 -->
@@ -1216,7 +1217,7 @@
                                       Background="Transparent"
                                       BorderThickness="0"
                                       Padding="6,4"
-                                      Foreground="#FFFFFFFF"
+                                      Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                       x:Uid="MfStage_DanmakuToggle"
                                       Checked="OnDanmakuToggle"
                                       Unchecked="OnDanmakuToggle">
@@ -1225,13 +1226,13 @@
 
                         <!-- 弹幕输入区的压缩形态：面板窄到整行放不下时，输入框+表情+发送整行收进这枚按钮
                              的弹层（控件本体搬进 DanmakuInputHost，不做第二套），比右侧组先收、宽回来最后还原。
-                             弹层跟底栏走深色（见 OnDanmakuInputFlyoutOpened），打开即聚焦输入框接着敲。 -->
+                             弹层跟底栏一起跟随应用主题（见 OnDanmakuInputFlyoutOpened），打开即聚焦输入框接着敲。 -->
                         <Button x:Name="DanmakuInputButton"
                                 Style="{StaticResource PanelBtnStyle}"
                                 VerticalAlignment="Center"
                                 Visibility="Collapsed"
                                 x:Uid="MfStage_DanmakuInputButton">
-                            <FontIcon FontSize="16" Glyph="&#xE70F;" Foreground="#CCFFFFFF" />
+                            <FontIcon FontSize="16" Glyph="&#xE70F;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             <Button.Flyout>
                                 <Flyout x:Name="DanmakuInputFlyout" Placement="Top" Opened="OnDanmakuInputFlyoutOpened">
                                     <StackPanel x:Name="DanmakuInputHost" Orientation="Horizontal" VerticalAlignment="Center" />
@@ -1260,7 +1261,7 @@
                                 Style="{StaticResource PanelBtnStyle}"
                                 VerticalAlignment="Center"
                                 x:Uid="MfStage_EmojiButton">
-                            <FontIcon FontSize="16" Glyph="&#xE76E;" Foreground="#CCFFFFFF" />
+                            <FontIcon FontSize="16" Glyph="&#xE76E;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             <Button.Flyout>
                                 <Flyout x:Name="EmojiFlyout" Placement="Top" Opened="OnEmojiFlyoutOpened">
                                     <!-- 右侧留 8px：滚动条是浮在内容上的，不留就会压住最后一列 -->
@@ -1332,7 +1333,7 @@
                                     </Grid>
                                 </Flyout>
                             </FlyoutBase.AttachedFlyout>
-                            <FontIcon FontSize="16" Glyph="&#xE115;" Foreground="#CCFFFFFF" />
+                            <FontIcon FontSize="16" Glyph="&#xE115;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             <Button.Flyout>
                                 <Flyout x:Name="DanmakuSettingsFlyout" Placement="Top" Opened="ThemeRefresh_Opened">
                                     <StackPanel Width="320" Spacing="6">
@@ -1471,7 +1472,7 @@
                                     Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0"
                                     x:Uid="MfStage_ImageLoopToolTip"
                                     Visibility="Collapsed">
-                            <TextBlock x:Uid="MfStage_ImageLoopText" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
+                            <TextBlock x:Uid="MfStage_ImageLoopText" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                             <ToggleSwitch x:Name="ImageLoopToggle"
                                           OnContent="" OffContent=""
                                           MinWidth="0"
@@ -1482,7 +1483,7 @@
                                     Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0"
                                     x:Uid="MfStage_ImageAutoToolTip"
                                     Visibility="Collapsed">
-                            <TextBlock x:Uid="MfStage_ImageAutoText" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
+                            <TextBlock x:Uid="MfStage_ImageAutoText" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                             <ToggleSwitch x:Name="ImageAutoToggle"
                                           OnContent="" OffContent=""
                                           MinWidth="0"
@@ -1494,7 +1495,7 @@
                         <StackPanel x:Name="AutoPlayGroup"
                                     Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0"
                                     x:Uid="MfStage_LoopToolTip">
-                            <TextBlock x:Uid="MfStage_LoopText" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
+                            <TextBlock x:Uid="MfStage_LoopText" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                             <ToggleSwitch x:Name="AutoPlayToggle"
                                           OnContent="" OffContent=""
                                           MinWidth="0"
@@ -1505,7 +1506,7 @@
                         <StackPanel x:Name="ClearScreenGroup"
                                     Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0"
                                     x:Uid="MfStage_ClearToolTip">
-                            <TextBlock x:Uid="MfStage_ClearText" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
+                            <TextBlock x:Uid="MfStage_ClearText" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                             <ToggleSwitch x:Name="ClearScreenToggle"
                                           OnContent="" OffContent=""
                                           MinWidth="0"
@@ -1524,9 +1525,9 @@
                                            x:Uid="MfStage_BarLabelSpeed"
                                            Visibility="Collapsed"
                                            VerticalAlignment="Center"
-                                           FontSize="12" Foreground="#CCFFFFFF"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                            Margin="0,0,6,0" />
-                                <TextBlock x:Name="SpeedLabel" Text="1x" FontSize="12" Foreground="#CCFFFFFF" />
+                                <TextBlock x:Name="SpeedLabel" Text="1x" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                             <Button.Flyout>
                                 <Flyout x:Name="SpeedFlyout" Placement="Top" Opened="ThemeRefresh_Opened">
@@ -1593,9 +1594,9 @@
                                            x:Uid="MfStage_BarLabelQuality"
                                            Visibility="Collapsed"
                                            VerticalAlignment="Center"
-                                           FontSize="12" Foreground="#CCFFFFFF"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                            Margin="0,0,6,0" />
-                                <TextBlock Text="{x:Bind Quality.CurrentLabel, Mode=OneWay}" FontSize="12" Foreground="#CCFFFFFF" />
+                                <TextBlock Text="{x:Bind Quality.CurrentLabel, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                             <Button.Flyout>
                                 <MenuFlyout Placement="Top" Opened="ThemeRefresh_Opened">
@@ -1619,12 +1620,12 @@
                                 x:Uid="MfStage_WatchLaterButton"
                                 Click="OnWatchLaterClick">
                             <StackPanel Orientation="Horizontal">
-                                <FontIcon x:Name="WatchLaterIcon" FontSize="16" Glyph="&#xF0B5;" Foreground="#CCFFFFFF" />
+                                <FontIcon x:Name="WatchLaterIcon" FontSize="16" Glyph="&#xF0B5;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <TextBlock x:Name="WatchLaterCaption"
                                            x:Uid="MfStage_BarLabelWatchLater"
                                            Visibility="Collapsed"
                                            VerticalAlignment="Center"
-                                           FontSize="12" Foreground="#CCFFFFFF"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                            Margin="6,0,0,0" />
                             </StackPanel>
                         </Button>
@@ -1634,12 +1635,12 @@
                                 x:Uid="MfStage_PipButton"
                                 Click="OnPipClick">
                             <StackPanel Orientation="Horizontal">
-                                <FontIcon x:Name="PipIcon" FontSize="16" Glyph="&#xE78B;" Foreground="#CCFFFFFF" />
+                                <FontIcon x:Name="PipIcon" FontSize="16" Glyph="&#xE78B;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <TextBlock x:Name="PipCaption"
                                            x:Uid="MfStage_BarLabelPip"
                                            Visibility="Collapsed"
                                            VerticalAlignment="Center"
-                                           FontSize="12" Foreground="#CCFFFFFF"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                            Margin="6,0,0,0" />
                             </StackPanel>
                         </Button>
@@ -1653,12 +1654,12 @@
                             <StackPanel Orientation="Horizontal">
                                 <FontIcon Glyph="{x:Bind Settings.VideoVolume, Mode=OneWay, Converter={StaticResource VolumeGlyphConverter}}"
                                           FontSize="16"
-                                          Foreground="#CCFFFFFF" />
+                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <TextBlock x:Name="VolumeCaption"
                                            x:Uid="MfStage_BarLabelVolume"
                                            Visibility="Collapsed"
                                            VerticalAlignment="Center"
-                                           FontSize="12" Foreground="#CCFFFFFF"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                            Margin="6,0,0,0" />
                             </StackPanel>
                             <Button.Flyout>
@@ -1687,7 +1688,7 @@
                                                 HorizontalAlignment="Center" />
                                         <TextBlock Text="{x:Bind Settings.VideoVolumeText, Mode=OneWay}"
                                                    FontSize="11"
-                                                   Foreground="#FFFFFFFF"
+                                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                                    HorizontalAlignment="Center"
                                                    Margin="0,4,0,0" />
                                     </StackPanel>
@@ -1701,12 +1702,12 @@
                                 x:Uid="MfStage_ImmersiveButton"
                                 Click="OnImmersiveClick">
                             <StackPanel Orientation="Horizontal">
-                                <FontIcon x:Name="ImmersiveIcon" FontSize="16" Glyph="&#xEF20;" Foreground="#CCFFFFFF" />
+                                <FontIcon x:Name="ImmersiveIcon" FontSize="16" Glyph="&#xEF20;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <TextBlock x:Name="ImmersiveCaption"
                                            x:Uid="MfStage_BarLabelImmersive"
                                            Visibility="Collapsed"
                                            VerticalAlignment="Center"
-                                           FontSize="12" Foreground="#CCFFFFFF"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                            Margin="6,0,0,0" />
                             </StackPanel>
                         </Button>
@@ -1716,12 +1717,12 @@
                                 x:Uid="MfStage_FullscreenButton"
                                 Click="OnFullscreenClick">
                             <StackPanel Orientation="Horizontal">
-                                <FontIcon FontSize="16" Glyph="&#xE740;" Foreground="#CCFFFFFF" />
+                                <FontIcon FontSize="16" Glyph="&#xE740;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <TextBlock x:Name="FullscreenCaption"
                                            x:Uid="MfStage_BarLabelFullscreen"
                                            Visibility="Collapsed"
                                            VerticalAlignment="Center"
-                                           FontSize="12" Foreground="#CCFFFFFF"
+                                           FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                            Margin="6,0,0,0" />
                             </StackPanel>
                         </Button>
@@ -1732,7 +1733,7 @@
                                 Style="{StaticResource PanelBtnStyle}"
                                 Visibility="Collapsed"
                                 x:Uid="MfStage_MoreButton">
-                            <FontIcon FontSize="16" Glyph="&#xE712;" Foreground="#CCFFFFFF" />
+                            <FontIcon FontSize="16" Glyph="&#xE712;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             <Button.Flyout>
                                 <Flyout x:Name="MoreFlyout" Placement="Top" Opened="OnMoreFlyoutOpened">
                                     <StackPanel x:Name="MoreHost" Spacing="2" />
