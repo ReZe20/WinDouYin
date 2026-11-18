@@ -21,7 +21,7 @@ public sealed partial class SettingsGeneralPage : Page, ISettingsLocateTarget
     FrameworkElement? ISettingsLocateTarget.FindLocateTarget(string key) => key switch
     {
         "startup-page" => StartupPageCard,
-        "theme" => ThemeCard,
+        "theme" => ThemeHost,
         "tray-enabled" => TrayEnabledCard,
         "message-notification" => MessageNotificationCard,
         "auto-start" => AutoStartCard,

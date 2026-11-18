@@ -73,11 +73,12 @@ public partial class SettingsViewModel : ObservableObject
             ProfilePrefetch.Enabled = AppSettingsVM.ProfileTabPrefetch;
         }
 
-        // 主题同理：下拉一改动整棵树立刻翻档，落盘交给下面的防抖。
+        // 主题两格都要立刻换肤：卡面那档变了（含切到/离开「自定义」），
+        // 或自定义档下展开区那格变了——真正翻哪一档一律由 EffectiveTheme 决定。
         // 批量装载（启动、重置设置）也会走到这里——那时窗口还没建，App.ApplyRuntimeTheme 自己会跳过。
-        if (e.PropertyName == nameof(AppSettingsViewModel.Theme))
+        if (e.PropertyName is nameof(AppSettingsViewModel.Theme) or nameof(AppSettingsViewModel.AppDefaultTheme))
         {
-            App.ApplyRuntimeTheme(AppSettingsVM.Theme);
+            App.ApplyRuntimeTheme(AppSettingsVM.EffectiveTheme);
         }
 
         if (_isBatchUpdating) return;

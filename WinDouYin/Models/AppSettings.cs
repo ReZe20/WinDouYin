@@ -81,9 +81,23 @@ public class AppSettings
 
     /// <summary>
     /// 应用主题：Dark＝深色（默认），Default＝跟随系统，Light＝浅色。
-    /// 取值就是 <see cref="AppThemes.Choices"/> 那三枚 Tag；背景色仍全走系统 ThemeResource，这里只决定翻哪一档。
+    /// 取值就是 <see cref="AppThemes.Choices"/> 那几枚 Tag；背景色仍全走系统 ThemeResource，这里只决定翻哪一档。
+    /// Custom 是「自定义」骨架档，配色项接进来之前按跟随系统显示。
     /// </summary>
     public string Theme { get; set; } = DefaultTheme;
+
+    /// <summary>
+    /// 「自定义」档下真正生效的配色：Default＝跟随系统，Light/Dark＝浅/深。
+    /// 只在 <see cref="Theme"/> 为 Custom 时有意义（其余档直接按 Theme 走），
+    /// 与 <see cref="Theme"/> 分开落盘是为了让展开区那一项改动不把卡面从「自定义」打回具体档。
+    /// </summary>
+    public string AppDefaultTheme { get; set; } = "Default";
+
+    /// <summary>
+    /// 视频播放页左下角标题区的主题：FollowApp＝跟随应用默认主题（默认），Light/Dark＝单独指定。
+    /// 只在「应用主题＝自定义」档的展开区里可调；取值见 <see cref="VideoTitleThemes.Choices"/>。
+    /// </summary>
+    public string VideoTitleTheme { get; set; } = VideoTitleThemes.FollowAppTag;
 
     /// <summary>
     /// 切页动画：开＝主 Frame 用官方那套页转场（ContentTransitions 里的 NavigationThemeTransition），

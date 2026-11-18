@@ -184,6 +184,18 @@
   <data name="Settings_ThemeDark" xml:space="preserve">
     <value>深色</value>
   </data>
+  <data name="Settings_ThemeCustom" xml:space="preserve">
+    <value>自定义</value>
+  </data>
+  <data name="Settings_AppDefaultTheme.Header" xml:space="preserve">
+    <value>选择应用默认主题</value>
+  </data>
+  <data name="Settings_VideoTitleTheme.Header" xml:space="preserve">
+    <value>选择视频播放页标题栏主题</value>
+  </data>
+  <data name="Settings_VideoTitleThemeFollowApp" xml:space="preserve">
+    <value>跟随系统</value>
+  </data>
   <data name="Settings_Pages.Text" xml:space="preserve">
     <value>页面</value>
   </data>

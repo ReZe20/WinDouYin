@@ -669,6 +669,13 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>收藏那枚星的"已收藏"色：抖音的金黄（点赞那枚用 DanmakuAccent 的红）。</summary>
     private static readonly Windows.UI.Color CollectGold = Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xC3, 0x00);
 
+    /// <summary>
+    /// 底栏状态图标取消点亮时用的本地值：直接清掉，让 Foreground 回落到 XAML 里那支 ThemeResource
+    /// （TextFillColorSecondaryBrush），主题翻档自动跟随。早先是在这里写死 204 白——浅色档下点一下
+    /// 就变回白图标、落在浅色底栏上看不清。激活态仍写品牌红（常量，不随主题）。
+    /// </summary>
+    private static readonly Brush LitBarIconBrush = new SolidColorBrush(DanmakuAccent);
+
     /// <summary>评论面板那几行（点评论按钮时现铺；滚到底续页）。</summary>
     public System.Collections.ObjectModel.ObservableCollection<ViewModels.CommentRowViewModel> CommentRows { get; } = [];
 
@@ -2603,36 +2610,16 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
-    /// 「更多」是深色底栏的延伸：弹层强制深色，栏里那些白字白图标搬进来才看得清。
-    /// 底栏在任何应用主题下都是深色，这里跟它走，不跟应用主题（否则浅色档下白图标落在白底上）。
+    /// 「更多」弹层跟底栏一起跟随应用主题：内容是从底栏搬进来的原控件（图标/文字都走 ThemeResource），
+    /// 这里只把弹层容器刷成当前主题，整棵弹出的树就跟着翻档。早先强制深色是为配合恒深色底栏，
+    /// 底栏既然跟随主题了，这里也走全站同一条 <see cref="App.ApplyFlyoutTheme"/> 口径。
     /// </summary>
-    private void OnMoreFlyoutOpened(object sender, object e)
-    {
-        if (sender is not Flyout { Content: FrameworkElement content })
-        {
-            return;
-        }
+    private void OnMoreFlyoutOpened(object sender, object e) => App.ApplyFlyoutTheme(sender, e);
 
-        // 底色由弹层容器出：沿树往上找到 FlyoutPresenter 再换主题，只涂内容会露馅
-        DependencyObject? current = content;
-        for (int depth = 0; depth < 10 && current is not null; depth++)
-        {
-            if (current is FlyoutPresenter presenter)
-            {
-                presenter.RequestedTheme = ElementTheme.Dark;
-                return;
-            }
-
-            current = VisualTreeHelper.GetParent(current);
-        }
-
-        content.RequestedTheme = ElementTheme.Dark;
-    }
-
-    /// <summary>输入区弹层跟「更多」同一规矩：底栏恒深色，弹层跟栏走；打开即聚焦输入框，点开就能接着敲。</summary>
+    /// <summary>输入区弹层跟「更多」同一规矩：跟应用主题走；打开即聚焦输入框，点开就能接着敲。</summary>
     private void OnDanmakuInputFlyoutOpened(object sender, object e)
     {
-        OnMoreFlyoutOpened(sender, e);
+        App.ApplyFlyoutTheme(sender, e);
         DanmakuInput.Focus(FocusState.Programmatic);
     }
 
@@ -8108,8 +8095,14 @@ public sealed partial class MfStageControl : UserControl
         }
 
         bool ok = note.StartsWith("已加入", StringComparison.Ordinal);
-        WatchLaterIcon.Foreground = new SolidColorBrush(
-            ok ? Microsoft.UI.ColorHelper.FromArgb(255, 254, 44, 85) : Microsoft.UI.ColorHelper.FromArgb(204, 255, 255, 255));
+        if (ok)
+        {
+            WatchLaterIcon.Foreground = LitBarIconBrush;
+        }
+        else
+        {
+            WatchLaterIcon.ClearValue(IconElement.ForegroundProperty);
+        }
         Toast(note);
     }
 
@@ -8140,8 +8133,14 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>沉浸态变了：把按钮点亮/收回——图标和外框的实际状态不许说两套话；评论区顶距跟着变。</summary>
     private void OnImmersiveChanged(bool on)
     {
-        ImmersiveIcon.Foreground = new SolidColorBrush(
-            on ? Microsoft.UI.ColorHelper.FromArgb(255, 254, 44, 85) : Microsoft.UI.ColorHelper.FromArgb(204, 255, 255, 255));
+        if (on)
+        {
+            ImmersiveIcon.Foreground = LitBarIconBrush;
+        }
+        else
+        {
+            ImmersiveIcon.ClearValue(IconElement.ForegroundProperty);
+        }
         ApplyCommentPanelTopInset();
     }
 
@@ -8222,10 +8221,17 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>小窗开着就把那颗图标点亮：图标与实际状态不许说两套话。</summary>
-    private void UpdatePipIcon() =>
-        PipIcon.Foreground = new SolidColorBrush(_miniWindow is null
-            ? Microsoft.UI.ColorHelper.FromArgb(204, 255, 255, 255)
-            : Microsoft.UI.ColorHelper.FromArgb(255, 254, 44, 85));
+    private void UpdatePipIcon()
+    {
+        if (_miniWindow is null)
+        {
+            PipIcon.ClearValue(IconElement.ForegroundProperty);
+        }
+        else
+        {
+            PipIcon.Foreground = LitBarIconBrush;
+        }
+    }
 
     /// <summary>屏上留一句话（2.5 秒后自己收）。</summary>
     private void Toast(string text)

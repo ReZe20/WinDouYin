@@ -21,6 +21,8 @@ public partial class SettingsViewModel
     {
         nameof(AppSettingsViewModel.StartupPage),
         nameof(AppSettingsViewModel.Theme),
+        nameof(AppSettingsViewModel.AppDefaultTheme),
+        nameof(AppSettingsViewModel.VideoTitleTheme),
         nameof(AppSettingsViewModel.PageTransitions),
         nameof(AppSettingsViewModel.PageCache),
         nameof(AppSettingsViewModel.SelectedPageCacheSize),

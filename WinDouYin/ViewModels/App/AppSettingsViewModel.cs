@@ -18,6 +18,19 @@ namespace WinDouYin.ViewModels;
 public partial class AppSettingsViewModel : ObservableObject
 {
     /// <summary>
+    /// 系统真实明暗（标题区「跟随系统」档用）。Windows 档来自 SystemThemeService；
+    /// Uno 档那支 Current 恒 null，回落应用实际生效的那一档——与这档改动前的行为一致。
+    /// </summary>
+    private ElementTheme SystemTheme =>
+        SystemThemeService.Current ?? AppThemes.ToElementTheme(EffectiveTheme);
+
+    /// <summary>系统明暗一变，跟随档的标题区就要跟着翻：让绑定重读 ResolvedVideoTitleTheme。</summary>
+    public AppSettingsViewModel()
+    {
+        SystemThemeService.Changed += () => OnPropertyChanged(nameof(ResolvedVideoTitleTheme));
+    }
+
+    /// <summary>
     /// 下拉数据源：<see cref="AppPages.StartupChoices"/> 仍是唯一事实源，这里只把它灌成
     /// <see cref="ObservableCollection{T}"/>——XAML 的 <c>ItemsSource</c> 过 WinRT 向量那道口只认这一种，
     /// 交 <c>IReadOnlyList</c>/数组会在 x:Bind 设源当场抛（点开设置就断在 <c>Debugger.Break()</c>、
@@ -50,17 +63,123 @@ public partial class AppSettingsViewModel : ObservableObject
     /// </summary>
     public ObservableCollection<AppTheme> ThemeOptions { get; } = [.. AppThemes.Choices];
 
-    /// <summary>应用主题：Default/Light/Dark，取值见 <see cref="AppThemes.Choices"/>；初值跟模型默认档（深色）。</summary>
+    /// <summary>展开区「应用默认主题」下拉：跟随系统/浅色/深色，不含「自定义」（卡面已是自定义）。</summary>
+    public ObservableCollection<AppTheme> AppDefaultThemeOptions { get; } = [.. AppThemes.AppDefaultChoices];
+
+    /// <summary>
+    /// 展开区「应用默认主题」下拉的选中项：绑自己的一份落盘值 <see cref="AppDefaultTheme"/>，
+    /// 与卡面的 <see cref="Theme"/> 完全独立——子级选浅色/深色只换实际配色，
+    /// 不会把卡面从「自定义」打回具体档、更不会把 Expander 收回去。
+    /// </summary>
+    public AppTheme SelectedAppDefaultTheme
+    {
+        get => AppThemes.Find(AppDefaultTheme);
+        set
+        {
+            if (value is { } chosen)
+            {
+                AppDefaultTheme = chosen.Tag;
+            }
+        }
+    }
+
+    /// <summary>「自定义」档下真正生效的配色档（跟随系统/浅色/深色）；取值同 <see cref="AppThemes.AppDefaultChoices"/>。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedAppDefaultTheme))]
+    [NotifyPropertyChangedFor(nameof(EffectiveTheme))]
+    public partial string AppDefaultTheme { get; set; } = "Default";
+
+    /// <summary>
+    /// 真正拿去换肤的那一档：非自定义档就是 <see cref="Theme"/> 本身；
+    /// 自定义档则是展开区选的 <see cref="AppDefaultTheme"/>。换肤、落盘读盘、标题区解析都认这一枚。
+    /// </summary>
+    public string EffectiveTheme => Theme == AppThemes.CustomTag ? AppDefaultTheme : Theme;
+
+    /// <summary>应用主题：Default/Light/Dark/Custom，取值见 <see cref="AppThemes.Choices"/>；初值跟模型默认档（深色）。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SelectedTheme))]
+    [NotifyPropertyChangedFor(nameof(SelectedThemeExpander))]
+    [NotifyPropertyChangedFor(nameof(EffectiveTheme))]
+    [NotifyPropertyChangedFor(nameof(IsCustomTheme))]
+    [NotifyPropertyChangedFor(nameof(ResolvedVideoTitleTheme))]
     public partial string Theme { get; set; } = AppSettings.DefaultTheme;
 
-    /// <summary>下拉那格实际选中的主题对象：读按 <see cref="AppThemes.Find"/>，写回落成 <see cref="Theme"/>
+    /// <summary>主题档一改就落一行日志：出问题时能分清是「没写回」还是「写回又被打回」。</summary>
+    partial void OnThemeChanged(string value) => App.Log("Theme 变更 → " + value);
+
+    /// <summary>
+    /// 从具体档切到「自定义」时，让子级先继承切换前那一档：
+    /// 否则整窗会先跳到系统配色，用户还得去展开区再选一次。
+    /// 只在子级还是「跟随系统」（没被主动设过）时继承，别把用户上次在自定义里的选择冲掉。
+    /// 在赋值前动手（Theme 还是旧值），两次通知算出来的 EffectiveTheme 是同一档，不会闪。
+    /// </summary>
+    partial void OnThemeChanging(string oldValue, string newValue)
+    {
+        if (newValue == AppThemes.CustomTag
+            && oldValue is not (null or "") and not AppThemes.CustomTag
+            && AppDefaultTheme == "Default")
+        {
+            AppDefaultTheme = oldValue;
+        }
+    }
+
+    /// <summary>当前是不是「自定义」档：主题卡据此切换普通卡 / 可展开卡。</summary>
+    public bool IsCustomTheme => Theme == AppThemes.CustomTag;
+
+    /// <summary>视频播放页左下角标题区主题的三档候选：跟随应用 / 浅色 / 深色。</summary>
+    public ObservableCollection<AppTheme> VideoTitleThemeOptions { get; } = [.. VideoTitleThemes.Choices];
+
+    /// <summary>标题区主题：Dark/Light/FollowApp，取值见 <see cref="VideoTitleThemes.Choices"/>。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedVideoTitleTheme))]
+    [NotifyPropertyChangedFor(nameof(ResolvedVideoTitleTheme))]
+    public partial string VideoTitleTheme { get; set; } = VideoTitleThemes.FollowAppTag;
+
+    /// <summary>标题区下拉那格实际选中的对象：落盘仍是 Tag 字符串。</summary>
+    public AppTheme SelectedVideoTitleTheme
+    {
+        get => VideoTitleThemes.Find(VideoTitleTheme);
+        set => VideoTitleTheme = value.Tag;
+    }
+
+    /// <summary>
+    /// 标题区最终要用的元素级主题：跟随系统档取系统真实明暗（Windows）或应用当前档（Uno 降级），
+    /// 否则用自己的 Light/Dark。MfStageControl 把这一枚喂给 VideoInfoControl.ForcedTheme。
+    /// Theme 的 Notify 也带着它——Uno 档跟随档回落应用主题时需要跟着翻；Windows 档多 notify 一次无害。
+    /// </summary>
+    public ElementTheme ResolvedVideoTitleTheme =>
+        VideoTitleThemes.Resolve(VideoTitleTheme, SystemTheme);
+
+    /// <summary>卡面下拉（普通卡）实际选中的主题对象：读按 <see cref="AppThemes.Find"/>，写回落成 <see cref="Theme"/>
     /// 那枚 Tag 字符串（落盘口径不变，也避开 ComboBox 的 SelectedValuePath 反射路径）。</summary>
     public AppTheme SelectedTheme
     {
         get => AppThemes.Find(Theme);
-        set => Theme = value.Tag;
+        set
+        {
+            if (value is { } chosen)
+            {
+                Theme = chosen.Tag;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 展开卡卡面下拉的选中项：和 <see cref="SelectedTheme"/> 是同一个 Theme 的镜像，故意分成两个属性。
+    /// 两张卡各有一枚 ComboBox，若都 TwoWay 绑同一个属性，其中一枚随卡折叠时会对不上集合、
+    /// 把 SelectedItem 清空再回写，把用户刚选的档打掉（之前选「自定义」展不开就是这么坏的）。
+    /// 各绑各的，坏也只坏在自己那一支，且有 null 保护。
+    /// </summary>
+    public AppTheme? SelectedThemeExpander
+    {
+        get => AppThemes.Find(Theme);
+        set
+        {
+            if (value is { } chosen)
+            {
+                Theme = chosen.Tag;
+            }
+        }
     }
 
     // ==== 托盘与开机自启（设置页「程序」那一档）====
@@ -1052,6 +1171,11 @@ public partial class AppSettingsViewModel : ObservableObject
         AutoStartEnabled = StartupRegistration.IsEnabled();
         _suppressAutoStartApply = false;
         Theme = AppThemes.Find(settings.Theme).Tag;
+        // 子级那份只认三档：盘上是 Custom 之类的脏值一律回「跟随系统」
+        AppDefaultTheme = AppThemes.Find(settings.AppDefaultTheme).Tag == AppThemes.CustomTag
+            ? "Default"
+            : AppThemes.Find(settings.AppDefaultTheme).Tag;
+        VideoTitleTheme = VideoTitleThemes.Find(settings.VideoTitleTheme).Tag;
         PageTransitions = settings.PageTransitions;
         PageCache = settings.PageCache;
         SelectedPageCacheSize = PageCacheSizes.Find(settings.PageCacheSize);
@@ -1130,6 +1254,8 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.CloseAction = CloseAction;
         // AutoStartEnabled 不写：它的正档在注册表，见属性注释
         settings.Theme = Theme;
+        settings.AppDefaultTheme = AppDefaultTheme;
+        settings.VideoTitleTheme = VideoTitleTheme;
         settings.PageTransitions = PageTransitions;
         settings.PageCache = PageCache;
         settings.PageCacheSize = SelectedPageCacheSize.Tag;

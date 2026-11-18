@@ -9,7 +9,6 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Windows.Foundation;
-using Windows.UI;
 
 namespace WinDouYin.Controls;
 
@@ -19,10 +18,6 @@ namespace WinDouYin.Controls;
 /// </summary>
 public sealed partial class VideoInfoControl : UserControl
 {
-    // 官方取样：正文纯白；时间与"·"约九成白（叠在模糊底上实测 241/255）
-    private static readonly SolidColorBrush NameBrush = new(Color.FromArgb(255, 255, 255, 255));
-    private static readonly SolidColorBrush DimBrush = new(Color.FromArgb(230, 255, 255, 255));
-
     // 行宽/字号跟 XAML 里的 MaxWidth=300、作者行两档字号保持一致，量宽用的探针也必须同字体
     private const double InfoMaxWidth = 300;
     private const double NameFontSize = 18;
@@ -60,6 +55,22 @@ public sealed partial class VideoInfoControl : UserControl
     private bool _descOverflows;
     private bool _infoHovered;
     private string _descSeen = string.Empty;
+
+    /// <summary>
+    /// 标题区单独的主题覆盖：Default＝继承所在舞台（跟随应用），Light/Dark＝只把这一块翻档。
+    /// 由宿主舞台从设置里喂进来；根元素把 RequestedTheme 绑到它，整棵子树跟着翻。
+    /// </summary>
+    public static readonly DependencyProperty ForcedThemeProperty = DependencyProperty.Register(
+        nameof(ForcedTheme),
+        typeof(ElementTheme),
+        typeof(VideoInfoControl),
+        new PropertyMetadata(ElementTheme.Default));
+
+    public ElementTheme ForcedTheme
+    {
+        get => (ElementTheme)GetValue(ForcedThemeProperty);
+        set => SetValue(ForcedThemeProperty, value);
+    }
 
     public static readonly DependencyProperty AuthorProperty = DependencyProperty.Register(
         nameof(Author),
@@ -120,9 +131,6 @@ public sealed partial class VideoInfoControl : UserControl
     public VideoInfoControl()
     {
         InitializeComponent();
-        AuthorLine.Foreground = NameBrush;
-        TimeLine.Foreground = DimBrush;
-        FriendLine.Foreground = DimBrush;
 
         // 收着的时候才关心"裁没裁"：溢出与否决定那枚展开键露不露
         DescBlock.IsTextTrimmedChanged += OnDescTextTrimmedChanged;
@@ -431,8 +439,9 @@ public sealed partial class VideoInfoControl : UserControl
         DescBlock.Inlines.Clear();
         if (desc.Length > 0)
         {
-            // #话题在本地解析成主题强调色 + 可点（点了去顶部搜索框搜）；解析规则与右侧详情页共用一份
-            TopicText.Fill(DescBlock, desc, NameBrush, topic => TopicSearchRequested?.Invoke(this, topic));
+            // #话题在本地解析成主题强调色 + 可点（点了去顶部搜索框搜）；解析规则与右侧详情页共用一份。
+            // 普通字不传画刷（null）：继承 DescBlock 在 XAML 里的主题前景，随应用主题翻档。
+            TopicText.Fill(DescBlock, desc, plain: null, topic => TopicSearchRequested?.Invoke(this, topic));
         }
 
         DescBlock.Visibility = desc.Length > 0 ? Visibility.Visible : Visibility.Collapsed;

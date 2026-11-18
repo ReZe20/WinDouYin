@@ -4,6 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:conv="using:WinDouYin.Converters"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:root="using:WinDouYin"
@@ -11,6 +12,14 @@
     d:DataContext="{d:DesignInstance Type=viewmodels:SettingsViewModel}"
     mc:Ignorable="d"
     NavigationCacheMode="Required">
+
+    <Page.Resources>
+        <conv:BoolToVisibilityConverter x:Key="BoolToVisibility" />
+        <!-- 主题下拉的项模板：普通卡与 Expander 两张卡共用同一份 -->
+        <DataTemplate x:Key="ThemeItemTemplate" x:DataType="root:AppTheme">
+            <TextBlock Text="{x:Bind DisplayName}" />
+        </DataTemplate>
+    </Page.Resources>
 
     <!-- 设置的二级页：程序。页名与页签由 SettingsPage 外壳负责，这里只摆本组内容。
          Required 让 Frame 缓存页面实例：切到别的页签再回来，滚动位置与控件状态都保留。 -->
@@ -38,26 +47,63 @@
                 </ComboBox>
             </controls:SettingsCard>
 
-            <controls:SettingsCard x:Name="ThemeCard"
-                                   x:Uid="Settings_Theme"
-                                   Margin="0,0,0,10">
-                <controls:SettingsCard.HeaderIcon>
-                    <FontIcon Glyph="&#xE790;" />
-                </controls:SettingsCard.HeaderIcon>
-                <!-- 与上面「启动页面」同一口径：候选项灌成 ObservableCollection，选中项直接绑对象本身，
-                     不写 DisplayMemberPath/SelectedValuePath（AOT 后属性元数据不保证还在）。
-                     改这一格是运行期换肤，走 FrameworkElement.RequestedTheme；
-                     应用级那一枚官方写明只能在启动时设，运行期写会抛 NotSupportedException。 -->
-                <ComboBox MinWidth="150"
-                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.ThemeOptions}"
-                          SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedTheme, Mode=TwoWay}">
-                    <ComboBox.ItemTemplate>
-                        <DataTemplate x:DataType="root:AppTheme">
-                            <TextBlock Text="{x:Bind DisplayName}" />
-                        </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                </ComboBox>
-            </controls:SettingsCard>
+            <!-- 应用主题：照 Windows「设置 → 个性化 → 颜色 → 选择模式」的做法——
+                 非「自定义」档是一张普通 SettingsCard（没有展开箭头，见截图：浅色/深色档右侧只有下拉）；
+                 选到「自定义」才换成 SettingsExpander（右侧多出箭头），展开两项分别选应用默认主题、
+                 视频播放页标题栏主题。CommunityToolkit 的 SettingsExpander 没有隐藏箭头的公开属性
+                 （官方 API 确认只有 IsExpanded / Expanded / Collapsed，定制走 ControlTemplate），
+                 所以按档位互斥切两张卡，卡面完全一致，用户看到的就是"箭头只在自定义时出现"。
+                 两卡各有一枚下拉，分别绑 SelectedTheme / SelectedThemeExpander（同一个 Theme 的镜像）：
+                 合成一个属性时，折叠那枚对不上集合会把选中项清空回写，把刚选的档打掉。 -->
+            <Grid x:Name="ThemeHost" Margin="0,0,0,10">
+                <!-- 非自定义档：无箭头 -->
+                <controls:SettingsCard x:Name="ThemePlainCard"
+                                       x:Uid="Settings_Theme"
+                                       Visibility="{x:Bind ViewModel.AppSettingsVM.IsCustomTheme, Mode=OneWay, Converter={StaticResource BoolToVisibility}, ConverterParameter=Inverse}">
+                    <controls:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE790;" />
+                    </controls:SettingsCard.HeaderIcon>
+                    <ComboBox MinWidth="150"
+                              ItemsSource="{x:Bind ViewModel.AppSettingsVM.ThemeOptions}"
+                              SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedTheme, Mode=TwoWay}"
+                              ItemTemplate="{StaticResource ThemeItemTemplate}" />
+                </controls:SettingsCard>
+
+                <!-- 自定义档：有箭头、展开细分项。
+                     IsExpanded 跟 IsCustomTheme 走同一枚 OneWay 绑定：切档时经历 false→true 的变化，
+                     内部 Expander 才可靠展开（静态 True 在折叠态就应用了，变 Visible 时不会再触发）。 -->
+                <controls:SettingsExpander x:Name="ThemeCard"
+                                           x:Uid="Settings_Theme"
+                                           IsExpanded="{x:Bind ViewModel.AppSettingsVM.IsCustomTheme, Mode=OneWay}"
+                                           Visibility="{x:Bind ViewModel.AppSettingsVM.IsCustomTheme, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                    <controls:SettingsExpander.HeaderIcon>
+                        <FontIcon Glyph="&#xE790;" />
+                    </controls:SettingsExpander.HeaderIcon>
+                    <controls:SettingsExpander.Content>
+                        <ComboBox MinWidth="150"
+                                  ItemsSource="{x:Bind ViewModel.AppSettingsVM.ThemeOptions}"
+                                  SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedThemeExpander, Mode=TwoWay}"
+                                  ItemTemplate="{StaticResource ThemeItemTemplate}" />
+                    </controls:SettingsExpander.Content>
+                    <controls:SettingsExpander.Items>
+                        <!-- 两项分别选主题，各绑各自的选中对象（Tag 落盘），共用 ThemeItemTemplate。
+                             展开区只留标题与下拉：不摆图标、不写 Description（x:Uid 只留 Header）。 -->
+                        <controls:SettingsCard x:Uid="Settings_AppDefaultTheme">
+                            <ComboBox MinWidth="150"
+                                      ItemsSource="{x:Bind ViewModel.AppSettingsVM.AppDefaultThemeOptions}"
+                                      SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedAppDefaultTheme, Mode=TwoWay}"
+                                      ItemTemplate="{StaticResource ThemeItemTemplate}" />
+                        </controls:SettingsCard>
+
+                        <controls:SettingsCard x:Uid="Settings_VideoTitleTheme">
+                            <ComboBox MinWidth="150"
+                                      ItemsSource="{x:Bind ViewModel.AppSettingsVM.VideoTitleThemeOptions}"
+                                      SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedVideoTitleTheme, Mode=TwoWay}"
+                                      ItemTemplate="{StaticResource ThemeItemTemplate}" />
+                        </controls:SettingsCard>
+                    </controls:SettingsExpander.Items>
+                </controls:SettingsExpander>
+            </Grid>
 
             <!-- 托盘与自启：两张卡在 Skia 档由 code-behind 收起（那一档没有 Win32 通知区与 Run 项）。 -->
             <controls:SettingsCard x:Name="TrayEnabledCard"

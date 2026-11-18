@@ -39,10 +39,20 @@ public sealed class ConfigService : IConfigService
             }
 
             using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(FilePath));
-            return doc.RootElement.TryGetProperty("Theme", out JsonElement theme) &&
-                   theme.ValueKind == JsonValueKind.String
-                ? theme.GetString()
+            string theme = doc.RootElement.TryGetProperty("Theme", out JsonElement themeElement) &&
+                           themeElement.ValueKind == JsonValueKind.String
+                ? themeElement.GetString() ?? AppSettings.DefaultTheme
                 : AppSettings.DefaultTheme;
+
+            // 「自定义」档第一帧该用展开区选的那一档，否则会先按系统闪一下、建窗后才翻回来
+            if (theme == AppThemes.CustomTag &&
+                doc.RootElement.TryGetProperty("AppDefaultTheme", out JsonElement sub) &&
+                sub.ValueKind == JsonValueKind.String)
+            {
+                return sub.GetString();
+            }
+
+            return theme;
         }
         catch
         {
