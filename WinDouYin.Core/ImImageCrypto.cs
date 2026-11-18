@@ -107,6 +107,12 @@ public static class ImImageCrypto
 /// 图片缓存的落盘加密：AES-256-GCM，密钥从 DPAPI 主密钥按用途派生。
 /// 文件格式 <c>WDIY | version(1) | nonce(12) | tag(16) | ciphertext</c>；
 /// 旧明文缓存头不是 WDIY，调用方据此识别并删除/重下，不做原地迁移。
+///
+/// <para>
+/// v2 起 AAD 绑定「用途 + 文件身份」：身份就是缓存键（文件名去扩展名）。这样把 A 图的
+/// 密文改名冒充 B 图，tag 校验会直接失败。v1 的 AAD 是常量，只能证明"这是本机加密的"，
+/// 挡不住同用途文件互换；v1 仍可读，读到后由调用方顺手重写成 v2，不为此清缓存、也不重下。
+/// </para>
 /// </summary>
 public static class ImImageFileCrypto
 {
@@ -115,39 +121,54 @@ public static class ImImageFileCrypto
     private const int HeaderSize = 5 + NonceSize + TagSize;
 
     private static readonly byte[] Magic = "WDIY"u8.ToArray();
-    private static readonly byte[] Aad = "WDIY1"u8.ToArray();
-    private const byte Version = 1;
+
+    /// <summary>v1：AAD 是常量，同一用途下任意两份密文可以互换。</summary>
+    private const byte VersionLegacy = 1;
+    private static readonly byte[] LegacyAad = "WDIY1"u8.ToArray();
+
+    /// <summary>v2：AAD = 版本 + 用途 + 文件身份。</summary>
+    private const byte VersionBound = 2;
 
     public static bool IsEncrypted(ReadOnlySpan<byte> blob) =>
-        blob.Length >= 5 && blob[..4].SequenceEqual(Magic) && blob[4] == Version;
+        blob.Length >= 5
+        && blob[..4].SequenceEqual(Magic)
+        && (blob[4] == VersionLegacy || blob[4] == VersionBound);
 
-    public static byte[] Encrypt(ReadOnlySpan<byte> plain, string purpose)
+    /// <summary>这份密文用的还是"不绑定身份"的老 AAD：读到了就该顺手重写一份。</summary>
+    public static bool IsLegacy(ReadOnlySpan<byte> blob) =>
+        blob.Length >= 5 && blob[..4].SequenceEqual(Magic) && blob[4] == VersionLegacy;
+
+    /// <param name="identity">这份密文的身份（缓存键/文件名去扩展名），写进 AAD；改名即解不开。</param>
+    public static byte[] Encrypt(ReadOnlySpan<byte> plain, string purpose, string identity)
     {
         byte[] key = ImDbSecurity.DeriveSubkey("image|" + purpose);
         byte[] nonce = RandomNumberGenerator.GetBytes(NonceSize);
         byte[] cipher = new byte[plain.Length];
         byte[] tag = new byte[TagSize];
+        byte[] aad = BuildAad(purpose, identity);
         using (var aes = new AesGcm(key, TagSize))
         {
-            aes.Encrypt(nonce, plain, cipher, tag, Aad);
+            aes.Encrypt(nonce, plain, cipher, tag, aad);
         }
 
         byte[] blob = new byte[HeaderSize + cipher.Length];
         Magic.CopyTo(blob, 0);
-        blob[4] = Version;
+        blob[4] = VersionBound;
         nonce.CopyTo(blob, 5);
         tag.CopyTo(blob, 17);
         cipher.CopyTo(blob, HeaderSize);
         return blob;
     }
 
-    public static byte[]? Decrypt(ReadOnlySpan<byte> blob, string purpose)
+    public static byte[]? Decrypt(ReadOnlySpan<byte> blob, string purpose, string identity)
     {
         if (blob.Length < HeaderSize || !IsEncrypted(blob))
         {
             return null;
         }
 
+        // v1 用固定 AAD；v2 必须与写入时的「用途 + 身份」完全一致，否则 tag 校验失败。
+        byte[] aad = blob[4] == VersionBound ? BuildAad(purpose, identity) : LegacyAad;
         try
         {
             byte[] key = ImDbSecurity.DeriveSubkey("image|" + purpose);
@@ -157,7 +178,7 @@ public static class ImImageFileCrypto
             byte[] plain = new byte[cipher.Length];
             using (var aes = new AesGcm(key, TagSize))
             {
-                aes.Decrypt(nonce, cipher, tag, plain, Aad);
+                aes.Decrypt(nonce, cipher, tag, plain, aad);
             }
 
             return plain;
@@ -167,6 +188,9 @@ public static class ImImageFileCrypto
             return null;
         }
     }
+
+    private static byte[] BuildAad(string purpose, string identity) =>
+        Encoding.UTF8.GetBytes($"WDIY|{VersionBound}|{purpose}|{identity}");
 }
 
 /// <summary>
@@ -371,6 +395,9 @@ public static class ImImageCache
 
     private static string PathOf(string key) => Path.Combine(FolderPath, key + ".imgc");
 
+    /// <summary>落盘身份的取法：文件名去扩展名。写/读两侧必须一致——它进 AAD。</summary>
+    private static string IdentityOf(string path) => Path.GetFileNameWithoutExtension(path);
+
     /// <summary>
     /// 这张私信图的稳定键（与磁盘文件名同一个哈希）。界面拿它当已解码位图的内存键，
     /// 换签名地址、重建行都不会变，同一张图只解一次。
@@ -383,7 +410,15 @@ public static class ImImageCache
         try
         {
             byte[] blob = File.ReadAllBytes(path);
-            return ImImageFileCrypto.Decrypt(blob, "private");
+            byte[]? plain = ImImageFileCrypto.Decrypt(blob, "private", IdentityOf(path));
+            if (plain is not null && ImImageFileCrypto.IsLegacy(blob))
+            {
+                // 老格式没把身份写进 AAD：趁着刚解开、字节还在手上，重写成 v2。
+                // 这样不用清缓存也不用重下，用一次就补齐一处。
+                SaveEncrypted(path, plain);
+            }
+
+            return plain;
         }
         catch
         {
@@ -393,17 +428,20 @@ public static class ImImageCache
 
     private static void SaveEncrypted(string path, byte[] plain)
     {
+        // 唯一临时名：升级是在读路径上做的，两个读同时命中同一份老密文时会各写一份，
+        // 共用一个 .tmp 有可能互相截断。改名落盘仍是原子的。
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            byte[] blob = ImImageFileCrypto.Encrypt(plain, "private");
+            byte[] blob = ImImageFileCrypto.Encrypt(plain, "private", IdentityOf(path));
             Directory.CreateDirectory(FolderPath);
-            string temp = path + ".tmp";
             File.WriteAllBytes(temp, blob);
             File.Move(temp, path, overwrite: true);
         }
         catch
         {
             // 密钥不可用/磁盘不让写：图照样能显示，只是不落缓存；绝不回退明文。
+            TryDelete(temp);
         }
     }
 
