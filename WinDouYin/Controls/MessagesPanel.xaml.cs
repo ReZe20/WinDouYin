@@ -1259,7 +1259,8 @@ public sealed partial class MessagesPanel : UserControl
                     // 私信图片的地址取回来是密文（钥匙在正文 skey 里），照原样流式存会落一张打不开的"图"。
                     // 先解开落到本地缓存，再从那儿搬去用户挑的文件夹——文件名里的扩展名是按文件头认的。
                     Messages.NoteSendStatus("正在解这张图…");
-                    plainBytes = await ImImageCache.ResolveBytesAsync(url, row.PhotoSkey, CancellationToken.None);
+                    plainBytes = await ImImageCache.ResolveBytesAsync(
+                        url, row.PhotoSkey, CancellationToken.None, row.PhotoMd5);
                     if (plainBytes is null)
                     {
                         Messages.NoteSendStatus("这张图解不开（钥匙或地址不对），没存");

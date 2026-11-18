@@ -431,6 +431,13 @@ internal static class DesktopNotificationService
                 string skey = JsonStr(resource, "skey");
                 if (ImImageCrypto.HasKey(skey))
                 {
+                    // 内容 md5 只用来给缓存去重（同一张图换了 skey 也只占一份密文）。
+                    string md5 = JsonStr(resource, "md5");
+                    if (md5.Length == 0)
+                    {
+                        md5 = JsonStr(root, "md5");
+                    }
+
                     foreach (string name in HighResTemplates)
                     {
                         if (budget.IsCancellationRequested)
@@ -444,7 +451,7 @@ internal static class DesktopNotificationService
                             continue;
                         }
 
-                        byte[]? plain = await ImImageCache.ResolveBytesAsync(url, skey, budget.Token);
+                        byte[]? plain = await ImImageCache.ResolveBytesAsync(url, skey, budget.Token, md5);
                         if (plain is null)
                         {
                             continue;

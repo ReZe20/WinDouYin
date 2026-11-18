@@ -49,7 +49,7 @@ public sealed class MessageSearchHit(
 /// 分享卡读 <c>cover_url</c>。表情与分享是公开图，直接交给图片管线；图片那一路要
 /// <see cref="ImImageCache"/> 先下回来解 AES-GCM。
 /// </summary>
-public readonly record struct ImThumb(string Url, string Skey, bool Encrypted)
+public readonly record struct ImThumb(string Url, string Skey, bool Encrypted, string Md5 = "")
 {
     public static readonly ImThumb Empty = new(string.Empty, string.Empty, false);
 }
@@ -146,11 +146,12 @@ public sealed class HistoryMediaItem : INotifyPropertyChanged
         await DecryptGate.WaitAsync().ConfigureAwait(true);
         try
         {
-            byte[]? plain = await ImImageCache.ResolveBytesAsync(_thumb.Url, _thumb.Skey, CancellationToken.None);
+            byte[]? plain = await ImImageCache.ResolveBytesAsync(
+                _thumb.Url, _thumb.Skey, CancellationToken.None, _thumb.Md5);
             if (plain is { Length: > 0 })
             {
                 SetThumbnail(ImageDiskCache.DecodeBytes(
-                    plain, DecodeWidth, ImImageCache.CacheKeyOf(_thumb.Url, _thumb.Skey)));
+                    plain, DecodeWidth, ImImageCache.CacheKeyOf(_thumb.Url, _thumb.Skey, _thumb.Md5)));
             }
         }
         finally
@@ -1060,6 +1061,10 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     /// 见 <see cref="ImImageCrypto"/> 那段实测。</summary>
     public string PhotoSkey { get; private set; } = string.Empty;
 
+    /// <summary>正文里的内容 md5（<c>resource_url.md5</c>，缺了退顶层 <c>md5</c>）。
+    /// 缓存拿它当去重身份：同一张图换了 skey/签名地址也只占一份密文。空串＝老报文，退回 path+skey。</summary>
+    public string PhotoMd5 { get; private set; } = string.Empty;
+
     public Visibility PhotoVisibility { get; private set; } = Visibility.Collapsed;
 
     /// <summary>图片按原图比例预留的显示尺寸（已夹进 232×300 框）；NaN = 上游没给宽高。</summary>
@@ -1198,6 +1203,7 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
                     PhotoSourceUrl = PhotoUrl(root);
                     PhotoDisplayUrl = PhotoDisplayUrlOf(root);
                     PhotoSkey = StrIn(root, "resource_url", "skey");
+                    PhotoMd5 = Md5Of(root);
                     (double photoWidth, double photoHeight) = SizeIn(root, "resource_url");
                     (PhotoWidth, PhotoHeight) = MessageRow.Fit(photoWidth, photoHeight, 232, 300);
                     if (double.IsNaN(PhotoWidth))
@@ -1362,15 +1368,15 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     /// 后台把一条加密图取回、解开、落盘，再把这一格从占位换成解出来的那张。
     /// 取不到或解不开就留在"[图片]"那一格，不自己重试第二发（同一发地址再要一次多半还是不行）。
     /// </summary>
-    private async Task FillPhotoAsync(string url, string skey)
+    private async Task FillPhotoAsync(string url, string skey, string md5)
     {
         long startedAt = Environment.TickCount64;
-        byte[]? plain = await ImImageCache.ResolveBytesAsync(url, skey, CancellationToken.None);
+        byte[]? plain = await ImImageCache.ResolveBytesAsync(url, skey, CancellationToken.None, md5);
         if (plain is null && url != PhotoSourceUrl && PhotoSourceUrl.Length > 0)
         {
             // large/medium 那一档万一没解出来（签名或密钥对不上），退回原图链再试一次；
             // 原图几 MB，只有失败这一路才付这个代价。
-            plain = await ImImageCache.ResolveBytesAsync(PhotoSourceUrl, skey, CancellationToken.None);
+            plain = await ImImageCache.ResolveBytesAsync(PhotoSourceUrl, skey, CancellationToken.None, md5);
         }
 
         if (plain is null)
@@ -1389,7 +1395,7 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         }
 
         ImageSource? decoded = ImageDiskCache.DecodeBytes(
-            plain, PhotoDecodeWidth, ImImageCache.CacheKeyOf(url, skey));
+            plain, PhotoDecodeWidth, ImImageCache.CacheKeyOf(url, skey, md5));
         if (decoded is null)
         {
             return;
@@ -1464,7 +1470,7 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
 
             try
             {
-                await row.FillPhotoAsync(row.PhotoDisplayUrl, row.PhotoSkey);
+                await row.FillPhotoAsync(row.PhotoDisplayUrl, row.PhotoSkey, row.PhotoMd5);
             }
             catch
             {
@@ -1548,7 +1554,8 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
 
                 case 27:
                     // 分类网格只画 220px，取 large/medium 就够；origin 那几 MB 是给下载用的。
-                    return (new ImThumb(PhotoDisplayUrlOf(root), StrIn(root, "resource_url", "skey"), true), string.Empty);
+                    return (new ImThumb(
+                        PhotoDisplayUrlOf(root), StrIn(root, "resource_url", "skey"), true, Md5Of(root)), string.Empty);
 
                 case 8 or 77:
                     return (new ImThumb(UrlOf(root, "cover_url"), string.Empty, false),
@@ -1667,6 +1674,13 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         root.TryGetProperty(holder, out JsonElement inner) && inner.ValueKind == JsonValueKind.Object
             ? Str(inner, name)
             : string.Empty;
+
+    /// <summary>图片正文里的内容 md5（<c>resource_url.md5</c> 优先，缺了退顶层 <c>md5</c>）。</summary>
+    private static string Md5Of(JsonElement root)
+    {
+        string md5 = StrIn(root, "resource_url", "md5");
+        return md5.Length > 0 ? md5 : Str(root, "md5");
+    }
 
     /// <summary>读一枚 id：官方那批是 19 位**字符串**，早年那批是**纯数字**，两种都得认。
     /// 数字走 <see cref="JsonElement.GetRawText"/> 而不是 GetInt64/GetDouble：这条链上见过 19 位数字，

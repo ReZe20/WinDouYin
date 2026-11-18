@@ -289,12 +289,23 @@ public static class ImImageCache
     private static readonly object PurgeGate = new();
     private static string _purgedRoot = string.Empty;
 
+    /// <summary>老键（path + skey）换成内容 md5 后的一次性清目录标记。</summary>
+    private const string KeyMigrationMarker = ".keys-v3";
+
+    private static int _keyMigrationStarted;
+
     /// <summary>
     /// 把一条加密图地址变成**已解密字节**：缓存也是密文，读出来在后台解密；
     /// 地址空、没钥匙（那本来就不是密文）、取不到或解不开都回 null，调用方退回占位。
     /// 不再往盘上写明文图片。
+    /// <para>
+    /// <paramref name="md5Hex"/> 是报文里的内容 md5（<c>resource_url.md5</c>）：给了就按"同一张图"认身份，
+    /// 同一张图在不同消息里换了 skey、换了签名地址也只占一份；没给才退回老的「path + skey」。
+    /// 注意它是**原图**的 md5，缓存里可能落的是 large/medium 转码，所以只当身份用、不校验字节。
+    /// </para>
     /// </summary>
-    public static async Task<byte[]?> ResolveBytesAsync(string url, string skeyHex, CancellationToken ct)
+    public static async Task<byte[]?> ResolveBytesAsync(
+        string url, string skeyHex, CancellationToken ct, string md5Hex = "")
     {
         if (url.Length == 0 || !ImImageCrypto.HasKey(skeyHex))
         {
@@ -302,8 +313,11 @@ public static class ImImageCache
         }
 
         EnsureLegacyPurged();
-        string path = PathOf(url, skeyHex);
-        if (MemoryGet(HashOf(url, skeyHex)) is { } warm)
+        EnsureKeysMigrated();
+
+        string key = HashOf(url, skeyHex, md5Hex);
+        string path = PathOf(key);
+        if (MemoryGet(key) is { } warm)
         {
             return warm;
         }
@@ -313,7 +327,7 @@ public static class ImImageCache
             byte[]? cached = await Task.Run(() => ReadEncrypted(path), ct).ConfigureAwait(false);
             if (cached is not null)
             {
-                MemoryPut(HashOf(url, skeyHex), cached);
+                MemoryPut(key, cached);
                 return cached;
             }
 
@@ -331,8 +345,10 @@ public static class ImImageCache
             byte[]? plain = ImImageCrypto.Decrypt(payload, skeyHex);
             if (plain is not null)
             {
+                // 键是报文里的**原图** md5，缓存里落的却可能是 large/medium 那档转码——
+                // 两者字节不同，所以这里不做内容校验：键只当"同一张图"的身份用。
                 await Task.Run(() => SaveEncrypted(path, plain), ct).ConfigureAwait(false);
-                MemoryPut(HashOf(url, skeyHex), plain);
+                MemoryPut(key, plain);
             }
 
             return plain;
@@ -345,15 +361,14 @@ public static class ImImageCache
         }
     }
 
-    private static string PathOf(string url, string skeyHex) =>
-        Path.Combine(FolderPath, HashOf(url, skeyHex) + ".imgc");
+    private static string PathOf(string key) => Path.Combine(FolderPath, key + ".imgc");
 
     /// <summary>
     /// 这张私信图的稳定键（与磁盘文件名同一个哈希）。界面拿它当已解码位图的内存键，
     /// 换签名地址、重建行都不会变，同一张图只解一次。
     /// </summary>
-    public static string CacheKeyOf(string url, string skeyHex) =>
-        url.Length == 0 || !ImImageCrypto.HasKey(skeyHex) ? string.Empty : HashOf(url, skeyHex);
+    public static string CacheKeyOf(string url, string skeyHex, string md5Hex = "") =>
+        url.Length == 0 || !ImImageCrypto.HasKey(skeyHex) ? string.Empty : HashOf(url, skeyHex, md5Hex);
 
     private static byte[]? ReadEncrypted(string path)
     {
@@ -413,6 +428,74 @@ public static class ImImageCache
         _ = Task.Run(() => PurgeLegacy(root));
     }
 
+    /// <summary>
+    /// 一次性清掉老口径的缓存（文件名是 path+skey 的哈希）。换成内容 md5 当键以后，
+    /// 老文件再也对不上任何一次查询，留着只会白占盘（实测 40 个 / 48.98 MB）；这里整目录清一次，
+    /// 下次打开会话按需重建。标记写进目录里，之后不再扫。
+    /// </summary>
+    private static void EnsureKeysMigrated()
+    {
+        if (Interlocked.Exchange(ref _keyMigrationStarted, 1) != 0)
+        {
+            return;
+        }
+
+        _ = Task.Run(ResetLegacyKeys);
+    }
+
+    private static void ResetLegacyKeys()
+    {
+        try
+        {
+            if (!Directory.Exists(FolderPath))
+            {
+                return;
+            }
+
+            string marker = Path.Combine(FolderPath, KeyMigrationMarker);
+            if (File.Exists(marker))
+            {
+                return;
+            }
+
+            long bytes = 0;
+            int removed = 0;
+            int failed = 0;
+            foreach (string file in Directory.EnumerateFiles(FolderPath)
+                .Where(static f => f.EndsWith(".imgc", StringComparison.OrdinalIgnoreCase)
+                    || f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)))
+            {
+                try
+                {
+                    long size = new FileInfo(file).Length;
+                    File.Delete(file);
+                    bytes += size;
+                    removed++;
+                }
+                catch
+                {
+                    failed++;   // 正被读/占用的留给下一轮
+                }
+            }
+
+            if (failed == 0)
+            {
+                // 上一版（按内容 md5 改名）留下的标记也没用了，一并清掉。
+                TryDelete(Path.Combine(FolderPath, ".keys-v2"));
+                File.WriteAllText(marker, DateTimeOffset.UtcNow.ToString("O"));
+            }
+
+            if (removed > 0)
+            {
+                MfLog.Write($"[im-images] 旧键缓存已清 · {removed} 个 · {bytes / 1024.0 / 1024.0:F2} MB（失败 {failed}）");
+            }
+        }
+        catch
+        {
+            // 清理失败不影响读图，下次启动再来
+        }
+    }
+
     private static void PurgeLegacy(string root)
     {
         try
@@ -466,21 +549,32 @@ public static class ImImageCache
         _ => ".img",
     };
 
-    private static string HashOf(string url, string skeyHex)
+    private static string HashOf(string url, string skeyHex, string md5Hex)
     {
-        // 图床签名只换 query，host 也会轮换；盘上的键只认对象 path + skey。
-        // 否则同一张图在每次重读历史时都会落一份新密文，缓存永远不命中。
-        string identity = url;
-        if (Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+        string identity;
+        if (IsMd5(md5Hex))
         {
-            identity = uri.AbsolutePath.TrimStart('/');
-            if (identity.StartsWith("obj/", StringComparison.Ordinal))
+            // 内容身份：同一张图换了 skey、换了签名地址都落到同一个键，只存一份。
+            // 文件名不直接用 md5，再哈希一道——不让"手里有一张图"的人确认这台机器上有没有它。
+            identity = "md5:" + md5Hex;
+        }
+        else
+        {
+            // 老口径（报文没带 md5 时兜底）：签名只换 query、host 会轮换，只认对象 path + skey。
+            identity = url;
+            if (Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
             {
-                identity = identity[4..];
+                identity = uri.AbsolutePath.TrimStart('/');
+                if (identity.StartsWith("obj/", StringComparison.Ordinal))
+                {
+                    identity = identity[4..];
+                }
             }
+
+            identity += "|" + skeyHex;
         }
 
-        byte[] raw = SHA256.HashData(Encoding.UTF8.GetBytes(identity + "|" + skeyHex));
+        byte[] raw = SHA256.HashData(Encoding.UTF8.GetBytes(identity));
         var sb = new StringBuilder(raw.Length * 2);
         foreach (byte b in raw)
         {
@@ -488,5 +582,23 @@ public static class ImImageCache
         }
 
         return sb.ToString();
+    }
+
+    private static bool IsMd5(string value)
+    {
+        if (value.Length != 32)
+        {
+            return false;
+        }
+
+        foreach (char ch in value)
+        {
+            if (!Uri.IsHexDigit(ch))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
