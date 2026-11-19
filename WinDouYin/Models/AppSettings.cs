@@ -262,6 +262,14 @@ public class AppSettings
     public string StageBackdropImageMode { get; set; } = "Uniform";
 
     /// <summary>
+    /// 播放页背景板的主题档（只影响背景板这一层，不动应用主题）：取值见 <see cref="AppThemes.AppDefaultChoices"/>，
+    /// 默认 <c>Default</c>＝跟随应用。浅色/深色档给 <c>StageBackdropLayer</c> 设元素级 <c>RequestedTheme</c>，
+    /// 让各档的官方 <c>ThemeResource</c> 画刷按对应明暗解析——背景板仍只用官方预设，不掺纯色。
+    /// 档位是「跟随窗口」时没有画刷可解析，那一档改由兜底实底（同样是官方实底画刷）顶上。
+    /// </summary>
+    public string StageBackdropTheme { get; set; } = "Default";
+
+    /// <summary>
     /// 播放页右侧那条 26 宽的带显示什么，取值见 <see cref="PlaylistEdgeModes.Choices"/> 的 Tag：
     /// <c>List</c>＝视频列表刻度条（默认，加这枚设置之前的样子）、<c>Buttons</c>＝上下按钮、<c>Off</c>＝关闭。
     /// 消费方是四个播放页的 <c>PlaylistSplit</c>：Pane 开合与两层内容的可见性都按它 x:Bind，改完立刻生效。

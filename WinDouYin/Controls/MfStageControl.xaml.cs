@@ -6492,19 +6492,24 @@ public sealed partial class MfStageControl : UserControl
             Opacity = _danmakuOpacity,
         };
 
-        // 自己的弹幕：文字外再套一圈高亮框（抖音红描边 + 红轻底），活视频里一眼认出是自己刚发的；
-        // 别人的就是裸字。壳里的文字单独留一份引用：悬停变色、改字号都落在它身上（Border 没有 Foreground）。
+        // 背景板实际是浅色时（应用主题浅色，或自定义下背景板显式设浅色），白字压在亮底上几乎看不见：
+        // 给别人的弹幕垫一层深色底。深色背景板保持原来的白字裸字观感，不加任何底。
+        // 自己的弹幕：文字外再套一圈高亮框（抖音红描边 + 红轻底），活视频里一眼认出是自己刚发的。
+        // 壳里的文字单独留一份引用：悬停变色、改字号都落在它身上（Border 没有 Foreground）。
+        bool lightBackdrop = Settings.IsStageBackdropLight;
         FrameworkElement view = label;
-        if (mine)
+        if (mine || lightBackdrop)
         {
             view = new Border
             {
                 Child = label,
-                BorderBrush = new SolidColorBrush(DanmakuAccent),
-                BorderThickness = new Thickness(2),
-                CornerRadius = new CornerRadius(10),
-                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x40, 0xFE, 0x2C, 0x55)),
-                Padding = new Thickness(8, 0, 8, 2),
+                BorderBrush = mine ? new SolidColorBrush(DanmakuAccent) : null,
+                BorderThickness = mine ? new Thickness(2) : new Thickness(0),
+                CornerRadius = new CornerRadius(mine ? 10 : 6),
+                Background = new SolidColorBrush(mine
+                    ? Windows.UI.Color.FromArgb(0x40, 0xFE, 0x2C, 0x55)
+                    : Windows.UI.Color.FromArgb(0x99, 0x00, 0x00, 0x00)),
+                Padding = mine ? new Thickness(8, 0, 8, 2) : new Thickness(6, 0, 6, 2),
             };
         }
 

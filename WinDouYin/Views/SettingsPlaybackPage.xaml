@@ -351,6 +351,7 @@
                                                               BackdropColor="{x:Bind ViewModel.AppSettingsVM.StageBackdropColor, Mode=OneWay}"
                                                               BackdropImage="{x:Bind ViewModel.AppSettingsVM.StageBackdropImageSource, Mode=OneWay}"
                                                               BackdropImageMode="{x:Bind ViewModel.AppSettingsVM.StageBackdropImageMode, Mode=OneWay}"
+                                                              BackdropTheme="{x:Bind ViewModel.AppSettingsVM.EffectiveStageBackdropTheme, Mode=OneWay}"
                                                               CornerRadius="4" />
                                 <Border Width="14"
                                         Height="34"

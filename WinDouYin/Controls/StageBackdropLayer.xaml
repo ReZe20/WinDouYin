@@ -26,6 +26,13 @@
            · 实底   #202020 / #F3F3F3、#1C1C1C / #EEEEEE、#282828 / #F9F9F9、#2C2C2C / #FFFFFF
            · 亚克力 薄（TintOpacity 0.15）、浓（0.5）、强调色（TintOpacity 0.8，跟系统强调色）  -->
     <Grid x:Name="Sheets">
+        <!-- 主题兜底：档位是「跟随窗口」时这一层什么都不铺（透出主窗亚克力），没有画刷可供主题解析；
+             一旦把背景板主题强制成浅色/深色，就用官方实底画刷顶一块，让那枚设置真的看得见。
+             仍是官方预设画刷，不掺纯色。 -->
+        <Border x:Name="ThemeFallbackSheet"
+                Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                Visibility="Collapsed" />
+
         <!-- 纯色：颜色不写死，由 BackdropColor（默认黑）灌进一支 SolidColorBrush，见后台 ApplyBackdropColor。
              这一档要的就是"不吃主题、不吃壁纸"的沉浸底，跟着主题翻反倒不是它。 -->
         <Border x:Name="CustomSheet" Tag="Custom" Visibility="Collapsed" />

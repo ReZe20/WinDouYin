@@ -193,6 +193,9 @@
   <data name="Settings_VideoTitleTheme.Header" xml:space="preserve">
     <value>选择视频播放页标题栏主题</value>
   </data>
+  <data name="Settings_StageBackdropTheme.Header" xml:space="preserve">
+    <value>选择视频播放页背景板主题</value>
+  </data>
   <data name="Settings_VideoTitleThemeFollowApp" xml:space="preserve">
     <value>跟随系统</value>
   </data>

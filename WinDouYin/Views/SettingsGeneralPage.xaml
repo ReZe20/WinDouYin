@@ -101,6 +101,16 @@
                                       SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedVideoTitleTheme, Mode=TwoWay}"
                                       ItemTemplate="{StaticResource ThemeItemTemplate}" />
                         </controls:SettingsCard>
+
+                        <!-- 视频背景板主题：跟随系统 / 浅色 / 深色，与上面两项同款下拉。
+                             浅色主题下背景板透出亮底、白字弹幕看不清时选「深色」即切纯黑。
+                             与「播放与缓存 → 播放页背景板」是同一份设置，两处联动。 -->
+                        <controls:SettingsCard x:Uid="Settings_StageBackdropTheme">
+                            <ComboBox MinWidth="150"
+                                      ItemsSource="{x:Bind ViewModel.AppSettingsVM.StageBackdropThemeOptions}"
+                                      SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedStageBackdropTheme, Mode=TwoWay}"
+                                      ItemTemplate="{StaticResource ThemeItemTemplate}" />
+                        </controls:SettingsCard>
                     </controls:SettingsExpander.Items>
                 </controls:SettingsExpander>
             </Grid>

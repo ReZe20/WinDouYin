@@ -45,6 +45,7 @@ public partial class SettingsViewModel
         nameof(AppSettingsViewModel.StageBackdropColor),
         nameof(AppSettingsViewModel.StageBackdropImage),
         nameof(AppSettingsViewModel.StageBackdropImageMode),
+        nameof(AppSettingsViewModel.StageBackdropTheme),
         nameof(AppSettingsViewModel.PlaylistEdgeMode),
         nameof(AppSettingsViewModel.QualityKey),
         nameof(AppSettingsViewModel.QualityFallback),
