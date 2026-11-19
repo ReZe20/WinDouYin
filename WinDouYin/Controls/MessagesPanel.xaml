@@ -126,6 +126,7 @@
                             Background="Transparent"
                             HorizontalAlignment="{x:Bind AttachmentAlign}">
                         <controls:AnimatedSticker Url="{x:Bind StickerUrl}"
+                                                  HostKey="messages"
                                                   Width="{x:Bind StickerWidth}"
                                                   Height="{x:Bind StickerHeight}"
                                                   MaxWidth="140"
@@ -1245,16 +1246,49 @@
                                         <SelectorBarItem x:Name="TrendingStickerTab" x:Uid="Messages_TrendingStickerTab" Tapped="OnPickerTabItemTapped" />
                                         <SelectorBarItem x:Name="SearchStickerTab" x:Uid="Messages_SearchStickerTab" Tapped="OnPickerTabItemTapped" />
                                     </SelectorBar>
-                                    <Grid Grid.Row="3">
+                                    <Grid x:Name="PickerContentHost" Grid.Row="3">
                                         <ScrollViewer x:Name="EmojiPane"
                                                       VerticalScrollBarVisibility="Auto"
                                                       Padding="0,0,8,0">
-                                            <StackPanel x:Name="EmojiHost" />
+                                            <ScrollViewer.RenderTransform>
+                                                <TranslateTransform x:Name="EmojiPaneShift" />
+                                            </ScrollViewer.RenderTransform>
+                                            <ItemsRepeater x:Name="EmojiRepeater">
+                                                <ItemsRepeater.Layout>
+                                                    <UniformGridLayout MinItemWidth="34"
+                                                                       MinItemHeight="34"
+                                                                       MinRowSpacing="2"
+                                                                       MinColumnSpacing="2"
+                                                                       ItemsStretch="Fill"
+                                                                       MaximumRowsOrColumns="8" />
+                                                </ItemsRepeater.Layout>
+                                                <ItemsRepeater.ItemTemplate>
+                                                    <DataTemplate x:DataType="controls:EmojiTile">
+                                                        <Button Height="34"
+                                                                Padding="0"
+                                                                Background="Transparent"
+                                                                BorderThickness="0"
+                                                                HorizontalContentAlignment="Center"
+                                                                VerticalContentAlignment="Center"
+                                                                ToolTipService.ToolTip="{x:Bind Code}"
+                                                                Tag="{x:Bind Item}"
+                                                                Click="OnEmojiTileClick">
+                                                            <Image Width="24"
+                                                                   Height="24"
+                                                                   Stretch="Uniform"
+                                                                   Source="{x:Bind Image}" />
+                                                        </Button>
+                                                    </DataTemplate>
+                                                </ItemsRepeater.ItemTemplate>
+                                            </ItemsRepeater>
                                         </ScrollViewer>
 
                                         <Grid x:Name="StickerPane"
                                               Visibility="Collapsed"
                                               RowSpacing="4">
+                                            <Grid.RenderTransform>
+                                                <TranslateTransform x:Name="StickerPaneShift" />
+                                            </Grid.RenderTransform>
                                             <Grid.RowDefinitions>
                                                 <RowDefinition Height="*" />
                                                 <RowDefinition Height="Auto" />
@@ -1294,10 +1328,20 @@
                                                                     </Button.ContextFlyout>
                                                                     <StackPanel Spacing="2"
                                                                                 HorizontalAlignment="Center">
-                                                                        <Image Source="{x:Bind Image}"
-                                                                               Width="58"
-                                                                               Height="58"
-                                                                               Stretch="Uniform" />
+                                                                        <Grid Width="58"
+                                                                              Height="58">
+                                                                            <Image Source="{x:Bind Image}"
+                                                                                   Width="58"
+                                                                                   Height="58"
+                                                                                   Stretch="Uniform"
+                                                                                   Visibility="{x:Bind StaticVisibility}" />
+                                                                            <controls:AnimatedSticker Url="{x:Bind AnimationUrl}"
+                                                                                  HostKey="messages-picker"
+                                                                                                      Width="58"
+                                                                                                      Height="58"
+                                                                                                      DecodePixelSize="96"
+                                                                                                      Visibility="{x:Bind AnimatedVisibility}" />
+                                                                        </Grid>
                                                                         <TextBlock Text="{x:Bind DisplayName, Mode=OneWay}"
                                                                                    FontSize="11"
                                                                                    MaxWidth="68"

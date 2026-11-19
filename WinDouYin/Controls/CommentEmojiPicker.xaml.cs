@@ -1,12 +1,12 @@
 using System.Collections.ObjectModel;
-using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Media.Animation;
+using Windows.Foundation;
 using Windows.System;
 using WinDouYin.Contracts;
 using WinDouYin.Service;
@@ -22,9 +22,6 @@ namespace WinDouYin.Controls;
 /// </summary>
 public sealed partial class CommentEmojiPicker : UserControl
 {
-    /// <summary>表情格每行几枚（八等分 Grid，不用横 StackPanel：定宽那版右边会空出一截落在滚动条脚下）。</summary>
-    private const int EmojiPerRow = 8;
-
     /// <summary>搜索框停手多久算提交一次（与私信那枚同值）。</summary>
     private const int SearchDebounceMs = 150;
 
@@ -35,12 +32,11 @@ public sealed partial class CommentEmojiPicker : UserControl
     /// <summary>面板实高比"内容高度"多出来的那截＝白条 + 搜索框 + 三道 RowSpacing。</summary>
     private const double Chrome = BarRow + SearchRow + RowGap * 3;
 
-    private readonly Dictionary<string, ImageSource> _emojiImages = new(StringComparer.Ordinal);
-
     private bool _emojiBuilt;
     private bool _loading;
     private SelectorBarItem? _renderedTab;
     private bool _pickerSetting;
+    private Storyboard? _tabMotion;
     private StickerSource _source = StickerSource.Trending;
     private string _keyword = string.Empty;
 
@@ -52,7 +48,11 @@ public sealed partial class CommentEmojiPicker : UserControl
     private double _dragStartY;
     private double _dragStartHeight;
 
-    public CommentEmojiPicker() => InitializeComponent();
+    public CommentEmojiPicker()
+    {
+        InitializeComponent();
+        TabContentHost.SizeChanged += (_, _) => UpdateTabClip();
+    }
 
     /// <summary>贴纸格的数据源（x:Bind 过去；集合本体一次建好不换，只增删）。</summary>
     public ObservableCollection<StickerItem> Items { get; } = [];
@@ -141,11 +141,13 @@ public sealed partial class CommentEmojiPicker : UserControl
     {
         // 这枚弹层的 Opened 已被本处理器占住，主题补色写在最前面
         App.ApplyFlyoutTheme(sender!, e);
+        AnimatedSticker.SetHostSuspended("comments", false);
         await SelectTabAsync(TabFromSettings(Settings()), remember: false);
     }
 
     private void OnPickerFlyoutClosed(object? sender, object e)
     {
+        AnimatedSticker.SetHostSuspended("comments", true);
         _debounce?.Stop();
         _renameAnchor = null;
     }
@@ -219,6 +221,10 @@ public sealed partial class CommentEmojiPicker : UserControl
     /// 挡回去，同一拍只刷一遍；<see cref="_renderedTab"/> 是第二道夹，管事件晚一拍才抬的情况。</summary>
     private async Task SelectTabAsync(SelectorBarItem tab, bool remember)
     {
+        SelectorBarItem? previous = _renderedTab;
+        bool animate = previous is not null;
+        bool forward = TabIndex(tab) >= TabIndex(previous ?? EmojiTab);
+
         _pickerSetting = true;
         try
         {
@@ -235,14 +241,94 @@ public sealed partial class CommentEmojiPicker : UserControl
             RememberTab(tab);
         }
 
-        await RenderTabAsync(tab);
+        await RenderTabAsync(tab, animate, forward);
     }
 
-    private async Task RenderTabAsync(SelectorBarItem tab)
+    private int TabIndex(SelectorBarItem tab)
+    {
+        if (ReferenceEquals(tab, EmojiTab))
+        {
+            return 0;
+        }
+
+        if (ReferenceEquals(tab, RecentStickerTab))
+        {
+            return 1;
+        }
+
+        if (ReferenceEquals(tab, FavoriteStickerTab))
+        {
+            return 2;
+        }
+
+        if (ReferenceEquals(tab, TrendingStickerTab))
+        {
+            return 3;
+        }
+
+        return ReferenceEquals(tab, SearchStickerTab) ? 4 : 0;
+    }
+
+    private void ResetTabMotion()
+    {
+        _tabMotion?.Stop();
+        _tabMotion = null;
+        EmojiPane.Opacity = 1;
+        StickerPane.Opacity = 1;
+        EmojiPaneShift.X = 0;
+        StickerPaneShift.X = 0;
+    }
+
+    private void UpdateTabClip()
+    {
+        if (TabContentHost.ActualWidth <= 0 || TabContentHost.ActualHeight <= 0)
+        {
+            return;
+        }
+
+        TabContentHost.Clip = new RectangleGeometry
+        {
+            Rect = new Rect(0, 0, TabContentHost.ActualWidth, TabContentHost.ActualHeight),
+        };
+    }
+
+    private async Task RenderTabAsync(SelectorBarItem tab, bool animate, bool forward)
     {
         bool emoji = ReferenceEquals(tab, EmojiTab);
-        EmojiPane.Visibility = emoji ? Visibility.Visible : Visibility.Collapsed;
-        StickerPane.Visibility = emoji ? Visibility.Collapsed : Visibility.Visible;
+        FrameworkElement incoming = emoji ? EmojiPane : StickerPane;
+        FrameworkElement outgoing = emoji ? StickerPane : EmojiPane;
+        bool crossFade = animate && outgoing.Visibility == Visibility.Visible;
+
+        ResetTabMotion();
+        incoming.Visibility = Visibility.Visible;
+        if (crossFade)
+        {
+            UpdateTabClip();
+            _tabMotion = TabPaneMotion.Slide(
+                incoming,
+                TabPaneMotion.ShiftOf(incoming),
+                outgoing,
+                TabPaneMotion.ShiftOf(outgoing),
+                TabContentHost.ActualWidth,
+                forward);
+            _tabMotion.Begin();
+        }
+        else
+        {
+            outgoing.Visibility = Visibility.Collapsed;
+            if (animate)
+            {
+                _tabMotion = TabPaneMotion.Refresh(
+                    incoming,
+                    TabPaneMotion.ShiftOf(incoming),
+                    forward);
+                _tabMotion.Begin();
+            }
+        }
+
+        // 贴纸容器 Collapsed 不会触发 AnimatedSticker 的 Unloaded；
+        // 切到表情页签时点名停表，切回来再恢复。
+        AnimatedSticker.SetHostSuspended("comments", emoji);
         if (emoji)
         {
             await ShowEmojiAsync();
@@ -353,61 +439,27 @@ public sealed partial class CommentEmojiPicker : UserControl
             ? EmojiCatalog.List
             : [.. EmojiCatalog.List.Where(e => e.Code.Contains(word, StringComparison.OrdinalIgnoreCase))];
 
-        BuildEmojiRows(hits);
+        ShowEmojiTiles(hits);
         SetPickerStatus(word.Length > 0 && hits.Count == 0 ? $"没有名字里有「{word}」的表情" : string.Empty);
     }
 
-    private void BuildEmojiRows(IReadOnlyList<EmojiItem> list)
+    private void ShowEmojiTiles(IReadOnlyList<EmojiItem> list)
     {
-        EmojiHost.Children.Clear();
-        var rows = new StackPanel { Spacing = 2 };
-        Grid? row = null;
-        for (int i = 0; i < list.Count; i++)
+        var tiles = new List<EmojiTile>(list.Count);
+        foreach (EmojiItem emoji in list)
         {
-            if (i % EmojiPerRow == 0)
-            {
-                row = new Grid { ColumnSpacing = 2 };
-                for (int c = 0; c < EmojiPerRow; c++)
-                {
-                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                }
-
-                rows.Children.Add(row);
-            }
-
-            EmojiItem emoji = list[i];
-            var button = new Button
-            {
-                Height = 34,
-                Padding = new Thickness(0),
-                Background = new SolidColorBrush(Colors.Transparent),
-                BorderThickness = new Thickness(0),
-                Content = new Image
-                {
-                    Width = 24,
-                    Height = 24,
-                    Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
-                    Source = ImageOf(emoji.ImageUrl),
-                },
-            };
-            ToolTipService.SetToolTip(button, emoji.Code);
-            button.Click += (_, _) => EmojiPicked?.Invoke(this, emoji);
-            Grid.SetColumn(button, i % EmojiPerRow);
-            row!.Children.Add(button);
+            tiles.Add(new EmojiTile(emoji));
         }
 
-        EmojiHost.Children.Add(rows);
+        EmojiRepeater.ItemsSource = tiles;
     }
 
-    private ImageSource ImageOf(string url)
+    private void OnEmojiTileClick(object sender, RoutedEventArgs e)
     {
-        if (!_emojiImages.TryGetValue(url, out ImageSource? image))
+        if (sender is Button { Tag: EmojiItem emoji })
         {
-            image = new BitmapImage(new Uri(url));
-            _emojiImages[url] = image;
+            EmojiPicked?.Invoke(this, emoji);
         }
-
-        return image;
     }
 
     private void SetPickerStatus(string text)
@@ -481,7 +533,8 @@ public sealed partial class CommentEmojiPicker : UserControl
     /// 私信那枚也吃这一本，所以两边看到的是同一叠。</summary>
     private static IReadOnlyList<ImSticker> LocalRecent() =>
         [.. ImRecentStickerStore.Snapshot().Select(e => new ImSticker(
-            e.Id, e.Name, e.Uri, [e.Url], e.Width, e.Height, e.Animated))];
+            e.Id, e.Name, e.Uri, [e.Url], e.Width, e.Height, e.Animated,
+            AnimateUrlList: e.AnimateUrl.Length > 0 ? [e.AnimateUrl] : null))];
 
     /// <summary>自己起的名字服务端根本不知道：本机那一叠先摆上，再问官方、按 id 去重。</summary>
     private async Task<IReadOnlyList<ImSticker>> SearchAsync()
@@ -495,7 +548,9 @@ public sealed partial class CommentEmojiPicker : UserControl
         var list = new List<ImSticker>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (ImSticker local in ImStickerNameStore.Search(_keyword)
-                     .Select(e => new ImSticker(e.Id, e.Name, e.Uri, [e.Url], e.Width, e.Height, e.Animated)))
+                     .Select(e => new ImSticker(
+                         e.Id, e.Name, e.Uri, [e.Url], e.Width, e.Height, e.Animated,
+                         AnimateUrlList: e.AnimateUrl.Length > 0 ? [e.AnimateUrl] : null)))
         {
             if (seen.Add(local.Id))
             {
@@ -628,7 +683,8 @@ public sealed partial class CommentEmojiPicker : UserControl
             sticker.Width,
             sticker.Height,
             sticker.Animated,
-            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            sticker.AnimateUrl));
 
         foreach (StickerItem row in Items)
         {

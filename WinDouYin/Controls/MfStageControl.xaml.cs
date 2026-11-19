@@ -5922,9 +5922,6 @@ public sealed partial class MfStageControl : UserControl
         Toast(on ? "弹幕已开" : "弹幕已关");
     }
 
-    /// <summary>表情格子里一行摆几个。</summary>
-    private const int EmojiPerRow = 8;
-
     /// <summary>插进正文的表情图边长（DIP）与它高出基线多少（见 InsertImage 的 ascent）。</summary>
     private const int EmojiSize = 18;
     private const int EmojiAscent = 14;
@@ -5966,7 +5963,7 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _emojiBuilt = true;
-        EmojiHost.Children.Add(BuildEmojiRows(list, DanmakuInput));
+        ShowEmojiTiles(list);
         MfLog.Write($"app: 表情面板 {list.Count} 个");
     }
 
@@ -6002,40 +5999,23 @@ public sealed partial class MfStageControl : UserControl
         }
     }
 
-    /// <summary>把表情摆成每行 8 个的格子：每个是一枚无边框小按钮，点一下把表情插进目标输入框。</summary>
-    private Panel BuildEmojiRows(IReadOnlyList<EmojiItem> list, RichEditBox target)
+    private void ShowEmojiTiles(IReadOnlyList<EmojiItem> list)
     {
-        var rows = new StackPanel { Spacing = 2 };
-        StackPanel? row = null;
-        for (int i = 0; i < list.Count; i++)
+        var tiles = new List<EmojiTile>(list.Count);
+        foreach (EmojiItem emoji in list)
         {
-            if (i % EmojiPerRow == 0)
-            {
-                row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-                rows.Children.Add(row);
-            }
-
-            EmojiItem emoji = list[i];
-            var button = new Button
-            {
-                Width = 34,
-                Height = 34,
-                Padding = new Thickness(0),
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                BorderThickness = new Thickness(0),
-                Content = new Image
-                {
-                    Width = 24,
-                    Height = 24,
-                    Source = new BitmapImage(new Uri(emoji.ImageUrl)),
-                },
-            };
-            ToolTipService.SetToolTip(button, emoji.Code);
-            button.Click += (_, _) => _ = InsertEmojiAsync(emoji, target);
-            row!.Children.Add(button);
+            tiles.Add(new EmojiTile(emoji));
         }
 
-        return rows;
+        EmojiRepeater.ItemsSource = tiles;
+    }
+
+    private void OnDanmakuEmojiTileClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: EmojiItem emoji })
+        {
+            _ = InsertEmojiAsync(emoji, DanmakuInput);
+        }
     }
 
     /// <summary>

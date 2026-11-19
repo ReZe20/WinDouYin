@@ -52,7 +52,8 @@ public static class ImStickerNameStore
         int Width,
         int Height,
         bool Animated,
-        long AtUnixMs);
+        long AtUnixMs,
+        string AnimateUrl = "");
 
     /// <summary>切本子（登录/换号/退出，跟另外两本账一处叫）。同号重复调是空操作；换号先落旧号那份。</summary>
     public static void SetAccount(string uid)

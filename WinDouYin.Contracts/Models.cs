@@ -396,9 +396,13 @@ public sealed record ImContact(string Uid, string SecUid, string Nickname, strin
 /// </summary>
 public sealed record ImSticker(
     string Id, string DisplayName, string Uri, IReadOnlyList<string> UrlList, int Width, int Height, bool Animated,
-    string AnimateUri = "", int StickerType = 0, string AnimateFormat = "", string AuthorSecUid = "")
+    string AnimateUri = "", int StickerType = 0, string AnimateFormat = "", string AuthorSecUid = "",
+    IReadOnlyList<string>? AnimateUrlList = null)
 {
     public string Url => UrlList.Count > 0 ? UrlList[0] : string.Empty;
+
+    /// <summary>动图那一档的直链（<c>animate_url.url_list[0]</c>）；没有就空串，面板只能拿静图顶。</summary>
+    public string AnimateUrl => AnimateUrlList is { Count: > 0 } ? AnimateUrlList[0] : string.Empty;
 
     /// <summary>评论正文的 sticker_uri：动图 uri 优先（照网页版），没有就退回静图那枚。</summary>
     public string CommentUri => AnimateUri.Length > 0 ? AnimateUri : Uri;
