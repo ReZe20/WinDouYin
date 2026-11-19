@@ -48,7 +48,8 @@ public static class ImRecentStickerStore
         int Width,
         int Height,
         bool Animated,
-        long AtUnixMs);
+        long AtUnixMs,
+        string AnimateUrl = "");
 
     /// <summary>切本子（登录/换号/退出，跟 <see cref="ImRecallStore.SetAccount"/> 一处叫）。
     /// 同一个号重复调是空操作；换号先把旧号没落盘的写掉。uid 空＝没登录，停记并清空。</summary>

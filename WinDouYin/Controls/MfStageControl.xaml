@@ -1266,7 +1266,36 @@
                                 <Flyout x:Name="EmojiFlyout" Placement="Top" Opened="OnEmojiFlyoutOpened">
                                     <!-- 右侧留 8px：滚动条是浮在内容上的，不留就会压住最后一列 -->
                                     <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto">
-                                        <StackPanel x:Name="EmojiHost" Width="288" Spacing="2" Margin="0,0,8,0" />
+                                        <ItemsRepeater x:Name="EmojiRepeater"
+                                                       Width="288"
+                                                       Margin="0,0,8,0">
+                                            <ItemsRepeater.Layout>
+                                                <UniformGridLayout MinItemWidth="34"
+                                                                   MinItemHeight="34"
+                                                                   MinRowSpacing="2"
+                                                                   MinColumnSpacing="2"
+                                                                   ItemsStretch="Fill"
+                                                                   MaximumRowsOrColumns="8" />
+                                            </ItemsRepeater.Layout>
+                                            <ItemsRepeater.ItemTemplate>
+                                                <DataTemplate x:DataType="controls:EmojiTile">
+                                                    <Button Height="34"
+                                                            Padding="0"
+                                                            Background="Transparent"
+                                                            BorderThickness="0"
+                                                            HorizontalContentAlignment="Center"
+                                                            VerticalContentAlignment="Center"
+                                                            ToolTipService.ToolTip="{x:Bind Code}"
+                                                            Tag="{x:Bind Item}"
+                                                            Click="OnDanmakuEmojiTileClick">
+                                                        <Image Width="24"
+                                                               Height="24"
+                                                               Stretch="Uniform"
+                                                               Source="{x:Bind Image}" />
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsRepeater.ItemTemplate>
+                                        </ItemsRepeater>
                                     </ScrollViewer>
                                 </Flyout>
                             </Button.Flyout>

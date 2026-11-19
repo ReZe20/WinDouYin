@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Foundation;
 using Windows.Storage.Streams;
@@ -25,7 +26,6 @@ namespace WinDouYin.Controls;
 /// </summary>
 public sealed partial class MessagesPanel : UserControl
 {
-    private const int EmojiPerRow = 8;
     private const int EmojiSize = 18;
     private const int EmojiAscent = 14;
 
@@ -39,9 +39,6 @@ public sealed partial class MessagesPanel : UserControl
     private const int PickerSearchDebounceMs = 150;
 
     private DispatcherQueueTimer? _searchDebounceTimer;
-
-    /// <summary>同一张官方表情图复用同一份 ImageSource：本地过滤会重铺整张表，跟着重新解码就是白干。</summary>
-    private readonly Dictionary<string, ImageSource> _emojiImages = new(StringComparer.Ordinal);
 
     /// <summary>
     /// 聊天跟底：只在「明确要贴底」那一刻跑有限几拍，把最新一行按进视口，然后自己停。
@@ -207,6 +204,8 @@ public sealed partial class MessagesPanel : UserControl
     public MessagesPanel()
     {
         InitializeComponent();
+
+        PickerContentHost.SizeChanged += (_, _) => UpdatePickerClip();
 
 #if !HAS_UNO
         // 倒置列表：视觉底部就是列表原点（index 0 是最新一条）。整体翻转与行内容的反向翻转
@@ -396,6 +395,7 @@ public sealed partial class MessagesPanel : UserControl
 #endif
         StopJump();   // 落点定时器也别留到下一屏：它每拍都在碰 ChatList
         PickerFlyout.Hide();
+        AnimatedSticker.SetHostSuspended("messages-picker", true);
         StopFlash();
         AnimatedSticker.SetSuspended(true);
         Messages.FlushLocalArchives();
@@ -985,6 +985,7 @@ public sealed partial class MessagesPanel : UserControl
     {
         // 这枚弹层的 Opened 已被本处理器占住，主题补色写在最前面
         App.ApplyFlyoutTheme(sender!, e);
+        AnimatedSticker.SetHostSuspended("messages-picker", false);
         await SelectTabAsync(TabFromSettings(AppSettings()), remember: false);
     }
 
@@ -1037,6 +1038,7 @@ public sealed partial class MessagesPanel : UserControl
     /// <summary>程序自己摆页签时立着的一枚闸：这一路抬起的 SelectionChanged 既不算"用户手点"（别写记忆），
     /// 也不许再刷第二遍（这一路自己负责取数）。</summary>
     private bool _pickerSetting;
+    private Storyboard? _pickerMotion;
 
     private void OnPickerTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
@@ -1081,6 +1083,10 @@ public sealed partial class MessagesPanel : UserControl
     /// 管事件晚一拍才抬的情况。</summary>
     private async Task SelectTabAsync(SelectorBarItem tab, bool remember)
     {
+        SelectorBarItem? previous = _renderedTab;
+        bool animate = previous is not null;
+        bool forward = PickerTabIndex(tab) >= PickerTabIndex(previous ?? EmojiTab);
+
         _pickerSetting = true;
         try
         {
@@ -1097,14 +1103,94 @@ public sealed partial class MessagesPanel : UserControl
             RememberTab(tab);
         }
 
-        await RenderTabAsync(tab);
+        await RenderTabAsync(tab, animate, forward);
     }
 
-    private async Task RenderTabAsync(SelectorBarItem tab)
+    private int PickerTabIndex(SelectorBarItem tab)
+    {
+        if (ReferenceEquals(tab, EmojiTab))
+        {
+            return 0;
+        }
+
+        if (ReferenceEquals(tab, RecentStickerTab))
+        {
+            return 1;
+        }
+
+        if (ReferenceEquals(tab, FavoriteStickerTab))
+        {
+            return 2;
+        }
+
+        if (ReferenceEquals(tab, TrendingStickerTab))
+        {
+            return 3;
+        }
+
+        return ReferenceEquals(tab, SearchStickerTab) ? 4 : 0;
+    }
+
+    private void ResetPickerMotion()
+    {
+        _pickerMotion?.Stop();
+        _pickerMotion = null;
+        EmojiPane.Opacity = 1;
+        StickerPane.Opacity = 1;
+        EmojiPaneShift.X = 0;
+        StickerPaneShift.X = 0;
+    }
+
+    private void UpdatePickerClip()
+    {
+        if (PickerContentHost.ActualWidth <= 0 || PickerContentHost.ActualHeight <= 0)
+        {
+            return;
+        }
+
+        PickerContentHost.Clip = new RectangleGeometry
+        {
+            Rect = new Rect(0, 0, PickerContentHost.ActualWidth, PickerContentHost.ActualHeight),
+        };
+    }
+
+    private async Task RenderTabAsync(SelectorBarItem tab, bool animate, bool forward)
     {
         bool emoji = ReferenceEquals(tab, EmojiTab);
-        EmojiPane.Visibility = emoji ? Visibility.Visible : Visibility.Collapsed;
-        StickerPane.Visibility = emoji ? Visibility.Collapsed : Visibility.Visible;
+        FrameworkElement incoming = emoji ? EmojiPane : StickerPane;
+        FrameworkElement outgoing = emoji ? StickerPane : EmojiPane;
+        bool crossFade = animate && outgoing.Visibility == Visibility.Visible;
+
+        ResetPickerMotion();
+        incoming.Visibility = Visibility.Visible;
+        if (crossFade)
+        {
+            UpdatePickerClip();
+            _pickerMotion = TabPaneMotion.Slide(
+                incoming,
+                TabPaneMotion.ShiftOf(incoming),
+                outgoing,
+                TabPaneMotion.ShiftOf(outgoing),
+                PickerContentHost.ActualWidth,
+                forward);
+            _pickerMotion.Begin();
+        }
+        else
+        {
+            outgoing.Visibility = Visibility.Collapsed;
+            if (animate)
+            {
+                _pickerMotion = TabPaneMotion.Refresh(
+                    incoming,
+                    TabPaneMotion.ShiftOf(incoming),
+                    forward);
+                _pickerMotion.Begin();
+            }
+        }
+
+        // 页签切回表情时贴纸容器只是 Collapsed，里面的 AnimatedSticker 不会收到
+        // Unloaded；不点名停表它会在背后继续逐帧解码。
+        AnimatedSticker.SetHostSuspended("messages-picker", emoji);
         if (emoji)
         {
             await ShowEmojiAsync();
@@ -1161,6 +1247,7 @@ public sealed partial class MessagesPanel : UserControl
     /// 关掉时把焦点还回去，"选完表情接着打字"才不断。还在排队的防抖也一起掐掉：面板都关了，那一发没有读者。</summary>
     private void OnPickerFlyoutClosed(object? sender, object e)
     {
+        AnimatedSticker.SetHostSuspended("messages-picker", true);
         _searchDebounceTimer?.Stop();
         ChatInput.Focus(FocusState.Programmatic);
     }
@@ -1843,7 +1930,7 @@ public sealed partial class MessagesPanel : UserControl
             ? EmojiCatalog.List
             : [.. EmojiCatalog.List.Where(e => e.Code.Contains(word, StringComparison.OrdinalIgnoreCase))];
 
-        BuildEmojiRows(hits);
+        ShowEmojiTiles(hits);
         SetPickerStatus(word.Length > 0 && hits.Count == 0 ? $"没有名字里有「{word}」的表情" : string.Empty);
     }
 
@@ -1870,59 +1957,23 @@ public sealed partial class MessagesPanel : UserControl
         _searchDebounceTimer.Start();
     }
 
-    private void BuildEmojiRows(IReadOnlyList<EmojiItem> list)
+    private void ShowEmojiTiles(IReadOnlyList<EmojiItem> list)
     {
-        EmojiHost.Children.Clear();
-        var rows = new StackPanel { Spacing = 2 };
-        Grid? row = null;
-        for (int i = 0; i < list.Count; i++)
+        var tiles = new List<EmojiTile>(list.Count);
+        foreach (EmojiItem emoji in list)
         {
-            if (i % EmojiPerRow == 0)
-            {
-                // 一行八格用八等分的 Grid，不用横 StackPanel：StackPanel 里那八枚是定宽 34，
-                // 一行只有 286 宽，右边空出来那一截正好落在滚动条脚下——"条离列表太远"就是这么来的。
-                // （本来想用 UniformGrid，Uno 闸门当场回了 CS0246：那份实现里没这枚控件。）
-                row = new Grid { ColumnSpacing = 2 };
-                for (int c = 0; c < EmojiPerRow; c++)
-                {
-                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                }
-
-                rows.Children.Add(row);
-            }
-
-            EmojiItem emoji = list[i];
-            var button = new Button
-            {
-                Height = 34,
-                Padding = new Thickness(0),
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                BorderThickness = new Thickness(0),
-                Content = new Image
-                {
-                    Width = 24,
-                    Height = 24,
-                    Source = EmojiImageOf(emoji.ImageUrl),
-                },
-            };
-            ToolTipService.SetToolTip(button, emoji.Code);
-            button.Click += async (_, _) => await InsertEmojiAsync(emoji);
-            Grid.SetColumn(button, i % EmojiPerRow);
-            row!.Children.Add(button);
+            tiles.Add(new EmojiTile(emoji));
         }
 
-        EmojiHost.Children.Add(rows);
+        EmojiRepeater.ItemsSource = tiles;
     }
 
-    private ImageSource EmojiImageOf(string url)
+    private void OnEmojiTileClick(object sender, RoutedEventArgs e)
     {
-        if (!_emojiImages.TryGetValue(url, out ImageSource? image))
+        if (sender is Button { Tag: EmojiItem emoji })
         {
-            image = new BitmapImage(new Uri(url));
-            _emojiImages[url] = image;
+            _ = InsertEmojiAsync(emoji);
         }
-
-        return image;
     }
 
     private void SetPickerStatus(string text)

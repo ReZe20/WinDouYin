@@ -1,97 +1,135 @@
 using System.Net.Http;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
+using SkiaSharp;
+using SkiaSharp.Views.Windows;
 using WinDouYin.Contracts;
 using WinDouYin.Memory;
-#if !HAS_UNO
-using Microsoft.UI.Dispatching;
-using System.Text;
-using Windows.Graphics.Imaging;
-using Windows.Storage.Streams;
-#endif
 
 namespace WinDouYin.Controls;
 
 /// <summary>
-/// 聊天里的表情包：动画 WebP 自己逐帧播。
-/// XAML 的 Image/BitmapImage 只自动播 GIF 那一套——消息里 141 帧的动画表情实测纹丝不动，
-/// 所以这里先照旧挂 BitmapImage 当首帧兜底，再走系统 WIC（BitmapDecoder）把每帧解成
-/// SoftwareBitmapSource，按文件里 ANMF 记的每帧时长轮播；静态图、取不到帧或 Uno 档都保持 BitmapImage。
-/// 一帧一解不缓存解码结果：240×240 的一百多帧全摊开会吃掉几十 MB，留在当前帧就够。
+/// 动图播放器：GIF / 动画 WebP 统一交给 SkiaSharp 的 SKCodec 流式解码，
+/// 每个实例只保留一枚当前帧 SKBitmap，SKXamlCanvas 直接绘制。
+/// 不再使用 WIC 的 BitmapFrame/SoftwareBitmap 逐帧路径——那条路会在划动时
+/// 产生大量 WinRT RCW，GC 压力远高于这里的原生 Skia 帧。
 /// </summary>
-public sealed partial class AnimatedSticker : Grid
+public sealed partial class AnimatedSticker : SKXamlCanvas
 {
-    /// <summary>
-    /// 表情显示框最大 140×140；动画帧按这个上限解码（含高分屏留量），
-    /// 别把 1224×1168 的原始帧每 80ms 解一遍再缩到 140。
-    /// </summary>
-    private const int MaxDecodePixels = 320;
-
-    private const int FirstFrameDecodeWidth = 160;
-
     public static readonly DependencyProperty UrlProperty = DependencyProperty.Register(
         nameof(Url),
         typeof(string),
         typeof(AnimatedSticker),
-        new PropertyMetadata(string.Empty, static (d, e) => ((AnimatedSticker)d).Apply(e.NewValue as string ?? string.Empty)));
+        new PropertyMetadata(string.Empty, static (d, e) =>
+            ((AnimatedSticker)d).Apply(e.NewValue as string ?? string.Empty)));
 
-    private readonly Image _image = new() { Stretch = Stretch.Uniform };
+    /// <summary>
+    /// 解码尺寸上限：只保留当前帧，但源图动辄几百像素，按面板 58/96、
+    /// 聊天 320 这一档解码就够，省下每帧的缩放和内存。0/负数按 320 处理。
+    /// </summary>
+    public static readonly DependencyProperty DecodePixelSizeProperty = DependencyProperty.Register(
+        nameof(DecodePixelSize),
+        typeof(int),
+        typeof(AnimatedSticker),
+        new PropertyMetadata(320));
+
+    /// <summary>"messages" / "comments"：面板收起时只停自己那一组。</summary>
+    public static readonly DependencyProperty HostKeyProperty = DependencyProperty.Register(
+        nameof(HostKey),
+        typeof(string),
+        typeof(AnimatedSticker),
+        new PropertyMetadata(string.Empty));
+
+    private static readonly HashSet<string> SuspendedHosts = new(StringComparer.Ordinal);
+    private static event Action? GateChanged;
+
+    private static readonly List<AnimatedSticker> Active = [];
+    private static DispatcherQueueTimer? _timer;
+
+    private SKData? _data;
+    private SKCodec? _codec;
+    private SKBitmap? _frame;
+    private SKCodecFrameInfo[]? _frameInfo;
+    private int _frameIndex;
+    private long _nextTickMs;
+    private int _loadToken;
+
     private string _url = string.Empty;
     private string _playingUrl = string.Empty;
     private bool _loaded;
 
-    // 祖先整条链一起 Collapsed 时不升 Unloaded：消息面板收起走 SplitView 的 Visibility，只认
-    // Loaded/Unloaded 的话，面板关着时那十几行里的贴纸还在逐帧解码。WinUI 3 的 UIElement 上既没有
-    // IsVisible 也没有 IsVisibleChanged（那是 UWP 的成员，2.3.9 元数据里查不到），所以这笔账自己记：
-    // 面板置闸，在册的贴纸各自应闸。枚类只被消息面板用，全局一枚闸够用。
-    private static bool _suspended;
-    private static event Action? GateChanged;
-
-#if !HAS_UNO
-    private DispatcherQueueTimer? _timer;
-    private BitmapDecoder? _decoder;
-    private IReadOnlyList<int>? _durations;
-    private int _index;
-    private int _version;
-    private bool _ticking;
-
-    private const int DefaultFrameMs = 80;
-#endif
-
     public AnimatedSticker()
     {
-        Children.Add(_image);
+        PaintSurface += OnPaintSurface;
+        SizeChanged += (_, _) => Invalidate();
         Loaded += (_, _) =>
         {
+            // ItemsRepeater 回收/重挂时 Loaded 可能重复抬；不挡住就会把
+            // GateChanged 订阅两次，Unloaded 只退一次，静态事件永远攥着这枚控件。
+            if (_loaded)
+            {
+                return;
+            }
+
             _loaded = true;
             GateChanged += OnGateChanged;
+            Invalidate();
             StartPlayerIfReady();
         };
         Unloaded += (_, _) =>
         {
+            if (!_loaded)
+            {
+                return;
+            }
+
             _loaded = false;
             GateChanged -= OnGateChanged;
             StopPlayer();
         };
     }
 
-    /// <summary>宿主面板收起时叫停全部在册贴纸。</summary>
-    public static void SetSuspended(bool suspended)
+    public string Url
     {
-        if (_suspended == suspended)
+        get => (string)GetValue(UrlProperty);
+        set => SetValue(UrlProperty, value);
+    }
+
+    public int DecodePixelSize
+    {
+        get => (int)GetValue(DecodePixelSizeProperty);
+        set => SetValue(DecodePixelSizeProperty, value);
+    }
+
+    public string HostKey
+    {
+        get => (string)GetValue(HostKeyProperty);
+        set => SetValue(HostKeyProperty, value);
+    }
+
+    private bool IsSuspended => HostKey.Length > 0 && SuspendedHosts.Contains(HostKey);
+
+    /// <summary>兼容旧的全局闸门；默认宿主是 messages。</summary>
+    public static void SetSuspended(bool suspended)
+        => SetHostSuspended("messages", suspended);
+
+    public static void SetHostSuspended(string host, bool suspended)
+    {
+        if (host.Length == 0)
         {
             return;
         }
 
-        _suspended = suspended;
-        GateChanged?.Invoke();
+        bool changed = suspended ? SuspendedHosts.Add(host) : SuspendedHosts.Remove(host);
+        if (changed)
+        {
+            GateChanged?.Invoke();
+        }
     }
 
     private void OnGateChanged()
     {
-        if (_suspended)
+        if (IsSuspended)
         {
             StopPlayer();
         }
@@ -101,31 +139,11 @@ public sealed partial class AnimatedSticker : Grid
         }
     }
 
-    /// <summary>表情图址（消息正文里的 url）；空串不显示。</summary>
-    public string Url
-    {
-        get => (string)GetValue(UrlProperty);
-        set => SetValue(UrlProperty, value);
-    }
-
     private void Apply(string url)
     {
         StopPlayer();
         _url = Normalize(url);
-        _image.Source = null;
         if (_url.Length == 0)
-        {
-            return;
-        }
-
-        try
-        {
-            // 静态图直接靠它；动画 WebP 也先出这帧当占位，WIC 那边解好再接手
-            var first = new BitmapImage { DecodePixelWidth = FirstFrameDecodeWidth };
-            first.UriSource = new Uri(_url);
-            _image.Source = first;
-        }
-        catch (UriFormatException)
         {
             return;
         }
@@ -135,81 +153,246 @@ public sealed partial class AnimatedSticker : Grid
 
     private void StartPlayerIfReady()
     {
-        if (!(_loaded && !_suspended && _url.Length > 0) || _playingUrl == _url)
+        if (!(_loaded && !IsSuspended && _url.Length > 0) || _playingUrl == _url)
         {
-            return;   // 不在树上、闸拉着、没图址都不播；同一张图不解两遍
+            return;
         }
 
         _playingUrl = _url;
-        _ = PlayAsync(_url);
+        int token = ++_loadToken;
+        _ = PlayAsync(_url, token);
     }
 
     private void StopPlayer()
     {
         _playingUrl = string.Empty;
-#if !HAS_UNO
-        _version++;
-        if (_timer is not null)
+        _loadToken++;
+        Unregister(this);
+        _codec?.Dispose();
+        _codec = null;
+        _data?.Dispose();
+        _data = null;
+        _frame?.Dispose();
+        _frame = null;
+        _frameInfo = null;
+        _frameIndex = 0;
+        _nextTickMs = 0;
+        if (_loaded)
         {
-            _timer.Stop();
-            _timer.Tick -= OnTick;
-            _timer = null;
+            Invalidate();
         }
-
-        _decoder = null;
-        _durations = null;
-        _index = 0;
-        _ticking = false;
-#endif
     }
 
-    private async Task PlayAsync(string url)
+    private async Task PlayAsync(string url, int token)
     {
-#if !HAS_UNO
-        int version = ++_version;
         try
         {
             byte[] bytes = await DownloadAsync(url);
-            if (version != _version)
+            if (token != _loadToken)
             {
                 return;
             }
 
-            (BitmapDecoder decoder, IReadOnlyList<int> durations) = await OpenAsync(bytes);
-            if (version != _version)
+            SKData? data = null;
+            SKCodec? codec = null;
+            try
             {
+                // 开图（读全文件 + 建帧索引）放后台，避免 ItemsRepeater 实化时卡 UI。
+                (data, codec) = await Task.Run(() =>
+                {
+                    SKData d = SKData.CreateCopy(bytes);
+                    try
+                    {
+                        return (d, SKCodec.Create(d));
+                    }
+                    catch
+                    {
+                        d.Dispose();
+                        throw;
+                    }
+                });
+            }
+            catch
+            {
+                data?.Dispose();
+                StopPlayer();
                 return;
             }
 
-            if (decoder.FrameCount <= 1)
+            if (token != _loadToken || !_loaded)
             {
-                return;   // 静态图：BitmapImage 已经挂着了
-            }
-
-            _decoder = decoder;
-            _durations = durations;
-            _index = 0;
-            await ShowAsync(0);
-            if (version != _version)
-            {
+                codec?.Dispose();
+                data?.Dispose();
                 return;
             }
 
-            _timer = DispatcherQueue.CreateTimer();
-            _timer.Interval = TimeSpan.FromMilliseconds(DelayOf(0));
-            _timer.IsRepeating = true;
-            _timer.Tick += OnTick;
-            _timer.Start();
+            if (codec is null)
+            {
+                data?.Dispose();
+                StopPlayer();
+                return;
+            }
+
+            _data = data;
+            _codec = codec;
+            _frameInfo = codec.FrameInfo;
+            _frameIndex = 0;
+
+            // 和旧 WIC 实现一样按显示尺寸解码：SKCodec 的 GetScaledDimensions
+            // 对 GIF/动画 WebP 都返回可用的缩放档，帧矩形由 Skia 自己换算。
+            SKSizeI decodeSize = codec.Info.Size;
+            int maxSide = Math.Max(decodeSize.Width, decodeSize.Height);
+            int desired = DecodePixelSize > 0 ? DecodePixelSize : 320;
+            if (maxSide > desired)
+            {
+                SKSizeI scaled = codec.GetScaledDimensions(desired / (float)maxSide);
+                if (scaled.Width > 0 && scaled.Height > 0)
+                {
+                    decodeSize = scaled;
+                }
+            }
+
+            _frame = new SKBitmap(new SKImageInfo(
+                decodeSize.Width, decodeSize.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
+            // 首帧之前先铺透明：GIF 的帧矩形常常小于整张画布，未覆盖的区域
+            // 如果留着 SKBitmap 的未初始化内存，就会看到黑块/花纹。
+            _frame.Erase(SKColors.Transparent);
+            DecodeFrame();
+            Invalidate();
+
+            if (codec.FrameCount > 1)
+            {
+                Register(this);
+                _nextTickMs = Environment.TickCount64 + DurationOf(0);
+            }
         }
         catch
         {
-            // 播不了就停在首帧，不往界面弹错
-            _decoder = null;
+            StopPlayer();
         }
-#else
-        _ = url;
-        await Task.CompletedTask;
-#endif
+    }
+
+    private int DurationOf(int index)
+    {
+        if (_frameInfo is { Length: > 0 } info && index < info.Length)
+        {
+            return Math.Clamp(info[index].Duration, 16, 1000);
+        }
+
+        return 80;
+    }
+
+    private void DecodeFrame()
+    {
+        if (_codec is null || _frame is null)
+        {
+            return;
+        }
+
+        var options = new SKCodecOptions
+        {
+            FrameIndex = _frameIndex,
+            // GIF 的帧间合成依赖前一帧；WebP 走同一套选项时 Skia 会自行处理。
+            PriorFrame = _frameIndex == 0
+                ? (_codec.FrameCount > 1 ? _codec.FrameCount - 1 : -1)
+                : _frameIndex - 1,
+        };
+        SKCodecResult result = _codec.GetPixels(_frame.Info, _frame.GetPixels(), options);
+        if (result != SKCodecResult.Success && options.PriorFrame >= 0)
+        {
+            // 个别动图不接受“第一帧的前一帧是最后一帧”这种环绕写法；
+            // 退回无前帧（Skia 会从 0 解到目标帧），至少不会停在空白/黑块。
+            options.PriorFrame = -1;
+            _codec.GetPixels(_frame.Info, _frame.GetPixels(), options);
+        }
+    }
+
+    private void Tick(long now)
+    {
+        if (_codec is null || _frame is null || _codec.FrameCount <= 1 || now < _nextTickMs)
+        {
+            return;
+        }
+
+        _frameIndex = (_frameIndex + 1) % _codec.FrameCount;
+        // 按绝对时间轴推进，而不是“现在 + 帧时长”：18/33/40ms 这类
+        // 非 16ms 整数倍的帧间隔才不会每帧都多等一个 tick，越播越慢。
+        _nextTickMs += DurationOf(_frameIndex);
+        if (_nextTickMs < now - 1000)
+        {
+            // 面板挂起/系统休眠后不要一口气追几分钟的帧。
+            _nextTickMs = now + DurationOf(_frameIndex);
+        }
+        DecodeFrame();
+        Invalidate();
+    }
+
+    private void OnPaintSurface(object? sender, SKPaintSurfaceEventArgs e)
+    {
+        SKCanvas canvas = e.Surface.Canvas;
+        canvas.Clear();
+        if (_frame is null || _frame.Width <= 0 || _frame.Height <= 0)
+        {
+            return;
+        }
+
+        SKRect dest = new(0, 0, e.Info.Width, e.Info.Height);
+        float scale = Math.Min(dest.Width / _frame.Width, dest.Height / _frame.Height);
+        float width = _frame.Width * scale;
+        float height = _frame.Height * scale;
+        SKRect dst = new(
+            (dest.Width - width) / 2,
+            (dest.Height - height) / 2,
+            (dest.Width + width) / 2,
+            (dest.Height + height) / 2);
+        SKRect src = new(0, 0, _frame.Width, _frame.Height);
+        var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear);
+        canvas.DrawBitmap(_frame, src, dst, sampling);
+    }
+
+    private static void Register(AnimatedSticker view)
+    {
+        if (!Active.Contains(view))
+        {
+            Active.Add(view);
+        }
+
+        if (_timer is not null)
+        {
+            return;
+        }
+
+        DispatcherQueue? queue = DispatcherQueue.GetForCurrentThread();
+        if (queue is null)
+        {
+            return;
+        }
+
+        _timer = queue.CreateTimer();
+        _timer.Interval = TimeSpan.FromMilliseconds(16);
+        _timer.IsRepeating = true;
+        _timer.Tick += OnTimerTick;
+        _timer.Start();
+    }
+
+    private static void Unregister(AnimatedSticker view)
+    {
+        Active.Remove(view);
+        if (Active.Count == 0 && _timer is not null)
+        {
+            _timer.Stop();
+            _timer.Tick -= OnTimerTick;
+            _timer = null;
+        }
+    }
+
+    private static void OnTimerTick(DispatcherQueueTimer sender, object args)
+    {
+        long now = Environment.TickCount64;
+        for (int i = Active.Count - 1; i >= 0; i--)
+        {
+            Active[i].Tick(now);
+        }
     }
 
     private static string Normalize(string url)
@@ -219,112 +402,9 @@ public sealed partial class AnimatedSticker : Grid
             return string.Empty;
         }
 
-        return url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "https://" + url[7..] : url;
-    }
-
-#if !HAS_UNO
-    private async void OnTick(DispatcherQueueTimer sender, object args)
-    {
-        if (_decoder is null || _ticking)
-        {
-            return;
-        }
-
-        _ticking = true;
-        try
-        {
-            int next = (_index + 1) % (int)_decoder.FrameCount;
-            await ShowAsync(next);
-            _index = next;
-            sender.Interval = TimeSpan.FromMilliseconds(DelayOf(next));
-        }
-        catch
-        {
-            // 单帧解失败就让它继续走下一拍
-        }
-        finally
-        {
-            _ticking = false;
-        }
-    }
-
-    private async Task ShowAsync(int index)
-    {
-        BitmapFrame frame = await _decoder!.GetFrameAsync((uint)index);
-        // 按显示尺寸缩着解：一帧 1224×1168 全解再交给 140px 的 Image 是纯浪费，
-        // 动画每 20–100ms 一拍，这个差别会直接落在 UI 线程的帧预算上。
-        double max = Math.Max(_decoder.PixelWidth, _decoder.PixelHeight);
-        double scale = max > 0 ? Math.Min(1d, MaxDecodePixels / max) : 1d;
-        uint width = (uint)Math.Max(1d, Math.Round(_decoder.PixelWidth * scale));
-        uint height = (uint)Math.Max(1d, Math.Round(_decoder.PixelHeight * scale));
-        var transform = new BitmapTransform
-        {
-            ScaledWidth = width,
-            ScaledHeight = height,
-            InterpolationMode = BitmapInterpolationMode.Fant,
-        };
-        using SoftwareBitmap bitmap = await frame.GetSoftwareBitmapAsync(
-            BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
-            transform, ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
-        var source = new SoftwareBitmapSource();
-        await source.SetBitmapAsync(bitmap);
-        _image.Source = source;
-    }
-
-    private int DelayOf(int index)
-    {
-        if (_durations is { Count: > 0 } durations && index < durations.Count)
-        {
-            return Math.Clamp(durations[index], 20, 1000);
-        }
-
-        return DefaultFrameMs;
-    }
-
-    private static async Task<(BitmapDecoder Decoder, IReadOnlyList<int> Durations)> OpenAsync(byte[] bytes)
-    {
-        var stream = new InMemoryRandomAccessStream();
-        using (var writer = new DataWriter(stream))
-        {
-            writer.WriteBytes(bytes);
-            await writer.StoreAsync();
-            await writer.FlushAsync();
-            writer.DetachStream();
-        }
-
-        stream.Seek(0);
-        BitmapDecoder decoder = await BitmapDecoder.CreateAsync(stream);
-        // ANMF 那一趟是对整只 webp 的字节扫描（一枚贴纸几百 KB 到几 MB），纯 CPU；
-        // 这一发是在 UI 线程上 await 回来的，不另起线程就等于压在贴纸进场那一拍。
-        List<int> durations = await Task.Run(() => ReadDurations(bytes));
-        return (decoder, durations);
-    }
-
-    /// <summary>从 RIFF 容器里捡每个 ANMF 帧的时长（毫秒，payload 偏移 12 处的 3 字节）。
-    /// WIC 那条路只给帧不给时长，所以时长得自己读；读不出条数就退回固定 80ms。</summary>
-    private static List<int> ReadDurations(byte[] bytes)
-    {
-        var durations = new List<int>();
-        int offset = 12;   // RIFF(4) + size(4) + WEBP(4)
-        while (offset + 8 <= bytes.Length)
-        {
-            string fourcc = Encoding.ASCII.GetString(bytes, offset, 4);
-            int size = BitConverter.ToInt32(bytes, offset + 4);
-            if (size < 0 || offset + 8 + size > bytes.Length)
-            {
-                break;
-            }
-
-            if (fourcc == "ANMF" && size >= 16)
-            {
-                int payload = offset + 8;
-                durations.Add(bytes[payload + 12] | (bytes[payload + 13] << 8) | (bytes[payload + 14] << 16));
-            }
-
-            offset += 8 + size + (size & 1);
-        }
-
-        return durations;
+        return url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            ? "https://" + url[7..]
+            : url;
     }
 
     // ===== 下载：同一张图反复进出会话不重下；只留字节，不留解码帧 =====
@@ -336,8 +416,6 @@ public sealed partial class AnimatedSticker : Grid
     private static long _cacheBytes;
     private const long CacheBudget = 24L * 1024 * 1024;
     private const int MaxEntryBytes = 6 * 1024 * 1024;
-
-    /// <summary>地板：压力大时也只退到这个量，免得同一条消息里的表情反复重下。</summary>
     private const long FloorBytes = 4L * 1024 * 1024;
 
     /// <summary>Order=20：编码字节，重建要重新下载，但比块缓存便宜，也不影响播放。</summary>
@@ -352,7 +430,6 @@ public sealed partial class AnimatedSticker : Grid
     private static long Trim(long targetBytes)
     {
         long released = 0;
-
         lock (CacheGate)
         {
             while (released < targetBytes && _cacheBytes > FloorBytes && CacheOrder.Count > 0)
@@ -376,8 +453,6 @@ public sealed partial class AnimatedSticker : Grid
 
     private static async Task<byte[]> DownloadAsync(string url)
     {
-        // 图床每次重签只换 query，path 不变；按 path 缓存，同一张表情在历史里
-        // 换了签名地址也不重新下载、不重复占 24MB 里的位置。
         string cacheKey = CacheKeyOf(url);
         lock (CacheGate)
         {
@@ -389,7 +464,8 @@ public sealed partial class AnimatedSticker : Grid
 
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         Douyin.Feed.ApplyMediaHeaders(request);
-        using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        using HttpResponseMessage response = await Http.SendAsync(
+            request, HttpCompletionOption.ResponseHeadersRead);
         response.EnsureSuccessStatusCode();
         byte[] bytes = await response.Content.ReadAsByteArrayAsync();
         if (bytes.Length > MaxEntryBytes)
@@ -399,7 +475,6 @@ public sealed partial class AnimatedSticker : Grid
 
         long released = 0;
         bool added = false;
-
         lock (CacheGate)
         {
             while (_cacheBytes + bytes.Length > CacheBudget && CacheOrder.Count > 0)
@@ -441,10 +516,7 @@ public sealed partial class AnimatedSticker : Grid
             return url;
         }
 
-        // 只留对象 path：host 会轮换（p26/p3/p5/p11），query 是签名，都不参与身份。
-        // `~tplv-...` 转码模板保留：同一对象的不同编码（静态/动画）不保证字节相同。
         string path = uri.AbsolutePath.TrimStart('/');
         return path.StartsWith("obj/", StringComparison.Ordinal) ? path[4..] : path;
     }
-#endif
 }

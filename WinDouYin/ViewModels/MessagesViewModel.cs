@@ -1826,7 +1826,11 @@ public sealed partial class StickerItem : INotifyPropertyChanged
     {
         Sticker = sticker;
         _isFavorite = isFavorite;
-        Image = MessageRow.ImageOf(sticker.Url);
+        // 动图格交给 AnimatedSticker；这里连静图都不解，免得面板一开就为每条动图
+        // 多压一张首帧位图，且那张图本来也不会被显示。
+        bool animated = sticker.Animated && sticker.AnimateUrl.Length > 0;
+        AnimationUrl = animated ? sticker.AnimateUrl : string.Empty;
+        Image = animated ? null : MessageRow.ImageOf(sticker.Url);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -1854,6 +1858,13 @@ public sealed partial class StickerItem : INotifyPropertyChanged
     public void RefreshName() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DisplayName)));
 
     public ImageSource? Image { get; }
+
+    /// <summary>动图那一档的直链；空串＝这格走静图。</summary>
+    public string AnimationUrl { get; }
+
+    public Visibility AnimatedVisibility => AnimationUrl.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility StaticVisibility => AnimationUrl.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
 
     public bool IsFavorite
     {
@@ -3841,7 +3852,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             sticker.Width,
             sticker.Height,
             sticker.Animated,
-            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            sticker.AnimateUrl));
         try
         {
             (bool ok, long serverId, string note) =
@@ -4016,13 +4028,15 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// 详见 <see cref="ImRecentStickerStore"/> 的头注。账本本就按新→旧存，直接摊平给界面。</summary>
     private static IReadOnlyList<ImSticker> LocalRecentStickers() =>
         [.. ImRecentStickerStore.Snapshot().Select(e => new ImSticker(
-            e.Id, e.Name, e.Uri, [e.Url], e.Width, e.Height, e.Animated))];
+            e.Id, e.Name, e.Uri, [e.Url], e.Width, e.Height, e.Animated,
+            AnimateUrlList: e.AnimateUrl.Length > 0 ? [e.AnimateUrl] : null))];
 
     /// <summary>「按自己起的名字搜」那一叠：整本命名账本扫一遍，不赌那枚表情此刻有没有摆在某一格里。
     /// 账本记名字时把图址/尺寸一起带走了，所以搜出来直接就能画、能发。</summary>
     private static IReadOnlyList<ImSticker> LocalNamedStickers(string keyword) =>
         [.. ImStickerNameStore.Search(keyword).Select(e => new ImSticker(
-            e.Id, e.Name, e.Uri, [e.Url], e.Width, e.Height, e.Animated))];
+            e.Id, e.Name, e.Uri, [e.Url], e.Width, e.Height, e.Animated,
+            AnimateUrlList: e.AnimateUrl.Length > 0 ? [e.AnimateUrl] : null))];
 
     /// <summary>削成一把能跨来源对表的钥匙：<c>tos-cn-o-0812/o0IABm…</c>（桶/名字）。
     /// 官方 uri 就是这一串，url_list 里那条只是多了协议、host、可选的 <c>obj/</c>、
@@ -4086,7 +4100,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             _localLedgerSeeded = true;
             AddStickerCatalog(LocalRecentStickers());
             AddStickerCatalog([.. ImStickerNameStore.Snapshot().Select(e => new ImSticker(
-                e.Id, e.Name, e.Uri, [e.Url], e.Width, e.Height, e.Animated))]);
+                e.Id, e.Name, e.Uri, [e.Url], e.Width, e.Height, e.Animated,
+                AnimateUrlList: e.AnimateUrl.Length > 0 ? [e.AnimateUrl] : null))]);
         }
 
         string key = StickerKeyOf(uri.Length > 0 ? uri : url);
@@ -4746,7 +4761,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             sticker.Width,
             sticker.Height,
             sticker.Animated,
-            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            sticker.AnimateUrl));
 
         foreach (StickerItem item in _stickerItems)
         {
