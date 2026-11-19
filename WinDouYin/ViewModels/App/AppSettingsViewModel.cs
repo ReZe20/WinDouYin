@@ -27,7 +27,11 @@ public partial class AppSettingsViewModel : ObservableObject
     /// <summary>系统明暗一变，跟随档的标题区就要跟着翻：让绑定重读 ResolvedVideoTitleTheme。</summary>
     public AppSettingsViewModel()
     {
-        SystemThemeService.Changed += () => OnPropertyChanged(nameof(ResolvedVideoTitleTheme));
+        SystemThemeService.Changed += () =>
+        {
+            OnPropertyChanged(nameof(ResolvedVideoTitleTheme));
+            OnPropertyChanged(nameof(IsStageBackdropLight));   // 跟随系统档：系统翻明暗，背景板明暗也跟着翻
+        };
     }
 
     /// <summary>
@@ -87,6 +91,7 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SelectedAppDefaultTheme))]
     [NotifyPropertyChangedFor(nameof(EffectiveTheme))]
+    [NotifyPropertyChangedFor(nameof(IsStageBackdropLight))]
     public partial string AppDefaultTheme { get; set; } = "Default";
 
     /// <summary>
@@ -102,10 +107,16 @@ public partial class AppSettingsViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(EffectiveTheme))]
     [NotifyPropertyChangedFor(nameof(IsCustomTheme))]
     [NotifyPropertyChangedFor(nameof(ResolvedVideoTitleTheme))]
+    [NotifyPropertyChangedFor(nameof(EffectiveStageBackdropTheme))]
+    [NotifyPropertyChangedFor(nameof(IsStageBackdropLight))]
     public partial string Theme { get; set; } = AppSettings.DefaultTheme;
 
     /// <summary>主题档一改就落一行日志：出问题时能分清是「没写回」还是「写回又被打回」。</summary>
-    partial void OnThemeChanged(string value) => App.Log("Theme 变更 → " + value);
+    partial void OnThemeChanged(string value)
+    {
+        App.Log("Theme 变更 → " + value);
+        SyncCustomBackdropSheet();   // 父级切浅/深时，纯色背景板也得让位
+    }
 
     /// <summary>
     /// 从具体档切到「自定义」时，让子级先继承切换前那一档：
@@ -143,12 +154,19 @@ public partial class AppSettingsViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 标题区最终要用的元素级主题：跟随系统档取系统真实明暗（Windows）或应用当前档（Uno 降级），
-    /// 否则用自己的 Light/Dark。MfStageControl 把这一枚喂给 VideoInfoControl.ForcedTheme。
-    /// Theme 的 Notify 也带着它——Uno 档跟随档回落应用主题时需要跟着翻；Windows 档多 notify 一次无害。
+    /// 标题区最终要用的元素级主题。**父级优先**（2026-11-19 用户拍板）：
+    /// 父级「应用主题」不是「自定义」时，一律照父级——浅色/深色直接搬，跟随系统取系统真实明暗；
+    /// 展开区那枚 <see cref="VideoTitleTheme"/> 只在父级选「自定义」时才轮得到它说话。
+    /// MfStageControl 把这一枚喂给 VideoInfoControl.ForcedTheme。
     /// </summary>
     public ElementTheme ResolvedVideoTitleTheme =>
-        VideoTitleThemes.Resolve(VideoTitleTheme, SystemTheme);
+        Theme switch
+        {
+            AppThemes.CustomTag => VideoTitleThemes.Resolve(VideoTitleTheme, SystemTheme),
+            "Light" => ElementTheme.Light,
+            "Dark" => ElementTheme.Dark,
+            _ => SystemTheme,   // 跟随系统：系统真实明暗（Uno 拿不到时回落应用当前档）
+        };
 
     /// <summary>卡面下拉（普通卡）实际选中的主题对象：读按 <see cref="AppThemes.Find"/>，写回落成 <see cref="Theme"/>
     /// 那枚 Tag 字符串（落盘口径不变，也避开 ComboBox 的 SelectedValuePath 反射路径）。</summary>
@@ -634,6 +652,7 @@ public partial class AppSettingsViewModel : ObservableObject
     /// <summary>播放页背景板：取值为 <see cref="StageBackdrops.Choices"/> 的 Tag，改它即防抖落盘。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SelectedStageBackdrop))]
+    [NotifyPropertyChangedFor(nameof(IsStageBackdropLight))]
     public partial string StageBackdrop { get; set; } = StageBackdrops.DefaultTag;
 
     /// <summary>
@@ -642,7 +661,83 @@ public partial class AppSettingsViewModel : ObservableObject
     /// 进 json 时由 <see cref="ToHex"/> 转成 <c>#AARRGGBB</c>。
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsStageBackdropLight))]
     public partial Color StageBackdropColor { get; set; } = Colors.Black;
+
+    /// <summary>自定义主题展开区「视频背景板主题」下拉的三档候选：跟随系统 / 浅色 / 深色，
+    /// 与「应用默认主题」同一组（见 <see cref="AppThemes.AppDefaultChoices"/>），共用 ThemeItemTemplate。</summary>
+    public ObservableCollection<AppTheme> StageBackdropThemeOptions { get; } = [.. AppThemes.AppDefaultChoices];
+
+    /// <summary>
+    /// 背景板这一层自己的主题档（Default/Light/Dark，取值同 <see cref="AppThemes.AppDefaultChoices"/>）。
+    /// 只影响背景板的元素级主题，不动应用主题、更不换档位：浅色/深色档由
+    /// <c>StageBackdropLayer</c> 设 <c>RequestedTheme</c>，让各档的官方 <c>ThemeResource</c> 画刷
+    /// 按对应明暗解析——背景板始终只用官方预设，不掺纯色。「跟随窗口」那一档没有画刷可解析，
+    /// 由 <c>StageBackdropLayer</c> 的兜底实底（同为官方实底画刷）顶上。
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedStageBackdropTheme))]
+    [NotifyPropertyChangedFor(nameof(EffectiveStageBackdropTheme))]
+    [NotifyPropertyChangedFor(nameof(IsStageBackdropLight))]
+    public partial string StageBackdropTheme { get; set; } = "Default";
+
+    /// <summary>「视频背景板主题」下拉那格实际选中的项：落盘仍是 Tag 字符串。</summary>
+    public AppTheme SelectedStageBackdropTheme
+    {
+        get => AppThemes.AppDefaultChoices.FirstOrDefault(t => t.Tag == StageBackdropTheme)
+            ?? AppThemes.AppDefaultChoices[0];
+        set => StageBackdropTheme = (value ?? AppThemes.AppDefaultChoices[0]).Tag;
+    }
+
+    /// <summary>
+    /// 背景板这一层**实际生效**的主题档。**父级优先**（2026-11-19 用户拍板）：
+    /// 父级「应用主题」不是「自定义」时一律照父级——浅色/深色直接搬，跟随系统回 <c>Default</c> 让控件继承；
+    /// 只有父级选「自定义」时，展开区那枚 <see cref="StageBackdropTheme"/> 才生效。
+    /// 四个播放页与设置页卡面的 <c>StageBackdropLayer.BackdropTheme</c> 都绑这一枚。
+    /// </summary>
+    public string EffectiveStageBackdropTheme => Theme switch
+    {
+        "Light" => "Light",
+        "Dark" => "Dark",
+        AppThemes.CustomTag => StageBackdropTheme,
+        _ => "Default",
+    };
+
+    /// <summary>
+    /// 背景板当前**实际**是不是浅色——弹幕要不要垫黑底就看它。
+    /// 纯色档不解析主题，直接按它的颜色算明暗；其余档看 <see cref="EffectiveStageBackdropTheme"/>
+    /// （父级优先），「跟随系统」再回落 <see cref="SystemTheme"/>。
+    /// </summary>
+    public bool IsStageBackdropLight =>
+        StageBackdrop == StageBackdrops.CustomTag
+            ? !IsDark(StageBackdropColor)
+            : EffectiveStageBackdropTheme switch
+            {
+                "Light" => true,
+                "Dark" => false,
+                _ => SystemTheme == ElementTheme.Light,
+            };
+
+    /// <summary>颜色是否够深：取 sRGB 灰度（ITU-R BT.601）低于 128。</summary>
+    private static bool IsDark(Color c) =>
+        0.299 * c.R + 0.587 * c.G + 0.114 * c.B < 128;
+
+    /// <summary>
+    /// 纯色档让位：纯色档的颜色是钉死的（<see cref="StageBackdropColor"/>），压根不解析主题——
+    /// 档位还停在纯色上时，主题选什么都是一片死色（2026-11-19 用户截图就是这个）。
+    /// 用户明确要求背景板不许用纯色，所以实际生效主题是浅/深时直接换成官方实底档 <c>SolidBase</c>，
+    /// 让官方 ThemeResource 画刷接管明暗。别的档（卡片/烟幕/图层/亚克力/图片）都保持原样。
+    /// </summary>
+    private void SyncCustomBackdropSheet()
+    {
+        if (EffectiveStageBackdropTheme is "Light" or "Dark"
+            && StageBackdrop == StageBackdrops.CustomTag)
+        {
+            StageBackdrop = "SolidBase";
+        }
+    }
+
+    partial void OnStageBackdropThemeChanged(string value) => SyncCustomBackdropSheet();
 
     /// <summary>「图片」那一档用的图片（绝对路径）；空串＝还没选过。</summary>
     [ObservableProperty]
@@ -1218,6 +1313,10 @@ public partial class AppSettingsViewModel : ObservableObject
         StageBackdropColor = ParseColor(settings.StageBackdropColor);
         StageBackdropImage = settings.StageBackdropImage ?? string.Empty;
         StageBackdropImageMode = StageBackdrops.FindFill(settings.StageBackdropImageMode).Tag;
+        // 认不出来的档（手改的 json）回「跟随系统」，与标题区主题同一口径
+        StageBackdropTheme = AppThemes.AppDefaultChoices.Any(t => t.Tag == settings.StageBackdropTheme)
+            ? settings.StageBackdropTheme
+            : "Default";
         PlaylistEdgeMode = PlaylistEdgeModes.Find(settings.PlaylistEdgeMode).Tag;
         QualityKey = QualityTiers.Normalize(settings.QualityKey);
         QualityFallback = QualityFallbacks.Find(settings.QualityFallback).Tag;
@@ -1292,6 +1391,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.StageBackdropColor = ToHex(StageBackdropColor);
         settings.StageBackdropImage = StageBackdropImage;
         settings.StageBackdropImageMode = StageBackdropImageMode;
+        settings.StageBackdropTheme = StageBackdropTheme;
         settings.PlaylistEdgeMode = PlaylistEdgeMode;
         settings.QualityKey = QualityKey;
         settings.QualityFallback = QualityFallback;

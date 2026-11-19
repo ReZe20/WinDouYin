@@ -30,7 +30,8 @@
             <controls:StageBackdropLayer Backdrop="{x:Bind Settings.AppSettingsVM.StageBackdrop, Mode=OneWay}"
                                      BackdropColor="{x:Bind Settings.AppSettingsVM.StageBackdropColor, Mode=OneWay}"
                                      BackdropImage="{x:Bind Settings.AppSettingsVM.StageBackdropImageSource, Mode=OneWay}"
-                                     BackdropImageMode="{x:Bind Settings.AppSettingsVM.StageBackdropImageMode, Mode=OneWay}" />
+                                     BackdropImageMode="{x:Bind Settings.AppSettingsVM.StageBackdropImageMode, Mode=OneWay}"
+                                     BackdropTheme="{x:Bind Settings.AppSettingsVM.EffectiveStageBackdropTheme, Mode=OneWay}" />
 
             <!-- 右侧播放列表刻度条 = SplitView 的 Pane：Inline + IsPaneOpen=True 会把 Content 真挤掉 26，
                  舞台不再靠 VideoPage 内部那枚 Margin 让位。PaneBackground / Background 都透明，

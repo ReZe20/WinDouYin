@@ -56,6 +56,18 @@ public sealed partial class StageBackdropLayer : UserControl
             new PropertyMetadata("Uniform", OnBackdropImageChanged));
 
     /// <summary>
+    /// 背景板这一层的主题（Default/Light/Dark，取值同 <see cref="AppThemes.AppDefaultChoices"/>）：
+    /// 只设元素级 <c>RequestedTheme</c>，让各档 Border 上的官方 ThemeResource 画刷按对应明暗重解析。
+    /// 档位本身一点不动，也绝不往这一层灌纯色。
+    /// </summary>
+    public static readonly DependencyProperty BackdropThemeProperty =
+        DependencyProperty.Register(
+            nameof(BackdropTheme),
+            typeof(string),
+            typeof(StageBackdropLayer),
+            new PropertyMetadata("Default", OnBackdropThemeChanged));
+
+    /// <summary>
     /// 一支复用的画刷：调色板拖起来是连续改色的，每帧 new 一支会一路把合成线程刷爆。
     /// </summary>
     private readonly SolidColorBrush _customBrush;
@@ -77,7 +89,7 @@ public sealed partial class StageBackdropLayer : UserControl
         ImageTileSheet.SizeChanged += (_, _) => RebuildTiles();
 
         // 构造时按默认档摆一次：x:Bind 的初值会走一遍 setter，但设计器/手工放这一层时也得是对的样子
-        Apply(Backdrop);
+        ApplyBackdropTheme(BackdropTheme);
 
         // 铺满整页时圆角是 0（默认），可一旦当作缩略图预览放进圆角外框里，四角就会顶出直角——
         // Border 只把 Background / BorderBrush 画成圆角，**不裁子元素**，那 14 支材质 Border 是方的。
@@ -121,8 +133,41 @@ public sealed partial class StageBackdropLayer : UserControl
         set => SetValue(BackdropImageModeProperty, value);
     }
 
+    /// <summary>背景板这一层的主题档；<c>Default</c>＝跟随应用。</summary>
+    public string BackdropTheme
+    {
+        get => (string)GetValue(BackdropThemeProperty);
+        set => SetValue(BackdropThemeProperty, value);
+    }
+
     private static void OnBackdropImageChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
         ((StageBackdropLayer)d).ApplyBackdropImage();
+
+    private static void OnBackdropThemeChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
+        ((StageBackdropLayer)d).ApplyBackdropTheme(e.NewValue as string);
+
+    /// <summary>
+    /// 只改这一层的元素主题：浅/深档让各 Border 上的官方 ThemeResource 画刷按对应明暗重解析。
+    ///
+    /// 「跟随应用」档走 <c>ClearValue</c> 清掉本地值（比写 <c>ElementTheme.Default</c> 更直白：
+    /// 就是"这一层不表态，跟着主窗根上那枚走"，见 <c>App.ApplyRuntimeTheme</c>）。
+    ///
+    /// 注意这里**只管有画刷可解析的档**：纯色档（Custom）的颜色是钉死的，不认主题，
+    /// 所以 VM 那边选浅/深时会先把纯色档换成官方实底档（SolidBase），否则选什么都是一片白。
+    /// </summary>
+    private void ApplyBackdropTheme(string? tag)
+    {
+        if (tag is "Light" or "Dark")
+        {
+            RequestedTheme = AppThemes.ToElementTheme(tag);
+        }
+        else
+        {
+            ClearValue(RequestedThemeProperty);   // 跟随应用＝回到继承
+        }
+
+        Apply(Backdrop);
+    }
 
     /// <summary>只改那一支画刷的颜色：复用同一支，不重建，拖调色板才不闪。</summary>
     private void ApplyBackdropColor(Color color) => _customBrush.Color = color;
@@ -239,6 +284,15 @@ public sealed partial class StageBackdropLayer : UserControl
         {
             RebuildTiles();
         }
+
+        // 「跟随窗口」这一档没有画刷可供主题解析：强制了浅/深档时用兜底实底顶一块，
+        // 否则那枚主题设置对默认档完全没有可见效果。别的档位各用自己的官方画刷，兜底收起来。
+        // 判据用 BackdropTheme 而不是 RequestedTheme——「跟随应用」档已 ClearValue，
+        // RequestedTheme 读回 Default、看不出继承来的实际明暗。
+        bool windowTag = string.Equals(resolved, StageBackdrops.DefaultTag, StringComparison.Ordinal);
+        ThemeFallbackSheet.Visibility = windowTag && BackdropTheme is "Light" or "Dark"
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     /// <summary>
