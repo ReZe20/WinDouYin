@@ -146,6 +146,8 @@
                             <Image Source="{x:Bind PhotoImage, Mode=OneWay}"
                                    Tag="{x:Bind}"
                                    Loaded="OnChatPhotoLoaded"
+                                   DataContextChanged="OnChatPhotoDataContextChanged"
+                                   ImageFailed="OnChatPhotoFailed"
                                    Width="{x:Bind PhotoWidth}"
                                    Height="{x:Bind PhotoHeight}"
                                    MaxWidth="232"
@@ -530,6 +532,20 @@
                               ItemClick="OnConversationClick"
                               Padding="0,0,8,0"
                               Visibility="{x:Bind Messages.ConversationListVisibility, Mode=OneWay}">
+                        <!-- 会话项挪位的动画全部交回系统预设：AddDeleteThemeTransition 负责
+                             删/插时其余行让位与补位，RepositionThemeTransition 负责布局位置变化，
+                             ReorderThemeTransition 留给拖拽重排。程序化 Move 不会触发 Reorder
+                             （探针实测），所以列表可见时 ViewModel 改成「删了再插」（见 MoveRow），
+                             这里才有 AddDelete 可播；列表不可见时仍走 Move，不白花两发集合通知。 -->
+                        <ListView.ItemContainerTransitions>
+                            <TransitionCollection>
+                                <AddDeleteThemeTransition />
+                                <ContentThemeTransition />
+                                <ReorderThemeTransition />
+                                <RepositionThemeTransition />
+                                <EntranceThemeTransition IsStaggeringEnabled="False" />
+                            </TransitionCollection>
+                        </ListView.ItemContainerTransitions>
                         <ListView.ItemContainerStyle>
                             <Style TargetType="ListViewItem">
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -864,36 +880,18 @@
                         Click="OnOlderClick"
                         Visibility="{x:Bind Messages.OlderVisibility, Mode=OneWay}" />
 
-                <Grid x:Name="ChatHost" Grid.Row="2">
-                    <!-- 滚轮/滚动条在这里就掐死，不等 code-behind：
-                         第一次进会话时 ItemsSource 刚赋值，ListView 的模板还没展开，整棵子树里
-                         找不到 ScrollViewer，AttachChatScrollBar 只能空手而归。那一两帧里
-                         ScrollViewer 还是 Enabled，内置滚动条（被 ScaleY 翻过、方向是反的）会露出来，
-                         滚轮也按系统原方向滚——"第一次进入滚动条在顶部、滚轮相反"就是这么来的。
-                         写成附加属性则由 ListViewBase 在应用模板时直接传给内部 ScrollViewer，
-                         从第一帧起就是 Disabled，与认领时机无关。 -->
+                <Grid Grid.Row="2">
                     <ListView x:Name="ChatList"
                               ItemsSource="{x:Bind Messages.ChatRows}"
                               ItemTemplateSelector="{StaticResource ChatTemplateSelector}"
                               SelectionMode="None"
-                              Padding="12,2,16,8"
-                              ScrollViewer.VerticalScrollMode="Disabled"
-                              ScrollViewer.VerticalScrollBarVisibility="Hidden"
-                              RenderTransformOrigin="0.5,0.5">
-                        <!-- 倒置列表：整体 ScaleY(-1)，让「视觉底部」成为列表原点（索引 0 = 最新一条），
-                             行内容再由 ItemContainerStyle 模板根的 SendRoot 翻回来。
-                             这两层都写在 XAML 里、不放在 code-behind：整体翻转在构造函数里补还算及时，
-                             但行容器的反向翻转若靠 ContainerContentChanging 逐容器补，会晚一帧——
-                             进某些会话的第一帧能看到整屏文字是倒着的。 -->
-                        <ListView.RenderTransform>
-                            <ScaleTransform ScaleY="-1" />
-                        </ListView.RenderTransform>
-                        <!-- 倒序列表（视觉底部 = 索引 0）：保持默认的 KeepItemsInView——历史补洞追加在尾部、
-                             不碰视口那端；真正需要它的是"看历史时来了新消息"（插到 index 0），
-                             它能让当前可见的那一条留在原处，而不是被新行顶走。 -->
+                              Padding="12,2,16,8">
+                        <!-- 非倒置列表：最新一条在末尾。KeepLastItemInView 让新消息追加/删除时
+                             面板把最后一条守住；VerticalAlignment=Bottom 让内容不满一屏时也贴底。 -->
                         <ListView.ItemsPanel>
                             <ItemsPanelTemplate>
-                                <ItemsStackPanel ItemsUpdatingScrollMode="KeepItemsInView" />
+                                <ItemsStackPanel ItemsUpdatingScrollMode="KeepLastItemInView"
+                                                 VerticalAlignment="Bottom" />
                             </ItemsPanelTemplate>
                         </ListView.ItemsPanel>
                         <!-- 虚拟化：走默认那面 ItemsStackPanel（此前这里塞的是普通 StackPanel＝整块铺开）。
@@ -924,12 +922,11 @@
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="ListViewItem">
-                                            <Grid x:Name="SendRoot" RenderTransformOrigin="0.5,0.5">
-                                                <!-- 倒置列表的「翻回来」这一层必须写在模板里，不能靠 code-behind 在
-                                                     ContainerContentChanging 里逐容器补：补的那一拍晚于首帧合成，
-                                                     进某些聊天时能看到整屏文字颠倒闪一下。 -->
+                                            <Grid x:Name="SendRoot">
+                                                <!-- 发出去那条的进场位移打在模板根的 TranslateTransform 上：不进布局，
+                                                     样条关键帧吃得下，也不用开 EnableDependentAnimation。 -->
                                                 <Grid.RenderTransform>
-                                                    <ScaleTransform ScaleY="-1" />
+                                                    <TranslateTransform x:Name="SendMotion" />
                                                 </Grid.RenderTransform>
                                                 <VisualStateManager.VisualStateGroups>
                                                     <VisualStateGroup x:Name="ChatFlashStates">
@@ -983,30 +980,22 @@
                                                         </VisualState>
                                                     </VisualStateGroup>
                                                 </VisualStateManager.VisualStateGroups>
-                                                <!-- 进场位移单独一层，且必须在 SendRoot「已经翻正」的坐标系里：
-                                                     挂在外层的话 +12 会被翻转映射成屏幕上的 -12，消息会往下沉。
-                                                     不进布局，样条关键帧吃得下，也不用开 EnableDependentAnimation。 -->
-                                                <Grid x:Name="SendMotionRoot">
-                                                    <Grid.RenderTransform>
-                                                        <TranslateTransform x:Name="SendMotion" />
-                                                    </Grid.RenderTransform>
-                                                    <!-- 高亮层常驻但 Opacity=0（Collapsed 的元素不在视觉树里，切状态时找不到它）；
-                                                         排在内容前面=垫在文字底下，不吃命中，文字照样能选中。
-                                                         左右各出 4px、上下仍留 2px，跟会话行原来那层的取景一致。 -->
-                                                    <Border x:Name="FlashLayer"
-                                                            Opacity="0"
-                                                            Margin="-4,2"
-                                                            CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                            Background="{ThemeResource AccentFillColorTertiaryBrush}"
-                                                            IsHitTestVisible="False" />
-                                                    <ContentPresenter x:Name="ContentPresenter"
-                                                                      Content="{TemplateBinding Content}"
-                                                                      ContentTemplate="{TemplateBinding ContentTemplate}"
-                                                                      ContentTransitions="{TemplateBinding ContentTransitions}"
-                                                                      Margin="{TemplateBinding Padding}"
-                                                                      HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                                                      VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
-                                                </Grid>
+                                                <!-- 高亮层常驻但 Opacity=0（Collapsed 的元素不在视觉树里，切状态时找不到它）；
+                                                     排在内容前面=垫在文字底下，不吃命中，文字照样能选中。
+                                                     左右各出 4px、上下仍留 2px，跟会话行原来那层的取景一致。 -->
+                                                <Border x:Name="FlashLayer"
+                                                        Opacity="0"
+                                                        Margin="-4,2"
+                                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                        Background="{ThemeResource AccentFillColorTertiaryBrush}"
+                                                        IsHitTestVisible="False" />
+                                                <ContentPresenter x:Name="ContentPresenter"
+                                                                  Content="{TemplateBinding Content}"
+                                                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                                  ContentTransitions="{TemplateBinding ContentTransitions}"
+                                                                  Margin="{TemplateBinding Padding}"
+                                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
                                             </Grid>
                                         </ControlTemplate>
                                     </Setter.Value>
@@ -1014,19 +1003,6 @@
                             </Style>
                         </ListView.ItemContainerStyle>
                     </ListView>
-
-                    <!-- 自绘滚动条：列表整体被 ScaleY(-1) 翻过，内置那条方向必然是反的（贴底时拇指在顶部），
-                         所以隐掉内置、在这里叠一条。值映射见 SyncChatScrollBar：
-                         Value = ScrollableHeight - VerticalOffset，拇指贴底才对应「最新消息」那端。 -->
-                    <ScrollBar x:Name="ChatScrollBar"
-                               Orientation="Vertical"
-                               IndicatorMode="MouseIndicator"
-                               HorizontalAlignment="Right"
-                               VerticalAlignment="Stretch"
-                               Width="8"
-                               Margin="0,2,4,10"
-                               IsTabStop="False"
-                               ValueChanged="OnChatScrollBarValueChanged" />
 
                     <StackPanel HorizontalAlignment="Center"
                                 VerticalAlignment="Center"

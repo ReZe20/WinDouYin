@@ -1,6 +1,8 @@
 using System.Net.Http;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Imaging;
 using SkiaSharp;
 using SkiaSharp.Views.Windows;
 using WinDouYin.Contracts;
@@ -14,7 +16,7 @@ namespace WinDouYin.Controls;
 /// 不再使用 WIC 的 BitmapFrame/SoftwareBitmap 逐帧路径——那条路会在划动时
 /// 产生大量 WinRT RCW，GC 压力远高于这里的原生 Skia 帧。
 /// </summary>
-public sealed partial class AnimatedSticker : SKXamlCanvas
+public sealed partial class AnimatedSticker : Grid
 {
     public static readonly DependencyProperty UrlProperty = DependencyProperty.Register(
         nameof(Url),
@@ -58,9 +60,30 @@ public sealed partial class AnimatedSticker : SKXamlCanvas
     private string _playingUrl = string.Empty;
     private bool _loaded;
 
+    /// <summary>
+    /// Skia 下载/开图失败时的首帧兜底。聊天表情很多是动画 WebP，走 SKCodec 才能播；
+    /// 但网络或解码任一步失败时不能让整格变成空白——WinUI 的 BitmapImage 还能先出一帧，
+    /// 这也是从旧实现保留下来的行为。Skia 首帧画出来后由画布盖住它。
+    /// </summary>
+    private readonly Image _fallback = new()
+    {
+        Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
+        IsHitTestVisible = false,
+    };
+
+    private readonly SKXamlCanvas _canvas = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        VerticalAlignment = VerticalAlignment.Stretch,
+        IsHitTestVisible = false,
+    };
+
     public AnimatedSticker()
     {
-        PaintSurface += OnPaintSurface;
+        // 兜底在下、Skia 画布在上：画布还没出帧时是透明的，用户先看到 BitmapImage 首帧。
+        Children.Add(_fallback);
+        Children.Add(_canvas);
+        _canvas.PaintSurface += OnPaintSurface;
         SizeChanged += (_, _) => Invalidate();
         Loaded += (_, _) =>
         {
@@ -143,6 +166,7 @@ public sealed partial class AnimatedSticker : SKXamlCanvas
     {
         StopPlayer();
         _url = Normalize(url);
+        ApplyFallback(_url);
         if (_url.Length == 0)
         {
             return;
@@ -177,11 +201,44 @@ public sealed partial class AnimatedSticker : SKXamlCanvas
         _frameInfo = null;
         _frameIndex = 0;
         _nextTickMs = 0;
+        if (_fallback.Source is not null)
+        {
+            // Skia 收手时把首帧兜底放回来；Unloaded 时反正不可见，Suspended 时则能继续看到静态图。
+            _fallback.Visibility = Visibility.Visible;
+        }
+
         if (_loaded)
         {
             Invalidate();
         }
     }
+
+    /// <summary>
+    /// 主线程上只挂 UriSource，不在这里同步下载/解码；BitmapImage 自己会按需取首帧。
+    /// 动画 WebP 的首帧兜底只解码到 160px，避免和 Skia 的 320px 解码抢首屏时间。
+    /// </summary>
+    private void ApplyFallback(string url)
+    {
+        _fallback.Source = null;
+        _fallback.Visibility = Visibility.Visible;
+        if (url.Length == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var image = new BitmapImage { DecodePixelWidth = 160 };
+            image.UriSource = new Uri(url);
+            _fallback.Source = image;
+        }
+        catch (UriFormatException)
+        {
+            // 地址不合法就保持空白，后面的 Skia 路径也会自然失败并收手。
+        }
+    }
+
+    private void Invalidate() => _canvas.Invalidate();
 
     private async Task PlayAsync(string url, int token)
     {
@@ -258,6 +315,7 @@ public sealed partial class AnimatedSticker : SKXamlCanvas
             // 如果留着 SKBitmap 的未初始化内存，就会看到黑块/花纹。
             _frame.Erase(SKColors.Transparent);
             DecodeFrame();
+            _fallback.Visibility = Visibility.Collapsed;   // Skia 已出帧，别再让两层图同时合成
             Invalidate();
 
             if (codec.FrameCount > 1)
@@ -266,8 +324,9 @@ public sealed partial class AnimatedSticker : SKXamlCanvas
                 _nextTickMs = Environment.TickCount64 + DurationOf(0);
             }
         }
-        catch
+        catch (Exception ex)
         {
+            App.Log("动图加载失败 · " + ex.GetType().Name + " · " + ex.Message);
             StopPlayer();
         }
     }

@@ -49,102 +49,11 @@ public sealed partial class MessagesPanel : UserControl
     private int _followTicks;
 
     /// <summary>
-    /// "这一屏该贴底、但还没落定"。进会话的第一发跟底常常打在模板展开之前（列表还 Collapsed，
-    /// 改集合不触发布局，ScrollViewer 的 VerticalOffset 还留着上一屏的值），ScrollIntoView 排的活
-    /// 会空转；等 ScrollViewer 认领到手（AttachChatScrollBar）时看到这个标志就补一发。
-    /// 贴到底、拍数用完、或用户自己动视口（StopFollow）都清掉，别让它常驻。
+    /// 历史行分批放行：进会话先铺 12 条，之后每 90ms 放 5 条；前 3 拍留给首帧和跟底。
+    /// 不做一次性 50 条灌入，避免 ListView 一次长布局把第一帧拖出百毫秒。
     /// </summary>
-    private bool _chatSettleBottomPending;
-
-#if !HAS_UNO
-    /// <summary>聊天那面 ScrollViewer（自绘滚动条的数据源），由 <see cref="AttachChatScrollBar"/> 认领。</summary>
-    private ScrollViewer? _chatScrollViewer;
-
-    /// <summary>模板还没展开时挂了一次 LayoutUpdated 等它落成；认领成功即退订。</summary>
-    private bool _chatAttachRetryHooked;
-
-    /// <summary>
-    /// 重试上限。<c>LayoutUpdated</c> 每帧都抬，真要是永远等不到（面板关着、列表没铺开），
-    /// 一直每帧递归找一遍视觉树是白烧 CPU；几帧还没见着就认定这次不需要，等下次跟底再来。
-    /// </summary>
-    private int _chatAttachRetries;
-
-    /// <summary>把 ScrollViewer 的值写进滚动条时置位，避免再把 ValueChanged 当成用户在拖。</summary>
-    private bool _scrollBarSyncing;
-
-    /// <summary>ScrollableHeight / VerticalOffset 的属性回调句柄（换 ScrollViewer 时要退订）。</summary>
-    private long _chatExtentToken;
-    private long _chatOffsetToken;
-
-    /// <summary>
-    /// 滚轮参数。手给你的输入是离散的「格」，屏上必须是连续的位移，所以这里不记"目标值"，
-    /// 只记速度：每格往速度上注入一份冲量（= 位移 / 时间常数），之后每帧按速度积分、
-    /// 速度自己按指数衰减。一格的总位移正好收敛到 <see cref="WheelNotchDip"/>。
-    /// <para>
-    /// 这样连滚两格时第二格是在还没衰减完的速度上叠加，滚得比两格分开滚更远（原生那种"越滚越快"）；
-    /// 高精度滚轮/触控板发来的零碎 delta（不到 120）也走同一条路，等于天生的无极输入。
-    /// 写死"每格跳 48 DIP"时，两格之间必然出现"起步—停住—再起步"，看着就是一格一格顿。
-    /// </para>
-    /// </summary>
-    private const double WheelNotchDip = 96;     // 一格滚轮最终走过多少 DIP（约两行气泡）
-
-    private const double WheelTauMs = 130;       // 速度衰减时间常数；一格滑行 ≈ 3τ ≈ 390ms 收住
-
-    private const double WheelMaxSpeed = 4.2;    // DIP/ms 上限，连滚十几格也不会一冲几屏
-
-    /// <summary>滚轮速度（DIP/ms，正 = 往更早那一端 = 偏移变大）。</summary>
-    private double _wheelVelocity;
-
-    /// <summary>
-    /// 我们要求落到的偏移。<c>ChangeView</c> 下一帧才真改 <c>VerticalOffset</c>，
-    /// 每帧拿实际值当基准会把上一帧要的那段位移吞掉，所以自己记账。
-    /// </summary>
-    private double _wheelOffset;
-
-    private long _wheelFrameTick;
-
-    /// <summary>是否已挂上合成帧回调（等价于"滚轮动画正在跑"）。</summary>
-    private bool _wheelFrameHooked;
-
-    /// <summary>
-    /// 挂在 <c>ChatHost</c> 上的滚轮委托。挂一次就够（那一层不随模板重建），
-    /// 所以不需要记"挂在哪"，只留委托本身。
-    /// </summary>
-    private PointerEventHandler? _chatWheelHandler;
-
-    /// <summary>
-    /// 触摸拖动：<c>ScrollMode.Disabled</c> 关的是"用户输入滚动"这一档，触摸平移也一起没了；
-    /// 倒置列表的方向又不能交回系统（手指向下要看到更早），所以自己跟一组指针事件。
-    /// 只认触摸——鼠标拖动仍留给行内文字选择、表情键这些。
-    /// </summary>
-    private ListView? _chatTouchTarget;
-    private PointerEventHandler? _chatPointerPressedHandler;
-    private PointerEventHandler? _chatPointerMovedHandler;
-    private PointerEventHandler? _chatPointerReleasedHandler;
-    private PointerEventHandler? _chatPointerCanceledHandler;
-
-    /// <summary>正在跟的那根手指；0 表示没在跟。</summary>
-    private uint _panPointerId;
-
-    /// <summary>超过 <see cref="PanSlop"/> 才算拖动；没到这根线的移动一律不吃，点按/长按照常进列表项。</summary>
-    private bool _panDragging;
-
-    private Point _panPressPoint;
-    private Point _panLastPoint;
-    private long _panLastTick;
-    private double _panVelocity;   // DIP/ms，正 = 往更早那一端（偏移变大）
-
-    /// <summary>
-    /// 拖动期间自己记的落点。<c>ChangeView</c> 要到下一帧才真改 <c>VerticalOffset</c>，
-    /// 一帧里来两次 move 时按实际偏移累加会把前一次的位移吞掉（拖起来比手指慢半拍），所以自己记账。
-    /// </summary>
-    private double _panTarget;
-
-    /// <summary>抬手后的收势：系统惯性跟着 Disabled 一起没了，这里自己按速度衰减。</summary>
-    private DispatcherQueueTimer? _panTimer;
-
-    private const double PanSlop = 8;
-#endif
+    private DispatcherQueueTimer? _chatFillTimer;
+    private int _chatFillDelayTicks;
 
     /// <summary>
     /// 跳转落点（引用/搜索命中）：先按 Leading 贴顶，再等容器真生成。
@@ -207,18 +116,6 @@ public sealed partial class MessagesPanel : UserControl
 
         PickerContentHost.SizeChanged += (_, _) => UpdatePickerClip();
 
-#if !HAS_UNO
-        // 倒置列表：视觉底部就是列表原点（index 0 是最新一条）。整体翻转与行内容的反向翻转
-        // 都写在 XAML 里（ChatList.RenderTransform、模板根的 SendRoot），不在这里补——
-        // 逐容器补变换晚一帧，进某些会话会看到整屏文字倒着闪一下。
-        // 内置垂直滚动条方向必然是反的，收掉，换成右侧自绘的 ChatScrollBar。
-        ScrollViewer.SetVerticalScrollBarVisibility(ChatList, ScrollBarVisibility.Hidden);
-        App.Log("MSG 倒序列表 · 已翻转");
-
-        // 滚动条要等 ListView 的模板展开才有 ScrollViewer 可挂，Loaded 之后再认领一次。
-        ChatList.Loaded += (_, _) => AttachChatScrollBar();
-#endif
-
         // 会话行的右键菜单注册在列表一层（挂在这而不是每份模板上的理由见 OnChatRowContextRequested）。
         // 委托类型是投影后的 TypedEventHandler<UIElement, ContextRequestedEventArgs>：WinUI 3 没有
         // ContextRequestedEventHandler 这个名字（那枚是 UWP 的），照 XAML 挂法的签名写会编译不过。
@@ -237,10 +134,6 @@ public sealed partial class MessagesPanel : UserControl
         // 设置页清完本地聊天数据后抬一发：屏上那些消息已经从盘上删了，别继续留着。
         // 面板是常驻单例，跟 ImProfilesRefreshed 一样只挂一次、不退订。
         ImDataCleanup.Cleared += OnLocalDataCleared;
-
-        // 历史分批补进**尾部**（倒序列表里越旧越靠后），而视口原点在另一端：
-        // 补历史不再改变 VerticalOffset，所以过去那套「插入前记贴底、插完钉回底部」的补偿整段撤掉，
-        // 这也正是倒置列表要解决的问题——不再依赖 KeepItemsInView 的估算锚点。
 
 #if !HAS_UNO
         // 表情面板不许跑出窗口外。与原来 XAML 上那枚 ShouldConstrainToRootBounds="True" 同值，
@@ -389,10 +282,7 @@ public sealed partial class MessagesPanel : UserControl
         Messages.CancelPendingWork();   // 先抬代：在飞的那几发回来就不许再动集合
         StopLiveUpdates();
         StopFollow();
-#if !HAS_UNO
-        StopChatPanInertia();   // 触摸收势别留到下一屏（Uno 档没有这一路）
-        StopChatWheelScroll();
-#endif
+        StopChatFill();
         StopJump();   // 落点定时器也别留到下一屏：它每拍都在碰 ChatList
         PickerFlyout.Hide();
         AnimatedSticker.SetHostSuspended("messages-picker", true);
@@ -438,18 +328,17 @@ public sealed partial class MessagesPanel : UserControl
         PickerFlyout.Hide();
         StopFlash();
         StopJump();   // 上一屏的落点定时器作废，别追着旧行滚
+        StopChatFill();
         await Messages.OpenChatAsync(row);
         FollowChatBottom();   // 进会话一律从最新一条开始
+        StartChatFill();
     }
 
     private void OnChatBackClick(object sender, RoutedEventArgs e)
     {
         PickerFlyout.Hide();
         StopFlash();
-        StopFollow();
-#if !HAS_UNO
-        StopChatWheelScroll();   // 面板要收起来了，别让帧回调继续刷一个 Collapsed 的视口
-#endif
+        StopChatFill();
         Messages.CloseChat();
     }
 
@@ -532,12 +421,13 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>
-    /// 翻更早：记住翻之前视觉最上面那一条（倒序列表里是最末一格），回来把同一行按回视口
-    /// （尾部追加了新行，读的位置不能跳）。跳行会顺手停掉跟底，这一下之后就不自动往下拉了。
+    /// 翻更早：记住翻之前那第一条，回来把同一行按回视口（头部插了新行，读的位置不能跳）。
+    /// 跳行会顺手停掉跟底，这一下之后就不自动往下拉了。
     /// </summary>
     private async void OnOlderClick(object sender, RoutedEventArgs e)
     {
-        long anchorId = Messages.ChatRows.Count > 0 ? Messages.ChatRows[^1].ServerId : 0;
+        StopChatFill();
+        long anchorId = Messages.ChatRows.Count > 0 ? Messages.ChatRows[0].ServerId : 0;
         await Messages.LoadOlderAsync();
 
         if (anchorId > 0 && Messages.ChatRows.FirstOrDefault(r => r.ServerId == anchorId) is { } anchor)
@@ -1700,6 +1590,26 @@ public sealed partial class MessagesPanel : UserControl
         }
     }
 
+    /// <summary>
+    /// 虚拟化容器会复用到另一行：Image 一直留在树里，Loaded 不会为新的 DataContext 再发一次。
+    /// 图片的下载/解密必须跟着数据上下文走，否则滚到旧图时那一格永远是空的。
+    /// </summary>
+    private void OnChatPhotoDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
+    {
+        if (args.NewValue is ChatMessageRow row)
+        {
+            row.EnsurePhotoLoaded();
+        }
+    }
+
+    private void OnChatPhotoFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (sender is Image { Tag: ChatMessageRow row })
+        {
+            row.RetryPhotoFromSource();
+        }
+    }
+
     private static MenuFlyout MakeChatTextMenu(RichTextBlock block)
     {
         var menu = new MenuFlyout();
@@ -2811,581 +2721,8 @@ public sealed partial class MessagesPanel : UserControl
             return true;
         }
 
-        return viewer.VerticalOffset <= 24;   // 倒序列表：0 就是视觉底部（最新一条那端）
+        return viewer.ScrollableHeight - viewer.VerticalOffset <= 24;
     }
-
-#if !HAS_UNO
-    /// <summary>
-    /// 把自绘滚动条接到聊天那面 ScrollViewer 上：认领一次、挂 ViewChanged，之后每次
-    /// 滚一动就把值同步过去。重复调用无副作用。
-    /// <para>
-    /// 拿不到 ScrollViewer 时说不上"还没落成"还是"模板还没展开"——第一次进会话就属于后者：
-    /// ItemsSource 刚赋值那一拍 ListView 的模板还在路上，整棵子树里一个 ScrollViewer 都没有。
-    /// 滚轮方向/内置滚动条已经由 XAML 的附加属性兜住（不依赖这次认领），但自绘滚动条要等它出现，
-    /// 所以补一次 LayoutUpdated 重试；认领成功就立刻退订，不留常驻回调。
-    /// </para>
-    /// </summary>
-    private void AttachChatScrollBar()
-    {
-        if (FindChatScrollViewer(ChatList) is not { } viewer)
-        {
-            if (!_chatAttachRetryHooked && _chatAttachRetries < 8)
-            {
-                _chatAttachRetryHooked = true;
-                ChatList.LayoutUpdated += OnChatListLayoutUpdated;
-            }
-
-            return;
-        }
-
-        if (_chatAttachRetryHooked)
-        {
-            _chatAttachRetryHooked = false;
-            ChatList.LayoutUpdated -= OnChatListLayoutUpdated;
-        }
-
-        _chatAttachRetries = 0;
-
-        if (ReferenceEquals(_chatScrollViewer, viewer))
-        {
-            AttachChatWheel(viewer);   // 模板重铺后 Content 可能换了新实例
-            SyncChatScrollBar();
-            SettleChatBottomIfPending(viewer);
-            return;
-        }
-
-        if (_chatScrollViewer is not null)
-        {
-            _chatScrollViewer.ViewChanged -= OnChatScrollChanged;
-            if (_chatExtentToken != 0)
-            {
-                _chatScrollViewer.UnregisterPropertyChangedCallback(
-                    ScrollViewer.ScrollableHeightProperty, _chatExtentToken);
-            }
-
-            if (_chatOffsetToken != 0)
-            {
-                _chatScrollViewer.UnregisterPropertyChangedCallback(
-                    ScrollViewer.VerticalOffsetProperty, _chatOffsetToken);
-            }
-        }
-
-        _chatScrollViewer = viewer;
-        AttachChatWheel(viewer);
-        viewer.ViewChanged += OnChatScrollChanged;
-        // 内容高度变化（补历史、图片撑高、换会话）不会抬 ViewChanged，必须直接盯这两个依赖属性，
-        // 否则滚动条会停在第一次挂上时的 0，永远不出现。
-        _chatExtentToken = viewer.RegisterPropertyChangedCallback(
-            ScrollViewer.ScrollableHeightProperty, OnChatViewerMetricChanged);
-        _chatOffsetToken = viewer.RegisterPropertyChangedCallback(
-            ScrollViewer.VerticalOffsetProperty, OnChatViewerMetricChanged);
-        SyncChatScrollBar();
-        SettleChatBottomIfPending(viewer);
-    }
-
-    /// <summary>
-    /// 该贴底还没贴住就补一发。<c>ChangeView(0)</c> 而不是 <c>ScrollIntoView</c>：
-    /// 走到这里说明 ScrollViewer 刚露头、一行都还没 realize，让面板自己去寻行反而要等一拍；
-    /// 倒序列表里偏移 0 就是最新一条，直接清零最干脆。
-    /// </summary>
-    private void SettleChatBottomIfPending(ScrollViewer viewer)
-    {
-        if (!_chatSettleBottomPending || viewer.VerticalOffset <= 24)
-        {
-            return;
-        }
-
-        viewer.ChangeView(null, 0, null, disableAnimation: true);
-        SyncChatScrollBar();
-    }
-
-    private void OnChatViewerMetricChanged(DependencyObject sender, DependencyProperty dp) => SyncChatScrollBar();
-
-    private void OnChatListLayoutUpdated(object? sender, object e)
-    {
-        _chatAttachRetries++;
-        if (_chatAttachRetries > 8 && _chatAttachRetryHooked)
-        {
-            _chatAttachRetryHooked = false;
-            _chatAttachRetries = 0;   // 本轮放弃；下一次明确的跟底/认领再从头数，别在布局里死循环
-            ChatList.LayoutUpdated -= OnChatListLayoutUpdated;
-            return;
-        }
-
-        AttachChatScrollBar();
-    }
-
-    private void OnChatScrollChanged(object? sender, ScrollViewerViewChangedEventArgs e) => SyncChatScrollBar();
-
-    /// <summary>
-    /// 把滚轮挂到 <c>ChatHost</c>（列表 + 自绘滚动条那一层）上，并关掉 ScrollViewer 自己的用户滚动。
-    /// <para>
-    /// 为什么非关不可：ScrollViewer 处理 <c>PointerWheel</c> 时不看 <c>Handled</c>，
-    /// 只挂事件的话每一格滚轮会被走两遍——我们先按视觉方向滚一次，它再按原方向滚回去，
-    /// 屏幕上就是上下抽一下。关的是"用户输入滚动"这一档，<c>ChangeView</c> / <c>ScrollIntoView</c>
-    /// 这类程序化滚动不受影响（本仓 <c>VideoInfoControl</c> 的 DescScroller 也是这个写法）。
-    /// </para>
-    /// <para>
-    /// 为什么挂 ChatHost 而不是 ScrollViewer 里的 ScrollContentPresenter：那一层只覆盖"内容"，
-    /// 指针落在列表 padding 边带、行间空白、内容比视口短时下方那片空区，或者右侧自绘滚动条上时，
-    /// 命中目标是 ListView 模板的 Border / ScrollViewer 自己，事件路线压根不经过 ScrollContentPresenter，
-    /// 于是"鼠标压着消息才滚得动"。ChatHost 是它们共同的祖先，怎么落都收得到。
-    /// </para>
-    /// </summary>
-    private void AttachChatWheel(ScrollViewer viewer)
-    {
-        if (_chatWheelHandler is null)
-        {
-            // handledEventsToo：手指/鼠标可能落在行内控件上，那一发已被标过 Handled；
-            // 漏掉就等于那块区域没翻方向。
-            _chatWheelHandler = new PointerEventHandler(OnChatWheel);
-            ChatHost.AddHandler(UIElement.PointerWheelChangedEvent, _chatWheelHandler, handledEventsToo: true);
-        }
-
-        viewer.VerticalScrollMode = ScrollMode.Disabled;
-        HookChatTouch();   // 平移被上面这行一起关了，触摸自己接（只挂一次）
-    }
-
-    /// <summary>
-    /// 把触摸拖动接到 ChatList 上。挂外层而不是 ScrollContentPresenter：拖动中途会
-    /// <c>CapturePointer</c>，捕获后事件从 ChatList 往上走，挂在里层反而收不到。
-    /// handledEventsToo：手指可能落在行内按钮上，那一发已被标过 Handled，但我们仍要能接管拖动。
-    /// </summary>
-    private void HookChatTouch()
-    {
-        if (ReferenceEquals(_chatTouchTarget, ChatList))
-        {
-            return;
-        }
-
-        _chatTouchTarget = ChatList;
-        _chatPointerPressedHandler ??= new PointerEventHandler(OnChatPointerPressed);
-        _chatPointerMovedHandler ??= new PointerEventHandler(OnChatPointerMoved);
-        _chatPointerReleasedHandler ??= new PointerEventHandler(OnChatPointerReleased);
-        _chatPointerCanceledHandler ??= new PointerEventHandler(OnChatPointerCanceled);
-        ChatList.AddHandler(UIElement.PointerPressedEvent, _chatPointerPressedHandler, handledEventsToo: true);
-        ChatList.AddHandler(UIElement.PointerMovedEvent, _chatPointerMovedHandler, handledEventsToo: true);
-        ChatList.AddHandler(UIElement.PointerReleasedEvent, _chatPointerReleasedHandler, handledEventsToo: true);
-        ChatList.AddHandler(UIElement.PointerCanceledEvent, _chatPointerCanceledHandler, handledEventsToo: true);
-        // 不挂 PointerCaptureLost：捕获本来就是我们自己拿的，拿的那一刻会把 ScrollViewer / 行内按钮的
-        // 捕获顶掉，那些 CaptureLost 全从子元素冒上来，分不清"自己抢的"和"被别人抢的"，一挂就误收。
-    }
-
-    /// <summary>手指落下：只记账，不动、不吃事件——动起来以后才算拖动。</summary>
-    private void OnChatPointerPressed(object sender, PointerRoutedEventArgs e)
-    {
-        if (_suspended)
-        {
-            return;
-        }
-
-        var point = e.GetCurrentPoint(this);   // 面板本身没翻转，这里的 Y 就是屏幕方向
-        if (point.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Touch)
-        {
-            return;   // 只认触摸：鼠标/笔的拖动留给行内文字选择、表情键这些
-        }
-
-        StopChatPanInertia();   // 手指一落，上一把的收势就停
-
-        if (_panPointerId != 0)
-        {
-            // 上一把没收到抬手指（多指、或捕获被别的元素抢走）：先收干净再按这一根重新记账。
-            EndChatPan(fling: false);
-        }
-
-        _panPointerId = point.PointerId;
-        _panDragging = false;
-        _panPressPoint = point.Position;
-        _panLastPoint = point.Position;
-        _panLastTick = Environment.TickCount64;
-        _panVelocity = 0;
-    }
-
-    private void OnChatPointerMoved(object sender, PointerRoutedEventArgs e)
-    {
-        if (_panPointerId == 0)
-        {
-            return;
-        }
-
-        var point = e.GetCurrentPoint(this);
-        if (point.PointerId != _panPointerId)
-        {
-            return;
-        }
-
-        if (_chatScrollViewer is not { } viewer)
-        {
-            return;
-        }
-
-        if (!_panDragging)
-        {
-            if (Math.Abs(point.Position.Y - _panPressPoint.Y) < PanSlop)
-            {
-                return;   // 还在点按的抖动范围里
-            }
-
-            _panDragging = true;
-            _panTarget = viewer.VerticalOffset;   // 以系统当前落点为基准，后面自己记账
-            StopFollow();                        // 用户自己拖了，别让跟底定时器把视图拽回去
-            StopChatWheelScroll();               // 滚轮动画还在跑的话先收，不然两边抢
-            ChatList.CapturePointer(e.Pointer);   // 手指滑出列表也要继续收 move
-            // 真机上"拖不动"最可能的原因就是这一行压根没进（事件没到/设备类型不对），
-            // 留一条日志：上线后拿到反馈时能一眼分清是"没触发"还是"触发了但方向/落点不对"。
-            App.Log($"MSG 拖动 · 开始 · {point.PointerDeviceType} · 起点 {_panTarget:F0}");
-        }
-
-        double dy = point.Position.Y - _panLastPoint.Y;   // 屏幕方向：向下为正
-        long now = Environment.TickCount64;
-        long elapsed = now - _panLastTick;
-        if (elapsed > 0)
-        {
-            // 简单低通：单帧抖动不至于把收势速度带飞
-            _panVelocity = (_panVelocity * 0.7) + (dy / elapsed * 0.3);
-        }
-
-        _panLastTick = now;
-        _panLastPoint = point.Position;
-
-        // 倒置列表里偏移 0 在视觉底部：手指向下（dy > 0）要看到更早，偏移跟着变大 —— 内容与手指同向。
-        double max = Math.Max(0, viewer.ScrollableHeight);
-        double next = Math.Clamp(_panTarget + dy, 0, max);
-        bool blocked = Math.Abs(next - _panTarget) < 0.01;
-        _panTarget = next;
-        e.Handled = true;
-        if (blocked)
-        {
-            _panVelocity = 0;   // 顶住头/尾了，别再蓄力
-            return;
-        }
-
-        viewer.ChangeView(null, _panTarget, null, disableAnimation: true);
-    }
-
-    private void OnChatPointerReleased(object sender, PointerRoutedEventArgs e)
-    {
-        if (_panPointerId == 0 || e.GetCurrentPoint(this).PointerId != _panPointerId)
-        {
-            return;
-        }
-
-        bool dragged = _panDragging;
-        if (dragged && _chatScrollViewer is { } viewer)
-        {
-            // 记"我们要求落到哪"而不是 VerticalOffset：ChangeView 下一帧才生效，读实际值会少一帧。
-            App.Log($"MSG 拖动 · 结束 · 目标 {_panTarget:F0} · 内容 {viewer.ScrollableHeight:F0} · 视口 {viewer.ViewportHeight:F0}");
-        }
-
-        EndChatPan(fling: dragged);
-        if (dragged)
-        {
-            e.Handled = true;   // 拖完那一下别当成对某一行消息的点击
-        }
-    }
-
-    private void OnChatPointerCanceled(object sender, PointerRoutedEventArgs e)
-    {
-        // 多指 / 系统手势（边缘滑动这类）会取消指针。这里不读 CurrentPoint：
-        // 取消那一发指针可能已经失效，读点有抛异常的风险，而"停掉"本身就是安全的默认。
-        if (_panPointerId == 0)
-        {
-            return;
-        }
-
-        EndChatPan(fling: false);   // 收干净，不甩惯性
-    }
-
-    private void EndChatPan(bool fling)
-    {
-        uint id = _panPointerId;
-        bool dragged = _panDragging;
-        _panPointerId = 0;
-        _panDragging = false;
-        _panPressPoint = default;
-        _panLastPoint = default;
-
-        if (id != 0)
-        {
-            ChatList.ReleasePointerCaptures();   // 只可能持有这一枚
-        }
-
-        if (fling && dragged)
-        {
-            StartChatPanInertia();
-        }
-        else
-        {
-            _panVelocity = 0;
-        }
-    }
-
-    /// <summary>抬手收势：按最后一段速度继续滑，每拍衰减；慢拖（< 80 DIP/s）直接收住。</summary>
-    private void StartChatPanInertia()
-    {
-        if (Math.Abs(_panVelocity) < 0.08)
-        {
-            _panVelocity = 0;
-            return;
-        }
-
-        if (_panTimer is null)
-        {
-            _panTimer = DispatcherQueue.CreateTimer();
-            _panTimer.Interval = TimeSpan.FromMilliseconds(16);
-            _panTimer.IsRepeating = true;
-            _panTimer.Tick += OnChatPanTick;
-        }
-
-        _panTimer.Start();
-    }
-
-    private void OnChatPanTick(DispatcherQueueTimer sender, object args)
-    {
-        if (_suspended || _panPointerId != 0 || _chatScrollViewer is not { } viewer)
-        {
-            StopChatPanInertia();
-            return;
-        }
-
-        double max = Math.Max(0, viewer.ScrollableHeight);
-        if (Math.Abs(_panTarget - viewer.VerticalOffset) > 64)
-        {
-            // 中途被别的力量挪过（换会话、面板重排）：以真实偏移为准，别把视图拽回去
-            _panTarget = viewer.VerticalOffset;
-        }
-
-        double next = Math.Clamp(_panTarget + (_panVelocity * 16), 0, max);
-        if (Math.Abs(next - _panTarget) < 0.01)
-        {
-            StopChatPanInertia();   // 到边就收，不反弹
-            return;
-        }
-
-        _panTarget = next;
-        viewer.ChangeView(null, _panTarget, null, disableAnimation: true);
-        _panVelocity *= 0.92;   // 每拍衰减 8%，大约 0.5s 收住
-        if (Math.Abs(_panVelocity) < 0.02)
-        {
-            StopChatPanInertia();
-        }
-    }
-
-    private void StopChatPanInertia()
-    {
-        _panTimer?.Stop();
-        _panVelocity = 0;
-    }
-
-    /// <summary>
-    /// 倒置列表里 VerticalOffset 的方向与视觉相反：系统默认「轮子向上 = 偏移变小」会让整列
-    /// 变成 macOS 那种自然滚动（轮子向下反而看到更早）。这里自己换算，按视觉来：
-    /// 轮子向上 = 看更早 = 偏移变大，拇指跟着往上走，与右侧自绘滚动条一致。
-    /// <para>
-    /// 每一格只做一件事：往速度上注入一份冲量，位移交给 <see cref="OnChatWheelFrame"/> 逐帧积分。
-    /// 不在这里直接堆"目标值"，也不在这里 ChangeView——手给你的是离散的格，
-    /// 一旦按格去跳，中间那段时间就是不动的，连滚起来必然一顿一顿。
-    /// </para>
-    /// </summary>
-    private void OnChatWheel(object sender, PointerRoutedEventArgs e)
-    {
-        if (_suspended)
-        {
-            return;
-        }
-
-        // 第一格进来时 _chatScrollViewer 还可能没认领（模板刚展开）：先补一次认领。
-        // 不补的话下面靠局部变量能找到 viewer、动画也能起步，但帧回调读字段时又是 null，第一帧就自己停了。
-        if (_chatScrollViewer is null)
-        {
-            AttachChatScrollBar();
-        }
-
-        if (_chatScrollViewer is not { } viewer)
-        {
-            return;
-        }
-
-        // Shift+滚轮是横向滚动，交回系统。
-        if ((e.KeyModifiers & VirtualKeyModifiers.Shift) == VirtualKeyModifiers.Shift)
-        {
-            return;
-        }
-
-        int delta = e.GetCurrentPoint((UIElement)sender).Properties.MouseWheelDelta;
-        if (delta == 0)
-        {
-            return;   // 横向滚轮/触控板横滑
-        }
-
-        // delta 未必是整 120：高精度滚轮/触控板会发零碎值，这里照样按比例折成"格"，
-        // 所以连续输入天生就是无级的，不需要另写一条分支。
-        double notches = delta / 120.0;
-        double impulse = notches * (WheelNotchDip / WheelTauMs);
-
-        if (!_wheelFrameHooked)
-        {
-            _wheelOffset = viewer.VerticalOffset;   // 停着的时候以实际落点为基准
-        }
-
-        // 反向立刻掉头：不这么做的话，旧速度还要按原方向拖半拍，手感像"刹车不及"。
-        if (_wheelVelocity * impulse < 0)
-        {
-            _wheelVelocity = 0;
-        }
-
-        _wheelVelocity = Math.Clamp(_wheelVelocity + impulse, -WheelMaxSpeed, WheelMaxSpeed);
-        e.Handled = true;   // 不管有没有真的滚动，都别让系统再按反方向滚一次
-
-        double max = Math.Max(0, viewer.ScrollableHeight);
-        if ((_wheelVelocity < 0 && _wheelOffset <= 0.01)
-            || (_wheelVelocity > 0 && _wheelOffset >= max - 0.01))
-        {
-            _wheelVelocity = 0;   // 已经在头/尾顶住，别再蓄力
-            return;
-        }
-
-        StopFollow();   // 用户自己滚了，别让跟底定时器把视图抢回去
-        StopChatPanInertia();   // 触摸那边的收势还在跑的话也停掉，两股力别打架
-        StartChatWheelScroll();
-    }
-
-    /// <summary>挂上合成帧回调。<c>Rendering</c> 与 DWM 同一个节拍，一帧最多刷一次偏移。</summary>
-    private void StartChatWheelScroll()
-    {
-        if (_wheelFrameHooked)
-        {
-            return;
-        }
-
-        _wheelFrameTick = Environment.TickCount64;
-        CompositionTarget.Rendering += OnChatWheelFrame;
-        _wheelFrameHooked = true;
-    }
-
-    /// <summary>
-    /// 滚轮动画的一帧：位移 = 速度 × 实际帧间隔，速度再按同一段时间常数衰减。
-    /// <para>
-    /// 为什么不用 16ms 的 DispatcherQueueTimer：它和 DWM 的 16.67ms 不同拍，很快就会出现
-    /// "这一帧走两步、下一帧走半步"，而且 UI 线程稍一忙它就被推后——看着就是一顿一顿、像掉帧。
-    /// <c>CompositionTarget.Rendering</c> 由渲染循环直接抬，一帧恰好一次，位移按真实 dt 积分，
-    /// 抖动时自动补上，不会把整段动画拖慢或抢拍。
-    /// </para>
-    /// </summary>
-    private void OnChatWheelFrame(object? sender, object e)
-    {
-        if (_suspended || _chatScrollViewer is not { } viewer
-            || _chatFollowTimer?.IsRunning == true || _chatJumpTimer?.IsRunning == true)
-        {
-            StopChatWheelScroll();   // 别的力量在动视图（跟底/跳落点），别两边抢
-            return;
-        }
-
-        long now = Environment.TickCount64;
-        double dt = Math.Clamp(now - _wheelFrameTick, 1, 50);   // 首帧/卡顿都不让一拍走太远
-        _wheelFrameTick = now;
-
-        double max = Math.Max(0, viewer.ScrollableHeight);
-        double next = _wheelOffset + (_wheelVelocity * dt);
-        double clamped = Math.Clamp(next, 0, max);
-        if (Math.Abs(clamped - next) > 0.01)
-        {
-            _wheelVelocity = 0;   // 撞到两端就收速，别攒着等回弹
-        }
-
-        _wheelOffset = clamped;
-        if (!viewer.ChangeView(null, _wheelOffset, null, disableAnimation: true))
-        {
-            // 被拒了（内容还没量出来、或别的东西正带视口）：以实际值重新对表，
-            // 否则我们记的落点和真视口会越差越远，下一次滚轮像是从半空中起步。
-            _wheelOffset = viewer.VerticalOffset;
-        }
-
-        _wheelVelocity *= Math.Exp(-dt / WheelTauMs);
-
-        // 剩下的位移不足半像素：这一轮滑行算走完，退订回调别常驻。
-        if (Math.Abs(_wheelVelocity) * WheelTauMs < 0.5)
-        {
-            StopChatWheelScroll();
-        }
-    }
-
-    /// <summary>停滚轮动画。幂等，谁抢走视口谁负责调一下。</summary>
-    private void StopChatWheelScroll()
-    {
-        if (_wheelFrameHooked)
-        {
-            _wheelFrameHooked = false;
-            CompositionTarget.Rendering -= OnChatWheelFrame;
-        }
-
-        _wheelVelocity = 0;
-    }
-
-    /// <summary>
-    /// 倒序列表里偏移 0 是视觉底部，所以套一层反向映射 <c>Value = ScrollableHeight - VerticalOffset</c>：
-    /// 这样拇指贴轨道底部时正好是「最新消息」那一端，和用户的直觉一致。
-    /// </summary>
-    private void SyncChatScrollBar()
-    {
-        if (_chatScrollViewer is not { } viewer)
-        {
-            return;
-        }
-
-        _scrollBarSyncing = true;
-        try
-        {
-            // 脏检查：滚轮动画期间这里是每帧一次，RangeBase 的 setter 会连带 coerce Value，
-            // 值没变就别往里灌。
-            double max = Math.Max(0, viewer.ScrollableHeight);
-            if (Math.Abs(ChatScrollBar.Maximum - max) > 0.01)
-            {
-                ChatScrollBar.Maximum = max;
-            }
-
-            if (Math.Abs(ChatScrollBar.ViewportSize - viewer.ViewportHeight) > 0.01)
-            {
-                ChatScrollBar.ViewportSize = viewer.ViewportHeight;
-            }
-
-            double value = Math.Max(0, max - viewer.VerticalOffset);
-            if (Math.Abs(ChatScrollBar.Value - value) > 0.01)
-            {
-                ChatScrollBar.Value = value;
-            }
-
-            Visibility wanted = max > 1 ? Visibility.Visible : Visibility.Collapsed;
-            if (ChatScrollBar.Visibility != wanted)
-            {
-                ChatScrollBar.Visibility = wanted;
-            }
-        }
-        finally
-        {
-            _scrollBarSyncing = false;
-        }
-    }
-
-    /// <summary>用户拖滚动条：换算回倒序坐标再 <c>ChangeView</c>；顺手停掉自动跟底，别抢回去。</summary>
-    private void OnChatScrollBarValueChanged(object sender, RangeBaseValueChangedEventArgs e)
-    {
-        if (_scrollBarSyncing || _chatScrollViewer is not { } viewer)
-        {
-            return;
-        }
-
-        double target = Math.Max(0, viewer.ScrollableHeight - e.NewValue);
-        if (Math.Abs(target - viewer.VerticalOffset) < 0.5)
-        {
-            return;
-        }
-
-        StopFollow();
-        StopChatWheelScroll();   // 拖滚动条期间别让滚轮动画把位置拽回去
-        viewer.ChangeView(null, target, null, disableAnimation: true);
-    }
-#endif
 
     /// <summary>
     /// 跟底：把最新一行按进视口，跑有限几拍就自己停。虚拟化 ItemsStackPanel 的行高是估出来的，
@@ -3406,11 +2743,6 @@ public sealed partial class MessagesPanel : UserControl
         }
 
         _followTicks = 0;
-        _chatSettleBottomPending = true;   // 这一屏要贴底；等 ScrollViewer 一露头就补（见 AttachChatScrollBar）
-#if !HAS_UNO
-        AttachChatScrollBar();   // 面板刚打开时 Loaded 可能早于 ScrollViewer 落成，这里补挂一次
-        StopChatWheelScroll();   // 跟底要接管视口，滚轮动画让位
-#endif
         if (_chatFollowTimer is null)
         {
             _chatFollowTimer = DispatcherQueue.CreateTimer();
@@ -3433,10 +2765,57 @@ public sealed partial class MessagesPanel : UserControl
         }
     }
 
-    private void StopFollow()
+    private void StopFollow() => _chatFollowTimer?.Stop();
+
+    private void StartChatFill()
     {
-        _chatFollowTimer?.Stop();
-        _chatSettleBottomPending = false;   // 视口被用户（或跳落点）接管了，别再补底抢回来
+        StopChatFill();
+        if (Messages.ChatRenderRemaining <= 0)
+        {
+            return;
+        }
+
+        _chatFillDelayTicks = 3;
+        if (_chatFillTimer is null)
+        {
+            _chatFillTimer = DispatcherQueue.CreateTimer();
+            _chatFillTimer.Interval = TimeSpan.FromMilliseconds(90);
+            _chatFillTimer.IsRepeating = true;
+            _chatFillTimer.Tick += OnChatFillTick;
+        }
+
+        _chatFillTimer.Start();
+    }
+
+    private void StopChatFill() => _chatFillTimer?.Stop();
+
+    private void OnChatFillTick(DispatcherQueueTimer sender, object args)
+    {
+        if (_suspended || Messages.ChatVisibility != Visibility.Visible)
+        {
+            sender.Stop();
+            return;
+        }
+
+        if (_chatFillDelayTicks > 0)
+        {
+            _chatFillDelayTicks--;
+            return;
+        }
+
+        // 用户已经明显翻上去看历史：暂停放行，别和 KeepLastItemInView 抢视口。
+        // 容差放宽到 160px：首帧跟底还没完全落稳时（滚动条从 97% 爬到 100%），
+        // 不要把它误判成"用户翻走了"而提前停表。
+        if (!IsChatNearBottom())
+        {
+            sender.Stop();
+            return;
+        }
+
+        if (!Messages.RevealOlderChatRows(5))
+        {
+            sender.Stop();
+        }
     }
 
     private void OnChatFollowTick(DispatcherQueueTimer sender, object args)
@@ -3444,7 +2823,6 @@ public sealed partial class MessagesPanel : UserControl
         if (_suspended || Messages.ChatVisibility != Visibility.Visible || Messages.ChatRows.Count == 0)
         {
             sender.Stop();
-            _chatSettleBottomPending = false;
             return;
         }
 
@@ -3455,18 +2833,26 @@ public sealed partial class MessagesPanel : UserControl
         if (_followTicks >= 2 && IsChatAtBottom())
         {
             sender.Stop();
-            _chatSettleBottomPending = false;
             return;
         }
 
         if (_followTicks >= 6)
         {
             sender.Stop();
-            _chatSettleBottomPending = false;
         }
     }
 
-    private void ScrollLastChatRowIntoView() => ChatList.ScrollIntoView(Messages.ChatRows[0]);
+    private bool IsChatNearBottom()
+    {
+        if (FindChatScrollViewer(ChatList) is not { } viewer)
+        {
+            return true;
+        }
+
+        return viewer.ScrollableHeight - viewer.VerticalOffset <= 160;
+    }
+
+    private void ScrollLastChatRowIntoView() => ChatList.ScrollIntoView(Messages.ChatRows[^1]);
 
     /// <summary>
     /// 跳到某一行并点高亮。三段走：
@@ -3483,9 +2869,6 @@ public sealed partial class MessagesPanel : UserControl
     {
         StopFollow();
         StopJump();
-#if !HAS_UNO
-        StopChatWheelScroll();   // 滚轮动画会把跳转落点拽走
-#endif
 
         _jumpRow = row;
         _jumpAfter = after;
@@ -3632,11 +3015,9 @@ public sealed partial class MessagesPanel : UserControl
             return double.NaN;
         }
 
-        // 量中心点而不是左上角：翻转绕中心做、中心不动，倒置列表里这套照样成立
-        // （把内容翻正的那层现在在模板根 SendRoot 上，容器本身不带变换了）。
-        double centerY = item.TransformToVisual(ChatList)
-            .TransformPoint(new Point(0, item.ActualHeight / 2)).Y;
-        double delta = centerY - (viewer.ViewportHeight / 2);
+        // y 是"已经应用当前 VerticalOffset 之后"的位置，所以差值直接加在 VerticalOffset 上。
+        double y = item.TransformToVisual(ChatList).TransformPoint(new Point(0, 0)).Y;
+        double delta = y - ((viewer.ViewportHeight - item.ActualHeight) / 2);
         if (Math.Abs(delta) < 1)
         {
             return viewer.VerticalOffset;
@@ -3677,7 +3058,7 @@ public sealed partial class MessagesPanel : UserControl
 
         ChatList.UpdateLayout();
 
-        if (ChatList.ContainerFromItem(Messages.ChatRows[0]) is not ListViewItem item)
+        if (ChatList.ContainerFromItem(Messages.ChatRows[^1]) is not ListViewItem item)
         {
             return;
         }
