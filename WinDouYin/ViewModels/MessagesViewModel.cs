@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.InteropServices.WindowsRuntime;
@@ -369,23 +370,25 @@ public sealed partial class MessageRow : INotifyPropertyChanged
     private static string AvatarKeyOf(string url) =>
         url.Length == 0 ? string.Empty : ImageDiskCache.KeyOf(url);
 
-    internal static ImageSource? ImageOf(string url)
+    internal static ImageSource? ImageOf(string url) => ImageOf(url, AvatarDecodeWidth);
+
+    /// <summary>
+    /// 按指定解码宽度取图；http 图床统一抬到 https（WebView/图片管线会拦明文）。
+    /// 头像走默认 48；聊天气泡里的图片在进视口时用 300 解，别共用头像那档。
+    /// </summary>
+    internal static ImageSource? ImageOf(string url, int decodeWidth)
     {
         if (url.Length == 0)
         {
             return null;
         }
 
-        // 群头像实测有 http:// 的图床地址，统一抬到 https，免得被图片管线拦
         if (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
         {
             url = "https://" + url[7..];
         }
 
-        // 会话头像复用主页那套密文磁盘缓存：命中在后台解密再解码；没命中照原网络地址并补落一份。
-        // 图床 URL 带 x-expires / x-signature，ImageDiskCache 只按 AbsolutePath 分键，
-        // 所以同一张头像跨进程、换了签名仍能命中。
-        return ImageDiskCache.Decode(url, AvatarDecodeWidth);
+        return ImageDiskCache.Decode(url, decodeWidth);
     }
 
     /// <summary>
@@ -597,7 +600,8 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         ImMessage message, ImConversation conversation,
         ImContact? sender = null, bool showSenderName = true, string quoteSender = "", ImageSource? localPhoto = null,
         bool sending = false, bool recallExpanded = false, string recallOriginal = "",
-        Func<string, string, ImSticker?>? findSticker = null, string mergeNick = "", string mergeSummary = "")
+        Func<string, string, ImSticker?>? findSticker = null, string mergeNick = "", string mergeSummary = "",
+        JsonElement? preParsedJson = null)
     {
         _findSticker = findSticker;
         IsMine = message.IsMine;
@@ -675,7 +679,7 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
             : string.Empty;
         QuoteVisibility = QuoteText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        Parse(message, localPhoto);
+        Parse(message, localPhoto, preParsedJson);
 
         // 取数层判"这一条不画正文"的那几条：正文那格整个换成它给的那句话，几种卡片一律收起。
         // 放在 Parse 之后而不是之前——这一格的取舍只看服务端给的事实，不靠正文猜。
@@ -746,7 +750,15 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         && QuoteText == other.QuoteText
         && RecallHint == other.RecallHint
         && RecallOriginalText == other.RecallOriginalText
-        && SendingVisibility == other.SendingVisibility;
+        && SendingVisibility == other.SendingVisibility
+        && Text == other.Text
+        && TextVisibility == other.TextVisibility
+        && StickerUrl == other.StickerUrl
+        && StickerVisibility == other.StickerVisibility
+        && ShareVisibility == other.ShareVisibility
+        && ShareTitle == other.ShareTitle
+        && PhotoVisibility == other.PhotoVisibility
+        && MergeVisibility == other.MergeVisibility;
 
     /// <summary>「名称 已撤销」那行小字的可见性；展开原文时收起。</summary>
     public Visibility RecallVisibility { get; private set; } = Visibility.Collapsed;
@@ -1024,10 +1036,12 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     public double StickerHeight { get; private set; } = double.NaN;
 
     private bool _photoStarted;
+    private bool _photoRetried;
 
     /// <summary>
     /// 图片解码队列：一屏里同时 realize 好几张图时，逐张来（而不是各自开一发下载/解密/解码）。
-    /// 按 SortUs 从新到旧排队——用户进会话先看的是最新那几条，旧图可以晚一点到。
+    /// 按 realize 的先后排队：进会话先看到的最新几条先解；用户往上翻时，新 realize 的旧图
+    /// 跟在当前队尾，不会被"按 SortUs 从新到旧"永远压到最后。
     /// </summary>
     private static readonly object PhotoQueueGate = new();
     private static readonly List<ChatMessageRow> PhotoQueue = [];
@@ -1131,7 +1145,7 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     /// </summary>
     internal static long TimeOf(ImMessage message) => message.TimeMs > 0 ? message.TimeMs : 0;
 
-    private void Parse(ImMessage message, ImageSource? localPhoto)
+    private void Parse(ImMessage message, ImageSource? localPhoto, JsonElement? preParsedJson)
     {
         if (IsRecallNotice)
         {
@@ -1167,8 +1181,8 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
 
         try
         {
-            using JsonDocument doc = JsonDocument.Parse(message.Content);
-            JsonElement root = doc.RootElement;
+            using JsonDocument? doc = preParsedJson is null ? JsonDocument.Parse(message.Content) : null;
+            JsonElement root = preParsedJson ?? doc!.RootElement;
             switch (message.MessageType)
             {
                 case 5:
@@ -1212,33 +1226,18 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
                         (PhotoWidth, PhotoHeight) = (180, 240);
                     }
 
-                    if (ImImageCrypto.HasKey(PhotoSkey))
+                    // 无论是密文还是普通图，都只把图片位按报文宽高钉住，真正的下载/解密/解码
+                    // 等这一格被列表 realize（Image.Loaded）再发——50 条历史里往往只有几条
+                    // 在视口内，一进会话就把整页图片全解一遍是首帧卡顿的主因。
+                    // localPhoto 先顶住自己刚发出去的那一格。
+                    PhotoImage = localPhoto;
+                    if (PhotoDisplayUrl.Length > 0 || PhotoImage is not null)
                     {
-                        // 缓存也是密文，统一走异步读/解；localPhoto 先顶住发送后的那一格。
-                        // 这里只把图片位按报文宽高钉住，真正的下载/解密/解码等这一格被列表
-                        // 真正 realize（Image.Loaded）再发——50 条历史里往往只有几条在视口内，
-                        // 一进会话就把整页图片全解一遍是首帧卡顿的主因。
-                        PhotoImage = localPhoto;
-                        if (PhotoDisplayUrl.Length > 0 || PhotoImage is not null)
-                        {
-                            PhotoVisibility = Visibility.Visible;
-                        }
-                        else
-                        {
-                            ShowPlain("[图片]");
-                        }
+                        PhotoVisibility = Visibility.Visible;
                     }
                     else
                     {
-                        PhotoImage = MessageRow.ImageOf(PhotoDisplayUrl) ?? localPhoto;
-                        if (PhotoImage is not null)
-                        {
-                            PhotoVisibility = Visibility.Visible;
-                        }
-                        else
-                        {
-                            ShowPlain("[图片]");
-                        }
+                        ShowPlain("[图片]");
                     }
 
                     return;
@@ -1423,8 +1422,43 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     /// </summary>
     public void EnsurePhotoLoaded()
     {
-        if (_photoStarted || PhotoDisplayUrl.Length == 0 || !ImImageCrypto.HasKey(PhotoSkey))
+        if (_photoStarted || PhotoDisplayUrl.Length == 0)
         {
+            return;
+        }
+
+        if (!ImImageCrypto.HasKey(PhotoSkey))
+        {
+            // 普通图也等到这一格进视口再按显示尺寸解码；不能在 RebuildChatRows 里
+            // 顺手拿头像那档 48px 去解，否则大图会糊成一片。
+            _photoStarted = true;
+            ImageSource? loaded = MessageRow.ImageOf(PhotoDisplayUrl, PhotoDecodeWidth);
+            if (loaded is null && PhotoSourceUrl.Length > 0 && PhotoSourceUrl != PhotoDisplayUrl)
+            {
+                loaded = MessageRow.ImageOf(PhotoSourceUrl, PhotoDecodeWidth);
+            }
+
+            if (loaded is null)
+            {
+                if (PhotoImage is null)
+                {
+                    PhotoVisibility = Visibility.Collapsed;
+                    ShowPlain("[图片]");
+                    Notify(nameof(PhotoVisibility));
+                    Notify(nameof(Text));
+                    Notify(nameof(TextVisibility));
+                }
+
+                return;
+            }
+
+            PhotoImage = loaded;
+            ShowPlain(string.Empty);
+            PhotoVisibility = Visibility.Visible;
+            Notify(nameof(PhotoImage));
+            Notify(nameof(PhotoVisibility));
+            Notify(nameof(Text));
+            Notify(nameof(TextVisibility));
             return;
         }
 
@@ -1443,6 +1477,47 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// 显示地址解不开时退到原图链再试一次；只试一次，别让坏链在 ImageFailed 里打转。
+    /// 密文图在 FillPhotoAsync 里已经有一条同样的退路，这里主要补普通图。
+    /// </summary>
+    public void RetryPhotoFromSource()
+    {
+        if (_photoRetried)
+        {
+            ShowPhotoPlaceholder();
+            return;
+        }
+
+        _photoRetried = true;
+        if (PhotoSourceUrl.Length == 0 || PhotoSourceUrl == PhotoDisplayUrl)
+        {
+            ShowPhotoPlaceholder();
+            return;
+        }
+
+        ImageSource? loaded = MessageRow.ImageOf(PhotoSourceUrl, PhotoDecodeWidth);
+        if (loaded is null)
+        {
+            ShowPhotoPlaceholder();
+            return;
+        }
+
+        PhotoImage = loaded;
+        Notify(nameof(PhotoImage));
+    }
+
+    private void ShowPhotoPlaceholder()
+    {
+        PhotoImage = null;
+        PhotoVisibility = Visibility.Collapsed;
+        ShowPlain("[图片]");
+        Notify(nameof(PhotoImage));
+        Notify(nameof(PhotoVisibility));
+        Notify(nameof(Text));
+        Notify(nameof(TextVisibility));
+    }
+
     private static async Task PumpPhotoQueueAsync()
     {
         while (true)
@@ -1456,17 +1531,8 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
                     return;
                 }
 
-                int pick = 0;
-                for (int i = 1; i < PhotoQueue.Count; i++)
-                {
-                    if (PhotoQueue[i].SortUs > PhotoQueue[pick].SortUs)
-                    {
-                        pick = i;
-                    }
-                }
-
-                row = PhotoQueue[pick];
-                PhotoQueue.RemoveAt(pick);
+                row = PhotoQueue[0];
+                PhotoQueue.RemoveAt(0);
             }
 
             try
@@ -1894,6 +1960,15 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     private readonly List<ImMessage> _chatMessages = [];
     private readonly Dictionary<string, ImContact> _chatUsers = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// 正文 JSON 的后台解析缓存（server id → 已 Clone 的根元素）。Clone 出来的 JsonElement
+    /// 不依赖原 JsonDocument 的生命周期，可以跨线程 Read；换会话/关窗时整表丢掉。
+    /// 键里同时记正文与类型，消息被撤回后正文一变就自然失效。
+    /// </summary>
+    private readonly ConcurrentDictionary<long, ParsedChatJson> _chatJsonCache = new();
+
+    private sealed record ParsedChatJson(string Content, int MessageType, JsonElement Root);
+
     /// <summary>自己刚发出去的图片，本地解出来的那一份（按 server id 记）：回执不带可解码地址，重读历史后清掉。</summary>
     private readonly Dictionary<long, ImageSource> _localPhotos = new();
 
@@ -1950,19 +2025,14 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     private int _chatRefreshGen;
 
     /// <summary>
-    /// 首屏只铺最新这几条，更早的在后台一拍一批往头部补。Re 那种 50 条里一半是图/动画表情，
-    /// 一次性 realize 50 个容器就是进会话卡顿的主因；先给用户看到最新消息，旧消息慢慢到。
+    /// 首屏只铺最新这一小段，更早的本地行由界面按固定间隔分批放行（见 RevealOlderChatRows）。
+    /// Re 那种 50 条里一半是图/动画表情，一次性 realize 50 个容器就是进会话卡顿的主因。
     /// </summary>
-    private const int ChatInitialRowCount = 10;
-
-    /// <summary>每批补几条：少一点，批间留一拍，滚动条不因一次长出一大截而抖。</summary>
-    private const int ChatFillBatchCount = 5;
+    private const int ChatInitialRowCount = 12;
 
     /// <summary>_chatMessages 里前多少条暂时不上屏（窗口左端）。0 = 全量显示。</summary>
     private int _chatRenderStart;
 
-    /// <summary>历史填充代：换会话/翻页/关屏都要抬，作废在飞的分批循环。</summary>
-    private int _chatFillGen;
     private bool _sending;
     private string _chatStatus = string.Empty;
     private string _sendStatus = string.Empty;
@@ -2595,10 +2665,28 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     public Visibility ChatStatusVisibility =>
         !_chatLoading && _chatStatus.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-    public Visibility OlderVisibility => _hasMore && !_chatLoading ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility OlderVisibility =>
+        (_hasMore || _chatRenderStart > 0) && !_chatLoading ? Visibility.Visible : Visibility.Collapsed;
 
-    /// <summary>历史分批填充还剩多少条没上屏（0 = 已铺满当前这一页）。</summary>
+    /// <summary>还没上屏的更早行数（0 = 本地这一页已经全铺开）。</summary>
     internal int ChatRenderRemaining => _chatRenderStart;
+
+    /// <summary>
+    /// 分批放行更早的本地行：界面用一个短间隔定时器每次叫几条，避免 50 条一次性
+    /// 涌进 ListView 造成一次长布局。返回是否还有没放完的行。
+    /// </summary>
+    internal bool RevealOlderChatRows(int count)
+    {
+        if (_chat is null || _chatLoading || count <= 0 || _chatRenderStart <= 0)
+        {
+            return false;
+        }
+
+        _chatRenderStart = Math.Max(0, _chatRenderStart - count);
+        RebuildChatRows();
+        NotifyChatState();
+        return _chatRenderStart > 0;
+    }
 
     public string ChatTitle => _chat?.Title is { Length: > 0 } title ? title : "抖音用户";
 
@@ -3068,11 +3156,11 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _pendingMessage = null;
         _expandedRecalls.Clear();
         _chatMessages.Clear();
+        _chatJsonCache.Clear();
         _chatUsers.Clear();
         ChatRows.Clear();
         ChatMessageRow.ClearPhotoQueue();
         _chatRenderStart = 0;
-        _chatFillGen++;   // 上一会话还在分批补的历史到此为止
         NotifyChatState();
 
         int refreshGen = ++_chatRefreshGen;   // 作废上一会话那发还在飞的补洞
@@ -3136,10 +3224,18 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _chatMessages.AddRange(local);
         _olderCursor = local.Min(static m => m.SortUs);
         _hasMore = range?.HasMore ?? true;   // 没记过区间就先放行「加载更早」，让后台那一发去校准
-        // 先把最新 10 条铺上屏，剩下的更早在后台一拍一批往头部补：首帧只 realize 少量容器，
-        // 用户先看到最新消息，旧图/旧动画也不会在这一拍里一起解。
+        // 先铺最新 12 条，剩下的 38 条由界面按 90ms 一拍、每拍 5 条慢慢放行；
+        // 用户往上翻时暂停放行，视口不会被 KeepLastItemInView 拽回底部。
         _chatRenderStart = anchorSortUs > 0 ? 0 : Math.Max(0, local.Count - ChatInitialRowCount);
-        int fillGen = _chatFillGen;
+        await PrepareChatJsonAsync(local);
+        if (WorkStale(gen, "本地聊天JSON预解析", startedAt)
+            || _chat is null || !string.Equals(_chat.Id, conversationId, StringComparison.Ordinal))
+        {
+            _chatLoading = false;
+            NotifyChatState();
+            return;
+        }
+
         RebuildChatRows();
         _chatStatus = string.Empty;
         _chatLoading = false;
@@ -3154,129 +3250,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             return;
         }
 
-        if (_chatRenderStart > 0)
-        {
-            _ = FillChatHistoryAsync(fillGen);
-        }
-
         // ② 不等网络：调用方（MessagesPanel.OpenConversationAsync）一返回就 FollowChatBottom，
         // 首帧就是底部。补洞在后台跑，回来只按 server id 覆盖/追加，集合不发 Reset。
         _ = RefreshChatFromNetworkAsync(row.Conversation, gen, refreshGen);
-    }
-
-    /// <summary>
-    /// 首屏之后往头部补更早的消息：一批 <see cref="ChatFillBatchCount"/> 条，批间让 UI 走完一拍。
-    /// 新行都在视口上方，虚拟化面板不会为它们立刻建容器，所以图片/动画表情也不会一起解；
-    /// 用户往上滚时它们已经铺好了。换会话/翻页会抬 <see cref="_chatFillGen"/>，这一路立刻收手。
-    /// </summary>
-    private async Task FillChatHistoryAsync(int gen)
-    {
-        long startedAt = Environment.TickCount64;
-        int filled = 0;
-        try
-        {
-            // 先让首帧（只剩最新几条）和 FollowChatBottom 那三拍落稳，再开始往头部塞。
-            await Task.Delay(180);
-            while (gen == _chatFillGen && _chat is not null && _chatRenderStart > 0)
-            {
-                int before = _chatRenderStart;
-                int take = Math.Min(ChatFillBatchCount, before);
-                int from = before - take;
-                long batchAt = Environment.TickCount64;
-
-                // 倒序列表：历史追加在尾部，视口原点在另一端，插入不动偏移——
-                // 所以不再需要给界面抬“插入/插完”两个事件去补偿锚点。
-                _chatRenderStart = from;
-                PrependChatOlderBatch(from, before);
-
-                filled += take;
-                App.Log($"MSG 历史填充 · +{take} 条 · 共 {filled} 条 · " +
-                    $"{Environment.TickCount64 - batchAt}ms");
-
-                await Task.Delay(55);
-            }
-        }
-        catch (Exception ex)
-        {
-            App.Log("MSG 历史填充失败 · " + ex.Message);
-        }
-        finally
-        {
-            if (gen == _chatFillGen && _chatRenderStart == 0)
-            {
-                App.Log($"MSG 历史填充完成 · {filled} 条 · {Environment.TickCount64 - startedAt}ms");
-            }
-        }
-    }
-
-    /// <summary>
-    /// 把 _chatMessages[from, to) 这一批按顺序插到 ChatRows 头部。只建这一批的行，
-    /// 不重铺整表；原来第一条的发言头若因新前序而该收起，就地改可见性（不换行对象）。
-    /// </summary>
-    private void PrependChatOlderBatch(int from, int to)
-    {
-        if (_chat is null || from < 0 || to > _chatMessages.Count || from >= to)
-        {
-            return;
-        }
-
-        HashSet<long> recalled = RecalledServerIds();
-        bool group = _chat.Type == 2;
-        long previous = 0;
-        string previousSender = string.Empty;
-        for (int i = from - 1; i >= 0; i--)
-        {
-            ImMessage earlier = _chatMessages[i];
-            if (IsHiddenRow(earlier, recalled))
-            {
-                continue;
-            }
-
-            previous = ChatMessageRow.TimeOf(earlier);
-            previousSender = earlier.SenderUid;
-            break;
-        }
-
-        // 倒序列表：更早的消息在尾部，所以这一批要按「新→旧」追加（最旧的排在最后）。
-        ChatMessageRow? firstOld = ChatRows.Count > 0 ? ChatRows[^1] : null;
-        var batch = new List<ChatMessageRow>(to - from);
-        for (int i = from; i < to; i++)
-        {
-            ImMessage message = _chatMessages[i];
-            if (IsHiddenRow(message, recalled))
-            {
-                continue;
-            }
-
-            ChatMessageRow row = CreateRow(message, group, previous, previousSender);
-            batch.Add(row);
-            if (row.Kind == ChatKind.Photo)
-            {
-                // 这一批在视口上方，虚拟化面板不会马上 realize 它；主动把图排进解码队列，
-                // 按 SortUs 从新到旧逐张解，用户往上滚时图已经在那儿了。
-                row.EnsurePhotoLoaded();
-            }
-
-            previous = ChatMessageRow.TimeOf(message);
-            previousSender = message.SenderUid;
-        }
-
-        for (int i = batch.Count - 1; i >= 0; i--)
-        {
-            ChatRows.Add(batch[i]);
-        }
-
-        if (batch.Count > 0 && firstOld is not null)
-        {
-            // 这批追加在视觉上方：原来最旧那条的前序换成了这批里最新的那条，重算它的发言头。
-            // 只改可见性，图片、表情、已解好的位图都留在原行对象上。
-            bool showTime = previous == 0
-                || ChatMessageRow.TimeOf(firstOld.Source) - previous >= 5 * 60 * 1000;
-            bool showSender = showTime || firstOld.SourceSenderUid != previousSender;
-            firstOld.SetHeaderShown(showSender);
-        }
-
-        MergeChatTimes();
     }
 
     /// <summary>
@@ -3345,7 +3321,12 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             _hasMore = page.HasMore;
             _atHistoryAnchor = true;   // 后面还缺一大段：轮询/补洞不许把最新页接上来
             _chatRenderStart = 0;      // 锚点屏整页都要，不做"先最新再往前补"
-            _chatFillGen++;            // 作废上一会话/上一屏还在分批补的历史
+            await PrepareChatJsonAsync(_chatMessages);
+            if (WorkStale(gen, "锚点定位（JSON）", startedAt) || refreshGen != _chatRefreshGen)
+            {
+                return true;
+            }
+
             RebuildChatRows();
             _chatStatus = string.Empty;
 
@@ -3495,14 +3476,12 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <summary>把读位门槛盖章到自己发出的最后一条消息上（前面挂读者的头像）；其余行一律收起（重铺聊天窗后也要补盖一次）。</summary>
     private void ApplyPeerRead()
     {
-        // 倒序列表：最新的一条在 index 0，所以"最后一条自己发的"是**最小的那个 index**。
         int lastMine = -1;
         for (int i = 0; i < ChatRows.Count; i++)
         {
             if (ChatRows[i].IsMine && !ChatRows[i].IsSystem)
             {
                 lastMine = i;
-                break;
             }
         }
 
@@ -3516,15 +3495,17 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <summary>我发出的最后一条可见消息的排序位（已读门槛拿它当基准；没有就回 0）。</summary>
     private long LastMineSortUs()
     {
-        for (int i = 0; i < ChatRows.Count; i++)
+        long sort = 0;
+        for (int i = ChatRows.Count - 1; i >= 0; i--)
         {
             if (ChatRows[i].IsMine && !ChatRows[i].IsSystem)
             {
-                return ChatRows[i].SortUs;
+                sort = ChatRows[i].SortUs;
+                break;
             }
         }
 
-        return 0;
+        return sort;
     }
 
     /// <summary>
@@ -3632,11 +3613,11 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _pendingMessage = null;
         _expandedRecalls.Clear();
         _chatMessages.Clear();
+        _chatJsonCache.Clear();
         _chatUsers.Clear();
         ChatRows.Clear();
         ChatMessageRow.ClearPhotoQueue();
         _chatRenderStart = 0;
-        _chatFillGen++;
         _sendStatus = string.Empty;
         NotifyChatState();
     }
@@ -3673,11 +3654,11 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _seenMessages.Clear();
         _seenOrder.Clear();
         _chatMessages.Clear();
+        _chatJsonCache.Clear();
         _chatUsers.Clear();
         ChatRows.Clear();
         ChatMessageRow.ClearPhotoQueue();
         _chatRenderStart = 0;
-        _chatFillGen++;
         Rows.Clear();
         _snapshotApplied = false;
         _dataGen++;   // 在飞的角标预取作废
@@ -3708,15 +3689,36 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <summary>向上翻一页更早的消息（往 _chatMessages 头部并，重建时间分隔）。</summary>
     public async Task LoadOlderAsync()
     {
-        if (_chat is null || _chatLoading || _loadingOlder || _chatRefreshing || !_hasMore)
+        if (_chat is null || _chatLoading || _loadingOlder || _chatRefreshing)
         {
             return;
         }
 
-        // 用户主动往上翻：先把后台那串"慢慢补"停掉，并在这一发回来时整段铺开
-        // （连本地还没上屏的那几条一起），别让分页结果和填充循环抢同一个头部。
-        _chatFillGen++;
+        // 兜底：若某个入口只铺了窗口（_chatRenderStart > 0），第一次点「查看更早」
+        // 先把它整段铺开；正常情况下本地 50 条在进会话时已经全部上屏，
+        // 这一支直接落到下面的服务端翻页。
+        if (_chatRenderStart > 0)
+        {
+            _chatRenderStart = 0;
+            await PrepareChatJsonAsync(_chatMessages);
+            if (_chat is null)
+            {
+                return;
+            }
+
+            RebuildChatRows();
+            NotifyChatState();
+            return;
+        }
+
+        if (!_hasMore)
+        {
+            return;
+        }
+
+        // 用户再点一次才向服务端翻页；此时本地这一页已经整段铺开。
         _chatRenderStart = 0;
+        await PrepareChatJsonAsync(_chatMessages);
         RebuildChatRows();   // 本地还没上屏的那段先露出来，网络那一发失败也不至于一直藏着
         _loadingOlder = true;
         NotifyChatState();
@@ -3760,6 +3762,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             }
 
             await usersTask;
+            await PrepareChatJsonAsync(_chatMessages);
             RebuildChatRows();
             _chatStatus = _chatMessages.Count == 0 ? "还没有消息" : string.Empty;
         }
@@ -4991,6 +4994,14 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             _hasMore = page.HasMore && page.Items.Count > 0;
             _chatStatus = _chatMessages.Count == 0 ? "还没有消息" : string.Empty;
 
+            await PrepareChatJsonAsync(_chatMessages);
+            if (WorkStale(gen, "聊天首屏补洞（JSON）", startedAt)
+                || refreshGen != _chatRefreshGen
+                || _chat is null || !string.Equals(_chat.Id, chat.Id, StringComparison.Ordinal))
+            {
+                return;
+            }
+
             string how;
             if (unchanged && !metadataChanged)
             {
@@ -5065,10 +5076,10 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 Remember(message);
             }
 
-            int fillGen = _chatFillGen;
             if (first)
             {
                 _chatMessages.Clear();
+                _chatJsonCache.Clear();
                 _chatMessages.AddRange(page.Items);
                 _chatRenderStart = Math.Max(0, page.Items.Count - ChatInitialRowCount);
             }
@@ -5085,8 +5096,6 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
                 _chatMessages.Sort(static (a, b) => ChatMessageRow.TimeOf(a).CompareTo(ChatMessageRow.TimeOf(b)));
                 _chatRenderStart = 0;   // 翻更早：整段铺开
-                _chatFillGen++;
-                fillGen = _chatFillGen;
             }
 
             int usersBefore = _chatUsers.Count;
@@ -5101,14 +5110,15 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             // 只有资料真要联网，才排一发后台补齐（回来逐格替换行对象，不整表 Clear、不弹顶）。
             // 表拿不到就照常显示字面码，与旧实现「catch 后照常出字」同一口径。
             _atHistoryAnchor = false;   // 这一屏接的是最新一页：轮询/补洞可以照常往上接
+            await PrepareChatJsonAsync(_chatMessages);
+            if (WorkStale(gen, "聊天JSON预解析", startedAt))
+            {
+                return;
+            }
+
             RebuildChatRows();
             _chatStatus = _chatMessages.Count == 0 ? "还没有消息，发一条打个招呼吧" : string.Empty;
             _ = MarkChatReadAsync();
-            if (first && _chatRenderStart > 0)
-            {
-                _ = FillChatHistoryAsync(fillGen);
-            }
-
             if (!usersTask.IsCompletedSuccessfully || !emojiTask.IsCompletedSuccessfully)
             {
                 _ = CompleteChatMetadataAsync(gen, startedAt, usersTask, emojiTask, usersBefore, emojiBefore);
@@ -5222,6 +5232,12 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 return byTime != 0 ? byTime : a.Seq.CompareTo(b.Seq);
             });
 
+            await PrepareChatJsonAsync(_chatMessages);
+            if (_chat is null || !string.Equals(_chat.Id, chat.Id, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
             await LoadChatUsersAsync(page.Items);
 
             // 撤回：提示要上屏、原件要下屏，增量拼不出来，整表重铺一次
@@ -5242,19 +5258,12 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             bool group = _chat.Type == 2;
             long previous = firstNew > 0 ? ChatMessageRow.TimeOf(_chatMessages[firstNew - 1]) : 0;
             string previousSender = firstNew > 0 ? _chatMessages[firstNew - 1].SenderUid : string.Empty;
-            var addedRows = new List<ChatMessageRow>(_chatMessages.Count - firstNew);
             for (int i = firstNew; i < _chatMessages.Count; i++)
             {
                 ImMessage message = _chatMessages[i];
-                addedRows.Add(CreateRow(message, group, previous, previousSender));
+                ChatRows.Add(CreateRow(message, group, previous, previousSender));
                 previous = ChatMessageRow.TimeOf(message);
                 previousSender = message.SenderUid;
-            }
-
-            // 倒序列表：这一批是最新的，要落到 index 0；逐条前插正好把升序翻成新→旧。
-            foreach (ChatMessageRow row in addedRows)
-            {
-                ChatRows.Insert(0, row);
             }
 
             MergeChatTimes();   // 这一批新消息直接 Add，没走 AppendChatRow，自己补一次合并
@@ -5467,7 +5476,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 continue;
             }
 
-            Rows.Move(at, i);
+            MoveRow(at, i);
             if (++moves > budget)
             {
                 return false;
@@ -5481,6 +5490,25 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// 程序化重排一行。ListView 的 ReorderThemeTransition 只认拖拽重排，集合 Move 在
+    /// ItemsStackPanel 上不会出动画（探针实测）。用户正看着列表时改成「删了再插」，
+    /// 让 XAML 里那套 AddDeleteThemeTransition 把其余行的让位/补位做成官方预设动画；
+    /// 列表不可见（聊天窗里、搜索结果盖住列表、或面板收起）时仍走 Move，不白花两发集合通知。
+    /// </summary>
+    private void MoveRow(int from, int to)
+    {
+        if (_panelOpen && !_chatOpen && !_searchActive)
+        {
+            MessageRow row = Rows[from];
+            Rows.RemoveAt(from);
+            Rows.Insert(to, row);
+            return;
+        }
+
+        Rows.Move(from, to);
     }
 
     /// <summary>
@@ -5878,7 +5906,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         bool group = _chat.Type == 2;
         long previous = index > 0 ? ChatMessageRow.TimeOf(_chatMessages[index - 1]) : 0;
         string previousSender = index > 0 ? _chatMessages[index - 1].SenderUid : string.Empty;
-        ChatRows.Insert(0, CreateRow(message, group, previous, previousSender));   // 倒序列表：最新的那条在 index 0
+        ChatRows.Add(CreateRow(message, group, previous, previousSender));
         MergeChatTimes();
         return true;
     }
@@ -6052,14 +6080,14 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <para>判据用 <see cref="ChatMessageRow.TimeText"/> 而不是消息的毫秒时间戳——FormatTime 只到
     /// 分钟（HH:mm / 昨天 HH:mm / M月d日 HH:mm）、不含秒，所以同一分钟内相差几十秒的几条也算重复；
     /// 反过来跨天、跨月的同一钟点文本不同，不会被误合。</para>
-    /// 从前往后走：倒序列表里 index 0 是最新，所以"后一条"就是刚看过的上一条。
+    /// 从后往前走：后一条（有资格出时间的）与自己同文本就收起自己，不同就自己出；
     /// 系统提示与"发送中"占位不出时间，也不打断这一组。行集合任何一次增删改都要重跑一遍
     /// （撤回/删除摘掉组里第一条时，得把剩下那条的这一枚时间补回来）。
     /// </summary>
     private void MergeChatTimes()
     {
         string laterTime = string.Empty;
-        for (int i = 0; i < ChatRows.Count; i++)
+        for (int i = ChatRows.Count - 1; i >= 0; i--)
         {
             ChatMessageRow row = ChatRows[i];
             if (!row.TimeEligible)
@@ -6070,6 +6098,77 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             row.SetTimeVisible(row.TimeText != laterTime);
             laterTime = row.TimeText;
         }
+    }
+
+    /// <summary>
+    /// 在后台把这一批消息的正文 JSON 先解析成 detached JsonElement，UI 侧建行时只做
+    /// 字符串/尺寸字段的读取和 XAML 图片源创建。解析失败不缓存，留给原 Parse 的 catch
+    /// 分支按"正文原样显示"处理——行为与以前一致。
+    /// </summary>
+    private async Task PrepareChatJsonAsync(IReadOnlyList<ImMessage> messages)
+    {
+        List<ImMessage> pending = [];
+        foreach (ImMessage message in messages)
+        {
+            if (message.ServerId <= 0 || message.Content.Length == 0 || message.MessageType == 40001)
+            {
+                continue;
+            }
+
+            if (_chatJsonCache.TryGetValue(message.ServerId, out ParsedChatJson? cached)
+                && cached.Content == message.Content
+                && cached.MessageType == message.MessageType)
+            {
+                continue;
+            }
+
+            pending.Add(message);
+        }
+
+        if (pending.Count == 0)
+        {
+            return;
+        }
+
+        ImMessage[] batch = [.. pending];
+        long startedAt = Environment.TickCount64;
+        await Task.Run(() =>
+        {
+            foreach (ImMessage message in batch)
+            {
+                try
+                {
+                    using JsonDocument doc = JsonDocument.Parse(message.Content);
+                    JsonElement root = doc.RootElement.Clone();
+                    _chatJsonCache[message.ServerId] = new ParsedChatJson(message.Content, message.MessageType, root);
+                }
+                catch (JsonException)
+                {
+                    // UI 侧的 Parse 还会再碰一次正文并走原 catch 分支；这里不缓存坏 JSON。
+                }
+            }
+        });
+
+        long elapsed = Environment.TickCount64 - startedAt;
+        if (batch.Length >= 10 || elapsed >= 20)
+        {
+            App.Log($"MSG 聊天JSON预解析 · {batch.Length} 条 · {elapsed}ms");
+        }
+    }
+
+    /// <summary>取后台已经解析好的 JSON 根元素；没有/正文变了就回 null，让行侧同步补一发。</summary>
+    private JsonElement? TryGetChatJson(ImMessage message)
+    {
+        if (message.ServerId <= 0 || message.Content.Length == 0 || message.MessageType == 40001)
+        {
+            return null;
+        }
+
+        return _chatJsonCache.TryGetValue(message.ServerId, out ParsedChatJson? cached)
+            && cached.Content == message.Content
+            && cached.MessageType == message.MessageType
+                ? cached.Root
+                : null;
     }
 
     private void RebuildChatRows()
@@ -6118,10 +6217,6 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 previousSender = message.SenderUid;
             }
         }
-
-        // 倒序上屏：ChatRows[0] 是最新一条，越往后越旧。视觉底部（翻转后）就是 index 0。
-        // 分组状态在上面那趟升序里已经算好，这里只把顺序翻过来，不改任何行内容。
-        next.Reverse();
 
         // 只对齐行数与内容，绝不发 Reset。虚拟化 ItemsStackPanel 一收到 Clear 就会把
         // VerticalOffset 归 0（视口弹到最顶上），而且容器全拆重建要几拍才量稳——界面侧
@@ -6241,25 +6336,24 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// 头部补一行（新消息、刚按下发送的占位）。倒序列表里最新的一条永远在 index 0。
+    /// 末尾补一行（新消息、刚按下发送的占位）。只发一次 Add：虚拟化列表只多一个容器。
     /// </summary>
     private void AppendChatRow(ImMessage message)
     {
         bool group = _chat!.Type == 2;
-        long previous = ChatRows.Count > 0 ? ChatRows[0].SourceTimeMs : 0;
-        string previousSender = ChatRows.Count > 0 ? ChatRows[0].SourceSenderUid : string.Empty;
-        ChatRows.Insert(0, CreateRow(message, group, previous, previousSender));
+        long previous = ChatRows.Count > 0 ? ChatRows[^1].SourceTimeMs : 0;
+        string previousSender = ChatRows.Count > 0 ? ChatRows[^1].SourceSenderUid : string.Empty;
+        ChatRows.Add(CreateRow(message, group, previous, previousSender));
         MergeChatTimes();   // 新贴一条若与上一条同分钟，上一条那枚时间要让给这条
-        ApplyPeerRead();   // 新贴一条，「已读」章要跟着挪到最新一条自己发的上面
+        ApplyPeerRead();   // 新贴一条，「已读」章要跟着挪到最后一条自己发的上面
     }
 
-    /// <summary>只重做第 at 格（占位换回执、撤回点开/收回）。倒序列表里"上一条"是更旧的那格（at + 1）。</summary>
+    /// <summary>只重做第 at 格（占位换回执、撤回点开/收回）。续排照它上面那一格算，其余行一个都不碰。</summary>
     private void ReplaceChatRow(int at, ImMessage message)
     {
         bool group = _chat!.Type == 2;
-        int older = at + 1;
-        long previous = older < ChatRows.Count ? ChatRows[older].SourceTimeMs : 0;
-        string previousSender = older < ChatRows.Count ? ChatRows[older].SourceSenderUid : string.Empty;
+        long previous = at > 0 ? ChatRows[at - 1].SourceTimeMs : 0;
+        string previousSender = at > 0 ? ChatRows[at - 1].SourceSenderUid : string.Empty;
         ChatRows[at] = CreateRow(message, group, previous, previousSender);
         MergeChatTimes();
         ApplyPeerRead();
@@ -6317,7 +6411,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// 按"上一条的时间和发送者"决定这一行出不出发言头与时间（换人或隔 5 分钟以上才出）。
     /// 轮询追加新消息时也走这里，保证新行与整表重建时长得一模一样。
     /// </summary>
-    private ChatMessageRow CreateRow(ImMessage message, bool group, long previousTime, string previousSender)
+    private ChatMessageRow CreateRow(
+        ImMessage message, bool group, long previousTime, string previousSender, JsonElement? preParsedJson = null)
     {
         ImConversation chat = _chat!;
         long time = ChatMessageRow.TimeOf(message);
@@ -6347,12 +6442,14 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             }
         }
 
+        preParsedJson ??= TryGetChatJson(message);
         ChatMessageRow created = new(message, chat, sender, showSender, quoteSender,
             _localPhotos.TryGetValue(message.ServerId, out ImageSource? ownPhoto) ? ownPhoto : null,
             sending: ReferenceEquals(message, _pendingMessage),
             recallExpanded: _expandedRecalls.Contains(message.ServerId),
             recallOriginal: RecallOriginalOf(message),
-            findSticker: FindStickerByAddress);
+            findSticker: FindStickerByAddress,
+            preParsedJson: preParsedJson);
 
         // 每一行出厂都要贴一次多选状态：整表重建（翻更早、换会话、点开撤回原文）走这里，
         // 增量补一行（AppendChatRow / ReplaceChatRow）也走这里——只在重建末尾刷一遍会漏掉刚进来的那条。
@@ -6577,10 +6674,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             refer?.SenderName ?? string.Empty, refer?.ServerId ?? 0, 0);
         _chatMessages.Add(settled);
 
-        // 占位在头部（倒序列表 index 0）就把那一格换成正式条目（位置不动、只重做一格的容器）；
-        // 没有占位就往头部补。占位后面还压着更新的消息时顺序得按时间重排，这一格不能就地换。
+        // 占位在末尾就把那一格换成正式条目（位置不动、只重做一格的容器）；没有占位就往末尾追加
         int at = PendingRowIndex();
-        if (at == 0)
+        if (at == ChatRows.Count - 1)
         {
             ReplaceChatRow(at, settled);
         }
