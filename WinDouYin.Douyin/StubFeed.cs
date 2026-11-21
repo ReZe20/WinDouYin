@@ -299,7 +299,8 @@ public sealed class StubFeed : IDouyinFeed
     public Task<ImMessagePage> ImMessagesAsync(ImConversation conversation, long beforeSortUs, CancellationToken ct) =>
         Task.FromResult(new ImMessagePage([], 0, false));
 
-    public Task<IReadOnlyDictionary<string, ImContact>> ImUsersAsync(IReadOnlyList<string> secUids, CancellationToken ct) =>
+    public Task<IReadOnlyDictionary<string, ImContact>> ImUsersAsync(
+        IReadOnlyList<string> secUids, CancellationToken ct, bool refresh = false) =>
         Task.FromResult<IReadOnlyDictionary<string, ImContact>>(new Dictionary<string, ImContact>());
 
     public Task<(bool Ok, string Note)> ImMarkReadAsync(ImConversation conversation, CancellationToken ct) =>
@@ -307,6 +308,20 @@ public sealed class StubFeed : IDouyinFeed
 
     public Task<IReadOnlyList<ImReadIndex>> ImReadIndicesAsync(ImConversation conversation, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<ImReadIndex>>([]);
+
+    public Task<IReadOnlyList<ImMember>> ImGroupMembersAsync(ImConversation conversation, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<ImMember>>([]);
+
+    public Task<(bool Ok, string Note, bool IsMuted, bool IsPinned)> ImSetConversationSettingsAsync(
+        ImConversation conversation, bool? mute, bool? pin, CancellationToken ct) =>
+        Task.FromResult((false, Msg, conversation.IsMuted, conversation.IsPinned));
+
+    public Task<(bool Ok, string Note)> ImAddGroupMembersAsync(
+        ImConversation conversation, IReadOnlyList<string> userIds, CancellationToken ct) =>
+        Task.FromResult((false, Msg));
+
+    public Task<(bool Ok, string Note)> ImLeaveGroupAsync(ImConversation conversation, CancellationToken ct) =>
+        Task.FromResult((false, Msg));
 
     public Task<(bool Ok, long ServerId, string Note)> ImSendTextAsync(ImConversation conversation, string text, CancellationToken ct) =>
         Task.FromResult((false, 0L, Msg));

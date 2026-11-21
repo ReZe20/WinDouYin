@@ -1951,6 +1951,117 @@ public sealed partial class StickerItem : INotifyPropertyChanged
 }
 
 /// <summary>
+/// 群聊信息面板里的一格成员：头像、昵称与副标题。
+/// 资料还没回来时昵称留「群成员」，头像走 PersonPicture 的首字兜底，不编假名字。
+/// </summary>
+public sealed class GroupMemberItem
+{
+    public GroupMemberItem(
+        string uid, string name, string subtitle, string avatarUrl, bool isMe, int role)
+    {
+        Uid = uid;
+        Role = role;
+        bool known = name.Length > 0;
+        Name = known ? name : "群成员";
+        Subtitle = known ? subtitle : string.Empty;
+        Avatar = MessageRow.ImageOf(avatarUrl, 64);
+        Initials = isMe ? "我" : known ? Name[..1] : "友";
+    }
+
+    public string Uid { get; }
+
+    public string Name { get; }
+
+    /// <summary>备注名/群昵称已经进了 <see cref="Name"/> 时，第二行只放另一个真实名字。</summary>
+    public string Subtitle { get; }
+
+    public Visibility SubtitleVisibility =>
+        Subtitle.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public ImageSource? Avatar { get; }
+
+    public string Initials { get; }
+
+    public int Role { get; }
+}
+
+/// <summary>
+/// 群成员二级页的官方「has-a-group」分组对象：Key 是组头文字，Items 是成员行。
+/// CollectionViewSource 通过 ItemsPath 指向 Items。类型必须标记
+/// [GeneratedBindableCustomProperty] 且声明为 partial，否则 WinUI 在 CsWinRT 下
+/// 取 Items 时会抛 ICustomProperty NotSupportedException。
+/// </summary>
+[Microsoft.UI.Xaml.Data.Bindable]
+[WinRT.GeneratedBindableCustomProperty]
+public sealed partial class GroupMemberGroup
+{
+    public GroupMemberGroup(string key, IEnumerable<GroupMemberItem> members)
+    {
+        Key = key;
+        Items = [.. members];
+    }
+
+    public string Key { get; }
+
+    public List<GroupMemberItem> Items { get; }
+}
+
+/// <summary>
+/// 群信息页成员卡里的一格：真实成员与「邀请成员」共用同一套格子尺寸。
+/// 邀请格没有成员资料，只画一枚 accent 圆形加号。
+/// </summary>
+public sealed class GroupMemberTile
+{
+    private GroupMemberTile(GroupMemberItem? member)
+    {
+        Member = member;
+    }
+
+    public static GroupMemberTile ForMember(GroupMemberItem member) => new(member);
+
+    public static GroupMemberTile Invite { get; } = new(null);
+
+    public GroupMemberItem? Member { get; }
+
+    public bool IsInvite => Member is null;
+
+    public string Uid => Member?.Uid ?? string.Empty;
+
+    public string Name => IsInvite ? "邀请成员" : Member!.Name;
+
+    public ImageSource? Avatar => Member?.Avatar;
+
+    public string Initials => Member?.Initials ?? string.Empty;
+
+    public Visibility MemberVisibility => IsInvite ? Visibility.Collapsed : Visibility.Visible;
+
+    public Visibility InviteVisibility => IsInvite ? Visibility.Visible : Visibility.Collapsed;
+}
+
+/// <summary>「邀请成员」弹层里的一个候选联系人：来自本机已有的单聊会话，不额外猜人。</summary>
+public sealed class GroupInviteCandidate
+{
+    public GroupInviteCandidate(string uid, string secUid, string name, string avatarUrl)
+    {
+        Uid = uid;
+        SecUid = secUid;
+        Name = name.Length > 0 ? name : "抖音用户";
+        Avatar = MessageRow.ImageOf(avatarUrl, 40);
+        Initials = Name[..1];
+    }
+
+    public string Uid { get; }
+
+    public string SecUid { get; }
+
+    public string Name { get; }
+
+    public ImageSource? Avatar { get; }
+
+    public string Initials { get; }
+}
+
+/// <summary>
 /// 右上角账号菜单 →「消息」弹出的右侧面板。会话列表 + 点进去的聊天窗：
 /// 历史消息走 imapi get_by_conversation（向上翻页），发送走 /v1/message/send；
 /// 表情走官方 emoji/list，表情包走 im/resources/emoticon/trending + 最近/收藏/搜索。
@@ -1988,6 +2099,15 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     private ImConversation? _chat;
     private StreakBadge? _chatStreak;
 
+    /// <summary>当前群聊成员资料这一代；换会话/关面板就抬一代，在飞的那发回来不许动新会话的集合。</summary>
+    private int _groupMembersGen;
+    private Task? _groupMembersTask;
+    private bool _groupMembersLoading;
+    private bool _groupMembersLoaded;
+    private string _groupMembersStatus = string.Empty;
+    private bool _groupSettingsBusy;
+    private string _groupSettingsStatus = string.Empty;
+
     /// <summary>会话列表这一版是什么日期从服务端拉回来的。火花按天算，跨过本地零点就得重问一发；
     /// 同一天里重新打开面板吃那两分钟缓存不算脏。</summary>
     private DateOnly _streakDate = DateOnly.MinValue;
@@ -2011,6 +2131,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     private int _dataGen;
 
     private bool _chatOpen;
+    private bool _groupPageOpen;
     private bool _chatLoading;
     private bool _loadingOlder;
 
@@ -2130,6 +2251,12 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     public ObservableCollection<MessageRow> Rows { get; } = [];
 
     public ObservableCollection<ChatMessageRow> ChatRows { get; } = [];
+
+    /// <summary>群聊信息面板第一层成员卡：所有成员与「邀请成员」同级，按服务端顺序排。</summary>
+    public ObservableCollection<GroupMemberTile> GroupMemberTiles { get; } = [];
+
+    /// <summary>邀请成员弹层的候选联系人（本机单聊会话，排除已在群里的 uid）。</summary>
+    public ObservableCollection<GroupInviteCandidate> GroupInviteCandidates { get; } = [];
 
     /// <summary>所有会话未读之和（标题栏头像角标的消息数）。由行上的 Unread 现算，
     /// 只在会话行增删/替换后重算——不要挂 CollectionChanged 逐条算，整表刷新会闪一串中间值。</summary>
@@ -2659,6 +2786,24 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
     public Visibility ChatVisibility => _chatOpen ? Visibility.Visible : Visibility.Collapsed;
 
+    /// <summary>
+    /// 聊天窗本体的可见性。群信息/群成员二级页打开时先收起聊天窗，
+    /// 让透明二级页只透出面板根部的亚克力底，而不是把下面的消息文字一起透上来。
+    /// </summary>
+    public Visibility ChatPageVisibility =>
+        _chatOpen && !_groupPageOpen ? Visibility.Visible : Visibility.Collapsed;
+
+    public void SetGroupPageOpen(bool open)
+    {
+        if (_groupPageOpen == open)
+        {
+            return;
+        }
+
+        _groupPageOpen = open;
+        Notify(nameof(ChatPageVisibility));
+    }
+
     public Visibility ChatLoadingVisibility =>
         _chatLoading && ChatRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -2702,6 +2847,87 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     public string ChatInitials => ChatTitle[..1];
 
     public ImageSource? ChatAvatar => _chat is null ? null : MessageRow.ImageOf(_chat.AvatarUrl);
+
+    /// <summary>只有群聊出右上角「更多」；单聊保持原来的两颗图标钮。</summary>
+    public Visibility ChatMoreVisibility =>
+        _chat?.Type == 2 ? Visibility.Visible : Visibility.Collapsed;
+
+    public string ChatGroupMemberCountText
+    {
+        get
+        {
+            int count = GroupMemberTotal;
+            int limit = _chat?.MemberLimit ?? 0;
+            if (count > 0)
+            {
+                return limit > 0 ? $"{count}/{limit}" : $"{count} 人";
+            }
+
+            return limit > 0 ? $"—/{limit}" : "—";
+        }
+    }
+
+    public int GroupMemberTotal =>
+        GroupMemberTiles.Count(static tile => tile.Member is not null);
+
+    public bool GroupAddMemberEnabled
+    {
+        get
+        {
+            int limit = _chat?.MemberLimit ?? 0;
+            return limit <= 0 || GroupMemberTotal < limit;
+        }
+    }
+
+    public bool ChatGroupMuted => _chat?.IsMuted ?? false;
+
+    public bool ChatGroupPinned => _chat?.IsPinned ?? false;
+
+    public Visibility GroupMemberListEmptyVisibility =>
+        _chat?.Type == 2 && _groupMembersLoaded && !_groupMembersLoading
+            && GroupMemberTotal == 0
+            && _groupMembersStatus.Length == 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+    public bool GroupSettingsBusy => _groupSettingsBusy;
+
+    public Visibility GroupSettingsBusyVisibility =>
+        _groupSettingsBusy ? Visibility.Visible : Visibility.Collapsed;
+
+    public string GroupSettingsStatus => _groupSettingsStatus;
+
+    public Visibility GroupSettingsStatusVisibility =>
+        !_groupSettingsBusy && _groupSettingsStatus.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public string GroupMembersStatus => _groupMembersStatus;
+
+    public Visibility GroupMembersStatusVisibility =>
+        !_groupMembersLoading && _groupMembersStatus.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public string ChatGroupIdText =>
+        _chat is { Type: 2 } chat
+            ? chat.ShortId > 0 ? chat.ShortId.ToString() : chat.Id
+            : string.Empty;
+
+    public Visibility ChatGroupIdVisibility =>
+        _chat is { Type: 2 } && ChatGroupIdText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public string ChatGroupRecentText =>
+        _chat is { Type: 2, LastTimeMs: > 0 } chat ? RelativeTime.Format(chat.LastTimeMs / 1000) : string.Empty;
+
+    public Visibility ChatGroupRecentVisibility =>
+        ChatGroupRecentText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public bool GroupMembersLoadingActive => _groupMembersLoading;
+
+    public Visibility GroupMembersLoadingVisibility =>
+        _groupMembersLoading ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility GroupMembersEmptyVisibility =>
+        _chat?.Type == 2 && !_groupMembersLoading && GroupMemberTotal == 0 && _groupMembersStatus.Length == 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
 
     public string ChatStatus => _chatStatus;
 
@@ -3113,7 +3339,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 || !Rows[i].SameAvatarUrl(b.AvatarUrl)
                 || !string.Equals(a.Preview, b.Preview, StringComparison.Ordinal)
                 || a.LastTimeMs != b.LastTimeMs
-                || a.Unread != b.Unread)
+                || a.Unread != b.Unread
+                || a.MemberLimit != b.MemberLimit)
             {
                 return false;
             }
@@ -3158,6 +3385,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _chatMessages.Clear();
         _chatJsonCache.Clear();
         _chatUsers.Clear();
+        ResetGroupMembers(row.Conversation);
         ChatRows.Clear();
         ChatMessageRow.ClearPhotoQueue();
         _chatRenderStart = 0;
@@ -3253,6 +3481,530 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         // ② 不等网络：调用方（MessagesPanel.OpenConversationAsync）一返回就 FollowChatBottom，
         // 首帧就是底部。补洞在后台跑，回来只按 server id 覆盖/追加，集合不发 Reset。
         _ = RefreshChatFromNetworkAsync(row.Conversation, gen, refreshGen);
+    }
+
+    /// <summary>群聊信息面板打开时重读一次标题、群号与最近消息（这些值可能在上次打开后变过）。</summary>
+    public void RefreshGroupInfo()
+    {
+        NotifyGroupMemberState();
+        Notify(nameof(ChatGroupIdText));
+        Notify(nameof(ChatGroupIdVisibility));
+        Notify(nameof(ChatGroupRecentText));
+        Notify(nameof(ChatGroupRecentVisibility));
+        Notify(nameof(ChatGroupMuted));
+        Notify(nameof(ChatGroupPinned));
+    }
+
+    /// <summary>
+    /// 群聊信息面板打开时拉一次完整成员名单。init 包里的参与者只是最近活跃的几个人，
+    /// 不能拿来当群成员总数；<c>participants_list</c> 回来后才把 <c>7/30</c> 这种账面摆对。
+    /// </summary>
+    public async Task EnsureGroupMembersAsync(bool force = false)
+    {
+        if (_chat is not { Type: 2 } chat)
+        {
+            return;
+        }
+
+        if (_groupMembersTask is { } running)
+        {
+            await running;
+            if (!force)
+            {
+                return;
+            }
+        }
+
+        if (!force && _groupMembersLoaded)
+        {
+            return;
+        }
+
+        int gen = _groupMembersGen;
+        Task task = LoadGroupMembersCoreAsync(chat, gen);
+        _groupMembersTask = task;
+        try
+        {
+            await task;
+        }
+        finally
+        {
+            if (ReferenceEquals(_groupMembersTask, task))
+            {
+                _groupMembersTask = null;
+            }
+        }
+    }
+
+    private async Task LoadGroupMembersCoreAsync(ImConversation chat, int gen)
+    {
+        if (gen == _groupMembersGen)
+        {
+            _groupMembersLoading = true;
+            _groupMembersStatus = string.Empty;
+            NotifyGroupMemberState();
+        }
+
+        bool loaded = false;
+        try
+        {
+            IReadOnlyList<ImMember> members =
+                await Douyin.Feed.ImGroupMembersAsync(chat, CancellationToken.None);
+            if (gen != _groupMembersGen
+                || _chat is null
+                || !string.Equals(_chat.Id, chat.Id, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (members.Count > 0)
+            {
+                int myRole = members.FirstOrDefault(m => m.Uid == Douyin.Feed.MyUid)?.Role ?? chat.MyRole;
+                ImConversation updated = chat with
+                {
+                    Members = members,
+                    MemberCount = members.Count,
+                    MyRole = myRole,
+                };
+                _chat = updated;
+                UpdateConversationRow(updated);
+                chat = updated;
+                loaded = true;
+            }
+            else
+            {
+                _groupMembersStatus = "群成员加载失败，稍后重试";
+                if (chat.MemberCount > 0 && chat.Members is { Count: > 0 })
+                {
+                    members = chat.Members;
+                }
+            }
+
+            var missing = new List<string>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (ImMember member in members)
+            {
+                if (member.Uid == Douyin.Feed.MyUid || member.SecUid.Length == 0
+                    || !seen.Add(member.SecUid))
+                {
+                    continue;
+                }
+
+                missing.Add(member.SecUid);
+            }
+
+            if (missing.Count > 0)
+            {
+                IReadOnlyDictionary<string, ImContact> map =
+                    await Douyin.Feed.ImUsersAsync(missing, CancellationToken.None, refresh: true);
+                if (gen != _groupMembersGen
+                    || _chat is null
+                    || !string.Equals(_chat.Id, chat.Id, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                foreach ((string sec, ImContact user) in map)
+                {
+                    _chatUsers[sec] = user;
+                }
+            }
+
+            RebuildGroupMembers(_chat ?? chat);
+        }
+        catch (Exception ex)
+        {
+            App.Log("MSG 群成员资料没取回来 · " + ex.Message);
+            loaded = false;
+            if (gen == _groupMembersGen)
+            {
+                _groupMembersStatus = "群成员加载失败，稍后重试";
+                if (chat.MemberCount > 0 && chat.Members is { Count: > 0 })
+                {
+                    try
+                    {
+                        RebuildGroupMembers(chat);
+                    }
+                    catch (Exception rebuildEx)
+                    {
+                        App.Log("MSG 群成员列表构建失败 · " + rebuildEx.Message);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            if (gen == _groupMembersGen)
+            {
+                _groupMembersLoading = false;
+                _groupMembersLoaded = loaded;
+                NotifyGroupMemberState();
+            }
+        }
+    }
+
+    private void ResetGroupMembers(ImConversation chat)
+    {
+        _groupMembersGen++;
+        _groupMembersTask = null;
+        _groupMembersLoading = false;
+        _groupMembersLoaded = false;
+        _groupMembersStatus = string.Empty;
+        GroupMemberTiles.Clear();
+        if (chat.Type == 2 && chat.MemberCount > 0 && chat.Members is { Count: > 0 })
+        {
+            RebuildGroupMembers(chat);
+        }
+        else
+        {
+            if (chat.Type == 2)
+            {
+                GroupMemberTiles.Add(GroupMemberTile.Invite);
+            }
+
+            NotifyGroupMemberState();
+        }
+    }
+
+    private void ClearGroupMembers()
+    {
+        _groupMembersGen++;
+        _groupMembersTask = null;
+        _groupMembersLoading = false;
+        _groupMembersLoaded = false;
+        _groupMembersStatus = string.Empty;
+        _groupSettingsStatus = string.Empty;
+        _groupSettingsBusy = false;
+        GroupMemberTiles.Clear();
+        GroupInviteCandidates.Clear();
+        NotifyGroupMemberState();
+    }
+
+    /// <summary>官网成员排序：群主 → 管理员 → 普通成员 → SYSTEM → VISITOR。</summary>
+    private static int MemberRoleRank(int role) => role switch
+    {
+        1 => 0,
+        2 => 1,
+        0 => 2,
+        4 => 3,
+        3 => 4,
+        _ => 5,
+    };
+
+    private void RebuildGroupMembers(ImConversation chat)
+    {
+        GroupMemberTiles.Clear();
+        if (chat.Type != 2 || chat.Members is not { Count: > 0 } members)
+        {
+            GroupMemberTiles.Add(GroupMemberTile.Invite);
+            NotifyGroupMemberState();
+            return;
+        }
+
+        ImMember[] ordered = [.. members
+            .OrderBy(static m => MemberRoleRank(m.Role))
+            .ThenBy(static m => m.SortOrder)];
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (ImMember member in ordered)
+        {
+            string key = member.Uid.Length > 0 ? member.Uid : member.SecUid;
+            if (key.Length == 0 || !seen.Add(key))
+            {
+                continue;
+            }
+
+            bool isMe = member.Uid == Douyin.Feed.MyUid;
+            string name;
+            string subtitle = string.Empty;
+            string avatar;
+            if (isMe)
+            {
+                name = Douyin.Feed.MyNickname;
+                avatar = Douyin.Feed.MyAvatarUrl;
+            }
+            else
+            {
+                _chatUsers.TryGetValue(member.SecUid, out ImContact? user);
+                string remark = user?.RemarkName ?? string.Empty;
+                string nickname = user?.Nickname ?? string.Empty;
+                string alias = member.Alias.Trim();
+                name = remark.Length > 0 ? remark : alias.Length > 0 ? alias : nickname;
+                if (remark.Length > 0)
+                {
+                    if (alias.Length > 0 && !string.Equals(alias, remark, StringComparison.Ordinal))
+                    {
+                        subtitle = alias;
+                    }
+                    else if (!string.Equals(nickname, remark, StringComparison.Ordinal))
+                    {
+                        subtitle = nickname;
+                    }
+                }
+                else if (alias.Length > 0 && !string.Equals(nickname, alias, StringComparison.Ordinal))
+                {
+                    subtitle = nickname;
+                }
+
+                avatar = user?.AvatarUrl ?? string.Empty;
+            }
+
+            var item = new GroupMemberItem(
+                member.Uid, name, subtitle, avatar, isMe, member.Role);
+            GroupMemberTiles.Add(GroupMemberTile.ForMember(item));
+        }
+
+        GroupMemberTiles.Add(GroupMemberTile.Invite);
+        NotifyGroupMemberState();
+    }
+
+    /// <summary>
+    /// 官网角色优先级排序，但群主、管理员、群成员拆成三个组头；
+    /// 群主只是 ListView 里的普通组头，不是列表上方单独一张置顶卡。
+    /// 每次返回一份已经填好成员的新列表，交给 CollectionViewSource.Source 一次性绑定。
+    /// </summary>
+    public IReadOnlyList<GroupMemberGroup> CreateGroupMemberGroups()
+    {
+        GroupMemberItem[] all = [.. GroupMemberTiles
+            .Where(static tile => tile.Member is not null)
+            .Select(static tile => tile.Member!)];
+        var groups = new List<GroupMemberGroup>(3);
+
+        GroupMemberItem[] owners = [.. all.Where(static m => m.Role == 1)];
+        if (owners.Length > 0)
+        {
+            groups.Add(new GroupMemberGroup($"群主 ({owners.Length}人)", owners));
+        }
+
+        GroupMemberItem[] admins = [.. all.Where(static m => m.Role == 2)];
+        if (admins.Length > 0)
+        {
+            groups.Add(new GroupMemberGroup($"管理员 ({admins.Length}人)", admins));
+        }
+
+        GroupMemberItem[] members = [.. all.Where(static m => m.Role is not (1 or 2))];
+        if (members.Length > 0)
+        {
+            groups.Add(new GroupMemberGroup($"群成员 ({members.Length}人)", members));
+        }
+
+        return groups;
+    }
+
+    private void NotifyGroupMemberState()
+    {
+        Notify(nameof(ChatGroupMemberCountText));
+        Notify(nameof(GroupMemberTotal));
+        Notify(nameof(GroupMembersLoadingActive));
+        Notify(nameof(GroupMembersLoadingVisibility));
+        Notify(nameof(GroupMembersEmptyVisibility));
+        Notify(nameof(GroupMembersStatus));
+        Notify(nameof(GroupMembersStatusVisibility));
+        Notify(nameof(GroupMemberListEmptyVisibility));
+        Notify(nameof(GroupSettingsBusy));
+        Notify(nameof(GroupSettingsBusyVisibility));
+        Notify(nameof(GroupSettingsStatus));
+        Notify(nameof(GroupSettingsStatusVisibility));
+        Notify(nameof(ChatGroupMuted));
+        Notify(nameof(ChatGroupPinned));
+    }
+
+    private void NotifyGroupSettingsState()
+    {
+        Notify(nameof(GroupSettingsBusy));
+        Notify(nameof(GroupSettingsBusyVisibility));
+        Notify(nameof(GroupSettingsStatus));
+        Notify(nameof(GroupSettingsStatusVisibility));
+    }
+
+    private void UpdateConversationRow(ImConversation updated)
+    {
+        foreach (MessageRow row in Rows)
+        {
+            if (string.Equals(row.Conversation.Id, updated.Id, StringComparison.Ordinal))
+            {
+                row.Apply(updated);
+                break;
+            }
+        }
+    }
+
+    /// <summary>把当前会话列表按「置顶优先、再按最后消息时间」重排；开关落账后调用。</summary>
+    private void ReorderConversationRows()
+    {
+        ImConversation[] ordered = [.. Rows
+            .Select(static row => row.Conversation)
+            .OrderByDescending(static c => c.IsPinned)
+            .ThenByDescending(static c => c.LastTimeMs)];
+        if (ordered.Length > 0)
+        {
+            AlignRows(ordered);
+        }
+    }
+
+    /// <summary>准备邀请成员弹层：只列本机已有单聊，排除已在群里的 uid，不凭空造联系人。</summary>
+    public void PrepareGroupInviteCandidates()
+    {
+        GroupInviteCandidates.Clear();
+        if (_chat is not { Type: 2 } chat)
+        {
+            return;
+        }
+
+        var memberUids = chat.Members is { Count: > 0 }
+            ? chat.Members.Select(static m => m.Uid).ToHashSet(StringComparer.Ordinal)
+            : new HashSet<string>(StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (MessageRow row in Rows)
+        {
+            ImConversation c = row.Conversation;
+            if (c.Type != 1 || c.PeerUid.Length == 0
+                || memberUids.Contains(c.PeerUid) || !seen.Add(c.PeerUid))
+            {
+                continue;
+            }
+
+            GroupInviteCandidates.Add(new GroupInviteCandidate(c.PeerUid, c.PeerSecUid, c.Title, c.AvatarUrl));
+        }
+    }
+
+    public Task SetGroupMutedAsync(bool muted) => SetGroupSettingAsync(muted, null);
+
+    public Task SetGroupPinnedAsync(bool pinned) => SetGroupSettingAsync(null, pinned);
+
+    private async Task SetGroupSettingAsync(bool? mute, bool? pin)
+    {
+        if (_chat is not { Type: 2 } chat || _groupSettingsBusy)
+        {
+            return;
+        }
+
+        ImConversation previous = chat;
+        // 先按用户刚拨到的位置落一版，避免 busy 通知把 ToggleSwitch 又推回旧值，
+        // 触发第二轮 Toggled。服务端失败时在 catch 里整条回滚。
+        _chat = chat with
+        {
+            IsMuted = mute ?? chat.IsMuted,
+            IsPinned = pin ?? chat.IsPinned,
+        };
+        Notify(nameof(ChatGroupMuted));
+        Notify(nameof(ChatGroupPinned));
+
+        _groupSettingsBusy = true;
+        _groupSettingsStatus = string.Empty;
+        NotifyGroupSettingsState();
+        try
+        {
+            (bool ok, string note, bool isMuted, bool isPinned) =
+                await Douyin.Feed.ImSetConversationSettingsAsync(chat, mute, pin, CancellationToken.None);
+            _groupSettingsStatus = note;
+            if (ok)
+            {
+                ImConversation updated = chat with { IsMuted = isMuted, IsPinned = isPinned };
+                _chat = updated;
+                UpdateConversationRow(updated);
+                ReorderConversationRows();
+            }
+            else
+            {
+                _chat = previous;
+            }
+        }
+        catch (Exception ex)
+        {
+            _chat = previous;
+            _groupSettingsStatus = "设置没保存：" + ex.Message;
+            App.Log("MSG 群设置失败 · " + ex.Message);
+        }
+        finally
+        {
+            _groupSettingsBusy = false;
+            NotifyGroupSettingsState();
+            NotifyGroupMemberState();
+        }
+    }
+
+    public async Task<bool> AddGroupMembersAsync(IReadOnlyList<string> userIds)
+    {
+        if (_chat is not { Type: 2 } chat || userIds.Count == 0 || _groupSettingsBusy)
+        {
+            return false;
+        }
+
+        _groupSettingsBusy = true;
+        _groupSettingsStatus = "正在添加…";
+        NotifyGroupMemberState();
+        try
+        {
+            (bool ok, string note) =
+                await Douyin.Feed.ImAddGroupMembersAsync(chat, userIds, CancellationToken.None);
+            _groupSettingsStatus = note;
+            if (ok)
+            {
+                await EnsureGroupMembersAsync(force: true);
+            }
+
+            return ok;
+        }
+        catch (Exception ex)
+        {
+            _groupSettingsStatus = "添加失败：" + ex.Message;
+            App.Log("MSG 添加群成员失败 · " + ex.Message);
+            return false;
+        }
+        finally
+        {
+            _groupSettingsBusy = false;
+            NotifyGroupMemberState();
+        }
+    }
+
+    /// <summary>确认后退出群聊：服务端成功才从本地列表移除并关掉聊天窗。</summary>
+    public async Task<bool> LeaveGroupAsync()
+    {
+        if (_chat is not { Type: 2 } chat || _groupSettingsBusy)
+        {
+            return false;
+        }
+
+        _groupSettingsBusy = true;
+        _groupSettingsStatus = "正在退出…";
+        NotifyGroupMemberState();
+        try
+        {
+            (bool ok, string note) = await Douyin.Feed.ImLeaveGroupAsync(chat, CancellationToken.None);
+            _groupSettingsStatus = note;
+            if (!ok)
+            {
+                return false;
+            }
+
+            for (int i = Rows.Count - 1; i >= 0; i--)
+            {
+                if (string.Equals(Rows[i].Conversation.Id, chat.Id, StringComparison.Ordinal))
+                {
+                    Rows.RemoveAt(i);
+                }
+            }
+
+            RefreshTotalUnread();
+            CloseChat();
+            _status = note;
+            Notify(nameof(Status));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _groupSettingsStatus = "退出失败：" + ex.Message;
+            App.Log("MSG 退出群聊失败 · " + ex.Message);
+            return false;
+        }
+        finally
+        {
+            _groupSettingsBusy = false;
+            NotifyGroupMemberState();
+        }
     }
 
     /// <summary>
@@ -3615,6 +4367,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _chatMessages.Clear();
         _chatJsonCache.Clear();
         _chatUsers.Clear();
+        ClearGroupMembers();
         ChatRows.Clear();
         ChatMessageRow.ClearPhotoQueue();
         _chatRenderStart = 0;
@@ -3656,6 +4409,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _chatMessages.Clear();
         _chatJsonCache.Clear();
         _chatUsers.Clear();
+        ClearGroupMembers();
         ChatRows.Clear();
         ChatMessageRow.ClearPhotoQueue();
         _chatRenderStart = 0;
@@ -5404,13 +6158,25 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         {
             ImConversation? fresh = merged.FirstOrDefault(
                 c => string.Equals(c.Id, chat.Id, StringComparison.Ordinal));
-            if (fresh is not null && !Equals(fresh.Streak, chat.Streak))
+            if (fresh is not null)
             {
-                _chat = chat with { Streak = fresh.Streak };
-                _chatStreak = fresh.Streak is { } streak ? new StreakBadge(streak, chat.Id) : null;
-                Notify(nameof(ChatStreak));
-                Notify(nameof(ChatStreakVisibility));
-                Notify(nameof(ChatTitleMaxWidth));
+                bool groupLimitChanged = fresh.MemberLimit > 0 && fresh.MemberLimit != chat.MemberLimit;
+                if (groupLimitChanged || !Equals(fresh.Streak, chat.Streak))
+                {
+                    _chat = chat with
+                    {
+                        MemberLimit = fresh.MemberLimit > 0 ? fresh.MemberLimit : chat.MemberLimit,
+                        Streak = fresh.Streak,
+                    };
+                    _chatStreak = fresh.Streak is { } streak ? new StreakBadge(streak, chat.Id) : null;
+                    Notify(nameof(ChatStreak));
+                    Notify(nameof(ChatStreakVisibility));
+                    Notify(nameof(ChatTitleMaxWidth));
+                    if (groupLimitChanged)
+                    {
+                        NotifyGroupMemberState();
+                    }
+                }
             }
         }
     }
@@ -5422,6 +6188,13 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// </summary>
     private static ImConversation PreserveKnownIdentity(ImConversation cached, ImConversation fresh)
     {
+        if (fresh.Type == 2)
+        {
+            return fresh.MemberLimit == 0 && cached.MemberLimit > 0
+                ? fresh with { MemberLimit = cached.MemberLimit }
+                : fresh;
+        }
+
         if (fresh.Type != 1)
         {
             return fresh;
@@ -5864,16 +6637,22 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 _chat = updated;
             }
 
-            if (i == 0)
+            int target = 0;
+            while (target < Rows.Count && Rows[target].Conversation.IsPinned && target != i)
             {
-                Rows[0].Apply(updated);
+                target++;
+            }
+
+            if (i == target)
+            {
+                Rows[i].Apply(updated);
                 RefreshTotalUnread();
                 return;
             }
 
             // 先挪再就地吸收：Move 保留容器（行对象不换），比 Remove + Insert 少一次重建。
             MessageRow bumped = Rows[i];
-            Rows.Move(i, 0);
+            Rows.Move(i, target);
             bumped.Apply(updated);
             RefreshTotalUnread();
             return;
@@ -6731,12 +7510,14 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         Notify(nameof(StatusVisibility));
         Notify(nameof(ListVisibility));
         Notify(nameof(ChatVisibility));
+        Notify(nameof(ChatPageVisibility));
     }
 
     private void NotifyChatState()
     {
         Notify(nameof(ListVisibility));
         Notify(nameof(ChatVisibility));
+        Notify(nameof(ChatPageVisibility));
         Notify(nameof(ChatLoadingVisibility));
         Notify(nameof(ChatStatusVisibility));
         Notify(nameof(OlderVisibility));
@@ -6746,6 +7527,13 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         Notify(nameof(ChatTitleMaxWidth));
         Notify(nameof(ChatInitials));
         Notify(nameof(ChatAvatar));
+        Notify(nameof(ChatMoreVisibility));
+        Notify(nameof(ChatGroupMemberCountText));
+        Notify(nameof(ChatGroupIdText));
+        Notify(nameof(ChatGroupIdVisibility));
+        Notify(nameof(ChatGroupRecentText));
+        Notify(nameof(ChatGroupRecentVisibility));
+        NotifyGroupMemberState();
         Notify(nameof(ChatStatus));
         Notify(nameof(SendStatus));
         Notify(nameof(SendStatusVisibility));

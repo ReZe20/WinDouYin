@@ -7,7 +7,7 @@ namespace WinDouYin.Service;
 
 /// <summary>
 /// 会话列表的本机快照：备注名（<c>Title</c>）/ 原始昵称（<c>Nickname</c>）/ 头像 / 最后一条摘要 /
-/// 时间 / 未读 / 火花 / 成员表，冷启动先铺这一份，远端那一版到了再整份覆盖。
+/// 时间 / 未读 / 火花 / 成员表 / 群成员上限与设置，冷启动先铺这一份，远端那一版到了再整份覆盖。
 ///
 /// 与 <see cref="ImMessageStore"/> 同一套口径：落盘
 /// <c>%LOCALAPPDATA%\WinDouYin\im-conv.&lt;账号键&gt;.db</c>，账号键是 uid 的 SHA256 前 16 位
@@ -52,6 +52,11 @@ public static class ImConversationStore
             badge_count INTEGER NOT NULL,
             read_index_v2 INTEGER NOT NULL,
             nickname TEXT NOT NULL,
+            member_limit INTEGER NOT NULL,
+            member_count INTEGER NOT NULL,
+            is_muted INTEGER NOT NULL,
+            is_pinned INTEGER NOT NULL,
+            my_role INTEGER NOT NULL,
             members TEXT NOT NULL,
             streak TEXT NOT NULL,
             saved_at INTEGER NOT NULL
@@ -103,7 +108,7 @@ public static class ImConversationStore
 
                 Directory.CreateDirectory(FolderPath);
                 using SqliteConnection conn = Open(PathOf(_accountKey));
-                Exec(conn, Schema);
+                EnsureSchema(conn);
 
                 using SqliteTransaction tx = conn.BeginTransaction();
                 Exec(conn, "DELETE FROM im_conversation;", tx);
@@ -114,10 +119,12 @@ public static class ImConversationStore
                     INSERT OR REPLACE INTO im_conversation (
                         ordinal, id, short_id, type, title, avatar_url, preview, last_time_ms,
                         last_sort_us, ticket, unread, peer_uid, peer_sec_uid, badge_count,
-                        read_index_v2, nickname, members, streak, saved_at)
+                        read_index_v2, nickname, member_limit, member_count, is_muted,
+                        is_pinned, my_role, members, streak, saved_at)
                     VALUES ($ordinal, $id, $short, $type, $title, $avatar, $preview, $time,
                         $sort, $ticket, $unread, $peer, $peerSec, $badge,
-                        $readV2, $nickname, $members, $streak, $savedAt);
+                        $readV2, $nickname, $memberLimit, $memberCount, $isMuted,
+                        $isPinned, $myRole, $members, $streak, $savedAt);
                     """;
                 SqliteParameter pOrdinal = cmd.Parameters.Add("$ordinal", SqliteType.Integer);
                 SqliteParameter pId = cmd.Parameters.Add("$id", SqliteType.Text);
@@ -135,6 +142,11 @@ public static class ImConversationStore
                 SqliteParameter pBadge = cmd.Parameters.Add("$badge", SqliteType.Integer);
                 SqliteParameter pReadV2 = cmd.Parameters.Add("$readV2", SqliteType.Integer);
                 SqliteParameter pNickname = cmd.Parameters.Add("$nickname", SqliteType.Text);
+                SqliteParameter pMemberLimit = cmd.Parameters.Add("$memberLimit", SqliteType.Integer);
+                SqliteParameter pMemberCount = cmd.Parameters.Add("$memberCount", SqliteType.Integer);
+                SqliteParameter pIsMuted = cmd.Parameters.Add("$isMuted", SqliteType.Integer);
+                SqliteParameter pIsPinned = cmd.Parameters.Add("$isPinned", SqliteType.Integer);
+                SqliteParameter pMyRole = cmd.Parameters.Add("$myRole", SqliteType.Integer);
                 SqliteParameter pMembers = cmd.Parameters.Add("$members", SqliteType.Text);
                 SqliteParameter pStreak = cmd.Parameters.Add("$streak", SqliteType.Text);
                 SqliteParameter pSavedAt = cmd.Parameters.Add("$savedAt", SqliteType.Integer);
@@ -159,6 +171,11 @@ public static class ImConversationStore
                     pBadge.Value = c.BadgeCount;
                     pReadV2.Value = c.ReadIndexV2;
                     pNickname.Value = c.Nickname;
+                    pMemberLimit.Value = c.MemberLimit;
+                    pMemberCount.Value = c.MemberCount;
+                    pIsMuted.Value = c.IsMuted ? 1 : 0;
+                    pIsPinned.Value = c.IsPinned ? 1 : 0;
+                    pMyRole.Value = c.MyRole;
                     pMembers.Value = EncodeMembers(c.Members);
                     pStreak.Value = EncodeStreak(c.Streak);
                     cmd.ExecuteNonQuery();
@@ -200,11 +217,14 @@ public static class ImConversationStore
                     return [];
                 }
 
+                EnsureSchema(conn);
+
                 using SqliteCommand cmd = conn.CreateCommand();
                 cmd.CommandText = """
                     SELECT id, short_id, type, title, avatar_url, preview, last_time_ms, last_sort_us,
                            ticket, unread, peer_uid, peer_sec_uid, badge_count, read_index_v2,
-                           nickname, members, streak
+                           nickname, member_limit, member_count, is_muted, is_pinned, my_role,
+                           members, streak
                     FROM im_conversation ORDER BY ordinal;
                     """;
 
@@ -227,9 +247,14 @@ public static class ImConversationStore
                         r.GetString(11),
                         r.GetInt32(12),
                         r.GetInt64(13),
-                        DecodeMembers(r.GetString(15)),
-                        DecodeStreak(r.GetString(16)),
-                        r.GetString(14)));
+                        DecodeMembers(r.GetString(20)),
+                        DecodeStreak(r.GetString(21)),
+                        r.GetString(14),
+                        r.GetInt32(15),
+                        r.GetInt32(16),
+                        r.GetInt32(17) != 0,
+                        r.GetInt32(18) != 0,
+                        r.GetInt32(19)));
                 }
 
                 return list;
@@ -298,6 +323,40 @@ public static class ImConversationStore
         return Convert.ToInt64(cmd.ExecuteScalar()) > 0;
     }
 
+    /// <summary>
+    /// 建表 / 给旧库补列。会话快照只是缓存，但旧库里已经有会话身份与成员表，
+    /// 不能为了加几格元数据就整份丢掉；缺的列按 0 补齐，下一次远端 init 会写新值。
+    /// </summary>
+    private static void EnsureSchema(SqliteConnection conn)
+    {
+        Exec(conn, Schema);
+
+        var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (SqliteCommand cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "PRAGMA table_info(im_conversation);";
+            using SqliteDataReader r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                columns.Add(r.GetString(1));
+            }
+        }
+
+        AddColumn(conn, columns, "member_limit", "INTEGER NOT NULL DEFAULT 0");
+        AddColumn(conn, columns, "member_count", "INTEGER NOT NULL DEFAULT 0");
+        AddColumn(conn, columns, "is_muted", "INTEGER NOT NULL DEFAULT 0");
+        AddColumn(conn, columns, "is_pinned", "INTEGER NOT NULL DEFAULT 0");
+        AddColumn(conn, columns, "my_role", "INTEGER NOT NULL DEFAULT 0");
+    }
+
+    private static void AddColumn(SqliteConnection conn, HashSet<string> columns, string name, string declaration)
+    {
+        if (columns.Add(name))
+        {
+            Exec(conn, $"ALTER TABLE im_conversation ADD COLUMN {name} {declaration};");
+        }
+    }
+
     private static SqliteConnection Open(string path) => ImDbSecurity.Open(path, _accountKey);
 
     private static void Exec(SqliteConnection conn, string sql, SqliteTransaction? tx = null)
@@ -311,7 +370,9 @@ public static class ImConversationStore
     private static string EncodeMembers(IReadOnlyList<ImMember>? members) =>
         members is not { Count: > 0 }
             ? string.Empty
-            : string.Join(RecordSep, members.Select(static m => m.Uid + UnitSep + m.SecUid));
+            : string.Join(RecordSep, members.Select(
+                static m => m.Uid + UnitSep + m.SecUid + UnitSep + m.Role
+                    + UnitSep + m.SortOrder + UnitSep + m.Alias));
 
     private static IReadOnlyList<ImMember>? DecodeMembers(string raw)
     {
@@ -324,13 +385,29 @@ public static class ImConversationStore
         var list = new List<ImMember>(parts.Length);
         foreach (string part in parts)
         {
-            int at = part.IndexOf(UnitSep);
-            if (at <= 0)
+            string[] fields = part.Split(UnitSep);
+            if (fields.Length < 2 || fields[0].Length == 0)
             {
                 continue;
             }
 
-            list.Add(new ImMember(part[..at], part[(at + 1)..]));
+            if (fields.Length >= 4
+                && int.TryParse(fields[2], out int role4)
+                && long.TryParse(fields[3], out long sort4))
+            {
+                string alias = fields.Length > 4
+                    ? string.Join(UnitSep, fields.Skip(4))
+                    : string.Empty;
+                list.Add(new ImMember(fields[0], fields[1], role4, sort4, alias));
+            }
+            else if (fields.Length >= 3 && int.TryParse(fields[2], out int role3))
+            {
+                list.Add(new ImMember(fields[0], fields[1], role3));
+            }
+            else
+            {
+                list.Add(new ImMember(fields[0], fields[1]));
+            }
         }
 
         return list.Count > 0 ? list : null;

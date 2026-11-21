@@ -278,6 +278,7 @@ public sealed partial class MessagesPanel : UserControl
     public void Suspend()
     {
         _suspended = true;
+        CloseGroupPages();
         Messages.SetPanelOpen(false);
         Messages.CancelPendingWork();   // 先抬代：在飞的那几发回来就不许再动集合
         StopLiveUpdates();
@@ -326,6 +327,7 @@ public sealed partial class MessagesPanel : UserControl
     public async Task OpenConversationAsync(MessageRow row)
     {
         PickerFlyout.Hide();
+        CloseGroupPages();
         StopFlash();
         StopJump();   // 上一屏的落点定时器作废，别追着旧行滚
         StopChatFill();
@@ -337,6 +339,7 @@ public sealed partial class MessagesPanel : UserControl
     private void OnChatBackClick(object sender, RoutedEventArgs e)
     {
         PickerFlyout.Hide();
+        CloseGroupPages();
         StopFlash();
         StopChatFill();
         Messages.CloseChat();
@@ -463,6 +466,243 @@ public sealed partial class MessagesPanel : UserControl
     {
         Messages.OpenHistorySearch();
         DispatcherQueue.TryEnqueue(() => HistorySearchBox.Focus(FocusState.Programmatic));
+    }
+
+    /// <summary>群聊「更多」：进入整面群信息页，不再弹 Flyout。</summary>
+    private async void OnGroupMoreClick(object sender, RoutedEventArgs e)
+    {
+        Messages.RefreshGroupInfo();
+        RebindGroupMemberSource();
+        GroupMemberListPage.Visibility = Visibility.Collapsed;
+        Messages.SetGroupPageOpen(true);
+        GroupInfoPage.Visibility = Visibility.Visible;
+        try
+        {
+            await Messages.EnsureGroupMembersAsync();
+            RebindGroupMemberSource();
+        }
+        catch (Exception ex)
+        {
+            App.Log("MSG 群成员页打开失败 · " + ex.Message);
+        }
+    }
+
+    private void OnGroupInfoBackClick(object sender, RoutedEventArgs e)
+    {
+        GroupInfoPage.Visibility = Visibility.Collapsed;
+        Messages.SetGroupPageOpen(false);
+    }
+
+    private void OnGroupMemberListClick(object sender, RoutedEventArgs e) =>
+        ShowGroupMemberListPage();
+
+    /// <summary>
+    /// 第一层成员格点成员进二级成员页；点「邀请成员」则打开邀请弹层。
+    /// 二级页只有一个分组 ListView，等集合铺好后滚到点中的那一行。
+    /// </summary>
+    private void OnGroupMemberTileClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: GroupMemberTile tile })
+        {
+            return;
+        }
+
+        if (tile.IsInvite)
+        {
+            OnGroupAddMemberClick(sender, e);
+            return;
+        }
+
+        _pendingGroupMemberUid = tile.Uid;
+        ShowGroupMemberListPage();
+    }
+
+    private void ShowGroupMemberListPage()
+    {
+        RebindGroupMemberSource();
+        GroupInfoPage.Visibility = Visibility.Collapsed;
+        Messages.SetGroupPageOpen(true);
+        GroupMemberListPage.Visibility = Visibility.Visible;
+        if (_pendingGroupMemberUid.Length == 0)
+        {
+            return;
+        }
+
+        string uid = _pendingGroupMemberUid;
+        _pendingGroupMemberUid = string.Empty;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (Messages.GroupMemberTiles
+                    .Select(static tile => tile.Member)
+                    .FirstOrDefault(member => member is not null && member.Uid == uid) is { } target)
+            {
+                GroupMemberList.ScrollIntoView(target);
+            }
+        });
+    }
+
+    /// <summary>
+    /// 官方分组写法：每次把已经填好成员的组列表整体交给 CollectionViewSource。
+    /// 不往空 ObservableCollection 里逐组追加，避免分组视图在“先建空组、后填行”时不刷新。
+    /// </summary>
+    private void RebindGroupMemberSource()
+    {
+        IReadOnlyList<GroupMemberGroup> groups = Messages.CreateGroupMemberGroups();
+        GroupMemberCVS.Source = groups;
+        if (GroupMemberCVS.View is { } view)
+        {
+            GroupMemberList.ItemsSource = view;
+        }
+    }
+
+    private void OnGroupMemberListBackClick(object sender, RoutedEventArgs e)
+    {
+        GroupMemberListPage.Visibility = Visibility.Collapsed;
+        GroupInfoPage.Visibility = Visibility.Visible;
+    }
+
+    private string _pendingGroupMemberUid = string.Empty;
+
+    private void CloseGroupPages()
+    {
+        _pendingGroupMemberUid = string.Empty;
+        GroupInfoPage.Visibility = Visibility.Collapsed;
+        GroupMemberListPage.Visibility = Visibility.Collapsed;
+        Messages.SetGroupPageOpen(false);
+    }
+
+    private bool _groupSettingUiSyncing;
+
+    private async void OnGroupMuteToggled(object sender, RoutedEventArgs e)
+    {
+        if (_groupSettingUiSyncing || sender is not ToggleSwitch toggle
+            || toggle.IsOn == Messages.ChatGroupMuted)
+        {
+            return;
+        }
+
+        _groupSettingUiSyncing = true;
+        try
+        {
+            await Messages.SetGroupMutedAsync(toggle.IsOn);
+        }
+        finally
+        {
+            _groupSettingUiSyncing = false;
+        }
+    }
+
+    private async void OnGroupPinToggled(object sender, RoutedEventArgs e)
+    {
+        if (_groupSettingUiSyncing || sender is not ToggleSwitch toggle
+            || toggle.IsOn == Messages.ChatGroupPinned)
+        {
+            return;
+        }
+
+        _groupSettingUiSyncing = true;
+        try
+        {
+            await Messages.SetGroupPinnedAsync(toggle.IsOn);
+        }
+        finally
+        {
+            _groupSettingUiSyncing = false;
+        }
+    }
+
+    private async void OnGroupAddMemberClick(object sender, RoutedEventArgs e)
+    {
+        if (!Messages.GroupAddMemberEnabled)
+        {
+            await ShowGroupInfoAsync("邀请成员", "群成员已满时请先移除成员，或换一个群。");
+            return;
+        }
+
+        Messages.PrepareGroupInviteCandidates();
+        if (Resources["GroupInviteDialog"] is not ContentDialog dialog)
+        {
+            return;
+        }
+
+        dialog.XamlRoot = XamlRoot;
+        var root = dialog.Content as FrameworkElement;
+        var list = root?.FindName("GroupInviteList") as ListView;
+        var empty = root?.FindName("GroupInviteEmpty") as TextBlock;
+        if (list is not null)
+        {
+            list.ItemsSource = Messages.GroupInviteCandidates;
+            list.SelectedItems.Clear();
+        }
+
+        if (empty is not null)
+        {
+            empty.Visibility = Messages.GroupInviteCandidates.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        dialog.IsPrimaryButtonEnabled = Messages.GroupInviteCandidates.Count > 0;
+        ContentDialogResult result = await dialog.ShowAsync();
+        if (result != ContentDialogResult.Primary || list is null)
+        {
+            return;
+        }
+
+        string[] uids = [.. list.SelectedItems.OfType<GroupInviteCandidate>().Select(static c => c.Uid)];
+        if (uids.Length == 0)
+        {
+            await ShowGroupInfoAsync("邀请成员", "请至少选择一位联系人。");
+            return;
+        }
+
+        bool ok = await Messages.AddGroupMembersAsync(uids);
+        if (!ok)
+        {
+            await ShowGroupInfoAsync("邀请成员", Messages.GroupSettingsStatus);
+        }
+    }
+
+    private async void OnGroupReportClick(object sender, RoutedEventArgs e) =>
+        await ShowGroupInfoAsync("举报群聊", "请到抖音移动端举报。网页版群聊暂不提供举报提交入口。");
+
+    private async void OnGroupLeaveClick(object sender, RoutedEventArgs e)
+    {
+        if (Resources["LeaveGroupDialog"] is not ContentDialog dialog)
+        {
+            return;
+        }
+
+        dialog.XamlRoot = XamlRoot;
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        bool ok = await Messages.LeaveGroupAsync();
+        if (!ok)
+        {
+            await ShowGroupInfoAsync("退出群聊", Messages.GroupSettingsStatus);
+            return;
+        }
+
+        CloseGroupPages();
+    }
+
+    private async Task ShowGroupInfoAsync(string title, string message)
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = title,
+            Content = new TextBlock
+            {
+                Text = message,
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 340,
+            },
+            CloseButtonText = "我知道了",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        await dialog.ShowAsync();
     }
 
     private void OnHistorySearchCloseClick(object sender, RoutedEventArgs e) =>

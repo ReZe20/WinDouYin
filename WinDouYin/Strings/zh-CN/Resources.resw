@@ -1045,6 +1045,57 @@
   <data name="Messages_HistorySearchButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>搜索聊天记录</value>
   </data>
+  <data name="Messages_GroupMoreButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>群聊信息</value>
+  </data>
+  <data name="Messages_GroupMoreButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>群聊信息</value>
+  </data>
+  <data name="Messages_GroupInfoTitle.Text" xml:space="preserve">
+    <value>群聊信息</value>
+  </data>
+  <data name="Messages_GroupMembersTitle.Text" xml:space="preserve">
+    <value>群成员</value>
+  </data>
+  <data name="Messages_GroupMemberListHint.Text" xml:space="preserve">
+    <value>点击成员查看全部成员</value>
+  </data>
+  <data name="Messages_GroupOwnerLabel.Text" xml:space="preserve">
+    <value>群主</value>
+  </data>
+  <data name="Messages_GroupMemberListEmpty.Text" xml:space="preserve">
+    <value>暂无其他成员</value>
+  </data>
+  <data name="Messages_GroupIdLabel.Text" xml:space="preserve">
+    <value>群号</value>
+  </data>
+  <data name="Messages_GroupRecentLabel.Text" xml:space="preserve">
+    <value>最近消息</value>
+  </data>
+  <data name="Messages_GroupMembersEmpty.Text" xml:space="preserve">
+    <value>暂无成员信息</value>
+  </data>
+  <data name="Messages_GroupMemberUnit.Text" xml:space="preserve">
+    <value>位成员</value>
+  </data>
+  <data name="Messages_GroupAddMember.Text" xml:space="preserve">
+    <value>邀请成员</value>
+  </data>
+  <data name="Messages_GroupAddMemberHint.Text" xml:space="preserve">
+    <value>邀请单聊联系人加入群聊</value>
+  </data>
+  <data name="Messages_GroupMute.Text" xml:space="preserve">
+    <value>消息免打扰</value>
+  </data>
+  <data name="Messages_GroupPin.Text" xml:space="preserve">
+    <value>置顶聊天</value>
+  </data>
+  <data name="Messages_GroupReport.Text" xml:space="preserve">
+    <value>举报群聊</value>
+  </data>
+  <data name="Messages_GroupLeave.Text" xml:space="preserve">
+    <value>退出群聊</value>
+  </data>
   <data name="Messages_HistorySearchClose.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>返回聊天</value>
   </data>
