@@ -114,6 +114,8 @@ internal sealed class WebProbeWindow : Window
     private HashSet<string> _jarNames = [];
 
     private bool _jarBusy;
+    private bool _initStarted;
+    private bool _coreWired;
 
     /// <summary>登录链的路标 cookie：这些落罐要在日志里一眼看见。</summary>
     private static readonly string[] KeyCookies =
@@ -138,22 +140,47 @@ internal sealed class WebProbeWindow : Window
         Content = panel;
         AppWindow.Resize(new SizeInt32(1180, 860));
 
+        // WebView2 控件要先进可视树再建内核：在构造器里直接 Ensure 会在部分机器上抛 NRE。
+        _view.Loaded += (_, _) => _ = InitAsync();
         _view.CoreWebView2Initialized += (_, _) => OnCoreReady();
-        _ = InitAsync();
     }
 
     private async Task InitAsync()
     {
+        if (_initStarted)
+        {
+            return;
+        }
+
+        _initStarted = true;
         try
         {
             // 固定 profile：登录态留住（别用默认的临时目录，重启就没了）
+            Directory.CreateDirectory(ProfileDir);
             var options = new CoreWebView2EnvironmentOptions
             {
                 // 全量抓包（--webprobe-all）时要拿"举报那一发"这种还没进观察名单的请求，出事了能自己上手看
                 AdditionalBrowserArguments = "--remote-debugging-port=9222",
             };
             CoreWebView2Environment env = await CoreWebView2Environment.CreateWithOptionsAsync(null, ProfileDir, options);
-            await _view.EnsureCoreWebView2Async(env);
+            Task init = _view.EnsureCoreWebView2Async(env).AsTask();
+            if (await Task.WhenAny(init, Task.Delay(TimeSpan.FromSeconds(20))) != init)
+            {
+                throw new TimeoutException("WebView2 内核 20 秒没起来");
+            }
+
+            await init;
+            for (int tick = 0; tick < 50 && _view.CoreWebView2 is null; tick++)
+            {
+                await Task.Delay(20);
+            }
+
+            if (_view.CoreWebView2 is null)
+            {
+                throw new InvalidOperationException("内核动作已完成，但控件没交出 CoreWebView2");
+            }
+
+            OnCoreReady();
         }
         catch (Exception ex)
         {
@@ -163,6 +190,12 @@ internal sealed class WebProbeWindow : Window
 
     private void OnCoreReady()
     {
+        if (_coreWired || _view.CoreWebView2 is null)
+        {
+            return;
+        }
+
+        _coreWired = true;
         CoreWebView2 core = _view.CoreWebView2;
         core.Settings.AreDevToolsEnabled = true;
         core.Settings.IsStatusBarEnabled = false;

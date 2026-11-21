@@ -294,7 +294,12 @@ public interface IDouyinFeed
 
     Task<ImMessagePage> ImMessagesAsync(ImConversation conversation, long beforeSortUs, CancellationToken ct);
 
-    Task<IReadOnlyDictionary<string, ImContact>> ImUsersAsync(IReadOnlyList<string> secUids, CancellationToken ct);
+    /// <summary>
+    /// 私信联系人资料。默认优先用本进程缓存；群成员面板需要准确判断「互相关注」，
+    /// 可传 <paramref name="refresh"/> = true 绕过缓存重新取一次。
+    /// </summary>
+    Task<IReadOnlyDictionary<string, ImContact>> ImUsersAsync(
+        IReadOnlyList<string> secUids, CancellationToken ct, bool refresh = false);
 
     /// <summary>
     /// 把一个会话标成已读（写）：读指针推到这条最后一条消息的排序位，服务端那本未读账跟着清零，
@@ -307,6 +312,20 @@ public interface IDouyinFeed
     /// 自己发出的最后一条的排序位不超过谁的读位，谁就读到了。拿不到回空表，界面什么都不显。
     /// </summary>
     Task<IReadOnlyList<ImReadIndex>> ImReadIndicesAsync(ImConversation conversation, CancellationToken ct);
+
+    /// <summary>完整群成员名单（含服务端角色：0=普通成员，1=群主，2=管理员）。</summary>
+    Task<IReadOnlyList<ImMember>> ImGroupMembersAsync(ImConversation conversation, CancellationToken ct);
+
+    /// <summary>改群聊设置：只写明确给出的 <paramref name="mute"/> / <paramref name="pin"/>。</summary>
+    Task<(bool Ok, string Note, bool IsMuted, bool IsPinned)> ImSetConversationSettingsAsync(
+        ImConversation conversation, bool? mute, bool? pin, CancellationToken ct);
+
+    /// <summary>把联系人加进群（<paramref name="userIds"/> 是数字 uid）。</summary>
+    Task<(bool Ok, string Note)> ImAddGroupMembersAsync(
+        ImConversation conversation, IReadOnlyList<string> userIds, CancellationToken ct);
+
+    /// <summary>退出群聊。调用方确认后才允许发。</summary>
+    Task<(bool Ok, string Note)> ImLeaveGroupAsync(ImConversation conversation, CancellationToken ct);
 
     Task<(bool Ok, long ServerId, string Note)> ImSendTextAsync(ImConversation conversation, string text, CancellationToken ct);
 

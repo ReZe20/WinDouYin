@@ -8,6 +8,13 @@
     Width="380">
 
     <UserControl.Resources>
+        <!-- 官方 has-a-group 分组写法：GroupMemberGroup.Items 是成员行集合。
+             分组类型已标记 [GeneratedBindableCustomProperty] 并生成 ICustomProperty，
+             ItemsPath 不再走 CsWinRT 不支持的反射路径。 -->
+        <CollectionViewSource x:Name="GroupMemberCVS"
+                              IsSourceGrouped="True"
+                              ItemsPath="Items" />
+
         <!-- 会话内历史搜索那五枚分类按钮：系统 ToggleButton，这里只收一下尺寸与字号
              （选中态 accent 实底、悬停与焦点框都是系统自带，别自绘）。面板 380 宽，
              12 号字 + 8 的左右内边距刚好一行放得下「文字/表情/图片/分享内容/聊天记录分享」。 -->
@@ -65,6 +72,151 @@
             <Setter Property="Padding" Value="12,8" />
             <Setter Property="MaxWidth" Value="260" />
         </Style>
+
+        <!-- 群成员格整格可点：系统 Subtle 按钮负责悬停/按下/焦点框，
+             这里只把尺寸收紧，头像与名字仍按同一列宽排。 -->
+        <Style x:Key="GroupMemberButtonStyle"
+               TargetType="Button"
+               BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="2" />
+            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Top" />
+        </Style>
+
+        <!-- 群信息侧栏只有 380 宽：SettingsCard 是给全宽设置页用的，放这里会把动作控件挤到标题下一行。
+             这里按 WinUI 3 的单列设置行排版：图标 / 标题 / 右侧动作，组内用系统分割线。 -->
+        <Style x:Key="GroupSettingsCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
+        </Style>
+
+        <Style x:Key="GroupSettingsRowButtonStyle"
+               TargetType="Button"
+               BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="48" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Margin" Value="4,0" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+        </Style>
+
+        <Style x:Key="GroupSettingsSeparatorStyle" TargetType="Border">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Margin" Value="16,0" />
+            <Setter Property="Background" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
+        </Style>
+
+        <!-- 群聊信息面板的成员格：成员与「邀请成员」同级；这里不摆关注状态和群主徽标。 -->
+        <DataTemplate x:Key="GroupMemberTemplate" x:DataType="vm:GroupMemberTile">
+            <Button Style="{StaticResource GroupMemberButtonStyle}"
+                    Tag="{x:Bind}"
+                    Click="OnGroupMemberTileClick"
+                    ToolTipService.ToolTip="{x:Bind Name}">
+                <StackPanel Width="68"
+                            HorizontalAlignment="Center"
+                            Spacing="5">
+                    <Grid Width="48"
+                          Height="48"
+                          HorizontalAlignment="Center">
+                        <PersonPicture Width="48"
+                                       Height="48"
+                                       ProfilePicture="{x:Bind Avatar}"
+                                       Initials="{x:Bind Initials}"
+                                       Visibility="{x:Bind MemberVisibility}" />
+                        <Border Width="48"
+                                Height="48"
+                                CornerRadius="24"
+                                Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                Visibility="{x:Bind InviteVisibility}">
+                            <FontIcon Glyph="&#xE710;"
+                                      FontSize="16"
+                                      Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                        </Border>
+                    </Grid>
+                    <TextBlock Text="{x:Bind Name}"
+                               MaxWidth="64"
+                               MaxLines="1"
+                               TextAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               Style="{StaticResource CaptionTextBlockStyle}" />
+                </StackPanel>
+            </Button>
+        </DataTemplate>
+
+        <!-- 真正的 GroupStyle 组头：只画标题，底部分割线由 ListViewHeaderItem
+             的默认模板负责；自己再画一条会变成双线。 -->
+        <DataTemplate x:Key="GroupMemberGroupHeaderTemplate" x:DataType="vm:GroupMemberGroup">
+            <Border Padding="16,14,16,8"
+                    Background="Transparent"
+                    AutomationProperties.AccessibilityView="Raw">
+                <TextBlock Text="{x:Bind Key}"
+                           Style="{StaticResource TitleTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                           TextTrimming="CharacterEllipsis"
+                           MaxLines="1" />
+            </Border>
+        </DataTemplate>
+
+        <!-- 二级成员页的成员行：头像 + 名字 + 副标题；副标题只放另一个真实名字，不重复组头里的角色。 -->
+        <DataTemplate x:Key="GroupMemberListItemTemplate" x:DataType="vm:GroupMemberItem">
+            <Grid MinHeight="64"
+                  Padding="16,8"
+                  ColumnSpacing="12"
+                  AutomationProperties.Name="{x:Bind Name}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <PersonPicture Width="40"
+                               Height="40"
+                               VerticalAlignment="Center"
+                               ProfilePicture="{x:Bind Avatar}"
+                               Initials="{x:Bind Initials}" />
+                <StackPanel Grid.Column="1"
+                            Spacing="2"
+                            VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind Name}"
+                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                               MaxLines="1"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind Subtitle}"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               MaxLines="1"
+                               TextTrimming="CharacterEllipsis"
+                               Visibility="{x:Bind SubtitleVisibility}" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
+        <!-- 「邀请成员」弹层里的联系人行：头像 + 名字，选择交给 ListView 的多选。 -->
+        <DataTemplate x:Key="GroupInviteCandidateTemplate" x:DataType="vm:GroupInviteCandidate">
+            <Grid Padding="4,6"
+                  ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <PersonPicture Width="32"
+                               Height="32"
+                               ProfilePicture="{x:Bind Avatar}"
+                               Initials="{x:Bind Initials}" />
+                <TextBlock Grid.Column="1"
+                           Text="{x:Bind Name}"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+            </Grid>
+        </DataTemplate>
 
         <!-- 会话行：没有彩色气泡；对方在左、自己在右。头像与名字只在一次连续发言的第一条出现，
              自己的名字走系统 Accent；文字与引用一起装进系统卡片，时间统一一行放在消息下面。 -->
@@ -429,11 +581,66 @@
         <controls:ChatTemplateSelector x:Key="ChatTemplateSelector"
                                        MessageTemplate="{StaticResource ChatMessageTemplate}"
                                        SystemTemplate="{StaticResource SystemChatTemplate}" />
+
+        <!-- 群聊「邀请成员」：只列本机已有单聊联系人，多选后交给命令 650。 -->
+        <ContentDialog x:Key="GroupInviteDialog"
+                       Title="邀请成员"
+                       PrimaryButtonText="邀请"
+                       CloseButtonText="取消"
+                       DefaultButton="Primary">
+            <Grid Width="360"
+                  RowSpacing="10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock Text="从已有单聊联系人中选择，可多选。"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           TextWrapping="Wrap" />
+                <ListView x:Name="GroupInviteList"
+                          Grid.Row="1"
+                          MinHeight="160"
+                          MaxHeight="320"
+                          SelectionMode="Multiple"
+                          ItemTemplate="{StaticResource GroupInviteCandidateTemplate}" />
+                <TextBlock x:Name="GroupInviteEmpty"
+                           Grid.Row="1"
+                           Text="没有可添加的联系人。"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           Visibility="Collapsed" />
+                <TextBlock Grid.Row="2"
+                           Text="群成员已满时请先移除成员，或换一个群。"
+                           FontSize="12"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            </Grid>
+        </ContentDialog>
+
+        <ContentDialog x:Key="GroupReportDialog"
+                       Title="举报群聊"
+                       CloseButtonText="我知道了"
+                       DefaultButton="Close">
+            <TextBlock Text="请到抖音移动端举报。网页版群聊暂不提供举报提交入口。"
+                       TextWrapping="Wrap"
+                       MaxWidth="340" />
+        </ContentDialog>
+
+        <ContentDialog x:Key="LeaveGroupDialog"
+                       Title="退出群聊"
+                       PrimaryButtonText="退出群聊"
+                       CloseButtonText="取消"
+                       DefaultButton="Close">
+            <TextBlock Text="退出后将不再接收该群消息。确定要退出这个群聊吗？"
+                       TextWrapping="Wrap"
+                       MaxWidth="340" />
+        </ContentDialog>
     </UserControl.Resources>
 
-    <!-- 底色与评论面板同一支：系统给浮层用的 AcrylicInAppFillColorDefaultBrush
-         （主窗是亚克力底，实色灰板会跟它脱节）；高对比档它自己退实色。 -->
-    <Border Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+    <!-- 根层不再自铺底色：会话列表、聊天窗与二级页统一透出下层背景。
+         新增页面时不要在整面容器上补 SolidBackgroundFillColorBaseBrush，否则会重新压出一块黑底。 -->
+    <Border Background="Transparent"
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
             BorderThickness="1,0,0,0">
         <Grid>
@@ -782,7 +989,7 @@
             </Grid>
 
             <!-- 聊天窗 -->
-            <Grid Visibility="{x:Bind Messages.ChatVisibility, Mode=OneWay}">
+            <Grid Visibility="{x:Bind Messages.ChatPageVisibility, Mode=OneWay}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
@@ -791,7 +998,7 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <!-- 页头 48 高：返回 / 头像 / 标题 / 搜记录 / 收起。图标钮走 SubtleButtonStyle，
+                <!-- 页头 48 高：返回 / 头像 / 标题 / 搜记录 / 群信息（仅群聊） / 收起。图标钮走 SubtleButtonStyle，
                      悬停、按下、焦点框都交回系统视觉状态。 -->
                 <Border BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="0,0,0,1">
@@ -802,6 +1009,7 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
@@ -855,7 +1063,21 @@
                             <FontIcon FontSize="14"
                                       Glyph="&#xE81C;" />
                         </Button>
-                        <Button Grid.Column="4"
+                        <Button x:Name="GroupMoreButton"
+                                Grid.Column="4"
+                                Style="{StaticResource SubtleButtonStyle}"
+                                Width="32"
+                                Height="32"
+                                Padding="0"
+                                VerticalAlignment="Center"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                x:Uid="Messages_GroupMoreButton"
+                                Click="OnGroupMoreClick"
+                                Visibility="{x:Bind Messages.ChatMoreVisibility, Mode=OneWay}">
+                            <FontIcon FontSize="14"
+                                      Glyph="&#xE712;" />
+                        </Button>
+                        <Button Grid.Column="5"
                                 Style="{StaticResource SubtleButtonStyle}"
                                 Width="32"
                                 Height="32"
@@ -1800,6 +2022,456 @@
                     <TextBlock Grid.Row="3"
                                Text="{x:Bind Messages.HistorySearchStatus, Mode=OneWay}"
                                Visibility="{x:Bind Messages.HistorySearchStatusVisibility, Mode=OneWay}"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               MaxWidth="280"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Grid>
+            </Grid>
+
+            <!-- 群聊信息二级页：右上角「更多」打开，整面盖住聊天窗。
+                 底色透明，进入时聊天窗本体已收起，不会把下面的消息文字透上来；
+                 不要再铺 SolidBackgroundFillColorBaseBrush，否则会把面板压暗一层。
+                 成员卡第一层只摆同级成员，点任意一格进入下面的成员列表页。 -->
+            <Grid x:Name="GroupInfoPage"
+                  Visibility="Collapsed"
+                  Background="Transparent">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Border BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="0,0,0,1">
+                    <Grid Height="48"
+                          Padding="12,0"
+                          ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Button Style="{StaticResource SubtleButtonStyle}"
+                                Width="32"
+                                Height="32"
+                                Padding="0"
+                                VerticalAlignment="Center"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                ToolTipService.ToolTip="返回聊天"
+                                Click="OnGroupInfoBackClick">
+                            <FontIcon FontSize="14"
+                                      Glyph="&#xE72B;" />
+                        </Button>
+                        <TextBlock Grid.Column="1"
+                                   x:Uid="Messages_GroupInfoTitle"
+                                   Style="{StaticResource BodyStrongTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"
+                                   MaxLines="1" />
+                        <Button Grid.Column="2"
+                                Style="{StaticResource SubtleButtonStyle}"
+                                Width="32"
+                                Height="32"
+                                Padding="0"
+                                VerticalAlignment="Center"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                x:Uid="Messages_Collapse"
+                                Click="OnPanelCloseClick">
+                            <FontIcon FontSize="14"
+                                      Glyph="&#xE711;" />
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <ScrollViewer Grid.Row="1"
+                              Padding="16,12,16,16"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="12">
+                        <!-- 群聊身份卡：头像、群名、成员数（服务端 member_limit）与群号。 -->
+                        <Border Padding="14"
+                                CornerRadius="{ThemeResource OverlayCornerRadius}"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1">
+                            <Grid ColumnSpacing="12"
+                                  RowSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <PersonPicture Width="56"
+                                               Height="56"
+                                               ProfilePicture="{x:Bind Messages.ChatAvatar, Mode=OneWay}"
+                                               Initials="{x:Bind Messages.ChatInitials, Mode=OneWay}" />
+                                <StackPanel Grid.Column="1"
+                                            Spacing="3"
+                                            VerticalAlignment="Center">
+                                    <TextBlock Text="{x:Bind Messages.ChatTitle, Mode=OneWay}"
+                                               Style="{StaticResource SubtitleTextBlockStyle}"
+                                               TextWrapping="Wrap"
+                                               MaxLines="2"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <StackPanel Orientation="Horizontal"
+                                                Spacing="8">
+                                        <TextBlock Text="{x:Bind Messages.ChatGroupMemberCountText, Mode=OneWay}"
+                                                   Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                        <TextBlock x:Uid="Messages_GroupMemberUnit"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </StackPanel>
+                                <Grid Grid.Row="1"
+                                      Grid.ColumnSpan="2"
+                                      ColumnSpacing="10"
+                                      RowSpacing="5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock x:Uid="Messages_GroupIdLabel"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               Visibility="{x:Bind Messages.ChatGroupIdVisibility, Mode=OneWay}" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="{x:Bind Messages.ChatGroupIdText, Mode=OneWay}"
+                                               IsTextSelectionEnabled="True"
+                                               TextTrimming="CharacterEllipsis"
+                                               Visibility="{x:Bind Messages.ChatGroupIdVisibility, Mode=OneWay}" />
+                                    <TextBlock Grid.Row="1"
+                                               x:Uid="Messages_GroupRecentLabel"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               Visibility="{x:Bind Messages.ChatGroupRecentVisibility, Mode=OneWay}" />
+                                    <TextBlock Grid.Row="1"
+                                               Grid.Column="1"
+                                               Text="{x:Bind Messages.ChatGroupRecentText, Mode=OneWay}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               Visibility="{x:Bind Messages.ChatGroupRecentVisibility, Mode=OneWay}" />
+                                </Grid>
+                            </Grid>
+                        </Border>
+
+                        <!-- 成员卡：所有成员同级排在一张网格里；点任意一格进入成员列表页。 -->
+                        <Border Padding="12"
+                                CornerRadius="{ThemeResource OverlayCornerRadius}"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1">
+                            <StackPanel Spacing="8">
+                                <Button Style="{StaticResource SubtleButtonStyle}"
+                                        Padding="8,6"
+                                        HorizontalContentAlignment="Stretch"
+                                        Click="OnGroupMemberListClick">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Uid="Messages_GroupMembersTitle"
+                                                   Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{x:Bind Messages.ChatGroupMemberCountText, Mode=OneWay}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   VerticalAlignment="Center" />
+                                        <ProgressRing Grid.Column="2"
+                                                      Width="16"
+                                                      Height="16"
+                                                      IsActive="{x:Bind Messages.GroupMembersLoadingActive, Mode=OneWay}"
+                                                      Visibility="{x:Bind Messages.GroupMembersLoadingVisibility, Mode=OneWay}" />
+                                        <FontIcon Grid.Column="3"
+                                                  Glyph="&#xE76C;"
+                                                  FontSize="12"
+                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                  VerticalAlignment="Center" />
+                                    </Grid>
+                                </Button>
+                                <TextBlock x:Uid="Messages_GroupMemberListHint"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                <ItemsRepeater ItemsSource="{x:Bind Messages.GroupMemberTiles, Mode=OneWay}"
+                                               ItemTemplate="{StaticResource GroupMemberTemplate}">
+                                    <ItemsRepeater.Layout>
+                                        <UniformGridLayout MinItemWidth="72"
+                                                           MinColumnSpacing="4"
+                                                           MinRowSpacing="10"
+                                                           ItemsStretch="Fill" />
+                                    </ItemsRepeater.Layout>
+                                </ItemsRepeater>
+                                <TextBlock x:Uid="Messages_GroupMembersEmpty"
+                                           Margin="0,8"
+                                           TextAlignment="Center"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           Visibility="{x:Bind Messages.GroupMembersEmptyVisibility, Mode=OneWay}" />
+                                <TextBlock Text="{x:Bind Messages.GroupMembersStatus, Mode=OneWay}"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                           TextWrapping="Wrap"
+                                           Visibility="{x:Bind Messages.GroupMembersStatusVisibility, Mode=OneWay}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 会话设置：窄侧栏用紧凑分组行，不套全宽设置页的 SettingsCard。 -->
+                        <StackPanel Spacing="8">
+                            <!-- 消息设置：两行开关放在同一张卡里，行高 48，动作控件始终贴右。 -->
+                            <Border Style="{StaticResource GroupSettingsCardStyle}"
+                                    Padding="0,4">
+                                <StackPanel>
+                                <Grid MinHeight="48"
+                                      Padding="16,0"
+                                      ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="20" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE74F;"
+                                              FontSize="16"
+                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1"
+                                               x:Uid="Messages_GroupMute"
+                                               Style="{StaticResource BodyTextBlockStyle}"
+                                               VerticalAlignment="Center"
+                                               TextWrapping="NoWrap"
+                                               TextTrimming="CharacterEllipsis"
+                                               MaxLines="1" />
+                                    <ToggleSwitch Grid.Column="2"
+                                                  MinWidth="0"
+                                                  OnContent=""
+                                                  OffContent=""
+                                                  AutomationProperties.Name="消息免打扰"
+                                                  VerticalAlignment="Center"
+                                                  IsOn="{x:Bind Messages.ChatGroupMuted, Mode=OneWay}"
+                                                  Toggled="OnGroupMuteToggled" />
+                                </Grid>
+                                <Border Style="{StaticResource GroupSettingsSeparatorStyle}" />
+                                <Grid MinHeight="48"
+                                      Padding="16,0"
+                                      ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="20" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE718;"
+                                              FontSize="16"
+                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1"
+                                               x:Uid="Messages_GroupPin"
+                                               Style="{StaticResource BodyTextBlockStyle}"
+                                               VerticalAlignment="Center"
+                                               TextWrapping="NoWrap"
+                                               TextTrimming="CharacterEllipsis"
+                                               MaxLines="1" />
+                                    <ToggleSwitch Grid.Column="2"
+                                                  MinWidth="0"
+                                                  OnContent=""
+                                                  OffContent=""
+                                                  AutomationProperties.Name="置顶聊天"
+                                                  VerticalAlignment="Center"
+                                                  IsOn="{x:Bind Messages.ChatGroupPinned, Mode=OneWay}"
+                                                  Toggled="OnGroupPinToggled" />
+                                </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 群管理：动作行也是同一套图标/标题/箭头网格，整行可点。 -->
+                            <Border Style="{StaticResource GroupSettingsCardStyle}"
+                                Padding="0,4">
+                                <StackPanel>
+                                <Button Style="{StaticResource GroupSettingsRowButtonStyle}"
+                                    Click="OnGroupReportClick">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="20" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="&#xE7BA;"
+                                                  FontSize="16"
+                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                  HorizontalAlignment="Center"
+                                                  VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1"
+                                                   x:Uid="Messages_GroupReport"
+                                                   Style="{StaticResource BodyTextBlockStyle}"
+                                                   VerticalAlignment="Center"
+                                                   TextWrapping="NoWrap"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   MaxLines="1" />
+                                        <FontIcon Grid.Column="2"
+                                                  Glyph="&#xE76C;"
+                                                  FontSize="12"
+                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                  VerticalAlignment="Center" />
+                                    </Grid>
+                                </Button>
+                                <Border Style="{StaticResource GroupSettingsSeparatorStyle}" />
+                                <Button Style="{StaticResource GroupSettingsRowButtonStyle}"
+                                    Click="OnGroupLeaveClick">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="20" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="&#xE8BB;"
+                                                  FontSize="16"
+                                                  Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                  HorizontalAlignment="Center"
+                                                  VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1"
+                                                   x:Uid="Messages_GroupLeave"
+                                                   Style="{StaticResource BodyTextBlockStyle}"
+                                                   Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                   VerticalAlignment="Center"
+                                                   TextWrapping="NoWrap"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   MaxLines="1" />
+                                        <FontIcon Grid.Column="2"
+                                                  Glyph="&#xE76C;"
+                                                  FontSize="12"
+                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                  VerticalAlignment="Center" />
+                                    </Grid>
+                                </Button>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal"
+                                    Spacing="8"
+                                    Margin="4,0,0,0"
+                                    Visibility="{x:Bind Messages.GroupSettingsStatusVisibility, Mode=OneWay}">
+                            <ProgressRing Width="14"
+                                          Height="14"
+                                          IsActive="{x:Bind Messages.GroupSettingsBusy, Mode=OneWay}"
+                                          Visibility="{x:Bind Messages.GroupSettingsBusyVisibility, Mode=OneWay}" />
+                            <TextBlock Text="{x:Bind Messages.GroupSettingsStatus, Mode=OneWay}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+
+            <!-- 群成员二级页：先不做群主置顶，所有成员交给一个分组 ListView。
+                 与群信息页同口径保持透明，避免每进一层多叠一道深色底。 -->
+            <Grid x:Name="GroupMemberListPage"
+                  Visibility="Collapsed"
+                  Background="Transparent">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Border BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="0,0,0,1">
+                    <Grid Height="48"
+                          Padding="12,0"
+                          ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Button Style="{StaticResource SubtleButtonStyle}"
+                                Width="32"
+                                Height="32"
+                                Padding="0"
+                                VerticalAlignment="Center"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                ToolTipService.ToolTip="返回群聊信息"
+                                Click="OnGroupMemberListBackClick">
+                            <FontIcon FontSize="14"
+                                      Glyph="&#xE72B;" />
+                        </Button>
+                        <TextBlock Grid.Column="1"
+                                   x:Uid="Messages_GroupMembersTitle"
+                                   Style="{StaticResource BodyStrongTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2"
+                                   Text="{x:Bind Messages.ChatGroupMemberCountText, Mode=OneWay}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   VerticalAlignment="Center" />
+                    </Grid>
+                </Border>
+
+                <Grid Grid.Row="1">
+                    <ListView x:Name="GroupMemberList"
+                              ItemsSource="{x:Bind GroupMemberCVS.View, Mode=OneWay}"
+                              ItemTemplate="{StaticResource GroupMemberListItemTemplate}"
+                              SelectionMode="None"
+                              Padding="0,4,0,12">
+                        <ListView.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <ItemsStackPanel AreStickyGroupHeadersEnabled="True" />
+                            </ItemsPanelTemplate>
+                        </ListView.ItemsPanel>
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="MinHeight" Value="0" />
+                                <Setter Property="IsTabStop" Value="False" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.GroupStyle>
+                            <GroupStyle HeaderTemplate="{StaticResource GroupMemberGroupHeaderTemplate}">
+                                <GroupStyle.HeaderContainerStyle>
+                                    <Style TargetType="ListViewHeaderItem">
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        <Setter Property="Padding" Value="0" />
+                                        <Setter Property="MinHeight" Value="0" />
+                                        <Setter Property="IsTabStop" Value="False" />
+                                    </Style>
+                                </GroupStyle.HeaderContainerStyle>
+                            </GroupStyle>
+                        </ListView.GroupStyle>
+                    </ListView>
+                    <StackPanel HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Spacing="8"
+                                Visibility="{x:Bind Messages.GroupMembersLoadingVisibility, Mode=OneWay}">
+                        <ProgressRing Width="20"
+                                      Height="20"
+                                      IsActive="{x:Bind Messages.GroupMembersLoadingActive, Mode=OneWay}" />
+                        <TextBlock Text="正在读取群成员…"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                    <TextBlock Text="{x:Bind Messages.GroupMembersStatus, Mode=OneWay}"
+                               Visibility="{x:Bind Messages.GroupMembersStatusVisibility, Mode=OneWay}"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               MaxWidth="280"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                    <TextBlock x:Uid="Messages_GroupMemberListEmpty"
+                               Visibility="{x:Bind Messages.GroupMemberListEmptyVisibility, Mode=OneWay}"
                                HorizontalAlignment="Center"
                                VerticalAlignment="Center"
                                MaxWidth="280"

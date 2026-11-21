@@ -328,7 +328,8 @@ public sealed record ImConversation(
     string Id, long ShortId, int Type, string Title, string AvatarUrl, string Preview,
     long LastTimeMs, long LastSortUs, string Ticket, int Unread, string PeerUid, string PeerSecUid,
     int BadgeCount = 0, long ReadIndexV2 = 0, IReadOnlyList<ImMember>? Members = null,
-    ImStreak? Streak = null, string Nickname = "");
+    ImStreak? Streak = null, string Nickname = "",
+    int MemberLimit = 0, int MemberCount = 0, bool IsMuted = false, bool IsPinned = false, int MyRole = 0);
 
 /// <summary>会话当前这一档「火花」（连续聊天天数）。<see cref="Level"/> 是官方等级名
 /// （normal/green/blue/purple/closeFriend/new_friend，重燃档为 to_recover / recover_*），
@@ -336,8 +337,18 @@ public sealed record ImConversation(
 /// <see cref="Label"/> 表示 <c>text_styles</c> 要的是「可点亮」「重燃中 x/y」那种胶囊小字。</summary>
 public sealed record ImStreak(int Days, string Level, int State, string Text, bool Label);
 
-/// <summary>会话参与者：数字 uid ↔ sec_uid。</summary>
-public sealed record ImMember(string Uid, string SecUid);
+/// <summary>会话参与者：数字 uid ↔ sec_uid，<see cref="Role"/> 为服务端原值
+/// （0=普通成员，1=群主，2=管理员），<see cref="SortOrder"/> 是服务端 `sort_order`，
+/// 官网在同角色内按它升序排成员；<see cref="Alias"/> 是群昵称，官网显示名优先于普通昵称。</summary>
+public sealed record ImMember(
+    string Uid, string SecUid, int Role = 0, long SortOrder = 0, string Alias = "")
+{
+    public bool IsOwner => Role == 1;
+
+    public bool IsAdmin => Role == 2;
+
+    public bool IsManager => IsOwner || IsAdmin;
+}
 
 /// <summary>一个参与者在这条会话里的已读位（uid + 读到哪条消息的排序值）。</summary>
 public sealed record ImReadIndex(string Uid, long ReadIndexUs, long ReadIndexV2);
@@ -381,9 +392,13 @@ public sealed record ImMergeItem(ImMessage Message, string NickName);
 public sealed record ImMergeRecord(ImMessage Message, string NickName, string Summary);
 
 /// <summary>私信对象资料。备注优先上屏。</summary>
-public sealed record ImContact(string Uid, string SecUid, string Nickname, string RemarkName, string AvatarUrl)
+public sealed record ImContact(
+    string Uid, string SecUid, string Nickname, string RemarkName, string AvatarUrl, int FollowStatus = 0)
 {
     public string DisplayName => RemarkName.Length > 0 ? RemarkName : Nickname.Length > 0 ? Nickname : "抖音用户";
+
+    /// <summary>服务端 <c>follow_status</c> 为 2/3 时双方互关（与官方群成员卡的「互相关注」同口径）。</summary>
+    public bool IsMutual => FollowStatus is 2 or 3;
 }
 
 /// <summary>
