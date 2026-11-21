@@ -295,6 +295,18 @@ public interface IDouyinFeed
     Task<ImMessagePage> ImMessagesAsync(ImConversation conversation, long beforeSortUs, CancellationToken ct);
 
     /// <summary>
+    /// 本进程已经见过的该会话最近消息（init、推送、最近网络页）。只用于打开会话时先把首屏拼对，
+    /// 不作为翻页事实源；返回按服务端排序升序的快照。
+    /// </summary>
+    IReadOnlyList<ImMessage> ImCachedMessages(string conversationId);
+
+    /// <summary>
+    /// 只读本进程联系人表中已有的资料（不发起网络请求）。群聊首屏先用它填发送者头像/昵称，
+    /// 真正缺的才走 <see cref="ImUsersAsync"/>。
+    /// </summary>
+    IReadOnlyDictionary<string, ImContact> ImCachedUsers(IReadOnlyList<string> secUids);
+
+    /// <summary>
     /// 私信联系人资料。默认优先用本进程缓存；群成员面板需要准确判断「互相关注」，
     /// 可传 <paramref name="refresh"/> = true 绕过缓存重新取一次。
     /// </summary>

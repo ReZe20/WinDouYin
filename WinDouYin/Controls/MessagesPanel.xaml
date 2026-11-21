@@ -242,8 +242,11 @@
                                    Height="32"
                                    VerticalAlignment="Top"
                                    Visibility="{x:Bind PeerAvatarVisibility, Mode=OneWay}"
-                                   ProfilePicture="{x:Bind Avatar}"
-                                   Initials="{x:Bind AvatarInitials}" />
+                                   ProfilePicture="{x:Bind Avatar, Mode=OneWay}"
+                                   Tag="{x:Bind}"
+                                   Loaded="OnChatAvatarLoaded"
+                                   DataContextChanged="OnChatAvatarDataContextChanged"
+                                   Initials="{x:Bind AvatarInitials, Mode=OneWay}" />
                     <CheckBox Width="32"
                               Height="32"
                               MinWidth="0"
@@ -258,12 +261,12 @@
                 <StackPanel Grid.Column="1"
                             Spacing="4">
                     <!-- 发言头只出名字（时间统一挪到消息下面）；连续同一人的后续消息两侧都收起。 -->
-                    <TextBlock Text="{x:Bind SenderName}"
+                    <TextBlock Text="{x:Bind SenderName, Mode=OneWay}"
                                Visibility="{x:Bind PeerNameVisibility, Mode=OneWay}"
                                Style="{StaticResource BodyStrongTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{x:Bind SenderName}"
+                    <TextBlock Text="{x:Bind SenderName, Mode=OneWay}"
                                HorizontalAlignment="Right"
                                Visibility="{x:Bind MineHeaderVisibility, Mode=OneWay}"
                                Style="{StaticResource BodyStrongTextBlockStyle}"
@@ -335,7 +338,10 @@
                                 <Border Visibility="{x:Bind ReviewImageVisibility}"
                                         CornerRadius="{ThemeResource ControlCornerRadius}"
                                         HorizontalAlignment="Left">
-                                    <Image Source="{x:Bind ReviewImage}"
+                                    <Image Source="{x:Bind ReviewImage, Mode=OneWay}"
+                                           Tag="{x:Bind}"
+                                           Loaded="OnChatReviewImageLoaded"
+                                           DataContextChanged="OnChatReviewImageDataContextChanged"
                                            MaxWidth="100"
                                            MaxHeight="100"
                                            Stretch="Uniform" />
@@ -368,7 +374,10 @@
                                         Height="56"
                                         VerticalAlignment="Center"
                                         CornerRadius="{ThemeResource ControlCornerRadius}">
-                                    <Image Source="{x:Bind ShareCover}"
+                                    <Image Source="{x:Bind ShareCover, Mode=OneWay}"
+                                           Tag="{x:Bind}"
+                                           Loaded="OnChatShareCoverLoaded"
+                                           DataContextChanged="OnChatShareCoverDataContextChanged"
                                            Stretch="UniformToFill" />
                                 </Border>
                             </Grid>
@@ -441,11 +450,11 @@
                                  （找不到时由 ViewModel 在发送状态那行说明）；块内是 2px 灰条 + 「昵称：摘要」。 -->
                             <Button Style="{StaticResource ChatQuoteStyle}"
                                     HorizontalAlignment="Left"
-                                    Visibility="{x:Bind QuoteVisibility}"
+                            Visibility="{x:Bind QuoteVisibility, Mode=OneWay}"
                                     Tag="{x:Bind}"
                                     Click="OnQuoteClick"
                                     x:Uid="Messages_JumpToReply"
-                                    ToolTipService.ToolTip="{x:Bind QuoteText}">
+                            ToolTipService.ToolTip="{x:Bind QuoteText, Mode=OneWay}">
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="2" />
@@ -454,7 +463,7 @@
                                     <Border Background="{ThemeResource TextFillColorTertiaryBrush}"
                                             CornerRadius="1" />
                                     <TextBlock Grid.Column="1"
-                                               Text="{x:Bind QuoteText}"
+                                               Text="{x:Bind QuoteText, Mode=OneWay}"
                                                FontSize="12"
                                                TextWrapping="Wrap"
                                                MaxLines="2"
@@ -561,8 +570,489 @@
                                Height="32"
                                VerticalAlignment="Top"
                                Visibility="{x:Bind MineAvatarVisibility, Mode=OneWay}"
-                               ProfilePicture="{x:Bind Avatar}"
-                               Initials="{x:Bind AvatarInitials}" />
+                               ProfilePicture="{x:Bind Avatar, Mode=OneWay}"
+                               Tag="{x:Bind}"
+                               Loaded="OnChatAvatarLoaded"
+                               DataContextChanged="OnChatAvatarDataContextChanged"
+                               Initials="{x:Bind AvatarInitials, Mode=OneWay}" />
+            </Grid>
+        </DataTemplate>
+
+        <!-- 正文按消息类型拆成独立模板：图片行不再创建分享卡，分享行不再创建正文编辑器。
+             行外壳（头像、名字、时间、已读、多选）只保留一份，正文交给 ContentControl 选择。 -->
+        <DataTemplate x:Key="ChatTextBodyTemplate" x:DataType="vm:ChatMessageRow">
+            <Border Style="{StaticResource ChatBodyCardStyle}"
+                    HorizontalAlignment="{x:Bind AttachmentAlign}"
+                    Visibility="{x:Bind BodyCardVisibility}">
+                <StackPanel Spacing="6">
+                    <RichTextBlock controls:EmojiText.Text="{x:Bind Text}"
+                                   controls:EmojiText.BaselineOffset="4"
+                                   controls:EmojiText.CopyAsCode="True"
+                                   Loaded="OnChatBodyLoaded"
+                                   Visibility="{x:Bind TextVisibility}"
+                                   TextWrapping="Wrap"
+                                   IsTextSelectionEnabled="True"
+                                   FontSize="14"
+                                   LineHeight="20"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <Button Style="{StaticResource ChatQuoteStyle}"
+                            HorizontalAlignment="Left"
+                            Visibility="{x:Bind QuoteVisibility, Mode=OneWay}"
+                            Tag="{x:Bind}"
+                            Click="OnQuoteClick"
+                            x:Uid="Messages_JumpToReply"
+                            ToolTipService.ToolTip="{x:Bind QuoteText, Mode=OneWay}">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="2" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                    CornerRadius="1" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{x:Bind QuoteText, Mode=OneWay}"
+                                       FontSize="12"
+                                       TextWrapping="Wrap"
+                                       MaxLines="2"
+                                       TextTrimming="CharacterEllipsis"
+                                       TextAlignment="Left"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Grid>
+                    </Button>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="ChatPhotoBodyTemplate" x:DataType="vm:ChatMessageRow">
+            <StackPanel Spacing="4">
+                <Border Visibility="{x:Bind PhotoVisibility, Mode=OneWay}"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}"
+                        Padding="2"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{ThemeResource OverlayCornerRadius}">
+                    <Border CornerRadius="{ThemeResource ControlCornerRadius}">
+                        <Image Source="{x:Bind PhotoImage, Mode=OneWay}"
+                               Tag="{x:Bind}"
+                               Loaded="OnChatPhotoLoaded"
+                               DataContextChanged="OnChatPhotoDataContextChanged"
+                               ImageFailed="OnChatPhotoFailed"
+                               Width="{x:Bind PhotoWidth}"
+                               Height="{x:Bind PhotoHeight}"
+                               MaxWidth="232"
+                               MaxHeight="300"
+                               Stretch="Uniform" />
+                    </Border>
+                </Border>
+                <Border Style="{StaticResource ChatBodyCardStyle}"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}"
+                        Visibility="{x:Bind BodyCardVisibility, Mode=OneWay}">
+                    <StackPanel Spacing="6">
+                        <RichTextBlock controls:EmojiText.Text="{x:Bind Text, Mode=OneWay}"
+                                       controls:EmojiText.BaselineOffset="4"
+                                       controls:EmojiText.CopyAsCode="True"
+                                       Loaded="OnChatBodyLoaded"
+                                       Visibility="{x:Bind TextVisibility, Mode=OneWay}"
+                                       TextWrapping="Wrap"
+                                       IsTextSelectionEnabled="True"
+                                       FontSize="14"
+                                       LineHeight="20"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        <Button Style="{StaticResource ChatQuoteStyle}"
+                                HorizontalAlignment="Left"
+                                Visibility="{x:Bind QuoteVisibility, Mode=OneWay}"
+                                Tag="{x:Bind}"
+                                Click="OnQuoteClick"
+                                x:Uid="Messages_JumpToReply"
+                                ToolTipService.ToolTip="{x:Bind QuoteText, Mode=OneWay}">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="2" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                        CornerRadius="1" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{x:Bind QuoteText, Mode=OneWay}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           MaxLines="2"
+                                           TextTrimming="CharacterEllipsis"
+                                           TextAlignment="Left"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+                        </Button>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="ChatStickerBodyTemplate" x:DataType="vm:ChatMessageRow">
+            <StackPanel Spacing="4">
+                <Border Visibility="{x:Bind StickerVisibility}"
+                        Background="Transparent"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}">
+                    <controls:AnimatedSticker Url="{x:Bind StickerUrl}"
+                                              HostKey="messages"
+                                              Width="{x:Bind StickerWidth}"
+                                              Height="{x:Bind StickerHeight}"
+                                              MaxWidth="140"
+                                              MaxHeight="140" />
+                </Border>
+                <Border Style="{StaticResource ChatBodyCardStyle}"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}"
+                        Visibility="{x:Bind BodyCardVisibility}">
+                    <StackPanel Spacing="6">
+                        <RichTextBlock controls:EmojiText.Text="{x:Bind Text}"
+                                       controls:EmojiText.BaselineOffset="4"
+                                       controls:EmojiText.CopyAsCode="True"
+                                       Loaded="OnChatBodyLoaded"
+                                       Visibility="{x:Bind TextVisibility}"
+                                       TextWrapping="Wrap"
+                                       IsTextSelectionEnabled="True"
+                                       FontSize="14"
+                                       LineHeight="20"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        <Button Style="{StaticResource ChatQuoteStyle}"
+                                HorizontalAlignment="Left"
+                                Visibility="{x:Bind QuoteVisibility, Mode=OneWay}"
+                                Tag="{x:Bind}"
+                                Click="OnQuoteClick"
+                                x:Uid="Messages_JumpToReply"
+                                ToolTipService.ToolTip="{x:Bind QuoteText, Mode=OneWay}">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="2" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                        CornerRadius="1" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{x:Bind QuoteText, Mode=OneWay}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           MaxLines="2"
+                                           TextTrimming="CharacterEllipsis"
+                                           TextAlignment="Left"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+                        </Button>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="ChatShareBodyTemplate" x:DataType="vm:ChatMessageRow">
+            <StackPanel Spacing="4">
+                <Button Visibility="{x:Bind ShareVisibility}"
+                        Style="{StaticResource ChatCardStyle}"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}"
+                        MaxWidth="240"
+                        Tag="{x:Bind ShareVideoId}"
+                        Click="OnShareClick">
+                    <StackPanel Spacing="8">
+                        <StackPanel Visibility="{x:Bind ReviewVisibility}"
+                                    Spacing="6">
+                            <TextBlock Text="{x:Bind ReviewAuthor}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <RichTextBlock controls:EmojiText.Text="{x:Bind ReviewText}"
+                                           controls:EmojiText.BaselineOffset="4"
+                                           TextWrapping="Wrap"
+                                           IsTextSelectionEnabled="False"
+                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                            <Border Visibility="{x:Bind ReviewImageVisibility}"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    HorizontalAlignment="Left">
+                                <Image Source="{x:Bind ReviewImage, Mode=OneWay}"
+                                       Tag="{x:Bind}"
+                                       Loaded="OnChatReviewImageLoaded"
+                                       DataContextChanged="OnChatReviewImageDataContextChanged"
+                                       MaxWidth="100"
+                                       MaxHeight="100"
+                                       Stretch="Uniform" />
+                            </Border>
+                        </StackPanel>
+                        <Border Height="1"
+                                Background="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                Visibility="{x:Bind ReviewVisibility}" />
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2"
+                                        VerticalAlignment="Center">
+                                <RichTextBlock controls:EmojiText.Text="{x:Bind ShareTitle}"
+                                               controls:EmojiText.BaselineOffset="4"
+                                               MaxLines="2"
+                                               TextWrapping="Wrap"
+                                               IsTextSelectionEnabled="False"
+                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                <TextBlock Text="{x:Bind ShareSubtitle}"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <Border Grid.Column="1"
+                                    Width="56"
+                                    Height="56"
+                                    VerticalAlignment="Center"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}">
+                                <Image Source="{x:Bind ShareCover, Mode=OneWay}"
+                                       Tag="{x:Bind}"
+                                       Loaded="OnChatShareCoverLoaded"
+                                       DataContextChanged="OnChatShareCoverDataContextChanged"
+                                       Stretch="UniformToFill" />
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+                </Button>
+                <Border Style="{StaticResource ChatBodyCardStyle}"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}"
+                        Visibility="{x:Bind BodyCardVisibility}">
+                    <Button Style="{StaticResource ChatQuoteStyle}"
+                            HorizontalAlignment="Left"
+                            Visibility="{x:Bind QuoteVisibility, Mode=OneWay}"
+                            Tag="{x:Bind}"
+                            Click="OnQuoteClick"
+                            x:Uid="Messages_JumpToReply"
+                            ToolTipService.ToolTip="{x:Bind QuoteText, Mode=OneWay}">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="2" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                    CornerRadius="1" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{x:Bind QuoteText, Mode=OneWay}"
+                                       FontSize="12"
+                                       TextWrapping="Wrap"
+                                       MaxLines="2"
+                                       TextTrimming="CharacterEllipsis"
+                                       TextAlignment="Left"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Grid>
+                    </Button>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="ChatMergeBodyTemplate" x:DataType="vm:ChatMessageRow">
+            <StackPanel Spacing="4">
+                <Button Visibility="{x:Bind MergeVisibility}"
+                        Style="{StaticResource ChatCardStyle}"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}"
+                        MaxWidth="240"
+                        Tag="{x:Bind}"
+                        Click="OnMergeClick">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="{x:Bind MergeTitle}"
+                                   Style="{StaticResource BodyStrongTextBlockStyle}"
+                                   MaxLines="1"
+                                   TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="{x:Bind MergeLine1}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       MaxLines="1"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="{x:Bind MergeLine2}"
+                                       Visibility="{x:Bind MergeLine2Visibility}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       MaxLines="1"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="{x:Bind MergeLine3}"
+                                       Visibility="{x:Bind MergeLine3Visibility}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       MaxLines="1"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                        <Border Height="1"
+                                Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                        <TextBlock Text="{x:Bind MergeCount}"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    </StackPanel>
+                </Button>
+                <Border Style="{StaticResource ChatBodyCardStyle}"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}"
+                        Visibility="{x:Bind BodyCardVisibility}">
+                    <Button Style="{StaticResource ChatQuoteStyle}"
+                            HorizontalAlignment="Left"
+                            Visibility="{x:Bind QuoteVisibility, Mode=OneWay}"
+                            Tag="{x:Bind}"
+                            Click="OnQuoteClick"
+                            x:Uid="Messages_JumpToReply"
+                            ToolTipService.ToolTip="{x:Bind QuoteText, Mode=OneWay}">
+                        <TextBlock Text="{x:Bind QuoteText, Mode=OneWay}"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   MaxLines="2"
+                                   TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </Button>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="ChatRecallBodyTemplate" x:DataType="vm:ChatMessageRow">
+            <StackPanel Spacing="4">
+                <Button Visibility="{x:Bind RecallVisibility}"
+                        Style="{StaticResource ChatQuoteStyle}"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}"
+                        Tag="{x:Bind}"
+                        Click="OnRecallClick"
+                        ToolTipService.ToolTip="{x:Bind RecallHint}">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="{x:Bind Text}"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   TextWrapping="Wrap"
+                                   TextAlignment="Left"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock Text="{x:Bind RecallHint}"
+                                   Visibility="{x:Bind RecallHintVisibility}"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    </StackPanel>
+                </Button>
+                <StackPanel Orientation="Horizontal"
+                            Spacing="6"
+                            HorizontalAlignment="{x:Bind AttachmentAlign}"
+                            Visibility="{x:Bind RecallBubbleVisibility}">
+                    <Border Style="{StaticResource ChatBodyCardStyle}">
+                        <RichTextBlock controls:EmojiText.Text="{x:Bind RecallOriginalText}"
+                                       controls:EmojiText.BaselineOffset="4"
+                                       controls:EmojiText.CopyAsCode="True"
+                                       Loaded="OnChatBodyLoaded"
+                                       TextWrapping="Wrap"
+                                       IsTextSelectionEnabled="True"
+                                       FontSize="14"
+                                       LineHeight="20"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                    </Border>
+                    <Button Style="{StaticResource ChatRecallCloseStyle}"
+                            VerticalAlignment="Center"
+                            Tag="{x:Bind}"
+                            Click="OnRecallClick"
+                            ToolTipService.ToolTip="收起原文">
+                        <FontIcon Glyph="&#xE711;" FontSize="12" />
+                    </Button>
+                </StackPanel>
+            </StackPanel>
+        </DataTemplate>
+
+        <controls:ChatBodyTemplateSelector x:Key="ChatBodyTemplateSelector"
+                                           TextTemplate="{StaticResource ChatTextBodyTemplate}"
+                                           PhotoTemplate="{StaticResource ChatPhotoBodyTemplate}"
+                                           StickerTemplate="{StaticResource ChatStickerBodyTemplate}"
+                                           ShareTemplate="{StaticResource ChatShareBodyTemplate}"
+                                           MergeTemplate="{StaticResource ChatMergeBodyTemplate}"
+                                           RecallTemplate="{StaticResource ChatRecallBodyTemplate}" />
+
+        <!-- 行外壳只负责身份、时间、已读与多选；正文由 ChatBodyTemplateSelector 按 Kind 实例化。 -->
+        <DataTemplate x:Key="ChatMessageTemplateV2" x:DataType="vm:ChatMessageRow">
+            <Grid Padding="0,4"
+                  ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="32" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="32" />
+                </Grid.ColumnDefinitions>
+                <Grid Grid.Column="0"
+                      Width="32"
+                      Height="32"
+                      VerticalAlignment="Top">
+                    <PersonPicture Width="32"
+                                   Height="32"
+                                   VerticalAlignment="Top"
+                                   Visibility="{x:Bind PeerAvatarVisibility, Mode=OneWay}"
+                                   ProfilePicture="{x:Bind Avatar, Mode=OneWay}"
+                                   Tag="{x:Bind}"
+                                   Loaded="OnChatAvatarLoaded"
+                                   DataContextChanged="OnChatAvatarDataContextChanged"
+                                   Initials="{x:Bind AvatarInitials, Mode=OneWay}" />
+                    <CheckBox Width="32"
+                              Height="32"
+                              MinWidth="0"
+                              Padding="0"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              Visibility="{x:Bind SelectVisibility, Mode=OneWay}"
+                              IsChecked="{x:Bind IsSelected, Mode=OneWay}"
+                              Tag="{x:Bind}"
+                              Click="OnChatSelectClick" />
+                </Grid>
+                <StackPanel Grid.Column="1"
+                            Spacing="4">
+                    <TextBlock Text="{x:Bind SenderName, Mode=OneWay}"
+                               Visibility="{x:Bind PeerNameVisibility, Mode=OneWay}"
+                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind SenderName, Mode=OneWay}"
+                               HorizontalAlignment="Right"
+                               Visibility="{x:Bind MineHeaderVisibility, Mode=OneWay}"
+                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                    <ContentControl Content="{x:Bind BindingSource}"
+                                    ContentTemplateSelector="{StaticResource ChatBodyTemplateSelector}"
+                                    HorizontalContentAlignment="Stretch" />
+                    <TextBlock Text="{x:Bind TimeText}"
+                               Visibility="{x:Bind TimeVisibility, Mode=OneWay}"
+                               HorizontalAlignment="{x:Bind AttachmentAlign}"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    <Button Style="{StaticResource ChatQuoteStyle}"
+                            HorizontalAlignment="{x:Bind AttachmentAlign}"
+                            Tag="{x:Bind}"
+                            Click="OnReadClick"
+                            Visibility="{x:Bind ReadVisibility, Mode=OneWay}"
+                            ToolTipService.ToolTip="已读的账号">
+                        <StackPanel Orientation="Horizontal"
+                                    Spacing="4">
+                            <PersonPicture Width="16"
+                                           Height="16"
+                                           ProfilePicture="{x:Bind ReadAvatar0, Mode=OneWay}"
+                                           Visibility="{x:Bind ReadAvatar0Visibility, Mode=OneWay}" />
+                            <PersonPicture Width="16"
+                                           Height="16"
+                                           Margin="-14,0,0,0"
+                                           ProfilePicture="{x:Bind ReadAvatar1, Mode=OneWay}"
+                                           Visibility="{x:Bind ReadAvatar1Visibility, Mode=OneWay}" />
+                            <PersonPicture Width="16"
+                                           Height="16"
+                                           Margin="-14,0,0,0"
+                                           ProfilePicture="{x:Bind ReadAvatar2, Mode=OneWay}"
+                                           Visibility="{x:Bind ReadAvatar2Visibility, Mode=OneWay}" />
+                            <TextBlock Text="{x:Bind ReadText, Mode=OneWay}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                       Margin="4,0,0,0"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <ProgressRing Width="12"
+                                  Height="12"
+                                  IsActive="True"
+                                  HorizontalAlignment="{x:Bind AttachmentAlign}"
+                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                  Visibility="{x:Bind SendingVisibility}" />
+                </StackPanel>
+                <PersonPicture Grid.Column="2"
+                               Width="32"
+                               Height="32"
+                               VerticalAlignment="Top"
+                               Visibility="{x:Bind MineAvatarVisibility, Mode=OneWay}"
+                               ProfilePicture="{x:Bind Avatar, Mode=OneWay}"
+                               Tag="{x:Bind}"
+                               Loaded="OnChatAvatarLoaded"
+                               DataContextChanged="OnChatAvatarDataContextChanged"
+                               Initials="{x:Bind AvatarInitials, Mode=OneWay}" />
             </Grid>
         </DataTemplate>
 
@@ -579,7 +1069,7 @@
         </DataTemplate>
 
         <controls:ChatTemplateSelector x:Key="ChatTemplateSelector"
-                                       MessageTemplate="{StaticResource ChatMessageTemplate}"
+                                       MessageTemplate="{StaticResource ChatMessageTemplateV2}"
                                        SystemTemplate="{StaticResource SystemChatTemplate}" />
 
         <!-- 群聊「邀请成员」：只列本机已有单聊联系人，多选后交给命令 650。 -->

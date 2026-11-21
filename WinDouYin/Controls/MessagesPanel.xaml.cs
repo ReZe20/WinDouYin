@@ -38,22 +38,29 @@ public sealed partial class MessagesPanel : UserControl
     /// <summary>搜索框的防抖：整枚框一个节奏（不分页签），停手这么久才算提交一次。</summary>
     private const int PickerSearchDebounceMs = 150;
 
+    /// <summary>历史本地页每次只放行这么几行，给 ListView 留出完成虚拟化布局的间隙。</summary>
+    private const int ChatRevealBatchSize = 4;
+
     private DispatcherQueueTimer? _searchDebounceTimer;
 
-    /// <summary>
-    /// 聊天跟底：只在「明确要贴底」那一刻跑有限几拍，把最新一行按进视口，然后自己停。
-    /// 这里不保存「用户是否在底部」的持久状态：那个判定每次要用时直接读 ScrollViewer
-    /// 的当前视口，数据层怎么增删改、布局怎么抖，都污染不了它。
-    /// </summary>
-    private DispatcherQueueTimer? _chatFollowTimer;
-    private int _followTicks;
+    private enum ChatViewportPhase
+    {
+        Idle,
+        Following,
+        Revealing,
+    }
 
     /// <summary>
-    /// 历史行分批放行：进会话先铺 12 条，之后每 90ms 放 5 条；前 3 拍留给首帧和跟底。
-    /// 不做一次性 50 条灌入，避免 ListView 一次长布局把第一帧拖出百毫秒。
+    /// 聊天列表只有这一个视口 owner：跟底和历史推进串行，任何时刻最多一个循环改 ChatList。
+    /// 用户跳转/翻历史/收起面板先作废这一代，不再出现两个定时器互抢滚动位置。
     /// </summary>
-    private DispatcherQueueTimer? _chatFillTimer;
+    private DispatcherQueueTimer? _chatViewportTimer;
+    private ChatViewportPhase _chatViewportPhase;
+    private int _chatViewportTicks;
     private int _chatFillDelayTicks;
+    private bool _chatFillRequested;
+    private bool _chatRevealInFlight;
+    private int _chatViewportGeneration;
 
     /// <summary>
     /// 跳转落点（引用/搜索命中）：先按 Leading 贴顶，再等容器真生成。
@@ -218,7 +225,7 @@ public sealed partial class MessagesPanel : UserControl
     {
         StopFlash();
         StopJump();
-        StopFollow();
+        StopChatViewport();
         Messages.Reset();
         if (Messages.ChatVisibility == Visibility.Visible)
         {
@@ -330,7 +337,7 @@ public sealed partial class MessagesPanel : UserControl
         CloseGroupPages();
         StopFlash();
         StopJump();   // 上一屏的落点定时器作废，别追着旧行滚
-        StopChatFill();
+        StopChatViewport();
         await Messages.OpenChatAsync(row);
         FollowChatBottom();   // 进会话一律从最新一条开始
         StartChatFill();
@@ -341,7 +348,7 @@ public sealed partial class MessagesPanel : UserControl
         PickerFlyout.Hide();
         CloseGroupPages();
         StopFlash();
-        StopChatFill();
+        StopChatViewport();
         Messages.CloseChat();
     }
 
@@ -1814,8 +1821,89 @@ public sealed partial class MessagesPanel : UserControl
             return;
         }
 
+        // 两套文本菜单只在用户第一次碰这块正文时再建：首屏 10 行文字若每行都预建
+        // 一份 SelectionFlyout + ContextFlyout，会白造二十来个 MenuFlyout 和菜单项。
+        block.PointerPressed -= OnChatBodyMenuPrepare;
+        block.PointerPressed += OnChatBodyMenuPrepare;
+        block.ContextRequested -= OnChatBodyMenuContextRequested;
+        block.ContextRequested += OnChatBodyMenuContextRequested;
+    }
+
+    private void OnChatBodyMenuPrepare(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is RichTextBlock block)
+        {
+            EnsureChatTextMenus(block);
+        }
+    }
+
+    private void OnChatBodyMenuContextRequested(UIElement sender, ContextRequestedEventArgs args)
+    {
+        if (sender is RichTextBlock block)
+        {
+            EnsureChatTextMenus(block);
+        }
+    }
+
+    private void EnsureChatTextMenus(RichTextBlock block)
+    {
+        if (block.ContextFlyout is not null)
+        {
+            return;
+        }
+
         block.SelectionFlyout = MakeChatTextMenu(block);
         block.ContextFlyout = MakeChatTextMenu(block);
+        block.PointerPressed -= OnChatBodyMenuPrepare;
+        block.ContextRequested -= OnChatBodyMenuContextRequested;
+    }
+
+    private void OnChatAvatarLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is PersonPicture { Tag: ChatMessageRow row })
+        {
+            row.EnsureAvatarLoaded();
+        }
+    }
+
+    private void OnChatAvatarDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
+    {
+        if (args.NewValue is ChatMessageRow row)
+        {
+            row.EnsureAvatarLoaded();
+        }
+    }
+
+    private void OnChatShareCoverLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Image { Tag: ChatMessageRow row })
+        {
+            row.EnsureShareCoverLoaded();
+        }
+    }
+
+    private void OnChatShareCoverDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
+    {
+        if (args.NewValue is ChatMessageRow row)
+        {
+            row.EnsureShareCoverLoaded();
+        }
+    }
+
+    private void OnChatReviewImageLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Image { Tag: ChatMessageRow row })
+        {
+            row.EnsureReviewImageLoaded();
+        }
+    }
+
+    private void OnChatReviewImageDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
+    {
+        if (args.NewValue is ChatMessageRow row)
+        {
+            row.EnsureReviewImageLoaded();
+        }
     }
 
     /// <summary>
@@ -2982,19 +3070,12 @@ public sealed partial class MessagesPanel : UserControl
             return;
         }
 
-        _followTicks = 0;
-        if (_chatFollowTimer is null)
-        {
-            _chatFollowTimer = DispatcherQueue.CreateTimer();
-            _chatFollowTimer.Interval = TimeSpan.FromMilliseconds(50);
-            _chatFollowTimer.IsRepeating = true;
-            _chatFollowTimer.Tick += OnChatFollowTick;
-        }
-
-        _chatFollowTimer.Start();
+        StopChatViewport();
+        _chatViewportPhase = ChatViewportPhase.Following;
+        _chatViewportTicks = 0;
+        EnsureChatViewportTimer().Start();
         // 不再在这里同步 UpdateLayout()：那一下会在点会话的这一拍里把 50 行的容器全量一遍，
-        // 实测 Re 这种 50 条多图会话会多堵 ~100ms。ScrollIntoView 自己会排一次 realize，
-        // 后面 50ms 一拍的定时器负责把虚拟化面板估偏的行高再跟准。
+        // 实测 Re 这种 50 条多图会话会多堵 ~100ms。ScrollIntoView 自己会排一次 realize。
         long startedAt = Environment.TickCount64;
         ScrollLastChatRowIntoView();
         App.Log($"MSG 跟底 · {Messages.ChatRows.Count} 行 · {Environment.TickCount64 - startedAt}ms");
@@ -3005,7 +3086,35 @@ public sealed partial class MessagesPanel : UserControl
         }
     }
 
-    private void StopFollow() => _chatFollowTimer?.Stop();
+    private DispatcherQueueTimer EnsureChatViewportTimer()
+    {
+        if (_chatViewportTimer is null)
+        {
+            _chatViewportTimer = DispatcherQueue.CreateTimer();
+            _chatViewportTimer.Interval = TimeSpan.FromMilliseconds(50);
+            _chatViewportTimer.IsRepeating = true;
+            _chatViewportTimer.Tick += OnChatViewportTick;
+        }
+
+        return _chatViewportTimer;
+    }
+
+    private void StopChatViewport()
+    {
+        _chatViewportGeneration++;
+        _chatViewportTimer?.Stop();
+        _chatViewportPhase = ChatViewportPhase.Idle;
+        _chatViewportTicks = 0;
+        _chatFillDelayTicks = 0;
+    }
+
+    private void StopFollow()
+    {
+        if (_chatViewportPhase == ChatViewportPhase.Following)
+        {
+            StopChatViewport();
+        }
+    }
 
     private void StartChatFill()
     {
@@ -3015,25 +3124,88 @@ public sealed partial class MessagesPanel : UserControl
             return;
         }
 
-        _chatFillDelayTicks = 3;
-        if (_chatFillTimer is null)
+        _chatFillRequested = true;
+        if (_chatViewportPhase == ChatViewportPhase.Idle)
         {
-            _chatFillTimer = DispatcherQueue.CreateTimer();
-            _chatFillTimer.Interval = TimeSpan.FromMilliseconds(90);
-            _chatFillTimer.IsRepeating = true;
-            _chatFillTimer.Tick += OnChatFillTick;
+            BeginChatReveal();
         }
-
-        _chatFillTimer.Start();
     }
 
-    private void StopChatFill() => _chatFillTimer?.Stop();
-
-    private void OnChatFillTick(DispatcherQueueTimer sender, object args)
+    private void StopChatFill()
     {
-        if (_suspended || Messages.ChatVisibility != Visibility.Visible)
+        _chatFillRequested = false;
+        if (_chatViewportPhase == ChatViewportPhase.Revealing)
         {
-            sender.Stop();
+            StopChatViewport();
+        }
+    }
+
+    private void BeginChatReveal()
+    {
+        if (!_chatFillRequested || Messages.ChatRenderRemaining <= 0)
+        {
+            StopChatViewport();
+            return;
+        }
+
+        _chatViewportPhase = ChatViewportPhase.Revealing;
+        _chatViewportTicks = 0;
+        _chatFillDelayTicks = 2;
+        EnsureChatViewportTimer().Start();
+    }
+
+    private async void OnChatViewportTick(DispatcherQueueTimer sender, object args)
+    {
+        if (_suspended
+            || Messages.ChatVisibility != Visibility.Visible
+            || Messages.ChatRows.Count == 0)
+        {
+            StopChatViewport();
+            return;
+        }
+
+        if (_chatViewportPhase == ChatViewportPhase.Following)
+        {
+            ScrollLastChatRowIntoView();
+            _chatViewportTicks++;
+            if (_chatViewportTicks >= 2 && IsChatAtBottom())
+            {
+                if (_chatFillRequested)
+                {
+                    BeginChatReveal();
+                }
+                else
+                {
+                    StopChatViewport();
+                }
+
+                return;
+            }
+
+            if (_chatViewportTicks >= 6)
+            {
+                if (_chatFillRequested && IsChatNearBottom())
+                {
+                    BeginChatReveal();
+                }
+                else
+                {
+                    StopChatViewport();
+                }
+            }
+
+            return;
+        }
+
+        if (_chatViewportPhase != ChatViewportPhase.Revealing)
+        {
+            StopChatViewport();
+            return;
+        }
+
+        if (!_chatFillRequested || !IsChatNearBottom())
+        {
+            StopChatViewport();
             return;
         }
 
@@ -3043,42 +3215,39 @@ public sealed partial class MessagesPanel : UserControl
             return;
         }
 
-        // 用户已经明显翻上去看历史：暂停放行，别和 KeepLastItemInView 抢视口。
-        // 容差放宽到 160px：首帧跟底还没完全落稳时（滚动条从 97% 爬到 100%），
-        // 不要把它误判成"用户翻走了"而提前停表。
-        if (!IsChatNearBottom())
+        if (_chatRevealInFlight)
         {
-            sender.Stop();
             return;
         }
 
-        if (!Messages.RevealOlderChatRows(5))
+        int generation = _chatViewportGeneration;
+        _chatRevealInFlight = true;
+        _chatViewportTicks++;
+        try
         {
-            sender.Stop();
-        }
-    }
+            bool more = await Messages.RevealOlderChatRowsAsync(ChatRevealBatchSize);
+            if (generation != _chatViewportGeneration || _chatViewportPhase != ChatViewportPhase.Revealing)
+            {
+                return;
+            }
 
-    private void OnChatFollowTick(DispatcherQueueTimer sender, object args)
-    {
-        if (_suspended || Messages.ChatVisibility != Visibility.Visible || Messages.ChatRows.Count == 0)
-        {
-            sender.Stop();
-            return;
+            if (!more || _chatViewportTicks >= 60)
+            {
+                StopChatViewport();
+            }
         }
-
-        ScrollLastChatRowIntoView();
-        _followTicks++;
-        // 行高现在都按报文/cover 尺寸先钉住，贴到底后再反复 ScrollIntoView 只会让
-        // 右侧滚动条来回抖；两拍确认已到底就收手，最多 6 拍兜底。
-        if (_followTicks >= 2 && IsChatAtBottom())
+        catch (Exception ex)
         {
-            sender.Stop();
-            return;
+            if (generation == _chatViewportGeneration)
+            {
+                StopChatViewport();
+            }
+
+            App.Log("MSG 历史填充调度失败 · " + ex.Message);
         }
-
-        if (_followTicks >= 6)
+        finally
         {
-            sender.Stop();
+            _chatRevealInFlight = false;
         }
     }
 
@@ -3107,7 +3276,7 @@ public sealed partial class MessagesPanel : UserControl
     /// </summary>
     private void JumpToChatRow(ChatMessageRow row, Action? after = null)
     {
-        StopFollow();
+        StopChatViewport();
         StopJump();
 
         _jumpRow = row;
@@ -3442,7 +3611,7 @@ public sealed partial class MessagesPanel : UserControl
     // 这里**故意没有**「重建前记落点 / 重建后摆回去 / ViewChanged 静默期」那一套。
     // 三层补丁互相打架：由 ViewChanged 推断的贴底状态会被数据层 Clear 引起的布局事件改成 false，
     // 静默期过了又立刻反转，落点恢复那一拍还可能盖掉用户刚做的跳转。
-    // 现在数据层（MessagesViewModel.SyncChatRows）保证集合永不发 Reset、稳态一个 Replace 都不发，
+    // 现在数据层（MessagesViewModel.RebuildChatRowsAsync）保证集合永不发 Reset、稳态一个 Replace 都不发，
     // 视口本来就不需要人去救；界面只在明确要贴底时 FollowChatBottom，判据每次现读视口。
 
     /// <summary>取 ListView 模板里那面 ScrollViewer（会话行模板里没有别的 ScrollViewer，第一个就是它）。</summary>
@@ -3481,6 +3650,43 @@ public sealed partial class ChatTemplateSelector : DataTemplateSelector
         item is ChatMessageRow { IsSystem: true, IsRecallNotice: false }
             ? SystemTemplate ?? MessageTemplate!
             : MessageTemplate!;
+
+    protected override DataTemplate SelectTemplateCore(object item, DependencyObject container) =>
+        SelectTemplateCore(item);
+}
+
+/// <summary>按 ChatKind 只实例化当前消息真正需要的正文模板，避免每个文字行也建分享卡和图片管线。</summary>
+public sealed partial class ChatBodyTemplateSelector : DataTemplateSelector
+{
+    public DataTemplate? TextTemplate { get; set; }
+
+    public DataTemplate? PhotoTemplate { get; set; }
+
+    public DataTemplate? StickerTemplate { get; set; }
+
+    public DataTemplate? ShareTemplate { get; set; }
+
+    public DataTemplate? MergeTemplate { get; set; }
+
+    public DataTemplate? RecallTemplate { get; set; }
+
+    protected override DataTemplate SelectTemplateCore(object item)
+    {
+        if (item is not ChatMessageRow row)
+        {
+            return TextTemplate!;
+        }
+
+        return row.Kind switch
+        {
+            ChatKind.Photo => PhotoTemplate!,
+            ChatKind.Sticker => StickerTemplate!,
+            ChatKind.Share => ShareTemplate!,
+            ChatKind.Merge => MergeTemplate!,
+            ChatKind.Recall => RecallTemplate!,
+            _ => TextTemplate!,
+        };
+    }
 
     protected override DataTemplate SelectTemplateCore(object item, DependencyObject container) =>
         SelectTemplateCore(item);

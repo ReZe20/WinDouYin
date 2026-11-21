@@ -11,6 +11,7 @@ using WinDouYin.Controls;
 using WinDouYin.Contracts;
 using WinDouYin.Service;
 using WinDouYin.Views;
+using WinDouYin.ViewModels.Chat;
 
 namespace WinDouYin.ViewModels;
 
@@ -583,6 +584,9 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     private readonly bool _recallExpanded;
     private readonly string _recallOriginal;
     private readonly Func<string, string, ImSticker?>? _findSticker;
+    private ChatImageQueue _imageQueue;
+    private string _avatarUrl = string.Empty;
+    private bool _avatarStarted;
 
     /// <param name="showSenderName">这一条要不要出头像与名字：换人或隔了 5 分钟以上才出。</param>
     /// <param name="quoteSender">被引用那条的昵称兜底（f18 里 nickname 缺失时由调用方按 uid 认）。</param>
@@ -596,14 +600,15 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     /// 只在"这条记录不是当前会话的"时用它当名字，与官网把它当最后一级兜底同一取向；普通聊天行传空串。</param>
     /// <param name="mergeSummary">取数层判"这一条不画正文"时给的那句摘要（撤回、对我不可见、服务端标了降级）：
     /// 非空就把正文那一格换成它——与官网合并列表里那行 summary 同一处置。普通聊天行传空串。</param>
-    public ChatMessageRow(
+    internal ChatMessageRow(
         ImMessage message, ImConversation conversation,
         ImContact? sender = null, bool showSenderName = true, string quoteSender = "", ImageSource? localPhoto = null,
         bool sending = false, bool recallExpanded = false, string recallOriginal = "",
         Func<string, string, ImSticker?>? findSticker = null, string mergeNick = "", string mergeSummary = "",
-        JsonElement? preParsedJson = null)
+        JsonElement? preParsedJson = null, ChatImageQueue? imageQueue = null)
     {
         _findSticker = findSticker;
+        _imageQueue = imageQueue ?? ChatImageQueue.Shared;
         IsMine = message.IsMine;
         IsRecallNotice = message.MessageType == 40001 && message.RecallTargetServerId > 0;
         IsSystem = message.MessageType is 1 or 1001 || IsRecallNotice;
@@ -642,7 +647,7 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         TimeVisibility = !sending && TimeText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         // 1:1 里对方的名字取会话标题；自己的写「我」。群聊里拿不到成员资料时留空，
-        // 发言头整行收起（头像仍是群头像/首字），不要编一个假名字。
+        // 头像也留空，不能拿群头像冒充某个发言者。
         string ownName = IsMine
             ? "我"
             : IsGroup
@@ -657,20 +662,17 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         bool header = !IsSystem && showSenderName;
         SetHeaderShown(header);
 
-        string incomingAvatar = IsGroup && sender is not null && sender.AvatarUrl.Length > 0
-            ? sender.AvatarUrl
+        string incomingAvatar = IsGroup
+            ? sender?.AvatarUrl ?? string.Empty
             : conversation.AvatarUrl;
-        // 头像列只在这一行真的要显示发言头时才建：连续消息里那些折叠的头像格
-        // 仍会挂在模板上，但没必要为看不见的 PersonPicture 预先解码一张图。
-        Avatar = header
-            ? IsMine
-                ? MessageRow.ImageOf(Douyin.Feed.MyAvatarUrl)
-                : MessageRow.ImageOf(incomingAvatar)
-            : null;
+        _avatarUrl = header
+            ? IsMine ? Douyin.Feed.MyAvatarUrl : incomingAvatar
+            : string.Empty;
+        Avatar = null;
         string incomingName = IsGroup && sender is not null ? sender.DisplayName : conversation.Title;
         AvatarInitials = IsMine
             ? "我"
-            : incomingName.Length > 0 ? incomingName[..1] : IsGroup ? "群" : "友";
+            : incomingName.Length > 0 ? incomingName[..1] : IsGroup ? string.Empty : "友";
 
         // 引用回复：优先用 f18 里的 nickname，拿不到才用调用方补的名字（我 / 1:1 会话标题 / 群成员）。
         string quoteName = message.ReferSenderName.Length > 0 ? message.ReferSenderName : quoteSender;
@@ -703,6 +705,9 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
 
     /// <summary>这一行的种类——右键菜单按它摆项（照官网：文字给复制、分享卡给下载、贴纸给表情添加）。</summary>
     public ChatKind Kind { get; private set; } = ChatKind.Plain;
+
+    /// <summary>给行内正文 ContentControl 的绑定源：同一枚行对象交给正文模板选择器。</summary>
+    public ChatMessageRow BindingSource => this;
 
     /// <summary>服务端那条消息类型的原值（转回去时要照它当 message_type，不靠 Kind 反推）。</summary>
     public int MessageType { get; }
@@ -744,10 +749,12 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         && Kind == other.Kind
         && Source == other.Source                       // record 值相等：正文、撤回态、引用、时间全在里面
         && SenderName == other.SenderName
+        && _avatarUrl == other._avatarUrl
         && AvatarInitials == other.AvatarInitials
         && PeerHeaderVisibility == other.PeerHeaderVisibility
         && MineHeaderVisibility == other.MineHeaderVisibility
         && QuoteText == other.QuoteText
+        && QuoteVisibility == other.QuoteVisibility
         && RecallHint == other.RecallHint
         && RecallOriginalText == other.RecallOriginalText
         && SendingVisibility == other.SendingVisibility
@@ -757,7 +764,9 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         && StickerVisibility == other.StickerVisibility
         && ShareVisibility == other.ShareVisibility
         && ShareTitle == other.ShareTitle
+        && ShareCoverUrl == other.ShareCoverUrl
         && PhotoVisibility == other.PhotoVisibility
+        && ReviewImageUrl == other.ReviewImageUrl
         && MergeVisibility == other.MergeVisibility;
 
     /// <summary>「名称 已撤销」那行小字的可见性；展开原文时收起。</summary>
@@ -826,7 +835,7 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         Notify(nameof(ReadAvatar2Visibility));
     }
 
-    public string SenderName { get; }
+    public string SenderName { get; private set; }
 
     /// <summary>发言头与头像按方向分两侧：对方在左、自己在右；连续同一人的后续消息两侧都收起。</summary>
     public Visibility PeerHeaderVisibility { get; private set; } = Visibility.Collapsed;
@@ -861,6 +870,78 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         Notify(nameof(MineAvatarVisibility));
         Notify(nameof(PeerNameVisibility));
         Notify(nameof(PeerAvatarVisibility));
+    }
+
+    /// <summary>
+    /// 群昵称/头像到货后就地换这一行的身份显示，不换行对象、不拆列表容器。
+    /// 只在 UI 线程调用；头像位图仍等这一格真正可见时再建。
+    /// </summary>
+    internal bool RefreshIdentity(ImConversation conversation, ImContact? sender, string quoteSender)
+    {
+        bool changed = false;
+        string nextName = IsMine
+            ? "我"
+            : IsGroup
+                ? sender?.DisplayName ?? string.Empty
+                : conversation.Title;
+        if (!string.Equals(SenderName, nextName, StringComparison.Ordinal))
+        {
+            SenderName = nextName;
+            changed = true;
+        }
+
+        string nextAvatar = IsMine
+            ? Douyin.Feed.MyAvatarUrl
+            : IsGroup
+                ? sender?.AvatarUrl ?? string.Empty
+                : conversation.AvatarUrl;
+        if (!string.Equals(_avatarUrl, nextAvatar, StringComparison.Ordinal))
+        {
+            _avatarUrl = nextAvatar;
+            Avatar = null;
+            _avatarStarted = false;
+            changed = true;
+        }
+
+        string incomingName = IsGroup && sender is not null ? sender.DisplayName : conversation.Title;
+        string nextInitials = IsMine
+            ? "我"
+            : incomingName.Length > 0 ? incomingName[..1] : IsGroup ? string.Empty : "友";
+        if (!string.Equals(AvatarInitials, nextInitials, StringComparison.Ordinal))
+        {
+            AvatarInitials = nextInitials;
+            changed = true;
+        }
+
+        string quoteName = Source.ReferSenderName.Length > 0 ? Source.ReferSenderName : quoteSender;
+        string nextQuote = Source.ReferText.Length > 0
+            ? quoteName.Length > 0 ? quoteName + "：" + Source.ReferText : Source.ReferText
+            : string.Empty;
+        if (!string.Equals(QuoteText, nextQuote, StringComparison.Ordinal))
+        {
+            QuoteText = nextQuote;
+            QuoteVisibility = nextQuote.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            changed = true;
+        }
+
+        if (changed)
+        {
+            PeerNameVisibility = PeerHeaderVisibility == Visibility.Visible && SenderName.Length > 0
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            Notify(nameof(SenderName));
+            Notify(nameof(Avatar));
+            Notify(nameof(AvatarInitials));
+            Notify(nameof(PeerNameVisibility));
+            Notify(nameof(QuoteText));
+            Notify(nameof(QuoteVisibility));
+            if (PeerHeaderVisibility == Visibility.Visible || MineHeaderVisibility == Visibility.Visible)
+            {
+                EnsureAvatarLoaded();
+            }
+        }
+
+        return changed;
     }
 
     /// <summary>对方头像那一格：多选进行中让位给行首的勾选框（自己的消息那一格本来就是空的，勾选框直接落在那里）。</summary>
@@ -918,10 +999,10 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
             : Visibility.Collapsed;
 
     /// <summary>引用回复块：没有 f18 或取不到摘要时收起。</summary>
-    public Visibility QuoteVisibility { get; }
+    public Visibility QuoteVisibility { get; private set; }
 
     /// <summary>「原发言者：摘要」；群聊里拿不到昵称时就只出摘要。</summary>
-    public string QuoteText { get; }
+    public string QuoteText { get; private set; }
 
     /// <summary>本条消息的 server id 与 sort：点引用时靠它们认人。</summary>
     public long ServerId { get; }
@@ -966,9 +1047,56 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     /// <summary>还在等发送回执：时间那行换成 ProgressRing。</summary>
     public Visibility SendingVisibility { get; }
 
-    public ImageSource? Avatar { get; }
+    public ImageSource? Avatar { get; private set; }
 
-    public string AvatarInitials { get; }
+    public string AvatarInitials { get; private set; }
+
+    /// <summary>行进入视觉树后再解头像；折叠头像、首屏外行不创建位图。</summary>
+    public void EnsureAvatarLoaded()
+    {
+        if (_avatarStarted || _avatarUrl.Length == 0)
+        {
+            return;
+        }
+
+        _avatarStarted = true;
+        Avatar = MessageRow.ImageOf(_avatarUrl);
+        if (Avatar is not null)
+        {
+            Notify(nameof(Avatar));
+        }
+    }
+
+    public void EnsureShareCoverLoaded()
+    {
+        if (_shareCoverStarted || ShareCoverUrl.Length == 0)
+        {
+            return;
+        }
+
+        _shareCoverStarted = true;
+        ShareCover = MessageRow.ImageOf(ShareCoverUrl);
+        if (ShareCover is not null)
+        {
+            Notify(nameof(ShareCover));
+        }
+    }
+
+    public void EnsureReviewImageLoaded()
+    {
+        if (_reviewImageStarted || ReviewImageUrl.Length == 0)
+        {
+            return;
+        }
+
+        _reviewImageStarted = true;
+        ReviewImage = MessageRow.ImageOf(ReviewImageUrl);
+        if (ReviewImage is not null)
+        {
+            Notify(nameof(ReviewImage));
+            Notify(nameof(ReviewImageVisibility));
+        }
+    }
 
     public string Text { get; private set; } = string.Empty;
 
@@ -1038,24 +1166,6 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     private bool _photoStarted;
     private bool _photoRetried;
 
-    /// <summary>
-    /// 图片解码队列：一屏里同时 realize 好几张图时，逐张来（而不是各自开一发下载/解密/解码）。
-    /// 按 realize 的先后排队：进会话先看到的最新几条先解；用户往上翻时，新 realize 的旧图
-    /// 跟在当前队尾，不会被"按 SortUs 从新到旧"永远压到最后。
-    /// </summary>
-    private static readonly object PhotoQueueGate = new();
-    private static readonly List<ChatMessageRow> PhotoQueue = [];
-    private static bool _photoPumpRunning;
-
-    /// <summary>换会话/退面板：旧屏那些还没解的图不必再花 CPU，清掉待办即可。</summary>
-    internal static void ClearPhotoQueue()
-    {
-        lock (PhotoQueueGate)
-        {
-            PhotoQueue.Clear();
-        }
-    }
-
     public ImageSource? PhotoImage { get; private set; }
 
     /// <summary>这条图片的服务端地址（历史里是带签名的原图链）：菜单里「下载」存的就是它；
@@ -1095,6 +1205,10 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
 
     public ImageSource? ShareCover { get; private set; }
 
+    internal string ShareCoverUrl { get; private set; } = string.Empty;
+
+    private bool _shareCoverStarted;
+
     public Visibility ShareVisibility { get; private set; } = Visibility.Collapsed;
 
     /// <summary>聊天记录卡（136）第一行：卡片标题，正文没带 <c>title</c> 时是「聊天记录」。</summary>
@@ -1132,7 +1246,12 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     /// </summary>
     public ImageSource? ReviewImage { get; private set; }
 
-    public Visibility ReviewImageVisibility => ReviewImage is not null ? Visibility.Visible : Visibility.Collapsed;
+    internal string ReviewImageUrl { get; private set; } = string.Empty;
+
+    private bool _reviewImageStarted;
+
+    public Visibility ReviewImageVisibility =>
+        ReviewImage is not null || ReviewImageUrl.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>105 评论分享卡：评论原文与图址（传给 SharedVideoPage 把评论钉在视频上方）。</summary>
     public SharedReviewArgs? ReviewArgs { get; private set; }
@@ -1255,14 +1374,14 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
                     }
 
                     ShareSubtitle = "分享视频";
-                    ShareCover = MessageRow.ImageOf(UrlOf(root, "cover_url"));
+                    ShareCoverUrl = UrlOf(root, "cover_url");
                     ShareVideoId = ShareVideoIdOf(root);
                     break;
 
                 case 105:
                     ShareTitle = Str(root, "aweme_title");
                     ShareSubtitle = "分享视频";
-                    ShareCover = MessageRow.ImageOf(UrlOf(root, "cover_url"));
+                    ShareCoverUrl = UrlOf(root, "cover_url");
                     ShareVideoId = ShareVideoIdOf(root);
                     TryParseReview(root);
                     break;
@@ -1277,7 +1396,7 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
                         }
 
                         ShareSubtitle = "分享作品";
-                        ShareCover = MessageRow.ImageOf(UrlOf(info, "cover_url"));
+                        ShareCoverUrl = UrlOf(info, "cover_url");
                         ShareVideoId = ShareVideoIdOf(info);
                     }
 
@@ -1293,7 +1412,7 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
                     }
 
                     ShareSubtitle = "分享文章";
-                    ShareCover = MessageRow.ImageOf(UrlOf(root, "cover_url"));
+                    ShareCoverUrl = UrlOf(root, "cover_url");
                     ShareVideoId = ShareVideoIdOf(root);
                     break;
 
@@ -1363,39 +1482,36 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         }
     }
 
-    /// <summary>
-    /// 后台把一条加密图取回、解开、落盘，再把这一格从占位换成解出来的那张。
-    /// 取不到或解不开就留在"[图片]"那一格，不自己重试第二发（同一发地址再要一次多半还是不行）。
-    /// </summary>
-    private async Task FillPhotoAsync(string url, string skey, string md5)
+    /// <summary>后台只取密文并解密成字节；位图创建与属性通知回到行所属的 UI 队列。</summary>
+    internal async Task<ChatPhotoBytes?> ResolvePhotoBytesAsync(CancellationToken ct)
     {
         long startedAt = Environment.TickCount64;
-        byte[]? plain = await ImImageCache.ResolveBytesAsync(url, skey, CancellationToken.None, md5);
-        if (plain is null && url != PhotoSourceUrl && PhotoSourceUrl.Length > 0)
+        byte[]? plain = await ImImageCache.ResolveBytesAsync(
+            PhotoDisplayUrl, PhotoSkey, ct, PhotoMd5).ConfigureAwait(false);
+        if (plain is null && PhotoDisplayUrl != PhotoSourceUrl && PhotoSourceUrl.Length > 0)
         {
-            // large/medium 那一档万一没解出来（签名或密钥对不上），退回原图链再试一次；
-            // 原图几 MB，只有失败这一路才付这个代价。
             plain = await ImImageCache.ResolveBytesAsync(
-                PhotoSourceUrl, skey, CancellationToken.None, md5, verifyContent: true);
+                PhotoSourceUrl, PhotoSkey, ct, PhotoMd5, verifyContent: true).ConfigureAwait(false);
         }
 
+        ct.ThrowIfCancellationRequested();
         if (plain is null)
         {
             App.Log($"MSG 图片解码失败 · server={ServerId} · {Environment.TickCount64 - startedAt}ms");
-            if (PhotoImage is null)
-            {
-                PhotoVisibility = Visibility.Collapsed;
-                ShowPlain("[图片]");
-                Notify(nameof(PhotoVisibility));
-                Notify(nameof(Text));
-                Notify(nameof(TextVisibility));
-            }
+            return null;
+        }
 
+        return new ChatPhotoBytes(plain, ImImageCache.CacheKeyOf(PhotoDisplayUrl, PhotoSkey, PhotoMd5));
+    }
+
+    internal void ApplyPhotoBytes(ChatPhotoBytes photo, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested)
+        {
             return;
         }
 
-        ImageSource? decoded = ImageDiskCache.DecodeBytes(
-            plain, PhotoDecodeWidth, ImImageCache.CacheKeyOf(url, skey, md5));
+        ImageSource? decoded = ImageDiskCache.DecodeBytes(photo.Plain, PhotoDecodeWidth, photo.CacheKey);
         if (decoded is null)
         {
             return;
@@ -1408,12 +1524,7 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         Notify(nameof(PhotoVisibility));
         Notify(nameof(Text));
         Notify(nameof(TextVisibility));
-
-        long elapsed = Environment.TickCount64 - startedAt;
-        if (elapsed >= 50)
-        {
-            App.Log($"MSG 图片解码 · server={ServerId} · {elapsed}ms");
-        }
+        Notify(nameof(BodyCardVisibility));
     }
 
     /// <summary>
@@ -1429,7 +1540,7 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
 
         if (!ImImageCrypto.HasKey(PhotoSkey))
         {
-            // 普通图也等到这一格进视口再按显示尺寸解码；不能在 RebuildChatRows 里
+            // 普通图也等到这一格进视口再按显示尺寸解码；不能在 RebuildChatRowsAsync 里
             // 顺手拿头像那档 48px 去解，否则大图会糊成一片。
             _photoStarted = true;
             ImageSource? loaded = MessageRow.ImageOf(PhotoDisplayUrl, PhotoDecodeWidth);
@@ -1463,23 +1574,26 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         }
 
         _photoStarted = true;
-        bool startPump;
-        lock (PhotoQueueGate)
-        {
-            PhotoQueue.Add(this);
-            startPump = !_photoPumpRunning;
-            _photoPumpRunning = startPump;
-        }
+        _imageQueue.Enqueue(this);
+    }
 
-        if (startPump)
+    /// <summary>
+    /// 同一会话从列表返回再进入时，行对象继续复用，但图片泵属于新的会话代。
+    /// 已解码的图原样留着；还没解出来的图片重新挂到新泵上，旧泵取消不会把这一格永久冻住。
+    /// </summary>
+    internal void RebindImageQueue(ChatImageQueue imageQueue)
+    {
+        _imageQueue = imageQueue;
+        if (Kind == ChatKind.Photo && PhotoImage is null)
         {
-            _ = PumpPhotoQueueAsync();
+            _photoStarted = false;
+            _photoRetried = false;
         }
     }
 
     /// <summary>
     /// 显示地址解不开时退到原图链再试一次；只试一次，别让坏链在 ImageFailed 里打转。
-    /// 密文图在 FillPhotoAsync 里已经有一条同样的退路，这里主要补普通图。
+    /// 密文图在会话图片泵里已经有一条同样的退路，这里主要补普通图。
     /// </summary>
     public void RetryPhotoFromSource()
     {
@@ -1516,37 +1630,6 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         Notify(nameof(PhotoVisibility));
         Notify(nameof(Text));
         Notify(nameof(TextVisibility));
-    }
-
-    private static async Task PumpPhotoQueueAsync()
-    {
-        while (true)
-        {
-            ChatMessageRow row;
-            lock (PhotoQueueGate)
-            {
-                if (PhotoQueue.Count == 0)
-                {
-                    _photoPumpRunning = false;
-                    return;
-                }
-
-                row = PhotoQueue[0];
-                PhotoQueue.RemoveAt(0);
-            }
-
-            try
-            {
-                await row.FillPhotoAsync(row.PhotoDisplayUrl, row.PhotoSkey, row.PhotoMd5);
-            }
-            catch
-            {
-                // 单张取不到就留占位，别让队列停在这一张上
-            }
-
-            // 让出一拍给输入/滚动：图片是"慢慢到"的，不跟首帧抢 UI 线程。
-            await Task.Delay(12);
-        }
     }
 
     private void ShowPlain(string text)
@@ -1841,24 +1924,19 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     {
         string text = Str(root, "comment");
         string commentUrl = string.Empty;
-        ImageSource? commentImage = null;
         if (root.TryGetProperty("comment_url", out JsonElement urlEl) && urlEl.ValueKind == JsonValueKind.Object)
         {
             commentUrl = FirstInList(urlEl, "url_list");
-            if (commentUrl.Length > 0)
-            {
-                commentImage = MessageRow.ImageOf(commentUrl);
-            }
         }
 
-        if (text.Length == 0 && commentImage is null)
+        if (text.Length == 0 && commentUrl.Length == 0)
         {
             return;
         }
 
         ReviewText = text;
         ReviewAuthor = Str(root, "comment_user_name");
-        ReviewImage = commentImage;
+        ReviewImageUrl = commentUrl;
         ReviewArgs = new SharedReviewArgs(
             ReviewText,
             ReviewAuthor,
@@ -2068,7 +2146,14 @@ public sealed class GroupInviteCandidate
 /// </summary>
 public sealed partial class MessagesViewModel : INotifyPropertyChanged
 {
-    private readonly List<ImMessage> _chatMessages = [];
+    private readonly ChatTimeline _chatTimeline = new();
+    private List<ImMessage> _chatMessages => _chatTimeline.Items;
+    private ChatSessionScope? _chatSession;
+    private int _chatSessionSequence;
+    private string _dormantChatId = string.Empty;
+    private int _chatRowsVersion;
+    private readonly SemaphoreSlim _chatRenderGate = new(1, 1);
+    private readonly ChatContactDirectory _chatContacts = new();
     private readonly Dictionary<string, ImContact> _chatUsers = new(StringComparer.Ordinal);
 
     /// <summary>
@@ -2098,6 +2183,32 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
     private ImConversation? _chat;
     private StreakBadge? _chatStreak;
+
+    private CancellationToken ChatToken => _chatSession?.Token ?? CancellationToken.None;
+
+    private int ChatSessionVersion => _chatSession?.Version ?? 0;
+
+    private ChatSessionScope BeginChatSession(ImConversation conversation)
+    {
+        EndChatSession();
+        var session = new ChatSessionScope(conversation, ++_chatSessionSequence);
+        _chatSession = session;
+        return session;
+    }
+
+    private void EndChatSession()
+    {
+        ChatSessionScope? session = _chatSession;
+        _chatSession = null;
+        session?.Dispose();
+        _chatRefreshGen++;
+        _groupMembersGen++;
+    }
+
+    private bool ChatSessionCurrent(int version, string conversationId) =>
+        _chatSession is { } session
+        && session.Version == version
+        && session.IsCurrent(conversationId);
 
     /// <summary>当前群聊成员资料这一代；换会话/关面板就抬一代，在飞的那发回来不许动新会话的集合。</summary>
     private int _groupMembersGen;
@@ -2146,10 +2257,10 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     private int _chatRefreshGen;
 
     /// <summary>
-    /// 首屏只铺最新这一小段，更早的本地行由界面按固定间隔分批放行（见 RevealOlderChatRows）。
+    /// 首屏只铺最新这一小段，更早的本地行由界面按固定间隔分批放行（见 RevealOlderChatRowsAsync）。
     /// Re 那种 50 条里一半是图/动画表情，一次性 realize 50 个容器就是进会话卡顿的主因。
     /// </summary>
-    private const int ChatInitialRowCount = 12;
+    private const int ChatInitialRowCount = 10;
 
     /// <summary>_chatMessages 里前多少条暂时不上屏（窗口左端）。0 = 全量显示。</summary>
     private int _chatRenderStart;
@@ -2251,6 +2362,11 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     public ObservableCollection<MessageRow> Rows { get; } = [];
 
     public ObservableCollection<ChatMessageRow> ChatRows { get; } = [];
+
+    public MessagesViewModel()
+    {
+        ChatRows.CollectionChanged += (_, _) => _chatRowsVersion++;
+    }
 
     /// <summary>群聊信息面板第一层成员卡：所有成员与「邀请成员」同级，按服务端顺序排。</summary>
     public ObservableCollection<GroupMemberTile> GroupMemberTiles { get; } = [];
@@ -2820,17 +2936,116 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// 分批放行更早的本地行：界面用一个短间隔定时器每次叫几条，避免 50 条一次性
     /// 涌进 ListView 造成一次长布局。返回是否还有没放完的行。
     /// </summary>
-    internal bool RevealOlderChatRows(int count)
+    internal async Task<bool> RevealOlderChatRowsAsync(int count)
     {
-        if (_chat is null || _chatLoading || count <= 0 || _chatRenderStart <= 0)
+        if (_chat is not { } chat
+            || _chatSession is not { } session
+            || _chatLoading || count <= 0 || _chatRenderStart <= 0)
         {
             return false;
         }
 
-        _chatRenderStart = Math.Max(0, _chatRenderStart - count);
-        RebuildChatRows();
-        NotifyChatState();
-        return _chatRenderStart > 0;
+        int before = _chatRenderStart;
+        int from = Math.Max(0, before - count);
+        ImMessage[] messages = _chatTimeline.Snapshot();
+        int rowsVersion = _chatRowsVersion;
+        ChatRowBuildContext context = SnapshotRowBuildContext(chat);
+        long startedAt = Environment.TickCount64;
+        bool gateHeld = false;
+        try
+        {
+            List<ChatMessageRow> added = await Task.Run(
+                () => BuildOlderChatRows(context, messages, from, before, RecalledServerIds(messages)),
+                session.Token);
+
+            await _chatRenderGate.WaitAsync(session.Token);
+            gateHeld = true;
+            if (!ChatSessionCurrent(session.Version, chat.Id) || _chatLoading || _chatRenderStart <= 0)
+            {
+                return false;
+            }
+
+            if (rowsVersion != _chatRowsVersion || before != _chatRenderStart)
+            {
+                return _chatRenderStart > 0;
+            }
+
+            _chatRenderStart = from;
+            for (int i = 0; i < added.Count; i++)
+            {
+                ChatRows.Insert(i, added[i]);
+            }
+
+            if (added.Count > 0 && ChatRows.Count > added.Count)
+            {
+                ChatMessageRow firstOld = ChatRows[added.Count];
+                ChatMessageRow lastNew = added[^1];
+                firstOld.SetHeaderShown(
+                    firstOld.SourceTimeMs == 0
+                    || firstOld.SourceTimeMs - lastNew.SourceTimeMs >= 5 * 60 * 1000
+                    || firstOld.SourceSenderUid != lastNew.SourceSenderUid);
+            }
+
+            MergeChatTimes();
+            NotifyChatState();
+            App.Log($"MSG 历史填充 · +{added.Count} 条 · 后台 {Environment.TickCount64 - startedAt}ms");
+            return _chatRenderStart > 0;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            App.Log("MSG 历史填充后台构建失败 · " + ex.Message);
+            return false;
+        }
+        finally
+        {
+            if (gateHeld)
+            {
+                _chatRenderGate.Release();
+            }
+        }
+    }
+
+    private List<ChatMessageRow> BuildOlderChatRows(
+        ChatRowBuildContext context,
+        IReadOnlyList<ImMessage> messages,
+        int from,
+        int to,
+        HashSet<long> recalled)
+    {
+        long previous = 0;
+        string previousSender = string.Empty;
+        for (int i = from - 1; i >= 0; i--)
+        {
+            ImMessage candidate = messages[i];
+            if (IsHiddenRow(candidate, recalled))
+            {
+                continue;
+            }
+
+            previous = ChatMessageRow.TimeOf(candidate);
+            previousSender = candidate.SenderUid;
+            break;
+        }
+
+        var added = new List<ChatMessageRow>(Math.Max(0, to - from));
+        for (int i = from; i < to; i++)
+        {
+            ImMessage message = messages[i];
+            if (IsHiddenRow(message, recalled))
+            {
+                continue;
+            }
+
+            added.Add(CreateRow(context, message, previous, previousSender));
+            previous = ChatMessageRow.TimeOf(message);
+            previousSender = message.SenderUid;
+        }
+
+        return added;
     }
 
     public string ChatTitle => _chat?.Title is { Length: > 0 } title ? title : "抖音用户";
@@ -3357,6 +3572,15 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     {
         App.Log($"MSG 打开会话 · 锚点 {anchorSortUs} · 会话 " +
             row.Conversation.Id[..Math.Min(12, row.Conversation.Id.Length)] + "…");
+        string conversationId = row.Conversation.Id;
+        bool reuseDormant = anchorSortUs == 0
+            && !_chatOpen
+            && string.Equals(_dormantChatId, conversationId, StringComparison.Ordinal)
+            && _chatMessages.Count > 0
+            && ChatRows.Count > 0;
+        _dormantChatId = string.Empty;
+        ChatSessionScope session = BeginChatSession(row.Conversation);
+        int sessionVersion = session.Version;
         // 后台线程的桌面通知服务靠这枚字段判断「正看着这个会话就别弹」
         NotificationState.OpenConversationId = row.Conversation.Id;
         // 换会话前把两个"挂在输入框上的状态"收掉：多选命令条与引用条都是这一屏的事，
@@ -3382,25 +3606,52 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _readAccounts = [];
         _pendingMessage = null;
         _expandedRecalls.Clear();
-        _chatMessages.Clear();
-        _chatJsonCache.Clear();
-        _chatUsers.Clear();
+        if (reuseDormant)
+        {
+            foreach (ChatMessageRow cached in ChatRows)
+            {
+                cached.RebindImageQueue(session.Images);
+            }
+
+            ApplyChatMetadataInPlace();
+        }
+        else
+        {
+            _chatMessages.Clear();
+            _chatJsonCache.Clear();
+            _chatUsers.Clear();
+            ChatRows.Clear();
+            _chatRenderStart = 0;
+        }
+
         ResetGroupMembers(row.Conversation);
-        ChatRows.Clear();
-        ChatMessageRow.ClearPhotoQueue();
-        _chatRenderStart = 0;
         NotifyChatState();
 
-        int refreshGen = ++_chatRefreshGen;   // 作废上一会话那发还在飞的补洞
+        int refreshGen = _chatRefreshGen;
         int gen = _paneGen;
         long startedAt = Environment.TickCount64;
-        string conversationId = row.Conversation.Id;
+
+        if (reuseDormant)
+        {
+            _chatLoading = false;
+            _chatStatus = _chatMessages.Count == 0 ? "还没有消息" : string.Empty;
+            NotifyChatState();
+            _ = RefreshChatFromNetworkAsync(row.Conversation, gen, refreshGen, session);
+            if (row.Conversation.Type == 2)
+            {
+                _ = LoadChatUsersAsync(_chatMessages);
+            }
+
+            App.Log($"MSG 休眠会话复用 · {ChatRows.Count} 行 · 剩余 {_chatRenderStart}");
+            return;
+        }
 
         // ① 本地影子库先顶上：一次磁盘读 vs 一发网络 RTT + 联系人/表情表补齐。
         // 读盘挪后台，别把「打开会话」那一拍压在 SQLite 上；读不到就整条退回原网络路径。
         IReadOnlyList<ImMessage> local;
         ImMessageStore.Range? range;
         bool anchored = false;   // 本地真的落在命中那条上（而不是「附近还剩什么就先给什么」）
+        bool liveOnly = false;
         if (anchorSortUs > 0)
         {
             // 搜索落点：以命中那条为中心前后各拼半屏，别拿最新 50 条把落点冲掉。
@@ -3410,8 +3661,12 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
         else
         {
-            (local, range) = await Task.Run(() =>
-                (ImMessageStore.Page(conversationId, 0, 50), ImMessageStore.GetRange(conversationId)));
+            IReadOnlyList<ImMessage> live = Douyin.Feed.ImCachedMessages(conversationId);
+            IReadOnlyList<ImMessage> shadow;
+            (shadow, range) = await Task.Run(() =>
+                (ImMessageStore.Page(conversationId, 0, 50), ImMessageStore.GetRange(conversationId)),
+                session.Token);
+            (local, liveOnly) = ChatTimeline.MergeBootstrap(shadow, live, row.Conversation.LastSortUs);
         }
         if (WorkStale(gen, "本地聊天首屏", startedAt))
         {
@@ -3420,7 +3675,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             return;
         }
 
-        if (_chat is null || _chat.Id != conversationId)
+        if (_chat is null || !ChatSessionCurrent(sessionVersion, conversationId))
         {
             return;   // 读盘这一会儿用户又点了别的会话
         }
@@ -3442,7 +3697,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
         App.Log(anchorSortUs > 0
             ? $"MSG 搜索落点命中 {local.Count} 条 · 读盘 {Environment.TickCount64 - startedAt}ms"
-            : $"MSG 本地首屏命中 {local.Count} 条 · 读盘 {Environment.TickCount64 - startedAt}ms · 后台补洞");
+            : $"MSG 本地首屏命中 {local.Count} 条 · 读盘 {Environment.TickCount64 - startedAt}ms"
+                + (liveOnly ? " · IM 快照（影子库无交集）" : " · 后台补洞"));
 
         foreach (ImMessage message in local)
         {
@@ -3450,9 +3706,10 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
 
         _chatMessages.AddRange(local);
+        SeedChatContacts(local);
         _olderCursor = local.Min(static m => m.SortUs);
         _hasMore = range?.HasMore ?? true;   // 没记过区间就先放行「加载更早」，让后台那一发去校准
-        // 先铺最新 12 条，剩下的 38 条由界面按 90ms 一拍、每拍 5 条慢慢放行；
+        // 先铺最新 10 条，剩下的 40 条由界面按 50ms 一拍、每拍 4 条慢慢放行；
         // 用户往上翻时暂停放行，视口不会被 KeepLastItemInView 拽回底部。
         _chatRenderStart = anchorSortUs > 0 ? 0 : Math.Max(0, local.Count - ChatInitialRowCount);
         await PrepareChatJsonAsync(local);
@@ -3464,10 +3721,14 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             return;
         }
 
-        RebuildChatRows();
+        await RebuildChatRowsAsync();
         _chatStatus = string.Empty;
         _chatLoading = false;
         NotifyChatState();
+        if (row.Conversation.Type == 2)
+        {
+            _ = LoadChatUsersAsync(local);
+        }
 
         if (anchorSortUs > 0)
         {
@@ -3480,7 +3741,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
         // ② 不等网络：调用方（MessagesPanel.OpenConversationAsync）一返回就 FollowChatBottom，
         // 首帧就是底部。补洞在后台跑，回来只按 server id 覆盖/追加，集合不发 Reset。
-        _ = RefreshChatFromNetworkAsync(row.Conversation, gen, refreshGen);
+        _ = RefreshChatFromNetworkAsync(row.Conversation, gen, refreshGen, session);
     }
 
     /// <summary>群聊信息面板打开时重读一次标题、群号与最近消息（这些值可能在上次打开后变过）。</summary>
@@ -3549,7 +3810,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         try
         {
             IReadOnlyList<ImMember> members =
-                await Douyin.Feed.ImGroupMembersAsync(chat, CancellationToken.None);
+                await Douyin.Feed.ImGroupMembersAsync(chat, ChatToken);
             if (gen != _groupMembersGen
                 || _chat is null
                 || !string.Equals(_chat.Id, chat.Id, StringComparison.Ordinal))
@@ -3596,7 +3857,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             if (missing.Count > 0)
             {
                 IReadOnlyDictionary<string, ImContact> map =
-                    await Douyin.Feed.ImUsersAsync(missing, CancellationToken.None, refresh: true);
+                    await _chatContacts.EnsureAsync(missing, Douyin.Feed, ChatToken, refresh: true);
                 if (gen != _groupMembersGen
                     || _chat is null
                     || !string.Equals(_chat.Id, chat.Id, StringComparison.Ordinal))
@@ -3608,6 +3869,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 {
                     _chatUsers[sec] = user;
                 }
+
+                ApplyChatMetadataInPlace();
             }
 
             RebuildGroupMembers(_chat ?? chat);
@@ -4022,7 +4285,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     private async Task<bool> LoadAnchorPageAsync(
         string conversationId, long anchorSortUs, int gen, int refreshGen)
     {
-        if (_chat is not { } chat || !string.Equals(chat.Id, conversationId, StringComparison.Ordinal))
+        if (_chat is not { } chat
+            || _chatSession is not { } session
+            || !session.IsCurrent(conversationId))
         {
             return false;
         }
@@ -4031,8 +4296,10 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         try
         {
             ImMessagePage page = await Douyin.Feed.ImMessagesAsync(
-                chat, anchorSortUs + 10_000, CancellationToken.None);
-            if (WorkStale(gen, "锚点定位", startedAt) || refreshGen != _chatRefreshGen)
+                chat, anchorSortUs + 10_000, session.Token);
+            if (WorkStale(gen, "锚点定位", startedAt)
+                || refreshGen != _chatRefreshGen
+                || !ChatSessionCurrent(session.Version, conversationId))
             {
                 return true;   // 换了会话/换了落点：这一发作废，但别再让调用方补一发最新页
             }
@@ -4047,6 +4314,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 return false;   // 服务端也翻不到这一屏：退回普通首屏
             }
 
+            SeedChatContacts(page.Items);
             Task usersTask = LoadChatUsersAsync(page.Items);
             try
             {
@@ -4057,7 +4325,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             }
 
             await usersTask;
-            if (WorkStale(gen, "锚点定位（资料）", startedAt) || refreshGen != _chatRefreshGen)
+            if (WorkStale(gen, "锚点定位（资料）", startedAt)
+                || refreshGen != _chatRefreshGen
+                || !ChatSessionCurrent(session.Version, conversationId))
             {
                 return true;
             }
@@ -4069,21 +4339,28 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
             _chatMessages.Clear();
             _chatMessages.AddRange(page.Items);
+            SeedChatContacts(page.Items);
             _olderCursor = page.MinSortUs > 0 ? page.MinSortUs : page.Items.Min(static m => m.SortUs);
             _hasMore = page.HasMore;
             _atHistoryAnchor = true;   // 后面还缺一大段：轮询/补洞不许把最新页接上来
             _chatRenderStart = 0;      // 锚点屏整页都要，不做"先最新再往前补"
             await PrepareChatJsonAsync(_chatMessages);
-            if (WorkStale(gen, "锚点定位（JSON）", startedAt) || refreshGen != _chatRefreshGen)
+            if (WorkStale(gen, "锚点定位（JSON）", startedAt)
+                || refreshGen != _chatRefreshGen
+                || !ChatSessionCurrent(session.Version, conversationId))
             {
                 return true;
             }
 
-            RebuildChatRows();
+            await RebuildChatRowsAsync();
             _chatStatus = string.Empty;
 
             App.Log($"MSG 锚点定位到服务端 · {page.Items.Count} 条 · {Environment.TickCount64 - startedAt}ms"
                 + $" · 更早有={page.HasMore}");
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
             return true;
         }
         catch (Exception ex)
@@ -4306,7 +4583,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             try
             {
                 IReadOnlyDictionary<string, ImContact> map =
-                    await Douyin.Feed.ImUsersAsync(missing, CancellationToken.None);
+                    await _chatContacts.EnsureAsync(missing, Douyin.Feed, ChatToken);
                 foreach ((string sec, ImContact user) in map)
                 {
                     _chatUsers[sec] = user;
@@ -4354,6 +4631,16 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <summary>收起聊天窗回会话列表（数据留在 Rows，不重新拉）。</summary>
     public void CloseChat()
     {
+        string closedChatId = _chat?.Id ?? string.Empty;
+        bool keepDormant = closedChatId.Length > 0
+            && !_sending
+            && _pendingMessage is null
+            && !_chatLoading
+            && !_loadingOlder
+            && !_atHistoryAnchor
+            && _chatMessages.Count > 0
+            && ChatRows.Count > 0;
+        EndChatSession();
         NotificationState.OpenConversationId = null;
         ExitSelect();
         CancelReply();
@@ -4364,13 +4651,21 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _chatOpen = false;
         _pendingMessage = null;
         _expandedRecalls.Clear();
-        _chatMessages.Clear();
-        _chatJsonCache.Clear();
-        _chatUsers.Clear();
+        _chatLoading = false;
+        _loadingOlder = false;
+        _chatRefreshing = false;
+        _chatStatus = string.Empty;
+        _dormantChatId = keepDormant ? closedChatId : string.Empty;
+        if (!keepDormant)
+        {
+            _chatMessages.Clear();
+            _chatJsonCache.Clear();
+            _chatUsers.Clear();
+            ChatRows.Clear();
+            _chatRenderStart = 0;
+        }
+
         ClearGroupMembers();
-        ChatRows.Clear();
-        ChatMessageRow.ClearPhotoQueue();
-        _chatRenderStart = 0;
         _sendStatus = string.Empty;
         NotifyChatState();
     }
@@ -4378,6 +4673,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <summary>退出登录 / 面板重开：整块清掉，别把上一个号的消息留在内存里。</summary>
     public void Reset()
     {
+        EndChatSession();
         NotificationState.OpenConversationId = null;
         ExitSelect();
         CancelReply();
@@ -4386,6 +4682,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _chat = null;
         _chatStreak = null;
         _chatOpen = false;
+        _dormantChatId = string.Empty;
         _chatLoading = false;
         _loadingOlder = false;
         _chatRefreshing = false;
@@ -4409,9 +4706,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _chatMessages.Clear();
         _chatJsonCache.Clear();
         _chatUsers.Clear();
+        _chatContacts.Clear();
         ClearGroupMembers();
         ChatRows.Clear();
-        ChatMessageRow.ClearPhotoQueue();
         _chatRenderStart = 0;
         Rows.Clear();
         _snapshotApplied = false;
@@ -4443,7 +4740,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <summary>向上翻一页更早的消息（往 _chatMessages 头部并，重建时间分隔）。</summary>
     public async Task LoadOlderAsync()
     {
-        if (_chat is null || _chatLoading || _loadingOlder || _chatRefreshing)
+        if (_chat is null
+            || _chatSession is not { } session
+            || _chatLoading || _loadingOlder || _chatRefreshing)
         {
             return;
         }
@@ -4460,7 +4759,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 return;
             }
 
-            RebuildChatRows();
+            await RebuildChatRowsAsync();
             NotifyChatState();
             return;
         }
@@ -4473,34 +4772,30 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         // 用户再点一次才向服务端翻页；此时本地这一页已经整段铺开。
         _chatRenderStart = 0;
         await PrepareChatJsonAsync(_chatMessages);
-        RebuildChatRows();   // 本地还没上屏的那段先露出来，网络那一发失败也不至于一直藏着
+        await RebuildChatRowsAsync();   // 本地还没上屏的那段先露出来，网络那一发失败也不至于一直藏着
         _loadingOlder = true;
         NotifyChatState();
         try
         {
-            ImMessagePage page = await Douyin.Feed.ImMessagesAsync(_chat, _olderCursor, CancellationToken.None);
+            ImMessagePage page = await Douyin.Feed.ImMessagesAsync(_chat, _olderCursor, session.Token);
+            if (!ChatSessionCurrent(session.Version, _chat.Id))
+            {
+                return;
+            }
+
             foreach (ImMessage message in page.Items)
             {
                 Remember(message);
             }
 
-            var known = _chatMessages.Select(KeyOf).ToHashSet(StringComparer.Ordinal);
-            foreach (ImMessage message in page.Items)
+            (List<ImMessage> merged, int added) = ChatTimeline.MergeOlder(_chatMessages, page.Items);
+            if (added > 0)
             {
-                if (known.Add(KeyOf(message)))
-                {
-                    _chatMessages.Add(message);
-                }
+                _chatMessages.Clear();
+                _chatMessages.AddRange(merged);
             }
 
-            _chatMessages.Sort(static (a, b) =>
-            {
-                long ta = ChatMessageRow.TimeOf(a);
-                long tb = ChatMessageRow.TimeOf(b);
-                int byTime = ta.CompareTo(tb);
-                return byTime != 0 ? byTime : a.Seq.CompareTo(b.Seq);
-            });
-
+            SeedChatContacts(page.Items);
             Task usersTask = LoadChatUsersAsync(page.Items);
             _olderCursor = page.MinSortUs > 0 ? page.MinSortUs : _olderCursor;
             _hasMore = page.HasMore && page.Items.Count > 0;
@@ -4517,8 +4812,12 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
             await usersTask;
             await PrepareChatJsonAsync(_chatMessages);
-            RebuildChatRows();
+            await RebuildChatRowsAsync();
             _chatStatus = _chatMessages.Count == 0 ? "还没有消息" : string.Empty;
+        }
+        catch (OperationCanceledException)
+        {
+            // 切会话/关聊天窗主动作废。
         }
         catch (Exception ex)
         {
@@ -4829,7 +5128,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
     /// <summary>「地址 → 那一枚表情」的反查表：本机见过的每一枚都记一笔（面板摊过的、服务端热门与收藏、
     /// 两份本地台账）。只用来给正文没带 id 的老贴纸消息认回资源号，不参与取数。</summary>
-    private readonly Dictionary<string, ImSticker> _stickerByKey = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, ImSticker> _stickerByKey = new(StringComparer.Ordinal);
     private bool _localLedgerSeeded;
 
     private void AddStickerCatalog(IReadOnlyList<ImSticker> list)
@@ -5376,7 +5675,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         ExitSelect();
         if (done < picked.Count)
         {
-            RebuildChatRows();   // 有没落账的：整表重铺把它们放回原位
+            await RebuildChatRowsAsync();   // 有没落账的：整表重铺把它们放回原位
         }
 
         SetSendNote(done > 0
@@ -5427,7 +5726,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             (bool ok, string note) = await Douyin.Feed.ImDeleteAsync(_chat, row.ServerId, CancellationToken.None);
             if (!ok)
             {
-                RebuildChatRows();   // 服务端没落账：那一行得放回原位，不能让它悄悄消失
+                await RebuildChatRowsAsync();   // 服务端没落账：那一行得放回原位，不能让它悄悄消失
                 SetSendNote("删除失败：" + note);
                 return;
             }
@@ -5438,7 +5737,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            RebuildChatRows();
+            await RebuildChatRowsAsync();
             SetSendNote("删除失败：" + ex.Message);
         }
     }
@@ -5602,10 +5901,11 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// 这和原先首屏「整表替换」的结果一致，不会比走网络慢的那条路更不准。
     ///
     /// 铺行尽量不重铺：稳态下前后逐条相等，集合一个通知都不发；只有确实换了内容、补了群昵称/
-    /// 表情表、或出现撤回才替换那几格（SyncChatRows 永不发 Reset，视口不会被归零）。
+    /// 表情表、或出现撤回才替换那几格（RebuildChatRowsAsync 永不发 Reset，视口不会被归零）。
     /// 失败就留着本地快照，2.5 秒轮询继续补，不弹错误盖住已经可见的气泡。
     /// </summary>
-    private async Task RefreshChatFromNetworkAsync(ImConversation chat, int gen, int refreshGen)
+    private async Task RefreshChatFromNetworkAsync(
+        ImConversation chat, int gen, int refreshGen, ChatSessionScope session)
     {
         if (_atHistoryAnchor)
         {
@@ -5620,8 +5920,10 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             long before = chat.LastSortUs > 0
                 ? chat.LastSortUs + 10_000
                 : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000 + 10_000;
-            ImMessagePage page = await Douyin.Feed.ImMessagesAsync(chat, before, CancellationToken.None);
-            if (WorkStale(gen, "聊天首屏补洞", startedAt) || refreshGen != _chatRefreshGen)
+            ImMessagePage page = await Douyin.Feed.ImMessagesAsync(chat, before, session.Token);
+            if (WorkStale(gen, "聊天首屏补洞", startedAt)
+                || refreshGen != _chatRefreshGen
+                || !ChatSessionCurrent(session.Version, chat.Id))
             {
                 return;
             }
@@ -5633,6 +5935,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
             int usersBefore = _chatUsers.Count;
             int emojiBefore = EmojiCatalog.Count;
+            SeedChatContacts(page.Items);
             Task usersTask = LoadChatUsersAsync(page.Items);
             try
             {
@@ -5644,7 +5947,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
             await usersTask;
             if (WorkStale(gen, "聊天首屏补洞（资料）", startedAt)
-                || refreshGen != _chatRefreshGen || _chat?.Id != chat.Id)
+                || refreshGen != _chatRefreshGen
+                || !ChatSessionCurrent(session.Version, chat.Id))
             {
                 return;   // 等联系人资料这一会儿用户又切了会话
             }
@@ -5657,7 +5961,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             // 服务端首页只用来「对齐状态 + 补新消息」，不把它带的更早历史插进当前列表。
             //
             // 为什么不能整页替换：本地先显那 20 条是服务端 50 条的**后缀**，按整页替换会让
-            // ChatRows 从 20 行变 50 行 → RebuildChatRows 走 Clear → 虚拟化面板 VerticalOffset
+            // ChatRows 从 20 行变 50 行 → RebuildChatRowsAsync 走 Clear → 虚拟化面板 VerticalOffset
             // 归 0 → 视口弹到最顶上。这正是「先在最下面、又弹到最上面」且**只有有本地缓存的
             // 会话才弹**的原因。更早那 30 条已由 ShadowRecordPage 写进影子库并记了覆盖区间，
             // 用户往上翻时再取，不会丢。
@@ -5751,7 +6055,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             await PrepareChatJsonAsync(_chatMessages);
             if (WorkStale(gen, "聊天首屏补洞（JSON）", startedAt)
                 || refreshGen != _chatRefreshGen
-                || _chat is null || !string.Equals(_chat.Id, chat.Id, StringComparison.Ordinal))
+                || !ChatSessionCurrent(session.Version, chat.Id))
             {
                 return;
             }
@@ -5773,12 +6077,16 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             }
             else
             {
-                RebuildChatRows();   // SyncChatRows 只做最小增删改，永不发 Reset
+                await RebuildChatRowsAsync();   // 后台 Diff 只做最小增删改，永不发 Reset
                 how = "行对象重做";
             }
 
             App.Log($"MSG 首屏补洞完成 · {Environment.TickCount64 - startedAt}ms · {how}");
             _ = MarkChatReadAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            // 切会话/关聊天窗主动作废：不是失败。
         }
         catch (Exception ex)
         {
@@ -5787,7 +6095,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         finally
         {
             // 旧会话那发回来时别把新会话的闸门清掉，也别替新会话抬通知。
-            if (refreshGen == _chatRefreshGen)
+            if (refreshGen == _chatRefreshGen && ChatSessionCurrent(session.Version, chat.Id))
             {
                 _chatRefreshing = false;
                 NotifyChatState();
@@ -5797,7 +6105,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
     private async Task LoadChatPageAsync(bool first)
     {
-        if (_chat is null)
+        if (_chat is null || _chatSession is not { } session)
         {
             return;
         }
@@ -5819,8 +6127,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                     ? chat.LastSortUs + 10_000
                     : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000
                 : _olderCursor;
-            ImMessagePage page = await Douyin.Feed.ImMessagesAsync(chat, before, CancellationToken.None);
-            if (WorkStale(gen, first ? "聊天记录首屏" : "翻更早", startedAt))
+            ImMessagePage page = await Douyin.Feed.ImMessagesAsync(chat, before, session.Token);
+            if (WorkStale(gen, first ? "聊天记录首屏" : "翻更早", startedAt)
+                || !ChatSessionCurrent(session.Version, chat.Id))
             {
                 return;
             }
@@ -5839,21 +6148,19 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             }
             else
             {
-                var known = _chatMessages.Select(KeyOf).ToHashSet(StringComparer.Ordinal);
-                foreach (ImMessage message in page.Items)
+                (List<ImMessage> merged, int added) = ChatTimeline.MergeOlder(_chatMessages, page.Items);
+                if (added > 0)
                 {
-                    if (known.Add(KeyOf(message)))
-                    {
-                        _chatMessages.Add(message);
-                    }
+                    _chatMessages.Clear();
+                    _chatMessages.AddRange(merged);
                 }
 
-                _chatMessages.Sort(static (a, b) => ChatMessageRow.TimeOf(a).CompareTo(ChatMessageRow.TimeOf(b)));
                 _chatRenderStart = 0;   // 翻更早：整段铺开
             }
 
             int usersBefore = _chatUsers.Count;
             int emojiBefore = EmojiCatalog.Count;
+            SeedChatContacts(page.Items);
             Task usersTask = LoadChatUsersAsync(page.Items);
             Task<IReadOnlyList<EmojiItem>> emojiTask = EnsureEmojisAsync();
             _olderCursor = page.MinSortUs > 0 ? page.MinSortUs : _olderCursor;
@@ -5865,12 +6172,13 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             // 表拿不到就照常显示字面码，与旧实现「catch 后照常出字」同一口径。
             _atHistoryAnchor = false;   // 这一屏接的是最新一页：轮询/补洞可以照常往上接
             await PrepareChatJsonAsync(_chatMessages);
-            if (WorkStale(gen, "聊天JSON预解析", startedAt))
+            if (WorkStale(gen, "聊天JSON预解析", startedAt)
+                || !ChatSessionCurrent(session.Version, chat.Id))
             {
                 return;
             }
 
-            RebuildChatRows();
+            await RebuildChatRowsAsync();
             _chatStatus = _chatMessages.Count == 0 ? "还没有消息，发一条打个招呼吧" : string.Empty;
             _ = MarkChatReadAsync();
             if (!usersTask.IsCompletedSuccessfully || !emojiTask.IsCompletedSuccessfully)
@@ -5878,25 +6186,34 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 _ = CompleteChatMetadataAsync(gen, startedAt, usersTask, emojiTask, usersBefore, emojiBefore);
             }
         }
+        catch (OperationCanceledException)
+        {
+            // 切会话/关聊天窗主动作废。
+        }
         catch (Exception ex)
         {
             _chatStatus = "聊天记录读取失败：" + ex.Message;
         }
         finally
         {
-            _chatLoading = false;
-            NotifyChatState();
+            if (ChatSessionCurrent(session.Version, chat.Id))
+            {
+                _chatLoading = false;
+                NotifyChatState();
+            }
         }
     }
 
     /// <summary>
     /// 首屏资料（群昵称 / 表情表）在气泡上屏之后才补齐：回来只就地替换行对象，
-    /// 不整表 Clear（见 <see cref="RebuildChatRows"/> 的同形逐格 Replace），视口不会归 0 弹到顶。
+    /// 不整表 Clear（见 <see cref="RebuildChatRowsAsync"/> 的同形逐格 Replace），视口不会归 0 弹到顶。
     /// </summary>
     private async Task CompleteChatMetadataAsync(
         int gen, long startedAt, Task usersTask, Task<IReadOnlyList<EmojiItem>> emojiTask,
         int usersBefore, int emojiBefore)
     {
+        string chatId = _chat?.Id ?? string.Empty;
+        int sessionVersion = ChatSessionVersion;
         try
         {
             await Task.WhenAll(usersTask, emojiTask);
@@ -5906,7 +6223,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             return;   // 资料没拿到：气泡照旧（表情显示字面码），下一轮补洞再补
         }
 
-        if (WorkStale(gen, "聊天首屏补资料", startedAt) || _chat is null)
+        if (WorkStale(gen, "聊天首屏补资料", startedAt)
+            || !ChatSessionCurrent(sessionVersion, chatId))
         {
             return;
         }
@@ -5916,7 +6234,15 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             return;   // 资料没变：一行都不碰
         }
 
-        RebuildChatRows();
+        if (EmojiCatalog.Count != emojiBefore)
+        {
+            await RebuildChatRowsAsync();
+        }
+        else
+        {
+            ApplyChatMetadataInPlace();
+        }
+
         NotifyChatState();
     }
 
@@ -5927,7 +6253,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// </summary>
     public async Task<bool> PollChatAsync()
     {
-        if (_chat is null || _chatLoading || _loadingOlder || _chatRefreshing || _sending || _pollingChat
+        if (_chat is null
+            || _chatSession is not { } session
+            || _chatLoading || _loadingOlder || _chatRefreshing || _sending || _pollingChat
             || _atHistoryAnchor)
         {
             // 锚点屏（搜索命中那一屏）与最新之间缺一大段：这一发拉的是最新一页，
@@ -5943,8 +6271,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         {
             // 游标取"现在 +10ms"（微秒）：拿到的就是最新一页，跟首次打开同一口径
             ImMessagePage page = await Douyin.Feed.ImMessagesAsync(
-                chat, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000 + 10_000, CancellationToken.None);
-            if (WorkStale(gen, "聊天轮询", startedAt))
+                chat, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000 + 10_000, session.Token);
+            if (WorkStale(gen, "聊天轮询", startedAt)
+                || !ChatSessionCurrent(session.Version, chat.Id))
             {
                 return false;
             }
@@ -5959,35 +6288,21 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 return false;   // 这一发在飞的时候换了会话或在发消息：作废
             }
 
-            var known = _chatMessages.Select(KeyOf).ToHashSet(StringComparer.Ordinal);
-            var added = new List<ImMessage>();
-            foreach (ImMessage message in page.Items)
-            {
-                if (known.Add(KeyOf(message)))
-                {
-                    added.Add(message);
-                }
-            }
-
-            if (added.Count == 0)
+            ImMessage[] before = [.. _chatMessages];
+            (List<ImMessage> merged, int addedCount, bool changed) = ChatTimeline.MergeLatest(before, page.Items);
+            if (!changed || addedCount == 0)
             {
                 return false;
             }
 
             ScheduleStreakRefresh();   // 长连接断着时新消息从这里进来：同样重认一次火花
 
-            _chatMessages.AddRange(added);
+            _chatMessages.Clear();
+            _chatMessages.AddRange(merged);
             _ = MarkChatReadAsync();   // 开着聊天窗读到了新消息：顺手报已读（里面自带 3 秒节流）
-            _chatMessages.Sort(static (a, b) =>
-            {
-                long ta = ChatMessageRow.TimeOf(a);
-                long tb = ChatMessageRow.TimeOf(b);
-                int byTime = ta.CompareTo(tb);
-                return byTime != 0 ? byTime : a.Seq.CompareTo(b.Seq);
-            });
 
             await PrepareChatJsonAsync(_chatMessages);
-            if (_chat is null || !string.Equals(_chat.Id, chat.Id, StringComparison.Ordinal))
+            if (!ChatSessionCurrent(session.Version, chat.Id))
             {
                 return false;
             }
@@ -5995,24 +6310,30 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             await LoadChatUsersAsync(page.Items);
 
             // 撤回：提示要上屏、原件要下屏，增量拼不出来，整表重铺一次
-            if (added.Any(static m => m.Recalled || (m.MessageType == 40001 && m.RecallTargetServerId > 0)))
+            if (page.Items.Any(static m => m.Recalled || (m.MessageType == 40001 && m.RecallTargetServerId > 0)))
             {
-                RebuildChatRows();
+                await RebuildChatRowsAsync();
                 return true;
             }
 
-            int firstNew = _chatMessages.IndexOf(added[0]);
-            if (firstNew < 0 || firstNew != _chatMessages.Count - added.Count)
+            int common = 0;
+            int max = Math.Min(before.Length, merged.Count);
+            while (common < max && ReferenceEquals(before[common], merged[common]))
+            {
+                common++;
+            }
+
+            if (common != before.Length || merged.Count <= before.Length)
             {
                 // 顺序不是"整段接在末尾"（时钟偏差之类）：退回整表重建，别硬插
-                RebuildChatRows();
+                await RebuildChatRowsAsync();
                 return true;
             }
 
             bool group = _chat.Type == 2;
-            long previous = firstNew > 0 ? ChatMessageRow.TimeOf(_chatMessages[firstNew - 1]) : 0;
-            string previousSender = firstNew > 0 ? _chatMessages[firstNew - 1].SenderUid : string.Empty;
-            for (int i = firstNew; i < _chatMessages.Count; i++)
+            long previous = common > 0 ? ChatMessageRow.TimeOf(_chatMessages[common - 1]) : 0;
+            string previousSender = common > 0 ? _chatMessages[common - 1].SenderUid : string.Empty;
+            for (int i = common; i < _chatMessages.Count; i++)
             {
                 ImMessage message = _chatMessages[i];
                 ChatRows.Add(CreateRow(message, group, previous, previousSender));
@@ -6030,6 +6351,10 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             }
 
             return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
         }
         catch
         {
@@ -6561,7 +6886,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             int original = IndexOfRow(row => row.ServerId == message.RecallTargetServerId);
             if (!noticeAppended || original < 0)
             {
-                RebuildChatRows();   // 提示插进了中间、或原件那一格压根不在屏幕上：这一下得重铺
+                QueueChatRowsRebuild();   // 提示插进了中间、或原件那一格压根不在屏幕上：后台重铺
             }
             else
             {
@@ -6585,7 +6910,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
         if (!AppendPushedChatRow(message))
         {
-            RebuildChatRows();
+            QueueChatRowsRebuild();
         }
 
         if (_chatStatus.Length > 0)
@@ -6710,7 +7035,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
         if (_chat is not null && string.Equals(_chat.Id, chatId, StringComparison.Ordinal))
         {
-            RebuildChatRows();
+            ApplyChatMetadataInPlace();
         }
     }
 
@@ -6742,7 +7067,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// </summary>
     private async Task LoadChatUsersAsync(IReadOnlyList<ImMessage> messages)
     {
-        if (_chat is null || _chat.Type != 2)
+        if (_chat is not { Type: 2 } chat || _chatSession is not { } session)
         {
             return;
         }
@@ -6765,23 +7090,131 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             wanted.Add(sec);
         }
 
-        for (int i = 0; i < wanted.Count; i += 30)
+        if (wanted.Count == 0)
         {
-            var batch = wanted.Skip(i).Take(30).ToList();
-            try
-            {
-                IReadOnlyDictionary<string, ImContact> map =
-                    await Douyin.Feed.ImUsersAsync(batch, CancellationToken.None);
-                foreach ((string sec, ImContact user) in map)
-                {
-                    _chatUsers[sec] = user;
-                }
-            }
-            catch
-            {
-                // 拿不到名字就先用群头像/空名字，不挡消息
-            }
+            return;
         }
+
+        IReadOnlyDictionary<string, ImContact> map;
+        try
+        {
+            map = await _chatContacts.EnsureAsync(wanted, Douyin.Feed, session.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch
+        {
+            return;
+        }
+
+        if (!ChatSessionCurrent(session.Version, chat.Id))
+        {
+            return;
+        }
+
+        bool changed = false;
+        foreach ((string sec, ImContact user) in map)
+        {
+            changed |= !_chatUsers.TryGetValue(sec, out ImContact? current) || current != user;
+            _chatUsers[sec] = user;
+        }
+
+        if (changed)
+        {
+            ApplyChatMetadataInPlace();
+        }
+    }
+
+    /// <summary>建首屏前只吃本进程/目录缓存，不联网；缺的联系人在上屏后补。</summary>
+    private void SeedChatContacts(IReadOnlyList<ImMessage> messages)
+    {
+        if (_chat is not { Type: 2 })
+        {
+            return;
+        }
+
+        var wanted = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (ImMessage message in messages)
+        {
+            if (message.IsMine || message.MessageType is 1 or 1001)
+            {
+                continue;
+            }
+
+            string sec = message.SenderSecUid;
+            if (sec.Length == 0 || _chatUsers.ContainsKey(sec) || !seen.Add(sec))
+            {
+                continue;
+            }
+
+            wanted.Add(sec);
+        }
+
+        if (wanted.Count == 0)
+        {
+            return;
+        }
+
+        IReadOnlyDictionary<string, ImContact> cached = _chatContacts.Snapshot(wanted);
+        if (cached.Count < wanted.Count)
+        {
+            string[] missing = [.. wanted.Where(sec => !cached.ContainsKey(sec))];
+            _chatContacts.RememberCached(Douyin.Feed.ImCachedUsers(missing));
+            cached = _chatContacts.Snapshot(wanted);
+        }
+
+        foreach ((string sec, ImContact user) in cached)
+        {
+            _chatUsers[sec] = user;
+        }
+    }
+
+    /// <summary>群昵称/头像到货后就地更新已绑定行，不替换 ChatRows，虚拟化容器和图片都保留。</summary>
+    private void ApplyChatMetadataInPlace()
+    {
+        if (_chat is not { } chat)
+        {
+            return;
+        }
+
+        bool group = chat.Type == 2;
+        foreach (ChatMessageRow row in ChatRows)
+        {
+            ImMessage message = row.Source;
+            ImContact? sender = null;
+            if (group && !message.IsMine && message.SenderSecUid.Length > 0)
+            {
+                _chatUsers.TryGetValue(message.SenderSecUid, out sender);
+            }
+
+            row.RefreshIdentity(chat, sender, QuoteSenderOf(chat, message));
+        }
+    }
+
+    private string QuoteSenderOf(ImConversation chat, ImMessage message)
+    {
+        if (message.ReferType <= 0 || message.ReferSenderName.Length > 0)
+        {
+            return string.Empty;
+        }
+
+        if (message.ReferSenderUid == Douyin.Feed.MyUid)
+        {
+            return "我";
+        }
+
+        if (chat.Type != 2)
+        {
+            return chat.Title;
+        }
+
+        return message.ReferSenderSecUid.Length > 0
+            && _chatUsers.TryGetValue(message.ReferSenderSecUid, out ImContact? quoteUser)
+                ? quoteUser.DisplayName
+                : string.Empty;
     }
 
     /// <summary>
@@ -6950,119 +7383,202 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 : null;
     }
 
-    private void RebuildChatRows()
+    private void QueueChatRowsRebuild() => _ = RebuildChatRowsAsync();
+
+    /// <summary>批量建行与 Diff 在池线程完成，UI 只应用 Add/Remove/Replace。</summary>
+    private async Task<bool> RebuildChatRowsAsync()
     {
-        long startedAt = Environment.TickCount64;
-        if (_localPhotos.Count > 0)
+        if (_chat is not { } chat || _chatSession is not { } session)
         {
-            // 换会话或重读历史之后，本地那一份就没用了：只还赖在列表里的那几条留着。
-            HashSet<long> alive = _chatMessages.Select(static m => m.ServerId).ToHashSet();
-            foreach (long stale in _localPhotos.Keys.Where(id => !alive.Contains(id)).ToList())
-            {
-                _localPhotos.Remove(stale);
-            }
+            ChatRows.Clear();
+            return true;
         }
 
-        // 先把新行算出来，这一程不碰集合。ChatList 是虚拟化 ItemsStackPanel，任何一次
-        // ChatRows.Clear()（Reset）都会把 VerticalOffset 归 0、容器全拆重建 —— 界面侧无论
-        // 怎么「重建前记落点、重建后摆回去」都追不上那串异步布局。所以这里算完只交给
-        // SyncChatRows 做最小增删改；稳态（最常见的是后台补洞一条没变）零通知，视口不动。
-        var next = new List<ChatMessageRow>();
-        if (_chat is not null)
+        bool gateHeld = false;
+        try
         {
-            HashSet<long> recalled = RecalledServerIds();
-            bool group = _chat.Type == 2;
-            long previous = 0;
-            string previousSender = string.Empty;
-            int renderStart = Math.Clamp(_chatRenderStart, 0, _chatMessages.Count);
-            for (int index = 0; index < _chatMessages.Count; index++)
+            TrimLocalPhotos();
+            ImMessage[] messages = _chatTimeline.Snapshot();
+            ChatMessageRow[] oldRows = [.. ChatRows];
+            int renderStart = _chatRenderStart;
+            int rowsVersion = _chatRowsVersion;
+            ChatRowBuildContext context = SnapshotRowBuildContext(chat);
+            long startedAt = Environment.TickCount64;
+
+            (List<ChatMessageRow> next, ChatRowsApplyPlan plan) = await Task.Run(() =>
             {
-                ImMessage message = _chatMessages[index];
-                if (IsHiddenRow(message, recalled))
-                {
-                    continue;
-                }
+                HashSet<long> recalled = RecalledServerIds(messages);
+                List<ChatMessageRow> built = BuildChatRows(context, messages, renderStart, recalled);
+                return (built, PlanChatRows(oldRows, built));
+            }, session.Token);
 
-                if (index < renderStart)
-                {
-                    // 还没到上屏窗口：只记"前面那条是谁"，让窗口第一行的发言头/时间分组正确。
-                    previous = ChatMessageRow.TimeOf(message);
-                    previousSender = message.SenderUid;
-                    continue;
-                }
-
-                next.Add(CreateRow(message, group, previous, previousSender));
-                previous = ChatMessageRow.TimeOf(message);
-                previousSender = message.SenderUid;
+            long builtAt = Environment.TickCount64;
+            await _chatRenderGate.WaitAsync(session.Token);
+            gateHeld = true;
+            if (!ChatSessionCurrent(session.Version, chat.Id)
+                || rowsVersion != _chatRowsVersion
+                || renderStart != _chatRenderStart)
+            {
+                return false;
             }
+
+            ApplyChatRowsPlan(plan);
+            if (ChatRows.Count != next.Count)
+            {
+                App.Log($"MSG 聊天行计划失配 · 期望 {next.Count} · 实际 {ChatRows.Count}");
+                ChatRows.Clear();
+                foreach (ChatMessageRow row in next)
+                {
+                    ChatRows.Add(row);
+                }
+            }
+
+            ApplyChatMetadataInPlace();
+            FinishChatRows();
+
+            long applyAt = Environment.TickCount64;
+            App.Log($"MSG 聊天行后台构建 · {next.Count}/{messages.Length} 行 · "
+                + $"build {builtAt - startedAt}ms · 排队 {applyAt - builtAt}ms"
+                + $" · UI {Environment.TickCount64 - applyAt}ms"
+                + $" · 头插 {plan.InsertStart.Length} 尾补 {plan.Append.Length}"
+                + $" 替换 {plan.Replacements.Count}");
+            return true;
         }
-
-        // 只对齐行数与内容，绝不发 Reset。虚拟化 ItemsStackPanel 一收到 Clear 就会把
-        // VerticalOffset 归 0（视口弹到最顶上），而且容器全拆重建要几拍才量稳——界面侧
-        // 无论怎么补「重建前记落点、重建后摆回去」都追不上这串异步布局。
-        // 换会话那一支的 Clear 在 OpenChatAsync 里（那时聊天窗还没上屏），不在这里。
-        SyncChatRows(next);
-        FinishChatRows();
-
-        long elapsed = Environment.TickCount64 - startedAt;
-        if (elapsed >= 30 || next.Count >= 40)
+        catch (OperationCanceledException)
         {
-            App.Log($"MSG 聊天行重建 · {next.Count}/{_chatMessages.Count} 行 · {elapsed}ms");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            App.Log("MSG 聊天行后台构建失败 · " + ex.Message);
+            return false;
+        }
+        finally
+        {
+            if (gateHeld)
+            {
+                _chatRenderGate.Release();
+            }
         }
     }
 
-    /// <summary>
-    /// 把 ChatRows 对齐到 next，全程只发 Add / Remove / Replace，永不发 Reset。
-    /// 私信列表常态是两种形状：① 旧表是新表前缀（末尾来新消息、同形重做）→ 只补尾部；
-    /// ② 旧表是新表后缀（翻更早、补洞把历史插到头部）→ 只动头部。按形状对齐行数，
-    /// 视口相对内容的锚点才不会被挪走；剩下逐格只在渲染内容真的变了时才 Replace。
-    /// </summary>
-    private void SyncChatRows(List<ChatMessageRow> next)
+    private List<ChatMessageRow> BuildChatRows(
+        ChatRowBuildContext context,
+        IReadOnlyList<ImMessage> messages,
+        int renderStart,
+        HashSet<long> recalled)
     {
-        int oldCount = ChatRows.Count;
+        var next = new List<ChatMessageRow>(messages.Count);
+        long previous = 0;
+        string previousSender = string.Empty;
+        int start = Math.Clamp(renderStart, 0, messages.Count);
+        for (int index = 0; index < messages.Count; index++)
+        {
+            ImMessage message = messages[index];
+            if (IsHiddenRow(message, recalled))
+            {
+                continue;
+            }
+
+            if (index < start)
+            {
+                previous = ChatMessageRow.TimeOf(message);
+                previousSender = message.SenderUid;
+                continue;
+            }
+
+            next.Add(CreateRow(context, message, previous, previousSender));
+            previous = ChatMessageRow.TimeOf(message);
+            previousSender = message.SenderUid;
+        }
+
+        return next;
+    }
+
+    private void ApplyChatRowsPlan(ChatRowsApplyPlan plan)
+    {
+        if (plan.ClearAll)
+        {
+            ChatRows.Clear();
+            return;
+        }
+
+        for (int i = 0; i < plan.RemoveStart; i++)
+        {
+            ChatRows.RemoveAt(0);
+        }
+
+        for (int i = 0; i < plan.InsertStart.Length; i++)
+        {
+            ChatRows.Insert(i, plan.InsertStart[i]);
+        }
+
+        foreach (ChatMessageRow row in plan.Append)
+        {
+            ChatRows.Add(row);
+        }
+
+        for (int i = 0; i < plan.RemoveEnd; i++)
+        {
+            ChatRows.RemoveAt(ChatRows.Count - 1);
+        }
+
+        foreach (ChatRowReplacement replacement in plan.Replacements)
+        {
+            ChatRows[replacement.Index] = replacement.Row;
+        }
+    }
+
+    private void TrimLocalPhotos()
+    {
+        if (_localPhotos.Count == 0)
+        {
+            return;
+        }
+
+        HashSet<long> alive = _chatMessages.Select(static m => m.ServerId).ToHashSet();
+        foreach (long stale in _localPhotos.Keys.Where(id => !alive.Contains(id)).ToList())
+        {
+            _localPhotos.Remove(stale);
+        }
+    }
+
+    private static ChatRowsApplyPlan PlanChatRows(
+        IReadOnlyList<ChatMessageRow> oldRows,
+        IReadOnlyList<ChatMessageRow> next)
+    {
+        int oldCount = oldRows.Count;
         int newCount = next.Count;
         if (newCount == 0)
         {
-            for (int i = oldCount - 1; i >= 0; i--)
-            {
-                ChatRows.RemoveAt(i);
-            }
-
-            return;
+            return new(ClearAll: true, 0, [], [], 0, []);
         }
 
         if (oldCount == 0)
         {
-            foreach (ChatMessageRow row in next)
-            {
-                ChatRows.Add(row);
-            }
-
-            return;
+            return new(ClearAll: false, 0, [], [.. next], 0, []);
         }
 
-        // ① 前缀：旧表每一行都还在新表同一个位置上 → 尾巴补上新增的几行。
         int head = 0;
         while (head < oldCount && head < newCount
-            && ChatRows[head].ServerId == next[head].ServerId)
+            && oldRows[head].ServerId == next[head].ServerId)
         {
             head++;
         }
 
+        int removeStart = 0;
+        int removeEnd = 0;
+        ChatMessageRow[] insertStart = [];
+        ChatMessageRow[] append = [];
         if (head == oldCount)
         {
-            for (int i = oldCount; i < newCount; i++)
-            {
-                ChatRows.Add(next[i]);
-            }
+            append = [.. next.Skip(oldCount)];
         }
         else
         {
-            // ② 后缀：从尾部数公共 server id，公共段够长就把差异全压在头部，
-            //    否则（换了一批 id）按索引对齐行数，一样不发 Reset。
             int tail = 0;
             while (tail < oldCount && tail < newCount
-                && ChatRows[oldCount - 1 - tail].ServerId == next[newCount - 1 - tail].ServerId)
+                && oldRows[oldCount - 1 - tail].ServerId == next[newCount - 1 - tail].ServerId)
             {
                 tail++;
             }
@@ -7071,42 +7587,70 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             {
                 int headOld = oldCount - tail;
                 int headNew = newCount - tail;
-                for (int i = 0; i < headNew - headOld; i++)
+                if (headNew > headOld)
                 {
-                    // 按位置插正确的那一行，别用占位值——占位会让后面逐格比较出一串假差异
-                    ChatRows.Insert(i, next[i]);
+                    insertStart = [.. next.Take(headNew - headOld)];
                 }
-
-                for (int i = 0; i < headOld - headNew; i++)
+                else
                 {
-                    ChatRows.RemoveAt(0);
+                    removeStart = headOld - headNew;
                 }
+            }
+            else if (newCount > oldCount)
+            {
+                append = [.. next.Skip(oldCount)];
             }
             else
             {
-                for (int i = oldCount; i < newCount; i++)
-                {
-                    ChatRows.Add(next[i]);
-                }
-
-                for (int i = oldCount - 1; i >= newCount; i--)
-                {
-                    ChatRows.RemoveAt(i);
-                }
+                removeEnd = oldCount - newCount;
             }
         }
 
-        // 行对象只在渲染内容真的变了时才换。稳态轮询/补洞时一条都没变 ⇒ 一个 Replace
-        // 都不发，容器原样留着，视口一动不动。已读章与时间合并由 FinishChatRows 事后
-        // 在复用下来的行对象上重新盖章，不参与这里的比较。
-        for (int i = 0; i < newCount; i++)
+        var projected = new List<ChatMessageRow>(oldRows);
+        if (removeStart > 0)
         {
-            if (!ChatRows[i].RenderEquals(next[i]))
+            projected.RemoveRange(0, removeStart);
+        }
+
+        if (insertStart.Length > 0)
+        {
+            projected.InsertRange(0, insertStart);
+        }
+
+        if (append.Length > 0)
+        {
+            projected.AddRange(append);
+        }
+
+        if (removeEnd > 0)
+        {
+            projected.RemoveRange(projected.Count - removeEnd, removeEnd);
+        }
+
+        var replacements = new List<ChatRowReplacement>();
+        if (projected.Count == newCount)
+        {
+            for (int i = 0; i < newCount; i++)
             {
-                ChatRows[i] = next[i];
+                if (!projected[i].RenderEquals(next[i]))
+                {
+                    replacements.Add(new(i, next[i]));
+                }
             }
         }
+
+        return new(false, removeStart, insertStart, append, removeEnd, replacements);
     }
+
+    private sealed record ChatRowsApplyPlan(
+        bool ClearAll,
+        int RemoveStart,
+        ChatMessageRow[] InsertStart,
+        ChatMessageRow[] Append,
+        int RemoveEnd,
+        IReadOnlyList<ChatRowReplacement> Replacements);
+
+    private readonly record struct ChatRowReplacement(int Index, ChatMessageRow Row);
 
     private void FinishChatRows()
     {
@@ -7166,10 +7710,12 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     }
 
     /// <summary>被撤回原件不再上屏：服务端标了 recalled 的，或撤回提示指名的那些 server id。</summary>
-    private HashSet<long> RecalledServerIds()
+    private HashSet<long> RecalledServerIds() => RecalledServerIds(_chatMessages);
+
+    private static HashSet<long> RecalledServerIds(IReadOnlyList<ImMessage> messages)
     {
         var ids = new HashSet<long>();
-        foreach (ImMessage message in _chatMessages)
+        foreach (ImMessage message in messages)
         {
             if (message.RecallTargetServerId > 0)
             {
@@ -7193,13 +7739,60 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     private ChatMessageRow CreateRow(
         ImMessage message, bool group, long previousTime, string previousSender, JsonElement? preParsedJson = null)
     {
-        ImConversation chat = _chat!;
+        return CreateRow(SnapshotRowBuildContext(_chat!), message, previousTime, previousSender, preParsedJson);
+    }
+
+    private ChatRowBuildContext SnapshotRowBuildContext(ImConversation chat)
+    {
+        var recalls = new Dictionary<long, string>();
+        foreach (ImMessage message in _chatMessages)
+        {
+            if (IsRecallNotice(message))
+            {
+                recalls[message.ServerId] = RecallOriginalOf(message);
+            }
+        }
+
+        return new ChatRowBuildContext(
+            chat,
+            new Dictionary<string, ImContact>(_chatUsers, StringComparer.Ordinal),
+            recalls,
+            new HashSet<long>(_expandedRecalls),
+            _pendingMessage,
+            _selecting,
+            new HashSet<long>(_selectedIds),
+            new Dictionary<long, ImageSource>(_localPhotos),
+            FindStickerByAddress,
+            _chatSession?.Images ?? ChatImageQueue.Shared);
+    }
+
+    private sealed record ChatRowBuildContext(
+        ImConversation Chat,
+        IReadOnlyDictionary<string, ImContact> Users,
+        IReadOnlyDictionary<long, string> RecallOriginals,
+        IReadOnlySet<long> ExpandedRecalls,
+        ImMessage? PendingMessage,
+        bool Selecting,
+        IReadOnlySet<long> SelectedIds,
+        IReadOnlyDictionary<long, ImageSource> LocalPhotos,
+        Func<string, string, ImSticker?> FindSticker,
+        ChatImageQueue ImageQueue);
+
+    private ChatMessageRow CreateRow(
+        ChatRowBuildContext context,
+        ImMessage message,
+        long previousTime,
+        string previousSender,
+        JsonElement? preParsedJson = null)
+    {
+        ImConversation chat = context.Chat;
+        bool group = chat.Type == 2;
         long time = ChatMessageRow.TimeOf(message);
         bool showTime = previousTime == 0 || time - previousTime >= 5 * 60 * 1000;
         ImContact? sender = null;
         if (group && !message.IsMine && message.SenderSecUid.Length > 0)
         {
-            _chatUsers.TryGetValue(message.SenderSecUid, out sender);
+            context.Users.TryGetValue(message.SenderSecUid, out sender);
         }
 
         bool showSender = showTime || message.SenderUid != previousSender;
@@ -7215,7 +7808,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 quoteSender = chat.Title;
             }
             else if (message.ReferSenderSecUid.Length > 0
-                && _chatUsers.TryGetValue(message.ReferSenderSecUid, out ImContact? quoteUser))
+                && context.Users.TryGetValue(message.ReferSenderSecUid, out ImContact? quoteUser))
             {
                 quoteSender = quoteUser.DisplayName;
             }
@@ -7223,17 +7816,18 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
         preParsedJson ??= TryGetChatJson(message);
         ChatMessageRow created = new(message, chat, sender, showSender, quoteSender,
-            _localPhotos.TryGetValue(message.ServerId, out ImageSource? ownPhoto) ? ownPhoto : null,
-            sending: ReferenceEquals(message, _pendingMessage),
-            recallExpanded: _expandedRecalls.Contains(message.ServerId),
-            recallOriginal: RecallOriginalOf(message),
-            findSticker: FindStickerByAddress,
-            preParsedJson: preParsedJson);
+            context.LocalPhotos.TryGetValue(message.ServerId, out ImageSource? ownPhoto) ? ownPhoto : null,
+            sending: ReferenceEquals(message, context.PendingMessage),
+            recallExpanded: context.ExpandedRecalls.Contains(message.ServerId),
+            recallOriginal: context.RecallOriginals.GetValueOrDefault(message.ServerId, string.Empty),
+            findSticker: context.FindSticker,
+            preParsedJson: preParsedJson,
+            imageQueue: context.ImageQueue);
 
         // 每一行出厂都要贴一次多选状态：整表重建（翻更早、换会话、点开撤回原文）走这里，
         // 增量补一行（AppendChatRow / ReplaceChatRow）也走这里——只在重建末尾刷一遍会漏掉刚进来的那条。
-        created.SetSelectMode(_selecting);
-        created.SetSelected(_selecting && _selectedIds.Contains(created.ServerId));
+        created.SetSelectMode(context.Selecting);
+        created.SetSelected(context.Selecting && context.SelectedIds.Contains(created.ServerId));
         return created;
     }
 
@@ -7466,7 +8060,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         else
         {
             // 占位后面还压着别人推来的消息：顺序得按时间重排，这一格不能就地换
-            RebuildChatRows();
+            QueueChatRowsRebuild();
         }
     }
 
