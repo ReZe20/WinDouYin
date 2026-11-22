@@ -4,6 +4,27 @@
              xmlns:controls="using:WinDouYin.Controls"
              xmlns:vm="using:WinDouYin.ViewModels">
 
+    <UserControl.Resources>
+        <DataTemplate x:Key="CommentStickerStaticThumb" x:DataType="vm:StickerItem">
+            <Image Width="58"
+                   Height="58"
+                   Stretch="Uniform"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   Source="{x:Bind Image}" />
+        </DataTemplate>
+        <DataTemplate x:Key="CommentStickerAnimatedThumb" x:DataType="vm:StickerItem">
+            <controls:AnimatedSticker Url="{x:Bind AnimationUrl}"
+                                      HostKey="comments"
+                                      Width="58"
+                                      Height="58"
+                                      DecodePixelSize="96" />
+        </DataTemplate>
+        <controls:StickerThumbTemplateSelector x:Key="CommentStickerThumbSelector"
+                                               StaticTemplate="{StaticResource CommentStickerStaticThumb}"
+                                               AnimatedTemplate="{StaticResource CommentStickerAnimatedThumb}" />
+    </UserControl.Resources>
+
     <!-- 视频评论区用的表情面板：形态与私信那枚逐项对齐（用户 2026-10-29 点名"除了发送这一块，其余先与
          聊天的表情面板同步"）。数值一律照抄私信那套，不做"改良"：
          面板宽 320、默认高 358＝内容 300＋把手 58（白条 14 + 搜索框 32 + 三道 RowSpacing 4）、
@@ -188,17 +209,14 @@
                                                 <StackPanel Spacing="2" HorizontalAlignment="Center">
                                                     <Grid Width="58"
                                                           Height="58">
-                                                        <Image Source="{x:Bind Image}"
-                                                               Width="58"
-                                                               Height="58"
-                                                               Stretch="Uniform"
-                                                               Visibility="{x:Bind StaticVisibility}" />
-                                                        <controls:AnimatedSticker Url="{x:Bind AnimationUrl}"
-                                                                                  HostKey="comments"
-                                                                                  Width="58"
-                                                                                  Height="58"
-                                                                                  DecodePixelSize="96"
-                                                                                  Visibility="{x:Bind AnimatedVisibility}" />
+                                                        <ContentControl Width="58"
+                                                                        Height="58"
+                                                                        IsHitTestVisible="False"
+                                                                        IsTabStop="False"
+                                                                        HorizontalContentAlignment="Stretch"
+                                                                        VerticalContentAlignment="Stretch"
+                                                                        Content="{x:Bind}"
+                                                                        ContentTemplateSelector="{StaticResource CommentStickerThumbSelector}" />
                                                     </Grid>
                                                     <TextBlock Text="{x:Bind DisplayName, Mode=OneWay}"
                                                                FontSize="11"

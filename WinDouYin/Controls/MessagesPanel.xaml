@@ -8,6 +8,25 @@
     Width="380">
 
     <UserControl.Resources>
+        <DataTemplate x:Key="MessagesStickerStaticThumb" x:DataType="vm:StickerItem">
+            <Image Width="58"
+                   Height="58"
+                   Stretch="Uniform"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   Source="{x:Bind Image}" />
+        </DataTemplate>
+        <DataTemplate x:Key="MessagesStickerAnimatedThumb" x:DataType="vm:StickerItem">
+            <controls:AnimatedSticker Url="{x:Bind AnimationUrl}"
+                                      HostKey="messages-picker"
+                                      Width="58"
+                                      Height="58"
+                                      DecodePixelSize="96" />
+        </DataTemplate>
+        <controls:StickerThumbTemplateSelector x:Key="MessagesStickerThumbSelector"
+                                               StaticTemplate="{StaticResource MessagesStickerStaticThumb}"
+                                               AnimatedTemplate="{StaticResource MessagesStickerAnimatedThumb}" />
+
         <!-- 官方 has-a-group 分组写法：GroupMemberGroup.Items 是成员行集合。
              分组类型已标记 [GeneratedBindableCustomProperty] 并生成 ICustomProperty，
              ItemsPath 不再走 CsWinRT 不支持的反射路径。 -->
@@ -2052,17 +2071,14 @@
                                                                                 HorizontalAlignment="Center">
                                                                         <Grid Width="58"
                                                                               Height="58">
-                                                                            <Image Source="{x:Bind Image}"
-                                                                                   Width="58"
-                                                                                   Height="58"
-                                                                                   Stretch="Uniform"
-                                                                                   Visibility="{x:Bind StaticVisibility}" />
-                                                                            <controls:AnimatedSticker Url="{x:Bind AnimationUrl}"
-                                                                                  HostKey="messages-picker"
-                                                                                                      Width="58"
-                                                                                                      Height="58"
-                                                                                                      DecodePixelSize="96"
-                                                                                                      Visibility="{x:Bind AnimatedVisibility}" />
+                                                                            <ContentControl Width="58"
+                                                                                            Height="58"
+                                                                                            IsHitTestVisible="False"
+                                                                                            IsTabStop="False"
+                                                                                            HorizontalContentAlignment="Stretch"
+                                                                                            VerticalContentAlignment="Stretch"
+                                                                                            Content="{x:Bind}"
+                                                                                            ContentTemplateSelector="{StaticResource MessagesStickerThumbSelector}" />
                                                                         </Grid>
                                                                         <TextBlock Text="{x:Bind DisplayName, Mode=OneWay}"
                                                                                    FontSize="11"

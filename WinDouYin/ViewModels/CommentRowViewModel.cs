@@ -8,7 +8,7 @@ using WinDouYin.Contracts;
 namespace WinDouYin.ViewModels;
 
 /// <summary>
-/// 评论面板里的一行：头像 + 昵称 + 正文 + 尾注（"赞 1.2w · 3小时前"）+ 二级回复。
+/// 评论面板里的一行：头像 + 昵称 + 正文 + 尾注（"3小时前 · 黑龙江"）+ 二级回复。
 /// 头像是 <c>user.avatar_thumb.url_list[0]</c>，直接 <see cref="BitmapImage"/> 取（签名链不带任何头）。
 /// 用可写属性而不是 record 的位置参数（init-only）：XamlTypeInfo 生成器要给模板里的类型建 setter，init-only 会编译不过。
 /// </summary>
@@ -71,7 +71,7 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
     /// </summary>
     public IReadOnlyList<string> ReplyPreviewIds { get; }
 
-    /// <summary>尾注（点赞数与相对时间；没有赞时就只剩时间）。</summary>
+    /// <summary>尾注：相对时间，后面跟评论的 IP 属地（没有 IP 时只剩时间）。</summary>
     public string Meta { get; set; }
 
     /// <summary>没有头像时 PersonPicture 摆的字。</summary>
@@ -352,7 +352,7 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
         }
 
         _expanding = true;
-        ExpandLabel = "正在取回复…";
+        ExpandLabel = "正在加载";
         return true;
     }
 

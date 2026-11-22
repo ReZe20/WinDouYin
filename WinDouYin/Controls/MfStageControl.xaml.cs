@@ -807,6 +807,7 @@ public sealed partial class MfStageControl : UserControl
     private ViewModels.CommentRowViewModel? _replyRootRow;
     private ViewModels.CommentReplyRowViewModel? _replyToReply;
     private string _replyToName = string.Empty;
+    private string _replyToText = string.Empty;
 
     /// <summary>指针下正指着的那条（指着就按住不动），以及它被冻住时的左沿。</summary>
     private DanmakuRun? _hoverRun;
@@ -9713,7 +9714,7 @@ public sealed partial class MfStageControl : UserControl
 
         if (reset)
         {
-            SetCommentStatus("正在取评论…");
+            SetCommentStatus("正在加载");
         }
 
         try
@@ -9751,7 +9752,7 @@ public sealed partial class MfStageControl : UserControl
                 CommentRows.Add(new ViewModels.CommentRowViewModel(
                     c.Author.Length > 0 ? c.Author : "抖音用户",
                     c.Text,
-                    CommentMeta(c.CreateTime),
+                    CommentMeta(c.CreateTime, c.IpLabel),
                     c.Id,
                     c.Avatar,
                     c.ReplyTotal,
@@ -9785,7 +9786,17 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>评论尾注：相对时间（赞数与"赞过没有"在尾注右边那颗心+数字里）。</summary>
-    private static string CommentMeta(int createTime) => RelativeTime.Format(createTime);
+    private static string CommentMeta(int createTime, string ipLabel)
+    {
+        string time = RelativeTime.Format(createTime);
+        string ip = ipLabel.Trim();
+        if (ip.Length == 0)
+        {
+            return time;
+        }
+
+        return time.Length > 0 ? time + " · " + ip : ip;
+    }
 
     /// <summary>
     /// 一级评论底下那颗"展开N条回复"：再点一次收起。
@@ -9942,7 +9953,7 @@ public sealed partial class MfStageControl : UserControl
             var vm = new ViewModels.CommentReplyRowViewModel(
                 r.Author.Length > 0 ? r.Author : "抖音用户",
                 r.Text,
-                CommentMeta(r.CreateTime),
+                CommentMeta(r.CreateTime, r.IpLabel),
                 r.Id,
                 row,
                 r.Avatar,
@@ -10571,6 +10582,7 @@ public sealed partial class MfStageControl : UserControl
         _replyRootRow = row;
         _replyToReply = null;
         _replyToName = row.Author;
+        _replyToText = ReplyPreviewOf(row.Text, row.Images.Count > 0, row.Sticker is not null);
         UpdateReplyHint();
         CommentInput.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
     }
@@ -10592,6 +10604,7 @@ public sealed partial class MfStageControl : UserControl
         _replyRootRow = reply.Owner;
         _replyToReply = reply;
         _replyToName = reply.Author;
+        _replyToText = ReplyPreviewOf(reply.Text, reply.Images.Count > 0, reply.Sticker is not null);
         UpdateReplyHint();
         CommentInput.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
     }
@@ -10604,6 +10617,7 @@ public sealed partial class MfStageControl : UserControl
         _replyRootRow = null;
         _replyToReply = null;
         _replyToName = string.Empty;
+        _replyToText = string.Empty;
         UpdateReplyHint();
     }
 
@@ -10611,8 +10625,25 @@ public sealed partial class MfStageControl : UserControl
     {
         bool hasTarget = _replyRootRow is not null;
         CommentReplyToPanel.Visibility = hasTarget ? Visibility.Visible : Visibility.Collapsed;
-        CommentReplyToText.Text = hasTarget ? $"回复 @{_replyToName}" : string.Empty;
+        CommentReplyToName.Text = hasTarget ? $"回复 @{_replyToName}" : string.Empty;
+        CommentReplyToText.Text = hasTarget ? _replyToText : string.Empty;
         CommentInput.PlaceholderText = hasTarget ? $"回复 {_replyToName}…" : "发一条评论…";
+    }
+
+    private static string ReplyPreviewOf(string text, bool hasImages, bool hasSticker)
+    {
+        string body = text.Trim();
+        if (body.Length > 0)
+        {
+            return body;
+        }
+
+        if (hasSticker)
+        {
+            return "[表情包]";
+        }
+
+        return hasImages ? "[图片]" : "原评论";
     }
 
     /// <summary>点了评论里的图片/表情包（一级卡上的按钮）：按原图地址弹大图。</summary>
@@ -10877,7 +10908,10 @@ public sealed partial class MfStageControl : UserControl
     // 表情包不传任何东西，正文拼 sticker_* 七枚，且带贴纸时 text 留空（网页版亦然）。
     // 网页版一条评论只带一张图，这里跟着它走：已经有一枚待发时，再选就顶掉它。
 
-    private static readonly string[] CommentImageExt = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"];
+    // 发图钮的文件筛选（2026-11-22 用户指定）：png / webp / jpeg / pjpeg / bmp / jpg。
+    // 拖拽与剪贴板文件也共用这张表；BMP 会在待发条那一步转成 JPEG（comment/publish 不认 BMP）。
+    private static readonly string[] CommentImageExt = [".png", ".webp", ".jpeg", ".pjpeg", ".bmp", ".jpg"];
+    private const string CommentImageExtLabel = "png / webp / jpeg / pjpeg / bmp / jpg";
 
     private byte[]? _commentPendingBytes;
     private string _commentPendingName = string.Empty;
@@ -10963,7 +10997,7 @@ public sealed partial class MfStageControl : UserControl
         {
             if (!view.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
             {
-                Toast("拖进来的不是能发的图片（收 jpg / png / gif / webp / bmp）");
+                Toast($"拖进来的不是能发的图片（收 {CommentImageExtLabel}）");
                 return;
             }
 
@@ -10977,7 +11011,7 @@ public sealed partial class MfStageControl : UserControl
                 }
             }
 
-            Toast("拖进来的不是能发的图片（收 jpg / png / gif / webp / bmp）");
+            Toast($"拖进来的不是能发的图片（收 {CommentImageExtLabel}）");
         }
         catch (Exception ex)
         {
@@ -11236,19 +11270,25 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _textOnlyArmed = false;     // 换了一张图，上一张留下的"只发文字"弦就作废
-        // 兜底（2026-10-28 补全）：超大图与剪贴板位图（进来是 BMP 字节）先本地重编码成 JPEG 再上，
-        // 而不是弹一句"发不了"就完事——bmp 这一枚 comment/publish 不认，截图直接粘必然发不出去。
-        bool bitmapFromClipboard = data.Length > 1 && data[0] == (byte)'B' && data[1] == (byte)'M';
-        if (data.Length > CommentImageSoftMaxBytes || bitmapFromClipboard)
+        // 兜底（2026-10-28 补全）：超大图与 BMP 先本地重编码成 JPEG 再上。
+        // BMP 必须转（comment/publish 不认 BMP）；转不出来就明确拒发，别把原 BMP 直接送进上传链。
+        bool isBmp = data.Length > 1 && data[0] == (byte)'B' && data[1] == (byte)'M';
+        if (data.Length > CommentImageSoftMaxBytes || isBmp)
         {
-            (byte[] shrunk, uint edge) = await CommentShrinkAsync(data);
-            if (shrunk.Length < data.Length)
+            (byte[] shrunk, uint edge) = await CommentShrinkAsync(data, forceJpeg: isBmp);
+            if (isBmp && edge == 0)
+            {
+                Toast("这张 BMP 无法转换成可发送的图片，换一张试试");
+                return;
+            }
+
+            if (edge > 0)
             {
                 MfLog.Write($"app: 评论图重编码 {data.Length / 1024}KB → {shrunk.Length / 1024}KB"
                     + $"（最长边 {edge} · {name}）");
                 data = shrunk;
                 name = Path.GetFileNameWithoutExtension(name) + ".jpg";
-                bitmapFromClipboard = false;
+                isBmp = false;
             }
         }
 
@@ -11256,7 +11296,7 @@ public sealed partial class MfStageControl : UserControl
         {
             // 阶梯全走完还是压不进硬上限（多半是压根解不开的图）：如实说清楚差多少，别让人以为按了没反应
             Toast($"图片太大（{data.Length / 1024 / 1024}MB，上限 {CommentImageHardMaxBytes / 1024 / 1024}MB），"
-                + (bitmapFromClipboard ? "这种剪贴板位图本机也解不动" : "本机压不动它") + "，换一张试试");
+                + "本机压不动它，换一张试试");
             return;
         }
 
@@ -11293,8 +11333,10 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>
     /// 沿阶梯往下压，压进 <see cref="CommentImageSoftMaxBytes"/> 就收手；一路都压不动就回最小的那枚
     /// （调用方自己拿硬上限判该不该拒）。解不开图时原样退回，字节数不变。
+    /// <paramref name="forceJpeg"/> 只给 BMP 用：服务端不认 BMP，哪怕 JPEG 比原文件大也要换；
+    /// 一张都没编码成功时 <c>Edge</c> 仍是 0，调用方据此拒发。
     /// </summary>
-    private static async Task<(byte[] Data, uint Edge)> CommentShrinkAsync(byte[] data)
+    private static async Task<(byte[] Data, uint Edge)> CommentShrinkAsync(byte[] data, bool forceJpeg = false)
     {
         byte[] best = data;
         uint bestEdge = 0;
@@ -11306,7 +11348,7 @@ public sealed partial class MfStageControl : UserControl
                 break;      // 解不开/编不出：再退档也没意义
             }
 
-            if (shot.Length < best.Length)
+            if ((forceJpeg && bestEdge == 0) || shot.Length < best.Length)
             {
                 (best, bestEdge) = (shot, edge);
             }

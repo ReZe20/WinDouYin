@@ -38,6 +38,22 @@ public static class ImRecentStickerStore
     private static List<Entry>? _entries;
     private static bool _loaded;
     private static bool _saveScheduled;
+    private static long _revision;
+
+    /// <summary>
+    /// 账本内容版本：换号或记一枚就往前走。面板用它判断缓存的整组格子能不能原样复用，
+    /// 不必每次开「最近」都重建 BitmapImage 与动图控件。
+    /// </summary>
+    public static long Revision
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return _revision;
+            }
+        }
+    }
 
     /// <summary>一枚最近发过的表情包；<see cref="AtUnixMs"/> 只用来排新旧。</summary>
     public sealed record Entry(
@@ -71,6 +87,7 @@ public static class ImRecentStickerStore
             _accountKey = key;
             _entries = null;
             _loaded = false;
+            _revision++;
         }
     }
 
@@ -93,6 +110,7 @@ public static class ImRecentStickerStore
                 items.RemoveAt(items.Count - 1);
             }
 
+            _revision++;
             ScheduleSaveLocked();
         }
     }

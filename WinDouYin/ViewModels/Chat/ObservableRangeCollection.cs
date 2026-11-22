@@ -10,6 +10,35 @@ namespace WinDouYin.ViewModels.Chat;
 /// </summary>
 public sealed class ObservableRangeCollection<T> : ObservableCollection<T>
 {
+    /// <summary>
+    /// 整批换内容只发一条 Reset。原先 <c>Clear()</c> 后再逐项 <c>Add</c>，
+    /// ItemsRepeater 会为每一项各刷一次布局；最近贴纸这种十几格的页面，
+    /// 一次切换就能叠出十几次无效 measure。
+    /// </summary>
+    public void ReplaceAll(IReadOnlyList<T> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+
+        CheckReentrancy();
+        if (Items is List<T> list)
+        {
+            list.Clear();
+            list.AddRange(items);
+        }
+        else
+        {
+            Items.Clear();
+            foreach (T item in items)
+            {
+                Items.Add(item);
+            }
+        }
+
+        OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
+        OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+    }
+
     public void InsertRange(int index, IReadOnlyList<T> items)
     {
         ArgumentNullException.ThrowIfNull(items);

@@ -53,6 +53,7 @@ public static class CommentVoteLevel
 
 /// <summary>
 /// 一条一级评论。<see cref="CreateTime"/> 是 unix 秒，相对时间由界面自己格式化（别在这儿拼字）。
+/// <see cref="IpLabel"/> 是回包顶层的裸地区（如“黑龙江”），由界面拼在时间后面。
 /// 带图或带表情包的评论正文可能**是空串**，所以判"这条有没有内容"不能只看 <see cref="Text"/>。
 /// <see cref="Status"/> 是官方那条评论状态（1 正常）；分享门控照官方：<c>![5,1].includes(status)</c>
 /// 之外的（如 5 已删）提示"此评论不支持分享"。报文没带时按 1。
@@ -63,7 +64,7 @@ public sealed record CommentItem(
     IReadOnlyList<CommentImageItem>? Images = null, CommentStickerItem? Sticker = null,
     bool Liked = false, bool Buried = false, int Status = 1, string AuthorUid = "", string AuthorSecUid = "",
     IReadOnlyList<CommentMentionItem>? Mentions = null,
-    IReadOnlyList<ReplyItem>? ReplyPreview = null);
+    IReadOnlyList<ReplyItem>? ReplyPreview = null, string IpLabel = "");
 
 /// <summary>
 /// 一页评论。<see cref="Cursor"/> 是下一页要传回的游标；
@@ -73,14 +74,15 @@ public sealed record CommentPage(IReadOnlyList<CommentItem> Items, long Cursor, 
 
 /// <summary>
 /// 一条二级评论（回复）。与一级同形，另带 <see cref="ReplyToId"/>（在回复谁；空=直接回一级）与
-/// <see cref="Level"/>。接口回的是**按时间平铺的一整串**，三级也在里面，靠 reply_to 链在界面侧还原成树。
+/// <see cref="Level"/>。<see cref="IpLabel"/> 同二级回包的 <c>ip_label</c>，可能为空。
+/// 接口回的是**按时间平铺的一整串**，三级也在里面，靠 reply_to 链在界面侧还原成树。
 /// </summary>
 public sealed record ReplyItem(
     string Id, string Author, string Text, int Digg, int CreateTime,
     string Avatar = "", string ReplyToId = "", int Level = 0,
     IReadOnlyList<CommentImageItem>? Images = null, CommentStickerItem? Sticker = null,
     bool Liked = false, bool Buried = false, int Status = 1, string AuthorUid = "", string AuthorSecUid = "",
-    IReadOnlyList<CommentMentionItem>? Mentions = null);
+    IReadOnlyList<CommentMentionItem>? Mentions = null, string IpLabel = "");
 
 /// <summary>
 /// 评论要带的那张图——不是文件，是**直传完换回来的资源号**。

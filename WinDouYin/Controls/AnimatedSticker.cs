@@ -166,7 +166,9 @@ public sealed partial class AnimatedSticker : Grid
     {
         StopPlayer();
         _url = Normalize(url);
-        ApplyFallback(_url);
+        _fallback.Source = null;
+        _fallback.Visibility = Visibility.Collapsed;
+
         if (_url.Length == 0)
         {
             return;
@@ -214,8 +216,8 @@ public sealed partial class AnimatedSticker : Grid
     }
 
     /// <summary>
-    /// 主线程上只挂 UriSource，不在这里同步下载/解码；BitmapImage 自己会按需取首帧。
-    /// 动画 WebP 的首帧兜底只解码到 160px，避免和 Skia 的 320px 解码抢首屏时间。
+    /// 只在 Skia 下载/开图失败时补一张首帧，不再和正常播放并行抢同一地址。
+    /// 主线程上只挂 UriSource；BitmapImage 自己会按需取首帧。
     /// </summary>
     private void ApplyFallback(string url)
     {
@@ -272,6 +274,7 @@ public sealed partial class AnimatedSticker : Grid
             catch
             {
                 data?.Dispose();
+                ApplyFallback(url);
                 StopPlayer();
                 return;
             }
@@ -286,6 +289,7 @@ public sealed partial class AnimatedSticker : Grid
             if (codec is null)
             {
                 data?.Dispose();
+                ApplyFallback(url);
                 StopPlayer();
                 return;
             }
@@ -327,6 +331,7 @@ public sealed partial class AnimatedSticker : Grid
         catch (Exception ex)
         {
             App.Log("动图加载失败 · " + ex.GetType().Name + " · " + ex.Message);
+            ApplyFallback(url);
             StopPlayer();
         }
     }
