@@ -3228,6 +3228,19 @@ public sealed partial class MessagesPanel : UserControl
             return;
         }
 
+        // 惯性滑动中不往视口里插历史行/重启填充：集合一变，虚拟化布局就得重排，
+        // 正好压在用户甩动的帧上。预取只碰后台时间线，不碰 ChatRows，可以继续。
+        if (e.IsIntermediate)
+        {
+            if (viewer.VerticalOffset <= ChatOlderPrefetchThreshold
+                && Messages.CanPrefetchOlder)
+            {
+                _ = PrefetchOlderPageAsync();
+            }
+
+            return;
+        }
+
         if (viewer.VerticalOffset <= ChatOlderTriggerThreshold)
         {
             if (!Messages.CanLoadOlder || _chatViewportPhase == ChatViewportPhase.Following)
@@ -3766,13 +3779,8 @@ public sealed partial class MessagesPanel : UserControl
         FrameworkElement? row = ChatList.GetOrCreateElement(lastIndex) as FrameworkElement;
         if (row is not { ActualHeight: > 0 })
         {
-            ChatList.UpdateLayout();
-            ChatScroll.UpdateLayout();
-            row = ChatList.GetOrCreateElement(lastIndex) as FrameworkElement;
-        }
-
-        if (row is not { ActualHeight: > 0 })
-        {
+            // 不在这里同步 UpdateLayout：最后一行的容器/高度由下一趟布局给出，
+            // 50ms 后的下一拍再精确补偏移即可。强制布局会把整窗测量塞进滚动帧。
             ScrollChatRowIntoView(lastRow, leading: false);
             return false;
         }
@@ -3840,7 +3848,6 @@ public sealed partial class MessagesPanel : UserControl
             _chatJumpTimer.Tick += OnChatJumpTick;
         }
 
-        ChatList.UpdateLayout();   // 先把容器逼出来，第一拍就能量准
         JumpOnce();
         _chatJumpTimer.Start();
     }
@@ -3917,9 +3924,6 @@ public sealed partial class MessagesPanel : UserControl
 
         if (double.IsNaN(_jumpTarget))
         {
-            // 先把前面几拍攒下的 bring-into-view / 布局请求一口气消化掉，再量位置——
-            // 否则居中那一发刚发出去，这些请求才姗姗生效。
-            ChatList.UpdateLayout();
             _jumpTarget = CenterChatRow(item, row, viewer);
             _jumpHolds = 0;
             return;
@@ -4251,6 +4255,8 @@ public sealed partial class ChatBodyTemplateSelector : DataTemplateSelector
 {
     public DataTemplate? TextTemplate { get; set; }
 
+    public DataTemplate? PlainTextTemplate { get; set; }
+
     public DataTemplate? PhotoTemplate { get; set; }
 
     public DataTemplate? StickerTemplate { get; set; }
@@ -4270,6 +4276,7 @@ public sealed partial class ChatBodyTemplateSelector : DataTemplateSelector
 
         return row.Kind switch
         {
+            ChatKind.Text when row.UsesPlainTextBody => PlainTextTemplate ?? TextTemplate!,
             ChatKind.Photo => PhotoTemplate!,
             ChatKind.Sticker => StickerTemplate!,
             ChatKind.Share => ShareTemplate!,

@@ -793,6 +793,8 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     /// </summary>
     public Visibility ReadVisibility { get; private set; } = Visibility.Collapsed;
 
+    public bool ShowRead => ReadVisibility == Visibility.Visible;
+
     /// <summary>「已读」前面那排小头像（单聊 1 枚=对方，群聊最多 3 枚=已读的成员）；槽位空着就不画。</summary>
     public ImageSource? ReadAvatar0 { get; private set; }
 
@@ -828,6 +830,7 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         ReadAvatar1 = a1;
         ReadAvatar2 = a2;
         Notify(nameof(ReadVisibility));
+        Notify(nameof(ShowRead));
         Notify(nameof(ReadText));
         Notify(nameof(ReadAvatar0));
         Notify(nameof(ReadAvatar1));
@@ -870,8 +873,10 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         Notify(nameof(PeerHeaderVisibility));
         Notify(nameof(MineHeaderVisibility));
         Notify(nameof(MineAvatarVisibility));
+        Notify(nameof(ShowMineAvatar));
         Notify(nameof(PeerNameVisibility));
         Notify(nameof(PeerAvatarVisibility));
+        Notify(nameof(ShowPeerAvatar));
 
         if (visible && _headerInitialized)
         {
@@ -958,12 +963,18 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
 
     public Visibility MineAvatarVisibility { get; private set; } = Visibility.Collapsed;
 
+    public bool ShowPeerAvatar => PeerAvatarVisibility == Visibility.Visible;
+
+    public bool ShowMineAvatar => MineAvatarVisibility == Visibility.Visible;
+
     // ── 多选进行中的这一行状态：模式由 ViewModel 整屏下发（换会话/重铺列表都要重贴），勾选按 server id 记账 ──
     private bool _selectMode;
     private bool _isSelected;
 
     /// <summary>这一行的勾选框露不露：只在多选模式里、且这一行真的可操作时。</summary>
     public Visibility SelectVisibility => _selectMode && CanSelect ? Visibility.Visible : Visibility.Collapsed;
+
+    public bool ShowSelect => SelectVisibility == Visibility.Visible;
 
     /// <summary>勾上了没（勾选框的 IsChecked 走 OneWay 读它，改动由 <see cref="SetSelected"/> 抬 PropertyChanged）。</summary>
     public bool IsSelected => _isSelected;
@@ -980,6 +991,8 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         _selectMode = on;
         Notify(nameof(PeerAvatarVisibility));
         Notify(nameof(SelectVisibility));
+        Notify(nameof(ShowPeerAvatar));
+        Notify(nameof(ShowSelect));
     }
 
     public void SetSelected(bool on)
@@ -1054,6 +1067,8 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     /// <summary>还在等发送回执：时间那行换成 ProgressRing。</summary>
     public Visibility SendingVisibility { get; }
 
+    public bool ShowSending => SendingVisibility == Visibility.Visible;
+
     public ImageSource? Avatar { get; private set; }
 
     public string AvatarInitials { get; private set; }
@@ -1106,6 +1121,12 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     }
 
     public string Text { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// 没有 <c>[</c> 就不可能有官方表情码；这一行走轻量 TextBlock，不再建
+    /// RichTextBlock/Paragraph/Run 那一套。带括号的文本仍走 EmojiText 保证表情可画。
+    /// </summary>
+    public bool UsesPlainTextBody => Kind == ChatKind.Text && Text.IndexOf('[') < 0;
 
     public Visibility TextVisibility { get; private set; } = Visibility.Collapsed;
 
@@ -2375,7 +2396,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
     public ObservableCollection<MessageRow> Rows { get; } = [];
 
-    public ObservableCollection<ChatMessageRow> ChatRows { get; } = [];
+    public ObservableRangeCollection<ChatMessageRow> ChatRows { get; } = [];
 
     public MessagesViewModel()
     {
@@ -3004,10 +3025,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 _chatRenderFromOlderPage = false;
             }
 
-            for (int i = 0; i < added.Count; i++)
-            {
-                ChatRows.Insert(i, added[i]);
-            }
+            ChatRows.InsertRange(0, added);
 
             if (added.Count > 0 && ChatRows.Count > added.Count)
             {

@@ -316,7 +316,9 @@
                       Width="32"
                       Height="32"
                       VerticalAlignment="Top">
-                    <PersonPicture Width="32"
+                    <PersonPicture x:Name="PeerAvatar"
+                                   x:Load="{x:Bind ShowPeerAvatar, Mode=OneWay}"
+                                   Width="32"
                                    Height="32"
                                    VerticalAlignment="Top"
                                    Visibility="{x:Bind PeerAvatarVisibility, Mode=OneWay}"
@@ -325,7 +327,9 @@
                                    Loaded="OnChatAvatarLoaded"
                                    DataContextChanged="OnChatAvatarDataContextChanged"
                                    Initials="{x:Bind AvatarInitials, Mode=OneWay}" />
-                    <CheckBox Width="32"
+                    <CheckBox x:Name="SelectBox"
+                              x:Load="{x:Bind ShowSelect, Mode=OneWay}"
+                              Width="32"
                               Height="32"
                               MinWidth="0"
                               Padding="0"
@@ -606,7 +610,9 @@
                     <!-- 「已读」：官方只在自己发出的最后那一条下面挂一行 12px 灰字，前面带读者的头像
                          （单聊 1 枚=对方；群聊最多 3 枚=已读的成员）。整行可点，点开上方弹读者账号表。
                          读是事后盖的章，必须 OneWay（OneTime 会钉在建行那一刻的收起状态）。 -->
-                    <Button Style="{StaticResource ChatQuoteStyle}"
+                    <Button x:Name="ReadStamp"
+                            x:Load="{x:Bind ShowRead, Mode=OneWay}"
+                            Style="{StaticResource ChatQuoteStyle}"
                             HorizontalAlignment="{x:Bind AttachmentAlign}"
                             Tag="{x:Bind}"
                             Click="OnReadClick"
@@ -636,14 +642,18 @@
                         </StackPanel>
                     </Button>
                     <!-- 发送中：占时间那一行的位置（自己那条贴右），回执到了换回时间。 -->
-                    <ProgressRing Width="12"
+                    <ProgressRing x:Name="SendingRing"
+                                  x:Load="{x:Bind ShowSending, Mode=OneWay}"
+                                  Width="12"
                                   Height="12"
                                   IsActive="True"
                                   HorizontalAlignment="{x:Bind AttachmentAlign}"
                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                   Visibility="{x:Bind SendingVisibility}" />
                 </StackPanel>
-                <PersonPicture Grid.Column="2"
+                <PersonPicture x:Name="MineAvatar"
+                               x:Load="{x:Bind ShowMineAvatar, Mode=OneWay}"
+                               Grid.Column="2"
                                Width="32"
                                Height="32"
                                VerticalAlignment="Top"
@@ -673,6 +683,47 @@
                                    FontSize="14"
                                    LineHeight="20"
                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <Button Style="{StaticResource ChatQuoteStyle}"
+                            HorizontalAlignment="Left"
+                            Visibility="{x:Bind QuoteVisibility, Mode=OneWay}"
+                            Tag="{x:Bind}"
+                            Click="OnQuoteClick"
+                            x:Uid="Messages_JumpToReply"
+                            ToolTipService.ToolTip="{x:Bind QuoteText, Mode=OneWay}">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="2" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                    CornerRadius="1" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{x:Bind QuoteText, Mode=OneWay}"
+                                       FontSize="12"
+                                       TextWrapping="Wrap"
+                                       MaxLines="2"
+                                       TextTrimming="CharacterEllipsis"
+                                       TextAlignment="Left"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Grid>
+                    </Button>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <!-- 纯文字行：不含表情码时不建 RichTextBlock/EmojiText，只留同形状的 TextBlock 气泡。 -->
+        <DataTemplate x:Key="ChatTextPlainBodyTemplate" x:DataType="vm:ChatMessageRow">
+            <Border Style="{StaticResource ChatBodyCardStyle}"
+                    HorizontalAlignment="{x:Bind AttachmentAlign}"
+                    Visibility="{x:Bind BodyCardVisibility}">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="{x:Bind Text}"
+                               Visibility="{x:Bind TextVisibility}"
+                               TextWrapping="Wrap"
+                               IsTextSelectionEnabled="True"
+                               FontSize="14"
+                               LineHeight="20"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                     <Button Style="{StaticResource ChatQuoteStyle}"
                             HorizontalAlignment="Left"
                             Visibility="{x:Bind QuoteVisibility, Mode=OneWay}"
@@ -1026,6 +1077,7 @@
 
         <controls:ChatBodyTemplateSelector x:Key="ChatBodyTemplateSelector"
                                            TextTemplate="{StaticResource ChatTextBodyTemplate}"
+                                           PlainTextTemplate="{StaticResource ChatTextPlainBodyTemplate}"
                                            PhotoTemplate="{StaticResource ChatPhotoBodyTemplate}"
                                            StickerTemplate="{StaticResource ChatStickerBodyTemplate}"
                                            ShareTemplate="{StaticResource ChatShareBodyTemplate}"
@@ -1046,7 +1098,9 @@
                       Width="32"
                       Height="32"
                       VerticalAlignment="Top">
-                    <PersonPicture Width="32"
+                    <PersonPicture x:Name="PeerAvatar"
+                                   x:Load="{x:Bind ShowPeerAvatar, Mode=OneWay}"
+                                   Width="32"
                                    Height="32"
                                    VerticalAlignment="Top"
                                    Visibility="{x:Bind PeerAvatarVisibility, Mode=OneWay}"
@@ -1055,7 +1109,9 @@
                                    Loaded="OnChatAvatarLoaded"
                                    DataContextChanged="OnChatAvatarDataContextChanged"
                                    Initials="{x:Bind AvatarInitials, Mode=OneWay}" />
-                    <CheckBox Width="32"
+                    <CheckBox x:Name="SelectBox"
+                              x:Load="{x:Bind ShowSelect, Mode=OneWay}"
+                              Width="32"
                               Height="32"
                               MinWidth="0"
                               Padding="0"
@@ -1086,7 +1142,9 @@
                                HorizontalAlignment="{x:Bind AttachmentAlign}"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                    <Button Style="{StaticResource ChatQuoteStyle}"
+                    <Button x:Name="ReadStamp"
+                            x:Load="{x:Bind ShowRead, Mode=OneWay}"
+                            Style="{StaticResource ChatQuoteStyle}"
                             HorizontalAlignment="{x:Bind AttachmentAlign}"
                             Tag="{x:Bind}"
                             Click="OnReadClick"
@@ -1115,14 +1173,18 @@
                                        VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
-                    <ProgressRing Width="12"
+                    <ProgressRing x:Name="SendingRing"
+                                  x:Load="{x:Bind ShowSending, Mode=OneWay}"
+                                  Width="12"
                                   Height="12"
                                   IsActive="True"
                                   HorizontalAlignment="{x:Bind AttachmentAlign}"
                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                   Visibility="{x:Bind SendingVisibility}" />
                 </StackPanel>
-                <PersonPicture Grid.Column="2"
+                <PersonPicture x:Name="MineAvatar"
+                               x:Load="{x:Bind ShowMineAvatar, Mode=OneWay}"
+                               Grid.Column="2"
                                Width="32"
                                Height="32"
                                VerticalAlignment="Top"

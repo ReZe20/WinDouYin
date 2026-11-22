@@ -467,11 +467,13 @@ public sealed partial class ChatVirtualizingStackLayout : VirtualizingLayout
 
         index = Math.Clamp(index, 0, state.Heights.Count);
         double estimate = state.EstimatedHeight;
-        for (int i = 0; i < count; i++)
-        {
-            state.Heights.Insert(index + i, double.NaN);
-            state.Estimates.Insert(index + i, estimate);
-        }
+        double[] heights = new double[count];
+        Array.Fill(heights, double.NaN);
+        state.Heights.InsertRange(index, heights);
+
+        double[] estimates = new double[count];
+        Array.Fill(estimates, estimate);
+        state.Estimates.InsertRange(index, estimates);
 
         state.PrefixDirty = true;
     }
