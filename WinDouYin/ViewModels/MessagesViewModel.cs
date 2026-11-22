@@ -587,6 +587,7 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     private ChatImageQueue _imageQueue;
     private string _avatarUrl = string.Empty;
     private bool _avatarStarted;
+    private bool _headerInitialized;
 
     /// <param name="showSenderName">这一条要不要出头像与名字：换人或隔了 5 分钟以上才出。</param>
     /// <param name="quoteSender">被引用那条的昵称兜底（f18 里 nickname 缺失时由调用方按 uid 认）。</param>
@@ -659,20 +660,21 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
             && message.ConversationId.Length > 0
             && message.ConversationId != conversation.Id;
         SenderName = foreignConv && mergeNick.Length > 0 ? mergeNick : ownName;
-        bool header = !IsSystem && showSenderName;
-        SetHeaderShown(header);
 
         string incomingAvatar = IsGroup
             ? sender?.AvatarUrl ?? string.Empty
             : conversation.AvatarUrl;
-        _avatarUrl = header
-            ? IsMine ? Douyin.Feed.MyAvatarUrl : incomingAvatar
-            : string.Empty;
+        // 头像地址与“这一条是不是发言头”分开记：先是非发言头、后因补页变成发言头时，
+        // 仍要有地址可加载。位图仍由 EnsureAvatarLoaded 在真正可见时再建。
+        _avatarUrl = IsMine ? Douyin.Feed.MyAvatarUrl : incomingAvatar;
         Avatar = null;
         string incomingName = IsGroup && sender is not null ? sender.DisplayName : conversation.Title;
         AvatarInitials = IsMine
             ? "我"
             : incomingName.Length > 0 ? incomingName[..1] : IsGroup ? string.Empty : "友";
+        bool header = !IsSystem && showSenderName;
+        SetHeaderShown(header);
+        _headerInitialized = true;
 
         // 引用回复：优先用 f18 里的 nickname，拿不到才用调用方补的名字（我 / 1:1 会话标题 / 群成员）。
         string quoteName = message.ReferSenderName.Length > 0 ? message.ReferSenderName : quoteSender;
@@ -870,6 +872,11 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         Notify(nameof(MineAvatarVisibility));
         Notify(nameof(PeerNameVisibility));
         Notify(nameof(PeerAvatarVisibility));
+
+        if (visible && _headerInitialized)
+        {
+            EnsureAvatarLoaded();
+        }
     }
 
     /// <summary>
@@ -2249,7 +2256,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <summary>
     /// 本地影子库先显之后，后台那一发「首屏补洞」还在飞。它和 2.5 秒轮询、向上翻页都会改
     /// <c>_chatMessages</c>，用一个独立闸门挡开；不复用 <c>_chatLoading</c>——那枚会让
-    /// <c>ChatStatusVisibility</c>/<c>OlderVisibility</c> 误判成「还在等首屏」，而此刻气泡已经可见了。
+    /// <c>ChatStatusVisibility</c>/<c>CanLoadOlder</c> 误判成「还在等首屏」，而此刻气泡已经可见了。
     /// </summary>
     private bool _chatRefreshing;
 
@@ -2264,6 +2271,13 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
     /// <summary>_chatMessages 里前多少条暂时不上屏（窗口左端）。0 = 全量显示。</summary>
     private int _chatRenderStart;
+
+    /// <summary>
+    /// 当前这段没上屏的窗口是不是顶部预取回来的更早页。
+    /// 这种窗口只许在顶部往上翻时小批放行，不能因为用户滚回底部就在头部插行，
+    /// 否则 ItemsRepeater 的内容高度和跟底滚动会互相追。
+    /// </summary>
+    private bool _chatRenderFromOlderPage;
 
     private bool _sending;
     private string _chatStatus = string.Empty;
@@ -2926,11 +2940,25 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     public Visibility ChatStatusVisibility =>
         !_chatLoading && _chatStatus.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-    public Visibility OlderVisibility =>
-        (_hasMore || _chatRenderStart > 0) && !_chatLoading ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>界面滚到顶部时读这一格决定还要不要再补一段历史。</summary>
+    internal bool CanLoadOlder =>
+        (_hasMore || _chatRenderStart > 0)
+        && !_chatLoading
+        && !_chatRefreshing;
+
+    /// <summary>服务端还有更早页，且本地窗口已经全部放完，可以在接近顶部时先预取。</summary>
+    internal bool CanPrefetchOlder =>
+        _hasMore
+        && _chatRenderStart == 0
+        && !_chatLoading
+        && !_loadingOlder
+        && !_chatRefreshing;
 
     /// <summary>还没上屏的更早行数（0 = 本地这一页已经全铺开）。</summary>
     internal int ChatRenderRemaining => _chatRenderStart;
+
+    /// <summary>滚回底部时要不要继续放行首屏本地窗口（预取旧页不算）。</summary>
+    internal bool CanRevealAtBottom => _chatRenderStart > 0 && !_chatRenderFromOlderPage;
 
     /// <summary>
     /// 分批放行更早的本地行：界面用一个短间隔定时器每次叫几条，避免 50 条一次性
@@ -2971,6 +2999,11 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             }
 
             _chatRenderStart = from;
+            if (_chatRenderStart == 0)
+            {
+                _chatRenderFromOlderPage = false;
+            }
+
             for (int i = 0; i < added.Count; i++)
             {
                 ChatRows.Insert(i, added[i]);
@@ -3622,6 +3655,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             _chatUsers.Clear();
             ChatRows.Clear();
             _chatRenderStart = 0;
+            _chatRenderFromOlderPage = false;
         }
 
         ResetGroupMembers(row.Conversation);
@@ -3710,8 +3744,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _olderCursor = local.Min(static m => m.SortUs);
         _hasMore = range?.HasMore ?? true;   // 没记过区间就先放行「加载更早」，让后台那一发去校准
         // 先铺最新 10 条，剩下的 40 条由界面按 50ms 一拍、每拍 4 条慢慢放行；
-        // 用户往上翻时暂停放行，视口不会被 KeepLastItemInView 拽回底部。
+        // 用户往上翻时暂停放行；ItemsRepeater 没有自动跟底，由界面在贴底时手动守住。
         _chatRenderStart = anchorSortUs > 0 ? 0 : Math.Max(0, local.Count - ChatInitialRowCount);
+        _chatRenderFromOlderPage = false;
         await PrepareChatJsonAsync(local);
         if (WorkStale(gen, "本地聊天JSON预解析", startedAt)
             || _chat is null || !string.Equals(_chat.Id, conversationId, StringComparison.Ordinal))
@@ -4274,7 +4309,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// 按搜索命中的 sort 直接向服务端定位一屏。服务端 history 的 f5 是「取 sort 小于游标的
     /// count 条」（<c>RefreshChatFromNetworkAsync</c> 拿 <c>LastSortUs + 10000</c> 取最新一页就是这个语义），
     /// 所以传 <c>anchor + 10000</c>（一条消息的 sort 步长）就拿到「命中那条 + 它之后的 49 条」，
-    /// 那条落在页首——再往前的历史由页顶那颗「查看更早的消息」接着翻。
+    /// 那条落在页首——再往前的历史由聊天列表的顶部自适应分页接着补。
     /// 一发定位，不用从最新一页一页往前翻（那要几十发，每发还过 900ms 取数闸）。
     /// <para>
     /// 铺完就停在这儿：**不启动后台补洞**，那一发拿的是最新一页，会把刚跳到的落点冲掉。
@@ -4344,6 +4379,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             _hasMore = page.HasMore;
             _atHistoryAnchor = true;   // 后面还缺一大段：轮询/补洞不许把最新页接上来
             _chatRenderStart = 0;      // 锚点屏整页都要，不做"先最新再往前补"
+            _chatRenderFromOlderPage = false;
             await PrepareChatJsonAsync(_chatMessages);
             if (WorkStale(gen, "锚点定位（JSON）", startedAt)
                 || refreshGen != _chatRefreshGen
@@ -4663,6 +4699,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             _chatUsers.Clear();
             ChatRows.Clear();
             _chatRenderStart = 0;
+            _chatRenderFromOlderPage = false;
         }
 
         ClearGroupMembers();
@@ -4710,6 +4747,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         ClearGroupMembers();
         ChatRows.Clear();
         _chatRenderStart = 0;
+        _chatRenderFromOlderPage = false;
         Rows.Clear();
         _snapshotApplied = false;
         _dataGen++;   // 在飞的角标预取作废
@@ -4737,50 +4775,77 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         NotifySearchState();
     }
 
-    /// <summary>向上翻一页更早的消息（往 _chatMessages 头部并，重建时间分隔）。</summary>
+    /// <summary>
+    /// 补一段更早的消息（往 _chatMessages 头部并，重建时间分隔）。
+    /// 界面滚到顶部附近时自动调用；搜索命中的引用跳转也会用它继续往前找。
+    /// </summary>
     public async Task LoadOlderAsync()
+    {
+        await LoadOlderCoreAsync(deferVisible: false);
+    }
+
+    /// <summary>
+    /// 顶部自适应分页的预取入口：只把更早一页并进时间线，先藏在当前窗口左侧
+    /// （<see cref="_chatRenderStart"/>），不碰 <see cref="ChatRows"/>。界面随后按小批
+    /// 调 <see cref="RevealOlderChatRowsAsync"/>，避免整页一次性铺进 ListView。
+    /// 返回本次新增的消息条数。
+    /// </summary>
+    internal Task<int> LoadOlderPageAsync() => LoadOlderCoreAsync(deferVisible: true);
+
+    private async Task<int> LoadOlderCoreAsync(bool deferVisible)
     {
         if (_chat is null
             || _chatSession is not { } session
             || _chatLoading || _loadingOlder || _chatRefreshing)
         {
-            return;
+            return 0;
         }
 
-        // 兜底：若某个入口只铺了窗口（_chatRenderStart > 0），第一次点「查看更早」
-        // 先把它整段铺开；正常情况下本地 50 条在进会话时已经全部上屏，
-        // 这一支直接落到下面的服务端翻页。
+        // 兜底：若某个入口只铺了窗口（_chatRenderStart > 0），引用跳转需要一次展开；
+        // 顶部自适应分页则应先让界面按小批放行完，再来取下一页。
         if (_chatRenderStart > 0)
         {
+            if (deferVisible)
+            {
+                return 0;
+            }
+
             _chatRenderStart = 0;
+            _chatRenderFromOlderPage = false;
             await PrepareChatJsonAsync(_chatMessages);
             if (_chat is null)
             {
-                return;
+                return 0;
             }
 
             await RebuildChatRowsAsync();
             NotifyChatState();
-            return;
+            return 0;
         }
 
         if (!_hasMore)
         {
-            return;
+            return 0;
         }
 
-        // 用户再点一次才向服务端翻页；此时本地这一页已经整段铺开。
+        // 本地这一页已经整段铺开，才向服务端翻下一页。
         _chatRenderStart = 0;
-        await PrepareChatJsonAsync(_chatMessages);
-        await RebuildChatRowsAsync();   // 本地还没上屏的那段先露出来，网络那一发失败也不至于一直藏着
+        _chatRenderFromOlderPage = false;
+        if (!deferVisible)
+        {
+            await PrepareChatJsonAsync(_chatMessages);
+            await RebuildChatRowsAsync();   // 本地还没上屏的那段先露出来，网络那一发失败也不至于一直藏着
+        }
+
         _loadingOlder = true;
         NotifyChatState();
+        int added = 0;
         try
         {
             ImMessagePage page = await Douyin.Feed.ImMessagesAsync(_chat, _olderCursor, session.Token);
             if (!ChatSessionCurrent(session.Version, _chat.Id))
             {
-                return;
+                return 0;
             }
 
             foreach (ImMessage message in page.Items)
@@ -4788,7 +4853,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 Remember(message);
             }
 
-            (List<ImMessage> merged, int added) = ChatTimeline.MergeOlder(_chatMessages, page.Items);
+            (List<ImMessage> merged, int inserted) = ChatTimeline.MergeOlder(_chatMessages, page.Items);
+            added = inserted;
             if (added > 0)
             {
                 _chatMessages.Clear();
@@ -4797,31 +4863,51 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
             SeedChatContacts(page.Items);
             Task usersTask = LoadChatUsersAsync(page.Items);
+            Task<IReadOnlyList<EmojiItem>> emojiTask = EnsureEmojisAsync();
             _olderCursor = page.MinSortUs > 0 ? page.MinSortUs : _olderCursor;
             _hasMore = page.HasMore && page.Items.Count > 0;
+
+            if (deferVisible)
+            {
+                // 新页先停在视口左边：ChatRows 仍是原来那些行，滚动位置不动。
+                // 后续每次只 Reveal 几条，让 ItemsRepeater 的虚拟化布局有喘息。
+                _chatRenderStart = Math.Clamp(added, 0, _chatMessages.Count);
+                _chatRenderFromOlderPage = _chatRenderStart > 0;
+                await PrepareChatJsonAsync(page.Items);
+            }
 
             // 气泡里的 [码] 要在建行之前有表情表，否则首开会一直显示字面码。
             // 表是一次运行一份的缓存，取不到就照常出字（不阻塞聊天）；群成员资料与表情表并行取。
             try
             {
-                await EnsureEmojisAsync();
+                await emojiTask;
             }
             catch
             {
             }
 
             await usersTask;
+
+            if (deferVisible)
+            {
+                _chatStatus = _chatMessages.Count == 0 ? "还没有消息" : string.Empty;
+                return added;
+            }
+
             await PrepareChatJsonAsync(_chatMessages);
             await RebuildChatRowsAsync();
             _chatStatus = _chatMessages.Count == 0 ? "还没有消息" : string.Empty;
+            return added;
         }
         catch (OperationCanceledException)
         {
             // 切会话/关聊天窗主动作废。
+            return 0;
         }
         catch (Exception ex)
         {
             _chatStatus = "更早的消息没读回来：" + ex.Message;
+            return 0;
         }
         finally
         {
@@ -6145,6 +6231,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 _chatJsonCache.Clear();
                 _chatMessages.AddRange(page.Items);
                 _chatRenderStart = Math.Max(0, page.Items.Count - ChatInitialRowCount);
+                _chatRenderFromOlderPage = false;
             }
             else
             {
@@ -6156,6 +6243,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 }
 
                 _chatRenderStart = 0;   // 翻更早：整段铺开
+                _chatRenderFromOlderPage = false;
             }
 
             int usersBefore = _chatUsers.Count;
@@ -8114,7 +8202,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         Notify(nameof(ChatPageVisibility));
         Notify(nameof(ChatLoadingVisibility));
         Notify(nameof(ChatStatusVisibility));
-        Notify(nameof(OlderVisibility));
+        Notify(nameof(CanLoadOlder));
         Notify(nameof(ChatTitle));
         Notify(nameof(ChatStreak));
         Notify(nameof(ChatStreakVisibility));

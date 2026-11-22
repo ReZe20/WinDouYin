@@ -1108,9 +1108,6 @@
   <data name="Messages_HistorySearchBox.PlaceholderText" xml:space="preserve">
     <value>对本地历史记录进行搜索</value>
   </data>
-  <data name="Messages_LoadEarlierMessages.Content" xml:space="preserve">
-    <value>查看更早的消息</value>
-  </data>
   <data name="Messages_LoadingChat.Text" xml:space="preserve">
     <value>正在加载聊天记录…</value>
   </data>
