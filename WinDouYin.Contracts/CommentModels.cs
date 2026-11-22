@@ -20,6 +20,22 @@ public sealed record CommentStickerItem(string Url, int Width, int Height);
 public sealed record CommentMentionItem(int Start, int End, string SecUid, string UserId = "");
 
 /// <summary>
+/// 评论输入框 @ 面板里的一个最近联系人（官方 <c>familiar/atlist</c> 的 <c>user_list[]</c>）。
+/// <see cref="RemarkName"/> 与 <see cref="Label"/> 都可能为空；界面优先用备注名作显示名，
+/// 用关系标签/认证文案作副标题。
+/// </summary>
+public sealed record CommentMentionUser(
+    string Uid, string SecUid, string Nickname, string AvatarUrl = "",
+    string RemarkName = "", string Label = "");
+
+/// <summary>
+/// 一页最近 @ 联系人。<see cref="Cursor"/> 是续页游标；<see cref="Ok"/>=false 表示这一发没拿到
+/// 正经 JSON（网络失败/非 200/非零 status_code），界面可以退回本页作者。
+/// </summary>
+public sealed record CommentMentionUserPage(
+    IReadOnlyList<CommentMentionUser> Items, long Cursor, bool HasMore, bool Ok = true);
+
+/// <summary>
 /// 评论的赞/踩动作。官方 <c>comment/digg</c> 的 <c>digg_type</c> 就这四态（2026-10-27 逐字读前端调用点：
 /// 1 赞 / 2 取消赞 / 3 踩 / 4 取消踩），赞与踩互斥——踩上去会把赞顶掉，反过来也一样。
 /// </summary>

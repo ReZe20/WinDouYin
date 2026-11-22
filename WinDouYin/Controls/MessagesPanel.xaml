@@ -2963,6 +2963,9 @@
                               ItemsSource="{x:Bind GroupMemberCVS.View, Mode=OneWay}"
                               ItemTemplate="{StaticResource GroupMemberListItemTemplate}"
                               SelectionMode="None"
+                              IsItemClickEnabled="True"
+                              ItemClick="OnGroupMemberItemClick"
+                              ToolTipService.ToolTip="点击成员进个人主页"
                               Padding="0,4,0,12">
                         <ListView.ItemsPanel>
                             <ItemsPanelTemplate>
