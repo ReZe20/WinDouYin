@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using System.Threading.Channels;
 using WinDouYin.Contracts;
 using WinDouYin.Service;
 using WinDouYin.ViewModels;
@@ -32,19 +33,58 @@ namespace WinDouYin
         private static readonly string StartupLogPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin", "startup.log");
 
-        private static StreamWriter? _startupLog;
+        /// <summary>
+        /// 运行期日志不走 UI 线程：聊天跟底、历史填充每拍都会写一行，原来的同步
+        /// <see cref="StreamWriter.AutoFlush"/> 等于把磁盘 I/O 塞进滚动帧里。
+        /// 队列满了就丢最旧的一行，日志永远不能反过来阻塞界面。
+        /// </summary>
+        private static readonly Channel<string> LogQueue = Channel.CreateBounded<string>(
+            new BoundedChannelOptions(4096)
+            {
+                SingleReader = true,
+                SingleWriter = false,
+                FullMode = BoundedChannelFullMode.DropOldest,
+            });
 
-        /// <summary>启动取证：把每一步落到盘上，不带调试器也能看出停在哪儿。每次启动截断，不留历史。</summary>
+        private static readonly Lazy<Task> LogPump = new(
+            StartLogPump,
+            LazyThreadSafetyMode.ExecutionAndPublication);
+
+        /// <summary>启动取证：把每一步落到盘上，不带调试器也能看出停在哪儿。每次启动截断，不留历史。
+        /// 这里只入队，真正的文件写入在 <see cref="LogPump"/> 那一条后台任务上。</summary>
         internal static void Log(string message)
         {
             try
             {
-                _startupLog ??= CreateWriter();
-                _startupLog.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff") + "  " + message);
+                _ = LogPump.Value;
+                LogQueue.Writer.TryWrite(DateTime.Now.ToString("HH:mm:ss.fff") + "  " + message);
             }
             catch
             {
                 // 日志写不下去不算事
+            }
+        }
+
+        private static Task StartLogPump() => Task.Run(RunLogPumpAsync);
+
+        private static async Task RunLogPumpAsync()
+        {
+            StreamWriter? writer = null;
+            try
+            {
+                writer = CreateWriter();
+                await foreach (string line in LogQueue.Reader.ReadAllAsync())
+                {
+                    writer.WriteLine(line);
+                }
+            }
+            catch
+            {
+                // 日志写不下去不算事
+            }
+            finally
+            {
+                writer?.Dispose();
             }
         }
 
