@@ -1993,16 +1993,15 @@ public enum StickerSource
 public sealed partial class StickerItem : INotifyPropertyChanged
 {
     private bool _isFavorite;
+    private ImageSource? _image;
+    private bool _imageLoaded;
 
     public StickerItem(ImSticker sticker, bool isFavorite)
     {
         Sticker = sticker;
         _isFavorite = isFavorite;
-        // 动图格交给 AnimatedSticker；这里连静图都不解，免得面板一开就为每条动图
-        // 多压一张首帧位图，且那张图本来也不会被显示。
         bool animated = sticker.Animated && sticker.AnimateUrl.Length > 0;
         AnimationUrl = animated ? sticker.AnimateUrl : string.Empty;
-        Image = animated ? null : MessageRow.ImageOf(sticker.Url);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -2029,14 +2028,31 @@ public sealed partial class StickerItem : INotifyPropertyChanged
     /// <summary>覆写名变了之后叫一声：同一枚表情可以同时摆在收藏/热门/最近好几格，每一格都要重读。</summary>
     public void RefreshName() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DisplayName)));
 
-    public ImageSource? Image { get; }
+    /// <summary>
+    /// 静图等格子真正实例化时才取；构造整页数据只算 id/url，不会把十几枚图一起塞进解码队列。
+    /// 动图恒为 null，由 AnimatedSticker 独占那条播放链。
+    /// </summary>
+    public ImageSource? Image
+    {
+        get
+        {
+            if (_imageLoaded)
+            {
+                return _image;
+            }
+
+            _imageLoaded = true;
+            if (AnimationUrl.Length == 0)
+            {
+                _image = MessageRow.ImageOf(Sticker.Url);
+            }
+
+            return _image;
+        }
+    }
 
     /// <summary>动图那一档的直链；空串＝这格走静图。</summary>
     public string AnimationUrl { get; }
-
-    public Visibility AnimatedVisibility => AnimationUrl.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-
-    public Visibility StaticVisibility => AnimationUrl.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
 
     public bool IsFavorite
     {
@@ -2375,7 +2391,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     }
 
     private IReadOnlyList<ImSticker> _stickers = [];
-    private readonly ObservableCollection<StickerItem> _stickerItems = [];
+    private readonly ObservableRangeCollection<StickerItem> _stickerItems = [];
+    private IReadOnlyList<StickerItem> _recentStickerView = [];
+    private long _recentStickerRevision = -1;
     private Task<IReadOnlyList<ImSticker>>? _stickerTask;
     private Task<IReadOnlyList<EmojiItem>>? _emojiTask;
 
@@ -2433,7 +2451,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     }
 
     /// <summary>表情包面板当前这一页的格子（最近/收藏/热门/搜索结果共用）。</summary>
-    public ObservableCollection<StickerItem> StickerItems => _stickerItems;
+    public ObservableRangeCollection<StickerItem> StickerItems => _stickerItems;
 
     public string StickerStatus => _stickerStatus;
 
@@ -4683,10 +4701,16 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     }
 
     /// <summary>收起聊天窗回会话列表（数据留在 Rows，不重新拉）。</summary>
-    public void CloseChat()
+    /// <param name="allowDormant">
+    /// 只有退出时视口确实在底部，才允许保留这一屏的 ChatRows 供重进复用。
+    /// 在历史中间退出还复用旧集合，重进时 ItemsRepeater 会把旧 VerticalOffset
+    /// 一起带回来，和“进会话贴底”互相抢，表现就是频闪。
+    /// </param>
+    public void CloseChat(bool allowDormant = true)
     {
         string closedChatId = _chat?.Id ?? string.Empty;
-        bool keepDormant = closedChatId.Length > 0
+        bool keepDormant = allowDormant
+            && closedChatId.Length > 0
             && !_sending
             && _pendingMessage is null
             && !_chatLoading
@@ -5281,7 +5305,16 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             switch (pane)
             {
                 case StickerSource.Recent:
-                    FillStickerItems(LocalRecentStickers(), allFavorite: false);
+                    IReadOnlyList<StickerItem> recent = RecentStickerView();
+                    if (!SameStickerView(_stickerItems, recent))
+                    {
+                        _stickerItems.ReplaceAll(recent);
+                    }
+                    else
+                    {
+                        RefreshStickerFavorites(recent);
+                    }
+
                     if (_stickerItems.Count == 0)
                     {
                         _stickerStatus = "还没有最近用过的表情包";
@@ -5313,7 +5346,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                     if (_searchKeyword.Length == 0)
                     {
                         _stickerItems.Clear();
-                        _stickerStatus = "输入关键词，搜官方表情包或你自己起的名字";
+                        _stickerStatus = "请在输入框中进行搜索";
                     }
                     else
                     {
@@ -5952,14 +5985,82 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _searchHasMore = page.HasMore;
         if (_stickerItems.Count == 0)
         {
-            _stickerStatus = "没搜到「" + _searchKeyword + "」";
+            _stickerStatus = "未搜索到相关内容";
         }
     }
 
     private void FillStickerItems(IReadOnlyList<ImSticker> list, bool allFavorite)
     {
-        _stickerItems.Clear();
-        AppendStickerItems(list, allFavorite);
+        AddStickerCatalog(list);
+        var known = new HashSet<string>(StringComparer.Ordinal);
+        var items = new List<StickerItem>(list.Count);
+        foreach (ImSticker sticker in list)
+        {
+            if (sticker.Id.Length > 0 && !known.Add(sticker.Id))
+            {
+                continue;
+            }
+
+            items.Add(new StickerItem(
+                sticker,
+                allFavorite || Douyin.Feed.IsImStickerFavorite(sticker.Id)));
+        }
+
+        _stickerItems.ReplaceAll(items);
+    }
+
+    /// <summary>
+    /// 「最近」整组格子的缓存。账本内容没变就复用原来的 <see cref="StickerItem"/>，
+    /// 图片对象和已下载资源都跟着留下来；仅把收藏态按当前号重新对一遍。
+    /// </summary>
+    private IReadOnlyList<StickerItem> RecentStickerView()
+    {
+        long revision = ImRecentStickerStore.Revision;
+        if (_recentStickerRevision == revision)
+        {
+            RefreshStickerFavorites(_recentStickerView);
+            return _recentStickerView;
+        }
+
+        IReadOnlyList<ImSticker> stickers = LocalRecentStickers();
+        AddStickerCatalog(stickers);
+        var items = new StickerItem[stickers.Count];
+        for (int i = 0; i < stickers.Count; i++)
+        {
+            ImSticker sticker = stickers[i];
+            items[i] = new StickerItem(sticker, Douyin.Feed.IsImStickerFavorite(sticker.Id));
+        }
+
+        _recentStickerView = items;
+        _recentStickerRevision = revision;
+        return items;
+    }
+
+    private static bool SameStickerView(
+        IReadOnlyList<StickerItem> current, IReadOnlyList<StickerItem> cached)
+    {
+        if (current.Count != cached.Count)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < cached.Count; i++)
+        {
+            if (!ReferenceEquals(current[i], cached[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static void RefreshStickerFavorites(IReadOnlyList<StickerItem> items)
+    {
+        foreach (StickerItem item in items)
+        {
+            item.IsFavorite = Douyin.Feed.IsImStickerFavorite(item.Id);
+        }
     }
 
     private void AppendStickerItems(IReadOnlyList<ImSticker> list, bool allFavorite)

@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -11,6 +10,7 @@ using Windows.System;
 using WinDouYin.Contracts;
 using WinDouYin.Service;
 using WinDouYin.ViewModels;
+using WinDouYin.ViewModels.Chat;
 
 namespace WinDouYin.Controls;
 
@@ -34,6 +34,8 @@ public sealed partial class CommentEmojiPicker : UserControl
 
     private bool _emojiBuilt;
     private bool _loading;
+    private IReadOnlyList<StickerItem> _recentView = [];
+    private long _recentRevision = -1;
     private SelectorBarItem? _renderedTab;
     private bool _pickerSetting;
     private Storyboard? _tabMotion;
@@ -54,8 +56,8 @@ public sealed partial class CommentEmojiPicker : UserControl
         TabContentHost.SizeChanged += (_, _) => UpdateTabClip();
     }
 
-    /// <summary>贴纸格的数据源（x:Bind 过去；集合本体一次建好不换，只增删）。</summary>
-    public ObservableCollection<StickerItem> Items { get; } = [];
+    /// <summary>贴纸格的数据源（x:Bind 过去；整页替换时只发一条 Reset）。</summary>
+    public ObservableRangeCollection<StickerItem> Items { get; } = [];
 
     /// <summary>表情被点了：宿主决定插哪儿（评论区＝插评论输入框光标处）。</summary>
     public event EventHandler<EmojiItem>? EmojiPicked;
@@ -492,29 +494,50 @@ public sealed partial class CommentEmojiPicker : UserControl
         SetStickerStatus(string.Empty);
         try
         {
-            IReadOnlyList<ImSticker> got = source switch
+            IReadOnlyList<StickerItem> items;
+            bool waitingForKeyword = source == StickerSource.Search && _keyword.Length == 0;
+            if (waitingForKeyword)
             {
-                StickerSource.Recent => LocalRecent(),
-                StickerSource.Favorite => await Douyin.Feed.ImFavoriteStickersAsync(false, CancellationToken.None),
-                StickerSource.Search => await SearchAsync(),
-                _ => await Douyin.Feed.ImStickersAsync(false, CancellationToken.None),
-            };
+                items = [];
+            }
+            else if (source == StickerSource.Recent)
+            {
+                items = RecentView();
+            }
+            else
+            {
+                IReadOnlyList<ImSticker> got = source switch
+                {
+                    StickerSource.Favorite => await Douyin.Feed.ImFavoriteStickersAsync(false, CancellationToken.None),
+                    StickerSource.Search => await SearchAsync(),
+                    _ => await Douyin.Feed.ImStickersAsync(false, CancellationToken.None),
+                };
 
-            Items.Clear();
-            foreach (ImSticker s in got)
-            {
-                Items.Add(new StickerItem(s, Douyin.Feed.IsImStickerFavorite(s.Id)));
+                var built = new List<StickerItem>(got.Count);
+                foreach (ImSticker sticker in got)
+                {
+                    built.Add(new StickerItem(sticker, Douyin.Feed.IsImStickerFavorite(sticker.Id)));
+                }
+
+                items = built;
             }
 
-            SetStickerStatus(got.Count switch
+            if (!SameView(Items, items))
             {
-                0 => source switch
-                {
-                    StickerSource.Recent => "还没有最近用过的表情包",
-                    StickerSource.Favorite => "还没有收藏表情包。在热门或搜索结果上点右键可以收藏。",
-                    StickerSource.Search => "没搜到「" + _keyword + "」",
-                    _ => "表情包是空的",
-                },
+                Items.ReplaceAll(items);
+            }
+            else if (source == StickerSource.Recent)
+            {
+                RefreshFavorites(items);
+            }
+
+            SetStickerStatus(source switch
+            {
+                StickerSource.Search when waitingForKeyword => "请在输入框中进行搜索",
+                StickerSource.Search when items.Count == 0 => "未搜索到相关内容",
+                StickerSource.Recent when items.Count == 0 => "还没有最近用过的表情包",
+                StickerSource.Favorite when items.Count == 0 => "还没有收藏表情包。在热门或搜索结果上点右键可以收藏。",
+                StickerSource.Trending when items.Count == 0 => "表情包是空的",
                 _ => string.Empty,
             });
         }
@@ -536,12 +559,64 @@ public sealed partial class CommentEmojiPicker : UserControl
             e.Id, e.Name, e.Uri, [e.Url], e.Width, e.Height, e.Animated,
             AnimateUrlList: e.AnimateUrl.Length > 0 ? [e.AnimateUrl] : null))];
 
+    /// <summary>
+    /// 账本没变就复用整组格子，避免每次开「最近」都把静图 BitmapImage 与动图控件重建一遍。
+    /// 收藏态会随号变化，复用前单独对一遍。
+    /// </summary>
+    private IReadOnlyList<StickerItem> RecentView()
+    {
+        long revision = ImRecentStickerStore.Revision;
+        if (_recentRevision == revision)
+        {
+            RefreshFavorites(_recentView);
+            return _recentView;
+        }
+
+        IReadOnlyList<ImSticker> got = LocalRecent();
+        var items = new StickerItem[got.Count];
+        for (int i = 0; i < got.Count; i++)
+        {
+            ImSticker sticker = got[i];
+            items[i] = new StickerItem(sticker, Douyin.Feed.IsImStickerFavorite(sticker.Id));
+        }
+
+        _recentView = items;
+        _recentRevision = revision;
+        return items;
+    }
+
+    private static bool SameView(
+        IReadOnlyList<StickerItem> current, IReadOnlyList<StickerItem> cached)
+    {
+        if (current.Count != cached.Count)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < cached.Count; i++)
+        {
+            if (!ReferenceEquals(current[i], cached[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static void RefreshFavorites(IReadOnlyList<StickerItem> items)
+    {
+        foreach (StickerItem item in items)
+        {
+            item.IsFavorite = Douyin.Feed.IsImStickerFavorite(item.Id);
+        }
+    }
+
     /// <summary>自己起的名字服务端根本不知道：本机那一叠先摆上，再问官方、按 id 去重。</summary>
     private async Task<IReadOnlyList<ImSticker>> SearchAsync()
     {
         if (_keyword.Length == 0)
         {
-            SetStickerStatus("输入关键词，搜官方表情包或你自己起的名字");
             return [];
         }
 

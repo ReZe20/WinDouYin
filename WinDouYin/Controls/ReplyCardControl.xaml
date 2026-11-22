@@ -81,6 +81,7 @@
                     </Border>
                     <RichTextBlock controls:EmojiText.Text="{x:Bind Row.Text}"
                                    controls:EmojiText.Mentions="{x:Bind Row.Mentions}"
+                                   controls:EmojiText.BaselineOffset="4"
                                    Visibility="{x:Bind Row.TextVisibility}"
                                    Loaded="OnTextLoaded"
                                    FontSize="14"
@@ -137,7 +138,7 @@
                                Height="{x:Bind Row.StickerHeight}"
                                Stretch="Uniform" />
                     </Button>
-                    <!-- 尾注：时间在左；回复 / 赞 / 踩 / 分享 一簇在右（与一级评论同一套） -->
+                    <!-- 尾注：时间（含 IP 属地）在左；回复 / 赞 / 踩 / 分享 一簇在右（与一级评论同一套） -->
                     <Grid ColumnSpacing="6">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />

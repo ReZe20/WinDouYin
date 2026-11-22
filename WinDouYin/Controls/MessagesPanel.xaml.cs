@@ -348,8 +348,9 @@ public sealed partial class MessagesPanel : UserControl
     /// <summary>收起面板：聊天窗也一并收掉，下次打开回到会话列表。</summary>
     public void Close()
     {
+        bool atBottom = IsChatAtBottom();
         Suspend();
-        Messages.CloseChat();
+        Messages.CloseChat(atBottom);
         ClearInput();
     }
 
@@ -394,13 +395,14 @@ public sealed partial class MessagesPanel : UserControl
 
     private void OnChatBackClick(object sender, RoutedEventArgs e)
     {
+        bool atBottom = IsChatAtBottom();
         PickerFlyout.Hide();
         CloseGroupPages();
         StopFlash();
         StopChatViewport();
         StopChatOlder();
         _chatAutoLoadArmed = false;
-        Messages.CloseChat();
+        Messages.CloseChat(atBottom);
     }
 
     private void OnShareClick(object sender, RoutedEventArgs e)
