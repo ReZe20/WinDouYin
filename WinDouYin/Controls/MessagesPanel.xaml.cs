@@ -15,6 +15,8 @@ using Windows.System;
 using Windows.UI.Core;
 // Windows.System 里那枚 UWP 的 DispatcherQueueTimer 与 WinUI 这枚同名，这里只认 WinUI 的（VirtualKey 仍借前者的包）
 using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
+using ElementFactoryGetArgs = Microsoft.UI.Xaml.ElementFactoryGetArgs;
+using ElementFactoryRecycleArgs = Microsoft.UI.Xaml.ElementFactoryRecycleArgs;
 using WinDouYin.Contracts;
 using WinDouYin.Service;
 using WinDouYin.ViewModels;
@@ -41,6 +43,21 @@ public sealed partial class MessagesPanel : UserControl
     /// <summary>历史本地页每次只放行这么几行，给 ListView 留出完成虚拟化布局的间隙。</summary>
     private const int ChatRevealBatchSize = 4;
 
+    /// <summary>滚到距顶部这么近（DIP）才认为用户想看更早的消息。</summary>
+    private const double ChatOlderTriggerThreshold = 120;
+
+    /// <summary>离顶部还有这么远就先取下一页，把网络等待藏到用户真正到顶之前。</summary>
+    private const double ChatOlderPrefetchThreshold = 520;
+
+    /// <summary>顶部自适应补载本地旧行时，一次放这么多条结果。</summary>
+    private const int ChatOlderRevealBatchSize = 4;
+
+    /// <summary>跟底时允许的像素误差，避免高度回写时来回追一两像素。</summary>
+    private const double ChatBottomPinTolerance = 4;
+
+    /// <summary>跟底最多跑 30 拍（1.5s），等 StackLayout 把最后一行量出来。</summary>
+    private const int ChatFollowMaxTicks = 30;
+
     private DispatcherQueueTimer? _searchDebounceTimer;
 
     private enum ChatViewportPhase
@@ -61,10 +78,31 @@ public sealed partial class MessagesPanel : UserControl
     private bool _chatFillRequested;
     private bool _chatRevealInFlight;
     private int _chatViewportGeneration;
+    private bool _chatBottomPinPending;
+
+    /// <summary>
+    /// 聊天列表外层的 ScrollViewer。顶部自适应分页只看它；ItemsRepeater 不自带滚动，
+    /// 模板尚未生成时挂一次 LayoutUpdated 补挂，绝不靠 ViewChanged 推断数据状态。
+    /// </summary>
+    private ScrollViewer? _chatScroll;
+    private bool _chatScrollHookWatching;
+
+    /// <summary>首屏定位完成前不自动翻历史，免得集合刚铺进空列表就被当成“用户滚到了顶部”。</summary>
+    private bool _chatAutoLoadArmed;
+
+    /// <summary>顶部那一发（本地放行或服务端翻页）在飞时挡住滚动事件的连发。</summary>
+    private bool _chatOlderLoading;
+
+    /// <summary>换会话/收起面板时抬代，在飞的那一发回来不许再去滚新会话。</summary>
+    private int _chatOlderGeneration;
+
+    /// <summary>接近顶部时提前取回、但还没放行的更早页。</summary>
+    private Task<int>? _chatOlderPrefetch;
+    private int _chatOlderPrefetchGeneration;
 
     /// <summary>
     /// 跳转落点（引用/搜索命中）：先按 Leading 贴顶，再等容器真生成。
-    /// 虚拟化列表里 <c>ScrollIntoView</c> 只保证「进入视口」，容器要到下一趟布局才实例化——
+    /// ItemsRepeater 里 <c>TryGetElement</c> 只拿已实化的容器，目标行要到下一趟布局才生成——
     /// 原来滚完立刻 <c>GoToState(Flashed)</c>，<c>ContainerFromItem</c> 拿不到就静默 return，
     /// 高亮于是从来不出现（看着像「没跳准」）。这里跟跟底定时器一个写法：50ms 一拍，最多 12 拍。
     /// </summary>
@@ -115,7 +153,7 @@ public sealed partial class MessagesPanel : UserControl
     private const int LiveReconcileTicks = 48;
 
     /// <summary>当前正放着落点高亮的那一个列表项容器（换会话、关面板、重铺列表时都要掐回 Normal，免得留着半截动画）。</summary>
-    private ListViewItem? _flashedItem;
+    private ChatRowContainer? _flashedItem;
 
     public MessagesPanel()
     {
@@ -130,6 +168,8 @@ public sealed partial class MessagesPanel : UserControl
             UIElement.ContextRequestedEvent,
             new Windows.Foundation.TypedEventHandler<UIElement, ContextRequestedEventArgs>(OnChatRowContextRequested),
             handledEventsToo: false);
+
+        ChatList.Loaded += OnChatListLoaded;
 
         // 面板收起时标题栏头像角标也要有数：登录/换号后在后台把会话未读预取进账，并挂上私信推送。
         Loaded += (_, _) => _ = PrepareBadgeAsync();
@@ -195,6 +235,8 @@ public sealed partial class MessagesPanel : UserControl
             FollowChatBottom();
         }
 
+        EnsureChatScrollHook();
+        _chatAutoLoadArmed = Messages.ChatVisibility == Visibility.Visible;
         _ = PrefetchPickerAsync();
         await Messages.StartPushAsync();
         StartLiveUpdates();
@@ -226,6 +268,8 @@ public sealed partial class MessagesPanel : UserControl
         StopFlash();
         StopJump();
         StopChatViewport();
+        StopChatOlder();
+        _chatAutoLoadArmed = false;
         Messages.Reset();
         if (Messages.ChatVisibility == Visibility.Visible)
         {
@@ -291,6 +335,8 @@ public sealed partial class MessagesPanel : UserControl
         StopLiveUpdates();
         StopFollow();
         StopChatFill();
+        StopChatOlder();
+        _chatAutoLoadArmed = false;
         StopJump();   // 落点定时器也别留到下一屏：它每拍都在碰 ChatList
         PickerFlyout.Hide();
         AnimatedSticker.SetHostSuspended("messages-picker", true);
@@ -338,7 +384,10 @@ public sealed partial class MessagesPanel : UserControl
         StopFlash();
         StopJump();   // 上一屏的落点定时器作废，别追着旧行滚
         StopChatViewport();
+        StopChatOlder();
+        _chatAutoLoadArmed = false;
         await Messages.OpenChatAsync(row);
+        EnsureChatScrollHook();
         FollowChatBottom();   // 进会话一律从最新一条开始
         StartChatFill();
     }
@@ -349,6 +398,8 @@ public sealed partial class MessagesPanel : UserControl
         CloseGroupPages();
         StopFlash();
         StopChatViewport();
+        StopChatOlder();
+        _chatAutoLoadArmed = false;
         Messages.CloseChat();
     }
 
@@ -427,22 +478,6 @@ public sealed partial class MessagesPanel : UserControl
         finally
         {
             button.IsEnabled = true;
-        }
-    }
-
-    /// <summary>
-    /// 翻更早：记住翻之前那第一条，回来把同一行按回视口（头部插了新行，读的位置不能跳）。
-    /// 跳行会顺手停掉跟底，这一下之后就不自动往下拉了。
-    /// </summary>
-    private async void OnOlderClick(object sender, RoutedEventArgs e)
-    {
-        StopChatFill();
-        long anchorId = Messages.ChatRows.Count > 0 ? Messages.ChatRows[0].ServerId : 0;
-        await Messages.LoadOlderAsync();
-
-        if (anchorId > 0 && Messages.ChatRows.FirstOrDefault(r => r.ServerId == anchorId) is { } anchor)
-        {
-            JumpToChatRow(anchor);
         }
     }
 
@@ -846,18 +881,28 @@ public sealed partial class MessagesPanel : UserControl
     /// </summary>
     private async Task OpenHitAsync(long serverId, Func<Task> reopen, bool fallbackToBottom = false)
     {
+        StopChatOlder();
+        _chatAutoLoadArmed = false;
         StopFlash();
-        await reopen();
-        if (Messages.ChatRows.FirstOrDefault(r => r.ServerId == serverId) is { } target)
+        try
         {
-            JumpToChatRow(target, () => FlashRow(target));
-            return;
-        }
+            await reopen();
+            if (Messages.ChatRows.FirstOrDefault(r => r.ServerId == serverId) is { } target)
+            {
+                JumpToChatRow(target, () => FlashRow(target));
+                return;
+            }
 
-        App.Log($"MSG 命中不在这一屏 · server={serverId} · 行数={Messages.ChatRows.Count}");
-        if (fallbackToBottom)
+            App.Log($"MSG 命中不在这一屏 · server={serverId} · 行数={Messages.ChatRows.Count}");
+            if (fallbackToBottom)
+            {
+                FollowChatBottom();
+            }
+        }
+        finally
         {
-            FollowChatBottom();
+            EnsureChatScrollHook();
+            _chatAutoLoadArmed = true;
         }
     }
 
@@ -1004,17 +1049,17 @@ public sealed partial class MessagesPanel : UserControl
 
     /// <summary>
     /// 高亮落点那一行：动画（淡入 180ms → 停 1.1s → 淡出 700ms）整个写在
-    /// <c>ChatList.ItemContainerStyle</c> 的 <c>Flashed</c> 状态里，这里只把那个容器从 Normal 切到 Flashed。
+    /// <c>ChatRowContainer</c> 的 <c>Flashed</c> 状态里，这里只把那个容器从 Normal 切到 Flashed。
     /// 状态挂在列表项容器上而不是会话行里，是因为 WinUI 3 的 <see cref="VisualStateManager.GoToState"/>
     /// 只接受 <see cref="Control"/>（包内 metadata 实测只有 GoToState(Control,…)、没有 UWP 的
-    /// GoToElementState），而会话行的根是 Grid；<see cref="ListViewItem"/> 本身就是 Control。
+    /// GoToElementState），而会话行的根是 Grid；<see cref="ChatRowContainer"/> 本身就是 Control。
     /// 先落一次 Normal：已经在 Flashed 的容器再切一次不会重播。
     /// </summary>
     private void FlashRow(ChatMessageRow target)
     {
         StopFlash();
 
-        if (ChatList.ContainerFromItem(target) is not ListViewItem item)
+        if (ContainerForChatRow(target) is not ChatRowContainer item)
         {
             App.Log("MSG 高亮失败 · 容器不在（虚拟化还没 realize 这一行）");
             return;
@@ -1792,7 +1837,7 @@ public sealed partial class MessagesPanel : UserControl
     {
         for (DependencyObject? o = origin; o is not null; o = VisualTreeHelper.GetParent(o))
         {
-            if (o is ListViewItem)
+            if (o is ChatRowContainer)
             {
                 return (FrameworkElement)o;
             }
@@ -1804,6 +1849,59 @@ public sealed partial class MessagesPanel : UserControl
         }
 
         return null;
+    }
+
+    private int ChatRowIndex(ChatMessageRow row)
+    {
+        for (int i = 0; i < Messages.ChatRows.Count; i++)
+        {
+            if (ReferenceEquals(Messages.ChatRows[i], row))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private ChatRowContainer? ContainerForChatRow(ChatMessageRow row)
+    {
+        int index = ChatRowIndex(row);
+        return index >= 0 && ChatList.TryGetElement(index) is ChatRowContainer container
+            ? container
+            : null;
+    }
+
+    private void ScrollChatRowIntoView(ChatMessageRow row, bool leading)
+    {
+        int index = ChatRowIndex(row);
+        if (index < 0)
+        {
+            return;
+        }
+
+        UIElement element = ChatList.GetOrCreateElement(index);
+        element.StartBringIntoView(new BringIntoViewOptions
+        {
+            AnimationDesired = false,
+            VerticalAlignmentRatio = leading ? 0 : 1,
+        });
+    }
+
+    private void OnChatRowElementClearing(ItemsRepeater sender, ItemsRepeaterElementClearingEventArgs args)
+    {
+        if (args.Element is not ChatRowContainer container)
+        {
+            return;
+        }
+
+        VisualStateManager.GoToState(container, "Normal", false);
+        VisualStateManager.GoToState(container, "SendRest", false);
+        container.Opacity = 1;
+        if (ReferenceEquals(_flashedItem, container))
+        {
+            _flashedItem = null;
+        }
     }
 
 #if !HAS_UNO
@@ -1862,13 +1960,31 @@ public sealed partial class MessagesPanel : UserControl
     {
         if (sender is PersonPicture { Tag: ChatMessageRow row })
         {
-            row.EnsureAvatarLoaded();
+            EnsureChatAvatarLoaded(row);
         }
     }
 
     private void OnChatAvatarDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
     {
         if (args.NewValue is ChatMessageRow row)
+        {
+            EnsureChatAvatarLoaded(row);
+        }
+    }
+
+    private void OnChatRowElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    {
+        if (args.Index >= 0
+            && args.Index < Messages.ChatRows.Count)
+        {
+            EnsureChatAvatarLoaded(Messages.ChatRows[args.Index]);
+        }
+    }
+
+    private static void EnsureChatAvatarLoaded(ChatMessageRow row)
+    {
+        if (row.PeerAvatarVisibility == Visibility.Visible
+            || row.MineAvatarVisibility == Visibility.Visible)
         {
             row.EnsureAvatarLoaded();
         }
@@ -2729,6 +2845,10 @@ public sealed partial class MessagesPanel : UserControl
             ClearInput();
             PickerFlyout.Hide();
             PlaySentRowMotion();
+            if (atBottom)
+            {
+                PinChatToBottomOnce();
+            }
 
             ok = await sendingText;
             if (!ok && ChatBoxText(ChatInput).Trim().Length == 0)
@@ -2771,6 +2891,10 @@ public sealed partial class MessagesPanel : UserControl
         Task<bool> sending = Messages.SendStickerAsync(sticker);
         PickerFlyout.Hide();
         PlaySentRowMotion();
+        if (atBottom)
+        {
+            PinChatToBottomOnce();
+        }
 
         bool ok = await sending;
         if (ok && atBottom)
@@ -3037,6 +3161,331 @@ public sealed partial class MessagesPanel : UserControl
         UpdateSendState();
     }
 
+    private void OnChatListLoaded(object sender, RoutedEventArgs e) => EnsureChatScrollHook();
+
+    private void EnsureChatScrollHook()
+    {
+        if (TryAttachChatScroll() || _chatScrollHookWatching)
+        {
+            return;
+        }
+
+        _chatScrollHookWatching = true;
+        ChatList.LayoutUpdated += OnChatListLayoutUpdated;
+    }
+
+    private void OnChatListLayoutUpdated(object? sender, object e)
+    {
+        if (!TryAttachChatScroll())
+        {
+            return;
+        }
+
+        ChatList.LayoutUpdated -= OnChatListLayoutUpdated;
+        _chatScrollHookWatching = false;
+    }
+
+    private bool TryAttachChatScroll()
+    {
+        if (FindChatScrollViewer(ChatList) is not { } viewer)
+        {
+            return false;
+        }
+
+        if (ReferenceEquals(viewer, _chatScroll))
+        {
+            return true;
+        }
+
+        if (_chatScroll is not null)
+        {
+            _chatScroll.ViewChanged -= OnChatScrollChanged;
+        }
+
+        _chatScroll = viewer;
+        viewer.ViewChanged += OnChatScrollChanged;
+        return true;
+    }
+
+    /// <summary>
+    /// 顶部自适应分页：只认视口真实偏移，不摆按钮。到顶后一次补一小段本地旧行；
+    /// 本地已经全铺开才向服务端要下一页。补完把原来的首行按回视口，用户正在读的位置不跳。
+    /// </summary>
+    private void OnChatScrollChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (_suspended
+            || !_chatAutoLoadArmed
+            || _jumpRow is not null
+            || _chatOlderLoading
+            || Messages.ChatVisibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        ScrollViewer? viewer = sender as ScrollViewer ?? _chatScroll;
+        if (viewer is null)
+        {
+            return;
+        }
+
+        if (viewer.VerticalOffset <= ChatOlderTriggerThreshold)
+        {
+            if (!Messages.CanLoadOlder || _chatViewportPhase == ChatViewportPhase.Following)
+            {
+                return;
+            }
+
+            if (_chatViewportPhase == ChatViewportPhase.Revealing)
+            {
+                StopChatFill();
+            }
+
+            _ = LoadOlderAtTopAsync();
+            return;
+        }
+
+        if (viewer.VerticalOffset <= ChatOlderPrefetchThreshold
+            && Messages.CanPrefetchOlder)
+        {
+            _ = PrefetchOlderPageAsync();
+            return;
+        }
+
+        // 用户自己滚回底部：把首屏还没放完的本地行接着放出来。
+        // 顶部补载会 StopChatFill，所以这里不能只看 _chatFillRequested。
+        if (Messages.CanRevealAtBottom
+            && _chatViewportPhase == ChatViewportPhase.Idle
+            && IsChatNearBottom())
+        {
+            StartChatFill();
+        }
+    }
+
+    private async Task LoadOlderAtTopAsync()
+    {
+        if (_chatOlderLoading
+            || !_chatAutoLoadArmed
+            || _suspended
+            || !Messages.CanLoadOlder)
+        {
+            return;
+        }
+
+        int generation = _chatOlderGeneration;
+        _chatOlderLoading = true;
+        StopChatFill();
+        ChatMessageRow? anchor = Messages.ChatRows.FirstOrDefault();
+        int beforeRows = Messages.ChatRows.Count;
+        int beforeRemaining = Messages.ChatRenderRemaining;
+        try
+        {
+            // 旧的那一帧放行可能刚进后台构建；等它落地再决定这一发补哪一段，
+            // 避免两个任务都拿同一个 _chatRenderStart 去 Insert。
+            for (int i = 0; i < 10 && _chatRevealInFlight; i++)
+            {
+                await Task.Delay(20);
+            }
+
+            if (generation != _chatOlderGeneration
+                || _suspended
+                || !_chatAutoLoadArmed
+                || Messages.ChatVisibility != Visibility.Visible
+                || !Messages.CanLoadOlder)
+            {
+                return;
+            }
+
+            if (Messages.ChatRenderRemaining <= 0)
+            {
+                await PrefetchOlderPageAsync();
+                if (generation != _chatOlderGeneration
+                    || _suspended
+                    || !_chatAutoLoadArmed
+                    || Messages.ChatVisibility != Visibility.Visible)
+                {
+                    return;
+                }
+
+                if (Messages.ChatRenderRemaining <= 0)
+                {
+                    return;
+                }
+            }
+
+            // 网络那段用户可能已经往下滚了：预取只藏在左侧，这里不要再把他拽回顶部。
+            if (!IsChatNearTop())
+            {
+                return;
+            }
+
+            // 一批只放几条；如果这一批全是被撤回等不可见行，继续再放一小批，
+            // 但最多三批，绝不把一整页同步灌进 ListView。
+            for (int pass = 0; pass < 3 && Messages.ChatRenderRemaining > 0; pass++)
+            {
+                int rowsBefore = Messages.ChatRows.Count;
+                int remainingBefore = Messages.ChatRenderRemaining;
+                await Messages.RevealOlderChatRowsAsync(ChatOlderRevealBatchSize);
+                if (generation != _chatOlderGeneration
+                    || _suspended
+                    || !_chatAutoLoadArmed
+                    || Messages.ChatVisibility != Visibility.Visible)
+                {
+                    return;
+                }
+
+                if (Messages.ChatRows.Count > rowsBefore
+                    || Messages.ChatRenderRemaining >= remainingBefore)
+                {
+                    break;
+                }
+            }
+
+            bool changed = Messages.ChatRows.Count > beforeRows
+                || Messages.ChatRenderRemaining < beforeRemaining;
+            if (!changed || FindChatAnchor(Messages.ChatRows, anchor) is not { } keep)
+            {
+                return;
+            }
+
+            AnchorChatRowAfterOlder(keep);
+            App.Log($"MSG 顶部分页 · +{Messages.ChatRows.Count - beforeRows} 行"
+                + $" · 剩余本地 {Messages.ChatRenderRemaining}");
+
+            // 当前页最后一小批已经放完：趁用户还在往上翻，把再前一页先取回来藏着。
+            if (Messages.ChatRenderRemaining <= 0 && Messages.CanPrefetchOlder)
+            {
+                _ = PrefetchOlderPageAsync();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 换会话/收起面板主动作废。
+        }
+        catch (Exception ex)
+        {
+            App.Log("MSG 顶部分页失败 · " + ex.Message);
+        }
+        finally
+        {
+            if (generation == _chatOlderGeneration)
+            {
+                _chatOlderLoading = false;
+            }
+        }
+    }
+
+    private Task<int> PrefetchOlderPageAsync()
+    {
+        if (_chatOlderPrefetch is { IsCompleted: false } running
+            && _chatOlderPrefetchGeneration == _chatOlderGeneration)
+        {
+            return running;
+        }
+
+        if (!_chatAutoLoadArmed
+            || _suspended
+            || !Messages.CanPrefetchOlder)
+        {
+            return Task.FromResult(0);
+        }
+
+        int generation = _chatOlderGeneration;
+        Task<int> task = PrefetchOlderPageCoreAsync(generation);
+        _chatOlderPrefetch = task;
+        _chatOlderPrefetchGeneration = generation;
+        return task;
+    }
+
+    private async Task<int> PrefetchOlderPageCoreAsync(int generation)
+    {
+        try
+        {
+            int added = await Messages.LoadOlderPageAsync();
+            if (generation == _chatOlderGeneration && added > 0)
+            {
+                App.Log($"MSG 前页预取 · {added} 条");
+            }
+
+            return added;
+        }
+        catch (OperationCanceledException)
+        {
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            if (generation == _chatOlderGeneration)
+            {
+                App.Log("MSG 前页预取失败 · " + ex.Message);
+            }
+
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// 顶部插入新行后只把旧首行贴回视口上沿，不再调用会强制同步整窗布局的
+    /// <see cref="JumpToChatRow"/>。用户继续上滚即可看到刚放行的那一小段。
+    /// </summary>
+    private void AnchorChatRowAfterOlder(ChatMessageRow anchor) =>
+        ScrollChatRowIntoView(anchor, leading: true);
+
+    private bool IsChatNearTop()
+    {
+        ScrollViewer? viewer = _chatScroll ?? FindChatScrollViewer(ChatList);
+        return viewer is null || viewer.VerticalOffset <= ChatOlderTriggerThreshold;
+    }
+
+    private static ChatMessageRow? FindChatAnchor(
+        IReadOnlyList<ChatMessageRow> rows,
+        ChatMessageRow? anchor)
+    {
+        if (anchor is null)
+        {
+            return null;
+        }
+
+        if (rows.Contains(anchor))
+        {
+            return anchor;   // 本地放行只往头部插，原对象还在
+        }
+
+        if (anchor.ServerId > 0)
+        {
+            foreach (ChatMessageRow row in rows)
+            {
+                if (row.ServerId == anchor.ServerId)
+                {
+                    return row;
+                }
+            }
+
+            return null;
+        }
+
+        if (anchor.SortUs > 0)
+        {
+            foreach (ChatMessageRow row in rows)
+            {
+                if (row.SortUs == anchor.SortUs
+                    && string.Equals(row.SourceSenderUid, anchor.SourceSenderUid, StringComparison.Ordinal))
+                {
+                    return row;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private void StopChatOlder()
+    {
+        _chatOlderGeneration++;
+        _chatOlderLoading = false;
+        _chatOlderPrefetch = null;
+        _chatOlderPrefetchGeneration = 0;
+    }
+
     /// <summary>
     /// 此刻视口贴不贴底。不缓存、不订阅 ViewChanged：每次要用时现读，
     /// 数据层怎么改集合、布局怎么抖，都不可能把「用户是不是在底部」记错。
@@ -3053,10 +3502,9 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>
-    /// 跟底：把最新一行按进视口，跑有限几拍就自己停。虚拟化 ItemsStackPanel 的行高是估出来的，
-    /// 图片/表情晚到还会再变，一发 ScrollIntoView 常常落在旧的估算范围里，所以要多跟几拍。
-    /// 落点一律交给 ScrollIntoView 让面板自己 realize 那一行，不用 ChangeView(ScrollableHeight)
-    /// ——估大了会冲过内容尾、留一截滚不完的空白。
+    /// 跟底：把最新一行按进视口，跑有限几拍就自己停。StackLayout 的虚拟化范围按已实化行高推进，
+    /// 图片/表情晚到还会再变，所以要多跟几拍。
+    /// 落点一律交给最末一行的 BringIntoView，不用 ChangeView(ScrollableHeight)——估大了会冲过内容尾。
     /// 重入只重置拍数、不叠加定时器；用户跳历史由 JumpToChatRow 直接停表。
     /// </summary>
     private void FollowChatBottom()
@@ -3074,10 +3522,8 @@ public sealed partial class MessagesPanel : UserControl
         _chatViewportPhase = ChatViewportPhase.Following;
         _chatViewportTicks = 0;
         EnsureChatViewportTimer().Start();
-        // 不再在这里同步 UpdateLayout()：那一下会在点会话的这一拍里把 50 行的容器全量一遍，
-        // 实测 Re 这种 50 条多图会话会多堵 ~100ms。ScrollIntoView 自己会排一次 realize。
         long startedAt = Environment.TickCount64;
-        ScrollLastChatRowIntoView();
+        PinChatToBottomOnce();
         App.Log($"MSG 跟底 · {Messages.ChatRows.Count} 行 · {Environment.TickCount64 - startedAt}ms");
         if (FindChatScrollViewer(ChatList) is { } viewer)
         {
@@ -3106,6 +3552,7 @@ public sealed partial class MessagesPanel : UserControl
         _chatViewportPhase = ChatViewportPhase.Idle;
         _chatViewportTicks = 0;
         _chatFillDelayTicks = 0;
+        _chatBottomPinPending = false;
     }
 
     private void StopFollow()
@@ -3119,7 +3566,7 @@ public sealed partial class MessagesPanel : UserControl
     private void StartChatFill()
     {
         StopChatFill();
-        if (Messages.ChatRenderRemaining <= 0)
+        if (!Messages.CanRevealAtBottom)
         {
             return;
         }
@@ -3142,8 +3589,20 @@ public sealed partial class MessagesPanel : UserControl
 
     private void BeginChatReveal()
     {
-        if (!_chatFillRequested || Messages.ChatRenderRemaining <= 0)
+        if (!_chatFillRequested)
         {
+            StopChatViewport();
+            return;
+        }
+
+        if (!Messages.CanRevealAtBottom)
+        {
+            // 最后一批已经放完，但贴底滚动还没落地：再多跑一拍把它收干净。
+            if (_chatBottomPinPending && !PinChatToBottomOnce())
+            {
+                return;
+            }
+
             StopChatViewport();
             return;
         }
@@ -3166,10 +3625,10 @@ public sealed partial class MessagesPanel : UserControl
 
         if (_chatViewportPhase == ChatViewportPhase.Following)
         {
-            ScrollLastChatRowIntoView();
             _chatViewportTicks++;
-            if (_chatViewportTicks >= 2 && IsChatAtBottom())
+            if (_chatViewportTicks >= 2 && PinChatToBottomOnce())
             {
+                _chatAutoLoadArmed = true;
                 if (_chatFillRequested)
                 {
                     BeginChatReveal();
@@ -3182,8 +3641,9 @@ public sealed partial class MessagesPanel : UserControl
                 return;
             }
 
-            if (_chatViewportTicks >= 6)
+            if (_chatViewportTicks >= ChatFollowMaxTicks)
             {
+                _chatAutoLoadArmed = true;
                 if (_chatFillRequested && IsChatNearBottom())
                 {
                     BeginChatReveal();
@@ -3203,7 +3663,15 @@ public sealed partial class MessagesPanel : UserControl
             return;
         }
 
-        if (!_chatFillRequested || !IsChatNearBottom())
+        if (!_chatFillRequested || !Messages.CanRevealAtBottom)
+        {
+            StopChatViewport();
+            return;
+        }
+
+        // 用户已经上滑离开底部：这一轮先停，别再拿 pending 的贴底去把他拽回来。
+        // 他再滚回底部时 OnChatScrollChanged 会重新叫 StartChatFill。
+        if (!IsChatNearBottom())
         {
             StopChatViewport();
             return;
@@ -3220,18 +3688,31 @@ public sealed partial class MessagesPanel : UserControl
             return;
         }
 
+        // 上一批头部插行后先把最后一行的底边真正量回视口底，再放下一批；
+        // 否则 StackLayout 的高度估算还在修，连续 BringIntoView 会来回抽。
+        if (!PinChatToBottomOnce())
+        {
+            return;
+        }
+
         int generation = _chatViewportGeneration;
         _chatRevealInFlight = true;
         _chatViewportTicks++;
         try
         {
+            bool followBottom = IsChatAtBottom();
             bool more = await Messages.RevealOlderChatRowsAsync(ChatRevealBatchSize);
             if (generation != _chatViewportGeneration || _chatViewportPhase != ChatViewportPhase.Revealing)
             {
                 return;
             }
 
-            if (!more || _chatViewportTicks >= 60)
+            if (followBottom)
+            {
+                PinChatToBottomOnce();
+            }
+
+            if (_chatViewportTicks >= 60 || (!more && !_chatBottomPinPending))
             {
                 StopChatViewport();
             }
@@ -3261,12 +3742,79 @@ public sealed partial class MessagesPanel : UserControl
         return viewer.ScrollableHeight - viewer.VerticalOffset <= 160;
     }
 
-    private void ScrollLastChatRowIntoView() => ChatList.ScrollIntoView(Messages.ChatRows[^1]);
+    /// <summary>
+    /// 跟底的一拍：先拿到最后一行，量它相对视口的底边，再按差值瞬时 ChangeView。
+    /// 不反复调 BringIntoView，避免 StackLayout 还在校正高度时视口来回抽。
+    /// 返回 true 表示最后一行已经贴住视口底。
+    /// </summary>
+    private bool PinChatToBottomOnce()
+    {
+        if (Messages.ChatRows.Count == 0)
+        {
+            _chatBottomPinPending = false;
+            return true;
+        }
+
+        _chatBottomPinPending = true;
+        if (FindChatScrollViewer(ChatList) is not { } viewer || viewer.ViewportHeight <= 0)
+        {
+            return false;
+        }
+
+        ChatMessageRow lastRow = Messages.ChatRows[^1];
+        int lastIndex = Messages.ChatRows.Count - 1;
+        FrameworkElement? row = ChatList.GetOrCreateElement(lastIndex) as FrameworkElement;
+        if (row is not { ActualHeight: > 0 })
+        {
+            ChatList.UpdateLayout();
+            ChatScroll.UpdateLayout();
+            row = ChatList.GetOrCreateElement(lastIndex) as FrameworkElement;
+        }
+
+        if (row is not { ActualHeight: > 0 })
+        {
+            ScrollChatRowIntoView(lastRow, leading: false);
+            return false;
+        }
+
+        Point point;
+        try
+        {
+            point = row.TransformToVisual(viewer).TransformPoint(new Point(0, 0));
+        }
+        catch (ArgumentException)
+        {
+            ScrollChatRowIntoView(lastRow, leading: false);
+            return false;   // 刚建出来还没挂进树：让滚动宿主先把它实化进来
+        }
+
+        double delta = point.Y + row.ActualHeight - viewer.ViewportHeight;
+        if (delta > ChatBottomPinTolerance)
+        {
+            double target = viewer.VerticalOffset + delta;
+            if (target > viewer.ScrollableHeight + 1)
+            {
+                // StackLayout 还没把末行算进 extent：先 BringIntoView 让它实化并扩范围，
+                // 下一拍再按真实高度精确补偏移。
+                ScrollChatRowIntoView(lastRow, leading: false);
+            }
+            else
+            {
+                viewer.ChangeView(null, target, null, disableAnimation: true);
+            }
+
+            return false;
+        }
+
+        bool pinned = viewer.ScrollableHeight - viewer.VerticalOffset <= 24;
+        _chatBottomPinPending = !pinned;
+        return pinned;
+    }
 
     /// <summary>
     /// 跳到某一行并点高亮。三段走：
-    /// ① 容器还没 realize 时只做一件事——<c>ScrollIntoView(Leading)</c> 把它催出来；
-    /// ② 容器一出现就**不再碰 ScrollIntoView**（它排下的 bring-into-view 常常晚于居中那一发
+    /// ① 容器还没 realize 时只做一件事——Leading BringIntoView 把它催出来；
+    /// ② 容器一出现就**不再碰 BringIntoView**（它排下的请求常常晚于居中那一发
     /// <c>ChangeView</c> 生效，会把视图从正中拽回贴顶——"高亮一闪又被刷走"就是这么来的），
     /// 改发一发瞬时 <c>ChangeView</c> 把行中心对到视口中心；
     /// ③ 虚拟化的行高在 realize 之后还会校正、滚动条 extent 也会重算，所以居中后要连看两拍：
@@ -3318,7 +3866,7 @@ public sealed partial class MessagesPanel : UserControl
         }
 
         // 600ms 了还没停稳：容器在就按当前位置亮一下，至少让用户看见落点在哪。
-        if (ChatList.ContainerFromItem(_jumpRow) is ListViewItem { ActualHeight: > 0 })
+        if (ContainerForChatRow(_jumpRow) is ChatRowContainer { ActualHeight: > 0 })
         {
             App.Log($"MSG 跳转落点未稳 · {_jumpTicks}拍 · 仍按当前位置高亮");
             AfterJump();
@@ -3338,7 +3886,7 @@ public sealed partial class MessagesPanel : UserControl
 
     /// <summary>
     /// 一拍：
-    /// - 容器没量出来 → 用 <c>ScrollIntoView(Leading)</c> 催一下，这一阶段允许它排队；
+    /// - 容器没量出来 → 用 Leading BringIntoView 催一下，这一阶段允许它排队；
     /// - 容器就位、还没居中 → 发一发居中的 <c>ChangeView</c>，**这一拍不点高亮**（偏移下一帧才生效）；
     /// - 已经居中 → 看偏移是否还贴着目标：连着两拍都贴住才算停稳，才点高亮；
     ///   被挪走（排队的 bring-into-view / 行高校正）就重新居中，重新数。
@@ -3351,18 +3899,18 @@ public sealed partial class MessagesPanel : UserControl
             return;
         }
 
-        if (ChatList.ContainerFromItem(row) is not ListViewItem item || item.ActualHeight <= 0)
+        if (ContainerForChatRow(row) is not ChatRowContainer item || item.ActualHeight <= 0)
         {
             _jumpTarget = double.NaN;
             _jumpHolds = 0;
-            ChatList.ScrollIntoView(row, ScrollIntoViewAlignment.Leading);
+            ScrollChatRowIntoView(row, leading: true);
             return;   // 容器还没量出来，下一拍再看
         }
 
         if (FindChatScrollViewer(ChatList) is not { } viewer || viewer.ViewportHeight <= 0)
         {
             // 量不到视口（还没布局）：退回贴顶，至少让人看见
-            ChatList.ScrollIntoView(row, ScrollIntoViewAlignment.Leading);
+            ScrollChatRowIntoView(row, leading: true);
             AfterJump();
             return;
         }
@@ -3407,20 +3955,20 @@ public sealed partial class MessagesPanel : UserControl
             : "视口量不到";
         StopJump();
         App.Log($"MSG 跳转落点就位 · {ticks + 1}拍 · {where}");
-        after?.Invoke();   // 点高亮（Flashed 状态由 ItemContainerStyle 里的模板演）
+        after?.Invoke();   // 点高亮（Flashed 状态由 ChatRowContainerStyle 里的模板演）
     }
 
     /// <summary>
     /// 把一行的中心对到视口中心，返回**期望停住的垂直偏移**（<c>ChangeView</c> 是异步的，
     /// 当场读 <c>VerticalOffset</c> 拿到的还是旧值，所以不能返回它）。虚拟化列表没有"居中"这个 API——
-    /// <c>ScrollIntoView</c> 只保证"进入视口"。量一次容器相对 ChatList 的位置，按差值补一发
-    /// <c>ChangeView</c>；量不到就退回 <c>ScrollIntoView</c> 保底，至少是可见的。
+    /// BringIntoView 只保证"进入视口"。量一次容器相对 ChatList 的位置，按差值补一发
+    /// <c>ChangeView</c>；量不到就退回 BringIntoView 保底，至少是可见的。
     /// </summary>
-    private double CenterChatRow(ListViewItem item, ChatMessageRow row, ScrollViewer viewer)
+    private double CenterChatRow(ChatRowContainer item, ChatMessageRow row, ScrollViewer viewer)
     {
         if (item.ActualHeight <= 0)
         {
-            ChatList.ScrollIntoView(row);
+            ScrollChatRowIntoView(row, leading: false);
             return double.NaN;
         }
 
@@ -3454,7 +4002,7 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>
-    /// 自己发出去的那条进场：上浮 12px + 淡入整套写在 ItemContainerStyle 的 <c>SendIn</c> 状态里，
+    /// 自己发出去的那条进场：上浮 12px + 淡入整套写在 ChatRowContainerStyle 的 <c>SendIn</c> 状态里，
     /// 这里只负责把容器逼出来再切状态。布局不能省——容器要到下一趟布局才生成，晚一拍再切状态的话
     /// 那行会先以静止态画出来一下再"啪"地开演（闪一下）。滚到底由发送流程统一调 FollowChatBottom。
     /// </summary>
@@ -3467,7 +4015,7 @@ public sealed partial class MessagesPanel : UserControl
 
         ChatList.UpdateLayout();
 
-        if (ChatList.ContainerFromItem(Messages.ChatRows[^1]) is not ListViewItem item)
+        if (ContainerForChatRow(Messages.ChatRows[^1]) is not { } item)
         {
             return;
         }
@@ -3614,9 +4162,14 @@ public sealed partial class MessagesPanel : UserControl
     // 现在数据层（MessagesViewModel.RebuildChatRowsAsync）保证集合永不发 Reset、稳态一个 Replace 都不发，
     // 视口本来就不需要人去救；界面只在明确要贴底时 FollowChatBottom，判据每次现读视口。
 
-    /// <summary>取 ListView 模板里那面 ScrollViewer（会话行模板里没有别的 ScrollViewer，第一个就是它）。</summary>
-    private static ScrollViewer? FindChatScrollViewer(DependencyObject root)
+    /// <summary>聊天列表的滚动宿主：ItemsRepeater 不自带 ScrollViewer，统一认 ChatScroll。</summary>
+    private ScrollViewer? FindChatScrollViewer(DependencyObject root)
     {
+        if (ReferenceEquals(root, ChatList))
+        {
+            return ChatScroll;
+        }
+
         int count = VisualTreeHelper.GetChildrenCount(root);
         for (int i = 0; i < count; i++)
         {
@@ -3646,13 +4199,51 @@ public sealed partial class ChatTemplateSelector : DataTemplateSelector
 
     public DataTemplate? SystemTemplate { get; set; }
 
-    protected override DataTemplate SelectTemplateCore(object item) =>
-        item is ChatMessageRow { IsSystem: true, IsRecallNotice: false }
+    public DataTemplate SelectTemplateForRow(ChatMessageRow row) =>
+        row is { IsSystem: true, IsRecallNotice: false }
             ? SystemTemplate ?? MessageTemplate!
+            : MessageTemplate!;
+
+    protected override DataTemplate SelectTemplateCore(object item) =>
+        item is ChatMessageRow row
+            ? SelectTemplateForRow(row)
             : MessageTemplate!;
 
     protected override DataTemplate SelectTemplateCore(object item, DependencyObject container) =>
         SelectTemplateCore(item);
+}
+
+/// <summary>ItemsRepeater 的元素工厂：沿用现有 ChatTemplateSelector 的普通行/系统行分流。</summary>
+public sealed partial class ChatMessageElementFactory : IElementFactory
+{
+    private readonly Dictionary<UIElement, DataTemplate> _templates = [];
+
+    public ChatTemplateSelector? Selector { get; set; }
+
+    public UIElement GetElement(ElementFactoryGetArgs args)
+    {
+        DataTemplate template = args.Data is ChatMessageRow row
+            ? Selector?.SelectTemplateForRow(row) ?? throw new InvalidOperationException("聊天行模板未配置")
+            : throw new InvalidOperationException("聊天行数据源类型不正确");
+        UIElement element = template.GetElement(args);
+        _templates[element] = template;
+        return element;
+    }
+
+    public void RecycleElement(ElementFactoryRecycleArgs args)
+    {
+        if (args.Element is not { } element || !_templates.Remove(element, out DataTemplate? template))
+        {
+            return;
+        }
+
+        template.RecycleElement(args);
+    }
+}
+
+/// <summary>聊天行在 ItemsRepeater 里的容器：承接原 ListViewItem 的高亮与发送进场状态。</summary>
+public sealed partial class ChatRowContainer : ContentControl
+{
 }
 
 /// <summary>按 ChatKind 只实例化当前消息真正需要的正文模板，避免每个文字行也建分享卡和图片管线。</summary>
