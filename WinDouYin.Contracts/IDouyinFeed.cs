@@ -147,6 +147,23 @@ public interface IDouyinFeed
     Task<ReplyPage> CommentRepliesAsync(string awemeId, string commentId, long cursor, int count, CancellationToken ct);
 
     /// <summary>
+    /// 评论输入框 @ 面板的最近联系人（读）。官方 <c>familiar/atlist</c>：query
+    /// <c>need_page=true&amp;cursor=0&amp;count=…&amp;scene=2&amp;group_id=&lt;awemeId&gt;</c>；
+    /// 回包 <c>user_list[]</c> 每项是标准用户对象，另外带 <c>cursor/has_more</c>。
+    /// </summary>
+    Task<CommentMentionUserPage> CommentMentionUsersAsync(
+        string awemeId, long cursor, int count, CancellationToken ct);
+
+    /// <summary>
+    /// 评论输入框 @ 面板的实时用户搜索（读）。官方 <c>api/suggest_words</c> 的 at-user 档：
+    /// <c>count=20&amp;query=&lt;输入词&gt;&amp;business_id=30101&amp;category_name=aweme_at_user</c>
+    /// 以及 <c>words_source/pd=aweme_at_user</c>；回包 <c>data[0].words[]</c>，用户信息在
+    /// <c>params.info</c> 的 JSON 串里。
+    /// </summary>
+    Task<CommentMentionUserPage> CommentMentionSearchAsync(
+        string query, int count, CancellationToken ct);
+
+    /// <summary>
     /// 评论/回复的赞与踩（写）。官方 <c>comment/digg</c> 的形状（2026-10-27 逐字读前端）：**参数全在 query**、
     /// body 是空对象；<paramref name="vote"/> 决定 digg_type 四态，<paramref name="level"/> 只能取
     /// <see cref="CommentVoteLevel"/> 的 1（一级）与 3（回复）——按字面传 2 服务端回 0 但不动账。
@@ -156,12 +173,14 @@ public interface IDouyinFeed
     /// <summary>
     /// 发评论（写）。<paramref name="image"/> 是**直传换回来的资源号**（见 <see cref="CommentUploadImageAsync"/>），
     /// <paramref name="sticker"/> 是表情包面板选中那枚；两者都不带就是纯文字评论。
+    /// <paramref name="mentions"/> 是正文里要通过 <c>text_extra</c> 标出来的 @ 段，空/null 时与旧形状一样发 <c>[]</c>。
     /// 网页版的口径是"一条评论最多带一张图"（image_uri_list 就一枚），表情包与文字也不能同发时的判据由界面把关，
     /// 取数层只管把带的东西照形状塞进 body。
     /// </summary>
     Task<(bool Ok, string Cid, string Note)> CommentPublishAsync(
         string awemeId, string text, CancellationToken ct, string replyId = "", string replyToId = "",
-        CommentDraftImage? image = null, ImSticker? sticker = null);
+        CommentDraftImage? image = null, ImSticker? sticker = null,
+        IReadOnlyList<CommentMentionItem>? mentions = null);
 
     /// <summary>
     /// 评论发图的第一步：把本地那张图直传上去，换回 <see cref="CommentDraftImage"/>（读+传，不往抖音发任何东西）。

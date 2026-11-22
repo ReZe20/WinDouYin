@@ -220,6 +220,12 @@ public sealed partial class MessagesPanel : UserControl
     /// <summary>点开聊天里的分享卡：把视频 id 与可选的评论上下文交给宿主去取详情/开详情页。</summary>
     public event EventHandler<ShareOpenEventArgs>? ShareOpenRequested;
 
+    /// <summary>点群成员进主页：宿主拿着 ContentFrame 导航，控件手里没有 Frame。</summary>
+    public event EventHandler<GroupMemberOpenEventArgs>? GroupMemberOpenRequested;
+
+    /// <summary>群成员主页请求要带的是 sec_uid 与占位昵称，形状与评论区点人那一路一致。</summary>
+    public sealed record GroupMemberOpenEventArgs(string SecUid, string Nickname);
+
     public async Task OpenAsync()
     {
         _suspended = false;
@@ -603,6 +609,34 @@ public sealed partial class MessagesPanel : UserControl
     {
         GroupMemberListPage.Visibility = Visibility.Collapsed;
         GroupInfoPage.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>
+    /// 二级成员页整行可点：点谁进谁的主页。sec_uid 缺着就先补一发资料映射（群里第一眼
+    /// 常只有 uid），拿到的是空串说明连映射都没认出来，落日志不跳。
+    /// </summary>
+    private async void OnGroupMemberItemClick(object sender, ItemClickEventArgs args)
+    {
+        if (args.ClickedItem is not GroupMemberItem member || member.Uid.Length == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            string secUid = await Messages.EnsureGroupMemberSecUidAsync(member.Uid);
+            if (secUid.Length == 0)
+            {
+                App.Log("MSG 群成员进主页缺 sec_uid · " + member.Name);
+                return;
+            }
+
+            GroupMemberOpenRequested?.Invoke(this, new GroupMemberOpenEventArgs(secUid, member.Name));
+        }
+        catch (Exception ex)
+        {
+            App.Log("MSG 群成员进主页失败 · " + ex.Message);
+        }
     }
 
     private string _pendingGroupMemberUid = string.Empty;

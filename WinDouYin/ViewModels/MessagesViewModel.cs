@@ -2079,9 +2079,10 @@ public sealed partial class StickerItem : INotifyPropertyChanged
 public sealed class GroupMemberItem
 {
     public GroupMemberItem(
-        string uid, string name, string subtitle, string avatarUrl, bool isMe, int role)
+        string uid, string secUid, string name, string subtitle, string avatarUrl, bool isMe, int role)
     {
         Uid = uid;
+        SecUid = secUid;
         Role = role;
         bool known = name.Length > 0;
         Name = known ? name : "群成员";
@@ -2091,6 +2092,9 @@ public sealed class GroupMemberItem
     }
 
     public string Uid { get; }
+
+    /// <summary>用户主页只认 sec_uid；成员表给的映射，资料接口回来后再补齐。</summary>
+    public string SecUid { get; }
 
     public string Name { get; }
 
@@ -4084,12 +4088,52 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             }
 
             var item = new GroupMemberItem(
-                member.Uid, name, subtitle, avatar, isMe, member.Role);
+                member.Uid, member.SecUid, name, subtitle, avatar, isMe, member.Role);
             GroupMemberTiles.Add(GroupMemberTile.ForMember(item));
         }
 
         GroupMemberTiles.Add(GroupMemberTile.Invite);
         NotifyGroupMemberState();
+    }
+
+    /// <summary>
+    /// 点成员进主页要的 sec_uid：成员表自带就用，缺的先补一发资料映射再回。
+    /// 资料认不出（注销/接口缺项）回空串，调用方落日志，不给假跳转。
+    /// </summary>
+    public async Task<string> EnsureGroupMemberSecUidAsync(string uid)
+    {
+        if (_chat is not { Type: 2 } chat
+            || chat.Members?.FirstOrDefault(m => m.Uid == uid) is not { } member
+            || member.SecUid.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        string sec = member.SecUid;
+        if (_chatUsers.ContainsKey(sec))
+        {
+            return sec;
+        }
+
+        try
+        {
+            IReadOnlyDictionary<string, ImContact> map =
+                await _chatContacts.EnsureAsync([sec], Douyin.Feed, ChatToken);
+            if (map.TryGetValue(sec, out ImContact? user))
+            {
+                _chatUsers[sec] = user;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return string.Empty;
+        }
+        catch
+        {
+            // 映射补不回来时成员表已经带了 sec_uid，主页照样能开，静默即可。
+        }
+
+        return sec;
     }
 
     /// <summary>

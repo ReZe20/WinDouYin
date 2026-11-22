@@ -29,7 +29,8 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
     public CommentRowViewModel(string author, string text, string meta, string id = "", string avatarUrl = "", int replyTotal = 0,
         IReadOnlyList<CommentImageItem>? images = null, CommentStickerItem? sticker = null, int digg = 0, bool liked = false,
         bool buried = false, int status = 1, bool mine = false, string authorSecUid = "",
-        IReadOnlyList<CommentMentionItem>? mentions = null, IReadOnlyList<string>? replyPreviewIds = null)
+        string authorUid = "", IReadOnlyList<CommentMentionItem>? mentions = null,
+        IReadOnlyList<string>? replyPreviewIds = null)
     {
         Id = id;
         Author = author;
@@ -38,6 +39,7 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
         ReplyTotal = replyTotal;
         Avatar = AvatarFrom(avatarUrl);
         AuthorSecUid = authorSecUid;
+        AuthorUid = authorUid;
         Mentions = mentions ?? [];
         ReplyPreviewIds = replyPreviewIds ?? [];
         Initials = author.Length > 0 ? author[..1] : "?";
@@ -82,6 +84,9 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
     /// <summary>评论作者的 sec_uid：只有「分享这条评论」用得上（105 正文里那格 <c>comment_secuid</c>），
     /// 界面不画它，拿不到就留空串，不影响任何一处显示。</summary>
     public string AuthorSecUid { get; }
+
+    /// <summary>评论作者 uid：发 @ 提及时 <c>text_extra</c> 的 <c>user_id</c> 用它。</summary>
+    public string AuthorUid { get; }
 
     /// <summary>图片评论的图（一张以上走方网格，见 <see cref="ImageGridVisibility"/>）。</summary>
     public List<CommentImageViewModel> Images { get; }
@@ -421,7 +426,7 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
         bool buried = false, Action<CommentReplyRowViewModel>? reply = null, Action<CommentReplyRowViewModel>? share = null,
         Action<CommentReplyRowViewModel>? bury = null, int status = 1,
         bool mine = false, Action<CommentReplyRowViewModel>? delete = null, string authorSecUid = "",
-        IReadOnlyList<CommentMentionItem>? mentions = null)
+        string authorUid = "", IReadOnlyList<CommentMentionItem>? mentions = null)
     {
         Id = id;
         Owner = owner;
@@ -436,6 +441,7 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
         Meta = meta;
         Avatar = CommentRowViewModel.AvatarFrom(avatarUrl);
         AuthorSecUid = authorSecUid;
+        AuthorUid = authorUid;
         Mentions = mentions ?? [];
         Initials = author.Length > 0 ? author[..1] : "?";
         ReplyToLabel = replyTo;
@@ -495,6 +501,9 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
 
     /// <summary>与一级那条同一格用途：只有「分享这条回复」会把它带进 105 正文的 <c>comment_secuid</c>。</summary>
     public string AuthorSecUid { get; }
+
+    /// <summary>回复作者 uid：发 @ 提及时 <c>text_extra</c> 的 <c>user_id</c> 用它。</summary>
+    public string AuthorUid { get; }
 
     /// <summary>回复里的图片（一张以上走方网格）。</summary>
     public List<CommentImageViewModel> Images { get; }
@@ -653,6 +662,33 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
     public Visibility ExpandVisibility { get; }
 
     public string ExpandLabel { get; }
+}
+
+/// <summary>评论输入框 @ 面板里的一枚候选：昵称、头像、身份，以及发送 <c>text_extra</c> 需要的两枚号。</summary>
+[Microsoft.UI.Xaml.Data.Bindable]
+public sealed partial class CommentMentionCandidate
+{
+    public CommentMentionCandidate(
+        string name, string uid, string secUid, ImageSource? avatar, string meta)
+    {
+        Name = name;
+        Uid = uid;
+        SecUid = secUid;
+        Avatar = avatar;
+        Meta = meta;
+    }
+
+    public string Name { get; }
+
+    public string Uid { get; }
+
+    public string SecUid { get; }
+
+    public ImageSource? Avatar { get; }
+
+    public string Meta { get; }
+
+    public string Initials => Name.Length > 0 ? Name[..1] : "?";
 }
 
 /// <summary>

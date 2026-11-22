@@ -519,7 +519,94 @@
                                          Drop="OnCommentInputDrop"
                                          PreviewKeyDown="OnCommentInputPreviewKeyDown"
                                          TextChanged="OnCommentInputTextChanged"
-                                         KeyDown="OnCommentInputKeyDown" />
+                                         KeyDown="OnCommentInputKeyDown">
+                                <!-- @：面板绑在输入框上（按钮只负责先插一个 "@" 再打开）。
+                                     联系人来自官方 familiar/atlist，多列铺开；发送时把选过的人编成 text_extra。 -->
+                                <FlyoutBase.AttachedFlyout>
+                                    <Flyout x:Name="CommentMentionFlyout"
+                                            Placement="Top"
+                                            ShowMode="Transient"
+                                            AllowFocusOnInteraction="False"
+                                            Opened="OnCommentMentionFlyoutOpened"
+                                            Closed="OnCommentMentionFlyoutClosed">
+                                        <StackPanel Width="360" Spacing="8">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock x:Name="CommentMentionTitle"
+                                                           Text="最近联系人"
+                                                           Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                <TextBlock x:Name="CommentMentionHint"
+                                                           Text="正在加载最近联系人…"
+                                                           FontSize="11"
+                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                            </StackPanel>
+                                            <Grid Height="260">
+                                                <ScrollViewer x:Name="CommentMentionScroll"
+                                                              HorizontalScrollBarVisibility="Disabled"
+                                                              VerticalScrollBarVisibility="Auto"
+                                                              ViewChanged="OnCommentMentionScrollChanged">
+                                                    <ItemsRepeater x:Name="CommentMentionList">
+                                                        <ItemsRepeater.Layout>
+                                                            <UniformGridLayout MinItemWidth="104"
+                                                                               MinItemHeight="78"
+                                                                               MinRowSpacing="6"
+                                                                               MinColumnSpacing="6"
+                                                                               ItemsStretch="Fill"
+                                                                               MaximumRowsOrColumns="3" />
+                                                        </ItemsRepeater.Layout>
+                                                        <ItemsRepeater.ItemTemplate>
+                                                            <DataTemplate x:DataType="vm:CommentMentionCandidate">
+                                                                <Button Width="104"
+                                                                        Height="78"
+                                                                        Padding="4"
+                                                                        Background="Transparent"
+                                                                        BorderThickness="0"
+                                                                        HorizontalContentAlignment="Center"
+                                                                        VerticalContentAlignment="Center"
+                                                                        Tag="{x:Bind}"
+                                                                        ToolTipService.ToolTip="{x:Bind Name}"
+                                                                        Click="OnCommentMentionItemClick">
+                                                                    <StackPanel Spacing="3"
+                                                                                HorizontalAlignment="Center">
+                                                                        <PersonPicture Width="32"
+                                                                                       Height="32"
+                                                                                       ProfilePicture="{x:Bind Avatar}"
+                                                                                       Initials="{x:Bind Initials}" />
+                                                                        <TextBlock Text="{x:Bind Name}"
+                                                                                   MaxWidth="96"
+                                                                                   FontSize="11"
+                                                                                   TextAlignment="Center"
+                                                                                   TextTrimming="CharacterEllipsis" />
+                                                                        <TextBlock Text="{x:Bind Meta}"
+                                                                                   MaxWidth="96"
+                                                                                   FontSize="10"
+                                                                                   TextAlignment="Center"
+                                                                                   TextTrimming="CharacterEllipsis"
+                                                                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                                    </StackPanel>
+                                                                </Button>
+                                                            </DataTemplate>
+                                                        </ItemsRepeater.ItemTemplate>
+                                                    </ItemsRepeater>
+                                                </ScrollViewer>
+                                                <ProgressRing x:Name="CommentMentionLoading"
+                                                              Width="24"
+                                                              Height="24"
+                                                              IsActive="True"
+                                                              HorizontalAlignment="Center"
+                                                              VerticalAlignment="Center" />
+                                                <TextBlock x:Name="CommentMentionEmpty"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center"
+                                                           MaxWidth="260"
+                                                           TextAlignment="Center"
+                                                           TextWrapping="Wrap"
+                                                           Visibility="Collapsed"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </Flyout>
+                                </FlyoutBase.AttachedFlyout>
+                            </RichEditBox>
                             <Grid Grid.Row="1" ColumnSpacing="4">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
@@ -534,6 +621,20 @@
                                                          Anchor="{x:Bind CommentInput}"
                                                          EmojiPicked="OnCommentEmojiPicked"
                                                          StickerPicked="OnCommentStickerPicked" />
+                            <!-- @：点一下先在输入框光标处落 "@"，再打开绑在输入框上的最近联系人面板。 -->
+                            <Button x:Name="CommentMentionButton"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    x:Uid="MfStage_CommentMentionButton"
+                                    Click="OnCommentMentionClick">
+                                <FontIcon Glyph="&#xE910;"
+                                          FontSize="16"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                            </Button>
                             <!-- 图片：开文件选择器（Ctrl+V 与拖进来走同一条待发条）。一条最多一张，再选顶掉上一张。 -->
                             <Button x:Name="CommentImageButton"
                                     Style="{StaticResource SubtleButtonStyle}"

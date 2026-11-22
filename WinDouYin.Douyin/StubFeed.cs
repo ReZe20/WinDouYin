@@ -149,12 +149,21 @@ public sealed class StubFeed : IDouyinFeed
     public Task<ReplyPage> CommentRepliesAsync(string awemeId, string commentId, long cursor, int count, CancellationToken ct) =>
         Task.FromResult(new ReplyPage([], 0, false, 0, Ok: false));
 
+    public Task<CommentMentionUserPage> CommentMentionUsersAsync(
+        string awemeId, long cursor, int count, CancellationToken ct) =>
+        Task.FromResult(new CommentMentionUserPage([], 0, false, Ok: false));
+
+    public Task<CommentMentionUserPage> CommentMentionSearchAsync(
+        string query, int count, CancellationToken ct) =>
+        Task.FromResult(new CommentMentionUserPage([], 0, false, Ok: false));
+
     public Task<(bool Ok, string Note)> CommentDiggAsync(string awemeId, string cid, CommentVote vote, int level, CancellationToken ct) =>
         Task.FromResult((false, Msg));
 
     public Task<(bool Ok, string Cid, string Note)> CommentPublishAsync(
         string awemeId, string text, CancellationToken ct, string replyId = "", string replyToId = "",
-        CommentDraftImage? image = null, ImSticker? sticker = null) =>
+        CommentDraftImage? image = null, ImSticker? sticker = null,
+        IReadOnlyList<CommentMentionItem>? mentions = null) =>
         Task.FromResult((false, string.Empty, Msg));
 
     public Task<(CommentDraftImage? Image, string Note)> CommentUploadImageAsync(

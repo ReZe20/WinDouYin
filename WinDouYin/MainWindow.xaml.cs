@@ -189,6 +189,7 @@ public sealed partial class MainWindow : Window
         // 未登录时面板里的「立即登录」走与头像菜单同一扇门。
         AccountBadgeHost.NoticesRequested += OnNoticesRequested;
         MessagesLayer.ShareOpenRequested += OnShareOpenRequested;
+        MessagesLayer.GroupMemberOpenRequested += OnGroupMemberOpenRequested;
         LoginOverlayPanel.DismissRequested += CloseLoginDialog;
 
         // 顶栏那颗下载格：谁发起一次下载就往 DownloadTracker 挂一行，这里只负责画它、决定图标露不露，
@@ -2144,6 +2145,10 @@ public sealed partial class MainWindow : Window
     /// <summary>通知里点人：进他的主页（点到自己时 Open 会落回本人页）。</summary>
     private void OnNoticeUserRequested(string secUid, string nickname) =>
         UserProfilePage.Open(ContentFrame, secUid, nickname);
+
+    /// <summary>群成员点进主页：与通知点人同一条路；先收面板再导航，别让面板盖在主页上。</summary>
+    private void OnGroupMemberOpenRequested(object? sender, MessagesPanel.GroupMemberOpenEventArgs e) =>
+        UserProfilePage.Open(ContentFrame, e.SecUid, e.Nickname);
 
     private async Task ShowShareErrorAsync(string message)
     {

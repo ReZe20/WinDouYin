@@ -194,7 +194,7 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         // 幕外那页也在这条树上（两页乒乓都挂着同一手），它不说话；台上那页才认。
-        if (Standby || IsTextInputFocused())
+        if (Standby || IsTextInputFocused(e.OriginalSource as DependencyObject))
         {
             return;
         }
@@ -270,19 +270,71 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
     private static bool IsShiftDown() =>
         InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
 
-    /// <summary>焦点是不是落在打字的地方（输入框/富文本框）：是的话方向键归光标，这一页不抢。</summary>
-    private static bool IsTextInputFocused()
+    /// <summary>
+    /// 这一发键盘是不是在打字的地方（输入框/富文本框/密码框）：是的话整段非全局快捷键都放手。
+    /// 先看事件原始来源，再看焦点元素：RichEditBox 有时把焦点落在模板内部/文本服务那侧，
+    /// 只看 <see cref="FocusManager.GetFocusedElement()"/> 会漏；弹层又可能不在本页焦点树里，
+    /// 原始来源这一路能把这类输入也挡住。
+    /// </summary>
+    private bool IsTextInputFocused(DependencyObject? originalSource = null)
     {
-        // 无参这枚在 WinUI 投影里回的是 object（Uno 投影同样是 object），先收成 DependencyObject 再往上走。
-        DependencyObject? node = FocusManager.GetFocusedElement() as DependencyObject;
+        if (IsInsideTextInput(originalSource))
+        {
+            return true;
+        }
+
+        object? focused = null;
+        try
+        {
+            focused = XamlRoot is { } root
+                ? FocusManager.GetFocusedElement(root)
+                : FocusManager.GetFocusedElement();
+        }
+        catch (Exception)
+        {
+            // 页面还没挂进 XamlRoot 时这枚会拿不到；下面再走无参兜底。
+        }
+
+        if (IsInsideTextInput(focused as DependencyObject))
+        {
+            return true;
+        }
+
+        try
+        {
+            return IsInsideTextInput(FocusManager.GetFocusedElement() as DependencyObject);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsInsideTextInput(DependencyObject? node)
+    {
         for (int depth = 0; node is not null && depth < 32; depth++)
         {
-            if (node is TextBox or RichEditBox)
+            if (node is TextBox or RichEditBox or PasswordBox or AutoSuggestBox or NumberBox)
             {
                 return true;
             }
 
-            node = VisualTreeHelper.GetParent(node);
+            DependencyObject? parent = null;
+            try
+            {
+                parent = VisualTreeHelper.GetParent(node);
+            }
+            catch (Exception)
+            {
+                // 文本服务/内容元素不一定在可视树上；能拿到多少算多少。
+            }
+
+            if (ReferenceEquals(parent, node))
+            {
+                break;
+            }
+
+            node = parent;
         }
 
         return false;

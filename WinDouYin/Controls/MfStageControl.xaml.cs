@@ -809,6 +809,26 @@ public sealed partial class MfStageControl : UserControl
     private string _replyToName = string.Empty;
     private string _replyToText = string.Empty;
 
+    /// <summary>本输入框里由 @ 面板选过的人；发送时按正文里的 "@昵称" 重新定位并生成 text_extra。</summary>
+    private readonly List<CommentMentionDraft> _commentMentions = [];
+    private int _mentionInsertStart = -1;
+    private int _mentionInsertEnd = -1;
+    private string _mentionUsersFor = string.Empty;
+    private readonly ObservableCollection<ViewModels.CommentMentionCandidate> _mentionUsersCache = [];
+    private long _mentionUsersCursor;
+    private bool _mentionUsersHasMore;
+    private bool _mentionUsersLoading;
+    private long _mentionUsersLoadedAtMs;
+    private const int MentionUsersPageSize = 60;
+    private int _mentionLoadGen;
+    private CancellationTokenSource? _mentionLoadCts;
+    private DispatcherQueueTimer? _mentionSearchTimer;
+    private CancellationTokenSource? _mentionSearchCts;
+    private int _mentionSearchGen;
+    private string _mentionSearchQuery = string.Empty;
+
+    private sealed record CommentMentionDraft(string Name, string Uid, string SecUid);
+
     /// <summary>指针下正指着的那条（指着就按住不动），以及它被冻住时的左沿。</summary>
     private DanmakuRun? _hoverRun;
     private double _hoverX;
@@ -1392,6 +1412,13 @@ public sealed partial class MfStageControl : UserControl
         // 回场 Rearm 时面板还开着就按当前条目重取（见 Rearm）。
         _commentGen++;
         _commentLoading = false;
+        _mentionLoadGen++;
+        _mentionLoadCts?.Cancel();
+        if (CommentMentionFlyout.IsOpen)
+        {
+            CommentMentionFlyout.Hide();
+        }
+
         _deleteArmedCid = string.Empty;     // 列表一清，上过弦的那条就不存在了，别把弦留给下一条
         CommentRows.Clear();
         _pinnedFallbackRow = null;
@@ -6110,6 +6137,11 @@ public sealed partial class MfStageControl : UserControl
     private static string EmojiBoxText(RichEditBox box)
     {
         box.Document.GetText(TextGetOptions.None, out string raw);
+        return EmojiBoxText(raw);
+    }
+
+    private static string EmojiBoxText(string raw)
+    {
         var text = new StringBuilder();
         foreach (char c in raw)
         {
@@ -7299,6 +7331,15 @@ public sealed partial class MfStageControl : UserControl
             _collectFlyout.Hide();
         }
 
+        if (CommentMentionFlyout.IsOpen)
+        {
+            CommentMentionFlyout.Hide();
+        }
+
+        _mentionLoadCts?.Cancel();
+        _mentionLoadGen++;
+        _mentionInsertStart = -1;
+        _mentionInsertEnd = -1;
         _collectLoadGen++;
         HideUserCard();   // 换条：评论列表要清空，弹在旧评论上的资料卡不能留着
         CommentRows.Clear();
@@ -8746,6 +8787,11 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        if (!open && CommentMentionFlyout.IsOpen)
+        {
+            CommentMentionFlyout.Hide();
+        }
+
         bool comments = page == SidePage.Comments;
         if (open)
         {
@@ -8832,6 +8878,11 @@ public sealed partial class MfStageControl : UserControl
             || DetailPage is null || AiSidePage is null)
         {
             return;
+        }
+
+        if (page != SidePage.Comments && CommentMentionFlyout is not null && CommentMentionFlyout.IsOpen)
+        {
+            CommentMentionFlyout.Hide();
         }
 
         _sidePage = page;
@@ -9764,6 +9815,7 @@ public sealed partial class MfStageControl : UserControl
                     c.Status,
                     CommentIsMine(c.AuthorUid),
                     c.AuthorSecUid,
+                    c.AuthorUid,
                     c.Mentions,
                     c.ReplyPreview is { Count: > 0 } preview ? [.. preview.Select(static r => r.Id)] : null));
             }
@@ -9974,6 +10026,7 @@ public sealed partial class MfStageControl : UserControl
                 mine: CommentIsMine(r.AuthorUid),
                 delete: DeleteReplyRow,
                 authorSecUid: r.AuthorSecUid,
+                authorUid: r.AuthorUid,
                 mentions: r.Mentions);
             target.Add(vm);
 
@@ -10646,6 +10699,847 @@ public sealed partial class MfStageControl : UserControl
         return hasImages ? "[图片]" : "原评论";
     }
 
+    /// <summary>
+    /// @ 按钮：先在当前光标/选区落一个裸 "@"，再把绑在输入框上的最近联系人 Flyout 打开。
+    /// 面板里的候选人来自官方 <c>familiar/atlist</c>；取不到才退回本页作者。
+    /// </summary>
+    private async void OnCommentMentionClick(object sender, RoutedEventArgs e)
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        if (CommentMentionFlyout.IsOpen)
+        {
+            CommentMentionFlyout.Hide();
+            return;
+        }
+
+        if (!InsertCommentMentionMarker())
+        {
+            return;
+        }
+
+        await OpenCommentMentionFlyoutAsync();
+    }
+
+    /// <summary>
+    /// 把 "@" 插到当前选区；返回 false 表示控件这拍不让改正文（已弹提示）。
+    /// 插入范围记下来，选人时用同一位点把 "@" 换成 "@昵称 "。
+    /// </summary>
+    private bool InsertCommentMentionMarker()
+    {
+        try
+        {
+            ITextSelection selection = CommentInput.Document.Selection;
+            int start = Math.Max(0, selection.StartPosition);
+            int end = Math.Max(start, selection.EndPosition);
+            // 先把锚点记上：SetText 会同步触发 TextChanged，自动识别那一路见到已有锚点就不再抢着开。
+            _mentionInsertStart = start;
+            _mentionInsertEnd = start + 1;
+            CommentInput.Focus(FocusState.Programmatic);
+            ITextRange range = CommentInput.Document.GetRange(start, end);
+            range.SetText(TextSetOptions.None, "@");
+            int caret = start + 1;
+            selection.SetRange(caret, caret);
+            _mentionInsertEnd = caret;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _mentionInsertStart = -1;
+            _mentionInsertEnd = -1;
+            MfLog.Write("app: 插入 @ 符号失败 " + ex.GetType().Name + " · " + ex.Message);
+            Toast("这个 @ 插不进输入框");
+            return false;
+        }
+    }
+
+    /// <summary>打开 @ 面板并把焦点留在输入框上；最近联系人先摆缓存、再按需刷新。</summary>
+    private async Task OpenCommentMentionFlyoutAsync()
+    {
+        Task recent = ShowRecentCommentMentionUsersAsync();
+        CommentMentionFlyout.ShowAt(CommentInput);
+        FocusCommentInputAfterMentionFlyout();
+        await recent;
+    }
+
+    /// <summary>
+    /// 键盘自己敲出来的 "@"：光标前一枚就是它，且面板没开，就以这个位置起一个提及。
+    /// 按钮插入那一路会先落下锚点，因此这里不会再把同一发 @ 当成用户键入。
+    /// </summary>
+    private bool TryOpenCommentMentionFromTypedAt()
+    {
+        if (_tornDown || _emojiInserting || CommentMentionFlyout.IsOpen || _mentionInsertStart >= 0)
+        {
+            return false;
+        }
+
+        CommentInput.Document.GetText(TextGetOptions.None, out string raw);
+        int caret = CommentInput.Document.Selection.StartPosition;
+        if (caret <= 0 || caret > raw.Length || raw[caret - 1] != '@')
+        {
+            return false;
+        }
+
+        _mentionInsertStart = caret - 1;
+        _mentionInsertEnd = caret;
+        _ = OpenCommentMentionFlyoutAsync();
+        return true;
+    }
+
+    private void OnCommentMentionFlyoutOpened(object? sender, object e)
+    {
+        App.ApplyFlyoutTheme(sender!, e);
+        FocusCommentInputAfterMentionFlyout();
+    }
+
+    private void OnCommentMentionFlyoutClosed(object? sender, object e)
+    {
+        StopCommentMentionSearch();
+        _mentionLoadGen++;
+        _mentionLoadCts?.Cancel();
+        _mentionLoadCts = null;
+        _mentionUsersLoading = false;
+        _mentionInsertStart = -1;
+        _mentionInsertEnd = -1;
+    }
+
+    private void OnCommentMentionItemClick(object sender, RoutedEventArgs e)
+    {
+        if (_tornDown || sender is not FrameworkElement { Tag: ViewModels.CommentMentionCandidate candidate })
+        {
+            return;
+        }
+
+        int start = _mentionInsertStart;
+        int end = start >= 0 ? CommentMentionTokenEnd(start) : -1;
+        if (start < 0 || end < start)
+        {
+            ITextSelection current = CommentInput.Document.Selection;
+            start = Math.Max(0, current.StartPosition);
+            end = Math.Max(start, current.EndPosition);
+        }
+
+        CommentMentionFlyout.Hide();
+        try
+        {
+            string insert = $"@{candidate.Name} ";
+            ITextRange range = CommentInput.Document.GetRange(start, end);
+            range.SetText(TextSetOptions.None, insert);
+            int caret = start + insert.Length;
+            CommentInput.Document.Selection.SetRange(caret, caret);
+            _commentMentions.Add(new CommentMentionDraft(
+                candidate.Name, candidate.Uid, candidate.SecUid));
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                CommentInput.Document.Selection.SetRange(caret, caret);
+                CommentInput.Focus(FocusState.Programmatic);
+            });
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 插入 @ 提及失败 " + ex.GetType().Name + " · " + ex.Message);
+            Toast("这个 @ 插不进输入框");
+        }
+        finally
+        {
+            _mentionInsertStart = -1;
+            _mentionInsertEnd = -1;
+        }
+    }
+
+    /// <summary>
+    /// 选中账号时要替换的终点：从 "@" 后一直吃到第一个空白。用户键入的搜索词
+    /// 都在这段里，选中账号后不能让它残留在 "@新名字" 后面。
+    /// </summary>
+    private int CommentMentionTokenEnd(int marker)
+    {
+        CommentInput.Document.GetText(TextGetOptions.None, out string raw);
+        if (marker >= raw.Length || raw[marker] != '@')
+        {
+            return -1;
+        }
+
+        int end = Math.Min(raw.Length, marker + 1);
+        while (end < raw.Length
+            && !char.IsWhiteSpace(raw[end])
+            && raw[end] != '\r'
+            && raw[end] != '\n')
+        {
+            end++;
+        }
+
+        return end;
+    }
+
+    /// <summary>
+    /// 打开 @ 面板后把焦点还给输入框：Flyout 设了 AllowFocusOnInteraction=False，不应自己抢焦点；
+    /// 这里再补一次，保证接着敲的字落在 "@" 后面。
+    /// </summary>
+    private void FocusCommentInputAfterMentionFlyout()
+    {
+        int marker = _mentionInsertStart;
+        int caret = _mentionInsertEnd;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_tornDown)
+            {
+                return;
+            }
+
+            if (marker >= 0 && caret >= 0
+                && CommentInput.Document.Selection.StartPosition <= marker)
+            {
+                CommentInput.Document.Selection.SetRange(caret, caret);
+            }
+
+            CommentInput.Focus(FocusState.Programmatic);
+        });
+    }
+
+    /// <summary>
+    /// 输入框每变一次：@ 面板开着时，按光标到 "@" 之间那段实时刷新用户。
+    /// 空格表示这段提及已经结束，面板收起；删掉 "@" 或把光标移出这段也一样。
+    /// </summary>
+    private void UpdateCommentMentionSearchFromInput()
+    {
+        if (!CommentMentionFlyout.IsOpen || _mentionInsertStart < 0)
+        {
+            return;
+        }
+
+        if (!TryReadCommentMentionQuery(out string query))
+        {
+            StopCommentMentionSearch();
+            CommentMentionFlyout.Hide();
+            return;
+        }
+
+        if (query.Length == 0)
+        {
+            _ = ShowRecentCommentMentionUsersAsync();
+            return;
+        }
+
+        _mentionSearchQuery = query;
+        _mentionSearchGen++;
+        _mentionSearchCts?.Cancel();
+        _mentionLoadGen++;
+        _mentionLoadCts?.Cancel();
+        CommentMentionTitle.Text = "搜索用户";
+        CommentMentionHint.Text = $"正在搜索“{query}”…";
+        CommentMentionHint.Visibility = Visibility.Visible;
+        CommentMentionEmpty.Visibility = Visibility.Collapsed;
+        CommentMentionList.IsHitTestVisible = false;   // 防手快点到上一词的旧结果
+        DispatcherQueueTimer timer = EnsureCommentMentionSearchTimer();
+        timer.Stop();
+        timer.Start();
+    }
+
+    private DispatcherQueueTimer EnsureCommentMentionSearchTimer()
+    {
+        if (_mentionSearchTimer is not null)
+        {
+            return _mentionSearchTimer;
+        }
+
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(180);
+        timer.IsRepeating = false;
+        timer.Tick += OnCommentMentionSearchTick;
+        _mentionSearchTimer = timer;
+        return timer;
+    }
+
+    private async void OnCommentMentionSearchTick(DispatcherQueueTimer sender, object args)
+    {
+        string query = _mentionSearchQuery;
+        if (query.Length == 0 || !CommentMentionFlyout.IsOpen)
+        {
+            return;
+        }
+
+        await SearchCommentMentionUsersAsync(query);
+    }
+
+    /// <summary>读光标前那段 "@输入词"；返回 false 表示已经不在有效的 @ 输入上下文里。</summary>
+    private bool TryReadCommentMentionQuery(out string query)
+    {
+        query = string.Empty;
+        if (_mentionInsertStart < 0)
+        {
+            return false;
+        }
+
+        CommentInput.Document.GetText(TextGetOptions.None, out string raw);
+        int marker = _mentionInsertStart;
+        if (marker >= raw.Length || raw[marker] != '@')
+        {
+            return false;
+        }
+
+        int caret = CommentInput.Document.Selection.StartPosition;
+        if (caret < marker + 1)
+        {
+            return false;
+        }
+
+        int end = Math.Min(caret, raw.Length);
+        string segment = EmojiBoxText(raw.Substring(marker + 1, end - marker - 1));
+        if (segment.Length == 0)
+        {
+            return true;
+        }
+
+        if (segment.Any(char.IsWhiteSpace))
+        {
+            return false;
+        }
+
+        query = segment.Trim();
+        return query.Length > 0;
+    }
+
+    private void StopCommentMentionSearch()
+    {
+        _mentionSearchTimer?.Stop();
+        _mentionSearchCts?.Cancel();
+        _mentionSearchGen++;
+        _mentionSearchQuery = string.Empty;
+    }
+
+    /// <summary>
+    /// 最近联系人滚到底后续页。搜索结果的接口没有游标，所以只在空搜索词、且当前是
+    /// 这条视频的官方最近联系人时触发；ViewChanged 会连着来，靠 _mentionUsersLoading 挡重入。
+    /// </summary>
+    private void OnCommentMentionScrollChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (_tornDown || _mentionUsersLoading || !_mentionUsersHasMore
+            || _mentionSearchQuery.Length > 0 || !CommentMentionFlyout.IsOpen
+            || _mentionUsersCache.Count == 0
+            || !string.Equals(_mentionUsersFor, ItemId ?? string.Empty, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        double room = CommentMentionScroll.ScrollableHeight
+            - CommentMentionScroll.VerticalOffset
+            - CommentMentionScroll.ViewportHeight;
+        if (room < 40)
+        {
+            _ = LoadMoreCommentMentionUsersAsync();
+        }
+    }
+
+    /// <summary>查询为空时回到官方最近联系人；有缓存先摆缓存，同一页新鲜期内不重复打接口。</summary>
+    private async Task ShowRecentCommentMentionUsersAsync()
+    {
+        StopCommentMentionSearch();
+        string id = ItemId ?? string.Empty;
+        bool cached = _mentionUsersFor.Length > 0 && string.Equals(_mentionUsersFor, id, StringComparison.Ordinal);
+        bool fresh = cached && Environment.TickCount64 - _mentionUsersLoadedAtMs < 60_000;
+        CommentMentionTitle.Text = "最近联系人";
+        if (cached && _mentionUsersCache.Count > 0)
+        {
+            ShowCommentMentionCandidates(_mentionUsersCache, showHint: false);
+        }
+        else if (fresh)
+        {
+            ShowCommentMentionEmpty("最近联系人里还没有可提及的人");
+        }
+        else
+        {
+            ShowCommentMentionLoading();
+        }
+
+        if (fresh)
+        {
+            return;
+        }
+
+        await LoadCommentMentionUsersAsync(id);
+    }
+
+    /// <summary>
+    /// 边打边搜：走官方 <c>api/suggest_words</c> 的 at-user 档。请求放线程池；每次键入都会取消上一发，
+    /// 回来的结果再按查询词 + 代次 + 面板开合三重对账，旧结果不许盖新面板。
+    /// </summary>
+    private async Task SearchCommentMentionUsersAsync(string query)
+    {
+        if (!CommentMentionFlyout.IsOpen
+            || !string.Equals(_mentionSearchQuery, query, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _mentionSearchCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _mentionSearchCts = cts;
+        int gen = ++_mentionSearchGen;
+        _mentionLoadCts?.Cancel();
+        _mentionLoadGen++;
+
+        CommentMentionTitle.Text = "搜索用户";
+        CommentMentionHint.Text = $"正在搜索“{query}”…";
+        CommentMentionHint.Visibility = Visibility.Visible;
+        CommentMentionList.ItemsSource = null;
+        CommentMentionList.Visibility = Visibility.Collapsed;
+        CommentMentionEmpty.Visibility = Visibility.Collapsed;
+        CommentMentionLoading.IsActive = true;
+        CommentMentionLoading.Visibility = Visibility.Visible;
+        try
+        {
+            CommentMentionUserPage page = await Task.Run(
+                () => Douyin.Feed.CommentMentionSearchAsync(query, 20, cts.Token), cts.Token);
+            if (_tornDown || gen != _mentionSearchGen || !CommentMentionFlyout.IsOpen
+                || !string.Equals(_mentionSearchQuery, query, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            CommentMentionTitle.Text = "搜索结果";
+            if (!page.Ok)
+            {
+                ShowCommentMentionEmpty("搜索联系人失败，请稍后再试");
+                return;
+            }
+
+            IReadOnlyList<ViewModels.CommentMentionCandidate> candidates =
+                MentionCandidatesOf(page.Items, Douyin.Feed.MyUid);
+            if (candidates.Count == 0)
+            {
+                ShowCommentMentionEmpty("未搜索到相关用户");
+                return;
+            }
+
+            ShowCommentMentionCandidates(candidates, showHint: false);
+        }
+        catch (OperationCanceledException)
+        {
+            /* 又敲了一个字/面板关了：这一发不再有人要 */
+        }
+        catch (Exception ex)
+        {
+            if (_tornDown || gen != _mentionSearchGen || !CommentMentionFlyout.IsOpen
+                || !string.Equals(_mentionSearchQuery, query, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            MfLog.Write("app: 搜索 @ 用户失败 " + ex.GetType().Name + " · " + ex.Message);
+            CommentMentionTitle.Text = "搜索结果";
+            ShowCommentMentionEmpty("搜索联系人失败，请稍后再试");
+        }
+        finally
+        {
+            if (ReferenceEquals(_mentionSearchCts, cts))
+            {
+                _mentionSearchCts = null;
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    private void ShowCommentMentionLoading()
+    {
+        _mentionLoadGen++;
+        CommentMentionList.ItemsSource = null;
+        CommentMentionList.Visibility = Visibility.Collapsed;
+        CommentMentionEmpty.Visibility = Visibility.Collapsed;
+        CommentMentionHint.Text = "正在加载最近联系人…";
+        CommentMentionHint.Visibility = Visibility.Visible;
+        CommentMentionLoading.IsActive = true;
+        CommentMentionLoading.Visibility = Visibility.Visible;
+    }
+
+    private void ShowCommentMentionEmpty(string message)
+    {
+        CommentMentionList.ItemsSource = null;
+        CommentMentionList.Visibility = Visibility.Collapsed;
+        CommentMentionLoading.IsActive = false;
+        CommentMentionLoading.Visibility = Visibility.Collapsed;
+        CommentMentionHint.Visibility = Visibility.Collapsed;
+        CommentMentionEmpty.Text = message;
+        CommentMentionEmpty.Visibility = Visibility.Visible;
+    }
+
+    private void ShowCommentMentionCandidates(
+        IReadOnlyList<ViewModels.CommentMentionCandidate> candidates, bool showHint, string hint = "")
+    {
+        CommentMentionList.ItemsSource = candidates;
+        CommentMentionList.Visibility = candidates.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        CommentMentionList.IsHitTestVisible = true;
+        CommentMentionLoading.IsActive = false;
+        CommentMentionLoading.Visibility = Visibility.Collapsed;
+        CommentMentionEmpty.Visibility = candidates.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (candidates.Count == 0)
+        {
+            CommentMentionEmpty.Text = "最近联系人里还没有可提及的人";
+        }
+
+        CommentMentionHint.Text = hint;
+        CommentMentionHint.Visibility = showHint && hint.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 官方最近联系人：<c>familiar/atlist/</c> 的 <c>user_list[]</c>。数据与 JSON 解析放线程池，
+    /// UI 线程只装候选卡；换条、关面板或重开面板都会让旧回应作废（代次 + 当前 ItemId 双判）。
+    /// </summary>
+    private async Task LoadCommentMentionUsersAsync(string id)
+    {
+        _mentionLoadCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _mentionLoadCts = cts;
+        int gen = ++_mentionLoadGen;
+        _mentionUsersLoading = true;
+        if (id.Length == 0)
+        {
+            ShowCommentMentionFallback("这条视频的最近联系人取不到，先显示本页作者");
+            _mentionUsersHasMore = false;
+            _mentionUsersCursor = 0;
+            if (ReferenceEquals(_mentionLoadCts, cts))
+            {
+                _mentionLoadCts = null;
+                _mentionUsersLoading = false;
+            }
+
+            cts.Dispose();
+            return;
+        }
+
+        try
+        {
+            CommentMentionUserPage page = await Task.Run(
+                () => Douyin.Feed.CommentMentionUsersAsync(id, 0, MentionUsersPageSize, cts.Token), cts.Token);
+            if (_tornDown || gen != _mentionLoadGen
+                || !string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (!page.Ok)
+            {
+                if (_mentionUsersFor.Length > 0
+                    && string.Equals(_mentionUsersFor, id, StringComparison.Ordinal)
+                    && _mentionUsersCache.Count > 0)
+                {
+                    ShowCommentMentionCandidates(_mentionUsersCache, showHint: false);
+                }
+                else
+                {
+                    ShowCommentMentionFallback("最近联系人没加载出来，先显示本页作者");
+                    _mentionUsersHasMore = false;
+                    _mentionUsersCursor = 0;
+                }
+
+                return;
+            }
+
+            IReadOnlyList<ViewModels.CommentMentionCandidate> candidates =
+                MentionCandidatesOf(page.Items, Douyin.Feed.MyUid);
+            _mentionUsersFor = id;
+            _mentionUsersCache.Clear();
+            AppendCommentMentionUsers(candidates);
+            _mentionUsersCursor = page.Cursor;
+            _mentionUsersHasMore = page.HasMore && page.Cursor != 0;
+            _mentionUsersLoadedAtMs = Environment.TickCount64;
+            if (_mentionUsersCache.Count == 0)
+            {
+                ShowCommentMentionEmpty("最近联系人里还没有可提及的人");
+                return;
+            }
+
+            ShowCommentMentionCandidates(_mentionUsersCache, showHint: false);
+        }
+        catch (OperationCanceledException)
+        {
+            /* 面板关了/换条/重开：这一发的结果不再有人要 */
+        }
+        catch (Exception ex)
+        {
+            if (_tornDown || gen != _mentionLoadGen
+                || !string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            MfLog.Write("app: 最近联系人取不到 " + ex.GetType().Name + " · " + ex.Message);
+            if (_mentionUsersFor.Length > 0
+                && string.Equals(_mentionUsersFor, id, StringComparison.Ordinal)
+                && _mentionUsersCache.Count > 0)
+            {
+                ShowCommentMentionCandidates(_mentionUsersCache, showHint: false);
+            }
+            else
+            {
+                ShowCommentMentionFallback("最近联系人没加载出来，先显示本页作者");
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(_mentionLoadCts, cts))
+            {
+                _mentionLoadCts = null;
+                _mentionUsersLoading = false;
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// 顺着最近联系人的 <c>cursor</c> 取下一页并追加，保持当前滚动位置。
+    /// 游标没前进就当作到底，避免服务端原样回同一页时无限续页。
+    /// </summary>
+    private async Task LoadMoreCommentMentionUsersAsync()
+    {
+        string id = _mentionUsersFor;
+        long cursor = _mentionUsersCursor;
+        if (_tornDown || _mentionUsersLoading || !_mentionUsersHasMore
+            || id.Length == 0 || cursor <= 0
+            || _mentionSearchQuery.Length > 0 || !CommentMentionFlyout.IsOpen
+            || !string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _mentionLoadCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _mentionLoadCts = cts;
+        int gen = ++_mentionLoadGen;
+        _mentionUsersLoading = true;
+        CommentMentionHint.Text = "正在加载更多…";
+        CommentMentionHint.Visibility = Visibility.Visible;
+        try
+        {
+            CommentMentionUserPage page = await Task.Run(
+                () => Douyin.Feed.CommentMentionUsersAsync(id, cursor, MentionUsersPageSize, cts.Token),
+                cts.Token);
+            if (_tornDown || gen != _mentionLoadGen || !CommentMentionFlyout.IsOpen
+                || _mentionSearchQuery.Length > 0
+                || !string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal)
+                || !string.Equals(_mentionUsersFor, id, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (!page.Ok)
+            {
+                CommentMentionHint.Text = "加载更多失败，继续滑动可重试";
+                return;
+            }
+
+            IReadOnlyList<ViewModels.CommentMentionCandidate> candidates =
+                MentionCandidatesOf(page.Items, Douyin.Feed.MyUid);
+            AppendCommentMentionUsers(candidates);
+            bool advanced = page.Cursor != cursor;
+            _mentionUsersCursor = page.Cursor;
+            _mentionUsersHasMore = page.HasMore && advanced;
+            _mentionUsersLoadedAtMs = Environment.TickCount64;
+            CommentMentionList.Visibility = Visibility.Visible;
+            CommentMentionEmpty.Visibility = Visibility.Collapsed;
+            CommentMentionHint.Visibility = Visibility.Collapsed;
+        }
+        catch (OperationCanceledException)
+        {
+            /* 面板关了/换了搜索词/换了视频：这一页结果不再有人要 */
+        }
+        catch (Exception ex)
+        {
+            if (_tornDown || gen != _mentionLoadGen || !CommentMentionFlyout.IsOpen
+                || _mentionSearchQuery.Length > 0
+                || !string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            MfLog.Write("app: @ 最近联系人续页失败 " + ex.GetType().Name + " · " + ex.Message);
+            CommentMentionHint.Text = "加载更多失败，继续滑动可重试";
+            CommentMentionHint.Visibility = Visibility.Visible;
+        }
+        finally
+        {
+            if (ReferenceEquals(_mentionLoadCts, cts))
+            {
+                _mentionLoadCts = null;
+                _mentionUsersLoading = false;
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    private void AppendCommentMentionUsers(
+        IReadOnlyList<ViewModels.CommentMentionCandidate> candidates)
+    {
+        var seen = new HashSet<string>(
+            _mentionUsersCache.Select(static c => c.SecUid), StringComparer.Ordinal);
+        foreach (ViewModels.CommentMentionCandidate candidate in candidates)
+        {
+            if (seen.Add(candidate.SecUid))
+            {
+                _mentionUsersCache.Add(candidate);
+            }
+        }
+    }
+
+    private void ShowCommentMentionFallback(string hint)
+    {
+        IReadOnlyList<ViewModels.CommentMentionCandidate> candidates = LocalMentionCandidates();
+        if (candidates.Count > 0)
+        {
+            ShowCommentMentionCandidates(candidates, showHint: true, hint);
+        }
+        else
+        {
+            ShowCommentMentionEmpty("最近联系人没加载出来，这条视频也还没有可提及的作者");
+        }
+    }
+
+    private static IReadOnlyList<ViewModels.CommentMentionCandidate> MentionCandidatesOf(
+        IReadOnlyList<CommentMentionUser> users, string me)
+    {
+        var list = new List<ViewModels.CommentMentionCandidate>(users.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (CommentMentionUser user in users)
+        {
+            string remark = user.RemarkName.Trim();
+            string name = remark.Length > 0 ? remark : user.Nickname.Trim();
+            if (name.Length == 0 || user.Uid.Length == 0 || user.SecUid.Length == 0
+                || (me.Length > 0 && string.Equals(user.Uid, me, StringComparison.Ordinal))
+                || !seen.Add(user.SecUid))
+            {
+                continue;
+            }
+
+            string meta = user.Label.Trim();
+            if (meta.Length == 0)
+            {
+                meta = remark.Length > 0 ? "备注名" : "最近联系人";
+            }
+
+            list.Add(new ViewModels.CommentMentionCandidate(
+                name, user.Uid, user.SecUid,
+                MentionAvatarOf(user.AvatarUrl), meta));
+        }
+
+        return list;
+    }
+
+    /// <summary>
+    /// suggest_words 的 rich_sug_avatar_uri 有时不是可直接打开的绝对地址；不是 http(s) 就退回首字头像，
+    /// 别让 <see cref="BitmapImage"/> 在 UI 线程上抛 Uri 格式异常。
+    /// </summary>
+    private static ImageSource? MentionAvatarOf(string url)
+    {
+        string value = url.Trim();
+        if (value.StartsWith("//", StringComparison.Ordinal))
+        {
+            value = "https:" + value;
+        }
+
+        return value.Length > 0
+            && Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
+            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+            ? ViewModels.CommentRowViewModel.AvatarFrom(value)
+            : null;
+    }
+
+    /// <summary>
+    /// 官方最近联系人取不到时的兜底：视频作者 + 一级评论作者 + 已展开回复的作者。
+    /// </summary>
+    private IReadOnlyList<ViewModels.CommentMentionCandidate> LocalMentionCandidates()
+    {
+        var list = new List<ViewModels.CommentMentionCandidate>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        string me = Douyin.Feed.MyUid;
+
+        void Add(string name, string uid, string secUid, ImageSource? avatar, string meta)
+        {
+            name = name.Trim();
+            if (name.Length == 0 || uid.Length == 0 || secUid.Length == 0
+                || (me.Length > 0 && string.Equals(uid, me, StringComparison.Ordinal))
+                || !seen.Add(secUid))
+            {
+                return;
+            }
+
+            list.Add(new ViewModels.CommentMentionCandidate(name, uid, secUid, avatar, meta));
+        }
+
+        void AddReplies(IEnumerable<ViewModels.CommentReplyRowViewModel> replies)
+        {
+            foreach (ViewModels.CommentReplyRowViewModel reply in replies)
+            {
+                Add(reply.Author, reply.AuthorUid, reply.AuthorSecUid, reply.Avatar, "评论者");
+                AddReplies(reply.Children);
+            }
+        }
+
+        if (_replyToReply is { } target)
+        {
+            Add(target.Author, target.AuthorUid, target.AuthorSecUid, target.Avatar, "正在回复");
+        }
+
+        if (_replyRootRow is { } root)
+        {
+            Add(root.Author, root.AuthorUid, root.AuthorSecUid, root.Avatar, "正在回复");
+        }
+
+        Add(
+            Author ?? string.Empty,
+            AuthorId ?? string.Empty,
+            AuthorSecUid ?? string.Empty,
+            ViewModels.CommentRowViewModel.AvatarFrom(Avatar ?? string.Empty),
+            "视频作者");
+
+        foreach (ViewModels.CommentRowViewModel row in CommentRows)
+        {
+            Add(row.Author, row.AuthorUid, row.AuthorSecUid, row.Avatar, "评论者");
+            AddReplies(row.Replies);
+        }
+
+        return list;
+    }
+
+    /// <summary>
+    /// 把本框里选过的 @ 人按最终发送正文重新定位。正文可能经过表情码替换与 Trim，
+    /// 所以不在插入时记下标，而是在发送这一刻按 "@昵称" 顺序找回位置。
+    /// </summary>
+    private IReadOnlyList<CommentMentionItem> CommentMentionsOf(string text)
+    {
+        if (_commentMentions.Count == 0 || text.Length == 0)
+        {
+            return [];
+        }
+
+        var list = new List<CommentMentionItem>(_commentMentions.Count);
+        var used = new HashSet<int>();
+        foreach (CommentMentionDraft draft in _commentMentions)
+        {
+            string needle = "@" + draft.Name;
+            int start = text.IndexOf(needle, StringComparison.Ordinal);
+            while (start >= 0)
+            {
+                int end = start + needle.Length;
+                if (!used.Contains(start) && (end == text.Length || !IsNameChar(text[end])))
+                {
+                    used.Add(start);
+                    list.Add(new CommentMentionItem(start, end, draft.SecUid, draft.Uid));
+                    break;
+                }
+
+                start = text.IndexOf(needle, start + 1, StringComparison.Ordinal);
+            }
+        }
+
+        list.Sort(static (a, b) => a.Start.CompareTo(b.Start));
+        return list;
+    }
+
     /// <summary>点了评论里的图片/表情包（一级卡上的按钮）：按原图地址弹大图。</summary>
     private void OnCommentImageClick(object sender, RoutedEventArgs e)
     {
@@ -10693,12 +11587,31 @@ public sealed partial class MfStageControl : UserControl
             return;   // 表情正在插：图已经进来了、标签还没跟上，这时候扫就是把刚插的表情当外来图抹掉
         }
 
+        if (_commentMentions.Count > 0)
+        {
+            string current = CommentBoxText();
+            _commentMentions.RemoveAll(
+                m => current.IndexOf("@" + m.Name, StringComparison.Ordinal) < 0);
+        }
+
+        if (!TryOpenCommentMentionFromTypedAt())
+        {
+            UpdateCommentMentionSearchFromInput();
+        }
+
         _ = SweepInlineImagesAsync();
     }
 
     /// <summary>Enter 直接发：单行输入框里 Enter 没有别的含义。</summary>
     private void OnCommentInputKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (e.Key == Windows.System.VirtualKey.Escape && CommentMentionFlyout.IsOpen)
+        {
+            e.Handled = true;
+            CommentMentionFlyout.Hide();
+            return;
+        }
+
         if (e.Key == Windows.System.VirtualKey.Enter)
         {
             e.Handled = true;
@@ -10751,6 +11664,7 @@ public sealed partial class MfStageControl : UserControl
 
         string id = ItemId ?? string.Empty;
         string text = CommentBoxText().Trim();
+        IReadOnlyList<CommentMentionItem> mentions = CommentMentionsOf(text);
 
         // 待发的那枚（图或表情包）：三条入口都把它放到 CommentPendingCard 上，发送这一拍才取走。
         byte[]? pendingBytes = _commentPendingBytes;
@@ -10809,7 +11723,7 @@ public sealed partial class MfStageControl : UserControl
             // 正文照输入框里打的字带（网页版也是把框里的内容原样发），贴纸/图只是往同一发里追加那组参数。
             (bool ok, string cid, string note) = await Task.Run(
                 () => Douyin.Feed.CommentPublishAsync(id, text,
-                    CancellationToken.None, replyId, replyToId, draft, pendingSticker));
+                    CancellationToken.None, replyId, replyToId, draft, pendingSticker, mentions));
             if (_tornDown)
             {
                 return;
@@ -10817,6 +11731,7 @@ public sealed partial class MfStageControl : UserControl
 
             if (ok)
             {
+                _commentMentions.Clear();
                 CommentInput.Document.SetText(TextSetOptions.None, string.Empty);
                 ClearCommentPending();
                 if (draft is not null || pendingSticker is not null)
@@ -10830,7 +11745,7 @@ public sealed partial class MfStageControl : UserControl
                 }
                 else
                 {
-                    InsertCommentLocally(text, cid);
+                    InsertCommentLocally(text, cid, mentions);
                     if (_commentTotal >= 0)
                     {
                         _commentTotal++;
@@ -10857,13 +11772,14 @@ public sealed partial class MfStageControl : UserControl
     /// ⚠ 两档都必须把回执里的 <paramref name="cid"/> 带进行对象的 <c>Id</c>：那颗心与"回复"都按 cid 发写请求，
     /// 空 id 的行点上去直接 return——这就是"自己刚发的评论点不动赞"的根因（2026-10-27）。
     /// </summary>
-    private void InsertCommentLocally(string text, string cid)
+    private void InsertCommentLocally(string text, string cid, IReadOnlyList<CommentMentionItem> mentions)
     {
         string meta = "刚发的";
         if (_replyRootRow is null)
         {
             CommentRows.Insert(0, new ViewModels.CommentRowViewModel(
-                "我", text, meta, id: cid, mine: true, authorSecUid: Douyin.Feed.MySecUid));
+                "我", text, meta, id: cid, mine: true, authorSecUid: Douyin.Feed.MySecUid,
+                authorUid: Douyin.Feed.MyUid, mentions: mentions));
             return;
         }
 
@@ -10889,7 +11805,9 @@ public sealed partial class MfStageControl : UserControl
             bury: BuryReplyRow,
             mine: true,
             delete: DeleteReplyRow,
-            authorSecUid: Douyin.Feed.MySecUid);
+            authorSecUid: Douyin.Feed.MySecUid,
+            authorUid: Douyin.Feed.MyUid,
+            mentions: mentions);
 
         root.IncrementReplyTotal();
         if (!root.IsExpanded)
