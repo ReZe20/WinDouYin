@@ -162,6 +162,10 @@ public sealed partial class MainWindow : Window
         ContentFrame.Navigated += OnContentFrameNavigatedForShortcutSettings;
         ApplyGlobalHotkeys(initial: true);
 
+        // 操作中心媒体卡片的上一首/下一首：接到与系统热键同一条换条路（SkipGlobalVideo，
+        // 带小窗守卫、只认台前视频页）。注册要早于第一次 SetActive 也好——Register 会补亮按钮。
+        SystemMediaSession.RegisterSkipHandler(SkipGlobalVideo);
+
         // 启动那轮有注册失败的，等首屏落定后像微信那样提示一次，并给一个"去重设"入口
         RootLayout.Loaded += OnRootLayoutLoadedForHotkeyPrompt;
 

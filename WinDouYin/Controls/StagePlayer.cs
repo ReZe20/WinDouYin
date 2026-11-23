@@ -90,6 +90,13 @@ public sealed class StagePlayer
     /// <summary>硬解档那枚真正的 WinRT 播放器；MediaPlayerElement 只认它。</summary>
     public MediaPlayer Mf { get; } = new();
 
+    /// <summary>
+    /// 当前装到 Mf.Source 上的媒体项，带 SMTC 显示属性（标题/作者/封面）。
+    /// 由装载链在 Open 之前用 SystemMediaSession.CreateItem 造好并赋上；SystemMediaSession
+    /// 从活动舞台读它来更新元数据。软解档为 null（Mf 无源，不走自动 SMTC）。
+    /// </summary>
+    public MediaPlaybackItem? SmtcItem { get; set; }
+
     public VlcPlayback Vlc { get; }
 
     /// <summary>MF 软解实验档。始终存在，只有 Backend=MfSoftware 时才开流。</summary>
@@ -156,6 +163,19 @@ public sealed class StagePlayer
         Vlc4.Failed += detail => Post(() => Failed?.Invoke(detail));
         Vlc4.Ended += () => Post(Ended);
         Vlc4.StateChanged += () => Post(StateChanged);
+
+        // SMTC 自动会话默认关：候场预载页/缓存页也有自己的 StagePlayer，若枚枚都注册，
+        // 操作中心就会挂出一堆「未知应用 + 源码路径」的裸卡片（实测多出来那张就是这个）。
+        // 只有被 SystemMediaSession.SetActive 选中的那枚才打开，保证只显示一张。
+        // 注意这只影响 MfStageControl 这条链；直播页/图文页用的是自己的 MediaPlayer，不在此列。
+        try
+        {
+            Mf.CommandManager.IsEnabled = false;
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("stage: 默认关 SMTC 会话抛了 " + ex.GetType().Name + " · " + ex.Message);
+        }
     }
 
     public event Action? Opened;
@@ -189,7 +209,8 @@ public sealed class StagePlayer
     /// <paramref name="localFallback"/> 是 Range 失败时整段落地的临时文件路径，只给 MF 软解用
     /// （libVLC 有 UA/Referer，仍走原地址）。
     /// </summary>
-    public void Open(MediaSource? media, string url, Stream? rangeStream = null, string? localFallback = null)
+    public void Open(MediaSource? media, string url, Stream? rangeStream = null, string? localFallback = null,
+        MediaPlaybackItem? item = null)
     {
         _url = url;
         _rangeStream = rangeStream;
@@ -220,7 +241,9 @@ public sealed class StagePlayer
                 }
 
                 _hasSource = true;
-                Mf.Source = media;
+                // 官方自动集成：给 MediaPlayer 一个带显示属性的 MediaPlaybackItem，系统 SMTC
+                // 从它读标题/作者/封面。item 由 SystemMediaSession.CreateItem 造好并异步补封面。
+                Mf.Source = item is not null ? (IMediaPlaybackSource)item : media;
                 return;
         }
     }
@@ -249,6 +272,7 @@ public sealed class StagePlayer
                 _suppressMf = true;
                 Mf.Source = null;
                 _suppressMf = false;
+                SmtcItem = null;
                 break;
         }
     }

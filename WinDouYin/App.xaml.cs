@@ -103,6 +103,10 @@ namespace WinDouYin
         /// </summary>
         public App()
         {
+#if !HAS_UNO
+            // 进程级 AUMID：窗口/媒体会话创建之前设，操作中心的媒体卡片才知道应用名
+            AppUserModel.Apply();
+#endif
             InitializeComponent();
 #if HAS_UNO
             // Linux 档的 Skia 默认是软件光栅（整窗合成落在 UI 线程，实测 1588x1046 下 30fps
