@@ -983,6 +983,18 @@ public sealed partial class MfStageControl : UserControl
 
         // BGM：整首循环（图文帖可能比一首歌长），失败只记一行——图上不该为此弹任何东西
         _bgm.IsLoopingEnabled = true;
+        // 图文 BGM 是一枚独立的 MediaPlayer，但它只是视频的配乐，不该在操作中心
+        // 单独占一张媒体卡片（实测那张"未知应用 + 源码路径"的裸卡片就是它注册的）。
+        // 关掉它的自动 SMTC 联动；主舞台 Mf 由 SystemMediaSession 接管，不受影响。
+        try
+        {
+            _bgm.CommandManager.IsEnabled = false;
+            _bgm.SystemMediaTransportControls.IsEnabled = false;
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 关 BGM SMTC 抛了 " + ex.GetType().Name + " · " + ex.Message);
+        }
         _bgm.MediaFailed += (_, e) => MfLog.Write("app: 图文 BGM 播放失败 " + e.Error + " · " + e.ErrorMessage);
         _bgm.MediaOpened += (s, _) => _ui.TryEnqueue(() =>
         {
@@ -1304,6 +1316,9 @@ public sealed partial class MfStageControl : UserControl
             {
                 _imageDwell.Stop();   // 幕外那页别再自动翻图
                 _bgm.Pause();         // 幕外那页的 BGM 也停（静音不够：整首还在空转）
+                // 退场先让出 SMTC 卡片再暂停：否则「旧暂停 + 新播放」会同时挂两张卡，
+                // 按键可能落到旧卡上（表现为按一下切到第二个卡片）。候场视频照常暂停。
+                SystemMediaSession.Yield(_player);
                 if (_player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
                 {
                     _player.Pause();
@@ -1367,6 +1382,17 @@ public sealed partial class MfStageControl : UserControl
 
         _tornDown = true;
         _pendingLoad = string.Empty;
+
+        // 操作中心卡片：这条拆台就收卡（Release 内有"只有当前发布者能收"的闸门）。
+        try
+        {
+            SystemMediaSession.Release(_player);
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("smtc: 拆台收卡抛了 " + ex.GetType().Name + " · " + ex.Message);
+        }
+
         _transport.Stop();
         _housekeep.Stop();
         _watch.Stop();
@@ -1872,6 +1898,10 @@ public sealed partial class MfStageControl : UserControl
         stage.Info.IsImagePost = IsImagePostSource(stage.Source);
         stage.Info.MixTitle = stage.MixTitle;
         stage.Info.MixProgress = stage.MixProgress;
+
+        // 操作中心那张媒体卡片：换条就把新这条的标题/作者/封面发出去。
+        // 分支内部有"候场那条不配占卡片"的闸门，幕外预载页不会来抢。
+        stage.PushSystemMedia();
 
         // 停在详情页时跟着换条重摊一遍；别的页面上不动它（切过去时 ApplySidePage 会补）
         if (stage._sidePage == SidePage.Detail)
@@ -3300,6 +3330,10 @@ public sealed partial class MfStageControl : UserControl
             LiveVideo.Source = media;
             if (LiveVideo.MediaPlayer is { } p)
             {
+                // 手动 SMTC 路线：这枚 MediaPlayerElement 自带的 player 也关自动集成，
+                // 否则实拍动态段会自己挂一张裸卡，操作中心就不止一张了。
+                try { p.CommandManager.IsEnabled = false; } catch { }
+
                 // 不交给播放器循环：播到尾要先把视频收掉、露出下面那张静态图停一秒，再往后切
                 // （就一张、幕外候场那种没得切的才回零重播，见 OnLiveEnded）。
                 p.IsLoopingEnabled = false;
@@ -3892,6 +3926,8 @@ public sealed partial class MfStageControl : UserControl
             MfLog.Write("load: 换源前拆旧拓扑（WDY_MEM_DETACH）");
         }
 
+        // 手动 SMTC 路线：卡片由 SystemMediaSession 的专用宿主统一发布，与本播放器无关。
+        // 这里照常把源给 Mf；不包 MediaPlaybackItem 显示属性（自动集成已全关，设了也没用）。
         _player.Open(media, url, stream, tempPath);
 
         // 新源这才真正换上播放器。此前旧源在装载途中抛的 Playing 会把加载圈提前收掉
@@ -4284,6 +4320,9 @@ public sealed partial class MfStageControl : UserControl
         MediaPlaybackState state = _player.PlaybackSession.PlaybackState;
         SyncDanmakuMotion();   // 暂停把在飞的弹幕按住、恢复再放开——弹幕跟视频时间走
 
+        // 操作中心卡片的播放/暂停图标跟着状态变。暂停时刷表停了，得在这里补一发。
+        SystemMediaSession.UpdateStatus(_player, state);
+
         // 状态是修"换档/换台跟不上"时唯一的现场记录：掉帧的、卡 loading 的、跳点落不地的，都从这几行看出来
         MfLog.Write($"app: 状态 {state} · {_player.PlaybackSession.Position.TotalSeconds:F1}s · {(_opening ? "装载中" : "在放")}");
 
@@ -4305,6 +4344,13 @@ public sealed partial class MfStageControl : UserControl
             // 不管是新装载落地，还是从暂停/候场恢复：250ms 刷表这一拍都必须活着。
             // 它被 Paused 停过表，这里不拉回来就是"进度条有概率不动"——恢复播放永远会走到这一档。
             _transport.Start();
+
+            // 候场转上台：这条才是现在在放的，抢过卡片发布权并把这条的元数据发出去。
+            // （OnInfoChanged 在我们还是候场时被闸门挡掉了，这里有气口补一发。）
+            if (!_opening)
+            {
+                PushSystemMedia();
+            }
 
             if (!_opening)
             {
@@ -4425,6 +4471,29 @@ public sealed partial class MfStageControl : UserControl
         StageError.Visibility = Visibility.Visible;
     }
 
+    /// <summary>
+    /// 把当前这条推给 Windows 操作中心的媒体卡片。幕外候场那条不动——否则两条页面
+    /// 乒乓时会来回抢卡片。谁在放谁调 <see cref="SystemMediaSession.SetActive"/> 拿发布权。
+    /// </summary>
+    private void PushSystemMedia()
+    {
+        if (_standby || _tornDown)
+        {
+            return;
+        }
+
+        try
+        {
+            SystemMediaSession.SetActive(_player, _ui);
+            SystemMediaSession.Publish(_player, Desc, Author, Cover);
+            SystemMediaSession.UpdateStatus(_player, _player.PlaybackSession.PlaybackState);
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("smtc: 舞台推送抛了 " + ex.GetType().Name + " · " + ex.Message);
+        }
+    }
+
     /// <summary>250ms 一拍：读播放会话的秒数刷滑块和时间，顺带记下续播点、回收身后的块。</summary>
     private void RefreshTransport()
     {
@@ -4469,6 +4538,17 @@ public sealed partial class MfStageControl : UserControl
         }
 
         UpdateTimeLabel();
+
+        // 操作中心卡片的进度条跟着走。UpdateTimeline 内有"当前发布者"闸门，
+        // 候场那条的刷表不会把正在播的那张卡拽回去。
+        try
+        {
+            SystemMediaSession.UpdateTimeline(_player, session.Position, session.NaturalDuration);
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("smtc: 时间轴推送抛了 " + ex.GetType().Name + " · " + ex.Message);
+        }
     }
 
     /// <summary>
