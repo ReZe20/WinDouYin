@@ -288,8 +288,10 @@ public sealed partial class MessagesPanel : UserControl
             ListColumn.Width = new GridLength(1, GridUnitType.Star);
             ChatColumn.Width = new GridLength(0);
             // 主窗：Pane 用 Overlay 盖住整个聊天面板，保持原来的整面行为。
+            // 长度取面板宽度 380 即可——写成 2000 会让 SplitView 的 DesiredSize 撑宽外层 Pane，
+            // 实测把主窗消息面板从 380 撑到 454。
             RightSplit.DisplayMode = SplitViewDisplayMode.Overlay;
-            RightSplit.OpenPaneLength = 2000;
+            RightSplit.OpenPaneLength = 380;
         }
     }
 
