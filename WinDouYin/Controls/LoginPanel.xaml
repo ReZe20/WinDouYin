@@ -16,7 +16,7 @@
 
     <!-- 登录面板两条路：
          ① 默认是产品化的 XAML 登录（隐藏铸罐 + 纯 C# passport），见 PassportLoginViewModel；
-         ② 只有在人机验证/协议失败时才亮“使用 WebView2 登录”，把官方登录框（LoginWebView）挂出来。
+         ② 原生界面下方常驻「使用 WebView2 登录」入口，随时可切官方登录框；遇到 ec7 也会自动切。
          可见性全部走 VM 的派生属性绑定；代码只负责挂/摘 WebView2 这种"宿主"动作。 -->
     <Grid>
         <StackPanel
@@ -335,12 +335,11 @@
                     Click="OnClose" />
             </StackPanel>
 
-            <!-- 只有本机处理不了才亮：人机验证、协议失败、验证材料不完整 -->
+            <!-- 常驻入口：随时可以改用官方 WebView2 登录，不再等协议失败才亮 -->
             <HyperlinkButton
                 x:Uid="LoginPanel_WebFallback"
                 HorizontalAlignment="Center"
-                Click="OnWebFallback"
-                Visibility="{x:Bind Passport.ShowFallback, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                Click="OnWebFallback" />
         </StackPanel>
 
         <!-- 验证码已通过、会话正在交割：整张登录卡只留这一圈加载指示 -->
@@ -360,11 +359,13 @@
                 TextAlignment="Center" />
         </StackPanel>
 
-        <!-- 兜底：官方登录框挂在这儿，初始隐藏；只在点了 HyperlinkButton 之后出现 -->
+        <!-- 兜底：官方登录框挂在这儿；点常驻按钮或遇到 ec7 时出现 -->
         <StackPanel
+            x:Name="WebFallbackBlock"
             Spacing="8"
             HorizontalAlignment="Center"
-            Visibility="{x:Bind Passport.IsWebFallback, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+            Opacity="0"
+            IsHitTestVisible="False">
             <Grid x:Name="WebHost" HorizontalAlignment="Center" />
             <TextBlock
                 MaxWidth="420"

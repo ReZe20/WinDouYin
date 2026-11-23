@@ -350,6 +350,7 @@ public sealed partial class LoginWebView : UserControl
 
     private string _lastNote = string.Empty;
 
+    private bool _restartOnLoaded;
     private bool _revealed;
     private bool _telemetryWired;
     private bool _hookInstalled;
@@ -395,6 +396,13 @@ public sealed partial class LoginWebView : UserControl
         _tick.Tick += async (_, _) => await WatchOnceAsync();
         Loaded += (_, _) =>
         {
+            if (_restartOnLoaded)
+            {
+                _restartOnLoaded = false;
+                _ = StartAsync();
+                return;
+            }
+
             if (ShouldAutoStart?.Invoke() ?? true)
             {
                 _ = StartAsync();
@@ -418,12 +426,44 @@ public sealed partial class LoginWebView : UserControl
         Stage.Height = Math.Round(PanelHeight * s);
     }
 
-    public void Restart() => _ = StartAsync();
+    public void Restart()
+    {
+        if (!IsLoaded)
+        {
+            // ContentDialog 的 ShowAsync 还没跑完时，控件没有 XamlRoot。此时调用
+            // EnsureCoreWebView2Async 会完成但不写回 CoreWebView2，之后同一控件重试也救不回来。
+            _restartOnLoaded = true;
+            WebLog.Write("内核启动推迟到 Loaded");
+            return;
+        }
+
+        _ = StartAsync();
+    }
 
     public void Stop()
     {
         _tick.Stop();
         _watching = false;
+    }
+
+    /// <summary>重来按钮用的硬复位：丢掉这枚控件，下一次用全新控件重建，避免第一次失败的实例反复超时。</summary>
+    public void Shutdown()
+    {
+        Stop();
+        _restartOnLoaded = false;
+        _core = null;
+        _env = null;
+        _telemetryWired = false;
+        _hookInstalled = false;
+        _lastNote = string.Empty;
+        try
+        {
+            Web.Close();
+        }
+        catch
+        {
+            // 内核已经关掉就没事
+        }
     }
 
     private async Task StartAsync()
@@ -443,6 +483,8 @@ public sealed partial class LoginWebView : UserControl
 
         try
         {
+            await WebView2Host.WaitUntilReadyAsync(this, TimeSpan.FromSeconds(5), WebLog.Write);
+
             // 目录名必须专属于登录框：共用别的 profile 会把那边登着的号一起举回来（2026-10-12 撞过）。
             //
             // 用户数据目录改成显式传给 CreateWithOptionsAsync，不再走"不给环境 + WEBVIEW2_USER_DATA_FOLDER
@@ -454,8 +496,6 @@ public sealed partial class LoginWebView : UserControl
             // 差别只在环境是谁建的。所以既不是运行时坏了，也不是这本罐子坏了。
             string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin", "webview2-login");
             Directory.CreateDirectory(dir);
-
-            await InitCoreAsync(dir);
 
             CoreWebView2 core = await InitCoreAsync(dir);
             _core = core;
@@ -538,34 +578,7 @@ public sealed partial class LoginWebView : UserControl
             {
                 CoreWebView2Environment env = _env ??= await CoreWebView2Environment.CreateWithOptionsAsync(
                     null, userDataFolder, new CoreWebView2EnvironmentOptions());
-                Task init = Web.EnsureCoreWebView2Async(env).AsTask();
-                if (await Task.WhenAny(init, Task.Delay(InitTimeout)) != init)
-                {
-                    throw new TimeoutException("WebView2 内核 " + (int)InitTimeout.TotalSeconds + " 秒没起来");
-                }
-
-                await init;
-
-                // 这个投影的 EnsureCoreWebView2Async 给的是 IAsyncAction（不交回内核对象），只能读控件的
-                // CoreWebView2 属性；而控件把属性写回去的那一拍排在动作完成之后，紧跟着读会拿到 null
-                // （2026-10-28 实测：日志已"内核就绪"，下一行 core.Settings 就 NRE）。让出 UI 线程等它。
-                CoreWebView2? core = null;
-                for (int tick = 0; tick < 50; tick++)
-                {
-                    core = Web.CoreWebView2;
-                    if (core is not null)
-                    {
-                        break;
-                    }
-
-                    await Task.Delay(20);
-                }
-
-                if (core is null)
-                {
-                    throw new InvalidOperationException("内核动作已完成，但控件没交出 CoreWebView2");
-                }
-
+                CoreWebView2 core = await WebView2Host.EnsureCoreAsync(Web, env, InitTimeout, WebLog.Write);
                 WebLog.Write($"内核就绪（第 {attempt} 次尝试）· 罐子 " + userDataFolder);
                 return core;
             }
@@ -849,8 +862,15 @@ internal static class WebLog
                 if (_writer is null)
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-                    _writer = new StreamWriter(FilePath, append: false) { AutoFlush = true };
-                    _writer.WriteLine("=== " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " ===");
+                    var stream = new FileStream(
+                        FilePath,
+                        FileMode.Append,
+                        FileAccess.Write,
+                        FileShare.ReadWrite | FileShare.Delete);
+                    _writer = new StreamWriter(stream, new System.Text.UTF8Encoding(false)) { AutoFlush = true };
+                    _writer.WriteLine(
+                        "=== " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
+                        + " · pid=" + Environment.ProcessId + " ===");
                 }
 
                 _writer.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff") + "  " + line);

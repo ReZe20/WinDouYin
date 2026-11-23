@@ -1,5 +1,7 @@
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using WinDouYin.Contracts;
+using WinDouYin.Controls;
 #if !HAS_UNO
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
@@ -118,21 +120,49 @@ internal sealed partial class MintJar
                 _sample);
         }
 
-        // 铸罐这半边退成纯 HTTP 自举（2026-11-17 实测）：登录不需要 __ac_signature，
-        // 自举四跳就能把出码/轮询/二次验证要的 cookie 拿齐。WebView2 只在登录后的「收养」里用一次。
+        // 先恢复浏览器铸罐：这里要的不只是 cookie，还要同一页面上真实
+        // check_qrconnect 的 a_bogus 样本。纯 HTTP 自举拿不到 web_sign_token，也没有 UA/提示头一致
+        // 的签名画像，扫码确认后很容易被服务端回 ec=7「访问太频繁」。
+        MintOutcome last = new(false, 0, "铸罐没有开始", []);
+        for (int attempt = 1; attempt <= 2; attempt++)
+        {
+            last = await MintOnceAsync(attempt, force || attempt > 1, ct);
+            if (last.Ok)
+            {
+                _jar = last.Cookies;
+                _mintedAt = DateTimeOffset.UtcNow;
+                SaveJar(JarPath, last.Cookies);
+                Note($"浏览器铸罐成功 · {last.Count} 枚 · 样本 {(last.Sample is null ? "无" : "有")} · 已落 {JarPath}");
+                return last;
+            }
+
+            Note($"浏览器铸罐第 {attempt} 次失败 · {last.Note}");
+        }
+
+        // 隐藏 WebView2 起不来时仍给扫码登录留一口气；但这条罐没有浏览器样本，
+        // 日志明确标出来，界面上遇 ec=7 会直接切可见官方登录框。
         try
         {
             IReadOnlyList<SessionCookie> bootstrap = await BootstrapJar.FetchAsync(ct);
             _jar = bootstrap;
             _mintedAt = DateTimeOffset.UtcNow;
             SaveJar(JarPath, bootstrap);
-            Note($"HTTP 自举成功 · {bootstrap.Count} 枚 · 已落 {JarPath}");
-            return new MintOutcome(true, bootstrap.Count, $"HTTP 自举（{bootstrap.Count} 枚）", bootstrap, _sample);
+            Note($"浏览器铸罐不可用，退回 HTTP 自举 · {bootstrap.Count} 枚 · 无浏览器样本");
+            return new MintOutcome(
+                true,
+                bootstrap.Count,
+                $"HTTP 自举（{bootstrap.Count} 枚，无浏览器样本）",
+                bootstrap,
+                null);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
-            Note("HTTP 自举失败 · " + ex.GetType().Name + ": " + ex.Message);
-            return new MintOutcome(false, 0, "HTTP 自举失败：" + ex.Message, []);
+            Note("HTTP 兜底也失败 · " + ex.GetType().Name + ": " + ex.Message);
+            return last;
         }
     }
 
@@ -154,6 +184,7 @@ internal sealed partial class MintJar
         _host.Children.Add(view);
         try
         {
+            await WebView2Host.WaitUntilReadyAsync(view, TimeSpan.FromSeconds(5), Note, ct);
             Directory.CreateDirectory(ProfileDir);
             var options = new CoreWebView2EnvironmentOptions
             {
@@ -165,8 +196,7 @@ internal sealed partial class MintJar
                     + "--disable-background-timer-throttling",
             };
             CoreWebView2Environment env = await CoreWebView2Environment.CreateWithOptionsAsync(null, ProfileDir, options);
-            await view.EnsureCoreWebView2Async(env);
-            CoreWebView2 core = view.CoreWebView2;
+            CoreWebView2 core = await WebView2Host.EnsureCoreAsync(view, env, TimeSpan.FromSeconds(20), Note, ct);
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.AreDefaultContextMenusEnabled = false;
@@ -285,6 +315,7 @@ internal sealed partial class MintJar
         _host.Children.Add(view);
         try
         {
+            await WebView2Host.WaitUntilReadyAsync(view, TimeSpan.FromSeconds(5), Note, ct);
             Directory.CreateDirectory(ProfileDir);
             var options = new CoreWebView2EnvironmentOptions
             {
@@ -298,9 +329,7 @@ internal sealed partial class MintJar
                     + "--disable-background-timer-throttling",
             };
             CoreWebView2Environment env = await CoreWebView2Environment.CreateWithOptionsAsync(null, ProfileDir, options);
-            await view.EnsureCoreWebView2Async(env);
-
-            CoreWebView2 core = view.CoreWebView2;
+            CoreWebView2 core = await WebView2Host.EnsureCoreAsync(view, env, TimeSpan.FromSeconds(20), Note, ct);
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.AreDefaultContextMenusEnabled = false;
