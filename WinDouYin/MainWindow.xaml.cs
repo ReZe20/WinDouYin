@@ -41,6 +41,9 @@ public sealed partial class MainWindow : Window
     private double _freezeW;
     private double _freezeH;
 
+    // 独立聊天窗的跨进程导航信箱：它点分享卡/群成员时落一个文件，我们收到后跳到本窗 ContentFrame。
+    private FileSystemWatcher? _navRelayWatcher;
+
     // 用户主页（Frame 按类型缓存，就这一份）：登录态一变，哪怕它不在前台也要记脏
     private UserProfilePage? _profilePage;
 
@@ -323,6 +326,9 @@ public sealed partial class MainWindow : Window
             NotificationState.WindowActive = e.WindowActivationState != WindowActivationState.Deactivated;
 #endif
 
+        // 独立聊天窗点分享卡/群成员时跨进程送来的导航请求：监听并跳到本窗 ContentFrame。
+        StartNavRelay();
+
         // 主窗口关掉时把小窗一起收掉：它挂着那条播放器，留着就成一个没有回处的窗口。
         // 当前号的会话与 guard 材料也在这儿落一次——切号过程中攒的新 cookie 不该只留在内存里。
         Closed += (_, _) =>
@@ -345,6 +351,50 @@ public sealed partial class MainWindow : Window
             FinishProcessExit();
 #endif
         };
+    }
+
+    /// <summary>
+    /// 监听独立聊天窗写来的导航请求文件。FileSystemWatcher 的回调在线程池上，
+    /// 导航必须回 UI 线程；文件读后即删（Consume），连写两次也只导航一次。
+    /// </summary>
+    private void StartNavRelay()
+    {
+        try
+        {
+            string folder = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin");
+            Directory.CreateDirectory(folder);
+            _navRelayWatcher = new FileSystemWatcher(folder, "nav-request.json")
+            {
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite,
+            };
+            _navRelayWatcher.Created += OnNavRelayFile;
+            _navRelayWatcher.Changed += OnNavRelayFile;
+            _navRelayWatcher.Renamed += OnNavRelayFile;
+            _navRelayWatcher.EnableRaisingEvents = true;
+        }
+        catch (Exception ex)
+        {
+            App.Log("导航信箱监听未起：" + ex.Message);
+        }
+    }
+
+    private void OnNavRelayFile(object sender, FileSystemEventArgs e)
+    {
+        // 文件写入是 tmp→Move 的原子替换，Created/Renamed 都可能来；排到 UI 线程后统一 Consume。
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            NavRelayService.Request? req = NavRelayService.Consume();
+            if (req is null) return;
+            if (NavRelayService.IsVideo(req))
+            {
+                OnShareOpenRequested(null, new WinDouYin.Views.ShareOpenEventArgs(req.VideoId, req.ReviewArgs, req.Context));
+            }
+            else
+            {
+                UserProfilePage.Open(ContentFrame, req.SecUid, req.Nickname);
+            }
+        });
     }
 
     private object? FindNavItem(string tag)

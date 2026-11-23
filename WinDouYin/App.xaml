@@ -10,6 +10,11 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
                 <!-- Other merged dictionaries here -->
             </ResourceDictionary.MergedDictionaries>
+            <!-- 聊天气泡宽度上限：主窗单列保持 260；独立窗口在 chat 分支覆盖成 560，
+                 让长文本能跨过聊天区中线、吃满更宽的窗口。Style 用 StaticResource 取，加载时定。 -->
+            <x:Double x:Key="ChatBubbleMaxWidth">260</x:Double>
+            <x:Double x:Key="ChatQuoteMaxWidth">240</x:Double>
+            <x:Double x:Key="ChatShareMaxWidth">240</x:Double>
             <!-- 评论卡（一级评论与回复共用）：WinUI 3 卡片底色 + 描边，明暗主题自动跟随系统 -->
             <Style x:Key="CommentCardStyle" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
