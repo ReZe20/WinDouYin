@@ -530,7 +530,7 @@ public sealed partial class PassportLoginViewModel : ObservableObject
         Methods.Clear();
         SelectedMethodIndex = -1;
         Status = PassportStatus.Working;
-        StatusText = "正在加载登录二维码…";
+        StatusText = "正在准备浏览器登录环境…";
 
         try
         {
@@ -554,6 +554,15 @@ public sealed partial class PassportLoginViewModel : ObservableObject
             PassportTicket ticket = await Douyin.Feed.SignIn.BeginPassportAsync(mint.Cookies, mint.Sample, ct);
             if (gen != _generation) return;
             Apply(ticket);
+            if (ticket.ErrorCode == 7)
+            {
+                // 纯协议出码已经被风控判成 ec=7 时，继续在 XAML 面板里等只会反复撞限流。
+                // 这条错误正是官方 WebView2 登录框能兜住的场景，直接切过去，别让用户再点一次。
+                _jarStale = true;
+                UseWebFallback();
+                return;
+            }
+
             if (ticket.Status == PassportStatus.Confirmed)
             {
                 await CompleteAsync(ticket.Session, gen, ct);
@@ -1201,14 +1210,22 @@ public sealed partial class PassportLoginViewModel : ObservableObject
                 PassportTicket ticket = await Douyin.Feed.SignIn.PollPassportAsync(ct);
                 if (gen != _generation) return;
                 Apply(ticket);
+                if (ticket.ErrorCode == 7)
+                {
+                    // 出码/扫码任一阶段遇到 ec=7 都别再退避重试：浏览器登录是同一趟会话的兜底，
+                    // 继续留在原生面板只会把二维码耗到过期。
+                    _jarStale = true;
+                    UseWebFallback();
+                    return;
+                }
+
                 if (ticket.Status == PassportStatus.Confirmed)
                 {
                     await CompleteAsync(ticket.Session, gen, ct);
                     return;
                 }
 
-                // ec=7 是限流：把间隔拉长，别在二维码有效期内把服务端惹毛。
-                delay = ticket.ErrorCode == 7 ? TimeSpan.FromSeconds(15) : TimeSpan.FromMilliseconds(7000);
+                delay = TimeSpan.FromMilliseconds(7000);
             }
         }
         catch (OperationCanceledException)

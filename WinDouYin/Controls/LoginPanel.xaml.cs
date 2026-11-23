@@ -8,11 +8,12 @@ using WinDouYin.ViewModels;
 namespace WinDouYin.Controls;
 
 /// <summary>
-/// 登录这一块的容器。产品化之后默认演的是 XAML 登录（<see cref="PassportLoginViewModel"/>）：
-/// 隐藏铸罐把匿名身份补齐，协议层用纯 C# 出码/轮询/过验证；只有在人机验证或无法处理的失败时，
-/// 才露出「使用 WebView2 登录」，把现有的官方登录框（<see cref="LoginWebView"/>）挂出来兜底。
+/// 登录这一块的容器。默认演的是 XAML 登录（<see cref="PassportLoginViewModel"/>）：
+/// 隐藏铸罐把匿名身份补齐，协议层用纯 C# 出码/轮询/过验证；原生界面下方常驻
+/// 「使用 WebView2 登录」入口，随时可切官方登录框（<see cref="LoginWebView"/>），
+/// ec=7 时也会自动切。
 ///
-/// 这里只做四件事：把隐藏 WebView2 的宿主交给 MintJar、把状态话铺上屏、在兜底时挂/摘官方登录框、
+/// 这里只做四件事：把隐藏 WebView2 的宿主交给 MintJar、把状态话铺上屏、按需挂/停官方登录框、
 /// 分得清"重新登录"和"再加一个号"。
 /// </summary>
 public sealed partial class LoginPanel : UserControl
@@ -58,7 +59,7 @@ public sealed partial class LoginPanel : UserControl
         _ = Passport.StartAsync();
     }
 
-    /// <summary>宿主给的尺寸预算：兜底的官方登录框按登录卡片比例（726:483）缩放适配。</summary>
+    /// <summary>宿主给的尺寸预算：官方登录框按登录卡片比例（726:483）缩放适配。</summary>
     public void FitTo(double maxW, double maxH)
     {
         _fitW = maxW;
@@ -133,6 +134,12 @@ public sealed partial class LoginPanel : UserControl
 
         // 上一趟可能停在兜底网页上；重开面板从 XAML 登录重新走
         _web?.Stop();
+
+        // 这里只先把兜底宿主藏起来。WebView2 必须等 ContentDialog 完成 Show、控件真正进可视树后
+        // 再懒创建；在 ShowAsync() 之前预热时没有 XamlRoot，EnsureCoreWebView2Async 会完成但
+        // 不交回 CoreWebView2，而且这个控件之后也无法靠重试救回来。
+        ShowWebFallbackHost(false);
+
         if (!IsLoaded)
         {
             // ContentDialog 还没 Show：WebView2 没有 XamlRoot，等 Loaded 再铸。
@@ -177,8 +184,30 @@ public sealed partial class LoginPanel : UserControl
 
     private void OnWebFallbackRequested()
     {
+        ShowWebFallbackHost(true);
+        WebLog.Write(
+            $"网页登录请求 · panelLoaded={IsLoaded} · root={(XamlRoot is null ? "null" : "ok")}"
+            + $" · block={WebFallbackBlock.ActualWidth:0}x{WebFallbackBlock.ActualHeight:0}");
         _web ??= CreateWeb();
         _web.Restart();
+    }
+
+    private void ShowWebFallbackHost(bool show)
+    {
+        WebFallbackBlock.Opacity = show ? 1 : 0;
+        WebFallbackBlock.IsHitTestVisible = show;
+        if (show)
+        {
+            WebFallbackBlock.UpdateLayout();
+        }
+    }
+
+    private void ResetWeb()
+    {
+        _web?.Shutdown();
+        WebHost.Children.Clear();
+        _web = null;
+        WebLog.Write("网页登录控件已丢弃，准备新建");
     }
 
     private async void OnReload(object sender, RoutedEventArgs e) => await Passport.ReloadAsync();
@@ -215,7 +244,9 @@ public sealed partial class LoginPanel : UserControl
 
     private void OnWebReload(object sender, RoutedEventArgs e)
     {
-        _web ??= CreateWeb();
+        ShowWebFallbackHost(true);
+        ResetWeb();
+        _web = CreateWeb();
         _web.Restart();
     }
 
