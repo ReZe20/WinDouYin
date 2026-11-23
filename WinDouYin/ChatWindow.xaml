@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="WinDouYin.ChatWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:WinDouYin.Controls">
+
+    <!-- 整块复用主程序的 MessagesPanel：表情/引用/分享卡/撤回/已读/多选/群信息原样可用。
+         IsDetached=true 时它把会话列表与聊天页摆成左右两栏（主窗走原单列）。 -->
+    <Window.SystemBackdrop>
+        <DesktopAcrylicBackdrop />
+    </Window.SystemBackdrop>
+
+    <Grid x:Name="Root" Background="Transparent">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Height="48">
+            <TitleBar x:Name="AppTitleBar"
+                      Height="48"
+                      AutoRefreshDragRegions="False"
+                      IsBackButtonVisible="False"
+                      IsPaneToggleButtonVisible="False">
+                <TitleBar.Resources>
+                    <x:Double x:Key="TitleBarCompactHeight">48</x:Double>
+                </TitleBar.Resources>
+            </TitleBar>
+            <TextBlock Text="消息"
+                       Margin="16,0,0,0"
+                       HorizontalAlignment="Left"
+                       VerticalAlignment="Center"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Foreground="{ThemeResource TitleBarForegroundBrush}"
+                       IsHitTestVisible="False"
+                       TextWrapping="NoWrap"
+                       TextTrimming="CharacterEllipsis"
+                       MaxLines="1"
+                       AutomationProperties.AccessibilityView="Raw" />
+        </Grid>
+
+        <controls:MessagesPanel x:Name="MessagesLayer"
+                                Grid.Row="1"
+                                CloseRequested="OnMessagesCloseRequested"
+                                ShareOpenRequested="OnShareOpenRequested"
+                                GroupMemberOpenRequested="OnGroupMemberOpenRequested" />
+    </Grid>
+</Window>

@@ -324,6 +324,23 @@ namespace WinDouYin
                     return;
                 }
 
+                // --chat：聊天独立窗——会话列表右上角那颗按钮用同一 exe 带这枚参数 Process.Start
+                // 出来的第二个进程：独立 UI 线程，只开 ChatWindow（里面就是 MessagesPanel），
+                // 不建主窗、不注册桌面通知——免得两扇窗同一条消息各报一发。
+                if (argv.Contains("--chat", StringComparer.Ordinal))
+                {
+                    // 独立窗两栏：窗口宽、聊天区也宽，把气泡上限放大让长文本能跨过中线。
+                    // 必须在 new ChatWindow() 之前覆盖——MessagesPanel 的 Style 用 StaticResource 取，加载时定。
+                    Current.Resources["ChatBubbleMaxWidth"] = 560.0;
+                    Current.Resources["ChatQuoteMaxWidth"] = 520.0;
+                    Current.Resources["ChatShareMaxWidth"] = 380.0;
+                    _window = new ChatWindow();
+                    ApplyTheme();
+                    _window.Activate();
+                    Log("chat 独立窗已开（复用 MessagesPanel 两栏，气泡上限放宽）");
+                    return;
+                }
+
 #if HAS_UNO
                 // --playprobe=<url>：只开播放探针窗（见 WinDouYin.Uno\Platform\PlayProbeWindow.cs）。
                 // 公开仓里没有会话取不到 feed，Linux/macOS 的 libVLC 播放链没别的入口可验，这一支补上；

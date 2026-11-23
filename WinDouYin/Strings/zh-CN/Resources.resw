@@ -1009,6 +1009,12 @@
   <data name="Messages_Title.Text" xml:space="preserve">
     <value>消息</value>
   </data>
+  <data name="Messages_OpenWindow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>在独立窗口中打开</value>
+  </data>
+  <data name="Messages_OpenWindow.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>在独立窗口中打开</value>
+  </data>
   <data name="Messages_Collapse.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>收起消息</value>
   </data>

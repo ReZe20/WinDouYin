@@ -1,4 +1,5 @@
-﻿using System.IO;
+﻿using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Input;
 using Microsoft.UI.Text;
@@ -174,6 +175,24 @@ public sealed partial class MessagesPanel : UserControl
         // 面板收起时标题栏头像角标也要有数：登录/换号后在后台把会话未读预取进账，并挂上私信推送。
         Loaded += (_, _) => _ = PrepareBadgeAsync();
 
+        // 会话列表/聊天页的可见性：单列模式跟 VM 的互斥切换，两栏模式强制两块常显。
+        // XAML 不再绑 VM 的可见性，统一在这里应用——避免点会话时 OneWay 绑定把两栏模式的列表压掉。
+        Messages.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(MessagesViewModel.ListVisibility)
+                or nameof(MessagesViewModel.ChatPageVisibility)
+                or nameof(MessagesViewModel.ChatVisibility))
+            {
+                ApplyDetachedMode();
+        ApplyHistorySearchMode();
+            }
+            if (e.PropertyName == nameof(MessagesViewModel.HistorySearchVisibility))
+            {
+                ApplyHistorySearchMode();
+            }
+        };
+        ApplyDetachedMode();
+
         // 会话资料（备注名/昵称/头像）在后台补齐后会抬一发：切回 UI 线程静默刷新一次列表。
         // 首屏用的是 init 包里那份（标题与头像大多本来就有），这一发只把"备注名/新头像"换上去。
         Douyin.Feed.ImProfilesRefreshed += OnImProfilesRefreshed;
@@ -214,6 +233,146 @@ public sealed partial class MessagesPanel : UserControl
 
     /// <summary>右侧面板与标题栏头像角标共用同一份账：角标读它的总未读，面板没开也要有数。</summary>
     public MessagesViewModel Messages => ViewModel.MessagesVM;
+
+    /// <summary>
+    /// 「在独立窗口中打开」只在主窗那一档露脸：独立窗本身已经是 --chat 进程，
+    /// 再开一个没有意义。纯视图换算，XAML 里 x:Bind 这一枚。
+    /// </summary>
+    public Visibility OpenWindowVisibility =>
+        Environment.GetCommandLineArgs().Contains("--chat", StringComparer.Ordinal)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+
+    /// <summary>
+    /// 两栏模式：独立聊天窗整块复用本控件时置 true。会话列表与聊天页从"互斥切换"改为左右并排，
+    /// 其余功能（表情/引用/分享卡/撤回/已读/多选/群信息）原样复用。主窗不设，保持单列。
+    /// </summary>
+    public static readonly DependencyProperty IsDetachedProperty = DependencyProperty.Register(
+        nameof(IsDetached), typeof(bool), typeof(MessagesPanel),
+        new PropertyMetadata(false, static (s, e) => ((MessagesPanel)s).ApplyDetachedMode()));
+
+    public bool IsDetached
+    {
+        get => (bool)GetValue(IsDetachedProperty);
+        set => SetValue(IsDetachedProperty, value);
+    }
+
+    // 独立窗点返回后聊天面板整个收起（不回"抖音用户"空壳）：此时只留会话列表。
+    private bool _detachedChatClosed;
+
+    private void ApplyDetachedMode()
+    {
+        // 两栏：列表常驻左列、聊天页常驻右列；单列（主窗）交回 VM 的互斥可见性。
+        Visibility listVis = IsDetached ? Visibility.Visible : Messages.ListVisibility;
+        Visibility chatVis = IsDetached ? Visibility.Visible : Messages.ChatPageVisibility;
+        if (ConversationPane is not null)
+        {
+            ConversationPane.Visibility = listVis;
+            Grid.SetColumn(ConversationPane, 0);
+        }
+        if (ChatPane is not null)
+        {
+            ChatPane.Visibility = chatVis;
+            // 单列模式两块同在 col0 互斥；两栏模式聊天页挪到 col1 并排。
+            Grid.SetColumn(ChatPane, IsDetached ? 1 : 0);
+        }
+        if (IsDetached)
+        {
+            ListColumn.Width = new GridLength(360);
+            ChatColumn.Width = new GridLength(1, GridUnitType.Star);
+            RightSplit.DisplayMode = SplitViewDisplayMode.Inline;
+            RightSplit.OpenPaneLength = 380;   // 构造先跑过一次主窗分支设成 2000，这里必须重置回 380
+        }
+        else
+        {
+            ListColumn.Width = new GridLength(1, GridUnitType.Star);
+            ChatColumn.Width = new GridLength(0);
+            // 主窗：Pane 用 Overlay 盖住整个聊天面板，保持原来的整面行为。
+            RightSplit.DisplayMode = SplitViewDisplayMode.Overlay;
+            RightSplit.OpenPaneLength = 2000;
+        }
+    }
+
+    /// <summary>
+    /// 独立窗点返回后把聊天栏内的组件全隐藏、保留那一栏空位；再点会话时还原。
+    /// 只动 ChatPane 的直接子元素（页头/消息区/输入区/合并查看器），逐个记原 Visibility 再还原，
+    /// 不误伤本来就 Collapsed 的那些（如合并查看器）。
+    /// </summary>
+    private readonly Dictionary<UIElement, Visibility> _chatPaneChildVisibility = new();
+
+    private void SetChatPaneEmpty(bool empty)
+    {
+        if (ChatPane is null) return;
+        if (empty)
+        {
+            if (_chatPaneChildVisibility.Count > 0) return;   // 已经空着
+            foreach (UIElement child in ChatPane.Children)
+            {
+                _chatPaneChildVisibility[child] = child.Visibility;
+                child.Visibility = Visibility.Collapsed;
+            }
+        }
+        else
+        {
+            foreach (var pair in _chatPaneChildVisibility)
+            {
+                pair.Key.Visibility = pair.Value;
+            }
+            _chatPaneChildVisibility.Clear();
+        }
+    }
+
+    /// <summary>
+    /// 右侧面板只有一扇：群信息 / 群成员列表 / 历史记录三页互斥，共用第三列。
+    /// 独立窗展开该列做分栏，主窗三页仍回 col0 整面覆盖（列宽恒 0）。
+    /// </summary>
+    private enum RightPanePage { None, GroupInfo, GroupMembers, History }
+    private RightPanePage _rightPane = RightPanePage.None;
+    private bool _rightPaneSyncing;
+
+    private void ShowRightPane(RightPanePage page, bool syncVm = true)
+    {
+        _rightPane = page;
+        _rightPaneSyncing = true;
+        try
+        {
+        GroupInfoPage.Visibility = page == RightPanePage.GroupInfo ? Visibility.Visible : Visibility.Collapsed;
+        GroupMemberListPage.Visibility = page == RightPanePage.GroupMembers ? Visibility.Visible : Visibility.Collapsed;
+        // 历史面板的 Visibility 由 VM 的 HistorySearchVisibility 绑着，这里同步开合 VM 那份账。
+        if (syncVm)
+        {
+            if (page == RightPanePage.History)
+            {
+                Messages.OpenHistorySearch();
+            }
+            else if (Messages.HistorySearchVisibility == Visibility.Visible)
+            {
+                Messages.CloseHistorySearch();
+            }
+        }
+
+        // 历史记录与群详情共用同一扇 Pane、同一宽度（380，XAML 默认值），
+        // 切页时只换 Pane 内容，不重新定宽——避免切一下面板宽窄跳变。
+        RightSplit.IsPaneOpen = page != RightPanePage.None;
+        }
+        finally
+        {
+            _rightPaneSyncing = false;
+        }
+    }
+
+    /// <summary>VM 那侧的历史搜索开关变化（点放大镜 / 关闭）也回流到统一面板。</summary>
+    private void ApplyHistorySearchMode()
+    {
+        if (_rightPaneSyncing || HistorySearchPanel is null) return;
+        bool open = Messages.HistorySearchVisibility == Visibility.Visible;
+        var target = open ? RightPanePage.History
+                          : (_rightPane == RightPanePage.History ? RightPanePage.None : _rightPane);
+        if (target != _rightPane || open)
+        {
+            ShowRightPane(target, syncVm: false);
+        }
+    }
 
     public event EventHandler? CloseRequested;
 
@@ -386,6 +545,8 @@ public sealed partial class MessagesPanel : UserControl
     /// </summary>
     public async Task OpenConversationAsync(MessageRow row)
     {
+        _detachedChatClosed = false;
+        SetChatPaneEmpty(false);
         PickerFlyout.Hide();
         CloseGroupPages();
         StopFlash();
@@ -409,6 +570,12 @@ public sealed partial class MessagesPanel : UserControl
         StopChatOlder();
         _chatAutoLoadArmed = false;
         Messages.CloseChat(atBottom);
+        if (IsDetached)
+        {
+            // 独立窗：不回"抖音用户"空会话——聊天栏空位保留，里面的组件全隐藏。
+            _detachedChatClosed = true;
+            SetChatPaneEmpty(true);
+        }
     }
 
     private void OnShareClick(object sender, RoutedEventArgs e)
@@ -455,6 +622,32 @@ public sealed partial class MessagesPanel : UserControl
 
     /// <summary>收起查看器：栈与已取回的行一起清掉，下一次点卡重新取。</summary>
     private void OnMergeCloseClick(object sender, RoutedEventArgs e) => Messages.ExitMerge();
+
+    /// <summary>
+    /// 会话列表右上角「在独立窗口中打开」：用同一个 exe 带 --chat 拉起第二个进程——
+    /// 独立 UI 线程、不共享主窗 Dispatcher（App.OnLaunched 那一支只开 ChatWindow）。
+    /// 随即报 CloseRequested 收起主窗面板：两扇窗各有一条 IM 长连接，不收起同一条消息会收两遍。
+    /// </summary>
+    private void OnOpenWindowClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string? exe = Environment.ProcessPath;
+            if (string.IsNullOrEmpty(exe))
+            {
+                App.Log("打开独立窗失败：拿不到 exe 路径");
+                return;
+            }
+
+            Process.Start(new ProcessStartInfo(exe, "--chat") { UseShellExecute = false });
+            App.Log("已拉起聊天独立窗");
+            CloseRequested?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            App.Log("打开独立窗失败：" + ex.Message);
+        }
+    }
 
     private void OnPanelCloseClick(object sender, RoutedEventArgs e)
     {
@@ -523,9 +716,8 @@ public sealed partial class MessagesPanel : UserControl
     {
         Messages.RefreshGroupInfo();
         RebindGroupMemberSource();
-        GroupMemberListPage.Visibility = Visibility.Collapsed;
         Messages.SetGroupPageOpen(true);
-        GroupInfoPage.Visibility = Visibility.Visible;
+        ShowRightPane(RightPanePage.GroupInfo);
         try
         {
             await Messages.EnsureGroupMembersAsync();
@@ -539,7 +731,7 @@ public sealed partial class MessagesPanel : UserControl
 
     private void OnGroupInfoBackClick(object sender, RoutedEventArgs e)
     {
-        GroupInfoPage.Visibility = Visibility.Collapsed;
+        ShowRightPane(RightPanePage.None);
         Messages.SetGroupPageOpen(false);
     }
 
@@ -570,9 +762,8 @@ public sealed partial class MessagesPanel : UserControl
     private void ShowGroupMemberListPage()
     {
         RebindGroupMemberSource();
-        GroupInfoPage.Visibility = Visibility.Collapsed;
         Messages.SetGroupPageOpen(true);
-        GroupMemberListPage.Visibility = Visibility.Visible;
+        ShowRightPane(RightPanePage.GroupMembers);
         if (_pendingGroupMemberUid.Length == 0)
         {
             return;
@@ -605,11 +796,8 @@ public sealed partial class MessagesPanel : UserControl
         }
     }
 
-    private void OnGroupMemberListBackClick(object sender, RoutedEventArgs e)
-    {
-        GroupMemberListPage.Visibility = Visibility.Collapsed;
-        GroupInfoPage.Visibility = Visibility.Visible;
-    }
+    private void OnGroupMemberListBackClick(object sender, RoutedEventArgs e) =>
+        ShowRightPane(RightPanePage.GroupInfo);
 
     /// <summary>
     /// 二级成员页整行可点：点谁进谁的主页。sec_uid 缺着就先补一发资料映射（群里第一眼
@@ -644,8 +832,7 @@ public sealed partial class MessagesPanel : UserControl
     private void CloseGroupPages()
     {
         _pendingGroupMemberUid = string.Empty;
-        GroupInfoPage.Visibility = Visibility.Collapsed;
-        GroupMemberListPage.Visibility = Visibility.Collapsed;
+        ShowRightPane(RightPanePage.None);
         Messages.SetGroupPageOpen(false);
     }
 
