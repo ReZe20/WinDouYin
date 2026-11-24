@@ -758,6 +758,13 @@ public sealed partial class MfStageControl : UserControl
     private bool _commentSending;
     private int _commentGen;
 
+    /// <summary>触发身份验证那条评论的参数快照——验证通过后用它原样重发（正文/@/图/回复关系都不变）。</summary>
+    private sealed record CommentVerifyRetry(
+        string Id, string Text, string ReplyId, string ReplyToId,
+        CommentDraftImage? Image, ImSticker? Sticker, IReadOnlyList<CommentMentionItem> Mentions);
+    private CommentVerifyRetry? _verifyRetry;
+    private bool _verifyDialogOpen;
+
     /// <summary>要置顶的来源评论 cid（分享卡详情/@通知）：列表里找到就移到最上面并打“置顶”标。</summary>
     private string _pinnedCommentId = string.Empty;
 
@@ -984,6 +991,11 @@ public sealed partial class MfStageControl : UserControl
             _player.AttachSink(null);
             SoftwareFrame.Clear();
         };
+
+        // 评论被要求身份验证：决策头原文从后台线程抛上来，封送回 UI 弹六格验证窗。
+        // 随 Loaded/Unloaded 成对挂解（推荐页是缓存页，切走再回来会重建订阅）。
+        Loaded += (_, _) => Douyin.Feed.CommentVerifyRequired += OnCommentVerifyRequired;
+        Unloaded += (_, _) => Douyin.Feed.CommentVerifyRequired -= OnCommentVerifyRequired;
 
         // 两个后端的媒体事件都由门面统一转回 UI 线程再碰 XAML
         _player.Opened += () => _ui.TryEnqueue(OnMediaOpened);
@@ -11786,7 +11798,11 @@ public sealed partial class MfStageControl : UserControl
         }
 
         string id = ItemId ?? string.Empty;
-        string text = CommentBoxText().Trim();
+        string rawText = CommentBoxText();
+        // 正文原样发（不 Trim）：@ 提及那一路的 end 是按"@昵称"算的，网页版插入 "@昵称 " 带尾空格才发，
+        // 端上校验 text_extra 区间要求 end < text.Length——Trim 掉尾空格会让 end==长度而被边缘层 403（2026-11-24 实证）。
+        string text = rawText;
+        string check = rawText.Trim();
         IReadOnlyList<CommentMentionItem> mentions = CommentMentionsOf(text);
 
         // 待发的那枚（图或表情包）：三条入口都把它放到 CommentPendingCard 上，发送这一拍才取走。
@@ -11799,12 +11815,12 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        if (text.Length == 0 && pendingBytes is null && pendingSticker is null)
+        if (check.Length == 0 && pendingBytes is null && pendingSticker is null)
         {
             return;
         }
 
-        if (text.Length > 200)
+        if (check.Length > 200)
         {
             Toast("评论最多 200 字");
             return;
@@ -11844,6 +11860,9 @@ public sealed partial class MfStageControl : UserControl
             }
 
             // 正文照输入框里打的字带（网页版也是把框里的内容原样发），贴纸/图只是往同一发里追加那组参数。
+            // 快照本次参数：若服务端要求短信验证，弹窗验证通过后用它原样重发（draft 此时已就绪）。
+            _verifyRetry = new CommentVerifyRetry(id, text, replyId, replyToId, draft, pendingSticker, mentions);
+
             (bool ok, string cid, string note) = await Task.Run(
                 () => Douyin.Feed.CommentPublishAsync(id, text,
                     CancellationToken.None, replyId, replyToId, draft, pendingSticker, mentions));
@@ -11887,6 +11906,87 @@ public sealed partial class MfStageControl : UserControl
             CommentSendButton.IsEnabled = true;
             _commentSending = false;
         }
+    }
+
+    /// <summary>评论触发身份验证：封送回 UI 线程弹六格验证窗，通过后用快照原样重发。</summary>
+    private void OnCommentVerifyRequired(string decisionHeader)
+    {
+        _ui.TryEnqueue(async () =>
+        {
+            // 无快照（不是本页刚发的那条）或已有一张验证窗在开：不重复弹，避免死循环
+            CommentVerifyRetry? retry = _verifyRetry;
+            if (retry is null || _verifyDialogOpen || XamlRoot is null)
+            {
+                return;
+            }
+
+            _verifyDialogOpen = true;
+            _verifyRetry = null;    // 消费掉：重发那发若又被要求验证，不再弹窗
+            try
+            {
+                var dialog = new CommentVerifyDialog(Douyin.Feed.CommentVerify, decisionHeader)
+                {
+                    XamlRoot = XamlRoot,
+                };
+                await dialog.ShowAsync();
+                if (!dialog.Verified)
+                {
+                    Toast("身份验证没完成，评论还没发出去");
+                    return;
+                }
+
+                await RetryCommentAfterVerifyAsync(retry);
+            }
+            catch (Exception ex)
+            {
+                Toast("评论验证失败：" + ex.Message);
+            }
+            finally
+            {
+                _verifyDialogOpen = false;
+            }
+        });
+    }
+
+    /// <summary>验证通过后原样重发那条评论，并按有无图/贴纸走与首次相同的本地落地。</summary>
+    private async Task RetryCommentAfterVerifyAsync(CommentVerifyRetry retry)
+    {
+        SetCommentStatus("验证通过，正在重新发布…");
+        (bool ok, string cid, string note) = await Task.Run(() =>
+            Douyin.Feed.CommentPublishAsync(retry.Id, retry.Text, CancellationToken.None,
+                retry.ReplyId, retry.ReplyToId, retry.Image, retry.Sticker, retry.Mentions));
+        if (_tornDown)
+        {
+            return;
+        }
+
+        SetCommentStatus(string.Empty);
+        if (!ok)
+        {
+            Toast(note);
+            return;
+        }
+
+        _commentMentions.Clear();
+        CommentInput.Document.SetText(TextSetOptions.None, string.Empty);
+        ClearCommentPending();
+        if (retry.Image is not null || retry.Sticker is not null)
+        {
+            _commentCursor = 0;
+            await LoadCommentsAsync(true, cid);
+        }
+        else
+        {
+            InsertCommentLocally(retry.Text, cid, retry.Mentions);
+            if (_commentTotal >= 0)
+            {
+                _commentTotal++;
+                ApplyCommentTotal();
+            }
+        }
+
+        _commentFor = retry.Id;
+        Toast(note);
     }
 
     /// <summary>

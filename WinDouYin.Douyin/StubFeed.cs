@@ -18,6 +18,10 @@ public sealed class StubFeed : IDouyinFeed
 
     public ISignIn SignIn { get; } = new StubSignIn();
 
+    public ICommentVerify CommentVerify { get; } = new StubCommentVerify();
+
+    public event Action<string>? CommentVerifyRequired;
+
     public string Session => string.Empty;
 
     public bool IsLoggedIn => false;
@@ -526,5 +530,15 @@ public sealed class StubFeed : IDouyinFeed
         }
 
         private static PassportTicket NoPassport() => new(PassportStatus.Refused, Msg);
+    }
+
+    private sealed class StubCommentVerify : ICommentVerify
+    {
+        public CommentVerifyState Detect(string decisionHeader) => new(false, Msg);
+        public void Begin(CommentVerifyState detected) { }
+        public Task<CommentVerifyState> SendCodeAsync(CancellationToken ct) =>
+            Task.FromResult(new CommentVerifyState(true, Msg));
+        public Task<CommentVerifyState> ValidateCodeAsync(string digits, CancellationToken ct) =>
+            Task.FromResult(new CommentVerifyState(true, Msg));
     }
 }
