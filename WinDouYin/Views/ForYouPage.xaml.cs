@@ -429,12 +429,8 @@ public sealed partial class ForYouPage : Page
             return;
         }
 
-        if (e.PropertyName == nameof(ForYouViewModel.Status))
-        {
-            _front.StatusText = ViewModel.Status;
-            _back.StatusText = ViewModel.Status;
-            return;
-        }
+        // 用户 2026-11-23：左上角那行"抓流"诊断（Feed.Session 里的并发/HTTP 状态/字节/条数）不再上屏。
+        // 推荐页不再把 ViewModel.Status 灌进 VideoPage；关注/朋友页的真错提示仍照走 StatusText 那条路。
 
         if (e.PropertyName != nameof(ForYouViewModel.Current))
         {
@@ -570,7 +566,7 @@ public sealed partial class ForYouPage : Page
             // 首条：没有旧页可滑，直接落位
             _started = true;
             _front.Standby = false;
-            _front.Bind(ToEntry(item), ViewModel.Status);
+            _front.Bind(ToEntry(item));
             ((TranslateTransform)_front.RenderTransform).Y = 0;
             PrepareBack();
             return;
@@ -753,7 +749,7 @@ public sealed partial class ForYouPage : Page
         if (next is not null && !IsShowing(_back, next))
         {
             _back.Standby = true;
-            _back.Bind(ToEntry(next), ViewModel.Status);
+            _back.Bind(ToEntry(next));
         }
 
         ParkBack(1);
@@ -768,7 +764,7 @@ public sealed partial class ForYouPage : Page
         _back.Standby = true;
         if (!IsShowing(_back, item))
         {
-            _back.Bind(ToEntry(item), ViewModel.Status);
+            _back.Bind(ToEntry(item));
         }
 
         if (_backTornDown)
@@ -787,7 +783,7 @@ public sealed partial class ForYouPage : Page
         _back.Standby = true;
         if (!IsShowing(_back, item))
         {
-            _back.Bind(ToEntry(item), ViewModel.Status);
+            _back.Bind(ToEntry(item));
         }
     }
 
