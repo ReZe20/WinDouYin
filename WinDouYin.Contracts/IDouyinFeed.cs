@@ -10,6 +10,12 @@ public interface IDouyinFeed
     /// <summary>扫码登录那一档（只有它自己知道 passport 的轮询节奏与状态码）。</summary>
     ISignIn SignIn { get; }
 
+    /// <summary>评论被要求短信身份验证时的协议档（与登录二次验证同族、字段族不同）。</summary>
+    ICommentVerify CommentVerify { get; }
+
+    /// <summary>评论写入触发身份验证时抛出，参数＝决策头 JSON 原文（只进内存）。界面据此弹验证窗。</summary>
+    event Action<string>? CommentVerifyRequired;
+
     string Session { get; }
 
     bool IsLoggedIn { get; }
@@ -562,4 +568,23 @@ public interface ISignIn
 
     /// <summary>丢掉这一趟（面板关闭/换号）：清内存里的协议状态与罐，不动已登录的会话。</summary>
     void ResetPassport();
+}
+
+/// <summary>
+/// 评论写入被要求短信身份验证时的协议档。与 <see cref="ISignIn"/> 的二次验证同族但字段族不同，
+/// 且用当前已登录会话（validate_code 的凭证由 CookieContainer 自动落地）。界面拿到的只有状态话术。
+/// </summary>
+public interface ICommentVerify
+{
+    /// <summary>从决策头原文解析出验证要求；没有可发短信的方式时 Required=true 但 CanSend=false。</summary>
+    CommentVerifyState Detect(string decisionHeader);
+
+    /// <summary>记住本次决策材料，准备发码。先 Detect 且 Required 才调。</summary>
+    void Begin(CommentVerifyState detected);
+
+    /// <summary>请求短信验证码（显式点按钮才发）。</summary>
+    Task<CommentVerifyState> SendCodeAsync(CancellationToken ct);
+
+    /// <summary>校验六位码；Done=true 表示凭证已进会话罐，界面可原样重发评论。</summary>
+    Task<CommentVerifyState> ValidateCodeAsync(string digits, CancellationToken ct);
 }

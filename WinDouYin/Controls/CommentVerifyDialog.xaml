@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentDialog
+    x:Class="WinDouYin.Controls.CommentVerifyDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:WinDouYin.Controls"
+    Title="评论身份验证"
+    CloseButtonText="取消"
+    DefaultButton="Close">
+
+    <StackPanel MinWidth="320" Spacing="14">
+        <TextBlock x:Name="PromptText"
+                   Text="为保障账号安全，请先完成短信验证"
+                   TextWrapping="Wrap"
+                   Style="{StaticResource BodyTextBlockStyle}" />
+
+        <TextBlock x:Name="MobileText"
+                   Visibility="Collapsed"
+                   TextWrapping="Wrap"
+                   Style="{StaticResource CaptionTextBlockStyle}"
+                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+        <controls:VerificationCodeBox x:Name="CodeBox"
+                                      Code="{x:Bind Code, Mode=TwoWay}"
+                                      Visibility="Collapsed" />
+
+        <TextBlock x:Name="StatusText"
+                   TextWrapping="Wrap"
+                   Style="{StaticResource CaptionTextBlockStyle}"
+                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+            <Button x:Name="SendCodeButton"
+                    Content="获取验证码"
+                    Click="OnSendCode" />
+            <Button x:Name="SubmitButton"
+                    Content="提交验证"
+                    Style="{StaticResource AccentButtonStyle}"
+                    IsEnabled="False"
+                    Click="OnSubmit" />
+        </StackPanel>
+    </StackPanel>
+</ContentDialog>

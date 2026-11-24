@@ -144,6 +144,15 @@ public sealed record PassportTicket(
     string FaceCertAppId = "",
     string FaceFlow = "");
 
+/// <summary>评论写入被要求短信身份验证时的一拍状态（界面只看到这些，决策材料不浮上来）。</summary>
+public sealed record CommentVerifyState(
+    bool Required,
+    string Note,
+    string Mobile = "",
+    bool CanSend = false,
+    bool CanCode = false,
+    bool Done = false);
+
 /// <summary>一个收藏夹。<see cref="Count"/> 是夹内作品数。</summary>
 public sealed record CollectFolder(string Id, string Name, int Count, string Cover = "");
 
