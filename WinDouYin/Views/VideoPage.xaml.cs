@@ -74,7 +74,10 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
     // 与 Pane 叠成 26 + 34 = 60 的双重让位（用户看到的就是"改了 Pane 还是太宽"）。
     // XAML 与 code-behind 都不许再设 Stage.Margin，让位只算一次；详见 VideoPage.xaml 顶部注释。
 
-    /// <summary>左上角的诊断状态文本（推荐页显示会话/序号，分享页留空）。</summary>
+    /// <summary>
+    /// 左上角的状态文本：关注/朋友页把"没取到"这类真错灌进来；分享页留空。
+    /// 推荐页的"抓流"诊断（Feed.Session 的并发/HTTP 状态/字节/条数）按用户 2026-11-23 的要求不再上屏。
+    /// </summary>
     public string StatusText
     {
         get => _statusText;

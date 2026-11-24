@@ -285,6 +285,13 @@ public sealed partial class MfStageControl : UserControl
         typeof(MfStageControl),
         new PropertyMetadata(string.Empty, OnQualitySettingChanged));
 
+    // 暂停时画面正中的播放键：纯视图状态（不是设置），由 SyncCenterPlay 从播放状态推出来，XAML 单向绑定
+    public static readonly DependencyProperty ShowCenterPlayProperty = DependencyProperty.Register(
+        nameof(ShowCenterPlay),
+        typeof(bool),
+        typeof(MfStageControl),
+        new PropertyMetadata(false));
+
     // 这条视频的清晰度档位（从高到低 + 默认流属于哪一档）：干净的数据管道——页面把条目上那份绑进来，控件只读不取
     public static readonly DependencyProperty QualitiesProperty = DependencyProperty.Register(
         nameof(Qualities),
@@ -900,6 +907,9 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>点静音之前是多少（只活这一次运行；临时状态不落盘）。</summary>
     private int _volumeBeforeMute = 100;
 
+    /// <summary>滚一格音量走多少（与播放页 Shift +/− 的 <c>VolumeStep</c> 同档：5）。</summary>
+    private const int VolumeWheelStep = 5;
+
     // ===== 收藏夹悬浮面板 =====
     /// <summary>收藏按钮悬停出来的收藏夹面板（复选框只改状态，关面板后才写）。</summary>
     private readonly CollectFlyoutContent _collectContent;
@@ -1366,6 +1376,7 @@ public sealed partial class MfStageControl : UserControl
                     RequestReveal();
                 }
             }
+            SyncCenterPlay();
         }
     }
 
@@ -1381,6 +1392,7 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _tornDown = true;
+        SyncCenterPlay();
         _pendingLoad = string.Empty;
 
         // 操作中心卡片：这条拆台就收卡（Release 内有"只有当前发布者能收"的闸门）。
@@ -1526,6 +1538,7 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _tornDown = false;
+        SyncCenterPlay();
         Chrome.ImmersiveChanged += OnImmersiveChanged;
         _transport.Start();
         _housekeep.Start();
@@ -1758,6 +1771,13 @@ public sealed partial class MfStageControl : UserControl
     {
         get => (int)GetValue(VolumeProperty);
         set => SetValue(VolumeProperty, value);
+    }
+
+    /// <summary>真视频停着时画面正中的播放键要不要亮（由 SyncCenterPlay 统一推导，XAML 绑定它）。</summary>
+    public bool ShowCenterPlay
+    {
+        get => (bool)GetValue(ShowCenterPlayProperty);
+        private set => SetValue(ShowCenterPlayProperty, value);
     }
 
     /// <summary>记住的清晰度档（空串=默认）。它是真值：两条视频页面、设置都看这一个。</summary>
@@ -4642,9 +4662,31 @@ public sealed partial class MfStageControl : UserControl
     private void UpdatePlayPauseGlyph()
     {
         PlayPauseIcon.Glyph = _player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing ? PauseGlyph : PlayGlyph;
+        SyncCenterPlay();
+    }
+
+    /// <summary>
+    /// 画面正中的播放键：只在"真视频停着"时亮——候场、图文/文章、装载中、出错、拆台都不算。
+    /// 这是纯视图状态，XAML 经 BoolToVisibility 绑 <see cref="ShowCenterPlay"/>，不在这里戳按钮的脸。
+    /// </summary>
+    private void SyncCenterPlay()
+    {
+        bool video = !_tornDown
+            && !_standby
+            && !_opening
+            && _player.Source is not null
+            && _playing.Length > 0
+            && !IsArticleSource(_playing)
+            && !_playing.StartsWith(ImageScheme, StringComparison.Ordinal)
+            && ImageGallery.Visibility == Visibility.Collapsed
+            && ArticleView.Visibility == Visibility.Collapsed
+            && StageError.Visibility == Visibility.Collapsed;
+        ShowCenterPlay = video && _player.PlaybackSession.PlaybackState == MediaPlaybackState.Paused;
     }
 
     private void OnPlayPauseClick(object sender, RoutedEventArgs e) => TogglePlayPause();
+
+    private void OnCenterPlayClick(object sender, RoutedEventArgs e) => TogglePlayPause();
 
     /// <summary>弹层挂在独立顶层、不跟着主窗根元素的运行期主题翻，开一次补一次（算法在 App.ApplyFlyoutTheme）。</summary>
     private void ThemeRefresh_Opened(object sender, object e) => App.ApplyFlyoutTheme(sender, e);
@@ -5033,6 +5075,7 @@ public sealed partial class MfStageControl : UserControl
         _loading = on;
         StageLoading.IsActive = on;
         StageLoading.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        SyncCenterPlay();
 
         if (on)
         {
@@ -13263,6 +13306,24 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
+    /// 滚轮调音量：鼠标停在音量图标上、或停在音量小窗里都能滚（向上＝大声，一格 <see cref="VolumeWheelStep"/>）。
+    /// 小窗是独立的弹出树，事件不会冒到按钮上，所以两处各挂一条；滑块自己也挂——它若先把滚轮标成已处理，
+    /// 上面那条就收不到了。**这一发必须 Handled 置真**：视频页这只滚轮是"换台"的
+    /// （宿主 ForYouPage/FollowingPage 的 HandleWheel 收的就是未处理的滚轮），不拦住整页会跟着上下翻。
+    /// </summary>
+    private void OnVolumeWheelChanged(object sender, PointerRoutedEventArgs e)
+    {
+        int delta = e.GetCurrentPoint(null).Properties.MouseWheelDelta;
+        if (delta == 0)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        CommitVolume(Volume + (delta > 0 ? VolumeWheelStep : -VolumeWheelStep));
+    }
+
+    /// <summary>
     /// 把音量落实：依赖属性（播放器 + 页面那条绑定）与共享设置 VM（落盘）一起写。
     /// 滑块拖动、点图标静音/解静音都走这一条，别各自写一套。
     /// 落盘写的是视频那路自己的 <see cref="ViewModels.AppSettingsViewModel.VideoVolume"/>；
@@ -13336,6 +13397,8 @@ public sealed partial class MfStageControl : UserControl
         Vlc4Frame.Visibility = _player.Backend == PlaybackBackend.Vlc4 && !image
             ? Visibility.Visible
             : Visibility.Collapsed;
+
+        SyncCenterPlay();
     }
 
     /// <summary>

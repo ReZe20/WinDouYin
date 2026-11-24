@@ -1228,6 +1228,22 @@
             <Canvas x:Name="DanmakuLayer" />
         </controls:HandCursorLayer>
 
+        <!-- 暂停时画面正中的播放键：显隐只由 ShowCenterPlay 绑定（见 .xaml.cs 的 SyncCenterPlay），
+             摆在这里压住视频/弹幕，底栏和右侧竖排在它之后、仍盖在上面；点它续播。 -->
+        <Button x:Name="CenterPlayButton"
+                Style="{StaticResource PanelBtnStyle}"
+                Width="96"
+                Height="96"
+                Padding="0"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Visibility="{x:Bind ShowCenterPlay, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
+                Click="OnCenterPlayClick">
+            <FontIcon Glyph="&#xE768;"
+                      FontSize="56"
+                      Foreground="#FFFFFFFF" />
+        </Button>
+
         <!-- 文章层：长文（article://）不是视频也不是图文帖，整块盖在舞台上当阅读器用。
              四边不留边距——底色要铺满整个舞台，否则右/下会露出一条窗后的亚克力，
              文章像块黑方片浮在灰底上。让位不再靠外框：控件内部给右侧竖排留了 RailInset，
@@ -1414,13 +1430,14 @@
                             </Button.Flyout>
                         </Button>
 
-                        <!-- 发送弹幕 -->
+                        <!-- 发送弹幕：文字**不写前景色**——跟底栏这排按钮同一样式，颜色交给主题的按钮前景
+                             （用户 2026-11-23：不要做成抖音红，别单独改文字颜色）。 -->
                         <Button x:Name="DanmakuSendButton"
                                 Style="{StaticResource PanelBtnStyle}"
                                 VerticalAlignment="Center"
                                 x:Uid="MfStage_DanmakuSendButton"
                                 Click="OnDanmakuSend">
-                            <TextBlock x:Uid="MfStage_DanmakuSendText" FontSize="12" Foreground="#FE2C55" />
+                            <TextBlock x:Uid="MfStage_DanmakuSendText" FontSize="12" />
                         </Button>
 
                         <!-- 弹幕设置：点击弹出 Flyout -->
@@ -1787,12 +1804,14 @@
                             </StackPanel>
                         </Button>
 
-                        <!-- 音量：鼠标停上去就亮出滑块条；点图标本身在"静音 / 上一次的音量"之间来回 -->
+                        <!-- 音量：鼠标停上去就亮出滑块条；点图标本身在"静音 / 上一次的音量"之间来回；
+                             停在图标上或那条小窗里滚轮也能调（见 OnVolumeWheelChanged） -->
                         <Button x:Name="VolumeButton" Style="{StaticResource PanelBtnStyle}"
                                 x:Uid="MfStage_VolumeButton"
                                 Click="OnVolumeClick"
                                 PointerEntered="OnVolumePointerEntered"
-                                PointerExited="OnVolumePointerExited">
+                                PointerExited="OnVolumePointerExited"
+                                PointerWheelChanged="OnVolumeWheelChanged">
                             <StackPanel Orientation="Horizontal">
                                 <FontIcon Glyph="{x:Bind Settings.VideoVolume, Mode=OneWay, Converter={StaticResource VolumeGlyphConverter}}"
                                           FontSize="16"
@@ -1810,12 +1829,16 @@
                                     <Flyout.FlyoutPresenterStyle>
                                         <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
                                             <Setter Property="MinWidth" Value="0" />
-                                            <Setter Property="Padding" Value="8" />
+                                            <!-- 留白挪进下面那个内容根：整块面板（连四周那 8px）都要吃得到滚轮与悬停 -->
+                                            <Setter Property="Padding" Value="0" />
                                         </Style>
                                     </Flyout.FlyoutPresenterStyle>
-                                    <StackPanel Width="32" HorizontalAlignment="Center"
+                                    <StackPanel Width="48" HorizontalAlignment="Center"
+                                                Padding="8"
+                                                Background="Transparent"
                                                 PointerEntered="OnVolumeFlyoutPointerEntered"
-                                                PointerExited="OnVolumeFlyoutPointerExited">
+                                                PointerExited="OnVolumeFlyoutPointerExited"
+                                                PointerWheelChanged="OnVolumeWheelChanged">
                                         <!-- 这里**不写** Value：XAML 里的初值会在载入时就触发一次 ValueChanged，
                                              经双向绑定反过来把设置里的音量冲成初值（每启动一次冲一次）。
                                              初值一律由 ApplyVolume 从设置灌进来；事件也在代码里接（见构造函数）。 -->
@@ -1827,7 +1850,8 @@
                                                 Maximum="100"
                                                 SmallChange="1"
                                                 LargeChange="10"
-                                                HorizontalAlignment="Center" />
+                                                HorizontalAlignment="Center"
+                                                PointerWheelChanged="OnVolumeWheelChanged" />
                                         <TextBlock Text="{x:Bind Settings.VideoVolumeText, Mode=OneWay}"
                                                    FontSize="11"
                                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
