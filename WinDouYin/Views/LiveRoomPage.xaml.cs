@@ -17,6 +17,7 @@ using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.Storage.Streams;
 using WinDouYin.Contracts;
+using WinDouYin.Controls;
 
 namespace WinDouYin.Views;
 
@@ -30,7 +31,7 @@ public sealed record LiveRoomPageArgs(LiveRoom Room);
 /// </summary>
 public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
 {
-    private readonly MediaPlayer _player = new();
+    private readonly StagePlayer _player = new();
     private readonly DispatcherQueue _ui;
 
     private LiveRoom? _room;
@@ -160,10 +161,16 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
         ChatScroll.AddHandler(UIElement.PointerEnteredEvent, new PointerEventHandler(OnChatPointerEntered), handledEventsToo: true);
         ChatScroll.AddHandler(UIElement.PointerExitedEvent, new PointerEventHandler(OnChatPointerExited), handledEventsToo: true);
 
-        // 播放核现在就建：MediaPlayerElement 不等任何初始化回调（与 MfStageControl 同法）
-        Player.SetMediaPlayer(_player);
-        _player.AutoPlay = true;
-        _player.IsLoopingEnabled = false;
+        // 播放核现在就建：MediaPlayerElement 不等任何初始化回调（与 MfStageControl 同法）。
+        // mpv 是默认核；MF 只作 libmpv 起不来时的回退。
+        Player.SetMediaPlayer(_player.Mf);
+        _player.Mf.AutoPlay = true;
+        _player.Mf.IsLoopingEnabled = false;
+        _player.SetMode(!Settings.AppSettingsVM.UseHardwareDecoding);
+        bool mpv = _player.Backend == PlaybackBackend.Mpv;
+        _player.AttachAngleSink(mpv ? MpvAngleFrame : null);
+        MpvAngleFrame.Visibility = mpv ? Visibility.Visible : Visibility.Collapsed;
+        Player.Visibility = mpv ? Visibility.Collapsed : Visibility.Visible;
 
         // 音量跟全局设置同一枚数（与视频页共享）：进页面先把滑块摆到它那儿，
         // 之后滑块与播放器都由 AppSettings 那一发变更驱动，不各写一套。
@@ -193,9 +200,9 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
         Chrome.ImmersiveChanged += OnImmersiveChanged;
 
         // MediaPlayer 的事件从媒体线程抛出，一律转回 UI 线程再碰 XAML
-        _player.MediaOpened += (_, _) => _ui.TryEnqueue(OnMediaOpened);
-        _player.MediaFailed += (_, e) => _ui.TryEnqueue(() => OnMediaFailed(e));
-        _player.MediaEnded += (_, _) => _ui.TryEnqueue(OnMediaEnded);
+        _player.Opened += () => _ui.TryEnqueue(OnMediaOpened);
+        _player.Failed += detail => _ui.TryEnqueue(() => OnMediaFailed(detail));
+        _player.Ended += () => _ui.TryEnqueue(OnMediaEnded);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -462,7 +469,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
         {
             try
             {
-                Player.SetMediaPlayer(_player);
+                Player.SetMediaPlayer(_player.Mf);
             }
             catch (Exception ex)
             {
@@ -565,7 +572,11 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
         try
         {
             _playingUrl = url;
-            _player.Source = MediaSource.CreateFromUri(new Uri(url));
+            bool mpv = _player.Backend == PlaybackBackend.Mpv;
+            _player.AttachAngleSink(mpv ? MpvAngleFrame : null);
+            MpvAngleFrame.Visibility = mpv ? Visibility.Visible : Visibility.Collapsed;
+            Player.Visibility = mpv ? Visibility.Collapsed : Visibility.Visible;
+            _player.Open(mpv ? null : MediaSource.CreateFromUri(new Uri(url)), url);
             _player.Play();
             MfLog.Write("app: 直播起播 " + url.Length + " 字符 · " + SafeHost(url));
         }
@@ -607,14 +618,14 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
         _qualitySwitching = false;
     }
 
-    private void OnMediaFailed(MediaPlayerFailedEventArgs e)
+    private void OnMediaFailed(string e)
     {
         if (_left)
         {
             return;
         }
 
-        MfLog.Write("app: 直播播放失败 " + e.Error + " · " + e.ErrorMessage + " · " + SafeHost(_playingUrl));
+        MfLog.Write("app: 直播播放失败 " + e + " · " + SafeHost(_playingUrl));
 
         // 刚切过档就失败：多半是这一档编不出来（H.265 没装 HEVC 扩展），退回上一档，别把页面撂在错误态
         if (_qualitySwitching
@@ -691,7 +702,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
         try
         {
             _player.Pause();
-            _player.Source = null;
+            _player.Close();
         }
         catch (Exception ex)
         {
@@ -834,7 +845,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
             try
             {
                 _player.Pause();
-                _player.Source = null;
+                _player.Close();
             }
             catch (Exception ex)
             {
@@ -1820,7 +1831,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
         try
         {
             _player.Pause();
-            _player.Source = null;
+            _player.Close();
         }
         catch (Exception ex)
         {

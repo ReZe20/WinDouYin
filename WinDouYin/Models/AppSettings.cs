@@ -297,12 +297,9 @@ public class AppSettings
 
     /// <summary>
     /// 要不要用显卡硬解视频（默认开）。
-    /// 开：MediaPlayerElement + Media Foundation 自己渲染，系统可以走 DXVA 硬解；
-    /// 关：整条播放链换成 libVLC（--avcodec-hw=none）纯 CPU 解码，MF 的源当场清掉，
-    /// 帧经 vmem 回调交给 VlcFramePresenter 用 XAML Image 显示，声音也由 libVLC 出。
-    /// 启动时按这枚值定一次，运行期改开关会热切换并重新加载当前视频（设置卡已写明）。
-    /// WinRT MediaPlayer 没有公开的硬解开关（Microsoft Q&A 534095 官方答复），所以只能换内核，
-    /// 不是给解码器下一条软解指令。代价：随包多带 libVLC 的运行库与插件，首次启用要初始化一次。
+    /// 2026-11-25 起默认播放核是 libmpv：恒 d3d11va + ANGLE 零拷贝，这一格对它不生效；
+    /// 它只决定 libmpv 起不来时那枚 MF 回退链的渲染方式（系统 DXVA / 软解）。
+    /// 启动时按这枚值定一次，运行期改开关会重开当前视频（设置卡已写明）。
     /// 旧键 <c>VideoDecoder</c>（Auto / 显卡 LUID / Software）已废弃，老配置里残留的这一格会被忽略。
     /// </summary>
     public bool UseHardwareDecoding { get; set; } = true;

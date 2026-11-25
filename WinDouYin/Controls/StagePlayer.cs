@@ -2,35 +2,24 @@ using System;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 using Microsoft.UI.Dispatching;
-using WinDouYin.Controls.MfSoft;
-using WinDouYin.Controls.Vlc4;
+using WinDouYin.Mpv;
 
 namespace WinDouYin.Controls;
 
-/// <summary>四套解码后端。默认仍是 MfHardware；关硬解时默认 VlcSoftware。</summary>
+/// <summary>两套播放后端。libVLC 3/4 与 MF Source Reader 实验档已清退（2026-11-25）。</summary>
 public enum PlaybackBackend
 {
     /// <summary>WinRT MediaPlayer + MediaPlayerElement，系统可以走 DXVA。</summary>
     MfHardware,
 
-    /// <summary>libVLC --avcodec-hw=none，功能齐全（音频/seek/倍速），代价是随包 106MB。</summary>
-    VlcSoftware,
-
-    /// <summary>MF Source Reader + NV12 自转换。无额外依赖，实验档（音频走 waveOut PCM）。</summary>
-    MfSoftware,
-
-    /// <summary>
-    /// libVLC 4.0 + D3D11 输出回调：画面进我们自己分配的纹理，零拷贝上屏（§98 实验档）。
-    /// 设 <c>WDY_VLC4=1</c> 且关掉硬解时选中。表面归我们，所以不会出现 MF 那条路
-    /// 「每换一条留一套输出面」的累积——这是它存在的唯一理由。
-    /// </summary>
-    Vlc4,
+    /// <summary>libmpv（迁移档）：<c>WDY_PLAYBACK_BACKEND=mpv</c> 选中，出画走 ANGLE 零拷贝出口。</summary>
+    Mpv,
 }
 
 /// <summary>
 /// 播放核门面。MfStageControl 那 9000 多行里 35 处读的是 <c>_player.PlaybackSession</c>，
-/// 若为了换软解后端把它们逐个改成接口，弹幕/续播/倍速这些老逻辑全要回归一遍。
-/// 这里让门面同时长得像 MediaPlayer：硬解时转发 WinRT PlaybackSession，软解时转发对应后端，
+/// 若为了换后端把它们逐个改成接口，弹幕/续播/倍速这些老逻辑全要回归一遍。
+/// 这里让门面同时长得像 MediaPlayer：硬解时转发 WinRT PlaybackSession，mpv 时转发 MpvStageBackend，
 /// 业务侧一行都不用动（只把字段类型换成本类）。
 /// </summary>
 public sealed class StageSession(StagePlayer owner)
@@ -59,25 +48,23 @@ public sealed class StageSession(StagePlayer owner)
 }
 
 /// <summary>
-/// 三后端播放核：
+/// 两后端播放核：
 /// · 开硬解 → WinRT MediaPlayer + MediaPlayerElement（系统可以走 DXVA）；
-/// · 关硬解 → 默认 libVLC 纯 CPU；设 <c>WDY_SOFT_BACKEND=mf</c> 改走 MF Source Reader 实验档。
+/// · <c>WDY_PLAYBACK_BACKEND=mpv</c> → libmpv（ANGLE 零拷贝出画，见 MpvStageBackend）。
 ///
-/// 软解时 MF 那条源**必须清掉**，否则它还在后台硬解，任务管理器的 Video Decode 不会归零
-/// （更早那版 frame server 就是栽在这里）。
+/// 软解时 MF 那条源**必须清掉**，否则它还在后台硬解，任务管理器的 Video Decode 不会归零。
 ///
-/// 事件统一在 UI 线程抛出，三条链的事件形状在这里抹平。
+/// 事件统一在 UI 线程抛出，两条链的事件形状在这里抹平。
 /// </summary>
 public sealed class StagePlayer
 {
-    /// <summary>实验后端开关：只读一次，运行期不热切（切后端仍走 SetMode 的软/硬逻辑）。</summary>
-    private static readonly bool PreferMfSoft =
-        string.Equals(Environment.GetEnvironmentVariable("WDY_SOFT_BACKEND"), "mf",
+    /// <summary>
+    /// mpv 是默认播放核（2026-11-25 起接管全部视频面）。<c>WDY_PLAYBACK_BACKEND=mf</c> 才退回
+    /// 系统 MF（libmpv 初始化失败时也会自动落到这里，不让一面视频黑着）。
+    /// </summary>
+    private static readonly bool PreferMpv =
+        !string.Equals(Environment.GetEnvironmentVariable("WDY_PLAYBACK_BACKEND"), "mf",
             StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>第四套（libVLC 4 + D3D11 输出回调）：<c>WDY_VLC4=1</c> 且关硬解时用它。</summary>
-    private static readonly bool PreferVlc4 =
-        string.Equals(Environment.GetEnvironmentVariable("WDY_VLC4"), "1", StringComparison.Ordinal);
 
     private readonly DispatcherQueue _ui;
     private readonly object _sourceMarker = new();
@@ -93,27 +80,25 @@ public sealed class StagePlayer
     /// <summary>
     /// 当前装到 Mf.Source 上的媒体项，带 SMTC 显示属性（标题/作者/封面）。
     /// 由装载链在 Open 之前用 SystemMediaSession.CreateItem 造好并赋上；SystemMediaSession
-    /// 从活动舞台读它来更新元数据。软解档为 null（Mf 无源，不走自动 SMTC）。
+    /// 从活动舞台读它来更新元数据。mpv 档为 null（不走自动 SMTC）。
     /// </summary>
     public MediaPlaybackItem? SmtcItem { get; set; }
 
-    public VlcPlayback Vlc { get; }
-
-    /// <summary>MF 软解实验档。始终存在，只有 Backend=MfSoftware 时才开流。</summary>
-    public MfSoftPlayback MfSoft { get; }
-
-    /// <summary>libVLC 4 那条。始终存在，只有 Backend=Vlc4 时才开流。</summary>
-    public Vlc4Playback Vlc4 { get; }
+    /// <summary>
+    /// mpv 迁移档。只有 <c>WDY_PLAYBACK_BACKEND=mpv</c> 时才创建（构造期可能因缺库失败，
+    /// 失败时留 null 并回退 MF，不让整个舞台起不来）。
+    /// </summary>
+    public MpvStageBackend? Mpv { get; }
 
     /// <summary>
     /// 故意沿用 MediaPlayer 的属性名：MfStageControl 里 35 处 <c>_player.PlaybackSession</c>
-    /// 原样保留即可，返回的这枚门面在三档下分别转发后端。
+    /// 原样保留即可，返回的这枚门面在两档下分别转发后端。
     /// </summary>
     public StageSession PlaybackSession { get; }
 
     public PlaybackBackend Backend { get; private set; } = PlaybackBackend.MfHardware;
 
-    /// <summary>业务侧 7 处仍在读这个 bool，保留语义：只要不是 MF 硬解就是软解。</summary>
+    /// <summary>业务侧仍在读这个 bool，保留语义：只要不是 MF 硬解就是"另一个出画口"。</summary>
     public bool Software => Backend != PlaybackBackend.MfHardware;
 
     /// <summary>
@@ -128,10 +113,26 @@ public sealed class StagePlayer
     public StagePlayer(DispatcherQueue ui)
     {
         _ui = ui;
-        Vlc = new VlcPlayback(ui);
-        MfSoft = new MfSoftPlayback(ui);
-        Vlc4 = new Vlc4Playback(ui);
         PlaybackSession = new StageSession(this);
+
+        if (PreferMpv)
+        {
+            try
+            {
+                Mpv = new MpvStageBackend(ui);
+                Mpv.FirstFrame += () => Post(Opened);
+                Mpv.Failed += detail => Post(() => Failed?.Invoke(detail));
+                Mpv.Ended += () => Post(Ended);
+                Mpv.StateChanged += () => Post(StateChanged);
+                MfLog.Write("stage: mpv 后端就绪 · libmpv " + MpvClient.LoadedLibraryPath);
+            }
+            catch (Exception ex)
+            {
+                Mpv = null;
+                MfLog.Write("stage: mpv 后端初始化失败，回退 MF · "
+                    + ex.GetType().Name + " · " + ex.Message);
+            }
+        }
 
         // WinRT 的媒体事件从媒体线程抛，先转回 UI 线程
         Mf.MediaOpened += (_, _) => Post(Opened);
@@ -142,27 +143,6 @@ public sealed class StagePlayer
         };
         Mf.MediaEnded += (_, _) => Post(Ended);
         Mf.PlaybackSession.PlaybackStateChanged += (_, _) => Post(StateChanged);
-
-        // vmem 那条路不抛 MediaOpened（Uno 档实测），所以首帧与 Playing 都补一发 Opened
-        Vlc.Opened += () => Post(Opened);
-        Vlc.FirstFrame += () => Post(Opened);
-        Vlc.Failed += detail => Post(() => Failed?.Invoke(detail));
-        Vlc.Ended += () => Post(Ended);
-        Vlc.StateChanged += () => Post(StateChanged);
-
-        // MF 软解档：事件形状与 libVLC 对齐
-        MfSoft.Opened += () => Post(Opened);
-        MfSoft.FirstFrame += () => Post(Opened);
-        MfSoft.Failed += detail => Post(() => Failed?.Invoke(detail));
-        MfSoft.Ended += () => Post(Ended);
-        MfSoft.StateChanged += () => Post(StateChanged);
-
-        // libVLC 4 档：同样的四枚事件，形状照抄
-        Vlc4.Opened += () => Post(Opened);
-        Vlc4.FirstFrame += () => Post(Opened);
-        Vlc4.Failed += detail => Post(() => Failed?.Invoke(detail));
-        Vlc4.Ended += () => Post(Ended);
-        Vlc4.StateChanged += () => Post(StateChanged);
 
         // SMTC 自动会话默认关：候场预载页/缓存页也有自己的 StagePlayer，若枚枚都注册，
         // 操作中心就会挂出一堆「未知应用 + 源码路径」的裸卡片（实测多出来那张就是这个）。
@@ -204,10 +184,8 @@ public sealed class StagePlayer
     }
 
     /// <summary>
-    /// 装一条源。软解档只认地址（libVLC 自己取流）+ 可选的 Range 流（MF 软解桥接用），
-    /// <paramref name="media"/> 给 null 即可——硬解档必须给源。
-    /// <paramref name="localFallback"/> 是 Range 失败时整段落地的临时文件路径，只给 MF 软解用
-    /// （libVLC 有 UA/Referer，仍走原地址）。
+    /// 装一条源。mpv 档只认地址（mpv 自己取流），<paramref name="media"/> 给 null 即可；
+    /// 硬解档必须给源。<paramref name="localFallback"/> 是 Range 失败时整段落地的临时文件路径（MF 档用）。
     /// </summary>
     public void Open(MediaSource? media, string url, Stream? rangeStream = null, string? localFallback = null,
         MediaPlaybackItem? item = null)
@@ -215,37 +193,23 @@ public sealed class StagePlayer
         _url = url;
         _rangeStream = rangeStream;
         _localFallback = localFallback;
-        switch (Backend)
+        if (Backend == PlaybackBackend.Mpv)
         {
-            case PlaybackBackend.MfSoftware:
-                _hasSource = true;
-                // Range 成功 → 桥那条流；Range 失败走了整段落地 → 只用本地文件，别再碰那条坏流
-                MfSoft.Open(localFallback ?? url, 0, localFallback is null ? rangeStream : null);
-                return;
-
-            case PlaybackBackend.VlcSoftware:
-                _hasSource = true;
-                Vlc.Open(url);
-                return;
-
-            case PlaybackBackend.Vlc4:
-                _hasSource = true;
-                // libVLC 自己取流（实例级 argv 带 UA/Referer），不用那条 HttpRangeStream
-                Vlc4.Open(url);
-                return;
-
-            default:
-                if (media is null)
-                {
-                    return;
-                }
-
-                _hasSource = true;
-                // 官方自动集成：给 MediaPlayer 一个带显示属性的 MediaPlaybackItem，系统 SMTC
-                // 从它读标题/作者/封面。item 由 SystemMediaSession.CreateItem 造好并异步补封面。
-                Mf.Source = item is not null ? (IMediaPlaybackSource)item : media;
-                return;
+            _hasSource = true;
+            // mpv 自己取流：UA/Referer 走实例选项 http-header-fields（与旧 VLC 同口径）
+            Mpv!.Open(url);
+            return;
         }
+
+        if (media is null)
+        {
+            return;
+        }
+
+        _hasSource = true;
+        // 官方自动集成：给 MediaPlayer 一个带显示属性的 MediaPlaybackItem，系统 SMTC
+        // 从它读标题/作者/封面。item 由 SystemMediaSession.CreateItem 造好并异步补封面。
+        Mf.Source = item is not null ? (IMediaPlaybackSource)item : media;
     }
 
     public void Close()
@@ -254,32 +218,21 @@ public sealed class StagePlayer
         _url = string.Empty;
         _rangeStream = null;   // 只是借用，不 Dispose；装载链自己在换台时收
         _localFallback = null;
-        switch (Backend)
+        if (Backend == PlaybackBackend.Mpv)
         {
-            case PlaybackBackend.MfSoftware:
-                MfSoft.Close();
-                break;
-
-            case PlaybackBackend.VlcSoftware:
-                Vlc.Close();
-                break;
-
-            case PlaybackBackend.Vlc4:
-                Vlc4.Close();
-                break;
-
-            default:
-                _suppressMf = true;
-                Mf.Source = null;
-                _suppressMf = false;
-                SmtcItem = null;
-                break;
+            Mpv!.Stop();
+            return;
         }
+
+        _suppressMf = true;
+        Mf.Source = null;
+        _suppressMf = false;
+        SmtcItem = null;
     }
 
     /// <summary>
     /// 换源之前给 MF 一个明确的"拆旧拓扑"点：只把 <c>Mf.Source</c> 置 null，
-    /// 不像 <see cref="Close"/> 那样重置 url / 流借用 / 软解后端，也不 Dispose 任何源物。
+    /// 不像 <see cref="Close"/> 那样重置 url / 流借用，也不 Dispose 任何源物。
     ///
     /// 为什么需要它：正常换台是 <c>Mf.Source = 新源</c> 直接覆盖，旧拓扑靠 WinRT 隐式异步拆除；
     /// 如果它拆不干净，DXVA/合成器表面就会一条条叠在进程里，而这正好落在分区记账看不见的地方。
@@ -311,24 +264,31 @@ public sealed class StagePlayer
 
     public void Play()
     {
-        switch (Backend)
+        if (Backend == PlaybackBackend.Mpv)
         {
-            case PlaybackBackend.MfSoftware: MfSoft.Play(); break;
-            case PlaybackBackend.VlcSoftware: Vlc.Play(); break;
-            case PlaybackBackend.Vlc4: Vlc4.Play(); break;
-            default: Mf.Play(); break;
+            Mpv!.Play();
+            return;
         }
+
+        Mf.Play();
+    }
+
+    /// <summary>循环播放：MF 走 IsLoopingEnabled，mpv 走 loop-file（候选页静音预览用）。</summary>
+    public void SetLoop(bool loop)
+    {
+        Mf.IsLoopingEnabled = loop;
+        Mpv?.SetLoop(loop);
     }
 
     public void Pause()
     {
-        switch (Backend)
+        if (Backend == PlaybackBackend.Mpv)
         {
-            case PlaybackBackend.MfSoftware: MfSoft.Pause(); break;
-            case PlaybackBackend.VlcSoftware: Vlc.Pause(); break;
-            case PlaybackBackend.Vlc4: Vlc4.Pause(); break;
-            default: Mf.Pause(); break;
+            Mpv!.Pause();
+            return;
         }
+
+        Mf.Pause();
     }
 
     public double Volume
@@ -337,24 +297,31 @@ public sealed class StagePlayer
         {
             Mf.Volume = value;
             // 无条件转发：InitializeComponent() 期间 Volume 的初值回调也会来一发，
-            // 那时 SetMode 还没跑、Backend 还是硬解，带条件会把软解后端漏掉。
-            Vlc.Volume = value;
-            MfSoft.Volume = value;
-            Vlc4.Volume = value;
+            // 那时 SetMode 还没跑、Backend 还是硬解，带条件会把 mpv 漏掉。
+            if (Mpv is not null)
+            {
+                Mpv.Volume = value;
+            }
         }
     }
 
     /// <summary>
-    /// 切后端。切到软解时把 MF 的源清掉（关键，否则 MF 还在后台硬解），
-    /// 并停掉另一条软解链。启动时定一次，运行期改开关也走这里（热切换）。
+    /// 切后端。选中 mpv 时把 MF 的源清掉（关键，否则 MF 还在后台硬解）；
+    /// 启动时定一次，运行期改开关也走这里（热切换）。
     /// </summary>
     public void SetMode(bool software)
     {
-        PlaybackBackend next = !software
-            ? PlaybackBackend.MfHardware
-            : PreferVlc4 ? PlaybackBackend.Vlc4
-            : PreferMfSoft ? PlaybackBackend.MfSoftware
-            : PlaybackBackend.VlcSoftware;
+        // mpv 档下「硬件解码」开关不再决定走不走 mpv，也不再影响 hwdec：
+        // ANGLE 零拷贝档（angleSink: true）恒 d3d11va + gpu-hwdec-interop=d3d11-egl；
+        // 只有软件帧档才看这个开关（d3d11va-copy / no）。
+        // 放在 early return 之前：同一个后端只改 hwdec 时也必须同步下去。
+        Mpv?.SetHardwareDecoding(!software);
+
+        // 优先级：显式开关 > 默认。mpv 只在 Mpv 真的建起来时才可选——初始化失败时自动落回 MF，
+        // 不让一个环境变量把舞台钉死在起不来的后端上。
+        PlaybackBackend next = PreferMpv && Mpv is not null
+            ? PlaybackBackend.Mpv
+            : PlaybackBackend.MfHardware;
 
         if (Backend == next)
         {
@@ -362,128 +329,84 @@ public sealed class StagePlayer
         }
 
         Backend = next;
-        if (next == PlaybackBackend.MfHardware)
+        if (next == PlaybackBackend.Mpv)
         {
-            Vlc.Stop();
-            MfSoft.Stop();
-            Vlc4.Stop();
-            MfLog.Write("app: 解码模式 → 系统默认（可用硬解）");
+            _suppressMf = true;
+            Mf.Pause();
+            Mf.Source = null;
+            _suppressMf = false;
+            MfLog.Write("app: 解码模式 → libmpv（ANGLE 零拷贝，M3 迁移档）");
             return;
         }
 
-        _suppressMf = true;
-        Mf.Pause();
-        Mf.Source = null;
-        _suppressMf = false;
-
-        if (next == PlaybackBackend.Vlc4)
-        {
-            Vlc.Stop();
-            MfSoft.Stop();
-            MfLog.Write("app: 解码模式 → libVLC 4 + D3D11 输出回调（零拷贝，表面归我们）");
-            return;
-        }
-
-        Vlc4.Stop();
-        if (next == PlaybackBackend.MfSoftware)
-        {
-            Vlc.Stop();
-            _ = MfSoft.EnsureAsync();
-            MfLog.Write("app: 解码模式 → MF Source Reader 软解（实验档，waveOut 音频）");
-        }
-        else
-        {
-            MfSoft.Stop();
-            _ = Vlc.EnsureAsync();   // 惰性 + 后台，不占 UI 线程
-            MfLog.Write("app: 解码模式 → libVLC 纯 CPU 软解（MF 源已清）");
-        }
+        Mpv?.Stop();
+        MfLog.Write("app: 解码模式 → 系统默认（可用硬解）");
     }
 
-    /// <summary>两枚软解出口都挂上：任一时刻只有当前 Backend 那条在出帧。</summary>
-    public void AttachSink(VlcFramePresenter? sink)
-    {
-        Vlc.AttachSink(sink);
-        MfSoft.AttachSink(sink);
-    }
-
-    /// <summary>libVLC 4 那条的出画口（SwapChainPanel）。同一枚 presenter 全程复用，只在舞台装载/卸载时挂解。</summary>
-    public void AttachVlc4Sink(Vlc4Presenter? presenter) => Vlc4.AttachPresenter(presenter);
+    /// <summary>mpv 零拷贝档的出画口（SwapChainPanel + ANGLE）。同一枚 presenter 全程复用。</summary>
+    public void AttachAngleSink(MpvAnglePresenter? presenter) => Mpv?.AttachAngleSink(presenter);
 
     internal TimeSpan GetPosition() => Backend switch
     {
-        PlaybackBackend.MfSoftware => MfSoft.Position,
-        PlaybackBackend.VlcSoftware => Vlc.Position,
-        PlaybackBackend.Vlc4 => Vlc4.Position,
+        PlaybackBackend.Mpv => Mpv!.Position,
         _ => Mf.PlaybackSession.Position,
     };
 
     internal void SetPosition(TimeSpan value)
     {
-        switch (Backend)
+        if (Backend == PlaybackBackend.Mpv)
         {
-            case PlaybackBackend.MfSoftware: MfSoft.Seek(value); break;
-            case PlaybackBackend.VlcSoftware: Vlc.Seek(value); break;
-            case PlaybackBackend.Vlc4: Vlc4.Seek(value); break;
-            default: Mf.PlaybackSession.Position = value; break;
+            Mpv!.Seek(value);
+            return;
         }
+
+        Mf.PlaybackSession.Position = value;
     }
 
     internal TimeSpan GetDuration() => Backend switch
     {
-        PlaybackBackend.MfSoftware => MfSoft.Duration,
-        PlaybackBackend.VlcSoftware => Vlc.Duration,
-        PlaybackBackend.Vlc4 => Vlc4.Duration,
+        PlaybackBackend.Mpv => Mpv!.Duration,
         _ => Mf.PlaybackSession.NaturalDuration,
     };
 
     internal MediaPlaybackState GetState() => Backend switch
     {
-        PlaybackBackend.MfSoftware => MfSoft.State,
-        PlaybackBackend.VlcSoftware => Vlc.State,
-        PlaybackBackend.Vlc4 => Vlc4.State,
+        PlaybackBackend.Mpv => Mpv!.State,
         _ => Mf.PlaybackSession.PlaybackState,
     };
 
     internal double GetRate() => Backend switch
     {
-        PlaybackBackend.MfSoftware => MfSoft.Rate,
-        PlaybackBackend.VlcSoftware => Vlc.Rate,
-        PlaybackBackend.Vlc4 => Vlc4.Rate,
+        PlaybackBackend.Mpv => Mpv!.Rate,
         _ => Mf.PlaybackSession.PlaybackRate,
     };
 
     internal void SetRate(double value)
     {
-        switch (Backend)
+        if (Backend == PlaybackBackend.Mpv)
         {
-            case PlaybackBackend.MfSoftware: MfSoft.Rate = value; break;
-            case PlaybackBackend.VlcSoftware: Vlc.Rate = value; break;
-            case PlaybackBackend.Vlc4: Vlc4.Rate = value; break;
-            default: Mf.PlaybackSession.PlaybackRate = value; break;
+            Mpv!.Rate = value;
+            return;
         }
+
+        Mf.PlaybackSession.PlaybackRate = value;
     }
 
     internal uint GetVideoWidth() => Backend switch
     {
-        PlaybackBackend.MfSoftware => MfSoft.VideoWidth,
-        PlaybackBackend.VlcSoftware => Vlc.VideoWidth,
-        PlaybackBackend.Vlc4 => Vlc4.VideoWidth,
+        PlaybackBackend.Mpv => Mpv!.VideoWidth,
         _ => Mf.PlaybackSession.NaturalVideoWidth,
     };
 
     internal uint GetVideoHeight() => Backend switch
     {
-        PlaybackBackend.MfSoftware => MfSoft.VideoHeight,
-        PlaybackBackend.VlcSoftware => Vlc.VideoHeight,
-        PlaybackBackend.Vlc4 => Vlc4.VideoHeight,
+        PlaybackBackend.Mpv => Mpv!.VideoHeight,
         _ => Mf.PlaybackSession.NaturalVideoHeight,
     };
 
     internal bool GetCanSeek() => Backend switch
     {
-        PlaybackBackend.MfSoftware => MfSoft.CanSeek,
-        PlaybackBackend.VlcSoftware => Vlc.CanSeek,
-        PlaybackBackend.Vlc4 => Vlc4.CanSeek,
+        PlaybackBackend.Mpv => Mpv!.CanSeek,
         _ => Mf.PlaybackSession.CanSeek,
     };
 
