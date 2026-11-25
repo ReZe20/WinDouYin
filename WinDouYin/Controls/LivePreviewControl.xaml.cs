@@ -9,14 +9,12 @@ namespace WinDouYin.Controls;
 
 /// <summary>
 /// 直播卡悬停时的静音预览。源是宫格条目里那档 H.264 预览地址（热门流的主 HLS
-/// 常是 H.265/bytevc1，系统没装 HEVC 解码时只有声音、视频面始终 0x0），直接用
-/// <see cref="MediaSource.CreateFromUri"/> 交给 MF/libVLC —— 直播流没有总时长，
-/// 与 <see cref="FeaturedPreviewControl"/> 那条"先 Range 预热再当 mp4 播"的路不是一回事。
+/// 常是 H.265/bytevc1，系统没装 HEVC 解码时只有声音、视频面始终 0x0）。
 ///
-/// 播放器用 MediaPlayerElement 自己那一个（与舞台实况视频同一条路，见 MfStageControl.UpdateLiveVideo）：
-/// 设完 Source 再取 <see cref="MediaPlayerElement.MediaPlayer"/> 起播；那个元素还没给出播放器时
-/// 不要自己 SetMediaPlayer 硬塞，等下一拍重试。首帧到之前只压透明度，不拿 Collapsed 把元素
-/// 移出布局——视频面不进布局时可能一直不激活。
+/// 播放核走 <see cref="StagePlayer"/>（2026-11-25 起全应用视频面统一由 mpv 接管）：
+/// mpv 档画面从 <c>MpvAngleFrame</c>（ANGLE 零拷贝）出，MF 回退档才用 MediaPlayerElement。
+/// 播放器按需创建——占位卡不悬停就不建，避免宫格里每张卡各养一枚解码器。
+/// 首帧到之前只压透明度，不拿 Collapsed 把元素移出布局——视频面不进布局时可能一直不激活。
 ///
 /// 全页只留一枚（与精选页/hover 浮层同一口径）：模板里只摆占位，
 /// 换卡时改 <see cref="Source"/>，收起时置空。
@@ -29,9 +27,8 @@ public sealed partial class LivePreviewControl : UserControl
         typeof(LivePreviewControl),
         new PropertyMetadata(string.Empty, OnSourceChanged));
 
-    private MediaPlayer? _player;
+    private StagePlayer? _core;
     private bool _loaded;
-    private int _playerWait;
     private bool _sizeLogged;
 
     /// <summary>声音跟不跟直播间那路（AppSettingsViewModel.LiveFactor）；false = 一律静音（默认口径）。</summary>
@@ -56,27 +53,19 @@ public sealed partial class LivePreviewControl : UserControl
             }
 
             _followLiveVolume = value;
-            if (_player is { } player)
+            if (_core is { } core)
             {
-                ApplySound(player);
+                ApplySound(core);
             }
         }
     }
 
     /// <summary>把声音口径落实到播放器：跟直播路档还要过卡片自己的声音开关（LivePreviewSoundOn，
     /// 独立持久化，不写 LiveVolume——直播间的音量档不被卡片牵动）；过不了闸或静音档一律写死静音。</summary>
-    private void ApplySound(MediaPlayer player)
+    private void ApplySound(StagePlayer player)
     {
         ViewModels.AppSettingsViewModel vm = ((App)Application.Current).ViewModel.AppSettingsVM;
-        if (_followLiveVolume && vm.LivePreviewSoundOn)
-        {
-            player.IsMuted = false;
-            player.Volume = vm.LiveFactor;
-            return;
-        }
-
-        player.IsMuted = true;
-        player.Volume = 0;
+        player.Volume = _followLiveVolume && vm.LivePreviewSoundOn ? vm.LiveFactor : 0;
     }
 
     private void HookSoundSettings()
@@ -110,9 +99,9 @@ public sealed partial class LivePreviewControl : UserControl
             or nameof(ViewModels.AppSettingsViewModel.LivePreviewSoundOn))
         {
             // 直播间/设置页/卡片开关动了声音账：预览跟着补一发（还没起播就只是记下口径，Play 时再应用）
-            if (_player is { } player)
+            if (_core is { } core)
             {
-                ApplySound(player);
+                ApplySound(core);
             }
         }
     }
@@ -152,6 +141,7 @@ public sealed partial class LivePreviewControl : UserControl
             _loaded = false;
             UnhookSoundSettings();
             Stop();
+            _core?.AttachAngleSink(null);
         };
     }
 
@@ -181,136 +171,124 @@ public sealed partial class LivePreviewControl : UserControl
         }
     }
 
+    /// <summary>按需建播放核：占位卡不进树、不悬停就一枚都不建（宫格里几十张卡全是占位）。</summary>
+    private StagePlayer EnsureCore()
+    {
+        if (_core is { } existing)
+        {
+            return existing;
+        }
+
+        StagePlayer core = new(DispatcherQueue);
+        Video.SetMediaPlayer(core.Mf);
+        core.SetMode(!((App)Application.Current).ViewModel.AppSettingsVM.UseHardwareDecoding);
+        core.Opened += () => DispatcherQueue.TryEnqueue(OnOpened);
+        core.Failed += detail => DispatcherQueue.TryEnqueue(() => OnFailed(detail));
+        core.StateChanged += () => DispatcherQueue.TryEnqueue(OnStateChanged);
+        _core = core;
+        MfLog.Write("app: 直播预览播放核 → " + core.Backend);
+        return core;
+    }
+
     private void Play(string url)
     {
         try
         {
-            Video.Opacity = 0;
-            Video.Source = MediaSource.CreateFromUri(new Uri(url));
-            MfLog.Write($"app: 直播预览 Play · 元素 {Video.ActualWidth:F0}x{Video.ActualHeight:F0}"
-                + $" · player={(Video.MediaPlayer is null ? "无" : "有")}"
-                + $" · source={(Video.Source is null ? "无" : "有")}");
+            StagePlayer core = EnsureCore();
+            Fade(0);
 
-            if (Video.MediaPlayer is not { } player)
-            {
-                // 元素还没给出播放器：等它一拍再试（同舞台实况那条路的兜底），最多两次
-                if (_playerWait++ < 2)
-                {
-                    MfLog.Write("app: 直播预览元素还没给出播放器，等一拍");
-                    DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
-                    {
-                        if (_loaded && Source is { Length: > 0 } current)
-                        {
-                            Play(current);
-                        }
-                    });
-                }
-                else
-                {
-                    MfLog.Write("app: 直播预览元素始终没给出播放器");
-                }
+            bool mpv = core.Backend == PlaybackBackend.Mpv;
+            MpvAngleFrame.Visibility = mpv ? Visibility.Visible : Visibility.Collapsed;
+            Video.Visibility = mpv ? Visibility.Collapsed : Visibility.Visible;
+            core.AttachAngleSink(mpv ? MpvAngleFrame : null);
 
-                return;
-            }
-
-            _playerWait = 0;
-            Attach(player);
-
-            // 与舞台实况视频同口径：元素 XAML 已写 AutoPlay=True，这里不要再把它按回 false；
-            // 只补不循环，声音按当前口径（默认静音，FollowLiveVolume 开时跟直播间那路），Play 照发
-            //（源真正落地后自动起播那一拍不会等我们的手动调用）。
-            player.IsLoopingEnabled = false;
-            ApplySound(player);
-            player.Play();
-            MfLog.Write("app: 直播预览起播 " + url.Length + " 字符 · " + SafeHost(url));
+            // mpv 自己取流（地址直给）；MF 回退档才要 MediaSource。直播流没有总时长，与候选页那条
+            // 「先 Range 预热再当 mp4 播」的路不是一回事。
+            core.Open(mpv ? null : MediaSource.CreateFromUri(new Uri(url)), url);
+            core.Play();
+            ApplySound(core);
+            MfLog.Write("app: 直播预览起播 " + url.Length + " 字符 · " + SafeHost(url) + " · " + core.Backend);
         }
         catch (Exception ex)
         {
             MfLog.Write("app: 直播预览起播抛了 " + ex.GetType().Name + " · " + ex.Message);
-            Video.Opacity = 0;
+            Fade(0);
         }
     }
 
-    /// <summary>播放器是元素自己的；换源/重进时按对象认一次，事件只订一份。</summary>
-    private void Attach(MediaPlayer player)
+    private void OnOpened()
     {
-        if (ReferenceEquals(_player, player))
+        StagePlayer? core = _core;
+        if (core is null)
         {
             return;
         }
 
-        Detach();
-        _player = player;
-        player.MediaOpened += OnMediaOpened;
-        player.MediaFailed += OnMediaFailed;
-        player.PlaybackSession.PlaybackStateChanged += OnPlaybackStateChanged;
-    }
-
-    private void Detach()
-    {
-        if (_player is not { } player)
-        {
-            return;
-        }
-
-        player.MediaOpened -= OnMediaOpened;
-        player.MediaFailed -= OnMediaFailed;
-        player.PlaybackSession.PlaybackStateChanged -= OnPlaybackStateChanged;
-        _player = null;
-    }
-
-    private void OnMediaOpened(MediaPlayer sender, object args) => DispatcherQueue.TryEnqueue(() =>
-    {
-        MediaPlaybackState state = sender.PlaybackSession.PlaybackState;
+        MediaPlaybackState state = core.PlaybackSession.PlaybackState;
         MfLog.Write("app: 直播预览出画面 · " + state);
 
         // 只在真正 Playing 时才把视频层露出来：MediaOpened 时还常常是 Paused/Buffering，
-        // 这一拍就露会先闪一块黑面。真播起来由 OnPlaybackStateChanged 拉透明度。
+        // 这一拍就露会先闪一块黑面。真播起来由 OnStateChanged 拉透明度。
         if (state == MediaPlaybackState.Playing)
         {
-            Video.Opacity = 1;
+            Fade(1);
         }
         else
         {
             // 设完源立刻 Play 那一发偶尔赶在源真正落地之前，会停在第一帧（舞台那边同一条兜底）
-            sender.Play();
+            core.Play();
             MfLog.Write("app: 直播预览开出来是 " + state + "，补一发 Play");
         }
-    });
+    }
 
-    private void OnMediaFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args) => DispatcherQueue.TryEnqueue(() =>
+    private void OnFailed(string detail)
     {
-        Video.Opacity = 0;
-        MfLog.Write("app: 直播预览失败 " + args.Error + " · " + args.ErrorMessage);
-    });
+        Fade(0);
+        MfLog.Write("app: 直播预览失败 " + detail);
+    }
 
-    /// <summary>兜底：MediaOpened 与首帧不同步的来源，只要真进了 Playing 就把视频层露出来。</summary>
-    private void OnPlaybackStateChanged(MediaPlaybackSession sender, object args)
+    /// <summary>兜底：Opened 与首帧不同步的来源，只要真进了 Playing 就把视频层露出来。</summary>
+    private void OnStateChanged()
     {
-        MfLog.Write($"app: 直播预览状态 {sender.PlaybackState} · {sender.Position.TotalSeconds:F2}s");
-
-        if (sender.PlaybackState == MediaPlaybackState.Playing)
+        StagePlayer? core = _core;
+        if (core is null)
         {
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (Video.Opacity < 1)
-                {
-                    Video.Opacity = 1;
-                    MfLog.Write("app: 直播预览亮相 · " + sender.Position.TotalSeconds.ToString("F2") + "s");
-                }
-            });
+            return;
+        }
+
+        MediaPlaybackState state = core.PlaybackSession.PlaybackState;
+        MfLog.Write($"app: 直播预览状态 {state} · {core.PlaybackSession.Position.TotalSeconds:F2}s");
+
+        if (state == MediaPlaybackState.Playing)
+        {
+            Fade(1);
+        }
+    }
+
+    private void Fade(double opacity)
+    {
+        if (_core?.Backend == PlaybackBackend.Mpv)
+        {
+            MpvAngleFrame.Opacity = opacity;
+        }
+        else
+        {
+            Video.Opacity = opacity;
         }
     }
 
     private void Stop()
     {
-        bool hadSource = Video.Source is not null;
-        Video.Opacity = 0;
-        _playerWait = 0;
+        bool hadSource = _core?.Source is not null;
+        Fade(0);
         try
         {
-            _player?.Pause();
-            Video.Source = null;
+            if (_core is { } core)
+            {
+                core.Pause();
+                core.Close();
+            }
+
             if (hadSource)
             {
                 MfLog.Write("app: 直播预览停源");
@@ -320,8 +298,6 @@ public sealed partial class LivePreviewControl : UserControl
         {
             MfLog.Write("app: 直播预览停源抛了 " + ex.GetType().Name + " · " + ex.Message);
         }
-
-        Detach();
     }
 
     private static string SafeHost(string url) =>

@@ -216,7 +216,7 @@
 
                                 <HyperlinkButton Style="{StaticResource ExternalLinkButtonStyle}" FontSize="12"
                                                  x:Uid="Settings_AboutCreditVlc"
-                                                 Tag="https://www.videolan.org/vlc/libvlc.html"
+                                                 Tag="https://mpv.io"
                                                  Click="OnOpenLinkClick" />
 
                                 <HyperlinkButton x:Name="VorticeLink"

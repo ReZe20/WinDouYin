@@ -2930,7 +2930,7 @@
     <value>CommunityToolkit.Mvvm</value>
   </data>
   <data name="Settings_AboutCreditVlc.Content" xml:space="preserve">
-    <value>libVLC</value>
+    <value>libmpv (mpv)</value>
   </data>
   <data name="Settings_AboutCreditVortice.Content" xml:space="preserve">
     <value>Vortice</value>

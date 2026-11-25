@@ -29,9 +29,11 @@
                                 AreTransportControlsEnabled="False"
                                 Stretch="UniformToFill" />
 
-            <!-- 关硬解时整条播放链换成 libVLC 软解，画面由它接手出帧（与舞台同一套，见 StagePlayer） -->
-            <controls:VlcFramePresenter x:Name="SoftwareFrame"
+            <!-- mpv（ANGLE 零拷贝）：与舞台同一套出画口 -->
+            <controls:MpvAnglePresenter x:Name="MpvAngleFrame"
                                         Stretch="UniformToFill"
+                                        HorizontalAlignment="Stretch"
+                                        VerticalAlignment="Stretch"
                                         Visibility="Collapsed" />
 
             <TextBlock x:Name="TimeText"

@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
@@ -29,8 +29,8 @@ using WinRT.Interop;
 namespace WinDouYin.Controls;
 
 /// <summary>
-/// MediaPlayerElement 版舞台（当前唯一的舞台）：播放核是 WinUI 3 自带的 MediaPlayerElement（Media Foundation）。
-/// 原先与它并排对照的 libvlc 版舞台 <c>VlcStageControl</c> 已于 2026-10-19 连同 LibVLCSharp 依赖一并退役。
+/// 舞台：播放核是 <see cref="StagePlayer"/>，2026-11-25 起默认为 libmpv（ANGLE 零拷贝出画）；
+/// MediaPlayerElement 只在 libmpv 起不来时回退。libVLC 3/4 与 MF Source Reader 档已全部清退。
 ///
 /// 内存这条线**自己管，且尽量不在 UI 线程上做**（2026-10-13 第三版）：
 /// - 换下来的 <see cref="MediaSource"/> 不能当场 Dispose（MF 还在读最后几块，RO_E_CLOSED 会裹成
@@ -381,7 +381,7 @@ public sealed partial class MfStageControl : UserControl
     internal static void NoteWindowResize() => _lastWindowResizeMs = Environment.TickCount64;
 
     /// <summary>
-    /// 播放核门面：开硬解走 MediaPlayerElement（Media Foundation），关硬解走 libVLC 纯 CPU 软解。
+    /// 播放核门面：默认 libmpv（ANGLE 零拷贝），libmpv 起不来才回退 MediaPlayerElement。
     /// 业务侧一律读写 <see cref="StagePlayer.PlaybackSession"/>，两种后端的差异由门面抹平。
     /// </summary>
     private readonly StagePlayer _player = new();
@@ -970,9 +970,8 @@ public sealed partial class MfStageControl : UserControl
         Video.SetMediaPlayer(_player.Mf);
         Video.Loaded += (_, _) => MfLog.Write($"app: 舞台 Loaded {Video.ActualWidth:F0}x{Video.ActualHeight:F0}");
 
-        // 第四套后端的出画口（libVLC 4 → SwapChainPanel）。只挂不建：设备与交换链在
-        // 真正 Open 且元素有尺寸时才建，硬解档下这条一个对象都不多。
-        _player.AttachVlc4Sink(Vlc4Frame);
+        // mpv 零拷贝档的出画口：只挂不建，尺寸/会话到位时才建 ANGLE 上下文
+        _player.AttachAngleSink(MpvAngleFrame);
 
         // 统一音量的总闸那三枚（总开关/总音量/视频副开关）变了要重算播放器音量；
         // 挂/解随本控件 Loaded/Unloaded 成对走——页面实例不常驻，别给设置 VM 拉常驻引用
@@ -988,8 +987,7 @@ public sealed partial class MfStageControl : UserControl
         Unloaded += (_, _) =>
         {
             AppSettings().PropertyChanged -= OnSoundSettingsChanged;
-            _player.AttachSink(null);
-            SoftwareFrame.Clear();
+            _player.AttachAngleSink(null);
         };
 
         // 评论被要求身份验证：决策头原文从后台线程抛上来，封送回 UI 弹六格验证窗。
@@ -1201,7 +1199,7 @@ public sealed partial class MfStageControl : UserControl
             // 临时探针（查"动图播完不推进"）：表有没有在跑、播放器推没推进
             if (++_liveProbeTicks % 20 == 0)
             {
-                MfLog.Write($"app: 实况探针 表在跑 torn={_tornDown} 拖={_liveSeeking} 播放器={_livePlayer is not null} 在台={LiveVideo.Visibility} pos={_livePlayer?.PlaybackSession.Position.TotalSeconds:F2} state={_livePlayer?.PlaybackSession.PlaybackState}");
+                MfLog.Write($"app: 实况探针 表在跑 torn={_tornDown} 拖={_liveSeeking} 播放器={_liveCore is not null} 在台={LiveVideo.Visibility} pos={_liveCore?.PlaybackSession.Position.TotalSeconds:F2} state={_liveCore?.PlaybackSession.PlaybackState}");
             }
 
             RefreshLiveProgress();
@@ -1437,7 +1435,7 @@ public sealed partial class MfStageControl : UserControl
             RevealNow("拆台");
         }
 
-        // 舞台离场：把硬解管线的估算占用从账上撤掉（软解那半边由 MfSoftPlayback 自己记账）
+        // 舞台离场：把硬解管线的估算占用从账上撤掉
         AccountStageEstimate(0, 0);
 
         // 使用账本：离场这一下把内存里还没落盘的秒数写掉（小窗接管那条也在下面提前返回之前落）
@@ -1527,14 +1525,6 @@ public sealed partial class MfStageControl : UserControl
         _tempPath = null;
         MfLog.Write("app: 拆台释放 " + UrlStub(_playing) + " · " + MemNote());
 
-        // VLC4 档：拆台把这枚舞台独占的交换链后缓冲与目标纹理一起还掉。
-        // 设备是进程级共享的，留着不动；回场时按 Reset 记下的尺寸重建交换链。
-        if (_player.Backend == PlaybackBackend.Vlc4)
-        {
-            _player.Vlc4.ReleaseTarget();
-            Vlc4Frame.Reset();
-            MfLog.Write("vlc4: 拆台 → 交换链与目标纹理已释放");
-        }
     }
 
     /// <summary>
@@ -1580,12 +1570,9 @@ public sealed partial class MfStageControl : UserControl
         _loadVersion++;   // 拆台前可能还有一发在路上的装载，这一下让它彻底作废
 
         MfLog.Write("app: 重新上场 → " + UrlStub(PickUrl()));
-        if (_player.Backend == PlaybackBackend.Vlc4)
-        {
-            // 先把交换链按记住的尺寸架回去，LoadEffectiveSource 里 VLC 的 window_cb
-            // 才能拿到真实画布尺寸（否则退回 720x1280 兜底，Present 尺寸不匹配丢帧）。
-            Vlc4Frame.ApplySize();
-        }
+        // Unloaded 时摘了 ANGLE 出画口，回场要重新挂上（尺寸由 presenter 自己的
+        // Loaded/SizeChanged 补齐，这里只负责"挂回来"）。
+        _player.AttachAngleSink(_player.Backend == PlaybackBackend.Mpv ? MpvAngleFrame : null);
         LoadEffectiveSource();
         ResetDanmaku(ItemId ?? string.Empty);
     }
@@ -2284,7 +2271,7 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>实况片的片内进度：亮条 = 实拍播到哪。拖拽中不刷，免得跟手指抢位置。</summary>
     private void RefreshLiveProgress()
     {
-        if (_tornDown || _liveSeeking || _livePlayer is not { } player
+        if (_tornDown || _liveSeeking || _liveCore is not { } player
             || LiveVideo.Visibility != Visibility.Visible)
         {
             return;
@@ -2307,7 +2294,7 @@ public sealed partial class MfStageControl : UserControl
     /// 免得拖回去的实拍和"播完推进"那条链打架。
     /// </summary>
     private bool CanSeekLive() =>
-        _livePlayer is { } player
+        _liveCore is { } player
         && LiveVideo.Visibility == Visibility.Visible
         && player.PlaybackSession.NaturalDuration > TimeSpan.Zero
         && player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
@@ -2333,7 +2320,7 @@ public sealed partial class MfStageControl : UserControl
         _liveSeeking = true;
         try
         {
-            _livePlayer?.Pause();
+            _liveCore?.Pause();
         }
         catch (Exception ex)
         {
@@ -2382,7 +2369,7 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _liveSeeking = false;
-        if (_livePlayer is not { } player)
+        if (_liveCore is not { } player)
         {
             return;
         }
@@ -2400,7 +2387,7 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>手指横向位置 → 实拍时间（段宽即整段片长），顺手把亮条画到手指那儿。</summary>
     private void SeekLiveTo(FrameworkElement segment, double x)
     {
-        if (_livePlayer is not { } player || segment.ActualWidth <= 0)
+        if (_liveCore is not { } player || segment.ActualWidth <= 0)
         {
             return;
         }
@@ -2877,8 +2864,8 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>当前页对应的实拍地址（无实况=空串）。翻页/离开图文时对它的播放负责。</summary>
     private string _liveUrl = string.Empty;
 
-    /// <summary>LiveVideo 的播放器（MediaEnded 一进一出成对，翻页/离开要退订）。</summary>
-    private MediaPlayer? _livePlayer;
+    /// <summary>实况的播放核（mpv 默认；StagePlayer 门面，事件随核订一次）。</summary>
+    private StagePlayer? _liveCore;
 
     /// <summary>静态图盖住尾帧的那段渐显（翻页/离开要停掉，别让动画值粘到新一页上）。</summary>
     private Storyboard? _liveFade;
@@ -3111,7 +3098,7 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private bool LiveClipSettled() =>
         !_tornDown && !_standby && CanAutoAdvance()
-        && _livePlayer is not null && _liveUrl.Length > 0
+        && _liveCore is not null && _liveUrl.Length > 0
         && LiveVideo.Visibility != Visibility.Visible
         && !_imageDwell.IsRunning;
 
@@ -3121,7 +3108,7 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private void ReplayLiveClip()
     {
-        if (_livePlayer is null
+        if (_liveCore is null
             || !string.Equals(_liveUrl, LiveUrlOf(_imagePage), StringComparison.Ordinal)
             || _liveUrl.Length == 0)
         {
@@ -3132,13 +3119,13 @@ public sealed partial class MfStageControl : UserControl
         {
             _liveVersion++;   // 还在飞的那一发"播完结算"就此作废，别让它把刚起来的重播再收掉
             // 先回零再露面，别让上一轮尾帧闪一下
-            _livePlayer.PlaybackSession.Position = TimeSpan.Zero;
+            _liveCore.PlaybackSession.Position = TimeSpan.Zero;
             CancelLiveFade();   // 盖在尾帧上的静态图一并收掉（不透明那一档会挡住重播）
             LiveVideo.Visibility = Visibility.Visible;
             _liveFill = 0;
             RefreshImageProgressFill();
             _liveProgress.Start();
-            _livePlayer.Play();
+            _liveCore.Play();
             MfLog.Write("app: 实况到尾 → 回零重播");   // 临时探针
         }
         catch (Exception ex)
@@ -3323,11 +3310,11 @@ public sealed partial class MfStageControl : UserControl
         _liveProgress.Start();
 
         // 临时探针（查"动图播完不推进"）
-        MfLog.Write($"app: 实况装载判定 同址={string.Equals(url, _liveUrl, StringComparison.Ordinal)} 有源={LiveVideo.Source is not null} 有播放器={_livePlayer is not null} ver={_liveVersion}");
+        MfLog.Write($"app: 实况装载判定 同址={string.Equals(url, _liveUrl, StringComparison.Ordinal)} 有源={_liveCore?.Source is not null} 有播放器={_liveCore is not null} ver={_liveVersion}");
 
         // 同一页已经装好就只确保露出来，别重复拉流（滑动落页时常见）
         if (string.Equals(url, _liveUrl, StringComparison.Ordinal)
-            && LiveVideo.Source is not null && _livePlayer is not null)
+            && _liveCore?.Source is not null)
         {
             LiveVideo.Visibility = Visibility.Visible;
             return;
@@ -3337,7 +3324,6 @@ public sealed partial class MfStageControl : UserControl
         _liveVersion++;
         DetachLivePlayer();
         _liveUrl = url;
-        LiveVideo.Source = null;
         LiveVideo.Visibility = Visibility.Visible;
         _handoffStalled = false;
 
@@ -3352,55 +3338,23 @@ public sealed partial class MfStageControl : UserControl
     {
         try
         {
-            var media = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(url));
             if (_tornDown || !string.Equals(_liveUrl, url, StringComparison.Ordinal))
             {
-                media.Dispose();
                 return;
             }
 
-            LiveVideo.Source = media;
-            if (LiveVideo.MediaPlayer is { } p)
-            {
-                // 手动 SMTC 路线：这枚 MediaPlayerElement 自带的 player 也关自动集成，
-                // 否则实拍动态段会自己挂一张裸卡，操作中心就不止一张了。
-                try { p.CommandManager.IsEnabled = false; } catch { }
-
-                // 不交给播放器循环：播到尾要先把视频收掉、露出下面那张静态图停一秒，再往后切
-                // （就一张、幕外候场那种没得切的才回零重播，见 OnLiveEnded）。
-                p.IsLoopingEnabled = false;
-
-                // 实拍那段是"拍摄记录的动态"，不出声：整帖的声音只有上面那首 BGM。
-                // 两路一起响就是"音乐不正常"，一场只有一条声源。
-                p.Volume = 0;
-                if (!ReferenceEquals(_livePlayer, p))
-                {
-                    if (_livePlayer is not null)
-                    {
-                        _livePlayer.MediaEnded -= OnLiveEnded;
-                        _livePlayer.MediaFailed -= OnLiveFailed;
-                        _livePlayer.MediaOpened -= OnLiveOpened;
-                    }
-
-                    _livePlayer = p;
-                    p.MediaEnded += OnLiveEnded;
-                    p.MediaFailed += OnLiveFailed;
-                    p.MediaOpened += OnLiveOpened;
-                }
-
-                p.Play();
-            }
-            else
-            {
-                // 元素还没给播放器（模板/源还没落地）：这一次没起播，MediaOpened 那一兜也等不到
-                MfLog.Write("app: 实况元素还没给出播放器，这一发没起播 · " + UrlStub(url));
-            }
+            // 实况也走播放核门面：mpv 档从 LiveAngleFrame 出画，MF 回退档才用元素自己那枚。
+            StagePlayer core = EnsureLiveCore();
+            bool mpv = core.Backend == PlaybackBackend.Mpv;
+            core.AttachAngleSink(mpv ? LiveAngleFrame : null);
+            core.Open(mpv ? null : Windows.Media.Core.MediaSource.CreateFromUri(new Uri(url)), url);
+            core.Play();
         }
         catch (Exception ex)
         {
             // 实拍取失败：盖回静态图，别打断看图
             MfLog.Write("app: 图文实况装载失败 " + ex.GetType().Name + " " + ex.Message);
-            LiveVideo.Source = null;
+            _liveCore?.Close();
             LiveVideo.Visibility = Visibility.Collapsed;
             _liveProgress.Stop();
             _liveFill = 1;   // 这一段按静态算：当前段整段点亮
@@ -3417,25 +3371,24 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>实拍播到尾：尾帧保持不透明，静态图从上层渐显盖上去，停一秒，再往后切。</summary>
-    private void OnLiveEnded(MediaPlayer sender, object args)
+    private void OnLiveEnded()
     {
         // 版次在事件这一下就取走：排到 UI 线程之前要是已经翻页，这一发尾帧就作废。
         int version = _liveVersion;
         string url = _liveUrl;
 
         // 临时探针（查"动图播完不推进"）：这一发到底有没有来
-        MfLog.Write($"app: 实况到尾 · {sender.PlaybackSession.PlaybackState} · {sender.PlaybackSession.Position.TotalSeconds:F2}s");
+        MfLog.Write($"app: 实况到尾 · {_liveCore?.PlaybackSession.PlaybackState} · {_liveCore?.PlaybackSession.Position.TotalSeconds:F2}s");
 
         DispatcherQueue.TryEnqueue(async () =>
         {
             bool Stale() => _tornDown || version != _liveVersion
-                || !string.Equals(url, _liveUrl, StringComparison.Ordinal)
-                || !ReferenceEquals(sender, _livePlayer);
+                || !string.Equals(url, _liveUrl, StringComparison.Ordinal);
 
             if (Stale())
             {
                 // 临时探针
-                MfLog.Write($"app: 实况收尾作废(1) torn={_tornDown} ver={version}/{_liveVersion} url={string.Equals(url, _liveUrl, StringComparison.Ordinal)} 同一播放器={ReferenceEquals(sender, _livePlayer)}");
+                MfLog.Write($"app: 实况收尾作废(1) torn={_tornDown} ver={version}/{_liveVersion} url={string.Equals(url, _liveUrl, StringComparison.Ordinal)}");
                 return;
             }
 
@@ -3452,7 +3405,7 @@ public sealed partial class MfStageControl : UserControl
                 if (Stale())
                 {
                     // 临时探针
-                    MfLog.Write($"app: 实况收尾作废(2) torn={_tornDown} ver={version}/{_liveVersion} url={string.Equals(url, _liveUrl, StringComparison.Ordinal)} 同一播放器={ReferenceEquals(sender, _livePlayer)}");
+                    MfLog.Write($"app: 实况收尾作废(2) torn={_tornDown} ver={version}/{_liveVersion} url={string.Equals(url, _liveUrl, StringComparison.Ordinal)}");
                     return;
                 }
             }
@@ -3462,7 +3415,7 @@ public sealed partial class MfStageControl : UserControl
             if (Stale())
             {
                 // 临时探针
-                MfLog.Write($"app: 实况收尾作废(3) torn={_tornDown} ver={version}/{_liveVersion} url={string.Equals(url, _liveUrl, StringComparison.Ordinal)} 同一播放器={ReferenceEquals(sender, _livePlayer)}");
+                MfLog.Write($"app: 实况收尾作废(3) torn={_tornDown} ver={version}/{_liveVersion} url={string.Equals(url, _liveUrl, StringComparison.Ordinal)}");
                 return;
             }
 
@@ -3505,9 +3458,9 @@ public sealed partial class MfStageControl : UserControl
     /// 设完源立刻 Play() 那一发偶尔会赶在源真正落地之前——结果停在第一帧不动。
     /// 这里在 MediaOpened 再兜一次；已经过了当前页/换了条的一律不管。
     /// </summary>
-    private void OnLiveOpened(MediaPlayer sender, object args) => _ui.TryEnqueue(() =>
+    private void OnLiveOpened() => _ui.TryEnqueue(() =>
     {
-        if (_tornDown || !ReferenceEquals(sender, _livePlayer)
+        if (_tornDown || _liveCore is not { } core
             || !string.Equals(_liveUrl, LiveUrlOf(_imagePage), StringComparison.Ordinal))
         {
             return;
@@ -3515,12 +3468,12 @@ public sealed partial class MfStageControl : UserControl
 
         try
         {
-            MfLog.Write($"app: 实况开出来了 · {sender.PlaybackSession.PlaybackState} · 时长 {sender.PlaybackSession.NaturalDuration.TotalSeconds:F2}s · 循环={sender.IsLoopingEnabled}");   // 后半截是临时探针
+            MfLog.Write($"app: 实况开出来了 · {core.PlaybackSession.PlaybackState} · 时长 {core.PlaybackSession.NaturalDuration.TotalSeconds:F2}s · 循环=false");   // 后半截是临时探针
             LayoutLiveVideo();   // 自然尺寸这一拍才有了：把元素缩到画面大小，画面外不再补黑
-            if (sender.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)
+            if (core.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)
             {
                 LiveVideo.Visibility = Visibility.Visible;
-                sender.Play();
+                core.Play();
             }
         }
         catch (Exception ex)
@@ -3533,14 +3486,14 @@ public sealed partial class MfStageControl : UserControl
     /// 实拍播不出来（媒体开出来才失败的：403、断流）：收掉覆盖层露出静态图，
     /// 这一张当静态的算——不然"播完推进"那条链断了，这张会一直卡着。
     /// </summary>
-    private void OnLiveFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args) => _ui.TryEnqueue(() =>
+    private void OnLiveFailed(string detail) => _ui.TryEnqueue(() =>
     {
-        if (_tornDown || !ReferenceEquals(sender, _livePlayer))
+        if (_tornDown)
         {
             return;
         }
 
-        MfLog.Write("app: 图文实况播放失败 " + args.Error + " · " + args.ErrorMessage);
+        MfLog.Write("app: 图文实况播放失败 " + detail);
         LiveVideo.Visibility = Visibility.Collapsed;
         _liveProgress.Stop();
         _liveFill = 1;   // 这一段按静态算：当前段整段点亮
@@ -3605,27 +3558,47 @@ public sealed partial class MfStageControl : UserControl
         LiveStill.Source = null;
     }
 
-    /// <summary>把实况播放器停下来并退订；还在等的那一秒重播由版本号作废。</summary>
+    /// <summary>把实况播放核停下来（事件订阅常驻，错位由版本号/地址作废）。</summary>
     private void DetachLivePlayer()
     {
-        if (_livePlayer is not { } p)
+        if (_liveCore is not { } core)
         {
             return;
         }
 
-        p.MediaEnded -= OnLiveEnded;
-        p.MediaFailed -= OnLiveFailed;
-        p.MediaOpened -= OnLiveOpened;
         try
         {
-            p.Pause();
+            core.Pause();
+            core.Close();
         }
         catch (Exception ex)
         {
             MfLog.Write("app: 图文实况停播失败 " + ex.GetType().Name + " " + ex.Message);
         }
+    }
 
-        _livePlayer = null;
+    /// <summary>
+    /// 实况播放核按需建一枚：mpv 是默认档，画面从 <c>LiveAngleFrame</c> 出；
+    /// MF 只作回退（元素自己的播放器）。
+    /// </summary>
+    private StagePlayer EnsureLiveCore()
+    {
+        if (_liveCore is { } existing)
+        {
+            return existing;
+        }
+
+        StagePlayer core = new(DispatcherQueue);
+        LiveVideo.SetMediaPlayer(core.Mf);
+        core.SetMode(!AppSettings().UseHardwareDecoding);
+        core.SetLoop(false);
+        core.Volume = 0;   // 实拍动态不出声，整帖只有上面那首 BGM
+        core.Opened += OnLiveOpened;
+        core.Ended += OnLiveEnded;
+        core.Failed += OnLiveFailed;
+        _liveCore = core;
+        MfLog.Write("app: 实况播放核 → " + core.Backend);
+        return core;
     }
 
     /// <summary>整块收起实况视频（回到图文帖静态图）。</summary>
@@ -3634,7 +3607,7 @@ public sealed partial class MfStageControl : UserControl
         // 临时探针（查"动图播完不推进"）：谁在收实况
         if (_liveUrl.Length > 0)
         {
-            MfLog.Write($"app: 收实况 · 在放={_livePlayer?.PlaybackSession.PlaybackState}");
+            MfLog.Write($"app: 收实况 · 在放={_liveCore?.PlaybackSession.PlaybackState}");
         }
 
         _liveProgress.Stop();
@@ -3643,7 +3616,6 @@ public sealed partial class MfStageControl : UserControl
         _liveUrl = string.Empty;
         CancelLiveFade();
         DetachLivePlayer();
-        LiveVideo.Source = null;
         LiveVideo.Visibility = Visibility.Collapsed;
     }
 
@@ -3839,14 +3811,14 @@ public sealed partial class MfStageControl : UserControl
         string? tempPath = null;
         HttpRangeStream? stream = null;
         IRandomAccessStream? mfStream = null;
-        // libVLC 4 自己直连取流（实例级 argv 带 UA/Referer），MF 那条装载链一个都不建。
+        // mpv 自己直连取流（实例选项带 UA/Referer），MF 那条装载链一个都不建。
         // 之前无论后端都跑 HttpRangeStream + CreateFromStream + 临时文件兜底，而
-        // StagePlayer.Open 的 Vlc4 分支只用 url，产出的 media/stream 全被丢弃——等于每条
+        // StagePlayer.Open 的 mpv 分支只用 url，产出的 media/stream 全被丢弃——等于每条
         // 视频下两份，做完的缓冲只能等收尸，换台时内存大幅来回晃（586~704MB）。
-        bool vlc4OwnFetch = _player.Backend == PlaybackBackend.Vlc4;
-        if (vlc4OwnFetch)
+        bool ownFetch = _player.Backend == PlaybackBackend.Mpv;
+        if (ownFetch)
         {
-            MfLog.Write("load: VLC4 直通 · 跳过 MF 装载链");
+            MfLog.Write("load: mpv 直通 · 跳过 MF 装载链");
         }
         else
         {
@@ -3946,13 +3918,13 @@ public sealed partial class MfStageControl : UserControl
         _stream = stream;
         _tempPath = tempPath;
         _stayPaused = stayPaused;   // 暂停着换的档：交给 Playing 那一档收尾（位置跳完再停画面）
-        MfLog.Write($"load: 源就绪 {Environment.TickCount64 - loadStarted}ms · {(vlc4OwnFetch ? "VLC4 直连" : tempPath is null ? "分段流" : "整段落地")} · {UrlStub(url)}");
+        MfLog.Write($"load: 源就绪 {Environment.TickCount64 - loadStarted}ms · {(ownFetch ? "mpv 直连" : tempPath is null ? "分段流" : "整段落地")} · {UrlStub(url)}");
         MfLog.Write("app: Play " + UrlStub(url));
         // 软解档：MF 实验后端要复用这条已 PrimeAsync 的 Range 流（自己发 http 会 403），
         // Range 失败时的整段落地文件则作为本地兜底地址；libVLC 两条都不用，仍吃原 url。
         // 对照实验：默认走的还是直接覆盖 Mf.Source。开着 WDY_MEM_DETACH 时先摘旧拓扑，
         // 旧源物仍进待葬队列延后 Dispose，不碰「当场关源会炸 RO_E_CLOSED」那条红线。
-        if (DetachBeforeOpen && !vlc4OwnFetch)
+        if (DetachBeforeOpen && !ownFetch)
         {
             _player.Detach();
             MfLog.Write("load: 换源前拆旧拓扑（WDY_MEM_DETACH）");
@@ -5154,7 +5126,7 @@ public sealed partial class MfStageControl : UserControl
     ///
     /// 盖幕时机是 <c>Load</c> 里「条目一变」那一拍，不是 LoadAsync——候场不预载、拖拽预览、
     /// 图文/文章、回退落地这些分支根本不进 LoadAsync，却正是台下页滑入视口的时刻。
-    /// Border 之外再把 Video/SoftwareFrame 的 Opacity 置 0 做双保险：不依赖 XAML 覆盖层
+    /// Border 之外再把 Video 的 Opacity 置 0 做双保险：不依赖 XAML 覆盖层
     /// 能否压住 DComp 呈现的视频表面。
     ///
     /// 播放中途 Buffering 不走幕布（那时只有 SetLoading(true)，保留当前帧比黑屏好）。
@@ -5193,8 +5165,6 @@ public sealed partial class MfStageControl : UserControl
         _curtainSourceReady = false;
         VideoCurtain.Visibility = Visibility.Visible;
         Video.Opacity = 0;
-        SoftwareFrame.Opacity = 0;
-        Vlc4Frame.Opacity = 0;
 
         // 台下页不启表：它一直盖着正好，等上台那一拍 RequestReveal 再起。
         // 否则兜底会在台下等满 3 秒把幕布揭开，旧帧又露出来。
@@ -5289,8 +5259,6 @@ public sealed partial class MfStageControl : UserControl
         _revealTimer?.Stop();
         VideoCurtain.Visibility = Visibility.Collapsed;
         Video.Opacity = 1;
-        SoftwareFrame.Opacity = 1;
-        Vlc4Frame.Opacity = 1;
 
         long held = Environment.TickCount64 - _curtainSinceMs;
         MfLog.Write($"幕布: 揭 · {why} · 盖了 {held}ms · {_revealTicks} 拍 · 源就绪 {(_curtainSourceReady ? "是" : "否")}");
@@ -5509,8 +5477,8 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private void LayoutLiveVideo()
     {
-        double vw = _livePlayer?.PlaybackSession.NaturalVideoWidth ?? 0;
-        double vh = _livePlayer?.PlaybackSession.NaturalVideoHeight ?? 0;
+        double vw = _liveCore?.PlaybackSession.NaturalVideoWidth ?? 0;
+        double vh = _liveCore?.PlaybackSession.NaturalVideoHeight ?? 0;
         double availW = ImageGallery.ActualWidth;
         double availH = ImageGallery.ActualHeight;
 
@@ -5524,19 +5492,26 @@ public sealed partial class MfStageControl : UserControl
                 return;
             }
 
-            LiveVideo.HorizontalAlignment = HorizontalAlignment.Center;
-            LiveVideo.VerticalAlignment = VerticalAlignment.Center;
-            LiveVideo.Width = w;
-            LiveVideo.Height = h;
+            MirrorLiveBox(HorizontalAlignment.Center, VerticalAlignment.Center, w, h);
         }
         else if (!double.IsNaN(LiveVideo.Width))
         {
             // 换了片/自然尺寸还没出来：先退回铺满，等 OnLiveOpened 再收
-            LiveVideo.HorizontalAlignment = HorizontalAlignment.Stretch;
-            LiveVideo.VerticalAlignment = VerticalAlignment.Stretch;
-            LiveVideo.Width = double.NaN;
-            LiveVideo.Height = double.NaN;
+            MirrorLiveBox(HorizontalAlignment.Stretch, VerticalAlignment.Stretch, double.NaN, double.NaN);
         }
+    }
+
+    /// <summary>实况两块出画层同尺寸同对齐：MediaPlayerElement 与 ANGLE 出口各一份。</summary>
+    private void MirrorLiveBox(HorizontalAlignment horizontal, VerticalAlignment vertical, double width, double height)
+    {
+        LiveVideo.HorizontalAlignment = horizontal;
+        LiveVideo.VerticalAlignment = vertical;
+        LiveVideo.Width = width;
+        LiveVideo.Height = height;
+        LiveAngleFrame.HorizontalAlignment = horizontal;
+        LiveAngleFrame.VerticalAlignment = vertical;
+        LiveAngleFrame.Width = width;
+        LiveAngleFrame.Height = height;
     }
 
     // ===== 进度条拖拽 =====
@@ -8348,9 +8323,9 @@ public sealed partial class MfStageControl : UserControl
                 AppSettings().MiniHeight = height;
             });
 
-        // 软帧出口换手：主舞台先摘掉 sink，小窗构造里挂上自己的那枚（播放器模式不动）
-        _player.AttachSink(null);
-        SoftwareFrame.Clear();
+        // ANGLE 出画口换手：主舞台那枚在小窗构造里会被摘掉（同一会话只能有一个出画口）
+        // mpv 档：主舞台那枚 ANGLE 出口在小窗构造里已被摘掉；这块收起来，免得留一帧冻住
+        MpvAngleFrame.Visibility = Visibility.Collapsed;
 
         try
         {
@@ -13493,17 +13468,18 @@ public sealed partial class MfStageControl : UserControl
             ? Visibility.Collapsed
             : Visibility.Visible;
 
-        // 第四套后端（libVLC 4 + SwapChainPanel）自己一块画面出口，与上面互斥
-        Vlc4Frame.Visibility = _player.Backend == PlaybackBackend.Vlc4 && !image
+        // mpv 档（ANGLE + SwapChainPanel）自己一块画面出口，与 MediaPlayerElement 互斥
+        MpvAngleFrame.Visibility = _player.Backend == PlaybackBackend.Mpv && !image
             ? Visibility.Visible
             : Visibility.Collapsed;
+        MfLog.Write($"app: 可见性 backend={_player.Backend} image={image} mpvAngle={MpvAngleFrame.Visibility}");
 
         SyncCenterPlay();
     }
 
     /// <summary>
     /// 解码模式落地：开 → MediaPlayerElement 自己渲染（系统可以走 DXVA）；
-    /// 关 → 整条播放链换成 libVLC --avcodec-hw=none，MF 的源当场清掉（不清就还在后台硬解）。
+    /// 关 → 只有 MF 回退档受影响；mpv 档恒 d3d11va，MF 的源当场清掉（不清就还在后台硬解）。
     /// 启动时构造里已按设置定过一次，这里 changed=false 时只把画面出口接回，不打断播放；
     /// 运行期改开关（changed=true）才换内核并重开当前流。
     /// </summary>
@@ -13529,11 +13505,8 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _player.SetMode(software);
-        _player.AttachSink(software ? SoftwareFrame : null);
-        if (!software)
-        {
-            SoftwareFrame.Clear();
-        }
+        // 出画口按后端实际状态挂：mpv 虽恒 d3d11va（零拷贝），画面仍走 ANGLE 出口。
+        _player.AttachAngleSink(_player.Backend == PlaybackBackend.Mpv ? MpvAngleFrame : null);
 
         SyncVideoVisibility();
 

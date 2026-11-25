@@ -1,0 +1,988 @@
+#if HAS_UNO
+using System;
+using Microsoft.UI.Xaml.Controls;
+
+namespace WinDouYin.Controls;
+
+/// <summary>Uno 档没有 ANGLE/D3D11/交换链，这一档整体不编；同形状空壳让共享代码过类型检查。</summary>
+public sealed partial class MpvAnglePresenter : Grid
+{
+    public event Action<string>? Log;
+
+    public void Attach(object client) => _ = Log;
+
+    public void Detach() { }
+
+    public void ApplySize() { }
+}
+#else
+using System;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Vortice.Direct3D11;
+using Vortice.DXGI;
+using WinDouYin.Mpv;
+
+namespace WinDouYin.Controls;
+
+/// <summary>
+/// mpv 零拷贝出画口：SwapChainPanel + ANGLE（EGL 的 D3D11 后端）+ libmpv GL render API。
+///
+/// 链路（全部在 GPU 内）：
+///   1. 用 ANGLE 自己的 ID3D11Device 建一块 BGRA8 离屏纹理作为 mpv 的渲染目标；
+///   2. eglCreateImageKHR(EGL_D3D11_TEXTURE_ANGLE) + glEGLImageTargetTexture2DOES 把它变成 GL 纹理，
+///      挂到 FBO 上交给 mpv_render_context_render_opengl；
+///   3. mpv 以 hwdec=d3d11va + gpu-hwdec-interop=d3d11-egl 出帧，直接画进那块 D3D11 纹理；
+///   4. 一次 CopyResource（GPU blit）到交换链后缓冲，然后 Present。
+///
+/// 探针验证见 docs/mpv-migration/evidence/M3-win-x64-angle-texture-0.42.txt（gl 与 d3d11 双向非零）。
+/// </summary>
+public sealed partial class MpvAnglePresenter : Grid
+{
+    // ── EGL（ANGLE D3D11）─────────────────────────────────────────────────
+    private const int EGL_PLATFORM_ANGLE_ANGLE = 0x3202;
+    private const int EGL_PLATFORM_ANGLE_TYPE_ANGLE = 0x3203;
+    private const int EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE = 0x3208;
+    private const int EGL_SURFACE_TYPE = 0x3033;
+    private const int EGL_PBUFFER_BIT = 0x0001;
+    private const int EGL_RENDERABLE_TYPE = 0x3040;
+    private const int EGL_OPENGL_ES3_BIT = 0x0040;
+    private const int EGL_CONTEXT_CLIENT_VERSION = 0x3098;
+    private const int EGL_NONE = 0x3038;
+    private const int EGL_WIDTH = 0x3057;
+    private const int EGL_HEIGHT = 0x3056;
+    private const int EGL_DEVICE_EXT = 0x322C;
+    private const int EGL_D3D11_DEVICE_ANGLE = 0x33A1;
+    private const int EGL_D3D11_TEXTURE_ANGLE = 0x3484;
+
+    // ── GL ─────────────────────────────────────────────────────────────────
+    private const uint GL_TEXTURE_2D = 0x0DE1;
+    private const uint GL_FRAMEBUFFER = 0x8D40;
+    private const uint GL_COLOR_ATTACHMENT0 = 0x8CE0;
+    private const uint GL_FRAMEBUFFER_COMPLETE = 0x8CD5;
+
+    [DllImport("libEGL.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr eglGetProcAddress([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+    [DllImport("libEGL.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr eglGetPlatformDisplayEXT(uint platform, IntPtr nativeDisplay, int[]? attribs);
+
+    [DllImport("libEGL.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int eglInitialize(IntPtr display, out int major, out int minor);
+
+    [DllImport("libEGL.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int eglChooseConfig(IntPtr display, int[] attribs, IntPtr[] configs, int configSize, out int numConfig);
+
+    [DllImport("libEGL.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr eglCreateContext(IntPtr display, IntPtr config, IntPtr shareContext, int[]? attribs);
+
+    [DllImport("libEGL.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr eglCreatePbufferSurface(IntPtr display, IntPtr config, int[] attribs);
+
+    [DllImport("libEGL.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int eglMakeCurrent(IntPtr display, IntPtr draw, IntPtr read, IntPtr context);
+
+    [DllImport("libEGL.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int eglQueryDisplayAttribEXT(IntPtr display, int attrib, out IntPtr value);
+
+    [DllImport("libEGL.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int eglQueryDeviceAttribEXT(IntPtr device, int attrib, out IntPtr value);
+
+    [DllImport("libEGL.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr eglCreateImageKHR(IntPtr display, IntPtr context, uint target, IntPtr buffer, int[]? attribs);
+
+    [DllImport("libEGL.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int eglDestroyImageKHR(IntPtr display, IntPtr image);
+
+    [DllImport("libEGL.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int eglDestroyContext(IntPtr display, IntPtr context);
+
+    [DllImport("libEGL.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int eglDestroySurface(IntPtr display, IntPtr surface);
+
+    [DllImport("libEGL.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int eglTerminate(IntPtr display);
+
+    [DllImport("libGLESv2.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void glGenTextures(int n, [Out] uint[] textures);
+
+    [DllImport("libGLESv2.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void glBindTexture(uint target, uint texture);
+
+    [DllImport("libGLESv2.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void glGenFramebuffers(int n, [Out] uint[] framebuffers);
+
+    [DllImport("libGLESv2.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void glBindFramebuffer(uint target, uint framebuffer);
+
+    [DllImport("libGLESv2.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void glFramebufferTexture2D(uint target, uint attachment, uint textureTarget, uint texture, int level);
+
+    [DllImport("libGLESv2.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint glCheckFramebufferStatus(uint target);
+
+    [DllImport("libGLESv2.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void glDeleteTextures(int n, uint[] textures);
+
+    [DllImport("libGLESv2.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void glDeleteFramebuffers(int n, uint[] framebuffers);
+
+    private delegate void EglImageTargetTextureDelegate(uint target, IntPtr image);
+
+    private delegate IntPtr GetProcAddressDelegate(IntPtr ctx, IntPtr name);
+
+    private static readonly GetProcAddressDelegate GetProcAddressFn =
+        static (_, name) => eglGetProcAddress(Marshal.PtrToStringUTF8(name) ?? string.Empty);
+
+    private static IntPtr _getProcAddrPtr = Marshal.GetFunctionPointerForDelegate(GetProcAddressFn);
+
+    private static EglImageTargetTextureDelegate? _imageTargetTexture;
+
+    private readonly SwapChainPanel _panel = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        VerticalAlignment = VerticalAlignment.Stretch,
+    };
+
+    private readonly object _gate = new();
+
+    private IntPtr _eglDisplay;
+    private IntPtr _eglContext;
+    private IntPtr _eglSurface;
+    private IntPtr _eglImage;
+
+    private ID3D11Device? _device;
+    private ID3D11DeviceContext? _context;
+    private IDXGISwapChain1? _swapChain;
+    private ID3D11Texture2D? _offscreen;
+    private uint _fbo;
+    private uint _glTexture;
+    private uint _bufferWidth;
+    private uint _bufferHeight;
+
+    private MpvClient? _client;
+    private MpvClient? _pendingClient;
+    private MpvRenderContext? _render;
+    private bool _attachedToPanel;
+    private Vector2 _matrixScale;
+    private bool _loopRunning;
+    private int _presentCount;
+    private int _frameErrors;
+    private string _hwdecLabel = "(none)";
+
+    private int _sizeRetries;
+    private int _fitVideoWidth;
+    private int _fitVideoHeight;
+    private string _appliedPan = "?";
+
+    /// <summary>
+    /// 与 MediaPlayerElement 同义：Uniform（默认）=按比例缩到面板里、四周透出页面底；
+    /// UniformToFill = 铺满并裁掉多出来的部分；Fill = 拉伸填满。
+    /// 之前不缩，mpv 会把整块面板当画面、四周刷黑——就是"黑色背景板"。
+    /// </summary>
+    public static readonly DependencyProperty StretchProperty = DependencyProperty.Register(
+        nameof(Stretch), typeof(Stretch), typeof(MpvAnglePresenter),
+        new PropertyMetadata(Stretch.Uniform, (d, _) => ((MpvAnglePresenter)d).SyncFit()));
+
+    public Stretch Stretch
+    {
+        get => (Stretch)GetValue(StretchProperty);
+        set => SetValue(StretchProperty, value);
+    }
+
+    public event Action? Rendered;
+
+    public event Action<string>? Failed;
+
+    public MpvAnglePresenter()
+    {
+        Children.Add(_panel);
+        SizeChanged += (_, e) =>
+        {
+            Log($"mpv-angle: SizeChanged {e.NewSize.Width:F0}x{e.NewSize.Height:F0}");
+            ApplySize();
+        };
+        _panel.CompositionScaleChanged += (_, _) => ApplySize();
+        SizeChanged += (_, _) => FitVideoBounds();
+        Loaded += (_, _) =>
+        {
+            var parent = Parent as FrameworkElement;
+            if (parent is not null)
+            {
+                parent.SizeChanged += OnHostSizeChanged;
+            }
+            Log($"mpv-angle: presenter Loaded · 自身 {ActualWidth:F0}x{ActualHeight:F0} · 父 {parent?.GetType().Name ?? "null"} {parent?.ActualWidth:F0}x{parent?.ActualHeight:F0}");
+            InvalidateMeasure();
+            ApplySize();
+            StartRenderLoop();
+        };
+        Unloaded += (_, _) =>
+        {
+            if (Parent is FrameworkElement parent)
+            {
+                parent.SizeChanged -= OnHostSizeChanged;
+            }
+
+            StopRenderLoop();
+        };
+        Log("mpv-angle: presenter 已创建");
+    }
+
+    // ── 日志 ─────────────────────────────────────────────────────────────
+    private static void Log(string text) => MfLog.Write(text);
+
+    // ── Attach / Detach ──────────────────────────────────────────────────
+
+    /// <summary>接上一条 mpv 会话：建 EGL/ANGLE 设备/渲染目标/render context。
+    /// 元素还没有尺寸时先记下，等 ApplySize（Loaded/SizeChanged）再真正接。</summary>
+    public bool Attach(MpvClient client)
+    {
+        _pendingClient = client;
+        return TryAttachNow();
+    }
+
+    private bool TryAttachNow()
+    {
+        lock (_gate)
+        {
+            MpvClient? client = _pendingClient;
+            if (client is null)
+            {
+                return false;
+            }
+
+            if (ReferenceEquals(_client, client) && _render is not null)
+            {
+                return true;
+            }
+
+            if (_swapChain is null && (_bufferWidth < 2 || _bufferHeight < 2))
+            {
+                // 尺寸还没到：等 ApplySize
+                return false;
+            }
+
+            DetachLocked();
+            _client = client;
+            try
+            {
+                if (!EnsureEglLocked())
+                {
+                    return false;
+                }
+
+                if (!EnsureSwapChainLocked(Math.Max(_bufferWidth, 2), Math.Max(_bufferHeight, 2)))
+                {
+                    return false;
+                }
+
+                EnsureRenderContextLocked();
+                _hwdecLabel = client.GetPropertyString("hwdec-current") ?? "(none)";
+                Log($"mpv-angle: 会话已接上 · hwdec={_hwdecLabel}");
+                SyncFit();
+                StartRenderLoop();
+                return true;
+            }
+            catch (Exception e)
+            {
+                Log("mpv-angle: Attach 失败 " + e.GetType().Name + " · " + e.Message);
+                DetachLocked();
+                _client = null;
+                return false;
+            }
+        }
+    }
+
+    public void Detach()
+    {
+        lock (_gate)
+        {
+            DetachLocked();
+            _client = null;
+            _pendingClient = null;
+        }
+    }
+
+    private void DetachLocked()
+    {
+        StopRenderLoop();
+        try
+        {
+            _render?.Dispose();
+        }
+        catch
+        {
+            // ignore
+        }
+
+        _render = null;
+        ReleaseRenderTargetLocked();
+        _swapChain?.Dispose();
+        _swapChain = null;
+        _context?.Dispose();
+        _context = null;
+        _device?.Dispose();
+        _device = null;
+
+        if (_eglDisplay != IntPtr.Zero)
+        {
+            if (_eglSurface != IntPtr.Zero)
+            {
+                eglMakeCurrent(_eglDisplay, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+                eglDestroySurface(_eglDisplay, _eglSurface);
+                _eglSurface = IntPtr.Zero;
+            }
+
+            if (_eglContext != IntPtr.Zero)
+            {
+                eglDestroyContext(_eglDisplay, _eglContext);
+                _eglContext = IntPtr.Zero;
+            }
+
+            eglTerminate(_eglDisplay);
+            _eglDisplay = IntPtr.Zero;
+        }
+
+        _attachedToPanel = false;
+        _bufferWidth = 0;
+        _bufferHeight = 0;
+        _presentCount = 0;
+    }
+
+    // ── EGL / 设备 ───────────────────────────────────────────────────────
+
+    private bool EnsureEglLocked()
+    {
+        if (_eglDisplay != IntPtr.Zero && _context is not null)
+        {
+            return true;
+        }
+
+        try
+        {
+            int[] platformAttribs =
+            [
+                EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE,
+                EGL_NONE,
+            ];
+            _eglDisplay = eglGetPlatformDisplayEXT(EGL_PLATFORM_ANGLE_ANGLE, IntPtr.Zero, platformAttribs);
+            if (_eglDisplay == IntPtr.Zero || eglInitialize(_eglDisplay, out _, out _) == 0)
+            {
+                Log("mpv-angle: ANGLE display 初始化失败");
+                return false;
+            }
+
+            int[] configAttribs =
+            [
+                EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+                EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+                0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8, EGL_NONE,
+            ];
+            var configs = new IntPtr[1];
+            if (eglChooseConfig(_eglDisplay, configAttribs, configs, 1, out int numConfig) == 0 || numConfig <= 0)
+            {
+                Log("mpv-angle: eglChooseConfig 失败");
+                return false;
+            }
+
+            int[] ctxAttribs = [EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE];
+            _eglContext = eglCreateContext(_eglDisplay, configs[0], IntPtr.Zero, ctxAttribs);
+            if (_eglContext == IntPtr.Zero)
+            {
+                Log("mpv-angle: eglCreateContext 失败");
+                return false;
+            }
+
+            int[] surfaceAttribs = [EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE];
+            _eglSurface = eglCreatePbufferSurface(_eglDisplay, configs[0], surfaceAttribs);
+            if (_eglSurface == IntPtr.Zero || eglMakeCurrent(_eglDisplay, _eglSurface, _eglSurface, _eglContext) == 0)
+            {
+                Log("mpv-angle: pbuffer/makeCurrent 失败");
+                return false;
+            }
+
+            // ANGLE 自己的 ID3D11Device：eglCreateImageKHR 的纹理必须来自同一 device
+            if (eglQueryDisplayAttribEXT(_eglDisplay, EGL_DEVICE_EXT, out IntPtr eglDevice) == 0 ||
+                eglQueryDeviceAttribEXT(eglDevice, EGL_D3D11_DEVICE_ANGLE, out IntPtr d3dDevice) == 0 ||
+                d3dDevice == IntPtr.Zero)
+            {
+                Log("mpv-angle: 取不到 ANGLE 的 D3D11 device");
+                return false;
+            }
+
+            _device = new ID3D11Device(d3dDevice);
+            _context = _device.ImmediateContext;
+            Log("mpv-angle: EGL/ANGLE 就绪（D3D11 后端）");
+            return true;
+        }
+        catch (Exception e)
+        {
+            Log("mpv-angle: EGL 初始化抛了 " + e.GetType().Name + " · " + e.Message);
+            return false;
+        }
+    }
+
+    // ── 交换链 ───────────────────────────────────────────────────────────
+
+    private static IDXGISwapChain1 CreateSwapChain(ID3D11Device device, uint width, uint height)
+    {
+        using IDXGIDevice dxgiDevice = device.QueryInterface<IDXGIDevice>();
+        using IDXGIAdapter adapter = dxgiDevice.GetAdapter();
+        using IDXGIFactory2 factory = adapter.GetParent<IDXGIFactory2>();
+
+        var desc = new SwapChainDescription1
+        {
+            Width = width,
+            Height = height,
+            Format = Format.B8G8R8A8_UNorm,
+            Stereo = false,
+            SampleDescription = new SampleDescription(1, 0),
+            BufferUsage = Usage.RenderTargetOutput,
+            BufferCount = 2,
+            Scaling = Scaling.Stretch,
+            SwapEffect = SwapEffect.FlipSequential,
+            AlphaMode = AlphaMode.Ignore,
+            Flags = SwapChainFlags.None,
+        };
+
+        return factory.CreateSwapChainForComposition(device, desc);
+    }
+
+    private bool EnsureSwapChainLocked(uint width, uint height)
+    {
+        if (width < 2 || height < 2 || _device is null)
+        {
+            return false;
+        }
+
+        if (_swapChain is null)
+        {
+            _swapChain = CreateSwapChain(_device, width, height);
+            _bufferWidth = width;
+            _bufferHeight = height;
+            AttachToPanel();
+            ApplyCompositionMatrixLocked();
+            EnsureRenderTargetLocked(width, height);
+            return true;
+        }
+
+        if (width == _bufferWidth && height == _bufferHeight)
+        {
+            return true;
+        }
+
+        ReleaseRenderTargetLocked();
+        _context?.Flush();
+        _swapChain.ResizeBuffers(2, width, height, Format.B8G8R8A8_UNorm, SwapChainFlags.None);
+        _bufferWidth = width;
+        _bufferHeight = height;
+        // ResizeBuffers 会让旧后缓冲失效，矩阵要按新链重设一次
+        _matrixScale = default;
+        ApplyCompositionMatrixLocked();
+        EnsureRenderTargetLocked(width, height);
+        Log($"mpv-angle: 交换链改尺寸 {width}x{height}");
+        return true;
+    }
+
+    /// <summary>
+    /// 后台缓冲是按面板缩放分配成物理像素的，DXGI 会先把它当 DIP 交给 XAML 合成、再放大一次——
+    /// 不做逆变换就从左上多放大一轮，右边和底边被裁掉（VLC4 那支同款修法）。
+    /// </summary>
+    private void ApplyCompositionMatrixLocked()
+    {
+        if (_swapChain is null)
+        {
+            return;
+        }
+
+        float scaleX = _panel.CompositionScaleX;
+        float scaleY = _panel.CompositionScaleY;
+        float fallback = (float)(XamlRoot?.RasterizationScale ?? 1.0);
+        if (!float.IsFinite(scaleX) || scaleX <= 0)
+        {
+            scaleX = fallback;
+        }
+
+        if (!float.IsFinite(scaleY) || scaleY <= 0)
+        {
+            scaleY = fallback;
+        }
+
+        Vector2 inverse = new(1f / scaleX, 1f / scaleY);
+        if (_matrixScale == inverse)
+        {
+            return;
+        }
+
+        using IDXGISwapChain2 composition = _swapChain.QueryInterface<IDXGISwapChain2>();
+        composition.MatrixTransform = Matrix3x2.CreateScale(inverse);
+        _matrixScale = inverse;
+        Log($"mpv-angle: DPI 合成 {scaleX:F3}/{scaleY:F3} · DXGI 矩阵 {inverse.X:F4}/{inverse.Y:F4}");
+    }
+
+    private void AttachToPanel()
+    {
+        if (_attachedToPanel || _swapChain is null)
+        {
+            return;
+        }
+
+        IntPtr panelUnknown = IntPtr.Zero;
+        try
+        {
+            try
+            {
+                panelUnknown = WinRT.MarshalInspectable<object>.FromManaged(_panel);
+            }
+            catch
+            {
+                panelUnknown = Marshal.GetIUnknownForObject(_panel);
+            }
+
+            if (panelUnknown == IntPtr.Zero)
+            {
+                Log("mpv-angle: 拿不到 SwapChainPanel 的 IUnknown");
+                return;
+            }
+
+            string[] guids = ["63AAD0B8-7C24-40FF-85A8-640D944CC325", "F92F19D2-3ADE-45A6-A20C-F6F1EA90554B"];
+            foreach (string text in guids)
+            {
+                Guid iid = new(text);
+                int hr = Marshal.QueryInterface(panelUnknown, in iid, out IntPtr native);
+                if (hr < 0 || native == IntPtr.Zero)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    IntPtr vtable = Marshal.ReadIntPtr(native);
+                    IntPtr setSwapChain = Marshal.ReadIntPtr(vtable, 3 * IntPtr.Size);
+                    var fn = Marshal.GetDelegateForFunctionPointer<SetSwapChainFn>(setSwapChain);
+                    int rc = fn(native, _swapChain.NativePointer);
+                    if (rc < 0)
+                    {
+                        Log($"mpv-angle: SetSwapChain 返回 0x{rc:X8}（{text[..8]}）");
+                        continue;
+                    }
+
+                    _attachedToPanel = true;
+                    Log($"mpv-angle: 交换链已挂上 SwapChainPanel（{text[..8]}）");
+                    return;
+                }
+                finally
+                {
+                    Marshal.Release(native);
+                }
+            }
+
+            Log("mpv-angle: ISwapChainPanelNative 查询失败");
+        }
+        catch (Exception e)
+        {
+            Log("mpv-angle: 挂交换链抛了 " + e.GetType().Name + " · " + e.Message);
+        }
+        finally
+        {
+            if (panelUnknown != IntPtr.Zero)
+            {
+                Marshal.Release(panelUnknown);
+            }
+        }
+    }
+
+    // ── 渲染目标：D3D11 纹理 → EGLImage → GL 纹理 → FBO ────────────────────
+
+    private void EnsureRenderTargetLocked(uint width, uint height)
+    {
+        if (_device is null || _eglDisplay == IntPtr.Zero)
+        {
+            ReleaseRenderTargetLocked();
+            return;
+        }
+
+        // 关键：UI 线程上有多枚 presenter，各自一套 EGL context。
+        // 不先设成自己的，glGen/glBind 会落到别人（或没有）context 上，
+        // mpv 随后往这个"看不见的 FBO"里画就报 INVALID_FRAMEBUFFER_OPERATION。
+        if (eglMakeCurrent(_eglDisplay, _eglSurface, _eglSurface, _eglContext) == 0)
+        {
+            Log("mpv-angle: 建渲染目标前 makeCurrent 失败");
+            return;
+        }
+
+        ReleaseRenderTargetLocked();
+
+        var desc = new Texture2DDescription
+        {
+            Width = width,
+            Height = height,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = Format.B8G8R8A8_UNorm,
+            SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Default,
+            BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
+            CPUAccessFlags = CpuAccessFlags.None,
+            MiscFlags = ResourceOptionFlags.None,
+        };
+        _offscreen = _device.CreateTexture2D(desc);
+
+        _eglImage = eglCreateImageKHR(_eglDisplay, IntPtr.Zero, EGL_D3D11_TEXTURE_ANGLE, _offscreen.NativePointer, null);
+        if (_eglImage == IntPtr.Zero)
+        {
+            throw new InvalidOperationException("eglCreateImageKHR(EGL_D3D11_TEXTURE_ANGLE) 返回空");
+        }
+
+        if (_imageTargetTexture is null)
+        {
+            IntPtr proc = eglGetProcAddress("glEGLImageTargetTexture2DOES");
+            if (proc == IntPtr.Zero)
+            {
+                throw new InvalidOperationException("glEGLImageTargetTexture2DOES 不可用");
+            }
+
+            _imageTargetTexture = Marshal.GetDelegateForFunctionPointer<EglImageTargetTextureDelegate>(proc);
+        }
+
+        var textureNames = new uint[1];
+        glGenTextures(1, textureNames);
+        _glTexture = textureNames[0];
+        glBindTexture(GL_TEXTURE_2D, _glTexture);
+        _imageTargetTexture(GL_TEXTURE_2D, _eglImage);
+
+        var fboNames = new uint[1];
+        glGenFramebuffers(1, fboNames);
+        _fbo = fboNames[0];
+        glBindFramebuffer(GL_FRAMEBUFFER, _fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, _glTexture, 0);
+        uint status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        if (status != GL_FRAMEBUFFER_COMPLETE)
+        {
+            throw new InvalidOperationException($"FBO 不完整 0x{status:X}");
+        }
+
+        Log($"mpv-angle: 渲染目标 {width}x{height}（D3D11←EGLImage←GL FBO）");
+    }
+
+    private void ReleaseRenderTargetLocked()
+    {
+        // 删 GL 物前先解绑：ANGLE 对"删除仍绑定的对象"会留下粘连的 GL 错误，
+        // 下一次 mpv 建纹理时就会以 INVALID_FRAMEBUFFER_OPERATION 冒出来。
+        if (_eglDisplay != IntPtr.Zero && eglMakeCurrent(_eglDisplay, _eglSurface, _eglSurface, _eglContext) != 0)
+        {
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            if (_fbo != 0)
+            {
+                glDeleteFramebuffers(1, [_fbo]);
+            }
+
+            glBindTexture(GL_TEXTURE_2D, 0);
+            if (_glTexture != 0)
+            {
+                glDeleteTextures(1, [_glTexture]);
+            }
+        }
+
+        if (_eglImage != IntPtr.Zero && _eglDisplay != IntPtr.Zero)
+        {
+            eglDestroyImageKHR(_eglDisplay, _eglImage);
+            _eglImage = IntPtr.Zero;
+        }
+
+        _offscreen?.Dispose();
+        _offscreen = null;
+        _fbo = 0;
+        _glTexture = 0;
+    }
+
+    // ── mpv render context ───────────────────────────────────────────────
+
+    private void EnsureRenderContextLocked()
+    {
+        if (_render is not null || _client is null)
+        {
+            return;
+        }
+
+        _render = MpvRenderContext.CreateOpenGl(_client, _getProcAddrPtr, IntPtr.Zero);
+        Log("mpv-angle: mpv GL render context 已建");
+    }
+
+    // ── 尺寸 / 渲染循环 ──────────────────────────────────────────────────
+
+    public void ApplySize()
+    {
+        // 面板实际合成缩放优先（多显示器拖动时它会变），拿不到再退回窗口的 RasterizationScale。
+        double fallback = XamlRoot?.RasterizationScale ?? 1.0;
+        double scaleX = _panel.CompositionScaleX;
+        double scaleY = _panel.CompositionScaleY;
+        if (!double.IsFinite(scaleX) || scaleX <= 0)
+        {
+            scaleX = fallback;
+        }
+
+        if (!double.IsFinite(scaleY) || scaleY <= 0)
+        {
+            scaleY = fallback;
+        }
+
+        double w = ActualWidth * scaleX;
+        double h = ActualHeight * scaleY;
+        double scale = scaleX;
+        if (w < 2 || h < 2)
+        {
+            // Loaded 早于布局完成：下一帧再量（最多十次，尺寸真为 0 时不死循环）
+            if (_sizeRetries < 10)
+            {
+                _sizeRetries++;
+                DispatcherQueue.TryEnqueue(ApplySize);
+            }
+
+            // 只在第 1/10 次打日志：候选页每张卡各有一枚，未 Loaded 的会静默重试
+            if (_sizeRetries is 1 or 10)
+            {
+                Log($"mpv-angle: ApplySize 尺寸不足 {ActualWidth:F0}x{ActualHeight:F0}（scale {scale:F2}）· 挂起={_pendingClient is not null} · 重试 {_sizeRetries}");
+            }
+
+            return;
+        }
+
+        _sizeRetries = 0;
+
+        uint pw = (uint)Math.Round(w);
+        uint ph = (uint)Math.Round(h);
+        lock (_gate)
+        {
+            if (_client is null || _render is null)
+            {
+                // 还没接会话：记住尺寸，Attach 时用
+                _bufferWidth = pw;
+                _bufferHeight = ph;
+            }
+            else
+            {
+                try
+                {
+                    if (EnsureSwapChainLocked(pw, ph))
+                    {
+                        eglMakeCurrent(_eglDisplay, _eglSurface, _eglSurface, _eglContext);
+                    }
+                }
+                catch (Exception e)
+                {
+                    Log("mpv-angle: ApplySize 失败 " + e.GetType().Name + " · " + e.Message);
+                }
+            }
+        }
+
+        // 尺寸到位 + 有挂起的会话 → 真正接上
+        TryAttachNow();
+    }
+
+    private void OnHostSizeChanged(object sender, SizeChangedEventArgs e) => SyncFit();
+
+    /// <summary>视频自然尺寸变了才重算（每帧读一次快照，代价可忽略）。</summary>
+    private void SyncFitIfVideoChanged()
+    {
+        int vw = _client?.Snapshot.VideoWidth ?? 0;
+        int vh = _client?.Snapshot.VideoHeight ?? 0;
+        if (vw == _fitVideoWidth && vh == _fitVideoHeight)
+        {
+            return;
+        }
+
+        _fitVideoWidth = vw;
+        _fitVideoHeight = vh;
+        SyncFit();
+    }
+
+    /// <summary>
+    /// 按 <see cref="Stretch"/> 摆这枚 presenter：
+    /// Uniform —— 尺寸收到画面比例、居中，留出来那圈是透明的（透出舞台底）；
+    /// UniformToFill / Fill —— 保持铺满，靠 mpv 的 panscan / keepaspect 处理内容。
+    /// </summary>
+    private void SyncFit()
+    {
+        FrameworkElement? parent = Parent as FrameworkElement;
+        double hostW = parent?.ActualWidth ?? ActualWidth;
+        double hostH = parent?.ActualHeight ?? ActualHeight;
+        if (hostW < 2 || hostH < 2)
+        {
+            return;
+        }
+
+        int vw = _fitVideoWidth;
+        int vh = _fitVideoHeight;
+        Stretch mode = Stretch;
+
+        if (vw <= 0 || vh <= 0)
+        {
+            // 还没拿到画面尺寸：先铺满（与之前一致），装载后立刻收
+            ApplyBox(double.NaN, double.NaN, HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
+            ApplyPan(mode);
+            return;
+        }
+
+        if (mode is Stretch.UniformToFill or Stretch.Fill)
+        {
+            ApplyBox(double.NaN, double.NaN, HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
+            ApplyPan(mode);
+            return;
+        }
+
+        double scale = Math.Min(hostW / vw, hostH / vh);
+        double w = Math.Max(2, Math.Round(vw * scale));
+        double h = Math.Max(2, Math.Round(vh * scale));
+        ApplyBox(w, h, HorizontalAlignment.Center, VerticalAlignment.Center);
+        ApplyPan(Stretch.Uniform);
+    }
+
+    private void FitVideoBounds()
+    {
+        // 自身尺寸变了（含外部代码改 Width/Height）：Uniform 档按父容器重新收一次，
+        // Fill 档保持外部给的尺寸，不再回写，避免两边互相拉扯。
+        if (Stretch == Stretch.Uniform)
+        {
+            SyncFit();
+        }
+    }
+
+    private void ApplyBox(double width, double height, HorizontalAlignment horizontal, VerticalAlignment vertical)
+    {
+        static bool Near(double a, double b) =>
+            double.IsNaN(a) && double.IsNaN(b) || Math.Abs(a - b) < 0.5;
+
+        if (Near(Width, width) && Near(Height, height)
+            && HorizontalAlignment == horizontal && VerticalAlignment == vertical)
+        {
+            return;
+        }
+
+        HorizontalAlignment = horizontal;
+        VerticalAlignment = vertical;
+        Width = width;
+        Height = height;
+        Log($"mpv-angle: 画幅 {width:F0}x{height:F0} · {horizontal}/{vertical} · 视频 {_fitVideoWidth}x{_fitVideoHeight} · 模式 {Stretch}");
+    }
+
+    private void ApplyPan(Stretch mode)
+    {
+        if (_client is null)
+        {
+            return;
+        }
+
+        // UniformToFill：panscan=1 把画面放大到盖满、多出来的裁掉；Fill：keepaspect=no 直接拉伸。
+        string pan = mode == Stretch.UniformToFill ? "1.0" : "0.0";
+        if (_appliedPan == pan)
+        {
+            return;
+        }
+
+        _appliedPan = pan;
+        _client.SetPropertyString("panscan", pan);
+        _client.SetPropertyString("keepaspect", mode == Stretch.Fill ? "no" : "yes");
+    }
+
+    private void StartRenderLoop()
+    {
+        if (_loopRunning)
+        {
+            return;
+        }
+
+        _loopRunning = true;
+        CompositionTarget.Rendering += OnRendering;
+        Log("mpv-angle: 渲染循环开始");
+    }
+
+    private void StopRenderLoop()
+    {
+        if (!_loopRunning)
+        {
+            return;
+        }
+
+        _loopRunning = false;
+        CompositionTarget.Rendering -= OnRendering;
+    }
+
+    private void OnRendering(object? sender, object e)
+    {
+        lock (_gate)
+        {
+            if (_render is null || _client is null || _swapChain is null || _offscreen is null ||
+                _eglDisplay == IntPtr.Zero || _fbo == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                if ((_render.Update() & 1) == 0)
+                {
+                    return;
+                }
+
+                SyncFitIfVideoChanged();
+
+                if (eglMakeCurrent(_eglDisplay, _eglSurface, _eglSurface, _eglContext) == 0)
+                {
+                    return;
+                }
+
+                _render.RenderOpenGl((int)_fbo, (int)_bufferWidth, (int)_bufferHeight, false);
+
+                using (ID3D11Texture2D backBuffer = _swapChain.GetBuffer<ID3D11Texture2D>(0))
+                {
+                    _context!.CopyResource(backBuffer, _offscreen);
+                }
+
+                _swapChain.Present(1, PresentFlags.None);
+                _presentCount++;
+                if (_presentCount == 1)
+                {
+                    // Attach 时还没装载，hwdec-current 一定是 none；首帧后重读才是真的
+                    _hwdecLabel = _client?.GetPropertyString("hwdec-current") ?? "(none)";
+                    Log($"mpv-angle: 首帧已上屏 · hwdec={_hwdecLabel}");
+                    Rendered?.Invoke();
+                }
+                else if (_presentCount == 120)
+                {
+                    Log($"mpv-angle: 已 Present {_presentCount} 帧 · hwdec={_hwdecLabel}");
+                }
+            }
+            catch (Exception ex)
+            {
+                // 绝不在这里停循环：一停就是"首帧冻住、进度条照走"。
+                // 连续失败只在头几次打日志，随后每 300 帧补一条，避免刷屏。
+                if (_frameErrors++ < 3 || _frameErrors % 300 == 0)
+                {
+                    Log("mpv-angle: 渲染帧异常 " + ex.GetType().Name + " · " + ex.Message);
+                }
+
+                try
+                {
+                    eglMakeCurrent(_eglDisplay, _eglSurface, _eglSurface, _eglContext);
+                    if (_frameErrors == 3)
+                    {
+                        // 三次都错：多半是渲染目标被别的 context 弄脏了，整套重建一次
+                        EnsureRenderTargetLocked(_bufferWidth, _bufferHeight);
+                    }
+                }
+                catch
+                {
+                    // ignore
+                }
+            }
+        }
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int SetSwapChainFn(IntPtr self, IntPtr swapChain);
+}
+#endif
