@@ -1321,8 +1321,9 @@ public sealed partial class MfStageControl : UserControl
     private string _pendingLoad = string.Empty;
 
     /// <summary>
-    /// 候场这条能不能开解码管线。默认可以；<c>WDY_MEM_STANDBY=0</c> 强制不预载（做对照用），
-    /// 内存越线或压力明显时也不预载——这时候省一条管线比省一次装载时间划算。
+    /// 候场这条能不能开解码管线。默认可以；<c>WDY_MEM_STANDBY=0</c> 强制不预载（做对照用）。
+    /// 省内存档（low，<see cref="Service.MemoryHost.SinglePipeline"/>）不预载：换台用黑幕；
+    /// 均衡/宽松档保留候场首帧（高水位也保留），只有严重档才停，避免把进程推爆。
     /// </summary>
     private static bool PreloadAllowed()
     {
@@ -1337,7 +1338,15 @@ public sealed partial class MfStageControl : UserControl
             return false;
         }
 
-        return !MemoryGovernor.UnderPressure && MemoryGovernor.PressurePercent < 10;
+        // 省内存档（low）只留一条管线：换台直接用黑幕遮装载。
+        // 均衡/宽松档按用户要求保留候场首帧，只有到了严重档才停——否则高水位下
+        // 永远不预载，换过去就必然是黑屏（这正是之前看到的现象）。
+        if (Service.MemoryHost.SinglePipeline)
+        {
+            return false;
+        }
+
+        return !MemoryGovernor.Severe;
     }
 
     /// <summary>
@@ -1396,6 +1405,12 @@ public sealed partial class MfStageControl : UserControl
                     string pending = _pendingLoad;
                     _pendingLoad = string.Empty;
                     Load(pending);   // 重新走一遍装载，由它自己的收灯去揭幕
+                }
+                else if (_player.Backend == PlaybackBackend.Mpv && _curtainSourceReady && !_loading)
+                {
+                    // 候场那条已经解出首帧并停在那儿：这一拍直接揭幕，画面就是它准备好的
+                    // 第一帧（看过的那条则是续播点附近的一帧），不需要再等 4 拍合成。
+                    RevealNow("候场帧");
                 }
                 else
                 {
@@ -4442,6 +4457,10 @@ public sealed partial class MfStageControl : UserControl
                 // 这里必须显式收灯——下面的 `_opening` 收尾在 return 之后，走不到。
                 SetLoading(false);
                 _player.Pause();
+
+                // 看过的那条要把画面停在续播点，而不是 0 秒首帧；下面 Playing 档的
+                // ApplyResumeSeek 会被这个 return 跳过，所以这里补一次。
+                ApplyResumeSeek("候场");
                 return;
             }
 
@@ -5331,7 +5350,8 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private void SyncCurtainVeil()
     {
-        bool poster = _curtainOn && _posterAllowed && LoadingPoster.Source is not null;
+        bool poster = _curtainOn && _posterAllowed && !Service.MemoryHost.SinglePipeline
+            && LoadingPoster.Source is not null;
         LoadingPosterHost.Visibility = poster ? Visibility.Visible : Visibility.Collapsed;
         VideoCurtain.Visibility = _curtainOn && !poster ? Visibility.Visible : Visibility.Collapsed;
 
