@@ -863,8 +863,20 @@ public sealed partial class MfStageControl : UserControl
     private bool _danmakuFlyoutOpen;
 
     // ===== 装载看门狗 =====
-    /// <summary>加载圈现在是亮的吗（只在跳变时写日志，避免 250ms 那拍反复重复）。</summary>
+    /// <summary>装载中（逻辑状态，看门狗与揭幕都看它）。注意它不等于"圈在屏幕上"。</summary>
     private bool _loading;
+
+    /// <summary>圈真的显示出来了没：亮灯延后到 LoadingRingDelayMs，短装载不闪圈。</summary>
+    private bool _loadingRingShown;
+
+    /// <summary>延迟亮圈的一次性计时器。</summary>
+    private DispatcherQueueTimer? _loadingRingDelay;
+
+    /// <summary>
+    /// 装载超过这么久才亮圈。换台/换档常在 1s 内完成，这时闪一圈再收反而比直接切画面更像卡住；
+    /// 真等久了才需要告诉用户"在装"。
+    /// </summary>
+    private const int LoadingRingDelayMs = 1_000;
 
     /// <summary>这一轮加载是什么时候亮的（TickCount64）。</summary>
     private long _loadSinceMs;
@@ -5127,8 +5139,6 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _loading = on;
-        StageLoading.IsActive = on;
-        StageLoading.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         SyncCenterPlay();
 
         if (on)
@@ -5138,11 +5148,13 @@ public sealed partial class MfStageControl : UserControl
             _loadLastPos = -1;
             _loadGaveUp = false;
             _loadWatch?.Start();
+            StartLoadingRingDelay();
             MfLog.Write($"load: 亮 · {from} · {_player.Backend} · {_player.PlaybackSession.PlaybackState} · {NetTrace.Snapshot()}");
             return;
         }
 
         _loadWatch?.Stop();
+        HideLoadingRing();
 
         // 这一轮已经起来了（或已判失败）：自救名额给回下一轮。
         // 名额只在"收灯"时发还——重开过一次仍旧卡住的那一轮，名额已经用掉，不会变成无限重开。
@@ -5157,6 +5169,56 @@ public sealed partial class MfStageControl : UserControl
         // 收灯＝首帧已就位（或出错/换图文）：不是当场揭幕，而是登记一次请求，
         // 由 UI 帧驱动的表等合成器把新帧提交上来再揭（见 RequestReveal）。
         RequestReveal();
+    }
+
+    /// <summary>
+    /// 亮圈前的静默期：短装载不闪圈。装载期间只起一次，重复的 SetLoading(true) 不把计时往后推。
+    /// </summary>
+    private void StartLoadingRingDelay()
+    {
+        if (_loadingRingShown || _tornDown)
+        {
+            return;
+        }
+
+        if (_loadingRingDelay is null)
+        {
+            _loadingRingDelay = _ui.CreateTimer();
+            _loadingRingDelay.Interval = TimeSpan.FromMilliseconds(LoadingRingDelayMs);
+            _loadingRingDelay.IsRepeating = false;
+            _loadingRingDelay.Tick += (_, _) =>
+            {
+                _loadingRingDelay?.Stop();
+                if (!_loading || _tornDown || _loadingRingShown)
+                {
+                    return;
+                }
+
+                _loadingRingShown = true;
+                StageLoading.Visibility = Visibility.Visible;
+                StageLoading.IsActive = true;
+                MfLog.Write($"load: 圈亮 · 已等 {Environment.TickCount64 - _loadSinceMs}ms");
+            };
+        }
+
+        if (!_loadingRingDelay.IsRunning)
+        {
+            _loadingRingDelay.Start();
+        }
+    }
+
+    /// <summary>收灯立即生效：圈一旦看见过，收的时候不再等。</summary>
+    private void HideLoadingRing()
+    {
+        _loadingRingDelay?.Stop();
+        if (!_loadingRingShown)
+        {
+            return;
+        }
+
+        _loadingRingShown = false;
+        StageLoading.IsActive = false;
+        StageLoading.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>幕布是否盖着。</summary>
