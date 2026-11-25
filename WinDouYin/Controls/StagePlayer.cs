@@ -120,7 +120,11 @@ public sealed class StagePlayer
             try
             {
                 Mpv = new MpvStageBackend(ui);
-                Mpv.FirstFrame += () => Post(Opened);
+                Mpv.FirstFrame += url => Post(() =>
+                {
+                    OpenedUrl = url;
+                    Opened?.Invoke();
+                });
                 Mpv.Failed += detail => Post(() => Failed?.Invoke(detail));
                 Mpv.Ended += () => Post(Ended);
                 Mpv.StateChanged += () => Post(StateChanged);
@@ -165,6 +169,9 @@ public sealed class StagePlayer
     public event Action? Ended;
 
     public event Action? StateChanged;
+
+    /// <summary>最近一次 mpv 首帧事件对应的 URL（MF 档为空）。宿主用它挡掉迟到的旧首帧事件。</summary>
+    public string OpenedUrl { get; private set; } = string.Empty;
 
     /// <summary>保留旧代码里 `_player.Source is [not] null` 的写法；赋值 null 即拆台。</summary>
     public object? Source

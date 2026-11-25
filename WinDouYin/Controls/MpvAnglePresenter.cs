@@ -13,6 +13,8 @@ public sealed partial class MpvAnglePresenter : Grid
 
     public void Detach() { }
 
+    public void Clear() { }
+
     public void ApplySize() { }
 }
 #else
@@ -24,6 +26,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
+using Vortice.Mathematics;
 using WinDouYin.Mpv;
 
 namespace WinDouYin.Controls;
@@ -303,6 +306,34 @@ public sealed partial class MpvAnglePresenter : Grid
             DetachLocked();
             _client = null;
             _pendingClient = null;
+        }
+    }
+
+    /// <summary>
+    /// 把交换链后缓冲清成黑色并 Present 一次。换条时在盖幕之后调用：
+    /// 即使幕布因某种原因没盖住，屏幕上也是黑场，不会留着上一条的最后一帧。
+    /// 只动交换链，不碰 mpv 会话；没有交换链时静默跳过。
+    /// </summary>
+    public void Clear()
+    {
+        lock (_gate)
+        {
+            if (_swapChain is null || _context is null)
+            {
+                return;
+            }
+
+            try
+            {
+                using ID3D11Texture2D backBuffer = _swapChain.GetBuffer<ID3D11Texture2D>(0);
+                using ID3D11RenderTargetView view = _device.CreateRenderTargetView(backBuffer);
+                _context.ClearRenderTargetView(view, new Color4(0f, 0f, 0f, 1f));
+                _swapChain.Present(1, PresentFlags.None);
+            }
+            catch (Exception e)
+            {
+                Log("mpv-angle: 清屏失败 " + e.GetType().Name + " · " + e.Message);
+            }
         }
     }
 
@@ -944,12 +975,16 @@ public sealed partial class MpvAnglePresenter : Grid
 
                 _swapChain.Present(1, PresentFlags.None);
                 _presentCount++;
+
+                // 每一帧都通知：会话层靠它判断「新文件的帧已经上屏」。只在第 1 帧发一次的话，
+                // 同一个 presenter 后续换条就永远等不到首帧，幕布只能等超时。
+                Rendered?.Invoke();
+
                 if (_presentCount == 1)
                 {
                     // Attach 时还没装载，hwdec-current 一定是 none；首帧后重读才是真的
                     _hwdecLabel = _client?.GetPropertyString("hwdec-current") ?? "(none)";
                     Log($"mpv-angle: 首帧已上屏 · hwdec={_hwdecLabel}");
-                    Rendered?.Invoke();
                 }
                 else if (_presentCount == 120)
                 {

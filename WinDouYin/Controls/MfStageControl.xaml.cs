@@ -4014,8 +4014,12 @@ public sealed partial class MfStageControl : UserControl
         // （快速划时几乎每轮都有，日志 `状态 Playing · 0.8s · 装载中`），那一发不能当揭幕依据。
         // 不在这里主动 RequestReveal：新源自己的 Opening→Playing 会再收一次灯，那才是可信的；
         // 万一没来，3 秒超时兜底也会接住。
-        _curtainSourceReady = true;
-        MfLog.Write("幕布: 源就绪 · " + UrlStub(url));
+        // mpv 例外：Open 只是下发 loadfile，此时还可能 Present 上一条残留的旧帧；
+        // 源就绪要等它的 FirstFrame（file-loaded 之后真正出帧）再由 OnMediaOpened 置真。
+        _curtainSourceReady = _player.Backend != PlaybackBackend.Mpv;
+        MfLog.Write("幕布: 源就绪"
+            + (_player.Backend == PlaybackBackend.Mpv ? "（mpv 等首帧）" : string.Empty)
+            + " · " + UrlStub(url));
 
         // 期限从"源落下"起算：装载自己花掉的网络时间不该吃掉这一跳的窗口
         _resumeDeadlineMs = Environment.TickCount64 + ResumeDeadlineMs;
@@ -4245,6 +4249,15 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        // 快速连划时上一发的首帧事件可能排在当前装载之后才到；它带的是旧 URL，
+        // 拿它揭当前这层幕就会露出上一条。URL 对不上直接丢掉。
+        if (_player.Backend == PlaybackBackend.Mpv
+            && !string.Equals(_player.OpenedUrl, _playing, StringComparison.Ordinal))
+        {
+            MfLog.Write("幕布: 忽略迟到的首帧 · 事件 " + UrlStub(_player.OpenedUrl) + " · 当前 " + UrlStub(_playing));
+            return;
+        }
+
         var session = _player.PlaybackSession;
         MfLog.Write($"{PageTag()} MediaOpened 总长 {session.NaturalDuration.TotalSeconds:F1}s · 画面 {session.NaturalVideoWidth}x{session.NaturalVideoHeight}");
 
@@ -4270,6 +4283,15 @@ public sealed partial class MfStageControl : UserControl
 
         // 音频那一行：等首帧落地再探，别跟播放器抢首块带宽；只认 _playing 这条真在播的地址
         StartAudioProbe(_playing);
+
+        // mpv 的首帧事件（FirstFrame）现在才代表新文件第一帧真的上屏了：
+        // 换条时先开闸再揭幕，避免把上一条残留的最后一帧当成新画面放出来。
+        if (_player.Backend == PlaybackBackend.Mpv && _curtainOn)
+        {
+            _curtainSourceReady = true;
+            MfLog.Write("幕布: 首帧落地 · " + UrlStub(_playing));
+            RequestReveal();
+        }
     }
 
     /// <summary>
