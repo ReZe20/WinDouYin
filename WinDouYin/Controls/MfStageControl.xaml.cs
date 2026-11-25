@@ -448,6 +448,9 @@ public sealed partial class MfStageControl : UserControl
     private string _playing = string.Empty;
     private bool _opening;
     private long _switchStartedMs;
+
+    /// <summary>这一发装载的起点（TickCount64）。「装载起 → 首次 Playing」就是用户实际等的起播延迟。</summary>
+    private long _loadStartedMs;
     private bool _scrubbing;
 
     /// <summary>面板本地能力：倍速当前档、切全屏前留住的那个 presenter</summary>
@@ -714,6 +717,15 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>面板此刻停在哪一页。合集页签会被收起，用它在收起时判断"要不要把面板叫回评论页"。</summary>
     private SidePage _sidePage = SidePage.Comments;
+
+    /// <summary>
+    /// 进沉浸前右侧面板开没开：null＝这次进沉浸还没记过。真全屏是复用沉浸那套，
+    /// 进出时这段会连着触发几次 "on"，只在第一次记、退出时消费一次，别被中间那几发覆盖。
+    /// </summary>
+    private bool? _paneOpenBeforeImmersive;
+
+    /// <summary>进沉浸前右侧面板停在哪一页：退出时原样还原，不把页签拨回评论。</summary>
+    private SidePage _sidePageBeforeImmersive = SidePage.Comments;
 
     /// <summary>
     /// 「AI抖音」页绑的那本账（跟着当前这条视频走，按 aweme id 缓存）。
@@ -3691,6 +3703,13 @@ public sealed partial class MfStageControl : UserControl
         {
             _pendingLoad = url;
             MfLog.Write("app: 候场不预载（内存压力）· " + UrlStub(url));
+            // 不开第二条管线，但首块先取进缓存：上台时走缓存命中，别让换台白等 1.5~2.3 秒。
+            // 用户自己在设置里关掉「候场预加载」时不预热——那是明确的省流量/省内存取舍。
+            if (Service.MemoryHost.StandbyPreload)
+            {
+                StartLiteWarm(url);
+            }
+
             return;
         }
 
@@ -3797,6 +3816,50 @@ public sealed partial class MfStageControl : UserControl
         return url[..cut] + "?" + id;
     }
 
+    private string RoleTag() => (_standby ? "台下" : "台上") + "·v" + _loadVersion;
+
+    /// <summary>
+    /// 日志里的页身份：台上/台下 + 本条地址 + 装载版本。两个舞台页的事件交织在同一个 mf.log 里，
+    /// 不带上这一截就分不清「这条 Opening 是前台在等，还是幕外那条在预热」——排查换台卡顿时正缺这个。
+    /// </summary>
+    private string PageTag() => RoleTag() + "·" + UrlStub(_playing);
+
+    /// <summary>
+    /// 候场被内存压力挡下时的折中：不开解码管线，只把首块（连同 moov 头）取进缓存。
+    /// 实测上台时 PrimeAsync 走缓存命中只要 32~62ms，冷网络则要 1.5~2.3 秒——那 1.5~2.3 秒就是
+    /// 关掉预载后「切换视频阻塞」的全部差价。代价只有几 MB 块缓存，不是 90~200MB 的第二条管线。
+    /// </summary>
+    private void StartLiteWarm(string url)
+    {
+        // 图文/文章不是网络视频，没有首块可预热
+        if (!url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        // 这个地址的首块刚取过（回看、连着来回切）：不再惊动网络
+        if (MediaCache.Has(url, 0))
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            long began = Environment.TickCount64;
+            try
+            {
+                using HttpRangeStream stream = new(url);
+                await stream.PrimeAsync().ConfigureAwait(false);
+                MfLog.Write($"net: 候场轻预热 {Environment.TickCount64 - began}ms · {UrlStub(url)}");
+            }
+            catch (Exception ex)
+            {
+                // 轻预热纯属优化：失败不影响上台后自己重装，也不该把页面推进错误态
+                MfLog.Write($"net: 候场轻预热没成（不影响上台装载）{ex.GetType().Name} · {UrlStub(url)}");
+            }
+        });
+    }
+
     /// <summary>
     /// 换台装载：取数走 HttpRangeStream（自带 UA/Referer，先 PrimeAsync 确认 CDN 接受分段请求），
     /// 交媒体用 MediaSource.CreateFromStream；Range 这条路走不通再回退整段落地（老的保底路）。
@@ -3819,7 +3882,8 @@ public sealed partial class MfStageControl : UserControl
         // 装载起点：后面要取首块（可能走网络）。这一行必须在取流之前——首块要是挂住了，
         // "app: Play" 那行根本不会出现，日志里就只剩一枚亮着的加载圈和一条来路不明的地址。
         long loadStarted = Environment.TickCount64;
-        MfLog.Write($"load: 起 · {UrlStub(url)}");
+        _loadStartedMs = loadStarted;
+        MfLog.Write($"{RoleTag()} load: 起 · {UrlStub(url)}");
 
         // 续播点先算出来（切档那条是按**新地址**记的、回看那条是上次看到哪儿）：
         // 一路上它既要喂给 WarmAsync 预取，也要在装载落地后真跳过去。
@@ -3946,8 +4010,8 @@ public sealed partial class MfStageControl : UserControl
         _stream = stream;
         _tempPath = tempPath;
         _stayPaused = stayPaused;   // 暂停着换的档：交给 Playing 那一档收尾（位置跳完再停画面）
-        MfLog.Write($"load: 源就绪 {Environment.TickCount64 - loadStarted}ms · {(vlc4OwnFetch ? "VLC4 直连" : tempPath is null ? "分段流" : "整段落地")} · {UrlStub(url)}");
-        MfLog.Write("app: Play " + UrlStub(url));
+        MfLog.Write($"{RoleTag()} load: 源就绪 {Environment.TickCount64 - loadStarted}ms · {(vlc4OwnFetch ? "VLC4 直连" : tempPath is null ? "分段流" : "整段落地")} · {UrlStub(url)}");
+        MfLog.Write($"{RoleTag()} app: Play " + UrlStub(url));
         // 软解档：MF 实验后端要复用这条已 PrimeAsync 的 Range 流（自己发 http 会 403），
         // Range 失败时的整段落地文件则作为本地兜底地址；libVLC 两条都不用，仍吃原 url。
         // 对照实验：默认走的还是直接覆盖 Mf.Source。开着 WDY_MEM_DETACH 时先摘旧拓扑，
@@ -4198,7 +4262,7 @@ public sealed partial class MfStageControl : UserControl
         }
 
         var session = _player.PlaybackSession;
-        MfLog.Write($"app: MediaOpened 总长 {session.NaturalDuration.TotalSeconds:F1}s · 画面 {session.NaturalVideoWidth}x{session.NaturalVideoHeight}");
+        MfLog.Write($"{PageTag()} MediaOpened 总长 {session.NaturalDuration.TotalSeconds:F1}s · 画面 {session.NaturalVideoWidth}x{session.NaturalVideoHeight}");
 
         // 硬解管线占多少，MF 不对外暴露；按"宽高 × 1.5(NV12) × 8 张"估一个量级（1080p≈25MB，4K≈100MB）。
         // 只用来把 anon 抬到正确量级，让缓存知道该让位，不参与任何精确判断。
@@ -4356,7 +4420,7 @@ public sealed partial class MfStageControl : UserControl
         SystemMediaSession.UpdateStatus(_player, state);
 
         // 状态是修"换档/换台跟不上"时唯一的现场记录：掉帧的、卡 loading 的、跳点落不地的，都从这几行看出来
-        MfLog.Write($"app: 状态 {state} · {_player.PlaybackSession.Position.TotalSeconds:F1}s · {(_opening ? "装载中" : "在放")}");
+        MfLog.Write($"{PageTag()} 状态 {state} · {_player.PlaybackSession.Position.TotalSeconds:F1}s · {(_opening ? "装载中" : "在放")}");
 
         if (state == MediaPlaybackState.Playing)
         {
@@ -4396,6 +4460,12 @@ public sealed partial class MfStageControl : UserControl
 
             _opening = false;
             SetLoading(false);
+            if (_loadStartedMs > 0)
+            {
+                // 用户真正等的是这一段：装载起 → 首次 Playing（音频一般也在这前后出声）
+                MfLog.Write($"{PageTag()} 起播 {Environment.TickCount64 - _loadStartedMs}ms（装载起 → Playing）");
+            }
+
             UpdatePlayPauseGlyph();
             ApplyRate();
 
@@ -8292,7 +8362,7 @@ public sealed partial class MfStageControl : UserControl
             : new Thickness(16, 12, 16, 12);
     }
 
-    /// <summary>沉浸态变了：把按钮点亮/收回——图标和外框的实际状态不许说两套话；评论区顶距跟着变。</summary>
+    /// <summary>沉浸态变了：把按钮点亮/收回——图标和外框的实际状态不许说两套话；右边那条边栏、评论区顶距跟着变。</summary>
     private void OnImmersiveChanged(bool on)
     {
         if (on)
@@ -8303,7 +8373,51 @@ public sealed partial class MfStageControl : UserControl
         {
             ImmersiveIcon.ClearValue(IconElement.ForegroundProperty);
         }
+        SyncCommentPaneForImmersive(on);
         ApplyCommentPanelTopInset();
+    }
+
+    /// <summary>
+    /// 程序内全屏（沉浸）时，右侧那条上下文边栏（评论 / 详情 / AI抖音 / 合集）整条收起——
+    /// 全屏只留视频，与外壳收顶栏、藏左栏同一条口径。状态在 <see cref="Chrome"/> 那边，
+    /// 这里只跟着走：收起**不算用户改主意**，不写 <c>AppSettings().CommentsPaneOpen</c>；
+    /// 退出沉浸按进之前记下的开合与页签原样还原（真全屏复用沉浸那套，所以进出都会走到这里）。
+    /// 用户在沉浸里亲手开/关过面板的，<c>OnCommentClick</c> / <c>OnCommentCloseClick</c> 会把记录清掉，
+    /// 退出时不再拿旧账替他做主。
+    /// </summary>
+    private void SyncCommentPaneForImmersive(bool on)
+    {
+        if (CommentSplit is null)
+        {
+            return;
+        }
+
+        if (on)
+        {
+            if (_paneOpenBeforeImmersive is null)
+            {
+                _paneOpenBeforeImmersive = CommentSplit.IsPaneOpen;
+                _sidePageBeforeImmersive = CurrentSidePage;
+            }
+
+            if (CommentSplit.IsPaneOpen)
+            {
+                SetCommentPanel(false);
+            }
+
+            return;
+        }
+
+        if (_paneOpenBeforeImmersive is not bool wasOpen)
+        {
+            return;
+        }
+
+        _paneOpenBeforeImmersive = null;
+        if (wasOpen)
+        {
+            SetCommentPanel(true, _sidePageBeforeImmersive);
+        }
     }
 
     // 「小窗」= 开一个**独立的置顶小窗口**把这条视频挪进去（见 MiniPlayerWindow），不是把主窗口缩小：
@@ -8530,6 +8644,7 @@ public sealed partial class MfStageControl : UserControl
         }
 
         bool open = !CommentSplit.IsPaneOpen;
+        _paneOpenBeforeImmersive = null;         // 用户亲手开/关过：退出沉浸别再拿进之前那笔账替他做主
         SetCommentPanel(open);
         AppSettings().CommentsPaneOpen = open;   // 只有用户亲手点的这一下写进记忆
     }
@@ -8537,6 +8652,7 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>面板右上角那颗 ×：收起，并记住用户这次的选择。</summary>
     private void OnCommentCloseClick(object sender, RoutedEventArgs e)
     {
+        _paneOpenBeforeImmersive = null;   // 同上：用户亲手收起，退出沉浸不再自动打开
         SetCommentPanel(false);
         AppSettings().CommentsPaneOpen = false;
     }
@@ -8896,6 +9012,13 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private void ApplyCommentsPreference()
     {
+        // 沉浸中一律不许面板自己弹出来（换条、回场这两条路都会走到这里）：全屏只留视频，
+        // 退出沉浸时由 SyncCommentPaneForImmersive 按进之前那笔账还原。
+        if (Chrome.Immersive)
+        {
+            return;
+        }
+
         if (AppSettings().CommentsPaneOpen is not bool open || open == CommentSplit.IsPaneOpen)
         {
             return;

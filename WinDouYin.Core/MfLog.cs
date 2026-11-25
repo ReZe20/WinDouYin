@@ -22,6 +22,15 @@ public static class MfLog
     /// <summary>一直开着的写入器。</summary>
     private static System.IO.StreamWriter? _writer;
 
+    /// <summary>
+    /// 定时刷盘的间隔。原来是 <c>AutoFlush = true</c>：每一行都当场 WriteFile，而状态/装载这些行是在
+    /// UI 线程上写的，换台那一下每秒几十行——等于让 UI 线程逐行等磁盘（Defender 一扫就是几毫秒）。
+    /// 改成缓冲 + 250ms 刷一次：真崩溃最多丢这 250ms 尾巴，换台不再为日志付同步 I/O。
+    /// </summary>
+    private const int FlushIntervalMs = 250;
+
+    private static System.Threading.Timer? _flush;
+
     public static void Open()
     {
         lock (Gate)
@@ -40,8 +49,10 @@ public static class MfLog
             System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(FilePath)!);
             lock (Gate)
             {
-                _writer = new System.IO.StreamWriter(FilePath, append: false) { AutoFlush = true };
+                _writer = new System.IO.StreamWriter(FilePath, append: false) { AutoFlush = false };
                 _writer.WriteLine($"=== {DateTime.Now:O} ===");
+                _writer.Flush();
+                _flush ??= new System.Threading.Timer(_ => FlushQuietly(), null, FlushIntervalMs, FlushIntervalMs);
             }
         }
         catch (Exception e)
@@ -64,6 +75,22 @@ public static class MfLog
         catch (Exception e)
         {
             System.Diagnostics.Debug.WriteLine("mf.log 写不进：" + e.Message);
+        }
+    }
+
+    /// <summary>把缓冲落盘（见 <see cref="FlushIntervalMs"/>）。定时器线程上调，失败只进调试输出。</summary>
+    private static void FlushQuietly()
+    {
+        try
+        {
+            lock (Gate)
+            {
+                _writer?.Flush();
+            }
+        }
+        catch (Exception e)
+        {
+            System.Diagnostics.Debug.WriteLine("mf.log 刷盘失败：" + e.Message);
         }
     }
 }

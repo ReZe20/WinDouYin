@@ -195,6 +195,11 @@ public sealed partial class FriendsPage : Page
 
     private async void OnPageLoaded(object sender, RoutedEventArgs e)
     {
+        // 沉浸（程序内全屏）时右缘那条播放列表带整条收起（与另外三个播放页同一条口径）
+        Chrome.ImmersiveChanged -= OnPlaylistImmersiveChanged;
+        Chrome.ImmersiveChanged += OnPlaylistImmersiveChanged;
+        SyncPlaylistPaneForImmersive(Chrome.Immersive);
+
         bool loggedIn = Douyin.Feed.IsLoggedIn;
         if (!_loadedOnce)
         {
@@ -223,7 +228,28 @@ public sealed partial class FriendsPage : Page
         }
     }
 
-    private void OnPageUnloaded(object sender, RoutedEventArgs e) => SuspendPlayback();
+    private void OnPageUnloaded(object sender, RoutedEventArgs e)
+    {
+        Chrome.ImmersiveChanged -= OnPlaylistImmersiveChanged;
+        SuspendPlayback();
+    }
+
+    private void OnPlaylistImmersiveChanged(bool on) => SyncPlaylistPaneForImmersive(on);
+
+    /// <summary>
+    /// 沉浸（程序内全屏）时右缘那条播放列表带整条收起——全屏只留视频；退出时按设置里的档位还原
+    /// （本页 Pane 的开合本来就 x:Bind 到那笔设置，这里只是在沉浸期间临时压住）。
+    /// </summary>
+    private void SyncPlaylistPaneForImmersive(bool on)
+    {
+        PlaylistSplit.IsPaneOpen = !on && Settings.AppSettingsVM.PlaylistPaneOpen;
+
+        if (on)
+        {
+            Playlist.CancelHover();
+            GrowCard.Hide();
+        }
+    }
 
     private void SuspendPlayback()
     {

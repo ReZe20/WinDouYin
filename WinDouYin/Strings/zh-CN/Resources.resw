@@ -905,7 +905,7 @@
     <value>音量</value>
   </data>
   <data name="MfStageUno_AuthorAvatarButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
-    <value>作者个人主页</value>
+    <value>作者作品列表</value>
   </data>
   <data name="MfStageUno_LikeButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>点赞</value>
@@ -1421,7 +1421,7 @@
     <value>全屏</value>
   </data>
   <data name="MfStage_AuthorAvatarButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
-    <value>作者个人主页</value>
+    <value>作者作品列表</value>
   </data>
   <data name="MfStage_CommentAuthorAvatar.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
     <value>进入主页</value>
