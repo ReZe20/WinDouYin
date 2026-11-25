@@ -1091,6 +1091,15 @@
                                                                                             HorizontalAlignment="Stretch"
                                                                                             VerticalAlignment="Stretch" />
 
+                <!-- 装载封面：换到新视频时首帧还没解出来，先把这条的封面铺满压住旧画面，
+                     别让用户第一眼只看到黑幕；封面到了就显示，没封面仍退化成黑幕。 -->
+                <Border x:Name="LoadingPosterHost"
+                        Background="#FF000000"
+                        Visibility="Collapsed"
+                        IsHitTestVisible="False">
+                    <Image x:Name="LoadingPoster" Stretch="UniformToFill" />
+                </Border>
+
                 <!-- 换台幕布：MediaPlayerElement 换源期间会冻结上一帧，首帧提交之前那一两帧
                      会把上一条的画面串到新页上（2026-11-08 用户报的残影）。装载期间用不透明层盖住，
                      收灯时揭开；只在装载这几百毫秒出现，与播放态"留白透页面底"的设计不冲突。

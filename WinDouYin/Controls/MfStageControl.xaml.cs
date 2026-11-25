@@ -128,7 +128,7 @@ public sealed partial class MfStageControl : UserControl
         nameof(Cover),
         typeof(string),
         typeof(MfStageControl),
-        new PropertyMetadata(null));
+        new PropertyMetadata(null, OnCoverChanged));
 
     /// <summary>
     /// 长文正文（<c>article_info.article_content.markdown</c>，见 NativeFeed.TryBuildCard）。
@@ -3679,6 +3679,8 @@ public sealed partial class MfStageControl : UserControl
         // 冻结的那一帧是「这一页上次播的内容」——台下页一旦滑进视口，露出的就是上一条甚至
         // 上几条（乒乓页复用时它连着 Bind 过多条却一直没机会装载）。
         // 上一轮只在 LoadAsync 开头盖幕，恰好把这些分支全漏了。
+        // 图文/文章本身有满层画面，不拿封面当过渡（会盖在阅读层上）。
+        _posterAllowed = !url.StartsWith(ImageScheme, StringComparison.Ordinal) && !IsArticleSource(url);
         ShowCurtain(true);
 
         // 候场 + 有压力：只记住地址，不装管线。一条 4K 解码面约 200MB，两条就是 745MB 那笔账；
@@ -5243,6 +5245,16 @@ public sealed partial class MfStageControl : UserControl
         StageLoading.Visibility = Visibility.Collapsed;
     }
 
+    /// <summary>装载封面：封面已挂上、且当前这条是可播视频时才用它挡黑幕。</summary>
+    private bool _posterAllowed = true;
+
+    private BitmapImage? _posterImage;
+
+    /// <summary>上一次盖幕时铺的是封面还是黑幕，只用于日志去重。</summary>
+    private bool _posterVeilShown;
+
+    private bool _posterVeilKnown;
+
     /// <summary>幕布是否盖着。</summary>
     private bool _curtainOn;
 
@@ -5274,14 +5286,74 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>约 3 秒：装载彻底没消息也不能让幕布永久盖着。</summary>
     private const int MaxCurtainTicks = 94;
 
+    /// <summary>封面变化时刷新装载封面层（Bind 时封面可能晚于 Source 到达）。</summary>
+    private static void OnCoverChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is MfStageControl stage)
+        {
+            stage.SyncLoadingPoster();
+        }
+    }
+
+    /// <summary>
+    /// 把当前条目的封面挂到「装载封面」层。封面变化时先建好 BitmapImage（即使暂时藏着，
+    /// 换台盖幕那一刻就已经在解码/命中缓存），是否真的显示由 <see cref="SyncCurtainVeil"/> 决定。
+    /// </summary>
+    private void SyncLoadingPoster()
+    {
+        if (LoadingPoster is null)
+        {
+            return;   // Cover 可能在 InitializeComponent 之前就被赋值
+        }
+
+        string cover = Cover ?? string.Empty;
+        if (cover.Length == 0)
+        {
+            _posterImage = null;
+            LoadingPoster.Source = null;
+        }
+        else if (!string.Equals(_posterImage?.UriSource?.OriginalString, cover, StringComparison.Ordinal))
+        {
+            _posterImage = new BitmapImage
+            {
+                DecodePixelWidth = 720,   // 只是过渡封面，不必按原图分辨率解
+                UriSource = new Uri(cover),
+            };
+            LoadingPoster.Source = _posterImage;
+        }
+
+        SyncCurtainVeil();
+    }
+
+    /// <summary>
+    /// 盖幕时二选一：有封面就显示封面（不透明底压住旧帧），没封面才退回黑幕。
+    /// 封面按 UniformToFill 铺满视频区，避免四周漏出上一帧。
+    /// </summary>
+    private void SyncCurtainVeil()
+    {
+        bool poster = _curtainOn && _posterAllowed && LoadingPoster.Source is not null;
+        LoadingPosterHost.Visibility = poster ? Visibility.Visible : Visibility.Collapsed;
+        VideoCurtain.Visibility = _curtainOn && !poster ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!_posterVeilKnown || poster != _posterVeilShown)
+        {
+            _posterVeilKnown = true;
+            _posterVeilShown = poster;
+            if (_curtainOn)
+            {
+                MfLog.Write(poster ? "幕布: 盖 · 封面" : "幕布: 盖 · 黑幕");
+            }
+        }
+    }
+
     /// <summary>
     /// 换台期间把播放器画面整层藏掉。MediaPlayerElement 换源会冻结上一帧，
     /// 新源首帧提交前那一两帧就把上一条的画面串到新页上（2026-11-08 用户报的残影）。
     ///
     /// 盖幕时机是 <c>Load</c> 里「条目一变」那一拍，不是 LoadAsync——候场不预载、拖拽预览、
     /// 图文/文章、回退落地这些分支根本不进 LoadAsync，却正是台下页滑入视口的时刻。
-    /// Border 之外再把 Video 的 Opacity 置 0 做双保险：不依赖 XAML 覆盖层
-    /// 能否压住 DComp 呈现的视频表面。
+    /// 除了不透明幕布，还会把 Video 的 Opacity 置 0 做双保险：不依赖 XAML 覆盖层
+    /// 能否压住 DComp 呈现的视频表面；有封面时幕布位置改铺封面（见 SyncCurtainVeil）。
     ///
     /// 播放中途 Buffering 不走幕布（那时只有 SetLoading(true)，保留当前帧比黑屏好）。
     /// </summary>
@@ -5309,6 +5381,7 @@ public sealed partial class MfStageControl : UserControl
                 StartRevealTimer();
             }
 
+            SyncLoadingPoster();   // 连条时封面换成新的那条
             return;   // 已经盖着：别重铺画面，也别把 Opacity 再刷一遍
         }
 
@@ -5317,8 +5390,8 @@ public sealed partial class MfStageControl : UserControl
         _revealTicks = 0;
         _revealArmed = false;
         _curtainSourceReady = false;
-        VideoCurtain.Visibility = Visibility.Visible;
         Video.Opacity = 0;
+        SyncLoadingPoster();
 
         // 台下页不启表：它一直盖着正好，等上台那一拍 RequestReveal 再起。
         // 否则兜底会在台下等满 3 秒把幕布揭开，旧帧又露出来。
@@ -5411,6 +5484,7 @@ public sealed partial class MfStageControl : UserControl
         _curtainOn = false;
         _revealArmed = false;
         _revealTimer?.Stop();
+        LoadingPosterHost.Visibility = Visibility.Collapsed;
         VideoCurtain.Visibility = Visibility.Collapsed;
         Video.Opacity = 1;
 
