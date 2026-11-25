@@ -30,6 +30,7 @@ public sealed class MpvStageBackend : IDisposable
         _client.EndFile += OnEndFile;
         _client.LogMessage += message => MfLog.Write("mpv: " + message);
         MfLog.Write("mpv: ANGLE 零拷贝档（hwdec=d3d11va + gpu-hwdec-interop=d3d11-egl）");
+        MfLog.Write("mpv: 缓存上限 前 64MiB / 回 16MiB（demuxer-max-bytes / demuxer-max-back-bytes）");
     }
 
     /// <summary>首帧已提交给正确宿主：宿主拿它揭幕。</summary>
@@ -103,6 +104,32 @@ public sealed class MpvStageBackend : IDisposable
     }
 
     public void Play() => _client.Play();
+
+    /// <summary>
+    /// 换台日志里的缓存读数：mpv 前向缓存时长/字节。取不到（属性不存在、会话已停）就返回空串。
+    /// </summary>
+    public string CacheNote()
+    {
+        try
+        {
+            // 只有「前向缓存时长」这一个标量属性可靠；字节数只在 demuxer-cache-state 节点里，
+            // 这一层没有节点读取接口，硬拼 cache-size 只会得到 "?"。
+            string? secs = _client.GetPropertyString("demuxer-cache-duration");
+            if (string.IsNullOrEmpty(secs))
+            {
+                return string.Empty;
+            }
+
+            return double.TryParse(secs, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out double value)
+                ? $" · mpv缓存 {value:F1}s"
+                : $" · mpv缓存 {secs}s";
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
 
     /// <summary>循环播放（mpv 的 loop-file）：候选页这种静音循环预览用它；舞台连播档不要开。</summary>
     public void SetLoop(bool loop) => _client.SetPropertyString("loop-file", loop ? "inf" : "no");
@@ -191,7 +218,12 @@ public sealed class MpvStageBackend : IDisposable
             // 会被劈成两半，请求立即变成 400 Bad Request（2026-11-25 实测）。UA 走 mpv 自己的选项。
             .Set("user-agent", MediaHttp.UserAgent)
             .Set("http-header-fields", $"Referer: {MediaHttp.Origin}")
-            .Set("cache", "yes");
+            .Set("cache", "yes")
+            // 之前只开 cache 不设上限，mpv 默认前/后缓存按百 MB 级走；三个 client（台上/候下/预览）
+            // 就能把提交推到 1GB 以上，而这些页里大半是已经播过的旧数据。上限按 1080p 每段几秒估算：
+            // 64MB 前向足够扛突发，16MB 回退够拖动回看；实测换台/拖动是否回退见 mf.log 的 Under-run。
+            .Set("demuxer-max-bytes", "64MiB")
+            .Set("demuxer-max-back-bytes", "16MiB");
 
         // 诊断开关：WDY_MPV_LOG=info 时可看到 "VO: [libmpv] ... d3d11[nv12]" 这类信息
         string? logLevel = Environment.GetEnvironmentVariable("WDY_MPV_LOG");
