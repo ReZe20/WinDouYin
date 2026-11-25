@@ -20,6 +20,7 @@ public sealed class MpvStageBackend : IDisposable
     private MpvAnglePresenter? _anglePresenter;
     private volatile bool _disposed;
     private bool _firstFrameSent;
+    private string _openedUrl = string.Empty;
     private MediaPlaybackState _lastState = MediaPlaybackState.None;
 
     public MpvStageBackend(DispatcherQueue ui)
@@ -33,8 +34,8 @@ public sealed class MpvStageBackend : IDisposable
         MfLog.Write("mpv: 缓存上限 前 64MiB / 回 16MiB（demuxer-max-bytes / demuxer-max-back-bytes）");
     }
 
-    /// <summary>首帧已提交给正确宿主：宿主拿它揭幕。</summary>
-    public event Action? FirstFrame;
+    /// <summary>首帧已提交给正确宿主：宿主拿它揭幕。参数是这次装载的 URL，用来挡掉迟到的旧首帧。</summary>
+    public event Action<string>? FirstFrame;
 
     public event Action<string>? Failed;
 
@@ -74,12 +75,19 @@ public sealed class MpvStageBackend : IDisposable
             return;
         }
 
+        // 换源前残留的旧帧也会触发 render_update 并 Present；只认当前文件 file-loaded 之后的帧，
+        // 否则第一发 "首帧" 可能是上一条的最后一帧，幕布一揭就闪一下旧画面。
+        if (!_client.Snapshot.FileLoaded)
+        {
+            return;
+        }
+
         _firstFrameSent = true;
         MfLog.Write("mpv: 首帧已上屏（ANGLE）· hwdec="
             + (_client.GetPropertyString("hwdec-current") ?? "(none)")
             + " · pixel=" + (_client.GetPropertyString("video-format") ?? "(none)")
             + " · codec=" + (_client.GetPropertyString("video-codec") ?? "(none)"));
-        _ui.TryEnqueue(() => FirstFrame?.Invoke());
+        _ui.TryEnqueue(() => FirstFrame?.Invoke(_openedUrl));
     }
 
     /// <summary>
@@ -99,6 +107,12 @@ public sealed class MpvStageBackend : IDisposable
     public void Open(string url, double startSeconds = 0, bool paused = false)
     {
         _firstFrameSent = false;
+        _openedUrl = url;
+
+        // 先把上一帧从交换链上抹掉：新文件解码前 render_update 可能还是旧内容，
+        // 幕布万一没盖住，用户就会看到上一条的最后一帧闪一下。
+        _anglePresenter?.Clear();
+
         _client.Open(url, startSeconds, paused);
         MfLog.Write($"mpv: 装载 {SafeUrl(url)} · 起点 {startSeconds:F2}s · {(paused ? "暂停" : "起播")}");
     }

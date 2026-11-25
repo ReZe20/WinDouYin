@@ -145,7 +145,7 @@
       runtimes/win-x64|linux-x64 原生库；原生二进制不进 git，哈希见包里 build/manifest.json。
       包版本与 mpv 版本解耦：改绑定/native 构建就发新包，不覆盖旧版本。
     -->
-    <PackageReference Include="WinDouYin.Mpv" Version="0.1.0-preview.5" />
+    <PackageReference Include="WinDouYin.Mpv" Version="0.1.0-preview.6" />
     <!--
       mpv 的 ANGLE 出口要自己建 D3D11 设备、纹理与交换链（MpvAnglePresenter）：
       libmpv 把 D3D11 纹理交给 ANGLE/EGL，托管侧必须能拿到 ID3D11Device/IDXGISwapChain。
