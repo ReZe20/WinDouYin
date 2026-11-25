@@ -4032,7 +4032,7 @@ public sealed partial class MfStageControl : UserControl
             corpses = _corpses.Count;
         }
 
-        MfLog.Write($"app: 换台后内存 " + MemNote() + $" · 待葬 {corpses}");
+        MfLog.Write($"app: 换台后内存 " + MemNote() + (_player.Mpv?.CacheNote() ?? string.Empty) + $" · 待葬 {corpses}");
     }
 
     /// <summary>
@@ -5393,7 +5393,8 @@ public sealed partial class MfStageControl : UserControl
         Video.Opacity = 1;
 
         long held = Environment.TickCount64 - _curtainSinceMs;
-        MfLog.Write($"幕布: 揭 · {why} · 盖了 {held}ms · {_revealTicks} 拍 · 源就绪 {(_curtainSourceReady ? "是" : "否")}");
+        MfLog.Write($"幕布: 揭 · {why} · 盖了 {held}ms · {_revealTicks} 拍 · 源就绪 {(_curtainSourceReady ? "是" : "否")}"
+            + (_player.Mpv?.CacheNote() ?? string.Empty));
     }
 
     /// <summary>
@@ -5437,7 +5438,8 @@ public sealed partial class MfStageControl : UserControl
         if (_loadTicks % every == 0)
         {
             string stream = _stream is null ? "无分段流（后端自取）" : _stream.Describe();
-            MfLog.Write($"load: 已 {elapsed / 1000}s · 状态 {state} · 位置 {pos:F1}s{(moved ? " 在走" : " 不动")} · {NetTrace.Snapshot()} · {stream}");
+            MfLog.Write($"load: 已 {elapsed / 1000}s · 状态 {state} · 位置 {pos:F1}s{(moved ? " 在走" : " 不动")} · {NetTrace.Snapshot()} · {stream}"
+                + (_player.Mpv?.CacheNote() ?? string.Empty));
         }
 
         if (elapsed < LoadStallMs || moved || !NetTrace.Quiet(NetQuietMs))
@@ -13748,7 +13750,8 @@ public sealed partial class MfStageControl : UserControl
         long ws = Environment.WorkingSet;
         long managed = GC.GetTotalMemory(false);
         return $"私有 {priv / 1048576}MB · 工作集 {ws / 1048576}MB · 托管 {managed / 1048576}MB"
-            + $" · anon {MemoryGovernor.AnonBytes / 1048576}MB · 缓存 {MemoryGovernor.CacheBytes / 1048576}MB";
+            + $" · anon {MemoryGovernor.AnonBytes / 1048576}MB · 缓存 {MemoryGovernor.CacheBytes / 1048576}MB"
+            + GpuMemory.Note();
     }
 
     /// <summary>硬解管线自己的估算占用，见 <see cref="AccountStageEstimate"/>。</summary>
