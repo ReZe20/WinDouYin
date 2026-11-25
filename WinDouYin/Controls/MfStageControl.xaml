@@ -138,6 +138,7 @@
                              分享卡来源评论不另造卡：按 cid 找到那一行后移到最上面、卡头显示“置顶”。 -->
                         <Grid x:Name="CommentListHost" Grid.Row="1">
                         <ScrollViewer x:Name="CommentScroll"
+                                      Padding="0,0,4,0"
                                       VerticalScrollBarVisibility="Auto"
                                       VerticalScrollMode="Auto"
                                       ViewChanged="OnCommentScrollChanged">
@@ -147,7 +148,7 @@
                                         <!-- 一级评论卡（与回复卡共用 CommentCardStyle）；它的直接回复卡/加载更多都在这张卡里面 -->
                                         <Border Style="{StaticResource CommentCardStyle}"
                                                 Padding="12"
-                                                Margin="0,0,4,8">
+                                                Margin="0,0,0,8">
                                             <StackPanel>
                                                 <!-- 踩过：整条评论只留这一行提示；点它展开全文（踩态保留，再点碎心可取消踩） -->
                                                 <Button Padding="0"
@@ -713,11 +714,13 @@
 
                             <Grid Grid.Row="1">
                                 <ScrollViewer x:Name="MixScroll"
+                                              Padding="0,0,6,0"
                                               VerticalScrollBarVisibility="Auto"
                                               VerticalScrollMode="Auto"
                                               ViewChanged="OnMixScrollChanged">
-                                    <!-- 右侧 6px 留给滚动条：条的浮层就压在内容右缘，不留这一截行底/悬停色会被它压住 -->
-                                    <ItemsControl ItemsSource="{x:Bind MixRows}" Margin="0,0,6,0">
+                                    <!-- 右侧 6px 留给滚动条（落在 ScrollViewer 的 Padding 上）：条的浮层就压在内容右缘，
+                                         不留这一截行底/悬停色会被它压住 -->
+                                    <ItemsControl ItemsSource="{x:Bind MixRows}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="controls:MixEpisodeRow">
                                                 <Button Style="{StaticResource SubtleButtonStyle}"
@@ -856,10 +859,11 @@
 
                             <ScrollViewer x:Name="AiSideScroll"
                                           Grid.Row="0"
+                                          Padding="0,0,6,0"
                                           VerticalScrollBarVisibility="Auto"
                                           VerticalScrollMode="Auto">
-                                <!-- 右侧留白：2px 给滚动条（正文最宽时不该压在条子上）+ 4px 呼吸位 -->
-                                <StackPanel Spacing="10" Margin="0,0,6,0">
+                                <!-- 右侧留白 6（落在 ScrollViewer 的 Padding 上）：2px 给滚动条（正文最宽时不该压在条子上）+ 4px 呼吸位 -->
+                                <StackPanel Spacing="10">
 
                                     <!-- 面板抬头：一枚 AI 小牌 + 名字 + 转圈（这一格就是"总结"那条 AI 消息的头） -->
                                     <StackPanel Orientation="Horizontal" Spacing="8">
@@ -1393,11 +1397,12 @@
                             <FontIcon FontSize="16" Glyph="&#xE76E;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             <Button.Flyout>
                                 <Flyout x:Name="EmojiFlyout" Placement="Top" Opened="OnEmojiFlyoutOpened">
-                                    <!-- 右侧留 8px：滚动条是浮在内容上的，不留就会压住最后一列 -->
-                                    <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto">
+                                    <!-- 右侧留 8px（落在 ScrollViewer 的 Padding 上）：滚动条是浮在内容上的，不留就会压住最后一列 -->
+                                    <ScrollViewer MaxHeight="300"
+                                                  Padding="0,0,8,0"
+                                                  VerticalScrollBarVisibility="Auto">
                                         <ItemsRepeater x:Name="EmojiRepeater"
-                                                       Width="288"
-                                                       Margin="0,0,8,0">
+                                                       Width="288">
                                             <ItemsRepeater.Layout>
                                                 <UniformGridLayout MinItemWidth="34"
                                                                    MinItemHeight="34"
@@ -1451,10 +1456,11 @@
                             <FlyoutBase.AttachedFlyout>
                                 <Flyout x:Name="DanmakuListFlyout" Placement="Top" Opened="ThemeRefresh_Opened">
                                     <Grid>
-                                        <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto">
+                                        <ScrollViewer MaxHeight="320"
+                                                      Padding="0,0,12,0"
+                                                      VerticalScrollBarVisibility="Auto">
                                             <ItemsControl ItemsSource="{x:Bind DanmakuListRows}"
-                                                          Width="340"
-                                                          Margin="0,0,12,0">
+                                                          Width="340">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate x:DataType="vm:DanmakuRowViewModel">
                                                         <Border Style="{StaticResource DanmakuRowStyle}">
@@ -1918,10 +1924,17 @@
                     VerticalAlignment="Bottom"
                     Margin="0,0,0,90"
                     Spacing="20">
-            <!-- 作者头像 -->
+            <!-- 作者头像：头像本体是 40 的 Ellipse（图片按圆裁）。
+                 命中区必须等于头像像素、不向外扩：Padding 归 0（PanelBtnStyle 默认的 8 会让可点区变成 56，
+                 头像外圈 8px 隐形区也吃点击），CornerRadius 取 40 的一半 20，悬停/按下底板就是与头像同大小的正圆。
+                 那 8 改成 Margin——Margin 不参与命中，四周各 8 正好把原来 Padding 撑出的高度还回去，
+                 整列位置与间距一个像素都不动。 -->
             <Button x:Name="AuthorAvatarButton"
                     Style="{StaticResource PanelBtnStyle}"
                     HorizontalAlignment="Center"
+                    Padding="0"
+                    Margin="0,8,0,8"
+                    CornerRadius="20"
                     x:Uid="MfStage_AuthorAvatarButton"
                     Click="OnAuthorClick">
                 <Ellipse x:Name="AuthorAvatar" Width="40" Height="40">

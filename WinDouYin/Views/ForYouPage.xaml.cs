@@ -135,6 +135,9 @@ public sealed partial class ForYouPage : Page
         PageA.CommentsPaneChanged += OnCommentsPaneChanged;
         PageB.CommentsPaneChanged += OnCommentsPaneChanged;
 
+        // 沉浸（程序内全屏）时右缘那条播放列表/作者栏整条收起：与舞台里那条上下文边栏同一条口径
+        Chrome.ImmersiveChanged += OnPlaylistImmersiveChanged;
+
         // 点作者头像 → 右侧展开「作者作品」那一栏（不是跳主页）。要开主页走栏头那一行，见 OnWorksProfileRequested。
         // 两页轮流上场，所以两边都挂。
         PageA.AuthorOpenRequested += (_, e) => ToggleAuthorWorks(e.SecUid, e.Nickname);
@@ -651,9 +654,11 @@ public sealed partial class ForYouPage : Page
         var inTransform = (TranslateTransform)incoming.RenderTransform;
         var outTransform = (TranslateTransform)outgoing.RenderTransform;
 
-        // 声音当场交给新的一条；旧的那条立刻静音（画面照滑，只是不出声）
-        incoming.Standby = false;
+        // 声音交接必须先静音旧的、再放开新的：反过来的话新的一条已经按 100% 起播，旧的那条还没
+        // 执行到静音（ApplyVolume/Pause 都在下一行），中间有一小段两路满音量同时出声——听感就是
+        // 换台头几帧"爆一下/卡一下"。画面照滑，顺序不影响动效。
         outgoing.Standby = true;
+        incoming.Standby = false;
 
         // 动效期间两页会滑出边界，先开裁剪
         SetStageClip(true);
@@ -1069,10 +1074,20 @@ public sealed partial class ForYouPage : Page
     /// Pane 的唯一宽度口径：设置里那条带的宽度（列表 / 关闭 26，上下按钮 36）＋ 作者栏开着时的 440。
     /// <c>ForYouPage.xaml</c> 里 OpenPaneLength / IsPaneOpen 都不再 x:Bind（要让位给这笔加法，
     /// 而且「关闭」档里点作者头像仍得把 Pane 撑开），所以三件事都收到这里：
-    /// 折起来时带宽（或 0）、开不开、悬停弹卡能不能弹。构造函数、设置变更、<see cref="SetWorksOpen"/> 三处调用。
+    /// 折起来时带宽（或 0）、开不开、悬停弹卡能不能弹。构造函数、设置变更、<see cref="SetWorksOpen"/>、
+    /// 沉浸切换四处调用。
     /// </summary>
     private void ApplyPaneLength()
     {
+        // 沉浸（程序内全屏）里一律收起：全屏只留视频（与舞台那条上下文边栏同一条口径）。
+        // 退出沉浸时这一段会再被叫一次，把设置与作者栏那笔账原样算回来——_worksOpen 只是没画出来，没丢。
+        if (Chrome.Immersive)
+        {
+            PlaylistSplit.IsPaneOpen = false;
+            GrowCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+
         ViewModels.AppSettingsViewModel settings = Settings.AppSettingsVM;
         double band = settings.PlaylistPaneLength;
         bool bandOpen = settings.PlaylistPaneOpen;
@@ -1088,6 +1103,21 @@ public sealed partial class ForYouPage : Page
         GrowCard.Visibility = _worksOpen
             ? Visibility.Collapsed
             : settings.PlaylistCardVisibility;
+    }
+
+    /// <summary>
+    /// 沉浸态变了：右缘那条带整条收起/还原。收起本身交给 <see cref="ApplyPaneLength"/> 的守卫，
+    /// 这里只把悬停弹卡与刻度条的悬停态一起收掉，再走同一路把账重算。
+    /// </summary>
+    private void OnPlaylistImmersiveChanged(bool on)
+    {
+        if (on)
+        {
+            Playlist.CancelHover();
+            GrowCard.Hide();
+        }
+
+        ApplyPaneLength();
     }
 
     private void OnSettingsChanged(object? sender, PropertyChangedEventArgs e)
@@ -1311,9 +1341,9 @@ public sealed partial class ForYouPage : Page
         var outTransform = (TranslateTransform)outgoing.RenderTransform;
         var inTransform = (TranslateTransform)incoming.RenderTransform;
 
-        // 声音当场交给新的一条；旧页立刻静音（画面照滑）
-        incoming.Standby = false;
+        // 声音交接同滚轮那条：先静音旧页、再放开新页（反过来会有一小段两路满音量同时出声）
         outgoing.Standby = true;
+        incoming.Standby = false;
 
         // 旧页沿拖拽方向继续滑出（向上拖 → 旧页去 -page），新页从拖到的位置补到 0。
         // 符号不能写反：旧页终点是 -direction*page，写反会松手后反向穿过屏幕，看着像又播了一遍滚轮换台。

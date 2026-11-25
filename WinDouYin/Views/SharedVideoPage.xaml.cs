@@ -199,6 +199,22 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
     /// </summary>
     public ViewModels.SettingsViewModel Settings { get; } = ((App)Application.Current).ViewModel;
 
+    private void OnPlaylistImmersiveChanged(bool on) => SyncPlaylistPaneForImmersive(on);
+
+    /// <summary>
+    /// 沉浸（程序内全屏）时右缘那条播放列表带整条收起——全屏只留视频；退出时按设置里的档位还原
+    /// （本页 Pane 的开合本来就 x:Bind 到那笔设置，这里只是在沉浸期间临时压住）。
+    /// </summary>
+    private void SyncPlaylistPaneForImmersive(bool on)
+    {
+        PlaylistSplit.IsPaneOpen = !on && Settings.AppSettingsVM.PlaylistPaneOpen;
+
+        if (on)
+        {
+            Playlist.CancelHover();
+        }
+    }
+
     public SharedVideoPage()
     {
         InitializeComponent();
@@ -243,6 +259,16 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
         // Esc 退回上一级：只在作者作品二级页认（普通入口的 Esc 不归本页）
         AddHandler(PreviewKeyDownEvent, new KeyEventHandler(OnPageKeyDown), true);
+
+        // 沉浸（程序内全屏）时右缘那条播放列表带整条收起（与另外三个播放页同一条口径）。
+        // 本页不是常驻缓存页（NavigationCacheMode=Enabled），静态事件在 Unloaded 成对退订。
+        Loaded += (_, _) =>
+        {
+            Chrome.ImmersiveChanged -= OnPlaylistImmersiveChanged;
+            Chrome.ImmersiveChanged += OnPlaylistImmersiveChanged;
+            SyncPlaylistPaneForImmersive(Chrome.Immersive);
+        };
+        Unloaded += (_, _) => Chrome.ImmersiveChanged -= OnPlaylistImmersiveChanged;
 
         // 清屏只有舞台知道，这一列画在舞台之外看不见，得跟着收。只认前台那页的：
         // 幕外页留的是它上一次上场时的旧档，拿它说话会把正在放的那一页摆错。
