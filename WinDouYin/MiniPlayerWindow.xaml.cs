@@ -113,15 +113,16 @@ public sealed partial class MiniPlayerWindow : Window
             : string.Format(Strings.Get("Mini_TitleWithAuthor"), author);
         Video.SetMediaPlayer(player.Mf);
 
-        // 关硬解时画面由 libVLC 的软帧出口出；主舞台与小窗共用同一枚解码器，换手只换 sink。
+        // mpv 档画面走 ANGLE 零拷贝出口：挂上会把主舞台那枚摘掉（同一会话只能有一个出画口）。
         // 模式是启动时定死的，直接问门面，别再读 VM——运行期改过设置但没重启时两者会不一致。
-        bool software = player.Software;
-        if (software)
+        bool mpvAngle = player.Backend == PlaybackBackend.Mpv;
+        if (mpvAngle)
         {
-            player.AttachSink(SoftwareFrame);
+            player.AttachAngleSink(MpvAngleFrame);
+            MpvAngleFrame.Visibility = Visibility.Visible;
         }
 
-        Video.Visibility = software ? Visibility.Collapsed : Visibility.Visible;
+        Video.Visibility = mpvAngle ? Visibility.Collapsed : Visibility.Visible;
 
         AppWindow window = AppWindow;
         if (window.Presenter is OverlappedPresenter presenter)
@@ -222,8 +223,7 @@ public sealed partial class MiniPlayerWindow : Window
 
         Closed += (_, _) =>
         {
-            player.AttachSink(null);
-            SoftwareFrame.Clear();
+            player.AttachAngleSink(null);
             _tick.Stop();
             _watchLastMs = 0;
             UsageStore.Flush();   // 小窗关掉这一下把还没落盘的观看秒数写掉

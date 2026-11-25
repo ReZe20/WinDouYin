@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <UserControl
     x:Class="WinDouYin.Controls.MfStageControl"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -1080,13 +1080,12 @@
                                     Stretch="Uniform"
                                     HorizontalAlignment="Stretch"
                                     VerticalAlignment="Stretch" />
-                <!-- 关硬解时整条播放链换成 libVLC 软解，画面由它接手出画 -->
-                <controls:VlcFramePresenter x:Name="SoftwareFrame"
-                                            Visibility="Collapsed" />
-                <!-- 第四套后端（WDY_VLC4=1）：libVLC 4 直接画进我们自己的 D3D11 纹理，
-                     再由 SwapChainPanel 合成上屏，全程不经过系统内存。 -->
-                <controls:Vlc4Presenter x:Name="Vlc4Frame"
-                                        Visibility="Collapsed" />
+                <!-- mpv 档（WDY_PLAYBACK_BACKEND=mpv）：libmpv 出 D3D11 纹理，
+                     ANGLE/EGL 的 D3D11 interop 直接把纹理喂给 GL，再由 SwapChainPanel 合成。 -->
+                                <controls:MpvAnglePresenter x:Name="MpvAngleFrame"
+                                                                                            Stretch="Uniform"
+                                                                                            HorizontalAlignment="Stretch"
+                                                                                            VerticalAlignment="Stretch" />
 
                 <!-- 换台幕布：MediaPlayerElement 换源期间会冻结上一帧，首帧提交之前那一两帧
                      会把上一条的画面串到新页上（2026-11-08 用户报的残影）。装载期间用不透明层盖住，
@@ -1141,6 +1140,13 @@
                                     Stretch="Uniform"
                                     HorizontalAlignment="Stretch"
                                     VerticalAlignment="Stretch" />
+                <!-- 实况的 mpv 出口：与上面那枚元素同时显隐、同尺寸（x:Bind 不了元素属性，用经典绑定） -->
+                <controls:MpvAnglePresenter x:Name="LiveAngleFrame"
+                                            Visibility="{Binding Visibility, ElementName=LiveVideo}"
+                                            IsHitTestVisible="False"
+                                            Stretch="Uniform"
+                                            HorizontalAlignment="Stretch"
+                                            VerticalAlignment="Stretch" />
 
                 <!-- 尾帧 → 静态图的介质：播完把同一页的静态图从上层渐显盖住尾帧，
                      视频本身不改透明度（尾帧始终不透明）。 -->
