@@ -120,6 +120,13 @@
                             HorizontalAlignment="Stretch"
                             VerticalAlignment="Stretch" />
 
+        <!-- mpv 默认档：直播画面走 ANGLE 零拷贝出口（与舞台同一套） -->
+        <controls:MpvAnglePresenter x:Name="MpvAngleFrame"
+                                    Stretch="Uniform"
+                                    HorizontalAlignment="Stretch"
+                                    VerticalAlignment="Stretch"
+                                    Visibility="Collapsed" />
+
         <!-- 顶部：LIVE 标 + 在线人数 + 累计点赞（一块卡片，左对齐） -->
         <Border Margin="{x:Bind TopCardMargin, Mode=OneWay}"
                 Padding="12,8"

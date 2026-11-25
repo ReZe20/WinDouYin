@@ -2,19 +2,29 @@
 <UserControl
     x:Class="WinDouYin.Controls.LivePreviewControl"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:WinDouYin.Controls">
 
     <!-- 直播卡悬停预览：只出画面，不要控件条/进度（直播没有总时长，进度也拖不动）。
          首帧没到之前先把视频层收着，露的是下面那张封面图；真到 Playing 才拉透明度，
          免得视频还没出画面时先露一块黑面。圆角与封面内圈同一档。 -->
     <Border Background="Transparent"
             CornerRadius="{ThemeResource ControlCornerRadius}">
-        <!-- 不拿 Visibility 挡首帧：Collapsed 的元素不进布局，视频面可能一直不激活。
-             这里让它常驻可视树，首帧前只把透明度压到 0，露底下的封面；开出来再拉回 1。 -->
-        <MediaPlayerElement x:Name="Video"
-                            AutoPlay="True"
-                            AreTransportControlsEnabled="False"
-                            Stretch="UniformToFill"
-                            Opacity="0" />
+        <Grid>
+                    <!-- 不拿 Visibility 挡首帧：Collapsed 的元素不进布局，视频面可能一直不激活。
+                         这里让它常驻可视树，首帧前只把透明度压到 0，露底下的封面；开出来再拉回 1。 -->
+                    <MediaPlayerElement x:Name="Video"
+                                        AutoPlay="True"
+                                        AreTransportControlsEnabled="False"
+                                        Stretch="UniformToFill"
+                                        Opacity="0" />
+                    <!-- mpv 默认档：画面走 ANGLE 零拷贝出口（与舞台同一套） -->
+                    <controls:MpvAnglePresenter x:Name="MpvAngleFrame"
+                                                Stretch="UniformToFill"
+                                                HorizontalAlignment="Stretch"
+                                                VerticalAlignment="Stretch"
+                                                Opacity="0"
+                                                Visibility="Collapsed" />
+                </Grid>
     </Border>
 </UserControl>

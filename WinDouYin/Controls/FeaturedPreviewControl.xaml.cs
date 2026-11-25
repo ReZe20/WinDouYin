@@ -1,4 +1,4 @@
-﻿
+
 using WinDouYin.Contracts;
 using System.ComponentModel;
 using System.Runtime.InteropServices.WindowsRuntime;
@@ -17,12 +17,12 @@ namespace WinDouYin.Controls;
 /// 再 <see cref="MediaSource.CreateFromStream"/> 交给 MF——和舞台同一个口径。失败就安静停住（网格里不弹错）。
 ///
 /// **播放核与舞台同一个门面**（<see cref="StagePlayer"/>）：设置里「是否用显卡硬解」对卡片预览同样有效。
-/// 开硬解走 MediaPlayerElement（系统可以 DXVA），关硬解换 libVLC 纯 CPU 软解、帧由 <c>SoftwareFrame</c> 接手；
-/// 之前这里自己 new 一枚 MediaPlayer，关硬解时卡片照旧硬解（舞台那次提交里就记着这条"尚未接入"）。
+/// mpv 档画面从 <c>MpvAngleFrame</c>（ANGLE 零拷贝）出；libmpv 起不来才回退 MediaPlayerElement。
+/// 之前这里自己 new 一枚 MediaPlayer，与舞台不是同一条链（舞台那次提交里就记着这条"尚未接入"）。
 ///
 /// 收尸必须延后：MF 还在读最后几块时 Dispose 会把 RO_E_CLOSED 裹成 0xC000027B（舞台那边踩过，
-/// 见 MfStageControl 的注释）。这里同样"摘源 → 3 秒后线程池 Dispose"。软解档不吃 Range 流
-/// （libVLC 自己走 http），那条路没有源物要收。
+/// 见 MfStageControl 的注释）。这里同样"摘源 → 3 秒后线程池 Dispose"。mpv 档不吃 Range 流
+/// （libmpv 自己走 http），那条路没有源物要收。
 /// </summary>
 public sealed partial class FeaturedPreviewControl : UserControl
 {
@@ -33,8 +33,8 @@ public sealed partial class FeaturedPreviewControl : UserControl
         new PropertyMetadata(string.Empty, OnSourceChanged));
 
     /// <summary>
-    /// 播放核门面：硬解转发 <see cref="StagePlayer.Mf"/>（挂在 MediaPlayerElement 上），
-    /// 软解转发 libVLC 并把帧画到 <c>SoftwareFrame</c>。业务侧只读 <see cref="StagePlayer.PlaybackSession"/>。
+    /// 播放核门面：mpv 出画走 <c>MpvAngleFrame</c>，回退档转发 <see cref="StagePlayer.Mf"/>。
+    /// 业务侧只读 <see cref="StagePlayer.PlaybackSession"/>。
     /// </summary>
     private readonly StagePlayer _player = new();
 
@@ -66,12 +66,11 @@ public sealed partial class FeaturedPreviewControl : UserControl
         _player.Mf.AutoPlay = false;
 
         // 静音/出声的口径由 ApplySound 一次写全：默认档（FollowVideoVolume 关）与改之前
-        // 逐位一致——硬解那条 IsMuted，软解那条只能靠 Volume=0（libVLC 的 Mute 在部分 aout 上
-        // 不生效，见 VlcPlayback / HANDOVER §41）；门面的 Volume 两套后端一起转，0 就是两边都静音。
+        // 走 Volume=0：mpv 与 MF 都吃这一笔，静音口径一条到底。
         ApplySound();
 
-        // 硬解档自己循环（MediaEnded 不抛）；软解档没有 loop 开关，靠 Ended 回零重起，见 OnEnded
-        _player.Mf.IsLoopingEnabled = true;
+        // 循环：MF 走 IsLoopingEnabled、mpv 走 loop-file（SetLoop 两套都写）
+        _player.SetLoop(true);
         _player.Ended += OnEnded;
 
         Video.SetMediaPlayer(_player.Mf);
@@ -99,6 +98,7 @@ public sealed partial class FeaturedPreviewControl : UserControl
         {
             _loaded = false;
             UnhookDecodingMode();
+            _player.AttachAngleSink(null);
             Stop();
         };
         Bar.Visibility = Visibility.Collapsed;
@@ -299,17 +299,16 @@ public sealed partial class FeaturedPreviewControl : UserControl
         MediaSource? media = null;
         try
         {
-            if (_player.Software && _player.Backend != PlaybackBackend.MfSoftware)
+            if (_player.Software)
             {
-                // libVLC 自己发 http（UA/Referer 已在实例参数里，见 VlcRuntime），
+                // mpv 自己发 http（UA/Referer 已在实例选项里，见 MediaHttp），
                 // 少一次 PrimeAsync 往返，悬停到出画更快。
-                // **MF 软解实验档不在此列**：它不会自己取流，必须复用这条 Range 流桥成 IStream。
                 media = null;
             }
             else
             {
 #if HAS_UNO
-                // Skia 档没有 MediaSource.CreateFromStream（当场抛的桩）：悬停预览直接吃地址，libVLC 自己走 http，
+                // Skia 档没有 MediaSource.CreateFromStream（当场抛的桩）：悬停预览直接吃地址，mpv 自己走 http，
                 // 这一档不做 Range 预热，也就没有"先取首块再交播放器"的那笔提前量。
                 media = MediaSource.CreateFromUri(new Uri(url));
                 if (version != _version)
@@ -339,8 +338,8 @@ public sealed partial class FeaturedPreviewControl : UserControl
             _stream = stream;
             _media = media;
 
-            // 源交给门面：硬解落到 MediaPlayerElement 认的那枚 MediaPlayer；
-            // libVLC 只吃地址；MF 软解实验档额外借用这条 Range 流（IStream 桥接）。
+            // 源交给门面：mpv 只吃地址；MF 回退档落到 MediaPlayerElement 认的那枚 MediaPlayer,
+            // 并把这条 Range 流一起带上。
             _player.Open(media, url, stream);
             _player.Play();
             _progress.Start();
@@ -436,9 +435,8 @@ public sealed partial class FeaturedPreviewControl : UserControl
     }
 
     /// <summary>
-    /// 软解档播完：libVLC 没有 loop 开关，回零再起。硬解档靠 <c>Mf.IsLoopingEnabled</c>，
-    /// 那条路 MediaEnded 不抛，压根走不到这里。拆台/换源之后源已摘掉（<see cref="StagePlayer.Source"/>
-    /// 为 null），迟到的 Ended 不会把刚停的流又叫起来。
+    /// 播完兜底：mpv 循环由 loop-file 管，一般走不到这里；MF 档靠 <c>Mf.IsLoopingEnabled</c>。
+    /// 拆台/换源之后源已摘掉（<see cref="StagePlayer.Source"/> 为 null），迟到的 Ended 不会把刚停的流又叫起来。
     /// </summary>
     private void OnEnded()
     {
@@ -454,7 +452,7 @@ public sealed partial class FeaturedPreviewControl : UserControl
     // ===== 画面比例与模糊铺底 =====
 
     /// <summary>
-    /// 视频出帧（MF 的 MediaOpened / libVLC 的首帧）那一拍：这时量得到自然尺寸，
+    /// 视频出帧（MF 的 MediaOpened / mpv 的 Opened）那一拍：这时量得到自然尺寸，
     /// 按原比例摆好媒体元素，并把模糊铺底露出来。出帧之前铺底收着，底下那张清晰封面照旧。
     /// </summary>
     private void OnOpened()
@@ -545,10 +543,10 @@ public sealed partial class FeaturedPreviewControl : UserControl
         Video.HorizontalAlignment = horizontal;
         Video.VerticalAlignment = vertical;
 
-        SoftwareFrame.Width = width;
-        SoftwareFrame.Height = height;
-        SoftwareFrame.HorizontalAlignment = horizontal;
-        SoftwareFrame.VerticalAlignment = vertical;
+        MpvAngleFrame.Width = width;
+        MpvAngleFrame.Height = height;
+        MpvAngleFrame.HorizontalAlignment = horizontal;
+        MpvAngleFrame.VerticalAlignment = vertical;
     }
 
     /// <summary>
@@ -563,7 +561,7 @@ public sealed partial class FeaturedPreviewControl : UserControl
 #endif
         Stretch stretch = fit ? Stretch.Uniform : Stretch.UniformToFill;
         Video.Stretch = stretch;
-        SoftwareFrame.Stretch = stretch;
+        MpvAngleFrame.Stretch = stretch;   // 与 MediaPlayerElement 同义：UniformToFill 裁切铺满、Uniform 按比例收
 
         if (fit)
         {
@@ -652,8 +650,8 @@ public sealed partial class FeaturedPreviewControl : UserControl
     }
 
     /// <summary>
-    /// 解码模式落地：开 → MediaPlayerElement 自己渲染（系统可以走 DXVA）；关 → libVLC --avcodec-hw=none，
-    /// 画面由 <c>SoftwareFrame</c> 接手，MF 那条源当场清掉（不清它还在后台硬解）。
+    /// 解码模式落地：MF 档 → MediaPlayerElement 自己渲染（系统可以走 DXVA）；
+    /// mpv 档 → ANGLE 出口出画，MF 那条源当场清掉（不清它还在后台硬解）。
     /// 换内核要重开当前地址：预览是静音循环、没有续播点，直接从头起一遍即可。
     /// </summary>
     private void ApplyDecodingMode(bool reloadCurrent)
@@ -662,11 +660,10 @@ public sealed partial class FeaturedPreviewControl : UserControl
         bool changed = _player.Software != software;
 
         _player.SetMode(software);
-        _player.AttachSink(software ? SoftwareFrame : null);
-        if (!software)
-        {
-            SoftwareFrame.Clear();
-        }
+
+        // 出画口按后端实际状态挂：mpv 走 ANGLE 零拷贝出口
+        bool mpvAngle = _player.Backend == PlaybackBackend.Mpv;
+        _player.AttachAngleSink(mpvAngle ? MpvAngleFrame : null);
 
         SyncVideoVisibility();
 
@@ -676,9 +673,13 @@ public sealed partial class FeaturedPreviewControl : UserControl
         }
     }
 
-    /// <summary>视频层只在硬解档露脸：软解档的画面归帧出口，MediaPlayerElement 收起来免得压一块黑面。</summary>
-    private void SyncVideoVisibility() =>
-        Video.Visibility = _player.Software ? Visibility.Collapsed : Visibility.Visible;
+    /// <summary>视频层只在 MF 硬解档露脸：软解档画面归帧出口，mpv 档画面归 ANGLE 出画口。</summary>
+    private void SyncVideoVisibility()
+    {
+        bool mpvAngle = _player.Backend == PlaybackBackend.Mpv;
+        Video.Visibility = _player.Software || mpvAngle ? Visibility.Collapsed : Visibility.Visible;
+        MpvAngleFrame.Visibility = mpvAngle ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private static ViewModels.AppSettingsViewModel AppSettings() =>
         ((App)Application.Current).ViewModel.AppSettingsVM;

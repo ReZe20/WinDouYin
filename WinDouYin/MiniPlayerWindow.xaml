@@ -22,8 +22,11 @@
                             Stretch="Uniform"
                             HorizontalAlignment="Stretch"
                             VerticalAlignment="Stretch" />
-        <!-- 软解模式下 MediaPlayerElement 不渲染，由它接手出画 -->
-        <controls:VlcFramePresenter x:Name="SoftwareFrame"
+        <!-- mpv（ANGLE 零拷贝）：与主舞台共用同一枚 mpv 会话，换手只换出画口 -->
+        <controls:MpvAnglePresenter x:Name="MpvAngleFrame"
+                                    Stretch="Uniform"
+                                    HorizontalAlignment="Stretch"
+                                    VerticalAlignment="Stretch"
                                     Visibility="Collapsed" />
 
         <!-- 顶条：没有标题栏了，这条是拖动区（代码里登记成窗口的 caption 区）+ 常驻的收回按钮 -->
