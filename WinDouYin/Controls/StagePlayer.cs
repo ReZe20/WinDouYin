@@ -302,13 +302,16 @@ public sealed class StagePlayer
     {
         set
         {
-            Mf.Volume = value;
-            // 无条件转发：InitializeComponent() 期间 Volume 的初值回调也会来一发，
-            // 那时 SetMode 还没跑、Backend 还是硬解，带条件会把 mpv 漏掉。
+            // mpv 档只写 mpv：同一进程里 MF 的 MediaPlayer 也要是 0.5 的话，候场页
+            // 写 Mf.Volume=0 会把这条应用的音频会话组一起压到 0，前台 mpv 跟着没声
+            // （2026-11-25 实测：前台 mpv 会话 volume=0.00，而 mpv 自己的 volume=50）。
             if (Mpv is not null)
             {
                 Mpv.Volume = value;
+                return;
             }
+
+            Mf.Volume = value;
         }
     }
 
@@ -352,6 +355,9 @@ public sealed class StagePlayer
 
     /// <summary>mpv 零拷贝档的出画口（SwapChainPanel + ANGLE）。同一枚 presenter 全程复用。</summary>
     public void AttachAngleSink(MpvAnglePresenter? presenter) => Mpv?.AttachAngleSink(presenter);
+
+    /// <summary>mpv 档音轨开关（候场预载时关掉，上台再开）。MF 档沿用音量静音，不走这条。</summary>
+    public void SetAudioEnabled(bool on) => Mpv?.SetAudioEnabled(on);
 
     internal TimeSpan GetPosition() => Backend switch
     {

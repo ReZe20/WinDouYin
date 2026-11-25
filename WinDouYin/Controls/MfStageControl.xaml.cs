@@ -1364,6 +1364,7 @@ public sealed partial class MfStageControl : UserControl
             }
 
             _standby = value;
+            _player.SetAudioEnabled(!value);
             ApplyVolume();
             if (_standby)
             {
@@ -3216,13 +3217,15 @@ public sealed partial class MfStageControl : UserControl
             // 图文/文章没有视频流，音频那一行得读这条独立 BGM 的 mp3 帧头
             StartAudioProbe(url);
             // 与 ApplyVolume 同一口径：该路百分比 × 总闸（总开关×总音量×视频副开关），候场一律静音。
-            // 早先这里只乘了百分比，用户把"视频出声"关掉后图文 BGM 还会响——长文也吃这条链，一并修。
-            _bgm.Volume = _standby ? 0 : Math.Clamp(Volume, 0, 100) / 100.0 * AppSettings().VideoOutFactor;
-            MfLog.Write($"app: 图文/文章 BGM 起播 vol={_bgm.Volume:F2} standby={_standby} · {UrlStub(url)}");
+            // 候场这一拍不要写 Volume=0：MediaPlayer 的音量会落到应用的音频会话组上，
+            // 把前台 mpv 一起压成 0（2026-11-25 实测 session volume=0.00、实际无声）。
             if (!_standby)
             {
+                _bgm.Volume = Math.Clamp(Volume, 0, 100) / 100.0 * AppSettings().VideoOutFactor;
                 _bgm.Play();
             }
+
+            MfLog.Write($"app: 图文/文章 BGM 起播 vol={_bgm.Volume:F2} standby={_standby} · {UrlStub(url)}");
         }
         catch (Exception ex)
         {
@@ -4025,6 +4028,8 @@ public sealed partial class MfStageControl : UserControl
 
         // 手动 SMTC 路线：卡片由 SystemMediaSession 的专用宿主统一发布，与本播放器无关。
         // 这里照常把源给 Mf；不包 MediaPlaybackItem 显示属性（自动集成已全关，设了也没用）。
+        // 候场页连音轨都不建：否则它的 WASAPI 会话被音量 0 压住，前台实例会跟着没声。
+        _player.SetAudioEnabled(!_standby);
         _player.Open(media, url, stream, tempPath);
 
         // 新源这才真正换上播放器。此前旧源在装载途中抛的 Playing 会把加载圈提前收掉
@@ -13723,7 +13728,12 @@ public sealed partial class MfStageControl : UserControl
         double gate = AppSettings().VideoOutFactor;
         double applied = _standby ? 0 : percent / 100.0 * gate;
         _player.Volume = applied;
-        _bgm.Volume = applied;   // 图文 BGM 跟主播放器同一份音量
+        // 候场页不要把 BGM 的 MediaPlayer 也写成 0：那枚控件和前台共用应用的音频会话组，
+        // 写 0 会把整组静音（前台 mpv 的 WASAPI 会话显示 volume=0.00，实际没声）。
+        if (!_standby)
+        {
+            _bgm.Volume = applied;
+        }
 
         // 音量这条链横跨两套后端，且「候场那条一律 0」很容易把正在播的那条也压成 0。
         // 这行日志是排查「视频没声音」的第一现场：档位、总闸、候场三样一次看全。

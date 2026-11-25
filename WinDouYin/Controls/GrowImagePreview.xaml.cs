@@ -134,6 +134,11 @@ public sealed partial class GrowImagePreview : UserControl
         {
             _audio.Source = MediaSource.CreateFromUri(new Uri(_music));
             ApplySound();
+            if (!AppSettings().VideoPreviewSoundOn)
+            {
+                return;   // 卡片静音档：不 Play，也不把 MediaPlayer 写成 0/静音（会连累应用会话组）
+            }
+
             _audio.Play();
         }
         catch (Exception ex)
@@ -172,8 +177,9 @@ public sealed partial class GrowImagePreview : UserControl
             return;
         }
 
-        _audio.IsMuted = true;
-        _audio.Volume = 0;
+        // 不写 IsMuted/Volume=0：MediaPlayer 的静音会落到应用音频会话组，连累前台舞台；
+        // 静音档只需要让它停下来。
+        _audio.Pause();
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)

@@ -21,6 +21,7 @@ public sealed class MpvStageBackend : IDisposable
     private volatile bool _disposed;
     private bool _firstFrameSent;
     private string _openedUrl = string.Empty;
+    private bool _audioEnabled = true;
     private MediaPlaybackState _lastState = MediaPlaybackState.None;
 
     public MpvStageBackend(DispatcherQueue ui)
@@ -86,7 +87,12 @@ public sealed class MpvStageBackend : IDisposable
         MfLog.Write("mpv: 首帧已上屏（ANGLE）· hwdec="
             + (_client.GetPropertyString("hwdec-current") ?? "(none)")
             + " · pixel=" + (_client.GetPropertyString("video-format") ?? "(none)")
-            + " · codec=" + (_client.GetPropertyString("video-codec") ?? "(none)"));
+            + " · codec=" + (_client.GetPropertyString("video-codec") ?? "(none)")
+            + " · 音轨=" + (_client.GetPropertyString("audio-codec-name") ?? "(none)")
+            + " · aid=" + (_client.GetPropertyString("aid") ?? "(none)")
+            + " · 音量=" + (_client.GetPropertyString("volume") ?? "?")
+            + " · mute=" + (_client.GetPropertyString("mute") ?? "?")
+            + " · audio-device=" + (_client.GetPropertyString("audio-device") ?? "?"));
         _ui.TryEnqueue(() => FirstFrame?.Invoke(_openedUrl));
     }
 
@@ -147,6 +153,24 @@ public sealed class MpvStageBackend : IDisposable
 
     /// <summary>循环播放（mpv 的 loop-file）：候选页这种静音循环预览用它；舞台连播档不要开。</summary>
     public void SetLoop(bool loop) => _client.SetPropertyString("loop-file", loop ? "inf" : "no");
+
+    /// <summary>
+    /// 打开/关掉这一枚 mpv 的音轨。候场页在预载时就必须关掉（aid=no）：
+    /// 它一旦建了 WASAPI 音频流、又被 ApplyVolume 写成 0，Windows 会把这条会话的合成音量压到 0，
+    /// 同一进程里的前台实例也会跟着没声（2026-11-25 实测 session volume=0.00）。
+    /// 上台时再 aid=auto，AO 才按当前音量建流。
+    /// </summary>
+    public void SetAudioEnabled(bool on)
+    {
+        if (_disposed || _audioEnabled == on)
+        {
+            return;
+        }
+
+        _audioEnabled = on;
+        _client.SetPropertyString("aid", on ? "auto" : "no");
+        MfLog.Write("mpv: 音轨 → " + (on ? "auto" : "no（候场）"));
+    }
 
     public void Pause() => _client.Pause();
 

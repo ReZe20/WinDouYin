@@ -221,15 +221,25 @@ public sealed partial class FeaturedPreviewControl : UserControl
     /// 独立持久化，不写 VideoVolume——播放页的音量档不被卡片牵动）；过不了闸或静音档一律写死静音。</summary>
     private void ApplySound()
     {
-        ViewModels.AppSettingsViewModel vm = AppSettings();
+        WinDouYin.ViewModels.AppSettingsViewModel vm = AppSettings();
         if (_followVideoVolume && vm.VideoPreviewSoundOn)
         {
-            _player.Mf.IsMuted = false;
+            if (_player.Mpv is null)
+            {
+                _player.Mf.IsMuted = false;
+            }
+
             _player.Volume = vm.VideoFactor;
             return;
         }
 
-        _player.Mf.IsMuted = true;
+        // mpv 档不要动 Mf.IsMuted：WinRT MediaPlayer 的静音会落到应用的音频会话组上，
+        // 把前台舞台的 mpv 一起静音。只把这一枚 StagePlayer 的音量写 0 即可。
+        if (_player.Mpv is null)
+        {
+            _player.Mf.IsMuted = true;
+        }
+
         _player.Volume = 0;
     }
 
