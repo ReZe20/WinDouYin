@@ -311,39 +311,32 @@ internal static class MemoryHost
     }
 
     /// <summary>
-    /// 「幕布一共准备几条」（含台下正在装着的那一条 n+1）。三档的分工：
+    /// 推荐页 mpv 槽位池的容量（同时存活的 mpv 会话数上限）：
+    /// 省内存 1 / 均衡 2 / 宽松 3，<c>WDY_SLOT_CAPACITY</c> 可强制覆盖做对照。
     ///
-    /// · 省内存档 **0**：连候场管线都不留，换台就是黑幕——这一档拿手感换内存；
-    /// · 均衡档 **3**：n+1 由台下那台自己出帧时读回（零成本，换台即刻可播），
-    ///   扫描器只补 n+2、n+3 两张远景，够一次连跳；
-    /// · 宽松档 **5**：远景补到 n+4，连跳三格也有位图兜着，不在乎那点内存。
-    ///
-    /// 远景那几张走独立扫描器（<see cref="FrameScanner"/>），队列排空即释放会话；
-    /// <c>WDY_CURTAIN_DEPTH</c> 是给对照实验留的覆盖口（0 可关掉整条链）。
+    /// 计的是 <see cref="Controls.MpvStageBackend"/> 实例（一条 mpv 会话 + 其解码/出画资源），
+    /// 不是页面控件数：没领到槽位的页面不建会话。
     /// </summary>
-    public static int CurtainDepth
+    public static int SlotCapacity
     {
         get
         {
-            string? forced = Environment.GetEnvironmentVariable("WDY_CURTAIN_DEPTH");
-            if (int.TryParse(forced, out int depth) && depth >= 0)
+            string? forced = Environment.GetEnvironmentVariable("WDY_SLOT_CAPACITY");
+            if (int.TryParse(forced, out int slots))
             {
-                return Math.Min(depth, 8);
+                return Math.Clamp(slots, 1, 3);
             }
 
             if (SinglePipeline)
             {
-                return 0;
+                return 1;
             }
 
-            try
-            {
-                return CurrentBudget().TotalBytes >= MemoryBudget.High.TotalBytes ? 5 : 3;
-            }
-            catch
-            {
-                return 3;
-            }
+            // 2026-11-26 真机实测：3 槽的 Behind 在会话搬到预载面时会触发 mpv
+            // end-file error=-15，fileLoaded 变 false，回滑仍旧冷装 0.6~1.0s，
+            // 与 2 槽无差别；按方案「达不到验收线就降为两槽」默认收到 2。
+            // 要复验第三槽时用 WDY_SLOT_CAPACITY=3 单独开。
+            return 2;
         }
     }
 

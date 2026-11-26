@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using Windows.Media.Playback;
 using WinDouYin.Mpv;
@@ -17,7 +18,13 @@ public sealed class MpvStageBackend : IDisposable
     private readonly DispatcherQueue _ui;
     private readonly MpvClient _client;
 
+    private static int _liveSessions;
+
+    /// <summary>进程内还活着的 mpv 会话数（含推荐页槽位、实况核、预览卡）：验收时按这个数。</summary>
+    public static int LiveSessions => Volatile.Read(ref _liveSessions);
+
     private MpvAnglePresenter? _anglePresenter;
+    private Action<string>? _presenterFailed;
     private volatile bool _disposed;
     private bool _firstFrameSent;
     private string _openedUrl = string.Empty;
@@ -34,11 +41,13 @@ public sealed class MpvStageBackend : IDisposable
         _client.SnapshotChanged += OnSnapshot;
         _client.EndFile += OnEndFile;
         _client.LogMessage += OnMpvLog;
-        MfLog.Write("mpv: ANGLE 零拷贝档（hwdec=d3d11va + gpu-hwdec-interop=d3d11-egl）");
-        MfLog.Write("mpv: 缓存上限 前 64MiB / 回 16MiB（demuxer-max-bytes / demuxer-max-back-bytes）");
+        Interlocked.Increment(ref _liveSessions);
+        MfLog.Write("mpv: ANGLE 零拷贝档（hwdec=d3d11va + gpu-hwdec-interop=d3d11-egl）"
+            + $" · 会话 {LiveSessions}");
+        MfLog.Write("mpv: 缓存上限 前 32MiB / 回 8MiB（demuxer-max-bytes / demuxer-max-back-bytes）");
     }
 
-    /// <summary>在 UI 线程通知当前装载的首帧已提交；参数是此次装载的 URL。</summary>
+    /// <summary>首帧已提交给正确宿主：宿主拿它揭幕。参数是这次装载的 URL，用来挡掉迟到的旧首帧。</summary>
     public event Action<string>? FirstFrame;
 
     public event Action<string>? Failed;
@@ -58,9 +67,15 @@ public sealed class MpvStageBackend : IDisposable
         if (_anglePresenter is not null)
         {
             _anglePresenter.Rendered -= OnAngleRendered;
+            if (_presenterFailed is not null)
+            {
+                _anglePresenter.Failed -= _presenterFailed;
+            }
+
             _anglePresenter.Detach();
         }
 
+        _presenterFailed = null;
         _anglePresenter = presenter;
         _firstFrameSent = false;
         if (presenter is null)
@@ -69,29 +84,17 @@ public sealed class MpvStageBackend : IDisposable
         }
 
         presenter.Rendered += OnAngleRendered;
-        presenter.Failed += message => _ui.TryEnqueue(() => Failed?.Invoke(message));
+        _presenterFailed = message => _ui.TryEnqueue(() => Failed?.Invoke(message));
+        presenter.Failed += _presenterFailed;
         presenter.Attach(_client);
+        presenter.RequestRedraw();
     }
 
-    /// <summary>
-    /// 把出画口当前这一帧读回来（幕布位图）。只在 UI 线程调，且只在
-    /// <see cref="HasPresentedFrame"/> 为真时才有意义——否则拿到的是上一条的残留。
-    /// </summary>
-    public bool TryCaptureFrame(int targetWidth, out byte[]? bgra, out int width, out int height,
-        out int videoWidth, out int videoHeight)
-    {
-        videoWidth = (int)_client.Snapshot.VideoWidth;
-        videoHeight = (int)_client.Snapshot.VideoHeight;
-        if (_anglePresenter is null)
-        {
-            bgra = null;
-            width = 0;
-            height = 0;
-            return false;
-        }
+    /// <summary>已经装到这条会话上的文件地址；空串＝没有文件。</summary>
+    public string LoadedUrl => _openedUrl;
 
-        return _anglePresenter.TryCaptureFrame(targetWidth, out bgra, out width, out height);
-    }
+    /// <summary>当前文件是否已经 file-loaded（暂停中仍为真；Stop 之后为假）。</summary>
+    public bool IsFileLoaded => !_disposed && _openedUrl.Length != 0 && _client.Snapshot.FileLoaded;
 
     /// <summary>这一代装载的首帧是否已经落在这块画布上（幕布只认这个判据）。</summary>
     public bool PresentedNow => !_disposed && _openedUrl.Length != 0 && _anglePresenter?.HasPresentedFrame == true;
@@ -121,10 +124,11 @@ public sealed class MpvStageBackend : IDisposable
             + " · audio-device=" + (_client.GetPropertyString("audio-device") ?? "?")
             + " · ao=" + (_client.GetPropertyString("ao") ?? "(none)")
             + " · out=" + (_client.GetPropertyString("audio-out-params") ?? "(none)"));
-        // 同地址重开也要挡：排队期间不能用新装载的 URL 或新出画口替这帧认账。
+        // 排队期间可能换了装载或换了出画口：认账前再对一次。
         _ui.TryEnqueue(() =>
         {
-            if (ReferenceEquals(_anglePresenter, presenter) && _client.Generation == generation && HasPresentedFrame(url))
+            if (ReferenceEquals(_anglePresenter, presenter) && _client.Generation == generation
+                && HasPresentedFrame(url))
             {
                 FirstFrame?.Invoke(url);
             }
@@ -167,7 +171,7 @@ public sealed class MpvStageBackend : IDisposable
     }
 
     /// <summary>
-    /// 硬件解码开关（对应设置里的「硬件解码」）。
+    /// 硬件解码开关（对应设置里的「硬件解码」）。mpv 档恒为
     /// <c>d3d11va</c> + <c>gpu-hwdec-interop=d3d11-egl</c>：解码与出画都在 GPU 内，不看这个开关；
     /// 诊断可用 <c>WDY_MPV_HWDEC</c> 覆盖。
     /// </summary>
@@ -182,6 +186,41 @@ public sealed class MpvStageBackend : IDisposable
 
     public void Open(string url, double startSeconds = 0, bool paused = false)
     {
+        bool sameUrl = string.Equals(_openedUrl, url, StringComparison.Ordinal);
+        if (!_disposed && sameUrl && _client.Snapshot.FileLoaded)
+        {
+            // 槽位轮转 / 回滑到刚放过的上一条：会话里还是同一个文件，不重新 loadfile，
+            // 位置也原样保留（这条是「留着的上一帧」的全部价值）。
+            _firstFrameSent = false;
+            if (startSeconds > 0)
+            {
+                _client.Seek(startSeconds);
+            }
+
+            if (paused)
+            {
+                _client.Pause();
+            }
+            else
+            {
+                _client.Play();
+            }
+
+            _anglePresenter?.RequestRedraw();
+            MfLog.Write($"mpv: 续用已装载文件 {SafeUrl(url)} · 起点 {startSeconds:F2}s · {(paused ? "暂停" : "起播")}");
+            // 不在这里补 FirstFrame：RequestRedraw 会让渲染循环提交一帧，OnAngleRendered 再统一报。
+            // 两处都报的话，声音探测、时长日志这些「开出来只做一次」的事会做两遍。
+            return;
+        }
+
+        if (!_disposed && _openedUrl.Length > 0
+            && Environment.GetEnvironmentVariable("WDY_SLOT_AUDIT") == "1")
+        {
+            // 诊断：回滑本该续用却没续上时，分清是地址变了还是 fileLoaded 掉了。
+            MfLog.Write($"mpv: 不续用 · 同一地址={sameUrl} · fileLoaded={_client.Snapshot.FileLoaded}"
+                + $" · 已装={SafeUrl(_openedUrl)} · 新={SafeUrl(url)}");
+        }
+
         _firstFrameSent = false;
         _audioRecoveries = 0;
         _openedUrl = string.Empty;
@@ -196,7 +235,6 @@ public sealed class MpvStageBackend : IDisposable
     }
 
     public void Play() => _client.Play();
-
 
     /// <summary>
     /// 换台日志里的缓存读数：mpv 前向缓存时长/字节。取不到（属性不存在、会话已停）就返回空串。
@@ -271,6 +309,7 @@ public sealed class MpvStageBackend : IDisposable
     public void Stop()
     {
         _openedUrl = string.Empty;
+        _firstFrameSent = false;
         _client.Stop();
     }
 
@@ -335,10 +374,8 @@ public sealed class MpvStageBackend : IDisposable
             .Set("http-header-fields", $"Referer: {MediaHttp.Origin}")
             .Set("cache", "yes")
             // 之前只开 cache 不设上限，mpv 默认前/后缓存按百 MB 级走；三个 client（台上/候下/预览）
-            // 就能把提交推到 1GB 以上，而这些页里大半是已经播过的旧数据。
-            // 64MiB 前向实测太重：两个 client 各自 77.8MB 的块在 vq 里一眼可见，峰值把治理器顶到
-            // severe（1.25×预算）后预载就被关掉、换台退化成冷装。收到 32MiB 后仍够扛 1080p 突发，
-            // 回退档留给拖动回看的余量从 16MiB 降到 8MiB。
+            // 就能把提交推到 1GB 以上，而这些页里大半是已经播过的旧数据。上限按 1080p 每段几秒估算：
+            // 64MB 前向足够扛突发，16MB 回退够拖动回看；实测换台/拖动是否回退见 mf.log 的 Under-run。
             .Set("demuxer-max-bytes", "32MiB")
             .Set("demuxer-max-back-bytes", "8MiB");
 
@@ -376,8 +413,24 @@ public sealed class MpvStageBackend : IDisposable
         }
 
         _disposed = true;
+        Interlocked.Decrement(ref _liveSessions);
+        MfLog.Write("mpv: 释放会话 · 剩 " + LiveSessions);
+        if (_anglePresenter is not null)
+        {
+            _anglePresenter.Rendered -= OnAngleRendered;
+            if (_presenterFailed is not null)
+            {
+                _anglePresenter.Failed -= _presenterFailed;
+            }
+
+            _anglePresenter.Detach();
+        }
+
+        _anglePresenter = null;
+        _presenterFailed = null;
         _client.SnapshotChanged -= OnSnapshot;
         _client.EndFile -= OnEndFile;
+        _client.LogMessage -= OnMpvLog;
         _client.Dispose();
     }
 }

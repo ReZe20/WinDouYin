@@ -49,8 +49,12 @@ public sealed class StageSession(StagePlayer owner)
 
 /// <summary>
 /// 两后端播放核：
-/// · 开硬解 → WinRT MediaPlayer + MediaPlayerElement（系统可以走 DXVA）；
-/// · <c>WDY_PLAYBACK_BACKEND=mpv</c> → libmpv（ANGLE 零拷贝出画，见 MpvStageBackend）。
+/// · mpv 后端在手上 → libmpv（ANGLE 零拷贝出画，见 MpvStageBackend）；
+/// · 否则 → WinRT MediaPlayer + MediaPlayerElement（系统可以走 DXVA）。
+///
+/// 2026-11-26 起 mpv 会话可以**由外面（槽位池）借入/退还**：MfStageControl 构造时先不建后端，
+/// 推荐页按内存档位从池里领一枚接上；关注/朋友/分享这些没接池的宿主仍在首次装载时懒建一枚。
+/// 一个 StagePlayer 同一时刻只接一个 mpv 会话，会话本身可在页面之间搬家（出画口跟着换）。
 ///
 /// 软解时 MF 那条源**必须清掉**，否则它还在后台硬解，任务管理器的 Video Decode 不会归零。
 ///
@@ -74,6 +78,13 @@ public sealed class StagePlayer
     private Stream? _rangeStream;
     private string? _localFallback;
 
+    private MpvStageBackend? _mpv;
+    private bool _mpvOwned;
+    private MpvAnglePresenter? _angleSink;
+    private bool _software;
+    private bool _audioOn = true;
+    private double _volume = 1;
+
     /// <summary>硬解档那枚真正的 WinRT 播放器；MediaPlayerElement 只认它。</summary>
     public MediaPlayer Mf { get; } = new();
 
@@ -85,10 +96,13 @@ public sealed class StagePlayer
     public MediaPlaybackItem? SmtcItem { get; set; }
 
     /// <summary>
-    /// mpv 迁移档。只有 <c>WDY_PLAYBACK_BACKEND=mpv</c> 时才创建（构造期可能因缺库失败，
-    /// 失败时留 null 并回退 MF，不让整个舞台起不来）。
+    /// mpv 会话。默认由构造/首次装载时创建；推荐页那套槽位池会先把它摘掉，改接池里的实例
+    /// （见 <see cref="AttachMpv"/>）。为空时门面走 MF 回退档。
     /// </summary>
-    public MpvStageBackend? Mpv { get; }
+    public MpvStageBackend? Mpv => _mpv;
+
+    /// <summary>mpv 后端是否在手上（池化页在槽位没到之前为 false）。</summary>
+    public bool HasMpv => _mpv is not null;
 
     /// <summary>
     /// 故意沿用 MediaPlayer 的属性名：MfStageControl 里 35 处 <c>_player.PlaybackSession</c>
@@ -96,24 +110,13 @@ public sealed class StagePlayer
     /// </summary>
     public StageSession PlaybackSession { get; }
 
-    /// <summary>把当前这一帧读回来（幕布用）。只有 mpv 后端有这条口。</summary>
-    public bool TryCaptureFrame(int targetWidth, out byte[]? bgra, out int width, out int height,
-        out int videoWidth, out int videoHeight)
-    {
-        if (Backend == PlaybackBackend.Mpv && Mpv is not null)
-        {
-            return Mpv.TryCaptureFrame(targetWidth, out bgra, out width, out height, out videoWidth, out videoHeight);
-        }
-
-        bgra = null;
-        width = 0;
-        height = 0;
-        videoWidth = 0;
-        videoHeight = 0;
-        return false;
-    }
-
-    public PlaybackBackend Backend { get; private set; } = PlaybackBackend.MfHardware;
+    /// <summary>
+    /// 只要有 mpv 会话就走 mpv；没有就退回 MF。附件/摘除会当场改变这个值，
+    /// 所以 MfStageControl 里的 <c>_player.Backend</c> 判断始终是当下真实的口径。
+    /// </summary>
+    public PlaybackBackend Backend => PreferMpv && _mpv is not null
+        ? PlaybackBackend.Mpv
+        : PlaybackBackend.MfHardware;
 
     /// <summary>业务侧仍在读这个 bool，保留语义：只要不是 MF 硬解就是"另一个出画口"。</summary>
     public bool Software => Backend != PlaybackBackend.MfHardware;
@@ -122,42 +125,26 @@ public sealed class StagePlayer
     /// 控件字段初始化器用：必须在 InitializeComponent() **之前**就建好。
     /// XAML 里弹幕速度滑块的初值 ValueChanged 会当场调到 ApplyDanmakuSpeed()，
     /// 那里要读 PlaybackSession；把门面挪进构造函数体会在那一刻撞上空引用（实测 NRE）。
+    ///
+    /// 默认建 mpv 后端：直播页/预览卡/小窗这些独立宿主都是 <c>new()</c>，它们没有槽位池。
+    /// 舞台页用 <c>new(createBackend: false)</c>，等池子（或首次装载）再配会话。
     /// </summary>
-    public StagePlayer() : this(DispatcherQueue.GetForCurrentThread()!)
+    public StagePlayer() : this(DispatcherQueue.GetForCurrentThread()!, createBackend: true)
     {
     }
 
-    public StagePlayer(DispatcherQueue ui)
+    public StagePlayer(bool createBackend) : this(DispatcherQueue.GetForCurrentThread()!, createBackend)
+    {
+    }
+
+    public StagePlayer(DispatcherQueue ui) : this(ui, createBackend: true)
+    {
+    }
+
+    public StagePlayer(DispatcherQueue ui, bool createBackend)
     {
         _ui = ui;
         PlaybackSession = new StageSession(this);
-
-        if (PreferMpv)
-        {
-            try
-            {
-                Mpv = new MpvStageBackend(ui);
-                // 后端已在 UI 回调里复核该代次；不要再排队，让这枚首帧跨到下一次装载。
-                Mpv.FirstFrame += url =>
-                {
-                    if (Backend == PlaybackBackend.Mpv)
-                    {
-                        OpenedUrl = url;
-                        Opened?.Invoke();
-                    }
-                };
-                Mpv.Failed += detail => Post(() => Failed?.Invoke(detail));
-                Mpv.Ended += () => Post(Ended);
-                Mpv.StateChanged += () => Post(StateChanged);
-                MfLog.Write("stage: mpv 后端就绪 · libmpv " + MpvClient.LoadedLibraryPath);
-            }
-            catch (Exception ex)
-            {
-                Mpv = null;
-                MfLog.Write("stage: mpv 后端初始化失败，回退 MF · "
-                    + ex.GetType().Name + " · " + ex.Message);
-            }
-        }
 
         // WinRT 的媒体事件从媒体线程抛，先转回 UI 线程
         Mf.MediaOpened += (_, _) => Post(Opened);
@@ -181,6 +168,11 @@ public sealed class StagePlayer
         {
             MfLog.Write("stage: 默认关 SMTC 会话抛了 " + ex.GetType().Name + " · " + ex.Message);
         }
+
+        if (createBackend)
+        {
+            EnsureMpv(owned: true);
+        }
     }
 
     public event Action? Opened;
@@ -194,7 +186,121 @@ public sealed class StagePlayer
     /// <summary>最近一次 mpv 首帧事件对应的 URL（MF 档为空）。宿主用它挡掉迟到的旧首帧事件。</summary>
     public string OpenedUrl { get; private set; } = string.Empty;
 
-    /// <summary>保留旧代码里 `_player.Source is [not] null` 的写法；赋值 null 即拆台。</summary>
+    /// <summary>
+    /// 接一枚 mpv 会话（槽位池借出时用）。旧会话先解绑（出画口/事件），但不销毁——
+    /// 它的所有者是池子；本门面只在 <paramref name="owned"/> 时负责 Dispose。
+    /// </summary>
+    public void AttachMpv(MpvStageBackend backend, bool owned = false)
+    {
+        if (ReferenceEquals(_mpv, backend))
+        {
+            ApplyMpvState();
+            return;
+        }
+
+        DetachMpv(disposeOwned: true);
+        _mpv = backend;
+        _mpvOwned = owned;
+        backend.FirstFrame += OnMpvFirstFrame;
+        backend.Failed += OnMpvFailed;
+        backend.Ended += OnMpvEnded;
+        backend.StateChanged += OnMpvStateChanged;
+
+        // 接上之前已经挂在门面上的音量/音轨/解码档，一律在这个会话上补一遍。
+        ApplyMpvState();
+
+        // mpv 接管出画：MF 那条源必须清掉，否则 MF 还在后台硬解。
+        if (Mf.Source is not null)
+        {
+            _suppressMf = true;
+            try
+            {
+                Mf.Pause();
+                Mf.Source = null;
+            }
+            finally
+            {
+                _suppressMf = false;
+            }
+        }
+
+        MfLog.Write($"stage: mpv 会话接上 · 槽位来源={(owned ? "自建" : "池")} · url={Stub(_url)}");
+    }
+
+    /// <summary>摘掉当前 mpv 会话（不销毁池子借来的实例）。</summary>
+    public void DetachMpv(bool disposeOwned = true)
+    {
+        MpvStageBackend? backend = _mpv;
+        if (backend is null)
+        {
+            return;
+        }
+
+        backend.FirstFrame -= OnMpvFirstFrame;
+        backend.Failed -= OnMpvFailed;
+        backend.Ended -= OnMpvEnded;
+        backend.StateChanged -= OnMpvStateChanged;
+        backend.AttachAngleSink(null);
+        _mpv = null;
+
+        if (_mpvOwned && disposeOwned)
+        {
+            try
+            {
+                backend.Dispose();
+            }
+            catch (Exception ex)
+            {
+                MfLog.Write("stage: 释放自建 mpv 会话抛了 " + ex.GetType().Name + " · " + ex.Message);
+            }
+        }
+
+        _mpvOwned = false;
+
+        // 门面不再持有任何源：账上的「有源」如果还留着，页在换槽后调 Play/Standby 时会
+        // 对着一枚没有文件的会话空放，或者让 `Source is not null` 这类老判断失真。
+        _hasSource = false;
+        _url = string.Empty;
+        _rangeStream = null;
+        _localFallback = null;
+        SmtcItem = null;
+        MfLog.Write("stage: mpv 会话摘下");
+    }
+
+    /// <summary>
+    /// 懒建一枚 mpv 会话（没接池的宿主首次装载时走这里）。默认不重复建；
+    /// 建不起来就留空，门面自动落回 MF，不让一面视频黑着。
+    /// </summary>
+    public bool EnsureMpv(bool owned = true)
+    {
+        if (_mpv is not null)
+        {
+            return true;
+        }
+
+        if (!PreferMpv)
+        {
+            return false;
+        }
+
+        try
+        {
+            var backend = new MpvStageBackend(_ui);
+            AttachMpv(backend, owned);
+            MfLog.Write("stage: mpv 后端就绪 · libmpv " + MpvClient.LoadedLibraryPath);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("stage: mpv 后端初始化失败，回退 MF · "
+                + ex.GetType().Name + " · " + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 保留旧代码里 `_player.Source is [not] null` 的写法；赋值 null 即拆台。
+    /// </summary>
     public object? Source
     {
         get => _hasSource ? (Software ? _sourceMarker : Mf.Source) : null;
@@ -225,7 +331,7 @@ public sealed class StagePlayer
         {
             _hasSource = true;
             // mpv 自己取流：UA/Referer 走实例选项 http-header-fields（与旧 VLC 同口径）
-            Mpv!.Open(url);
+            _mpv!.Open(url);
             return;
         }
 
@@ -248,7 +354,7 @@ public sealed class StagePlayer
         _localFallback = null;
         if (Backend == PlaybackBackend.Mpv)
         {
-            Mpv!.Stop();
+            _mpv!.Stop();
             return;
         }
 
@@ -294,7 +400,7 @@ public sealed class StagePlayer
     {
         if (Backend == PlaybackBackend.Mpv)
         {
-            Mpv!.Play();
+            _mpv!.Play();
             return;
         }
 
@@ -305,34 +411,45 @@ public sealed class StagePlayer
     public void SetLoop(bool loop)
     {
         Mf.IsLoopingEnabled = loop;
-        Mpv?.SetLoop(loop);
+        _mpv?.SetLoop(loop);
     }
 
     public void Pause()
     {
         if (Backend == PlaybackBackend.Mpv)
         {
-            Mpv!.Pause();
+            _mpv!.Pause();
             return;
         }
 
         Mf.Pause();
     }
 
+    /// <summary>
+    /// 没有 mpv 会话时要不要把音量写到 MF 的 MediaPlayer 上。推荐页的池化页在没领到槽时
+    /// 并不用 MF 放视频，写 Mf.Volume=0（候场静音）会把整个应用的音频会话组压到 0，
+    /// 前台 mpv 跟着没声（2026-11-25 实测）。池化页把它关掉，音量只记账，等槽接上再落到 mpv。
+    /// </summary>
+    public bool MfVolumeAllowed { get; set; } = true;
+
     public double Volume
     {
         set
         {
+            _volume = value;
             // mpv 档只写 mpv：同一进程里 MF 的 MediaPlayer 也要是 0.5 的话，候场页
             // 写 Mf.Volume=0 会把这条应用的音频会话组一起压到 0，前台 mpv 跟着没声
             // （2026-11-25 实测：前台 mpv 会话 volume=0.00，而 mpv 自己的 volume=50）。
-            if (Mpv is not null)
+            if (_mpv is not null)
             {
-                Mpv.Volume = value;
+                _mpv.Volume = value;
                 return;
             }
 
-            Mf.Volume = value;
+            if (MfVolumeAllowed)
+            {
+                Mf.Volume = value;
+            }
         }
     }
 
@@ -342,47 +459,44 @@ public sealed class StagePlayer
     /// </summary>
     public void SetMode(bool software)
     {
+        _software = software;
+
         // mpv 档下「硬件解码」开关不再决定走不走 mpv，也不再影响 hwdec：
         // ANGLE 零拷贝档（angleSink: true）恒 d3d11va + gpu-hwdec-interop=d3d11-egl；
         // 只有软件帧档才看这个开关（d3d11va-copy / no）。
-        // 放在 early return 之前：同一个后端只改 hwdec 时也必须同步下去。
-        Mpv?.SetHardwareDecoding(!software);
+        _mpv?.SetHardwareDecoding(!software);
 
         // 优先级：显式开关 > 默认。mpv 只在 Mpv 真的建起来时才可选——初始化失败时自动落回 MF，
         // 不让一个环境变量把舞台钉死在起不来的后端上。
-        PlaybackBackend next = PreferMpv && Mpv is not null
-            ? PlaybackBackend.Mpv
-            : PlaybackBackend.MfHardware;
-
-        if (Backend == next)
+        if (Backend == PlaybackBackend.Mpv)
         {
-            return;
+            if (Mf.Source is not null)
+            {
+                _suppressMf = true;
+                Mf.Pause();
+                Mf.Source = null;
+                _suppressMf = false;
+            }
         }
-
-        Backend = next;
-        if (next == PlaybackBackend.Mpv)
-        {
-            _suppressMf = true;
-            Mf.Pause();
-            Mf.Source = null;
-            _suppressMf = false;
-            MfLog.Write("app: 解码模式 → libmpv（ANGLE 零拷贝，M3 迁移档）");
-            return;
-        }
-
-        Mpv?.Stop();
-        MfLog.Write("app: 解码模式 → 系统默认（可用硬解）");
     }
 
     /// <summary>mpv 零拷贝档的出画口（SwapChainPanel + ANGLE）。同一枚 presenter 全程复用。</summary>
-    public void AttachAngleSink(MpvAnglePresenter? presenter) => Mpv?.AttachAngleSink(presenter);
+    public void AttachAngleSink(MpvAnglePresenter? presenter)
+    {
+        _angleSink = presenter;
+        _mpv?.AttachAngleSink(presenter);
+    }
 
     /// <summary>mpv 档音轨开关（候场预载时关掉，上台再开）。MF 档沿用音量静音，不走这条。</summary>
-    public void SetAudioEnabled(bool on) => Mpv?.SetAudioEnabled(on);
+    public void SetAudioEnabled(bool on)
+    {
+        _audioOn = on;
+        _mpv?.SetAudioEnabled(on);
+    }
 
     internal TimeSpan GetPosition() => Backend switch
     {
-        PlaybackBackend.Mpv => Mpv!.Position,
+        PlaybackBackend.Mpv => _mpv!.Position,
         _ => Mf.PlaybackSession.Position,
     };
 
@@ -390,7 +504,7 @@ public sealed class StagePlayer
     {
         if (Backend == PlaybackBackend.Mpv)
         {
-            Mpv!.Seek(value);
+            _mpv!.Seek(value);
             return;
         }
 
@@ -399,19 +513,19 @@ public sealed class StagePlayer
 
     internal TimeSpan GetDuration() => Backend switch
     {
-        PlaybackBackend.Mpv => Mpv!.Duration,
+        PlaybackBackend.Mpv => _mpv!.Duration,
         _ => Mf.PlaybackSession.NaturalDuration,
     };
 
     internal MediaPlaybackState GetState() => Backend switch
     {
-        PlaybackBackend.Mpv => Mpv!.State,
+        PlaybackBackend.Mpv => _mpv!.State,
         _ => Mf.PlaybackSession.PlaybackState,
     };
 
     internal double GetRate() => Backend switch
     {
-        PlaybackBackend.Mpv => Mpv!.Rate,
+        PlaybackBackend.Mpv => _mpv!.Rate,
         _ => Mf.PlaybackSession.PlaybackRate,
     };
 
@@ -419,7 +533,7 @@ public sealed class StagePlayer
     {
         if (Backend == PlaybackBackend.Mpv)
         {
-            Mpv!.Rate = value;
+            _mpv!.Rate = value;
             return;
         }
 
@@ -428,21 +542,52 @@ public sealed class StagePlayer
 
     internal uint GetVideoWidth() => Backend switch
     {
-        PlaybackBackend.Mpv => Mpv!.VideoWidth,
+        PlaybackBackend.Mpv => _mpv!.VideoWidth,
         _ => Mf.PlaybackSession.NaturalVideoWidth,
     };
 
     internal uint GetVideoHeight() => Backend switch
     {
-        PlaybackBackend.Mpv => Mpv!.VideoHeight,
+        PlaybackBackend.Mpv => _mpv!.VideoHeight,
         _ => Mf.PlaybackSession.NaturalVideoHeight,
     };
 
     internal bool GetCanSeek() => Backend switch
     {
-        PlaybackBackend.Mpv => Mpv!.CanSeek,
+        PlaybackBackend.Mpv => _mpv!.CanSeek,
         _ => Mf.PlaybackSession.CanSeek,
     };
+
+    private void ApplyMpvState()
+    {
+        if (_mpv is null)
+        {
+            return;
+        }
+
+        _mpv.SetHardwareDecoding(!_software);
+        _mpv.SetAudioEnabled(_audioOn);
+        _mpv.Volume = _volume;
+        _mpv.AttachAngleSink(_angleSink);
+    }
+
+    private void OnMpvFirstFrame(string url)
+    {
+        // 后端已在 UI 回调里复核该代次；不要再排队，让这枚首帧跨到下一次装载。
+        if (_mpv is null)
+        {
+            return;
+        }
+
+        OpenedUrl = url;
+        Opened?.Invoke();
+    }
+
+    private void OnMpvFailed(string detail) => Post(() => Failed?.Invoke(detail));
+
+    private void OnMpvEnded() => Post(Ended);
+
+    private void OnMpvStateChanged() => Post(StateChanged);
 
     private void Post(Action? handler)
     {
@@ -452,5 +597,30 @@ public sealed class StagePlayer
         }
 
         _ui.TryEnqueue(() => handler());
+    }
+
+    private static string Stub(string url)
+    {
+        int cut = url.IndexOf('?', StringComparison.Ordinal);
+        return cut > 0 ? url[..cut] : url;
+    }
+
+    /// <summary>
+    /// 彻底释放（实况播放核这类自建门面，槽位池里的实例不归它管）。
+    /// 先停源、摘出画口，再交给后端自己的 Dispose 关会话。
+    /// </summary>
+    public void Dispose()
+    {
+        DetachMpv(disposeOwned: _mpvOwned);
+        try
+        {
+            Mf.Pause();
+            Mf.Source = null;
+            Mf.Dispose();
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("stage: 释放 MF 播放器抛了 " + ex.GetType().Name + " · " + ex.Message);
+        }
     }
 }

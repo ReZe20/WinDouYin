@@ -36,7 +36,7 @@ public sealed partial class FeaturedPreviewControl : UserControl
     /// 播放核门面：mpv 出画走 <c>MpvAngleFrame</c>，回退档转发 <see cref="StagePlayer.Mf"/>。
     /// 业务侧只读 <see cref="StagePlayer.PlaybackSession"/>。
     /// </summary>
-    private readonly StagePlayer _player = new();
+    private readonly StagePlayer _player = new(createBackend: false);
 
     /// <summary>进度一拍的来源：门面没有 PositionChanged（两套后端的形状不一样），自己按 100ms 读。</summary>
     private readonly DispatcherQueueTimer _progress;
@@ -284,10 +284,30 @@ public sealed partial class FeaturedPreviewControl : UserControl
         }
     }
 
+    /// <summary>
+    /// 预览会话按需建：控件在页面构造期就存在（推荐页两张浮卡各一枚），
+    /// 没人悬停时不该先占一条 mpv 解码会话——那会直接顶破槽位池的容量口径。
+    /// </summary>
+    private void EnsureBackendForPlayback()
+    {
+        if (_player.Mpv is not null)
+        {
+            return;
+        }
+
+        if (!_player.EnsureMpv())
+        {
+            return;
+        }
+
+        ApplyDecodingMode(reloadCurrent: false);
+    }
+
     private async void Play(string url)
     {
         int version = ++_version;
         _loading = true;
+        EnsureBackendForPlayback();
         StopCurrent();
 
         // 换源这一拍：铺底先收（换卡/收缩演的是封面），画面比例重新量（下一条可能是另一个比例）
@@ -392,6 +412,12 @@ public sealed partial class FeaturedPreviewControl : UserControl
         _fitWidth = 0;
         _fitHeight = 0;
         StopCurrent();
+
+        // 收卡即退会话：预览卡不是槽位池的一部分，收起后还留着一条解码
+        // 会让「进程内 mpv」永远比池内多两枚（推荐页两张浮卡各一枚）。
+        _player.DetachMpv(disposeOwned: true);
+        SyncVideoVisibility();
+
         _progress.Stop();
         Backdrop.Visibility = Visibility.Collapsed;
         FitContent();

@@ -384,7 +384,7 @@ public sealed partial class MfStageControl : UserControl
     /// 播放核门面：默认 libmpv（ANGLE 零拷贝），libmpv 起不来才回退 MediaPlayerElement。
     /// 业务侧一律读写 <see cref="StagePlayer.PlaybackSession"/>，两种后端的差异由门面抹平。
     /// </summary>
-    private readonly StagePlayer _player = new();
+    private readonly StagePlayer _player = new(createBackend: false);
 
     /// <summary>
     /// 图文帖的 BGM 专用播放器：纯音频，不挂任何元素。**不能借上面那个 <see cref="_player"/> 放**——
@@ -984,6 +984,10 @@ public sealed partial class MfStageControl : UserControl
         _speedSyncing = false;
         _ui = DispatcherQueue;
 
+        // 先关掉「没会话时把音量写给 MF」那条：舞台在第一次真正装载前还没有 mpv 会话，
+        // 候场静音若写 Mf.Volume=0 会把整个应用的音频会话压到 0（前台刚起播的 mpv 一起没声）。
+        _player.MfVolumeAllowed = false;
+
         MfLog.Open();
 
         // 启动时先按设置定一次模式（XAML 装载期间就要有正确状态）；
@@ -1020,7 +1024,7 @@ public sealed partial class MfStageControl : UserControl
         Unloaded += (_, _) => Douyin.Feed.CommentVerifyRequired -= OnCommentVerifyRequired;
 
         // 两个后端的媒体事件都由门面统一转回 UI 线程再碰 XAML
-        _player.Opened += OnMediaOpened;
+        _player.Opened += () => _ui.TryEnqueue(OnMediaOpened);
         _player.Failed += detail => _ui.TryEnqueue(() => OnError(detail));
         _player.Ended += () => _ui.TryEnqueue(OnEndReached);
         _player.StateChanged += () => _ui.TryEnqueue(OnPlaybackState);
@@ -1339,35 +1343,15 @@ public sealed partial class MfStageControl : UserControl
         }
 
         // 省内存档（low）只留一条管线：换台直接用黑幕遮装载。
+        // 均衡/宽松档按用户要求保留候场首帧，只有到了严重档才停——否则高水位下
+        // 永远不预载，换过去就必然是黑屏（这正是之前看到的现象）。
         if (Service.MemoryHost.SinglePipeline)
         {
             return false;
         }
 
-        // 闸门不用 Severe：那是 1.25×预算（均衡档 1000MB），而本机双管线**稳态**就在 900MB 上下，
-        // 峰值（4K、评论图、GC 滞后）很轻松越过它——结果就是预载常关、每次换台冷装 1~2 秒。
-        // 这里改用「预算 + 300MB」的绝对上限，并且要求连续 3 秒越线才真正停：
-        // 一次解码峰值不该把下一条的预热打掉，真正持续吃紧才让路。
-        long limit = MemoryGovernor.HighBytes + 300L * 1024 * 1024;
-        long used = MemoryGovernor.ProcessBytes;
-        long now = Environment.TickCount64;
-        if (used <= limit)
-        {
-            _preloadBlockedSinceTick = 0;
-            return true;
-        }
-
-        if (_preloadBlockedSinceTick == 0)
-        {
-            _preloadBlockedSinceTick = now;
-            return true;
-        }
-
-        return now - _preloadBlockedSinceTick < 3000;
+        return !MemoryGovernor.Severe;
     }
-
-    /// <summary>预载被内存压住的那一刻（0＝此刻没被压住）；连续越线 3 秒才真的停。</summary>
-    private static long _preloadBlockedSinceTick;
 
     /// <summary>
     /// 候场态：静音 + 起播即停。幕外那条页面用它预热下一条——媒体开出来、首帧解好停在那儿，
@@ -1386,6 +1370,13 @@ public sealed partial class MfStageControl : UserControl
             _standby = value;
             _player.SetAudioEnabled(!value);
             ApplyVolume();
+
+            // 候场页不要在后台跑 mpv render：它会在新文件首帧没到时把 UI 线程卡住，
+            // 前台那条跟着 1~2 秒不出画。上台那一拍由本 setter 打开并补一次重画。
+            if (MpvAngleFrame is not null)
+            {
+                MpvAngleFrame.RenderEnabled = !value;
+            }
             if (_standby)
             {
                 _imageDwell.Stop();   // 幕外那页别再自动翻图
@@ -1404,9 +1395,9 @@ public sealed partial class MfStageControl : UserControl
                 // 值没变就写不进去（ObservableProperty 相等不触发），所以不会凭空多落一次盘。
                 LoadDanmakuSettings();
 
-                if (_pendingLoad.Length == 0 && _player.Source is not null)
+                if (_player.Source is not null)
                 {
-                    _player.Play();  // 有新源待补装时不能先恢复本舞台的旧源
+                    _player.Play();
                 }
 
                 // 图文那两枚同理（候场期间另一页可能改过）：上台这一拍从共享设置重新对一次
@@ -1427,13 +1418,21 @@ public sealed partial class MfStageControl : UserControl
                     _pendingLoad = string.Empty;
                     Load(pending);   // 重新走一遍装载，由它自己的收灯去揭幕
                 }
-                else if (IsMpvVideoCurtain() && CanRevealCurtain())
+                else if (_player.Backend == PlaybackBackend.Mpv && _curtainSourceReady && !_loading)
                 {
-                    // 已经提交本条画面的候场页无需再等；仅有 Playing 或旧源就绪不算。
+                    // 候场那条已经解出首帧并停在那儿：这一拍直接揭幕，画面就是它准备好的
+                    // 第一帧（看过的那条则是续播点附近的一帧），不需要再等 4 拍合成。
                     RevealNow("候场帧");
                 }
-                else if (_curtainOn)
+                else
                 {
+                    // 已经预载好、没有新装载：候场收灯时特意不揭幕（台下页保持盖着），
+                    // 这一拍得由上台主动请求，否则画面会一直黑着。
+                    // 这里**不能**顺手放开源就绪闸门：上台常常发生在新源落地之前，
+                    // 那时 _loading 还是 true，旧播放器抛的 Playing 正等着提前揭幕。
+                    // 源落地（LoadAsync 里 _player.Open 之后）自己会置真。
+                    // 台下盖幕时没启表（防兜底在台下揭幕），上台这一拍补上——
+                    // 万一源一直不落地，硬兜底还有机会收场，不会永久黑屏。
                     StartRevealTimer();
                     RequestReveal();
                 }
@@ -1446,7 +1445,7 @@ public sealed partial class MfStageControl : UserControl
     /// 页面被换掉：停表、松掉播放源（源交给延后收尸，见 <see cref="_corpses"/>）。
     /// 幂等：宿主显式 Suspend 之后控件自己的 Unloaded 还会再来一次，重复拆不能把账拆乱。
     /// </summary>
-    private void Teardown()
+    private void Teardown(bool keepSource = false)
     {
         if (_tornDown)
         {
@@ -1456,8 +1455,6 @@ public sealed partial class MfStageControl : UserControl
         _tornDown = true;
         SyncCenterPlay();
         _pendingLoad = string.Empty;
-
-
 
         // 操作中心卡片：这条拆台就收卡（Release 内有"只有当前发布者能收"的闸门）。
         try
@@ -1481,10 +1478,13 @@ public sealed partial class MfStageControl : UserControl
         HookAiWatch(AiWatch, null);
         AiWatch?.Stop();
 
-        // 拆台的页还可能在拖拽预览中露出来，不能放出交换链上冻结的旧画面。
+        // 拆台时幕布可能还盖着：把揭幕表停掉并当场复位，别让它在页面拆完之后
+        // 回来操作已经失效的控件（也别把 Opacity=0 留到下一次 Rearm）。
         _revealTimer?.Stop();
-        ShowCurtain(true);
-
+        if (_curtainOn)
+        {
+            RevealNow("拆台");
+        }
 
         // 舞台离场：把硬解管线的估算占用从账上撤掉
         AccountStageEstimate(0, 0);
@@ -1559,6 +1559,14 @@ public sealed partial class MfStageControl : UserControl
             _stream = null;
             return;
         }
+        if (keepSource && _player.HasMpv)
+        {
+            // 槽位轮转：页面收掉，但会话连着文件一起留着（暂停，位置不动），池子下一拍再接给别的页。
+            _player.Pause();
+            MfLog.Write("app: 停放（会话留给槽位池）· " + UrlStub(_playing));
+            return;
+        }
+
         try
         {
             _player.Pause();
@@ -1624,6 +1632,7 @@ public sealed partial class MfStageControl : UserControl
         // Unloaded 时摘了 ANGLE 出画口，回场要重新挂上（尺寸由 presenter 自己的
         // Loaded/SizeChanged 补齐，这里只负责"挂回来"）。
         _player.AttachAngleSink(_player.Backend == PlaybackBackend.Mpv ? MpvAngleFrame : null);
+        SyncVideoVisibility();
         LoadEffectiveSource();
         ResetDanmaku(ItemId ?? string.Empty);
     }
@@ -1636,6 +1645,105 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>宿主回场：按当前依赖属性重新装载（顺序是先 Bind/Suspend 期间落属性，再 Resume 只装一次）。</summary>
     public void Resume() => Rearm();
+
+    private bool _usePooledSlots;
+
+    /// <summary>
+    /// 推荐页的槽位池模式：mpv 会话由池子按内存档位分配，舞台自己**不再**懒建会话。
+    /// 不是所有 VideoPage 宿主都开这一档——关注/朋友/分享仍是每页自建。
+    /// </summary>
+    public bool UsePooledSlots
+    {
+        get => _usePooledSlots;
+        set
+        {
+            _usePooledSlots = value;
+            // 池化页在没会话时不用 MF 出画，别让候场静音把 Mf.Volume 写成 0（会压掉前台 mpv 的会话）。
+            // 只往「关」的方向写：非池化页由 Load 在 mpv 建失败时再打开 MF 音量。
+            if (value)
+            {
+                _player.MfVolumeAllowed = false;
+            }
+        }
+    }
+
+    /// <summary>槽位池把一枚已经装好（或待装）的会话接到本页：出画口随之一并换过去。</summary>
+    public void AttachBackend(MpvStageBackend backend, string slotUrl = "")
+    {
+        _player.AttachMpv(backend);
+        _player.MfVolumeAllowed = false;   // 有 mpv 会话时音量只走 mpv
+        if (_tornDown)
+        {
+            // 停放中的页：Rearm 会补出画口和装载，但可见性这一层不能等——DropBackend 摘会话时
+            // 把 MpvAngleFrame 收起来了（Backend 当时是 MF），不在这里补，回场后就是一块黑。
+            SyncVideoVisibility();
+            return;
+        }
+
+        // 接上 mpv 之后：挂出画口、重算可见性（MediaPlayerElement 让位）。
+        ApplyDecodingMode(reloadOnChange: false);
+
+        // 页面在没槽位的时候被 Bind 过：地址先记着，这一拍补装。
+        if (_pendingLoad.Length > 0)
+        {
+            string pending = _pendingLoad;
+            _pendingLoad = string.Empty;
+            Load(pending);
+            return;
+        }
+
+        // 页上账目还是旧会话的：只有这一页此刻要放的流**就是这枚槽装的那条**时才补装。
+        // 回滑换槽时页还是「下一条」的文案（Bind 还没落），拿它去 Load 会把槽里留着的
+        // 上一条覆盖掉——容量 3 的 Behind 就是这么白留的（实测回滑仍冷装 875ms）。
+        string want = PickUrl();
+        bool pageOnSlot = slotUrl.Length == 0 || string.Equals(want, slotUrl, StringComparison.Ordinal);
+        if (!_tornDown && pageOnSlot && want.Length > 0
+            && !string.Equals(_player.Mpv?.LoadedUrl, want, StringComparison.Ordinal))
+        {
+            _playing = string.Empty;
+            _opening = false;
+            _loadVersion++;
+            Load(want);
+        }
+    }
+
+    /// <summary>把会话从本页摘下（池子托管，舞台不销毁它）。页面应先停放，再摘。</summary>
+    public void DropBackend()
+    {
+        _player.DetachMpv(disposeOwned: false);
+
+        // 会话已经换人了：账上的「正在放」不再成立，下一次 Load 必须真的走装载。
+        // 不清这几笔的话，同一地址回来会命中 Load 的 `url == _playing` 早退，
+        // 新接上来的会话永远拿不到 loadfile（后台页换槽后最典型）。
+        _playing = string.Empty;
+        _opening = false;
+        _loadVersion++;
+        _curtainSourceReady = false;
+        _pendingLoad = string.Empty;   // 这页的旧装载预约属于旧会话，别让新会话先装一条再被覆盖
+
+        if (!_tornDown)
+        {
+            SyncVideoVisibility();
+        }
+    }
+
+    /// <summary>这一页的播放器是否被小窗接管：槽位移动绝不能把正在小窗里放的会话抽走。</summary>
+    public bool IsPinnedToMini => _miniWindow is not null;
+
+    /// <summary>本页当前 mpv 会话装载的地址（没接会话时为空串）。</summary>
+    public string BackendUrl => _player.Mpv?.LoadedUrl ?? string.Empty;
+
+    /// <summary>这一页手上有 mpv 会话吗（池子判断能不能直接滑/要不要先接）。</summary>
+    public bool HasBackend => _player.HasMpv;
+
+    /// <summary>揭幕完成（宿主量换台出画用）：参数＝原因、幕布盖了多久。</summary>
+    internal event Action<string, long>? Revealed;
+
+    /// <summary>页面当前是不是拆台态（停放着；Resume/Rearm 才会装载）。</summary>
+    public bool IsTornDown => _tornDown;
+
+    /// <summary>停放：走完整拆台流程，但**不松开播放源**——会话留给池子轮转，位置停在原处。</summary>
+    internal void ParkForSlotMove() => Teardown(keepSource: true);
 
     /// <summary>播放地址（play_addr 里 www.douyin.com/aweme/v1/play/ 那条）；图文帖是 imagepost://url1|url2。</summary>
     public string? Source
@@ -1897,45 +2005,6 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>前台这条播到底了（只在开了连播且页面在台上时抛）：由页面决定去取下一条。</summary>
     public event EventHandler? Ended;
-
-    /// <summary>
-    /// 这一页刚把「这一条」的首帧提交到画布上（幕布位图就是这一帧）。
-    /// 台下那页出帧时宿主要抓一张存着——这就是「借播放管线铺幕布」的来源，
-    /// 不再额外养一条只能抓帧的解码器。
-    /// </summary>
-    public event Action<string>? FramePresented;
-
-    /// <summary>这一条的首帧是否已经在画布上（判据含地址与代次，换条立刻为假）。</summary>
-    public bool HasPresentedFrame => _player.Backend == PlaybackBackend.Mpv && _player.Mpv?.PresentedNow == true;
-
-    /// <summary>
-    /// 把当前这一帧读回成幕布位图。抓不到（没出画口 / 还没出帧）就返回 false，
-    /// **绝不返回上一帧**——那正是「别的视频的帧挂在这一条上」的老毛病。
-    /// </summary>
-    public bool TryCaptureCurtainFrame(out CurtainFrame? frame)
-    {
-        frame = null;
-        string url = _playing;
-        if (!HasPresentedFrame || url.Length == 0 || ItemId is null
-            || !_player.TryCaptureFrame(480, out byte[]? pixels, out int w, out int h, out int vw, out int vh)
-            || pixels is null || w <= 0 || h <= 0 || vw <= 0 || vh <= 0)
-        {
-            return false;
-        }
-
-        frame = new CurtainFrame
-        {
-            ItemId = ItemId,
-            Url = url,
-            Pixels = pixels,
-            GrabWidth = w,
-            GrabHeight = h,
-            VideoWidth = vw,
-            VideoHeight = vh,
-            Position = _player.PlaybackSession.Position,
-        };
-        return true;
-    }
 
     /// <summary>
     /// 换台是否还挂着：从发起装载到播放器报 Playing 之前。
@@ -3667,6 +3736,18 @@ public sealed partial class MfStageControl : UserControl
         {
             MfLog.Write("app: 图文实况停播失败 " + ex.GetType().Name + " " + ex.Message);
         }
+
+        // 实况核是一条独立 mpv 会话：停完就还回去，别让它一直挂在页面里占解码资源。
+        // 下一条实况再出现时 EnsureLiveCore 会按需重开。
+        try
+        {
+            core.Dispose();
+            _liveCore = null;
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 图文实况会话释放失败 " + ex.GetType().Name + " " + ex.Message);
+        }
     }
 
     /// <summary>
@@ -3717,21 +3798,19 @@ public sealed partial class MfStageControl : UserControl
         // 也不能让上台时再补装旧的下一条（快下两条再回退会把第 2 条换成第 4 条）。
         _pendingLoad = string.Empty;
 
+        // 拆台期间只落属性：Suspend 后宿主换条会改 Source，但媒体等 Resume 再开，
+        // 否则缓存页每 Bind 一次就要白开一路源再马上扔掉。
+        if (_tornDown)
+        {
+            return;
+        }
+
         if (url.Length == 0)
         {
             return;
         }
 
-        _curtainUrl = url;
-
-        // 帧是按地址认的：换了条就把上一条的画面扔掉，免得它贴在新的幕布上。
-        if (_curtainFrame is not null && !string.Equals(_curtainFrame.Url, url, StringComparison.Ordinal))
-        {
-            _curtainFrame = null;
-            _curtainFrameBitmap = null;
-        }
-
-        if (!_tornDown && url == _playing)
+        if (url == _playing)
         {
             // 候场曾为别的条目盖幕，回到已装好的这一条时不用重装，
             // 但要恢复它的就绪状态，否则清掉旧预约后只能等硬兜底揭幕。
@@ -3744,6 +3823,18 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        // 池化页：会话还没从池里分过来。先把地址记住，槽位接上那一拍补装（见 AttachBackend）。
+        // 图文/文章不需要 mpv，照常往下走。
+        if (UsePooledSlots && !_player.HasMpv
+            && !url.StartsWith(ImageScheme, StringComparison.Ordinal) && !IsArticleSource(url))
+        {
+            _posterAllowed = true;
+            ShowCurtain(true);
+            _pendingLoad = url;
+            MfLog.Write("slot: 页上还没有会话，装载推迟 · " + UrlStub(url));
+            return;
+        }
+
         // 条目一变就先把画面遮住，且必须在下面所有分支之前：
         // 候场不预载、拖拽预览、图文/文章、回退落地这些路不一定走到 LoadAsync，可播放器上
         // 冻结的那一帧是「这一页上次播的内容」——台下页一旦滑进视口，露出的就是上一条甚至
@@ -3752,12 +3843,6 @@ public sealed partial class MfStageControl : UserControl
         // 图文/文章本身有满层画面，不拿封面当过渡（会盖在阅读层上）。
         _posterAllowed = !url.StartsWith(ImageScheme, StringComparison.Ordinal) && !IsArticleSource(url);
         ShowCurtain(true);
-
-        // 拆台期间也会 Bind 给跟手拖拽看，但仍等 Resume 才开解码管线。
-        if (_tornDown)
-        {
-            return;
-        }
 
         // 候场 + 有压力：只记住地址，不装管线。一条 4K 解码面约 200MB，两条就是 745MB 那笔账；
         // 上台那一拍 Standby 翻 false 会回来补装，代价是一次约 700ms 的装载。
@@ -3850,6 +3935,24 @@ public sealed partial class MfStageControl : UserControl
             mini.Close();
         }
 
+        // 没接池的宿主（关注/朋友/分享）：首次真正要放视频时才建 mpv 会话，不再在构造期白占一条。
+        if (!UsePooledSlots)
+        {
+            if (_player.EnsureMpv(owned: true))
+            {
+                _player.MfVolumeAllowed = false;
+                // 刚接上 mpv：出画口与可见性要重算，否则 MpvAngleFrame 还收着、MF 元素占着位。
+                ApplyDecodingMode(reloadOnChange: false);
+            }
+            else
+            {
+                // libmpv 起不来：这一页真走 MF，音量必须能写到 MF 上。
+                // 之前储存在门面上的「候场=0」这一拍补写一次，否则候场页会按 MF 默认音量出声。
+                _player.MfVolumeAllowed = true;
+                ApplyVolume();
+            }
+        }
+
         _ = LoadAsync(url);
     }
 
@@ -3928,6 +4031,14 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private async Task LoadAsync(string url)
     {
+        if (UsePooledSlots && !_player.HasMpv)
+        {
+            MfLog.Write("slot: 装载作废（页上没有会话）· " + UrlStub(url));
+            _opening = false;
+            SetLoading(false);
+            return;
+        }
+
         int version = ++_loadVersion;
         bool stayPaused = _pauseNextLoad;   // 这一发是不是"暂停着换的档"（认领后清掉，别漏给下一发）
         _pauseNextLoad = false;
@@ -4094,7 +4205,8 @@ public sealed partial class MfStageControl : UserControl
         // （快速划时几乎每轮都有，日志 `状态 Playing · 0.8s · 装载中`），那一发不能当揭幕依据。
         // 不在这里主动 RequestReveal：新源自己的 Opening→Playing 会再收一次灯，那才是可信的；
         // 万一没来，3 秒超时兜底也会接住。
-        // mpv 的 Open 只是下发 loadfile；源就绪必须等当前这一轮的帧提交（OnMediaOpened）。
+        // mpv 例外：Open 只是下发 loadfile，此时还可能 Present 上一条残留的旧帧；
+        // 源就绪要等它的 FirstFrame（file-loaded 之后真正出帧）再由 OnMediaOpened 置真。
         _curtainSourceReady = _player.Backend != PlaybackBackend.Mpv;
         MfLog.Write("幕布: 源就绪"
             + (_player.Backend == PlaybackBackend.Mpv ? "（mpv 等首帧）" : string.Empty)
@@ -4364,18 +4476,13 @@ public sealed partial class MfStageControl : UserControl
         // 音频那一行：等首帧落地再探，别跟播放器抢首块带宽；只认 _playing 这条真在播的地址
         StartAudioProbe(_playing);
 
-        // 候场只记首帧，不提前揭；不预载时 _playing 仍可能是幕布要盖住的旧源。
-        if (_player.Backend == PlaybackBackend.Mpv && _curtainOn && CanRevealCurtain())
+        // mpv 的首帧事件（FirstFrame）现在才代表新文件第一帧真的上屏了：
+        // 换条时先开闸再揭幕，避免把上一条残留的最后一帧当成新画面放出来。
+        if (_player.Backend == PlaybackBackend.Mpv && _curtainOn)
         {
             _curtainSourceReady = true;
-            MfLog.Write($"幕布: 首帧落地 · {PageTag()}");
+            MfLog.Write("幕布: 首帧落地 · " + UrlStub(_playing));
             RequestReveal();
-        }
-
-        // 宿主（推荐页）要拿这一帧当幕布：只报真在画布上的那一代
-        if (_player.Backend == PlaybackBackend.Mpv && HasPresentedFrame)
-        {
-            FramePresented?.Invoke(_playing);
         }
     }
 
@@ -5338,15 +5445,12 @@ public sealed partial class MfStageControl : UserControl
     private BitmapImage? _posterImage;
 
     /// <summary>上一次盖幕时铺的是封面还是黑幕，只用于日志去重。</summary>
-    private (bool Frame, bool Poster) _veil;
+    private bool _posterVeilShown;
 
     private bool _posterVeilKnown;
 
     /// <summary>幕布是否盖着。</summary>
     private bool _curtainOn;
-
-    // 候场不预载时 _playing 还是旧条目；揭幕必须认宿主现在要显示的地址。
-    private string _curtainUrl = string.Empty;
 
     /// <summary>
     /// 本轮幕布对应的新源是否已经换到播放器上（LoadAsync 里 _player.Open 之后才置真）。
@@ -5370,12 +5474,6 @@ public sealed partial class MfStageControl : UserControl
 
     private DispatcherQueueTimer? _revealTimer;
 
-    /// <summary>本条自己的首帧（后台扫描器抓的，见 <see cref="Service.FrameScanner"/>）。盖幕时优先于黑幕。</summary>
-    private CurtainFrame? _curtainFrame;
-
-    /// <summary>上面那一帧的位图外壳。整条幕布期间只建一次，揭开后随帧一起丢掉。</summary>
-    private WriteableBitmap? _curtainFrameBitmap;
-
     /// <summary>收灯后再等 4 个 UI 拍（约 128ms）：Playing 到合成器提交首帧还差不止一拍。</summary>
     private const int RevealTicks = 4;
 
@@ -5397,20 +5495,16 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private void SyncLoadingPoster()
     {
-        if (LoadingPoster is null || LoadingPosterHost is null || VideoCurtain is null)
+        if (LoadingPoster is null)
         {
             return;   // Cover 可能在 InitializeComponent 之前就被赋值
         }
 
-        // 关掉封面只是不解图，不能跳过末尾的黑幕刷新；复用的 mpv 交换链仍留着上一轮画面。
-        string cover = CurtainUsesCoverPoster ? (Cover ?? string.Empty) : string.Empty;
+        string cover = Cover ?? string.Empty;
         if (cover.Length == 0)
         {
-            if (_posterImage is not null)
-            {
-                _posterImage = null;
-                LoadingPoster.Source = null;
-            }
+            _posterImage = null;
+            LoadingPoster.Source = null;
         }
         else if (!string.Equals(_posterImage?.UriSource?.OriginalString, cover, StringComparison.Ordinal))
         {
@@ -5426,91 +5520,25 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
-    /// 换台幕布要不要铺封面图。**当前关着**：抖音的 <c>video.cover</c> 和视频第一帧经常不是同一张
-    /// （它是竖版的独立资源——作者自选图，或从视频里裁出来的一帧），铺上去等于拿静止图冒充画面，
-    /// 揭开那一刻构图还会跳一下。关掉后幕布只有黑场，一直盖到首帧落地为止——用户看到的第一个
-    /// 画面就是真正的第一帧，不会有"先给你看张封面、再换成视频"的错位。
-    /// 想退回旧观感（幕布铺封面）把它改回 true 即可，别处不用动。
-    /// </summary>
-    private const bool CurtainUsesCoverPoster = false;
-
-    /// <summary>
     /// 盖幕时二选一：有封面就显示封面（不透明底压住旧帧），没封面才退回黑幕。
     /// 封面按 UniformToFill 铺满视频区，避免四周漏出上一帧。
-    /// 现在默认不铺封面（见 <see cref="CurtainUsesCoverPoster"/>）：只留黑幕。
     /// </summary>
     private void SyncCurtainVeil()
     {
-        // 优先级：本条首帧 > 封面（默认关）> 黑幕。首帧是用户马上要看到的那一帧，
-        // 不是另一张图；黑幕只在两条都拿不到时兜底（冷切、抓帧还没回来）。
-        bool frame = _curtainOn && _posterAllowed && _curtainFrameBitmap is not null;
-        bool poster = !frame && CurtainUsesCoverPoster && _curtainOn && _posterAllowed
-            && !Service.MemoryHost.SinglePipeline && _posterImage is not null;
+        bool poster = _curtainOn && _posterAllowed && !Service.MemoryHost.SinglePipeline
+            && LoadingPoster.Source is not null;
+        LoadingPosterHost.Visibility = poster ? Visibility.Visible : Visibility.Collapsed;
+        VideoCurtain.Visibility = _curtainOn && !poster ? Visibility.Visible : Visibility.Collapsed;
 
-        LoadingPoster.Source = frame ? _curtainFrameBitmap : _posterImage;
-        LoadingPosterHost.Visibility = frame || poster ? Visibility.Visible : Visibility.Collapsed;
-        VideoCurtain.Visibility = _curtainOn && !(frame || poster) ? Visibility.Visible : Visibility.Collapsed;
-
-        if (!_posterVeilKnown || _veil != (frame, poster))
+        if (!_posterVeilKnown || poster != _posterVeilShown)
         {
             _posterVeilKnown = true;
-            _veil = (frame, poster);
+            _posterVeilShown = poster;
             if (_curtainOn)
             {
-                MfLog.Write(frame ? "幕布: 盖 · 首帧"
-                    : poster ? "幕布: 盖 · 封面"
-                    : "幕布: 盖 · 黑幕");
+                MfLog.Write(poster ? "幕布: 盖 · 封面" : "幕布: 盖 · 黑幕");
             }
         }
-    }
-
-    /// <summary>
-    /// 宿主给这一页送来它自己的首帧（后台扫描器抓的）。只认当前幕布地址：
-    /// 换条之后迟到的别的条的帧贴上来，就是又一次「把别人的画面放到这条上」。
-    /// </summary>
-    public void ShowCurtainFrame(CurtainFrame? frame)
-    {
-        if (frame is null)
-        {
-            if (_curtainFrame is null)
-            {
-                return;
-            }
-
-            _curtainFrame = null;
-            _curtainFrameBitmap = null;
-            SyncCurtainVeil();
-            return;
-        }
-
-        if (_curtainUrl.Length == 0 || !string.Equals(frame.Url, _curtainUrl, StringComparison.Ordinal))
-        {
-            MfLog.Write("幕布: 丢弃别的条的首帧 · " + UrlStub(frame.Url) + " · 当前 " + UrlStub(_curtainUrl));
-            return;
-        }
-
-        if (ReferenceEquals(frame, _curtainFrame))
-        {
-            return;
-        }
-
-        _curtainFrame = frame;
-        _curtainFrameBitmap = ToWriteableBitmap(frame);
-        MfLog.Write($"幕布: 铺本条首帧 · {frame.GrabWidth}x{frame.GrabHeight} ← {frame.VideoWidth}x{frame.VideoHeight} · {UrlStub(frame.Url)}");
-        SyncCurtainVeil();
-    }
-
-    /// <summary>原始 BGRA → 位图。抓帧侧按视频自身比例出图，所以这里不裁不留黑边。</summary>
-    private static WriteableBitmap ToWriteableBitmap(CurtainFrame frame)
-    {
-        var bitmap = new WriteableBitmap(frame.GrabWidth, frame.GrabHeight);
-        using (System.IO.Stream pixels = bitmap.PixelBuffer.AsStream())
-        {
-            pixels.Write(frame.Pixels, 0, frame.Pixels.Length);
-        }
-
-        bitmap.Invalidate();
-        return bitmap;
     }
 
     /// <summary>
@@ -5539,7 +5567,7 @@ public sealed partial class MfStageControl : UserControl
             _revealArmed = false;
             _curtainSourceReady = false;
 
-            if (!_standby && !_tornDown)
+            if (!_standby)
             {
                 // 台下盖的幕当时没启表（防兜底在台下把幕揭开）。这一拍已经上台，
                 // 补上表并重置拍数：装不出来还有超时兜底。
@@ -5560,8 +5588,9 @@ public sealed partial class MfStageControl : UserControl
         Video.Opacity = 0;
         SyncLoadingPoster();
 
-        // 候场和拆台时不启表，直到回到台上才可能揭开。
-        if (!_standby && !_tornDown)
+        // 台下页不启表：它一直盖着正好，等上台那一拍 RequestReveal 再起。
+        // 否则兜底会在台下等满 3 秒把幕布揭开，旧帧又露出来。
+        if (!_standby)
         {
             StartRevealTimer();
         }
@@ -5569,19 +5598,13 @@ public sealed partial class MfStageControl : UserControl
         MfLog.Write("幕布: 盖 · " + (_standby ? "台下" : "台上"));
     }
 
-    private bool IsMpvVideoCurtain() => _player.Backend == PlaybackBackend.Mpv
-        && !_curtainUrl.StartsWith(ImageScheme, StringComparison.Ordinal) && !IsArticleSource(_curtainUrl);
-
-    private bool CanRevealCurtain() => !_tornDown
-        && (!IsMpvVideoCurtain() || _player.Mpv?.HasPresentedFrame(_curtainUrl) == true);
-
     /// <summary>
     /// 登记揭幕请求。候场页不揭（台下保持盖着），上台时 Standby setter 会再来一次。
     /// 真机日志里 Playing 紧跟 Opening 只差几十毫秒、位置还是 0.0s——当拍揭开必然露旧帧。
     /// </summary>
     private void RequestReveal()
     {
-        if (!_curtainOn || _standby || !_curtainSourceReady || !CanRevealCurtain())
+        if (!_curtainOn || _standby || !_curtainSourceReady)
         {
             return;
         }
@@ -5613,7 +5636,7 @@ public sealed partial class MfStageControl : UserControl
 
     private void OnRevealTick()
     {
-        if (!_curtainOn || _tornDown)
+        if (!_curtainOn)
         {
             _revealTimer?.Stop();
             return;
@@ -5625,16 +5648,6 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _revealTicks++;
-        if (!CanRevealCurtain())
-        {
-            // 等超时也不能放出别条的画面。错误提示在黑幕上方，有效首帧到了会重启表。
-            if (_revealTicks >= MaxCurtainTicks * 2)
-            {
-                _revealTimer?.Stop();
-            }
-            return;
-        }
-
         if (_revealArmed && _revealTicks - _armedAtTick >= RevealTicks)
         {
             RevealNow("首帧");
@@ -5658,7 +5671,7 @@ public sealed partial class MfStageControl : UserControl
 
     private void RevealNow(string why)
     {
-        if (!_curtainOn || !CanRevealCurtain())
+        if (!_curtainOn)
         {
             return;
         }
@@ -5673,6 +5686,7 @@ public sealed partial class MfStageControl : UserControl
         long held = Environment.TickCount64 - _curtainSinceMs;
         MfLog.Write($"幕布: 揭 · {why} · 盖了 {held}ms · {_revealTicks} 拍 · 源就绪 {(_curtainSourceReady ? "是" : "否")}"
             + (_player.Mpv?.CacheNote() ?? string.Empty));
+        Revealed?.Invoke(why, held);
     }
 
     /// <summary>

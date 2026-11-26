@@ -1,4 +1,4 @@
-
+﻿
 using WinDouYin.Contracts;
 using WinDouYin.Controls;
 using WinDouYin.Service;
@@ -64,19 +64,42 @@ public sealed partial class ForYouPage : Page
     private VideoPage _back;
 
     /// <summary>
-    /// 幕布位图缓存：键是条目 Id，值是从「台下那页自己出的那一帧」读回来的缩略图。
-    ///
-    /// 不再单养一台抓帧解码器——幕布帧直接借台下这条播放管线：它把 n+1..n+k 依次装一遍，
-    /// 每出一条首帧就抓一张存着，最后再装回 n+1 待命。省下的是那一整条 mpv 会话
-    /// （实测 87~120MB），代价是「下一条」要等这轮扫描走完才真正热起来。
+    /// 推荐页的 mpv 槽位池（2026-11-26）：容量按内存档位 1/2/3，页面是壳、槽才是真资源。
+    /// 池子不可用（libmpv 起不来）时整条路线关掉，退回到每页自建/MF 回退的老路。
     /// </summary>
-    private readonly Dictionary<string, CurtainFrame> _curtains = new(StringComparer.Ordinal);
+    private readonly StageSlotPool? _pool;
 
-    /// <summary>缓存顺序（软上限：只保留最近用到的十来张）。</summary>
-    private readonly List<string> _curtainOrder = [];
+    /// <summary>台前那一页手上的槽。</summary>
+    private StageSlot? _frontSlot;
 
-    /// <summary>远景抓帧器：一条独立的后台解码器，只负责 n+2 以后那几张（见 FrameScanner）。</summary>
-    private readonly FrameScanner _scanner;
+    /// <summary>幕外那一页手上的槽（轮转方向上的下一条）。</summary>
+    private StageSlot? _backSlot;
+
+    /// <summary>暂停留存的上一条（容量 3；挂在预载面或完全脱手）。</summary>
+    private StageSlot? _spareSlot;
+
+    /// <summary>最近一次换台方向：+1 下一条、-1 上一条。后台预载按它选邻条。</summary>
+    private int _lastDirection = 1;
+
+    private bool _poolEnabled;
+
+    /// <summary>这一发换台从什么时候开始、换到哪条：揭幕完成时落一行「出画多少 ms」。</summary>
+    private long _switchStartedMs;
+    private string _switchTargetId = string.Empty;
+
+    /// <summary>换台后延迟多久再给后台页装下一条：前台刚起播那一秒最脆，别抢它的 IO/解码。</summary>
+    private static readonly int PrepareBackDelayMs = ReadPrepareBackDelay();
+
+    private DispatcherQueueTimer? _prepareBackDelay;
+
+    /// <summary>每 2 秒看一次真实内存：越线立即退槽，回落要连续 5 拍（10 秒）才敢加回来。</summary>
+    private DispatcherQueueTimer? _poolGovernor;
+
+    // 审计计时器必须存成字段：只放局部变量会被 GC 收走，WDY_SLOT_AUDIT=1 一行都不会落。
+    private DispatcherQueueTimer? _slotAuditTimer;
+
+    private int _pressureGrowTicks;
+    private int _pressureShrinkTicks;
 
     /// <summary>
     /// 幕外那页此刻是不是「已拆台」（无源、无管线）。省内存档下它常驻这个状态：
@@ -113,26 +136,54 @@ public sealed partial class ForYouPage : Page
         InitializeComponent();
         _front = PageA;
         _back = PageB;
-        // n+1 的幕布帧：台下那页一出首帧就地读回一张（零成本，帧就是它要播的那张）
-        PageA.FramePresented += url => OnStageFramePresented(PageA, url);
-        PageB.FramePresented += url => OnStageFramePresented(PageB, url);
+
+        // 槽位池：推荐页先试这一条路线，池子起不来（libmpv 缺库）就整页退回每页自建。
+        _pool = new StageSlotPool(DispatcherQueue, PreloadSurface);
+        _poolEnabled = _pool.Enabled;
+        PageA.UsePooledSlots = _poolEnabled;
+        PageB.UsePooledSlots = _poolEnabled;
 
         _prepareBackDelay = DispatcherQueue.CreateTimer();
-        _prepareBackDelay.Interval = TimeSpan.FromMilliseconds(800);
+        _prepareBackDelay.Interval = TimeSpan.FromMilliseconds(PrepareBackDelayMs);
         _prepareBackDelay.IsRepeating = false;
         _prepareBackDelay.Tick += (_, _) =>
         {
             _prepareBackDelay?.Stop();
-            PrepareBack();
+            PrepareBack(_lastDirection);
         };
 
-        // n+2 以后的远景：一条独立的后台管线（挂在 UI 队列上做 GL/D3D）
-        _scanner = new FrameScanner(DispatcherQueue);
-        _scanner.FrameReady += frame => DispatcherQueue.TryEnqueue(() =>
+        // WDY_SLOT_AUDIT=1：每 2 秒把「实际上还活着几条 mpv 会话」落一行，
+        // 三档验收直接按这一行数（不要拿 Playing 状态代替会话数）。
+        if (Environment.GetEnvironmentVariable("WDY_SLOT_AUDIT") == "1")
         {
-            Remember(frame);
-            ApplyCurtainFrame(frame);
-        });
+            _slotAuditTimer = DispatcherQueue.CreateTimer();
+            _slotAuditTimer.Interval = TimeSpan.FromSeconds(2);
+            _slotAuditTimer.IsRepeating = true;
+            _slotAuditTimer.Tick += (_, _) =>
+            {
+                if (_pool is null)
+                {
+                    return;
+                }
+
+                MfLog.Write($"slot: 审计 · 池内 {_pool.Count}/{_pool.Capacity} · 进程内 mpv {MpvStageBackend.LiveSessions}"
+                    + $" · {_pool.Describe()} · {MemoryHost.Summary()}");
+                if (_pool.Count > _pool.Capacity)
+                {
+                    MfLog.Write("slot: 审计警告 · 实际会话数超过容量");
+                }
+            };
+            _slotAuditTimer.Start();
+        }
+
+        if (_poolEnabled)
+        {
+            _poolGovernor = DispatcherQueue.CreateTimer();
+            _poolGovernor.Interval = TimeSpan.FromSeconds(2);
+            _poolGovernor.IsRepeating = true;
+            _poolGovernor.Tick += (_, _) => GovernPoolPressure();
+            _poolGovernor.Start();
+        }
 #if HAS_UNO
         PointerWheelChanged += OnWheel;
 #endif
@@ -171,8 +222,8 @@ public sealed partial class ForYouPage : Page
         PageB.DragCompleted += OnDragCompleted;
         PageA.CommentsPaneChanged += OnCommentsPaneChanged;
         PageB.CommentsPaneChanged += OnCommentsPaneChanged;
-
-
+        PageA.Revealed += (why, held) => OnStageRevealed(PageA, why, held);
+        PageB.Revealed += (why, held) => OnStageRevealed(PageB, why, held);
 
         // 沉浸（程序内全屏）时右缘那条播放列表/作者栏整条收起：与舞台里那条上下文边栏同一条口径
         Chrome.ImmersiveChanged += OnPlaylistImmersiveChanged;
@@ -375,7 +426,7 @@ public sealed partial class ForYouPage : Page
         }
 
         _suspended = true;
-        CancelCurtainScan();   // 离场就别再折腾台下的管线；回场 PrepareBack 会重新排
+        _prepareBackDelay?.Stop();
         _wheelAccumulator = 0;
         _deferredItem = null;
         _endedWhileDragging = false;
@@ -398,9 +449,27 @@ public sealed partial class ForYouPage : Page
         // 先 Suspend 再设，避免这一拍把正要停的播放器又 Play 起来。
         _front.Suspend();
         _back.Suspend();
+        if (_poolEnabled)
+        {
+            ReleaseSlotsOnSuspend();
+        }
+
         _backTornDown = true;
         _front.Standby = false;
         _back.Standby = true;
+    }
+
+    /// <summary>
+    /// 离场把会话一起还回去（缓存页在别的页面待着时，没有理由继续占 1~3 条 mpv 会话）。
+    /// 被小窗接管的那一枚不能动：它还在别的窗口里出声。
+    /// </summary>
+    private void ReleaseSlotsOnSuspend()
+    {
+        _pool?.DisposeAll();
+        _frontSlot = _frontSlot is { Pinned: true } ? _frontSlot : null;
+        _backSlot = null;
+        _spareSlot = null;
+        MfLog.Write("slot: 离场释放 · " + (_pool?.Describe() ?? "无池"));
     }
 
     /// <summary>
@@ -414,13 +483,27 @@ public sealed partial class ForYouPage : Page
         }
 
         _suspended = false;
+        if (_poolEnabled)
+        {
+            EnsureFrontSlotForCurrent("回场");
+        }
+
         _front.Resume();
 
-        // 省内存档：幕外页保持拆台，等真要换过去时 ArmBack 再架（多开一条就是多一份解码面）
-        if (!SinglePipeline)
+        if (!_poolEnabled)
         {
-            _back.Resume();
-            _backTornDown = false;
+            // 省内存档：幕外页保持拆台，等真要换过去时 ArmBack 再架（多开一条就是多一份解码面）
+            if (!SinglePipeline)
+            {
+                _back.Resume();
+                _backTornDown = false;
+            }
+        }
+        else
+        {
+            // 池化档：后台页等 PrepareBack 分到槽再 Resume，免得它先按旧条目白装一遍
+            _backTornDown = true;
+            _back.Standby = true;
         }
 
         DispatcherQueue.TryEnqueue(() =>
@@ -431,6 +514,11 @@ public sealed partial class ForYouPage : Page
             VideoItem? item = ViewModel.Current;
             if (_suspended || item is null || IsShowing(_front, item))
             {
+                if (!_suspended && _poolEnabled)
+                {
+                    SchedulePrepareBack(1, immediate: true);
+                }
+
                 return;
             }
 
@@ -609,9 +697,22 @@ public sealed partial class ForYouPage : Page
             // 首条：没有旧页可滑，直接落位
             _started = true;
             _front.Standby = false;
+            if (_poolEnabled)
+            {
+                EnsureFrontSlotForCurrent("首条");
+            }
+
             _front.Bind(ToEntry(item));
             ((TranslateTransform)_front.RenderTransform).Y = 0;
-            PrepareBack();
+            if (_poolEnabled)
+            {
+                SchedulePrepareBack(1, immediate: true);
+            }
+            else
+            {
+                PrepareBack();
+            }
+
             return;
         }
 
@@ -680,14 +781,22 @@ public sealed partial class ForYouPage : Page
     private void SwitchTo(VideoItem item)
     {
         int direction = _direction;
-
-        // 手一动就把扫描/待装都掐掉：台下那台要立刻转去装用户真正要的那一条。
-        CancelCurtainScan();
+        _lastDirection = direction;
         _prepareBackDelay?.Stop();
+        _switchStartedMs = Environment.TickCount64;
+        _switchTargetId = item.Id;
 
-        // 省内存档下幕外页多半是拆台态：ArmBack 会先 Bind 把条目落定、再 Resume 让它按新条目装载。
-        // 默认档下它装着同一条时 IsShowing 为真，Bind 与 Resume 都是空转。
-        ArmBack(item);
+        if (_poolEnabled)
+        {
+            // 槽位池：先把要来那条的会话接到幕外页（已经预载好的直接接管，没有就现领/现装）。
+            PrepareIncomingForSwitch(item, direction);
+        }
+        else
+        {
+            // 省内存档下幕外页多半是拆台态：ArmBack 会先 Bind 把条目落定、再 Resume 让它按新条目装载。
+            // 默认档下它装着同一条时 IsShowing 为真，Bind 与 Resume 都是空转。
+            ArmBack(item);
+        }
 
         ParkBack(direction);
 
@@ -769,17 +878,54 @@ public sealed partial class ForYouPage : Page
         outgoing.Visibility = Visibility.Visible;
         ((TranslateTransform)outgoing.RenderTransform).Y = 0;
 
+        StageSlot? oldFrontSlot = _frontSlot;
+        StageSlot? oldBackSlot = _backSlot;
         (_front, _back) = (incoming, outgoing);
 
-        // 旧页必须先挪回台下：ParkBack 原本在 PrepareBack 里，而下面把预载延后了 800ms——
-        // 不先挪走的话它会在 y=0 和前台叠着，屏幕上就是两层画面（文字重影）。
-        ParkBack(1);
+        if (_poolEnabled)
+        {
+            // 换台后槽的角色也跟着换：新前台接住幕外页那枚，旧前台那枚落到幕后。
+            _frontSlot = oldBackSlot;
+            _backSlot = oldFrontSlot;
 
-        // 再延后给台下装下一条：前台刚起播，抢这一下会卡 200~400ms（实测出画卡顿）。
-        _prepareBackDelay!.Stop();
-        _prepareBackDelay.Start();
+            // 角色要当场对齐，不能等 800ms 后的 PrepareBack：那段时间里旧前台
+            // 还挂着 Current，审计日志会出现两枚 Current，压力降级也不敢动它。
+            if (_frontSlot is { } newFrontSlot)
+            {
+                newFrontSlot.Role = StageSlotRole.Current;
+            }
 
-        LogSwitchMemory();
+            if (_backSlot is { } newBackSlot && !ReferenceEquals(newBackSlot, _frontSlot))
+            {
+                newBackSlot.Role = _lastDirection >= 0 ? StageSlotRole.Behind : StageSlotRole.Ahead;
+            }
+
+            // 旧页必须先挪回台下：不先挪走的话它会在 y=0 和前台叠着，屏幕上就是两层画面。
+            ParkBack(1);
+
+            if (_pool is { Capacity: <= 1 })
+            {
+                // 一条管线：台前那枚是唯一的会话，换台后要从旧页挪到新页再装这条（黑幕过渡）。
+                MoveSingleSlotToFront(ViewModel.Current);
+                _pool!.Trim();   // 档位/实验口径若把容量压到 1，多出来的槽在这里真释放
+            }
+            else
+            {
+                SchedulePrepareBack(_lastDirection);
+            }
+        }
+        else
+        {
+            ParkBack(1);
+            PrepareBack();
+        }
+
+        // 预载好的那一发在滑页开始前就揭了幕（页当时还是幕外页，OnStageRevealed 不认）。
+        // 换到台前之后按它记下的时刻补一行，三档的「首帧已 Present」才有同一把尺子。
+        if (_front.LastRevealTick >= _switchStartedMs)
+        {
+            TryLogSwitchReveal(_front, _front.LastRevealWhy, _front.LastRevealHeldMs, _front.LastRevealTick);
+        }
 
         // 刻度条钉在页面上，两张页轮流上场：落位之后按新前台那一页的清屏档重摆一次
         // （幕外页留的是它上次上场的旧档，那一发事件不该说话）。
@@ -792,29 +938,18 @@ public sealed partial class ForYouPage : Page
         ApplyDeferred();
     }
 
-    /// <summary>
-    /// 每次切台把「私有/工作集/线程/句柄」记一行：这一轮排查内存增长就是靠它看斜率的。
-    /// 便宜（一次 Process.Refresh），留着也不碍事。
-    /// </summary>
-    private static void LogSwitchMemory()
-    {
-        try
-        {
-            using System.Diagnostics.Process me = System.Diagnostics.Process.GetCurrentProcess();
-            me.Refresh();
-            MfLog.Write($"mem: 切台后 · 私有 {me.PrivateMemorySize64 / 1048576}MB"
-                + $" · 工作集 {me.WorkingSet64 / 1048576}MB"
-                + $" · 线程 {me.Threads.Count} · 句柄 {me.HandleCount}");
-        }
-        catch (Exception e)
-        {
-            MfLog.Write("mem: 切台后取样失败 " + e.GetType().Name);
-        }
-    }
-
     /// <summary>幕外那条去装列表里的下一条，静音起播预热；没有下一条就空着停在台下。</summary>
-    private void PrepareBack()
+    private void PrepareBack() => PrepareBack(_lastDirection);
+
+    private void PrepareBack(int direction)
     {
+        _lastDirection = direction;
+        if (_poolEnabled)
+        {
+            PreparePoolBack(direction);
+            return;
+        }
+
         // 省内存档：幕外那页不留管线（实测见 HANDOVER §91——那份内存只能靠"别开第二条"省）
         if (SinglePipeline)
         {
@@ -828,11 +963,27 @@ public sealed partial class ForYouPage : Page
         {
             _back.Standby = true;
             _back.Bind(ToEntry(next));
-            RequestCurtainFrame(next);
         }
 
-        StartCurtainScan();
         ParkBack(1);
+    }
+
+    /// <summary>
+    /// 换台后的预载延时：前台刚起播那一秒正在 restart + 开音频设备，
+    /// 这时候再给后台 loadfile 一条新源，实测会把前台的出画顶出 200~400ms 的卡顿。
+    /// <c>WDY_PREPARE_BACK_MS</c> 可做 A/B（0＝不延后）。
+    /// </summary>
+    private void SchedulePrepareBack(int direction, bool immediate = false)
+    {
+        _lastDirection = direction;
+        if (immediate || _prepareBackDelay is null)
+        {
+            PrepareBack(direction);
+            return;
+        }
+
+        _prepareBackDelay.Stop();
+        _prepareBackDelay.Start();
     }
 
     /// <summary>
@@ -852,8 +1003,6 @@ public sealed partial class ForYouPage : Page
             _backTornDown = false;
             _back.Resume();
         }
-
-        RequestCurtainFrame(item);
     }
 
     /// <summary>
@@ -868,154 +1017,11 @@ public sealed partial class ForYouPage : Page
             _back.Bind(ToEntry(item));
         }
 
-        // 预览只挂画面不架管线，但幕布帧可以照抓——滑上来那一下看到的就是它自己的首帧。
-        RequestCurtainFrame(item);
-    }
-
-    /// <summary>命中缓存就把它铺到还挂着这一条的页上；没有就等台下那台出帧时抓。</summary>
-    private void RequestCurtainFrame(VideoItem item)
-    {
-        if (MemoryHost.CurtainDepth == 0)
+        if (_poolEnabled && _backSlot is { Disposed: false } slot)
         {
-            return;   // 省内存档：一张幕布都不铺
-        }
-
-        if (_curtains.TryGetValue(item.Id, out CurtainFrame? ready))
-        {
-            ApplyCurtainFrame(ready);
-        }
-    }
-
-    /// <summary>
-    /// 台下那页出了一帧（UI 线程）：这一帧就是它的幕布位图，抓一张收着。
-    /// 抓取只在「台下」做——台上那页正对着用户，没有理由为它再拷一次显存。
-    /// </summary>
-    private void OnStageFramePresented(VideoPage stage, string url)
-    {
-        if (!ReferenceEquals(stage, _back) || url.Length == 0)
-        {
-            return;
-        }
-
-        // 不要在这一拍里读回显存：此刻前台正在出它的第一帧，Map 会把 GPU 整条管线等住。
-        // 推到下一轮消息里做，画面先过完这一帧再说。
-        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
-        {
-            if (ReferenceEquals(stage, _back) && stage.TryCaptureCurtainFrame(out CurtainFrame? frame) && frame is not null)
-            {
-                Remember(frame);
-            }
-        });
-    }
-
-    private void Remember(CurtainFrame frame)
-    {
-        _curtains[frame.ItemId] = frame;
-        _curtainOrder.Remove(frame.ItemId);
-        _curtainOrder.Add(frame.ItemId);
-        while (_curtainOrder.Count > 10)
-        {
-            _curtains.Remove(_curtainOrder[0]);
-            _curtainOrder.RemoveAt(0);
-        }
-
-        MfLog.Write($"幕布: 抓到首帧 · {frame.GrabWidth}x{frame.GrabHeight} ← {frame.VideoWidth}x{frame.VideoHeight}"
-            + $" · 缓存 {_curtains.Count} 张 · id={frame.ItemId[^Math.Min(6, frame.ItemId.Length)..]} · 来自台下管线");
-
-        // 用户可能已经滑到这一条了：位图晚到也补上
-        ApplyCurtainFrame(frame);
-    }
-
-    /// <summary>换台后先让前台把首帧与缓冲吃稳，再让扫描器动手——它在软解，抢 CPU 会让起播卡一下。</summary>
-    private static readonly TimeSpan ScanDelay = TimeSpan.FromMilliseconds(2000);
-
-    private DispatcherQueueTimer? _scanDelay;
-
-    /// <summary>
-    /// 换台后延后一小段再给台下装下一条。刚换过去那一秒前台正在起播（restart + 音频设备），
-    /// 这时同时 loadfile 一条新源，实测会把前台的出画顶出 200~400ms 的卡顿。
-    /// 下一条只要在用户再次滑动之前装好就行，不必抢这一下。
-    /// </summary>
-    private DispatcherQueueTimer? _prepareBackDelay;
-
-    /// <summary>
-    /// 换台/离场：把扫描器和那发延时都停掉。扫描器跑在**自己的**管线上，
-    /// 掐掉只是省电，不会拖住台下那台（那一台照旧装着 n+1 待命）。
-    /// </summary>
-    private void CancelCurtainScan()
-    {
-        _scanDelay?.Stop();
-        _scanner.Cancel();
-    }
-
-    /// <summary>
-    /// 排「远景」：n+1 由台下那台自己出帧时抓（零成本，见 <see cref="OnStageFramePresented"/>），
-    /// 扫描器只管 n+2..n+depth。延后两秒才动手：起播那一秒最脆，别让软解去抢 CPU/带宽。
-    /// </summary>
-    private void StartCurtainScan()
-    {
-        CancelCurtainScan();
-
-        int depth = MemoryHost.CurtainDepth;
-        if (depth <= 1 || SinglePipeline)
-        {
-            return;   // 省内存档：一张都不铺，连扫描器都不惊动
-        }
-
-        if (_scanDelay is null)
-        {
-            _scanDelay = DispatcherQueue.CreateTimer();
-            _scanDelay.Interval = ScanDelay;
-            _scanDelay.IsRepeating = false;
-            _scanDelay.Tick += (_, _) =>
-            {
-                _scanDelay?.Stop();
-                QueueFarFrames(MemoryHost.CurtainDepth);
-            };
-        }
-
-        _scanDelay.Start();
-    }
-
-    private void QueueFarFrames(int depth)
-    {
-        var items = new List<(string ItemId, string Url, double StartSeconds)>(depth);
-        for (int offset = 2; offset <= depth; offset++)
-        {
-            VideoItem? item = ViewModel.ItemAt(offset);
-            if (item is null || item.PlayUrl.Length == 0)
-            {
-                break;
-            }
-
-            if (_curtains.ContainsKey(item.Id))
-            {
-                continue;
-            }
-
-            items.Add((item.Id, item.PlayUrl, 0));
-        }
-
-        if (items.Count == 0)
-        {
-            return;
-        }
-
-        MfLog.Write($"幕布: 排远景 {items.Count} 条 · depth={depth}");
-        _scanner.RequestBatch(items);
-    }
-
-    /// <summary>帧回来了（已在 UI 线程）：哪一页还挂着这条就交给哪一页，其余丢弃。</summary>
-    private void ApplyCurtainFrame(CurtainFrame frame)
-    {
-        if (string.Equals(_front.ItemId, frame.ItemId, StringComparison.Ordinal))
-        {
-            _front.ShowCurtainFrame(frame);
-        }
-
-        if (string.Equals(_back.ItemId, frame.ItemId, StringComparison.Ordinal))
-        {
-            _back.ShowCurtainFrame(frame);
+            // 拖拽预览挂上去的那条，账也跟着改：否则下一拍会按旧 id 找槽、重复开一条。
+            slot.ItemId = item.Id;
+            slot.Url = item.PlayUrl;
         }
     }
 
@@ -1030,6 +1036,587 @@ public sealed partial class ForYouPage : Page
         _back.Standby = true;
         _back.Suspend();
         _backTornDown = true;
+    }
+
+    // ===== 槽位池（推荐页专用） =====
+
+    /// <summary>这条条目要不要一条视频管线（图文帖/文章不要）。</summary>
+    private static bool NeedsVideo(VideoItem item) =>
+        item.PlayUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase);
+
+    private static bool SlotHas(StageSlot? slot, string? itemId) =>
+        slot is not null && itemId is { Length: > 0 }
+        && string.Equals(slot.ItemId, itemId, StringComparison.Ordinal);
+
+    private static string SlotItem(VideoItem item) =>
+        item.Id.Length > 6 ? "…" + item.Id[^6..] : item.Id;
+
+    /// <summary>某个槽换到前台/幕后之后，别再让「上一条」那本账指着它。</summary>
+    private void ForgetSpareIf(StageSlot slot)
+    {
+        if (ReferenceEquals(_spareSlot, slot))
+        {
+            _spareSlot = null;
+        }
+    }
+
+    /// <summary>
+    /// 换台揭幕：从发起换台到当前条有效帧真正上屏的墙钟时间（三档 p50/p95 的原始读数）。
+    /// 只认台前页、只认这一次的目标条目；拆台时的「揭」不算数。
+    /// </summary>
+    private void OnStageRevealed(VideoPage page, string why, long heldMs)
+    {
+        if (!ReferenceEquals(page, _front) || _switchTargetId.Length == 0)
+        {
+            return;
+        }
+
+        TryLogSwitchReveal(page, why, heldMs, Environment.TickCount64);
+    }
+
+    /// <summary>
+    /// 落一行换台出画：只认「这次要换到的条目」「台前那一页」「不是拆台时揭的幕」。
+    /// 预载好的那一发往往在滑页开始前就揭了（页还没换到前台），所以 FinishSwitch 换完页也要来对一次。
+    /// </summary>
+    private void TryLogSwitchReveal(VideoPage page, string why, long heldMs, long revealTick)
+    {
+        if (_switchTargetId.Length == 0 || !ReferenceEquals(page, _front)
+            || string.Equals(why, "拆台", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (!string.Equals(page.ItemId, _switchTargetId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        long total = Math.Max(0, revealTick - _switchStartedMs);
+        MfLog.Write($"slot: 换台出画 {total}ms · 揭幕={why} · 幕布 {heldMs}ms"
+            + $" · 目标={_switchTargetId[^Math.Min(6, _switchTargetId.Length)..]}"
+            + $" · 会话 {_pool?.Count ?? 0}/{_pool?.Capacity ?? 0}");
+        _switchTargetId = string.Empty;
+    }
+
+    /// <summary>台前页保证有一枚会话：没有就领一枚接上（首条/回场）。</summary>
+    private void EnsureFrontSlotForCurrent(string why)
+    {
+        StageSlotPool? pool = _pool;
+        if (pool is null)
+        {
+            return;
+        }
+
+        VideoItem? current = ViewModel.Current;
+        StageSlot? slot = _frontSlot;
+        if (slot is null || slot.Disposed)
+        {
+            slot = pool.FindByItem(current?.Id ?? string.Empty) ?? pool.Acquire(why);
+            if (slot is null)
+            {
+                MfLog.Write("slot: 前台领不到会话 · " + why);
+                return;
+            }
+
+            _frontSlot = slot;
+        }
+
+        // 先把这枚槽「装的是哪条」记上再接页：AttachBackend 只会在页要放的流
+        // 与槽一致时补装，否则会把回滑要用的上一条冲掉。
+        if (current is not null)
+        {
+            slot.ItemId = current.Id;
+            slot.Url = current.PlayUrl;
+        }
+
+        if (!ReferenceEquals(slot.Page, _front) || !_front.HasBackend)
+        {
+            pool.AttachSlotToPage(slot, _front);
+        }
+
+        slot.Role = StageSlotRole.Current;
+        if (ReferenceEquals(_backSlot, slot))
+        {
+            _backSlot = null;
+        }
+
+        ForgetSpareIf(slot);
+
+        MfLog.Write($"slot: 前台就位 · {pool.Describe()} · {why}");
+    }
+
+    /// <summary>
+    /// 换台前把目标条目的会话接到幕外页：优先拿已经预载好的槽（直接滑），
+    /// 没有再拿幕外页手上那枚/空槽现装（黑幕过渡）。只换出画口，不重开文件。
+    /// </summary>
+    private void PrepareIncomingForSwitch(VideoItem item, int direction)
+    {
+        StageSlotPool pool = _pool!;
+
+        if (_back.IsPinnedToMini)
+        {
+            // 旧台前页开着小窗：这一枚会话还在小窗里出声，不能被换台抽走。
+            // 不接会话、也不暂停它；等小窗关掉、下一轮换台再走正常路。
+            MfLog.Write("slot: 幕外页被小窗接管，这一发换台不抢会话 · " + SlotItem(item));
+            _backTornDown = _back.IsTornDown;
+            return;
+        }
+
+        _back.Standby = true;
+
+        if (pool.Capacity <= 1)
+        {
+            // 一条管线：幕外页先只挂画面（封面/文案），会话等滑完再从旧页挪过来（见 MoveSingleSlotToFront）。
+            // 拆台页先回场再 Bind：这样 Load 会走「池化页暂无会话」的推迟分支，把封面幕布铺出来，
+            // 滑动过程中看到的不是一块空白。真正的 loadfile 发生在会话搬过来之后。
+            if (_back.IsTornDown)
+            {
+                _back.Resume();
+            }
+
+            if (!IsShowing(_back, item))
+            {
+                _back.Bind(ToEntry(item));
+            }
+
+            _backTornDown = _back.IsTornDown;
+            return;
+        }
+
+        if (!NeedsVideo(item))
+        {
+            // 图文帖/文章不占 mpv 会话：直接挂到幕外页，拆台态就回场让它按图文层装载。
+            if (!IsShowing(_back, item))
+            {
+                _back.Bind(ToEntry(item));
+            }
+
+            if (_back.IsTornDown)
+            {
+                _back.Resume();
+            }
+
+            _backTornDown = false;
+            return;
+        }
+
+        StageSlot? target = pool.FindByItem(item.Id);
+        if (ReferenceEquals(target, _frontSlot))
+        {
+            target = null;
+        }
+
+        if (target is null)
+        {
+            target = _backSlot ?? _spareSlot ?? pool.FindSlotOtherThan(_frontSlot);
+            if (target is null)
+            {
+                target = pool.Acquire("换台补槽");
+            }
+        }
+
+        if (target is null)
+        {
+            MfLog.Write("slot: 换台时没有可用会话，幕外页先空着 · " + SlotItem(item));
+            if (!IsShowing(_back, item))
+            {
+                _back.Bind(ToEntry(item));
+            }
+
+            return;
+        }
+
+        bool wasTorn = _back.IsTornDown;
+
+        // 幕外页原来那枚不用的槽先摘下（容量 3 时它能充当上一条）。
+        if (_backSlot is not null && !ReferenceEquals(_backSlot, target))
+        {
+            if (!wasTorn && _back.HasBackend)
+            {
+                _back.ParkForSlotMove();
+                wasTorn = true;
+            }
+
+            pool.DetachFromPage(_backSlot);
+            pool.ParkDetached(_backSlot);
+            if (SlotHas(_backSlot, ViewModel.ItemAt(-direction)?.Id))
+            {
+                _spareSlot = _backSlot;
+            }
+            else
+            {
+                ForgetSpareIf(_backSlot);
+            }
+
+            _backSlot = null;
+        }
+
+        if (!ReferenceEquals(target.Page, _back) || !_back.HasBackend)
+        {
+            if (!wasTorn)
+            {
+                // 幕外页要先停放：哪怕它现在只是一页图文（没有会话），也要把图文的计时/轮播收干净。
+                _back.ParkForSlotMove();
+                wasTorn = true;
+            }
+
+            target.ItemId = item.Id;
+            target.Url = item.PlayUrl;
+            pool.AttachSlotToPage(target, _back);
+        }
+
+        _backSlot = target;
+        ForgetSpareIf(target);
+        target.Role = StageSlotRole.Ahead;
+        target.ItemId = item.Id;
+        target.Url = item.PlayUrl;
+
+        if (!IsShowing(_back, item))
+        {
+            _back.Bind(ToEntry(item));
+        }
+
+        if (wasTorn)
+        {
+            _back.Resume();
+        }
+
+        _backTornDown = _back.IsTornDown;
+        MfLog.Write($"slot: 幕外页装 {SlotItem(item)} · {pool.Describe()}");
+    }
+
+    /// <summary>
+    /// 一条管线（容量 1）换台：滑完之后把唯一那枚会话从旧页摘下来、接到新页，
+    /// 再按新条目 loadfile（黑幕遮住装载）。旧页在滑动期间还保持画面，不会中途变黑。
+    /// </summary>
+    private void MoveSingleSlotToFront(VideoItem? current)
+    {
+        StageSlotPool? pool = _pool;
+        if (pool is null || current is null)
+        {
+            return;
+        }
+
+        StageSlot? slot = _frontSlot;
+        if (slot is null || slot.Disposed)
+        {
+            slot = pool.FindByItem(current.Id);
+
+            // 容量 1：换完台后 _frontSlot 已被 swap 成 null，唯一那枚会话挂在
+            // 旧台前页上（现在落在 _backSlot）。必须先认它，不能指望 Acquire
+            // 从「当前在播」的那枚里再抢一条。
+            if (slot is null && _backSlot is { Disposed: false } backSlot)
+            {
+                slot = backSlot;
+            }
+
+            if (slot is null)
+            {
+                slot = pool.Acquire("换台补槽");
+            }
+
+            if (slot is null)
+            {
+                MfLog.Write($"slot: 单槽换台没有会话可搬 · 池内 {pool.Count}/{pool.Capacity} · {pool.Describe()}");
+                return;
+            }
+
+            _frontSlot = slot;
+        }
+
+        VideoPage outgoing = _back;   // 已经换过 _front/_back：旧台前页现在是幕外页
+        if (outgoing.IsPinnedToMini)
+        {
+            MfLog.Write("slot: 旧页被小窗接管，单槽不搬（这一发换台跳过）");
+            return;
+        }
+
+        if (!outgoing.IsTornDown)
+        {
+            outgoing.ParkForSlotMove();
+        }
+
+        slot.ItemId = current.Id;
+        slot.Url = current.PlayUrl;
+        pool.DetachFromPage(slot);
+        pool.AttachSlotToPage(slot, _front);
+        slot.Role = StageSlotRole.Current;
+        _frontSlot = slot;
+        _backSlot = null;
+        _spareSlot = null;
+        _backTornDown = true;
+        _back.Standby = true;
+
+        if (_front.IsTornDown)
+        {
+            _front.Resume();
+        }
+        else if (!IsShowing(_front, current))
+        {
+            _front.Bind(ToEntry(current));
+        }
+
+        MfLog.Write($"slot: 单槽搬到台前 · {pool.Describe()}");
+    }
+
+    /// <summary>
+    /// 池化档的后台页预载：把「轮转方向上的下一条」放进幕外页，把「上一条」暂停留在一枚空槽里。
+    /// 容量 2 只做前者；容量 3 两者都做；压力上来先丢上一条，再停下一条。
+    /// </summary>
+    private void PreparePoolBack(int direction)
+    {
+        StageSlotPool pool = _pool!;
+        if (_frontSlot?.Disposed == true)
+        {
+            _frontSlot = null;
+        }
+
+        if (_backSlot?.Disposed == true)
+        {
+            _backSlot = null;
+        }
+
+        if (_spareSlot?.Disposed == true)
+        {
+            _spareSlot = null;
+        }
+
+        VideoItem? current = ViewModel.Current;
+        if (current is null)
+        {
+            return;
+        }
+
+        EnsureFrontSlotForCurrent("准备下一条");
+
+        if (_back.IsPinnedToMini)
+        {
+            MfLog.Write("slot: 幕外页被小窗接管，后台预载暂停");
+            return;
+        }
+
+        int capacity = pool.Capacity;
+        if (capacity <= 1)
+        {
+            if (_backSlot is not null)
+            {
+                _back.Standby = true;
+                if (!_back.IsTornDown)
+                {
+                    _back.ParkForSlotMove();
+                }
+
+                pool.DetachFromPage(_backSlot);
+                pool.ParkDetached(_backSlot);
+                ForgetSpareIf(_backSlot);
+                _backSlot = null;
+                _spareSlot = null;   // 容量 1 不保留上一条
+                pool.Trim();   // 放下来之后再压一次，把多出来的会话真释放掉
+            }
+
+            StopBackPage();
+            return;
+        }
+
+        VideoItem? ahead = ViewModel.ItemAt(direction);
+        VideoItem? behind = capacity >= 3 ? ViewModel.ItemAt(-direction) : null;
+        bool aheadVideo = ahead is not null && NeedsVideo(ahead);
+        bool behindVideo = behind is not null && NeedsVideo(behind);
+
+        StageSlot? aheadSlot = null;
+
+        if (!aheadVideo)
+        {
+            // 没有下一条（或图文帖）：幕外页不占会话；手里那枚若正好是上一条就留着。
+            if (_backSlot is not null)
+            {
+                if (!_back.IsTornDown)
+                {
+                    _back.Standby = true;
+                    _back.ParkForSlotMove();
+                }
+
+                pool.DetachFromPage(_backSlot);
+                pool.ParkDetached(_backSlot);
+                if (behindVideo && SlotHas(_backSlot, behind!.Id))
+                {
+                    _backSlot.Role = StageSlotRole.Behind;
+                    _spareSlot = _backSlot;
+                }
+                else
+                {
+                    ForgetSpareIf(_backSlot);
+                }
+
+                _backSlot = null;
+            }
+
+            if (ahead is not null)
+            {
+                // 图文/文章：不需要会话也能预装（图先解出来，轮到它时不用现等）。
+                _back.Standby = true;
+                if (!IsShowing(_back, ahead))
+                {
+                    _back.Bind(ToEntry(ahead));
+                }
+
+                if (_back.IsTornDown)
+                {
+                    _back.Resume();
+                }
+
+                _backTornDown = false;
+                ParkBack(1);
+            }
+            else
+            {
+                StopBackPage();
+            }
+        }
+        else
+        {
+            aheadSlot = pool.FindByItem(ahead!.Id);
+            if (ReferenceEquals(aheadSlot, _frontSlot))
+            {
+                aheadSlot = null;
+            }
+
+            bool backHoldsBehind = _backSlot is not null && behindVideo && SlotHas(_backSlot, behind!.Id);
+            if (aheadSlot is null)
+            {
+                aheadSlot = backHoldsBehind
+                    ? pool.FindSlotOtherThan(_frontSlot, _backSlot)
+                    : _backSlot ?? pool.FindSlotOtherThan(_frontSlot);
+                aheadSlot ??= pool.Acquire("下一条");
+            }
+
+            if (aheadSlot is null)
+            {
+                MfLog.Write("slot: 没有空槽给下一条，幕外页先空着");
+                StopBackPage();
+            }
+            else
+            {
+                bool wasTorn = _back.IsTornDown;
+                if (_backSlot is not null && !ReferenceEquals(_backSlot, aheadSlot))
+                {
+                    if (!wasTorn && _back.HasBackend)
+                    {
+                        _back.Standby = true;
+                        _back.ParkForSlotMove();
+                        wasTorn = true;
+                    }
+
+                    pool.DetachFromPage(_backSlot);
+                    pool.ParkDetached(_backSlot);
+                    if (behindVideo && SlotHas(_backSlot, behind!.Id))
+                    {
+                        _backSlot.Role = StageSlotRole.Behind;
+                        _spareSlot = _backSlot;
+                    }
+                    else
+                    {
+                        ForgetSpareIf(_backSlot);
+                    }
+
+                    _backSlot = null;
+                }
+
+                if (!ReferenceEquals(aheadSlot.Page, _back) || !_back.HasBackend)
+                {
+                    if (!wasTorn)
+                    {
+                        _back.ParkForSlotMove();
+                        wasTorn = true;
+                    }
+
+                    aheadSlot.ItemId = ahead!.Id;
+                    aheadSlot.Url = ahead.PlayUrl;
+                    pool.AttachSlotToPage(aheadSlot, _back);
+                }
+
+                _backSlot = aheadSlot;
+                ForgetSpareIf(aheadSlot);
+                aheadSlot.Role = StageSlotRole.Ahead;
+                aheadSlot.ItemId = ahead!.Id;
+                aheadSlot.Url = ahead.PlayUrl;
+                _back.Standby = true;
+
+                if (!IsShowing(_back, ahead))
+                {
+                    _back.Bind(ToEntry(ahead));
+                }
+
+                if (wasTorn)
+                {
+                    _back.Resume();
+                }
+
+                _backTornDown = _back.IsTornDown;
+                ParkBack(1);
+            }
+        }
+
+        // 上一条（容量 3）：暂停留在一枚槽里；没有会话就挂到预载面，把首帧先解出来。
+        if (behindVideo)
+        {
+            StageSlot? behindSlot = pool.FindByItem(behind!.Id);
+            if (ReferenceEquals(behindSlot, _frontSlot) || ReferenceEquals(behindSlot, aheadSlot))
+            {
+                behindSlot = null;
+            }
+
+            if (behindSlot is null)
+            {
+                behindSlot = pool.FindSlotOtherThan(_frontSlot, aheadSlot, _backSlot);
+                if (behindSlot is not null)
+                {
+                    pool.DetachFromPage(behindSlot);
+                    if (MemoryHost.StandbyPreload)
+                    {
+                        pool.ParkOnPreload(behindSlot);
+                        pool.Preload(behindSlot, behind.Id, behind.PlayUrl);
+                    }
+                    else
+                    {
+                        // 用户关了候场预加载：上一条只记在账上，不白开一条会话装它。
+                        pool.ParkDetached(behindSlot);
+                    }
+                }
+            }
+            else
+            {
+                pool.DetachFromPage(behindSlot);
+                pool.ParkDetached(behindSlot);
+            }
+
+            if (behindSlot is not null)
+            {
+                behindSlot.Role = StageSlotRole.Behind;
+                _spareSlot = behindSlot;
+            }
+        }
+        else if (_spareSlot is not null && !_spareSlot.Pinned)
+        {
+            pool.StopAndIdle(_spareSlot);
+            _spareSlot = null;
+        }
+
+        pool.StopExtraSlots(_frontSlot, aheadSlot, _spareSlot);
+        MfLog.Write($"slot: 重排 · 方向 {direction} · {pool.Describe()} · 现有 {pool.Count}/{pool.Capacity}");
+    }
+
+    /// <summary>幕外页收成拆台态，停在场下（没有可预载的条目时）。</summary>
+    private void StopBackPage()
+    {
+        _back.Standby = true;
+        if (!_back.IsTornDown)
+        {
+            _back.Suspend();
+        }
+
+        _backTornDown = true;
+        ParkBack(1);
     }
 
     /// <summary>
@@ -1056,6 +1643,12 @@ public sealed partial class ForYouPage : Page
     }
 
     private double Offset() => (Host.ActualHeight > 0 ? Host.ActualHeight : 640) + CardGap;
+
+    /// <summary><c>WDY_PREPARE_BACK_MS</c>：换台后延迟多久装下一条（0＝立刻）。</summary>
+    private static int ReadPrepareBackDelay() =>
+        int.TryParse(Environment.GetEnvironmentVariable("WDY_PREPARE_BACK_MS"), out int ms) && ms >= 0
+            ? ms
+            : 800;
 
     /// <summary>
     /// WinUI 3 没有 UWP 的 PointerWheelEventArgs，delta 要从 GetCurrentPoint 拿到的
@@ -1354,6 +1947,121 @@ public sealed partial class ForYouPage : Page
         {
             ApplyPaneLength();
         }
+        else if (e.PropertyName == nameof(ViewModels.AppSettingsViewModel.SelectedMemoryTier))
+        {
+            OnMemoryTierChanged();
+        }
+    }
+
+    /// <summary>设置页改了内存档：容量当场缩/放，手上的槽按「先上一条、再下一条」的顺序退。</summary>
+    private void OnMemoryTierChanged()
+    {
+        if (_poolEnabled && _pool is not null)
+        {
+            ApplyPoolCapacity(_pool.PressureCapacity(_pool.Capacity));
+        }
+    }
+
+    /// <summary>
+    /// 压力巡检：真实进程内存越线就立即退槽；回落要连续 5 拍（10 秒）才加回去，
+    /// 避免一次解码峰值把第三槽来回开关。顺序仍是「先上一条，再下一条」。
+    /// </summary>
+    private void GovernPoolPressure()
+    {
+        if (_suspended || !_started || _pool is null || _board is not null || _isDragging)
+        {
+            return;   // 滑页/拖拽中不动槽，免得把正在进场的那一页的会话挪走
+        }
+
+        int target = _pool.PressureCapacity(_pool.Capacity);
+        if (target < _pool.Capacity)
+        {
+            _pressureGrowTicks = 0;
+            if (++_pressureShrinkTicks >= 2)   // 越线 4 秒才退，瞬时峰值不动槽
+            {
+                _pressureShrinkTicks = 0;
+                ApplyPoolCapacity(target);
+            }
+        }
+        else if (target > _pool.Capacity)
+        {
+            _pressureShrinkTicks = 0;
+            if (++_pressureGrowTicks >= 5)   // 回落 10 秒才加
+            {
+                _pressureGrowTicks = 0;
+                ApplyPoolCapacity(target);
+            }
+        }
+        else
+        {
+            _pressureGrowTicks = 0;
+            _pressureShrinkTicks = 0;
+        }
+    }
+
+    /// <summary>把池容量落到 <paramref name="target"/>；缩小立即，放大后的填充交给 PrepareBack。</summary>
+    private void ApplyPoolCapacity(int target)
+    {
+        if (!_poolEnabled || _pool is null)
+        {
+            return;
+        }
+
+        if (_board is not null || _isDragging)
+        {
+            MfLog.Write("slot: 容量调整推迟（滑页/拖拽中）");
+            return;
+        }
+
+        target = Math.Clamp(target, 1, 3);
+        bool changed = target != _pool.Capacity || _pool.Count > target;
+        if (!changed)
+        {
+            return;
+        }
+
+        int before = _pool.Capacity;
+        _pool.SetCapacity(target);
+        MfLog.Write($"slot: 容量调整 · {before} → {_pool.Capacity} · 现有 {_pool.Count}/{_pool.Capacity} · 压力口径 {target}");
+
+        if (_spareSlot?.Disposed == true)
+        {
+            _spareSlot = null;
+        }
+
+        if (_backSlot?.Disposed == true)
+        {
+            _backSlot = null;
+        }
+
+        if (_suspended || !_started)
+        {
+            return;
+        }
+
+        if (_pool.Capacity <= 1)
+        {
+            if (_backSlot is not null)
+            {
+                _back.Standby = true;
+                if (!_back.IsTornDown)
+                {
+                    _back.ParkForSlotMove();
+                }
+
+                _pool.DetachFromPage(_backSlot);
+                _pool.ParkDetached(_backSlot);
+                ForgetSpareIf(_backSlot);
+                _backSlot = null;
+                _spareSlot = null;   // 容量 1 不保留上一条
+                _pool.Trim();
+            }
+
+            StopBackPage();
+            return;
+        }
+
+        PrepareBack(_lastDirection);
     }
 
     /// <summary>栏头那一行（头像 + 昵称）：还是原来那条路——用本页的 Frame 开主页。</summary>
@@ -1419,6 +2127,7 @@ public sealed partial class ForYouPage : Page
         _dragEdgeSign = 0;
         _endedWhileDragging = false;
         _wheelAccumulator = 0;
+        _prepareBackDelay?.Stop();   // 拖拽可能在预览另一条：别让后台预载跟手指抢那一页
         SetStageClip(true);
     }
 
@@ -1514,6 +2223,7 @@ public sealed partial class ForYouPage : Page
         int direction = _dragDirection;
         _dragDirection = 0;
         _dragEdgeSign = 0;
+        _prepareBackDelay?.Stop();
 
         MfLog.Write($"app: 拖拽结束 dir={direction} dy={dy:F0} v={e.VelocityY:F0} commit={commit}");
 
@@ -1557,10 +2267,25 @@ public sealed partial class ForYouPage : Page
         double page = Offset();
         var outgoing = _front;
         var incoming = _back;
-
-        // 拖拽预览只挂了条目、没架管线（省内存档），落位要真播了，这里补上回场
-        if (_backTornDown)
+        _lastDirection = direction;
+        _switchStartedMs = Environment.TickCount64;
+        if (ViewModel.ItemAt(direction) is { } dragTarget)
         {
+            _switchTargetId = dragTarget.Id;
+        }
+
+        if (_poolEnabled)
+        {
+            // 拖拽预览只挂了画面：落位要真播了，先把来条目的会话接到幕外页（预载好的直接接管）。
+            VideoItem? target = ViewModel.ItemAt(direction);
+            if (target is not null)
+            {
+                PrepareIncomingForSwitch(target, direction);
+            }
+        }
+        else if (_backTornDown)
+        {
+            // 拖拽预览只挂了条目、没架管线（省内存档），落位要真播了，这里补上回场
             _backTornDown = false;
             incoming.Resume();
         }
@@ -1696,6 +2421,12 @@ public sealed partial class ForYouPage : Page
         }
 
         ResumeEnded();
+
+        // 回弹/落位没换台：把拖拽开始前停掉的预载补回来（落位真换了台的话 SwitchTo 会自己排）。
+        if (_poolEnabled && !_suspended)
+        {
+            SchedulePrepareBack(_lastDirection);
+        }
     }
 
     /// <summary>把拖拽/动效期间推迟的那一条补上；返回是否真的起了一次换台。</summary>
