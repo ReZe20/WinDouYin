@@ -56,7 +56,24 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
         // 刻度条现在画在页面之外（宿主的 Host 上），它看不见舞台里的清屏那一档，
         // 所以清屏状态照其它舞台事件一样原样往上抛，由宿主拿去收/放自己那一列。
         Stage.ClearedChanged += (_, cleared) => ClearedChanged?.Invoke(this, cleared);
+        Stage.Revealed += (why, heldMs) =>
+        {
+            LastRevealTick = Environment.TickCount64;
+            LastRevealWhy = why;
+            LastRevealHeldMs = heldMs;
+            Revealed?.Invoke(why, heldMs);
+        };
     }
+
+    /// <summary>揭幕完成（换台出画计时用）：原因、幕布盖了多久。</summary>
+    public event Action<string, long>? Revealed;
+
+    /// <summary>最近一次揭幕的墙钟时刻/原因/幕布时长：换台收尾时判断「幕外页是不是已经出画了」。</summary>
+    public long LastRevealTick { get; private set; }
+
+    public string LastRevealWhy { get; private set; } = string.Empty;
+
+    public long LastRevealHeldMs { get; private set; }
 
     /// <summary>这一页装的是哪条；x:Bind 靠这里的 PropertyChanged 重新取值。</summary>
     public VideoEntry Entry
@@ -141,6 +158,38 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
 
     /// <summary>这一页正在放哪条的 id：宿主靠它避免把同一条重复装一次。</summary>
     public string ItemId => Stage.ItemId ?? string.Empty;
+
+    /// <summary>
+    /// 推荐页的槽位池模式：mpv 会话由池子按内存档位分配，本页不自己建。
+    /// 宿主在建页时设置一次；其它页面（关注/朋友/分享）保持 false，行为与以前一致。
+    /// </summary>
+    public bool UsePooledSlots
+    {
+        get => Stage.UsePooledSlots;
+        set => Stage.UsePooledSlots = value;
+    }
+
+    /// <summary>池子把一枚 mpv 会话接到本页（出画口一并换过去）。</summary>
+    public void AttachBackend(Controls.MpvStageBackend backend, string slotUrl = "") =>
+        Stage.AttachBackend(backend, slotUrl);
+
+    /// <summary>把会话从本页摘下，交给池子轮转（不销毁）。</summary>
+    public void DropBackend() => Stage.DropBackend();
+
+    /// <summary>停放：拆掉页面的计时器/订阅，但把会话与文件留在原处（池子轮转用）。</summary>
+    public void ParkForSlotMove() => Stage.ParkForSlotMove();
+
+    /// <summary>本页手上有没有 mpv 会话。</summary>
+    public bool HasBackend => Stage.HasBackend;
+
+    /// <summary>本页是不是拆台态（停放/离场）。</summary>
+    public bool IsTornDown => Stage.IsTornDown;
+
+    /// <summary>本页会话当前装载的地址（没会话时为空串）。</summary>
+    public string BackendUrl => Stage.BackendUrl;
+
+    /// <summary>会话是否被小窗接管（槽位绝不能抽走它）。</summary>
+    public bool IsPinnedToMini => Stage.IsPinnedToMini;
 
     /// <summary>
     /// 此刻台前那一页（全仓只有一处播放位）。系统热键不经过焦点与焦点树，只能从这里找播放对象：
@@ -350,25 +399,6 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
         StatusText = status;
         Entry = entry;
     }
-
-    /// <summary>
-    /// 宿主抓好了这一条自己的首帧：交给舞台当幕布（见 <c>Service.FrameScanner</c>）。
-    /// 页面只转发，不判断要不要显示——那本账在舞台里（按幕布地址认）。
-    /// </summary>
-    public void ShowCurtainFrame(Service.CurtainFrame? frame) => Stage.ShowCurtainFrame(frame);
-
-    /// <summary>舞台把「这一条的首帧已经上画布」报上来（幕布位图由宿主抓，见 FrameScanner 的继任者）。</summary>
-    public event Action<string>? FramePresented
-    {
-        add => Stage.FramePresented += value;
-        remove => Stage.FramePresented -= value;
-    }
-
-    /// <summary>这一条的首帧是否已经在画布上。</summary>
-    public bool HasPresentedFrame => Stage.HasPresentedFrame;
-
-    /// <summary>把当前这一帧读回成幕布位图（只在 UI 线程、只在出过帧时有效）。</summary>
-    public bool TryCaptureCurtainFrame(out Service.CurtainFrame? frame) => Stage.TryCaptureCurtainFrame(out frame);
 
     /// <summary>来源评论按 cid 置顶到评论列表（分享卡详情/@通知用）；条目 id 一起带上，等 ItemId 落位后不被换条清掉。</summary>
     public void SetPinnedComment(string commentId, string author, string text, string imageUrl, string authorSecUid = "") =>
