@@ -3,6 +3,7 @@ using WinDouYin.Contracts;
 using WinDouYin.Controls;
 using WinDouYin.Service;
 using System.ComponentModel;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -115,6 +116,15 @@ public sealed partial class ForYouPage : Page
         // n+1 的幕布帧：台下那页一出首帧就地读回一张（零成本，帧就是它要播的那张）
         PageA.FramePresented += url => OnStageFramePresented(PageA, url);
         PageB.FramePresented += url => OnStageFramePresented(PageB, url);
+
+        _prepareBackDelay = DispatcherQueue.CreateTimer();
+        _prepareBackDelay.Interval = TimeSpan.FromMilliseconds(800);
+        _prepareBackDelay.IsRepeating = false;
+        _prepareBackDelay.Tick += (_, _) =>
+        {
+            _prepareBackDelay?.Stop();
+            PrepareBack();
+        };
 
         // n+2 以后的远景：一条独立的后台管线（挂在 UI 队列上做 GL/D3D）
         _scanner = new FrameScanner(DispatcherQueue);
@@ -671,9 +681,9 @@ public sealed partial class ForYouPage : Page
     {
         int direction = _direction;
 
-        // 手一动就把扫描掐掉：台下那台要立刻转去装用户真正要的那一条，
-        // 不能还耗在「往后第三条」上。
+        // 手一动就把扫描/待装都掐掉：台下那台要立刻转去装用户真正要的那一条。
         CancelCurtainScan();
+        _prepareBackDelay?.Stop();
 
         // 省内存档下幕外页多半是拆台态：ArmBack 会先 Bind 把条目落定、再 Resume 让它按新条目装载。
         // 默认档下它装着同一条时 IsShowing 为真，Bind 与 Resume 都是空转。
@@ -760,7 +770,10 @@ public sealed partial class ForYouPage : Page
         ((TranslateTransform)outgoing.RenderTransform).Y = 0;
 
         (_front, _back) = (incoming, outgoing);
-        PrepareBack();
+
+        // 别在这一拍就 loadfile 下一条：前台刚起播，抢这一下会卡 200~400ms（实测出画卡顿）。
+        _prepareBackDelay!.Stop();
+        _prepareBackDelay.Start();
 
         LogSwitchMemory();
 
@@ -880,12 +893,15 @@ public sealed partial class ForYouPage : Page
             return;
         }
 
-        if (stage.TryCaptureCurtainFrame(out CurtainFrame? frame) && frame is not null)
+        // 不要在这一拍里读回显存：此刻前台正在出它的第一帧，Map 会把 GPU 整条管线等住。
+        // 推到下一轮消息里做，画面先过完这一帧再说。
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
-            Remember(frame);
-        }
-
-
+            if (ReferenceEquals(stage, _back) && stage.TryCaptureCurtainFrame(out CurtainFrame? frame) && frame is not null)
+            {
+                Remember(frame);
+            }
+        });
     }
 
     private void Remember(CurtainFrame frame)
@@ -906,26 +922,59 @@ public sealed partial class ForYouPage : Page
         ApplyCurtainFrame(frame);
     }
 
+    /// <summary>换台后先让前台把首帧与缓冲吃稳，再让扫描器动手——它在软解，抢 CPU 会让起播卡一下。</summary>
+    private static readonly TimeSpan ScanDelay = TimeSpan.FromMilliseconds(2000);
+
+    private DispatcherQueueTimer? _scanDelay;
+
     /// <summary>
-    /// 换台/离场：让扫描器把手里的远景作废。它跑在**自己的**管线上，
+    /// 换台后延后一小段再给台下装下一条。刚换过去那一秒前台正在起播（restart + 音频设备），
+    /// 这时同时 loadfile 一条新源，实测会把前台的出画顶出 200~400ms 的卡顿。
+    /// 下一条只要在用户再次滑动之前装好就行，不必抢这一下。
+    /// </summary>
+    private DispatcherQueueTimer? _prepareBackDelay;
+
+    /// <summary>
+    /// 换台/离场：把扫描器和那发延时都停掉。扫描器跑在**自己的**管线上，
     /// 掐掉只是省电，不会拖住台下那台（那一台照旧装着 n+1 待命）。
     /// </summary>
-    private void CancelCurtainScan() => _scanner.Cancel();
+    private void CancelCurtainScan()
+    {
+        _scanDelay?.Stop();
+        _scanner.Cancel();
+    }
 
     /// <summary>
     /// 排「远景」：n+1 由台下那台自己出帧时抓（零成本，见 <see cref="OnStageFramePresented"/>），
-    /// 扫描器只管 n+2..n+depth。这样换台永远是「已在播的那一帧推上来」，
-    /// 而连跳两格时也有位图兜着。档位决定 depth：省内存 0 / 均衡 3 / 宽松 5。
+    /// 扫描器只管 n+2..n+depth。延后两秒才动手：起播那一秒最脆，别让软解去抢 CPU/带宽。
     /// </summary>
     private void StartCurtainScan()
     {
+        CancelCurtainScan();
+
         int depth = MemoryHost.CurtainDepth;
         if (depth <= 1 || SinglePipeline)
         {
-            _scanner.Cancel();   // 省内存档：一张都不铺，连扫描器都不惊动
-            return;
+            return;   // 省内存档：一张都不铺，连扫描器都不惊动
         }
 
+        if (_scanDelay is null)
+        {
+            _scanDelay = DispatcherQueue.CreateTimer();
+            _scanDelay.Interval = ScanDelay;
+            _scanDelay.IsRepeating = false;
+            _scanDelay.Tick += (_, _) =>
+            {
+                _scanDelay?.Stop();
+                QueueFarFrames(MemoryHost.CurtainDepth);
+            };
+        }
+
+        _scanDelay.Start();
+    }
+
+    private void QueueFarFrames(int depth)
+    {
         var items = new List<(string ItemId, string Url, double StartSeconds)>(depth);
         for (int offset = 2; offset <= depth; offset++)
         {
@@ -945,7 +994,6 @@ public sealed partial class ForYouPage : Page
 
         if (items.Count == 0)
         {
-            _scanner.Cancel();
             return;
         }
 
