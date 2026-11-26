@@ -474,9 +474,10 @@ public sealed class FrameScanner : IDisposable
     }
 
     private static MpvClient CreateClient() => new(MpvOptions.Headless(audio: false, video: true)
-        // **软解**。硬解要跟出画口共用 ANGLE 的 D3D11 设备走 d3d11-egl 互操作，两套 mpv 会话
-        // 在同一张 device 上同时出画，实测会在 mpv render 里 0xC0000005（TryDraw → RenderContextRender）。
-        // 幕布只要一张静止帧，软解一帧几十毫秒，这笔 CPU 换掉整条崩溃路径很划算。
+        // **软解，而且必须软解**。2026-11-26 又试了一次硬解（d3d11va + d3d11-egl 互操作）：
+        // 即使所有 GL/D3D 调用都已经回到 UI 线程，切一次台进程就原生崩掉（事件日志里连托管
+        // 异常都没有）。两套 mpv 会话在同一张 ANGLE device 上同时走硬件互操作这条路走不通，
+        // 所以扫描器只能软解；它的 CPU 影响靠「延后 2 秒 + 单线程 + 跳去块滤波」压。
         .Set("hwdec", "no")
         // 软解本来就是「让出 GPU」，但不能把前台那条的 CPU 也抢了：
         // 单线程 + 跳过去块滤波/快速解码，对一张 480 宽的缩略图看不出差别，

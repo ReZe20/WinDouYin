@@ -771,7 +771,11 @@ public sealed partial class ForYouPage : Page
 
         (_front, _back) = (incoming, outgoing);
 
-        // 别在这一拍就 loadfile 下一条：前台刚起播，抢这一下会卡 200~400ms（实测出画卡顿）。
+        // 旧页必须先挪回台下：ParkBack 原本在 PrepareBack 里，而下面把预载延后了 800ms——
+        // 不先挪走的话它会在 y=0 和前台叠着，屏幕上就是两层画面（文字重影）。
+        ParkBack(1);
+
+        // 再延后给台下装下一条：前台刚起播，抢这一下会卡 200~400ms（实测出画卡顿）。
         _prepareBackDelay!.Stop();
         _prepareBackDelay.Start();
 
