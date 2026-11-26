@@ -351,6 +351,12 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
         Entry = entry;
     }
 
+    /// <summary>
+    /// 宿主抓好了这一条自己的首帧：交给舞台当幕布（见 <c>Service.FrameScanner</c>）。
+    /// 页面只转发，不判断要不要显示——那本账在舞台里（按幕布地址认）。
+    /// </summary>
+    public void ShowCurtainFrame(Service.CurtainFrame? frame) => Stage.ShowCurtainFrame(frame);
+
     /// <summary>来源评论按 cid 置顶到评论列表（分享卡详情/@通知用）；条目 id 一起带上，等 ItemId 落位后不被换条清掉。</summary>
     public void SetPinnedComment(string commentId, string author, string text, string imageUrl, string authorSecUid = "") =>
         Stage.SetPinnedComment(Entry.Id, commentId, author, text, imageUrl, authorSecUid);

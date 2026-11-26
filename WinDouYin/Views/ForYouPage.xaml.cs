@@ -62,6 +62,13 @@ public sealed partial class ForYouPage : Page
     private VideoPage _back;
 
     /// <summary>
+    /// 后台抓帧：给幕外那条准备「它自己的第一帧」，盖幕时铺上去（见 <see cref="FrameScanner"/>）。
+    /// 一条串行管线、不常驻解码，比多开一页舞台便宜一个数量级；抓不到就退回黑幕。
+    /// </summary>
+    /// <summary>抓帧的所有 GL/D3D 动作都由它在 UI 线程上执行（见 FrameScanner.RunOnUi）。</summary>
+    private readonly FrameScanner _scanner;
+
+    /// <summary>
     /// 幕外那页此刻是不是「已拆台」（无源、无管线）。省内存档下它常驻这个状态：
     /// 换台时才 <see cref="VideoPage.Resume"/> 现装，装完 <see cref="VideoPage.Suspend"/> 收掉。
     /// 拆台期间 <c>Bind</c> 不会真的装载（舞台的 Load 在拆台态直接返回），回场由 Rearm 补，所以顺序是
@@ -96,6 +103,8 @@ public sealed partial class ForYouPage : Page
         InitializeComponent();
         _front = PageA;
         _back = PageB;
+        // 抓帧器要一个 UI 队列：它的 EGL/D3D 动作必须回到出画口所在的线程上做
+        _scanner = new FrameScanner(DispatcherQueue);
 #if HAS_UNO
         PointerWheelChanged += OnWheel;
 #endif
@@ -134,6 +143,9 @@ public sealed partial class ForYouPage : Page
         PageB.DragCompleted += OnDragCompleted;
         PageA.CommentsPaneChanged += OnCommentsPaneChanged;
         PageB.CommentsPaneChanged += OnCommentsPaneChanged;
+
+        // 抓帧在工作线程上回来：封送 UI 线程再碰 XAML
+        _scanner.FrameReady += frame => DispatcherQueue.TryEnqueue(() => ApplyCurtainFrame(frame));
 
         // 沉浸（程序内全屏）时右缘那条播放列表/作者栏整条收起：与舞台里那条上下文边栏同一条口径
         Chrome.ImmersiveChanged += OnPlaylistImmersiveChanged;
@@ -336,6 +348,7 @@ public sealed partial class ForYouPage : Page
         }
 
         _suspended = true;
+        _scanner.Cancel();   // 离场就别再占解码器；回场 PrepareBack 会重新排
         _wheelAccumulator = 0;
         _deferredItem = null;
         _endedWhileDragging = false;
@@ -755,8 +768,10 @@ public sealed partial class ForYouPage : Page
         {
             _back.Standby = true;
             _back.Bind(ToEntry(next));
+            RequestCurtainFrame(next, first: true);
         }
 
+        PrepareCurtains();
         ParkBack(1);
     }
 
@@ -777,6 +792,8 @@ public sealed partial class ForYouPage : Page
             _backTornDown = false;
             _back.Resume();
         }
+
+        RequestCurtainFrame(item);
     }
 
     /// <summary>
@@ -789,6 +806,85 @@ public sealed partial class ForYouPage : Page
         if (!IsShowing(_back, item))
         {
             _back.Bind(ToEntry(item));
+        }
+
+        // 预览只挂画面不架管线，但幕布帧可以照抓——滑上来那一下看到的就是它自己的首帧。
+        RequestCurtainFrame(item);
+    }
+
+    /// <summary>
+    /// 让后台扫描器去抓「这一条自己的第一帧」。命中缓存直接铺，没命中排队。
+    /// <paramref name="first"/> 为真时插到队首（换台/预览要的那条先抓）。
+    /// 抓不到（网络慢、解码起不来）时幕布照旧黑——它只负责提前一点点，不能当同步点。
+    /// </summary>
+    private void RequestCurtainFrame(VideoItem item, bool first = false)
+    {
+        if (MemoryHost.CurtainDepth == 0)
+        {
+            return;   // 省内存档：一张幕布都不铺——连换台那一发也不发，不为看不见的帧开解码器
+        }
+
+        string url = item.PlayUrl;
+        if (url.Length == 0)
+        {
+            return;
+        }
+
+        if (_scanner.TryTake(item.Id, out CurtainFrame? ready) && ready is not null)
+        {
+            ApplyCurtainFrame(ready);
+            return;
+        }
+
+        if (first)
+        {
+            _scanner.RequestFirst(item.Id, url);
+        }
+        else
+        {
+            _scanner.Request(item.Id, url);
+        }
+    }
+
+    /// <summary>
+    /// 把「往下几格」排进扫描队列（条数按档位：均衡 4、宽松 6、省内存 0）。
+    /// 一次整批替换：用户已经滑到新位置，旧队列里排在前面的是过期目标。
+    /// </summary>
+    private void PrepareCurtains()
+    {
+        int depth = MemoryHost.CurtainDepth;
+        if (depth <= 0)
+        {
+            _scanner.Cancel();
+            return;
+        }
+
+        var items = new List<(string ItemId, string Url, double StartSeconds)>(depth);
+        for (int offset = 1; offset <= depth; offset++)
+        {
+            if (ViewModel.ItemAt(offset) is { } item && item.PlayUrl.Length > 0)
+            {
+                items.Add((item.Id, item.PlayUrl, 0));
+            }
+        }
+
+        if (items.Count > 0)
+        {
+            _scanner.RequestBatch(items);
+        }
+    }
+
+    /// <summary>帧回来了（已在 UI 线程）：哪一页还挂着这条就交给哪一页，其余丢弃。</summary>
+    private void ApplyCurtainFrame(CurtainFrame frame)
+    {
+        if (string.Equals(_front.ItemId, frame.ItemId, StringComparison.Ordinal))
+        {
+            _front.ShowCurtainFrame(frame);
+        }
+
+        if (string.Equals(_back.ItemId, frame.ItemId, StringComparison.Ordinal))
+        {
+            _back.ShowCurtainFrame(frame);
         }
     }
 

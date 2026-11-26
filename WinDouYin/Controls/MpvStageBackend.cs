@@ -22,6 +22,9 @@ public sealed class MpvStageBackend : IDisposable
     private bool _firstFrameSent;
     private string _openedUrl = string.Empty;
     private bool _audioEnabled = true;
+
+    /// <summary>本次装载已经为重解码报错重建过几次音轨（见 <see cref="OnMpvLog"/>）。</summary>
+    private int _audioRecoveries;
     private MediaPlaybackState _lastState = MediaPlaybackState.None;
 
     public MpvStageBackend(DispatcherQueue ui)
@@ -30,12 +33,12 @@ public sealed class MpvStageBackend : IDisposable
         _client = new MpvClient(CreateOptions());
         _client.SnapshotChanged += OnSnapshot;
         _client.EndFile += OnEndFile;
-        _client.LogMessage += message => MfLog.Write("mpv: " + message);
+        _client.LogMessage += OnMpvLog;
         MfLog.Write("mpv: ANGLE 零拷贝档（hwdec=d3d11va + gpu-hwdec-interop=d3d11-egl）");
         MfLog.Write("mpv: 缓存上限 前 64MiB / 回 16MiB（demuxer-max-bytes / demuxer-max-back-bytes）");
     }
 
-    /// <summary>首帧已提交给正确宿主：宿主拿它揭幕。参数是这次装载的 URL，用来挡掉迟到的旧首帧。</summary>
+    /// <summary>在 UI 线程通知当前装载的首帧已提交；参数是此次装载的 URL。</summary>
     public event Action<string>? FirstFrame;
 
     public event Action<string>? Failed;
@@ -59,6 +62,7 @@ public sealed class MpvStageBackend : IDisposable
         }
 
         _anglePresenter = presenter;
+        _firstFrameSent = false;
         if (presenter is null)
         {
             return;
@@ -69,22 +73,21 @@ public sealed class MpvStageBackend : IDisposable
         presenter.Attach(_client);
     }
 
+    internal bool HasPresentedFrame(string url) => !_disposed && url.Length != 0
+        && string.Equals(_openedUrl, url, StringComparison.Ordinal) && _anglePresenter?.HasPresentedFrame == true;
+
     private void OnAngleRendered()
     {
-        if (_firstFrameSent)
-        {
-            return;
-        }
-
-        // 换源前残留的旧帧也会触发 render_update 并 Present；只认当前文件 file-loaded 之后的帧，
-        // 否则第一发 "首帧" 可能是上一条的最后一帧，幕布一揭就闪一下旧画面。
-        if (!_client.Snapshot.FileLoaded)
+        if (_firstFrameSent || !HasPresentedFrame(_openedUrl))
         {
             return;
         }
 
         _firstFrameSent = true;
-        MfLog.Write("mpv: 首帧已上屏（ANGLE）· hwdec="
+        string url = _openedUrl;
+        long generation = _client.Generation;
+        var presenter = _anglePresenter;
+        MfLog.Write($"mpv: 首帧已上屏（ANGLE）· gen={generation} · hwdec="
             + (_client.GetPropertyString("hwdec-current") ?? "(none)")
             + " · pixel=" + (_client.GetPropertyString("video-format") ?? "(none)")
             + " · codec=" + (_client.GetPropertyString("video-codec") ?? "(none)")
@@ -92,12 +95,56 @@ public sealed class MpvStageBackend : IDisposable
             + " · aid=" + (_client.GetPropertyString("aid") ?? "(none)")
             + " · 音量=" + (_client.GetPropertyString("volume") ?? "?")
             + " · mute=" + (_client.GetPropertyString("mute") ?? "?")
-            + " · audio-device=" + (_client.GetPropertyString("audio-device") ?? "?"));
-        _ui.TryEnqueue(() => FirstFrame?.Invoke(_openedUrl));
+            + " · audio-device=" + (_client.GetPropertyString("audio-device") ?? "?")
+            + " · ao=" + (_client.GetPropertyString("ao") ?? "(none)")
+            + " · out=" + (_client.GetPropertyString("audio-out-params") ?? "(none)"));
+        // 同地址重开也要挡：排队期间不能用新装载的 URL 或新出画口替这帧认账。
+        _ui.TryEnqueue(() =>
+        {
+            if (ReferenceEquals(_anglePresenter, presenter) && _client.Generation == generation && HasPresentedFrame(url))
+            {
+                FirstFrame?.Invoke(url);
+            }
+        });
     }
 
     /// <summary>
-    /// 硬件解码开关（对应设置里的「硬件解码」）。mpv 档恒为
+    /// mpv 日志转发。顺带做一件自愈的事：AAC（尤其隐式 SBR 的 HE-AAC）被坏帧打挂时，
+    /// ffmpeg 会吐 `ffmpeg/audio: aac: … invalid`，之后就表现为「有画面没声音」——
+    /// 每轮装载最多重建一次音轨（aid no → auto），强制换一个干净的音频解码器与输出。
+    /// </summary>
+    private void OnMpvLog(string message)
+    {
+        MfLog.Write("mpv: " + message);
+
+        if (_audioRecoveries > 0 || !_audioEnabled
+            || !message.Contains("ffmpeg/audio", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _audioRecoveries++;
+        MfLog.Write("mpv: 音频解码报错 → 重建音轨（aid no → auto）");
+        _ui.TryEnqueue(() =>
+        {
+            _client.SetPropertyString("aid", "no");
+            _ = Task.Delay(160).ContinueWith(_ => _ui.TryEnqueue(() =>
+            {
+                if (_disposed || !_audioEnabled)
+                {
+                    return;
+                }
+
+                _client.SetPropertyString("aid", "auto");
+                MfLog.Write("mpv: 音轨已重建 · aid=" + (_client.GetPropertyString("aid") ?? "?")
+                    + " · ao=" + (_client.GetPropertyString("ao") ?? "?")
+                    + " · out=" + (_client.GetPropertyString("audio-out-params") ?? "(none)"));
+            }));
+        });
+    }
+
+    /// <summary>
+    /// 硬件解码开关（对应设置里的「硬件解码」）。
     /// <c>d3d11va</c> + <c>gpu-hwdec-interop=d3d11-egl</c>：解码与出画都在 GPU 内，不看这个开关；
     /// 诊断可用 <c>WDY_MPV_HWDEC</c> 覆盖。
     /// </summary>
@@ -113,17 +160,20 @@ public sealed class MpvStageBackend : IDisposable
     public void Open(string url, double startSeconds = 0, bool paused = false)
     {
         _firstFrameSent = false;
-        _openedUrl = url;
+        _audioRecoveries = 0;
+        _openedUrl = string.Empty;
 
         // 先把上一帧从交换链上抹掉：新文件解码前 render_update 可能还是旧内容，
         // 幕布万一没盖住，用户就会看到上一条的最后一帧闪一下。
         _anglePresenter?.Clear();
 
         _client.Open(url, startSeconds, paused);
+        _openedUrl = url;
         MfLog.Write($"mpv: 装载 {SafeUrl(url)} · 起点 {startSeconds:F2}s · {(paused ? "暂停" : "起播")}");
     }
 
     public void Play() => _client.Play();
+
 
     /// <summary>
     /// 换台日志里的缓存读数：mpv 前向缓存时长/字节。取不到（属性不存在、会话已停）就返回空串。
@@ -195,7 +245,11 @@ public sealed class MpvStageBackend : IDisposable
     }
 
     /// <summary>停止不算自然播完：end-file 的 Stop 不触发 <see cref="Ended"/>。</summary>
-    public void Stop() => _client.Stop();
+    public void Stop()
+    {
+        _openedUrl = string.Empty;
+        _client.Stop();
+    }
 
     public TimeSpan Position => TimeSpan.FromSeconds(Math.Max(0, _client.Snapshot.PositionSeconds));
 

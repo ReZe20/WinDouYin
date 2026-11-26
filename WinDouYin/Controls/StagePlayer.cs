@@ -120,11 +120,15 @@ public sealed class StagePlayer
             try
             {
                 Mpv = new MpvStageBackend(ui);
-                Mpv.FirstFrame += url => Post(() =>
+                // 后端已在 UI 回调里复核该代次；不要再排队，让这枚首帧跨到下一次装载。
+                Mpv.FirstFrame += url =>
                 {
-                    OpenedUrl = url;
-                    Opened?.Invoke();
-                });
+                    if (Backend == PlaybackBackend.Mpv)
+                    {
+                        OpenedUrl = url;
+                        Opened?.Invoke();
+                    }
+                };
                 Mpv.Failed += detail => Post(() => Failed?.Invoke(detail));
                 Mpv.Ended += () => Post(Ended);
                 Mpv.StateChanged += () => Post(StateChanged);
