@@ -1339,15 +1339,35 @@ public sealed partial class MfStageControl : UserControl
         }
 
         // 省内存档（low）只留一条管线：换台直接用黑幕遮装载。
-        // 均衡/宽松档按用户要求保留候场首帧，只有到了严重档才停——否则高水位下
-        // 永远不预载，换过去就必然是黑屏（这正是之前看到的现象）。
         if (Service.MemoryHost.SinglePipeline)
         {
             return false;
         }
 
-        return !MemoryGovernor.Severe;
+        // 闸门不用 Severe：那是 1.25×预算（均衡档 1000MB），而本机双管线**稳态**就在 900MB 上下，
+        // 峰值（4K、评论图、GC 滞后）很轻松越过它——结果就是预载常关、每次换台冷装 1~2 秒。
+        // 这里改用「预算 + 300MB」的绝对上限，并且要求连续 3 秒越线才真正停：
+        // 一次解码峰值不该把下一条的预热打掉，真正持续吃紧才让路。
+        long limit = MemoryGovernor.HighBytes + 300L * 1024 * 1024;
+        long used = MemoryGovernor.ProcessBytes;
+        long now = Environment.TickCount64;
+        if (used <= limit)
+        {
+            _preloadBlockedSinceTick = 0;
+            return true;
+        }
+
+        if (_preloadBlockedSinceTick == 0)
+        {
+            _preloadBlockedSinceTick = now;
+            return true;
+        }
+
+        return now - _preloadBlockedSinceTick < 3000;
     }
+
+    /// <summary>预载被内存压住的那一刻（0＝此刻没被压住）；连续越线 3 秒才真的停。</summary>
+    private static long _preloadBlockedSinceTick;
 
     /// <summary>
     /// 候场态：静音 + 起播即停。幕外那条页面用它预热下一条——媒体开出来、首帧解好停在那儿，
