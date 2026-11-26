@@ -188,6 +188,9 @@ public sealed partial class MpvAnglePresenter : Grid
     /// 「切过去要等一秒」。这一拍标记「欠一次重画」，由渲染循环在有源时补上。
     /// </summary>
     private bool _redrawPending;
+
+    /// <summary>上一帧提交的时刻：用来量「卡顿」（两次 Present 之间异常长的那一段）。</summary>
+    private long _lastPresentTick;
     private int _frameErrors;
     private string _hwdecLabel = "(none)";
 
@@ -404,8 +407,12 @@ public sealed partial class MpvAnglePresenter : Grid
                     _captureHeight = sh;
                 }
 
+                long t0 = Environment.TickCount64;
                 _context.CopyResource(_captureStaging, _offscreen);
+                // Map 会等 GPU 把这次拷贝做完：这一刻所有出画都停在这儿。它是「换台后卡一下」的
+                // 头号嫌疑，所以耗时必须能看见——超过 8ms 就记一行。
                 MappedSubresource map = _context.Map(_captureStaging, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
+                long stall = Environment.TickCount64 - t0;
                 try
                 {
                     int dw = Math.Min(targetWidth, (int)sw);
@@ -436,6 +443,11 @@ public sealed partial class MpvAnglePresenter : Grid
                             pixels[di + 3] = 255;
                             di += 4;
                         }
+                    }
+
+                    if (stall >= 8)
+                    {
+                        Log($"mpv-angle: 读回一帧卡了 {stall}ms（{dw}x{dh} ← {sw}x{sh}）");
                     }
 
                     bgra = pixels;
@@ -1202,6 +1214,15 @@ public sealed partial class MpvAnglePresenter : Grid
                 _presentedGeneration = generation;
                 _redrawPending = false;   // 目标重建后欠的那一帧已经补上了
                 _presentCount++;
+
+                long nowTick = Environment.TickCount64;
+                if (_lastPresentTick != 0 && nowTick - _lastPresentTick >= 120)
+                {
+                    // 正常 60Hz 是 16ms 一帧；超过 120ms 就是肉眼可见的一顿，记下来好对时间线
+                    Log($"mpv-angle: 出画卡顿 {nowTick - _lastPresentTick}ms（第 {_presentCount} 帧）");
+                }
+
+                _lastPresentTick = nowTick;
                 Rendered?.Invoke();
 
                 if (_presentCount == 1)

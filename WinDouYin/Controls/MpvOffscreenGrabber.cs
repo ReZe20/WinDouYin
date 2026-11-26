@@ -119,6 +119,13 @@ internal sealed class MpvOffscreenGrabber : IDisposable
 
     private ID3D11Device? _device;
     private ID3D11DeviceContext? _context11;
+    /// <summary>
+    /// 按目标高度缓存的离屏目标。**不能每次都删了重建**：建一张 D3D11 纹理 + EGLImage + FBO
+    /// 要在 UI 线程上花 150~200ms（实测「出画卡顿」就卡在这几下），而视频宽高比翻来覆去
+    /// 就那么几种（16:9 / 9:16 / 4:3 / 1:1），按高度记住即可。
+    /// </summary>
+    private readonly Dictionary<int, (ID3D11Texture2D Target, IntPtr Image, uint Fbo, uint GlTexture)> _targets = new();
+
     private ID3D11Texture2D? _target;
     private uint _fbo;
     private uint _glTexture;
@@ -195,14 +202,24 @@ internal sealed class MpvOffscreenGrabber : IDisposable
                 _context11 = _device.ImmediateContext;
             }
 
-            if (_target is null || _width != width || _height != height)
+            if (_target is not null && _width == width && _height == height)
             {
-                ReleaseTarget();
-                if (eglMakeCurrent(_display, _surface, _surface, _context) == 0)
-                {
-                    error = "抓帧 makeCurrent 失败";
-                    return false;
-                }
+                return true;
+            }
+
+            if (eglMakeCurrent(_display, _surface, _surface, _context) == 0)
+            {
+                error = "抓帧 makeCurrent 失败";
+                return false;
+            }
+
+            if (_targets.TryGetValue(height, out var cached))
+            {
+                (_target, _image, _fbo, _glTexture, _width, _height) = (cached.Target, cached.Image, cached.Fbo, cached.GlTexture, width, height);
+                return true;
+            }
+
+            {
 
                 _target = _device.CreateTexture2D(new Texture2DDescription
                 {
@@ -257,6 +274,7 @@ internal sealed class MpvOffscreenGrabber : IDisposable
 
                 _width = width;
                 _height = height;
+                _targets[height] = (_target, _image, _fbo, _glTexture);
             }
 
             return true;
@@ -417,31 +435,11 @@ internal sealed class MpvOffscreenGrabber : IDisposable
         }
     }
 
+    /// <summary>只是「当前这张不指着了」——目标本身留在 <see cref="_targets"/> 里复用。</summary>
     private void ReleaseTarget()
     {
-        if (_display != IntPtr.Zero && eglMakeCurrent(_display, _surface, _surface, _context) != 0)
-        {
-            glBindFramebuffer(GL_FRAMEBUFFER, 0);
-            if (_fbo != 0)
-            {
-                glDeleteFramebuffers(1, [_fbo]);
-            }
-
-            glBindTexture(GL_TEXTURE_2D, 0);
-            if (_glTexture != 0)
-            {
-                glDeleteTextures(1, [_glTexture]);
-            }
-        }
-
-        if (_image != IntPtr.Zero && _display != IntPtr.Zero)
-        {
-            eglDestroyImageKHR(_display, _image);
-            _image = IntPtr.Zero;
-        }
-
-        _target?.Dispose();
         _target = null;
+        _image = IntPtr.Zero;
         _fbo = 0;
         _glTexture = 0;
         _width = 0;
@@ -471,6 +469,39 @@ internal sealed class MpvOffscreenGrabber : IDisposable
             _renderClient = null;
         }
 
+        // 缓存的每一张都要真删掉（ReleaseTarget 只解引用，删除集中在这里做）
+        if (_targets.Count > 0 && _display != IntPtr.Zero && eglMakeCurrent(_display, _surface, _surface, _context) != 0)
+        {
+            foreach ((ID3D11Texture2D target, IntPtr image, uint fbo, uint glTexture) in _targets.Values)
+            {
+                glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                glDeleteFramebuffers(1, [fbo]);
+                glBindTexture(GL_TEXTURE_2D, 0);
+                glDeleteTextures(1, [glTexture]);
+                if (image != IntPtr.Zero)
+                {
+                    eglDestroyImageKHR(_display, image);
+                }
+
+                target.Dispose();
+            }
+        }
+        else
+        {
+            foreach ((ID3D11Texture2D target, IntPtr image, uint fbo, uint glTexture) in _targets.Values)
+            {
+                _ = fbo;
+                _ = glTexture;
+                if (image != IntPtr.Zero && _display != IntPtr.Zero)
+                {
+                    eglDestroyImageKHR(_display, image);
+                }
+
+                target.Dispose();
+            }
+        }
+
+        _targets.Clear();
         ReleaseTarget();
         _context11 = null;
         _device?.Dispose();

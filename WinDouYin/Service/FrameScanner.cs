@@ -314,7 +314,17 @@ public sealed class FrameScanner : IDisposable
 
                     try
                     {
-                        client ??= CreateClient();
+                        if (client is null)
+                        {
+                            long t0 = Environment.TickCount64;
+                            client = CreateClient();
+                            long cost = Environment.TickCount64 - t0;
+                            if (cost >= 30)
+                            {
+                                MfLog.Write($"幕布: 扫描会话建 client 用了 {cost}ms");
+                            }
+                        }
+
                         grabber ??= new MpvOffscreenGrabber();
                         if (Scan(client, grabber, job, job.Generation) is { } frame)
                         {
@@ -328,8 +338,8 @@ public sealed class FrameScanner : IDisposable
                     }
                 }
 
-                // 队列空了（或全部作废）：把解码器放掉再回去等下一批
-                ReleaseSession();
+                // 队列空了也**不拆会话**：重建 = 新 mpv core + 新 EGL 上下文，实测每次要
+                // 150~200ms，正好卡在起播那一秒。空闲时它只是停着，解码面已经还回去了。
             }
         }
         finally
@@ -468,7 +478,13 @@ public sealed class FrameScanner : IDisposable
         // 在同一张 device 上同时出画，实测会在 mpv render 里 0xC0000005（TryDraw → RenderContextRender）。
         // 幕布只要一张静止帧，软解一帧几十毫秒，这笔 CPU 换掉整条崩溃路径很划算。
         .Set("hwdec", "no")
-        .Set("vd-lavc-threads", "2")
+        // 软解本来就是「让出 GPU」，但不能把前台那条的 CPU 也抢了：
+        // 单线程 + 跳过去块滤波/快速解码，对一张 480 宽的缩略图看不出差别，
+        // 对正在播放的那条却是「卡 150~200ms」与「不卡」的差别（实测出画卡顿行）。
+        .Set("vd-lavc-threads", "1")
+        .Set("vd-lavc-fast", "yes")
+        .Set("vd-lavc-skiploopfilter", "all")
+        .Set("demuxer-readahead-secs", "1")
         .Set("aid", "no")
         // 只要首帧：缓存压到最小，否则 6 条扫描就是 6 份 64MiB
         .Set("demuxer-max-bytes", "8MiB")
