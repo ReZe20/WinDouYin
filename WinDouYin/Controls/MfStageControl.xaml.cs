@@ -8944,6 +8944,8 @@ public sealed partial class MfStageControl : UserControl
                 if (liked)
                 {
                     _likedVideos.Add(id);
+                    // 热力图的“点赞”那格：只认赞上去这一下（取消赞不扣），且只算本应用里点出来的。
+                    UsageStore.AddLike();
                 }
                 else
                 {
@@ -12327,6 +12329,8 @@ public sealed partial class MfStageControl : UserControl
 
             if (ok)
             {
+                // 热力图的“评论”那格：发出去一条记一条（带图/贴纸的同一发也算）。
+                UsageStore.AddComment();
                 _commentMentions.Clear();
                 CommentInput.Document.SetText(TextSetOptions.None, string.Empty);
                 ClearCommentPending();
@@ -12421,6 +12425,8 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        // 验证通过后重发的这一条：第一次那发被拦下了没记，记在这里。
+        UsageStore.AddComment();
         _commentMentions.Clear();
         CommentInput.Document.SetText(TextSetOptions.None, string.Empty);
         ClearCommentPending();
@@ -13365,6 +13371,8 @@ public sealed partial class MfStageControl : UserControl
                 }
 
                 _collectedVideos.Add(id);
+                // 拖进收藏夹时那条视频如果还没收藏，上面这一发就是一次真收藏：同样记进热力图。
+                UsageStore.AddCollect();
                 if (string.Equals(ItemId ?? string.Empty, id, StringComparison.Ordinal))
                 {
                     RefreshRail();
@@ -13456,6 +13464,8 @@ public sealed partial class MfStageControl : UserControl
                 if (collect)
                 {
                     _collectedVideos.Add(id);
+                    // 热力图的“收藏”那格：只认收进去这一下（取消收藏不扣）。
+                    UsageStore.AddCollect();
                 }
                 else
                 {
@@ -13633,6 +13643,12 @@ public sealed partial class MfStageControl : UserControl
                 return;
             }
 
+            if (ok)
+            {
+                // 热力图的“转发”那格：发到会话这一下算一次（视频卡、评论卡都算）。
+                UsageStore.AddShare();
+            }
+
             Toast(ok ? "已分享给 " + row.Name + ShareNoteTail(note) : "分享失败：" + note);
         }
         catch (Exception ex)
@@ -13763,7 +13779,9 @@ public sealed partial class MfStageControl : UserControl
         try
         {
             IntPtr hwnd = Microsoft.UI.Win32Interop.GetWindowFromWindowId(HostWindow().Id);
-            SystemShare.Show(hwnd, title, link, "抖音视频");
+            // 只有系统报“分享完成”（DataPackage.ShareCompleted）才回调记账：
+            // 打开面板、取消、只复制链接都不算转发。
+            SystemShare.Show(hwnd, title, link, "抖音视频", UsageStore.AddShare);
             Toast("已打开系统分享");
         }
         catch (Exception ex)

@@ -1342,9 +1342,14 @@
 
                 <!-- 本机使用热力图：**单独一张卡**（2026-10-21 口述"不太行，改为之前分离的"——
                      塞进资料卡那一版作废，资料卡回到"横幅 + 资料区"两行）。
-                     只有本人「账号」页亮——数据是本机那本观看账本（每天累计播了多久），
+                     只有本人「账号」页亮——数据是本机那本使用账本（观看时长 + 四类动作计数），
                      不是作品发布量，也不是账号侧的播放/点赞（那些拿不到按天的流水）。
-                     一年一档，格子 tooltip 给日期与时长。
+                     一年一档，格子 tooltip 给日期与当天的量。
+                     2026-11-26 起卡顶再摆一排指标（观看时长 / 点赞 / 收藏 / 评论 / 转发）：
+                     同一条带换一本账画；四类动作只统计在本应用里做出来的正向动作
+                     （取消赞/取消收藏不扣、复制链接不算转发；远端没有按天的动作流水）。
+                     不摆标题与副标题：卡顶只有指标那排 + 右侧年份选项
+                     （2026-11-26 用户口述“直接把主标题和副标题去除掉”）。
                      2026-10-22 口述定形（原话）："改成固定大小，用之前的大小；最右边是最新的，也就是当天的；
                      未来的不造格子，过去的可造；整个热力图右对齐；左边空缺的继续用过去的事格子填充；
                      超过一年就在热力图上面写上对应年份；右上角 combobox 选择年份仍保留"。
@@ -1373,16 +1378,16 @@
                     <Grid x:Name="HeatmapRoot" SizeChanged="OnHeatmapSizeChanged">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
-                            <!-- 0 卡头（标题 + 右上角年份选项） -->
+                            <!-- 0 指标那排（观看 / 点赞 / 收藏 / 评论 / 转发）+ 右侧年份选项 -->
                             <RowDefinition Height="Auto" />
                             <!-- 1 定高横向 ScrollView（年份行 + 格子 + 月份行同框滚） -->
                             <RowDefinition Height="Auto" />
                             <!-- 2 汇总 + 图例 -->
                         </Grid.RowDefinitions>
 
-                        <!-- 卡头：左边标题与副标题，右边年份选项（WinUI 3 系统 ComboBox，
-                             候选与当前年都来自 Heatmap：最早那笔到今年为止，不列未来）。
-                             选年份走 SelectionChanged → ViewModel.SelectYear：
+                        <!-- 顶上这一行（2026-11-26 用户口述“直接把主标题和副标题去除掉”）：不再摆标题与副标题，
+                             左边五档指标、右边年份选项（WinUI 3 系统 ComboBox，候选与当前年都来自 Heatmap：
+                             最早那笔到今年为止，不列未来）。选年份走 SelectionChanged → ViewModel.SelectYear：
                              不拿 x:Bind TwoWay 去顶 SelectedItem，免得程序改选与用户点选互相打转。 -->
                         <Grid Grid.Row="0" ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
@@ -1390,13 +1395,23 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
-                                <TextBlock x:Uid="Profile_HeatmapToggle"
-                                           Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <TextBlock x:Uid="Profile_HeatmapDescription"
-                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            </StackPanel>
+                            <!-- 指标那排（2026-11-26 用户拍板“合并进现有那张卡”）：五档就是账本里的五条账——
+                                 观看时长与四类互动动作。同一条带、同一个年份选项，换一项就重画那一年的图；
+                                 换项时旧图淡出、往点选方向退 10px，新图从另一侧淡入（页 OnHeatmapMetricChanged，
+                                 走 OpacityTransition / TranslationTransition 的隐式过渡，连点只收最后一发）。
+                                 Tag 写枚举名，页里按它认档（不靠条目序号，XAML 顺序改了也不会画错数据）。
+                                 口径：动作只算本应用里做出来的正向动作（取消赞/取消收藏不扣、复制链接不算转发），
+                                 远端拿不到按天的动作流水。 -->
+                            <SelectorBar x:Name="HeatmapMetricBar"
+                                         Grid.Column="0"
+                                         VerticalAlignment="Center"
+                                         SelectionChanged="OnHeatmapMetricChanged">
+                                <SelectorBarItem Text="观看时长" Tag="Watch" IsSelected="True" />
+                                <SelectorBarItem Text="点赞" Tag="Like" />
+                                <SelectorBarItem Text="收藏" Tag="Collect" />
+                                <SelectorBarItem Text="评论" Tag="Comment" />
+                                <SelectorBarItem Text="转发" Tag="Share" />
+                            </SelectorBar>
 
                             <ComboBox x:Name="HeatmapYearBox"
                                       Grid.Column="1"
@@ -1586,7 +1601,10 @@
                             </Grid>
                         </ScrollView>
 
-                        <Grid Grid.Row="2"
+                        <!-- 汇总 + 图例：换指标过场时它跟格子一起淡出淡入（页里的
+                             OnHeatmapMetricChanged 只改 Opacity/Translation，走 UIElement 的隐式过渡）。 -->
+                        <Grid x:Name="HeatmapSummary"
+                              Grid.Row="2"
                               Margin="0,10,0,0"
                               ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
