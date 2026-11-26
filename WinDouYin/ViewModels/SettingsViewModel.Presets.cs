@@ -53,6 +53,7 @@ public partial class SettingsViewModel
         nameof(AppSettingsViewModel.AiEnterSends),
         nameof(AppSettingsViewModel.McpEnabled),
         nameof(AppSettingsViewModel.ShortcutKeys),
+        nameof(AppSettingsViewModel.GamepadButtons),
     };
 
     private readonly SettingsPresetStore _presetStore = new();

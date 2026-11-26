@@ -158,6 +158,13 @@ public sealed partial class MainWindow : Window
         // 系统级热键：挂主窗 HWND 之后按当前设置注册一轮；页面里改键/恢复默认再整盘重注册
         GlobalHotkeys.Attach(this);
         GlobalHotkeys.Pressed += OnGlobalHotkeyPressed;
+
+        // Xbox 手柄（XInput）：后台线程轮询，按键/摇杆翻成与键盘同一批动作名，
+        // 由 OnGamepadAction 路由到与系统热键完全相同的入口。只在本窗前台时才读。
+        GamepadInput.Attach(DispatcherQueue);
+        GamepadInput.Pressed += OnGamepadAction;
+        // 映射表照设置账建一份（设置页「控制器」改键后会经 GamepadButtons 变更再整盘换一次）
+        GamepadInput.Apply(App.Settings.EffectiveGamepadBindings());
         App.Settings.PropertyChanged += OnShortcutKeysChanged;
         ContentFrame.Navigated += OnContentFrameNavigatedForShortcutSettings;
         ApplyGlobalHotkeys(initial: true);
@@ -340,6 +347,8 @@ public sealed partial class MainWindow : Window
             App.Log("MW: Closed 收尾开始");
 #if !HAS_UNO
             GlobalHotkeys.Pressed -= OnGlobalHotkeyPressed;
+            GamepadInput.Pressed -= OnGamepadAction;
+            GamepadInput.Detach();
             App.Settings.PropertyChanged -= OnShortcutKeysChanged;
             ContentFrame.Navigated -= OnContentFrameNavigatedForShortcutSettings;
             RootLayout.Loaded -= OnRootLayoutLoadedForHotkeyPrompt;
@@ -462,7 +471,16 @@ public sealed partial class MainWindow : Window
         if (e.PropertyName == nameof(AppSettingsViewModel.ShortcutKeys))
         {
             ApplyGlobalHotkeys();
+            return;
         }
+
+        // 手柄改键账一变就整盘换表：改完当场生效，不用重启
+        if (e.PropertyName == nameof(AppSettingsViewModel.GamepadButtons))
+        {
+            GamepadInput.Apply(App.Settings.EffectiveGamepadBindings());
+            return;
+        }
+
     }
 
     /// <summary>把当前这 4 条组合整盘交给系统重注册；失败的类型/错误码挂回设置页那几行。</summary>
@@ -922,6 +940,57 @@ public sealed partial class MainWindow : Window
         }
 
         VideoPage.FrontPage?.RequestSwitch(direction);
+    }
+
+    /// <summary>
+    /// Xbox 手柄动作：与键盘/系统热键走同一批入口——换条走 <see cref="SkipGlobalVideo"/>、
+    /// 暂停走 <see cref="ToggleGlobalPlayback"/>，其余（音量、快进快退、点赞/收藏/评论/全屏/弹幕）
+    /// 交给台前视频页的 <see cref="VideoPage.InvokeShortcut"/>。动作实现一处不写第二份。
+    /// <para>
+    /// 没有台前视频页时：暂停仍可落到小窗/直播（<see cref="ToggleGlobalPlayback"/> 自己认），
+    /// 换条被 <see cref="SkipGlobalVideo"/> 的小窗守卫挡掉，其余动作自然什么都不做。
+    /// </para>
+    /// </summary>
+    private void OnGamepadAction(string action)
+    {
+        // 手柄没有按键提示层可看：每发一行日志，插着手柄按两下就能判「读到没有、落到哪个动作」
+        App.Log("gamepad: 动作 " + action);
+
+        switch (action)
+        {
+            case "pause":
+                ToggleGlobalPlayback();
+                return;
+
+            case "prev":
+                SkipGlobalVideo(-1);
+                return;
+
+            case "next":
+                SkipGlobalVideo(1);
+                return;
+
+            case "vol-up":
+                VideoPage.FrontPage?.AdjustVolume(VideoPage.VolumeStep);
+                return;
+
+            case "vol-down":
+                VideoPage.FrontPage?.AdjustVolume(-VideoPage.VolumeStep);
+                return;
+
+            case "seek-fwd":
+                VideoPage.FrontPage?.SeekBy(VideoPage.SeekStepSeconds);
+                return;
+
+            case "seek-back":
+                VideoPage.FrontPage?.SeekBy(-VideoPage.SeekStepSeconds);
+                return;
+
+            default:
+                // like / collect / comment / fullscreen / danmaku …：一律按快捷键表的 Tag 走舞台入口
+                VideoPage.FrontPage?.InvokeShortcut(action);
+                return;
+        }
     }
 
 #endif

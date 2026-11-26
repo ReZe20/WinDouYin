@@ -1077,6 +1077,206 @@ public partial class AppSettingsViewModel : ObservableObject
         ApplyShortcutNotes(rows);
     }
 
+    // ==== 手柄映射（设置页「控制器」那一页 == <see cref="GamepadActions"/>）====
+
+    /// <summary>手柄改键账：动作 Tag → <see cref="GamepadButton"/> 名，只存与默认表不同的那几条。</summary>
+    private readonly Dictionary<string, string> _gamepadButtons = [];
+    private ObservableCollection<GamepadBindingViewModel>? _gamepadNavigate;
+    private ObservableCollection<GamepadBindingViewModel>? _gamepadInteract;
+    private ObservableCollection<GamepadBindingViewModel>? _gamepadPlayer;
+
+    /// <summary>改过的手柄键（动作 Tag → 柄键名）。改回默认的那条会从账里摘掉，空账＝照默认表。</summary>
+    public IReadOnlyDictionary<string, string> GamepadButtons => _gamepadButtons;
+
+
+    /// <summary>翻条那 4 条（上一条/下一条/快退/快进）：第一次被绑定问到才搭，理由同快捷键那三组。</summary>
+    public ObservableCollection<GamepadBindingViewModel> GamepadNavigate =>
+        _gamepadNavigate ??= BuildGamepadGroup("navigate");
+
+    /// <summary>互动那 4 条（播放暂停/赞/收藏/评论）。</summary>
+    public ObservableCollection<GamepadBindingViewModel> GamepadInteract =>
+        _gamepadInteract ??= BuildGamepadGroup("interact");
+
+    /// <summary>播放那 4 条（音量 ±/全屏/弹幕）。</summary>
+    public ObservableCollection<GamepadBindingViewModel> GamepadPlayer =>
+        _gamepadPlayer ??= BuildGamepadGroup("player");
+
+    private ObservableCollection<GamepadBindingViewModel> BuildGamepadGroup(string tag)
+    {
+        var rows = new ObservableCollection<GamepadBindingViewModel>(
+            (GamepadActions.FindGroup(tag)?.Actions ?? []).Select(action => new GamepadBindingViewModel(action, OnGamepadCaptured)));
+
+        ApplyGamepadGroup(rows);
+        return rows;
+    }
+
+    /// <summary>
+    /// 页面捕获到一枚柄键：撞键就不收，把占着它的那条动作名挂到这一行上当警告；
+    /// 收下就写账（改回默认那一枚则摘账），再通知一声让外层那套 500ms 防抖落盘。
+    /// </summary>
+    private void OnGamepadCaptured(GamepadBindingViewModel row, GamepadButton button)
+    {
+        row.IsCapturing = false;
+
+        // 占着这一枚的是谁，按「默认表 + 改键账」现算：不依赖另外两组有没有搭出来
+        GamepadAction? owner = GamepadActions.All.FirstOrDefault(action =>
+            action.Tag != row.Definition.Tag
+            && EffectiveGamepadButton(action) == button);
+
+        ClearGamepadConflicts();
+
+        if (owner is not null)
+        {
+            row.ConflictOwner = Strings.Get(owner.TitleKey);
+            return;
+        }
+
+        row.Button = button;
+        row.ConflictOwner = string.Empty;
+
+        if (button == row.Definition.DefaultButton)
+        {
+            _gamepadButtons.Remove(row.Definition.Tag);
+        }
+        else
+        {
+            _gamepadButtons[row.Definition.Tag] = button.ToString();
+        }
+
+        OnPropertyChanged(nameof(GamepadButtons));
+    }
+
+    /// <summary>
+    /// 主窗建手柄映射表时来取这一份：动作 Tag + 当前生效的那一枚柄键。
+    /// 只认「账里有且认得」的值，别的都被 <see cref="EffectiveGamepadButton"/> 收敛回默认。
+    /// </summary>
+    public IReadOnlyList<(string Tag, GamepadButton Button)> EffectiveGamepadBindings() =>
+        GamepadActions.All
+            .Select(action => (action.Tag, EffectiveGamepadButton(action)))
+            .ToList();
+
+    private GamepadButton EffectiveGamepadButton(GamepadAction action) =>
+        _gamepadButtons.TryGetValue(action.Tag, out string? name)
+        && GamepadActions.TryParse(name, out GamepadButton button)
+            ? button
+            : action.DefaultButton;
+
+    /// <summary>整盘回写（装载、恢复默认）：不走捕获回调，免得把盘上的值又当成一次用户改动。</summary>
+    private void ApplyGamepadGroup(ObservableCollection<GamepadBindingViewModel>? rows)
+    {
+        if (rows is null)
+        {
+            return;
+        }
+
+        foreach (GamepadBindingViewModel row in rows)
+        {
+            row.Apply(EffectiveGamepadButton(row.Definition));
+        }
+    }
+
+    private void ClearGamepadConflicts()
+    {
+        foreach (ObservableCollection<GamepadBindingViewModel>? rows in
+            new[] { _gamepadNavigate, _gamepadInteract, _gamepadPlayer })
+        {
+            if (rows is null)
+            {
+                continue;
+            }
+
+            foreach (GamepadBindingViewModel row in rows)
+            {
+                row.ConflictOwner = string.Empty;
+            }
+        }
+    }
+
+    /// <summary>从盘上认领手柄改键账：认不出的动作、认不出的柄键、等于默认的一律丢掉（回默认）。</summary>
+    private void ApplyGamepadButtons(Dictionary<string, string>? buttons)
+    {
+        _gamepadButtons.Clear();
+
+        if (buttons is not null)
+        {
+            foreach ((string tag, string name) in buttons)
+            {
+                if (GamepadActions.Find(tag) is { } action
+                    && GamepadActions.TryParse(name, out GamepadButton button)
+                    && button != action.DefaultButton)
+                {
+                    _gamepadButtons[tag] = name;
+                }
+            }
+        }
+
+        // 手改过的配置可能让两条动作落到同一枚柄键上：按表序把重复的那几条退回默认，
+        // 否则映射表建出来只有前一条生效、后一条是哑的。
+        RepairGamepadDuplicates();
+
+        ApplyGamepadGroup(_gamepadNavigate);
+        ApplyGamepadGroup(_gamepadInteract);
+        ApplyGamepadGroup(_gamepadPlayer);
+
+        OnPropertyChanged(nameof(GamepadButtons));
+    }
+
+    /// <summary>装载时查重：同一枚柄键被两条动作占着时，把这些"改键账"删掉让它们各回默认。</summary>
+    private void RepairGamepadDuplicates()
+    {
+        for (int pass = 0; pass < 16; pass++)
+        {
+            var groups = new Dictionary<GamepadButton, List<GamepadAction>>();
+
+            foreach (GamepadAction action in GamepadActions.All)
+            {
+                GamepadButton button = EffectiveGamepadButton(action);
+                if (!groups.TryGetValue(button, out List<GamepadAction>? owners))
+                {
+                    owners = [];
+                    groups[button] = owners;
+                }
+
+                owners.Add(action);
+            }
+
+            bool repaired = false;
+            foreach (List<GamepadAction> owners in groups.Values)
+            {
+                if (owners.Count < 2)
+                {
+                    continue;
+                }
+
+                foreach (GamepadAction action in owners)
+                {
+                    repaired |= _gamepadButtons.Remove(action.Tag);
+                }
+            }
+
+            if (!repaired)
+            {
+                break;
+            }
+        }
+    }
+
+    /// <summary>落盘口径：照表的行序排一遍，settings.json 里才不会每存一次换个序。</summary>
+    private Dictionary<string, string> OrderedGamepadButtons()
+    {
+        var ordered = new Dictionary<string, string>();
+
+        foreach (GamepadAction action in GamepadActions.All)
+        {
+            if (_gamepadButtons.TryGetValue(action.Tag, out string? name))
+            {
+                ordered[action.Tag] = name;
+            }
+        }
+
+        return ordered;
+    }
+
     /// <summary>一条动作当前生效的键：账里有可用的就用账里的，否则回默认。</summary>
     private string EffectiveShortcutKey(ShortcutAction action) =>
         _shortcutKeys.TryGetValue(action.Tag, out string? key) && ShortcutActions.IsBindableKeyFor(action, key)
@@ -1326,6 +1526,7 @@ public partial class AppSettingsViewModel : ObservableObject
         AiPaneOpen = settings.AiPaneOpen;
         McpEnabled = settings.McpEnabled;
         ApplyShortcutKeys(settings.ShortcutKeys);
+        ApplyGamepadButtons(settings.GamepadButtons);
         PickerTab = settings.FlatPickerTab();
         PickerHeight = double.IsFinite(settings.PickerHeight)
             ? Math.Clamp(settings.PickerHeight, AppSettings.PickerMinHeight, AppSettings.PickerMaxHeight)
@@ -1401,6 +1602,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.AiPaneOpen = AiPaneOpen;
         settings.McpEnabled = McpEnabled;
         settings.ShortcutKeys = OrderedShortcutKeys();
+        settings.GamepadButtons = OrderedGamepadButtons();
         settings.PickerTab = PickerTab;
         settings.PickerHeight = PickerHeight;
         settings.CommentPickerTab = CommentPickerTab;

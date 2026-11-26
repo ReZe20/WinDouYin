@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="WinDouYin.Views.SettingsGamepadPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:viewmodels="using:WinDouYin.ViewModels"
+    d:DataContext="{d:DesignInstance Type=viewmodels:SettingsViewModel}"
+    mc:Ignorable="d"
+    NavigationCacheMode="Required">
+
+    <!-- 设置的二级页：控制器（Xbox 手柄）。三组 12 条，行模板与快捷键那页同一副骨相：
+         SettingsCard 装标题与图标，右侧一枚键帽按钮；点键帽进捕获态，下一发手柄按键就是新键。
+         页名与页签由 SettingsPage 外壳负责，页面实例由 Frame 按 Required 缓存。 -->
+    <Page.Resources>
+
+        <!-- 键帽与快捷键那页同尺寸：只钉最小触控目标，其余吃 DefaultButtonStyle -->
+        <Style x:Key="GamepadKeyCapStyle" TargetType="Button">
+            <Setter Property="MinWidth" Value="120" />
+            <Setter Property="MinHeight" Value="32" />
+        </Style>
+
+        <Style x:Key="GamepadRowContainerStyle" TargetType="ContentPresenter">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+
+        <DataTemplate x:Key="GamepadRowTemplate" x:DataType="viewmodels:GamepadBindingViewModel">
+            <controls:SettingsCard Margin="0,0,0,10"
+                                   HorizontalAlignment="Stretch"
+                                   Header="{x:Bind Title}">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="{x:Bind Glyph}" />
+                </controls:SettingsCard.HeaderIcon>
+                <StackPanel Orientation="Horizontal"
+                            Spacing="8"
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Right">
+                    <!-- 撞键警告：红走语义令牌，可见性与文案都归 VM 算 -->
+                    <FontIcon Glyph="&#xE7BA;"
+                              FontSize="14"
+                              Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                              VerticalAlignment="Center"
+                              Visibility="{x:Bind ConflictVisibility, Mode=OneWay}"
+                              AutomationProperties.Name="{x:Bind ConflictToolTip, Mode=OneWay}">
+                        <ToolTipService.ToolTip>
+                            <ToolTip Content="{x:Bind ConflictToolTip, Mode=OneWay}" />
+                        </ToolTipService.ToolTip>
+                    </FontIcon>
+                    <Button Style="{StaticResource GamepadKeyCapStyle}"
+                            Content="{x:Bind ButtonCaption, Mode=OneWay}"
+                            AutomationProperties.Name="{x:Bind ButtonAccessibleName, Mode=OneWay}"
+                            AutomationProperties.HelpText="{x:Bind ConflictToolTip, Mode=OneWay}"
+                            Tag="{x:Bind}"
+                            Click="OnKeyCapClick" />
+                </StackPanel>
+            </controls:SettingsCard>
+        </DataTemplate>
+    </Page.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="25,10,25,24">
+
+            <TextBlock x:Uid="Settings_GamepadNavigateGroup"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="5,10,0,10" />
+            <ItemsControl x:Name="NavigateRows"
+                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.GamepadNavigate}"
+                          ItemContainerStyle="{StaticResource GamepadRowContainerStyle}"
+                          ItemTemplate="{StaticResource GamepadRowTemplate}" />
+
+            <TextBlock x:Uid="Settings_GamepadInteractGroup"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="5,10,0,10" />
+            <ItemsControl x:Name="InteractRows"
+                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.GamepadInteract}"
+                          ItemContainerStyle="{StaticResource GamepadRowContainerStyle}"
+                          ItemTemplate="{StaticResource GamepadRowTemplate}" />
+
+            <TextBlock x:Uid="Settings_GamepadPlayerGroup"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="5,10,0,10" />
+            <ItemsControl x:Name="PlayerRows"
+                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.GamepadPlayer}"
+                          ItemContainerStyle="{StaticResource GamepadRowContainerStyle}"
+                          ItemTemplate="{StaticResource GamepadRowTemplate}" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>
