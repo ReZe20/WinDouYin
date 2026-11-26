@@ -1353,6 +1353,8 @@
                      <b>画几列由这张卡的实测宽度给</b>（下面那台 Grid 的 SizeChanged 报给 ViewModel），
                      窗口拉宽 → 左边不留空缺，多出来的列继续往左吃更早的真日子（会跨年，跨年就在上面那行写年份），
                      而且<b>不设左边界</b>（2026-10-22 口述：超宽窗口里也照宽度铺满，原来的 160 列封顶会左边空一大截）；
+                     <b>窗口窄到放不下整年时不再只画最近几周</b>（2026-11-26 口述）：整年照建，
+                     多出来那段交给定高横向 ScrollView 滚（宽窗仍然铺满、不出滚动条）；
                      上面的年份行<b>常亮</b>（同日口述"即使视图内只有一年，也要显示年份"），
                      月份行每月 1 号照报、1 月不让位（同日口述"少了 1 月的显示"）；
                      年份选项到今年为止，不列未来（同日口述"选择年份不能选择未来"）。
@@ -1366,22 +1368,16 @@
                         Visibility="{x:Bind ViewModel.HeatmapVisibility, Mode=OneWay}">
                     <!-- 卡里用 Grid 分行：行与行各占一段，行距用各段自己的 Margin 顶出来。
                          这台 Grid 兼任"量宽的那把尺"——SizeChanged 把实测宽报给 Heatmap.SetAvailableWidth，
-                         VM 换算成"往左画几周"（格子固定大小，宽度只决定画几天，不决定格子多大）。
-                         列数没变时 VM 那头发的是空转，拖窗沿不会重排格子。 -->
+                         VM 换算成"往左画几周"，并决定条带要不要滚（格子固定大小，宽度只决定画几天与滚不滚）。
+                         列数没变时 VM 那头不重建格子，只把 ScrollView 的宽对一遍，拖窗沿不会重排格子。 -->
                     <Grid x:Name="HeatmapRoot" SizeChanged="OnHeatmapSizeChanged">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <!-- 0 卡头（标题 + 右上角年份选项） -->
                             <RowDefinition Height="Auto" />
-                            <!-- 1 年份一行：只在条带跨到选定那一年之外时才亮 -->
+                            <!-- 1 定高横向 ScrollView（年份行 + 格子 + 月份行同框滚） -->
                             <RowDefinition Height="Auto" />
-                            <!-- 2 格子（七行 × 列数） -->
-                            <RowDefinition Height="Auto" />
-                            <!-- 3 月份一行 -->
-                            <RowDefinition Height="Auto" />
-                            <!-- 4 汇总 + 图例 -->
-                            <RowDefinition Height="Auto" />
-                            <!-- 5 说明 -->
+                            <!-- 2 汇总 + 图例 -->
                         </Grid.RowDefinitions>
 
                         <!-- 卡头：左边标题与副标题，右边年份选项（WinUI 3 系统 ComboBox，
@@ -1440,12 +1436,15 @@
                              就是最初那版（aafb279，Viewbox 里面那颗 Border）的尺寸。上一版的
                              <c>ItemsStretch=Uniform</c> 会把格子按可用宽等比放大，用户点的正是这一点：
                              "现在是自动缩放填充面板，改成固定大小"。
-                             宽度那侧现在只剩一个用途：<b>决定画几列</b>。列数由这台 Grid 的 SizeChanged
-                             报给 VM（<c>SetAvailableWidth</c>，取 <c>宽度/20</c> 向下取整），三台 repeater 都写
+                             宽度那侧有两个用途：<b>决定画几列</b>（取"窗口放得下几列"与"覆盖到 1 月 1 日几列"的大者），
+                             与决定外层 ScrollView 该多宽（<c>ViewportWidth</c>）。列数由这台 Grid 的 SizeChanged
+                             报给 VM（<c>SetAvailableWidth</c>，窗口列取 <c>宽度/20</c> 向下取整），三台 repeater 都写
                              <c>Width=ViewModel.Heatmap.StripWidth</c>（列数 × 20 − 4）再 <c>HorizontalAlignment=Right</c>：
                              repeater 得有确定宽，右对齐才有东西可对齐——只写 HorizontalAlignment 不算，
-                             横向滚的那台量到的宽会被可用宽夹住（铺满整格），条带反而贴左、空缺跑到右边。
-                             StripWidth 是列数算出来的，永远不大于可用宽，顶不出横向滚动条；
+                             量到的宽会被可用宽夹住（铺满整格），条带反而贴左、空缺跑到右边。
+                             宽窗时 StripWidth ≤ 可用宽，条带铺满、不出滚动条（旧形态原样）；
+                             窄窗时 StripWidth = 整年宽 &gt; 可用宽，ScrollView 只占可用宽，多出来那段横向滚
+                             （2026-11-26 口述"宽度不够显示一年时，使用 scrollview 的滚动来展示剩余部分"）。
                              <b>还没量到宽时一格都不建</b>（VM 报 0 列、StripWidth=0），
                              免得先按整年铺 1036 DIP 那一发溢出到卡片描边外面。
 
@@ -1453,8 +1452,8 @@
                              与旁边有没有第二台并排 repeater 无关"——只剩一台时换回 Viewbox 照样崩
                              （第八十九轮四步 + 第九十四轮这一步，都是确定结果）。
                              **没有新证据别再第三次试 Viewbox**。
-                             要退"定尺寸 + 定高横向 ScrollView"那条随时退得回去：实测记 HANDOVER 第九十轮
-                             与仓库笔记第 50、51 条（ScrollView≠ScrollViewer、
+                             "定尺寸 + 定高横向 ScrollView"这条路第九十轮实测过，现在就是窄窗兜底；
+                             实测记 HANDOVER 第九十轮与仓库笔记第 50、51 条（ScrollView≠ScrollViewer、
                              ScrollingScrollBarVisibility 没有 Disabled 会吃 WMC0055、ContentOrientation 才是量尺开关、
                              视口高必须有源）。
 
@@ -1470,9 +1469,40 @@
                              是 TextBlock 自己按 arrange 宽剪（2026-10-21 实测"10月/12月"丢尾）。
                              再早那版"标签单独一行 + 每枚前面垫一段空白"更糟：额度按 60 DIP 记、字实际只有 30 上下，
                              一枚偏一点累积下来月份就落错列。 -->
-                        <ItemsRepeater Grid.Row="1"
+                        <!-- 定高横向 ScrollView（第九十轮实测过的那条路，2026-11-26 按口述回来当"窄窗兜底"）：
+                             宽窗时它自己只占 StripWidth 那么宽、贴右，不出滚动条（与旧形态逐像素一致）；
+                             窄窗时条带按整年建、比视口宽，多出来那段在这里滚。
+                             高度必须钉死 196：它在页面纵向 ScrollViewer 的 StackPanel 里，视口高没有来源，
+                             ContentOrientation=Horizontal 时纵向按视口收（第九十一轮踩过"填充不对"）。
+                             196 = 内容 180（年份 16 + 6 + 格子 136 + 6 + 月份 16）+ 底下 16 让给滚动条。
+                             上边距 10 留在 ScrollView 的 Margin 上（那是卡头与条带之间的间距，不属内容高）。
+                             控件口径：ScrollView 不是 ScrollViewer，枚举不共用——纵向 ScrollMode=Disabled、
+                             ScrollingScrollBarVisibility 没有 Disabled（写 VerticalScrollBarVisibility="Disabled" 吃 WMC0055）。
+                             内容那台 Grid 的宽＝StripWidth，HorizontalAlignment=Right：宽窗时与旧版对齐，
+                             窄窗时内容比视口宽，Right 不参与（滚的是整条）。 -->
+                        <ScrollView x:Name="HeatmapScroll"
+                                    Grid.Row="1"
+                                    Width="{x:Bind ViewModel.Heatmap.ViewportWidth, Mode=OneWay}"
+                                    Height="196"
+                                    Margin="0,10,0,0"
+                                    Padding="0,0,0,16"
+                                    HorizontalAlignment="Right"
+                                    ContentOrientation="Horizontal"
+                                    HorizontalScrollMode="Enabled"
+                                    HorizontalScrollBarVisibility="Auto"
+                                    VerticalScrollMode="Disabled"
+                                    VerticalScrollBarVisibility="Hidden"
+                                    Loaded="OnHeatmapScrollLoaded">
+                            <Grid Width="{x:Bind ViewModel.Heatmap.StripWidth, Mode=OneWay}"
+                                  HorizontalAlignment="Right">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                        <ItemsRepeater Grid.Row="0"
                                        Width="{x:Bind ViewModel.Heatmap.StripWidth, Mode=OneWay}"
-                                       Margin="0,10,0,0"
                                        HorizontalAlignment="Right"
                                        ItemsSource="{x:Bind ViewModel.Heatmap.YearLabels, Mode=OneWay}">
                             <ItemsRepeater.Layout>
@@ -1492,7 +1522,7 @@
                             </ItemsRepeater.ItemTemplate>
                         </ItemsRepeater>
 
-                        <ItemsRepeater Grid.Row="2"
+                        <ItemsRepeater Grid.Row="1"
                                        Width="{x:Bind ViewModel.Heatmap.StripWidth, Mode=OneWay}"
                                        Margin="0,6,0,0"
                                        HorizontalAlignment="Right"
@@ -1529,7 +1559,7 @@
                             </ItemsRepeater.ItemTemplate>
                         </ItemsRepeater>
 
-                        <ItemsRepeater Grid.Row="3"
+                        <ItemsRepeater Grid.Row="2"
                                        Width="{x:Bind ViewModel.Heatmap.StripWidth, Mode=OneWay}"
                                        Margin="0,6,0,0"
                                        HorizontalAlignment="Right"
@@ -1553,8 +1583,10 @@
                                 </DataTemplate>
                             </ItemsRepeater.ItemTemplate>
                         </ItemsRepeater>
+                            </Grid>
+                        </ScrollView>
 
-                        <Grid Grid.Row="4"
+                        <Grid Grid.Row="2"
                               Margin="0,10,0,0"
                               ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
@@ -1587,14 +1619,6 @@
                                            VerticalAlignment="Center" />
                             </StackPanel>
                         </Grid>
-
-                        <TextBlock Grid.Row="5"
-                                   Margin="0,10,0,0"
-                                   Text="{x:Bind ViewModel.Heatmap.Note, Mode=OneWay}"
-                                   Style="{StaticResource CaptionTextBlockStyle}"
-                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                   TextWrapping="Wrap"
-                                   Visibility="{x:Bind ViewModel.Heatmap.NoteVisibility, Mode=OneWay}" />
                     </Grid>
                 </Border>
 

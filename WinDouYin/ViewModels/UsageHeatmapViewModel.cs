@@ -70,7 +70,10 @@ public sealed record UsageHeatmapYearLabel(string Text);
 /// 条带<b>上面</b>那一行年份<b>常亮</b>（同日口述"即使视图内只有一年，也要显示年份"），
 /// 按"最左列报起头年、哪一列撞上 1 月 1 号报那一年"给（<see cref="YearLabels"/>）；
 /// 月份行照旧每月 1 号报"N月"，<b>1 月不再让位给年份行</b>（同日口述"少了 1 月的显示"）。
-/// 反过来，面板窄到放不下整年时不往右扩，只画得下几周就画几周，说明那句把这件事讲清楚。
+/// 宽度不够时<b>不再只画得下几周</b>（2026-11-26 口述）：列数取
+/// <c>max(窗口放得下的列数, 覆盖到 1 月 1 日所需的列数)</c>——窄窗照建整年，
+/// 多出来那段交给外层<b>定高横向 <c>ScrollView</c></b>滚（<see cref="ViewportWidth"/> 报它该多宽）；
+/// 宽窗仍按当前口径往左补更早的真日子、不出滚动条。
 /// 年份选项<b>到今年为止</b>，不列未来（同日口述"选择年份不能选择未来"）。
 /// 格子那台是<b>列优先</b>（七天一列、<c>Orientation=Vertical</c> + <c>MaximumRowsOrColumns=7</c>；
 /// 第九十九轮 F5 实测 Horizontal 是"一行放满"、会折成高塔，包里文档那句与实现相反），
@@ -102,6 +105,12 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
     private int _year = DateOnly.FromDateTime(DateTime.Now).Year;
     private int _columnCount;
     private double _stripWidth;
+
+    /// <summary>卡片内容区报进来的可用宽（滚不滚都靠它）：条带比它窄就贴右、不出滚动条，比它宽就整条塞进视口滚。</summary>
+    private double _availableWidth;
+
+    /// <summary>外层横向 ScrollView 该有多宽：条带比可用宽窄时等于条带宽（贴右），比可用宽宽时等于可用宽。</summary>
+    private double _viewportWidth;
 
     /// <summary>面板实测宽度换算出来的列数；0 = 还没量到（这时一格都不建，等页里 <c>SizeChanged</c> 报宽再铺）。</summary>
     private int _wantedColumns;
@@ -185,28 +194,59 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
     /// 三台 repeater 都把这个数写进 <c>Width</c> 再 <c>HorizontalAlignment=Right</c>：
     /// repeater 自己有确定宽，量出来的就是这条带的宽，右对齐才有东西可对齐——
     /// 只写 HorizontalAlignment 不可靠（ItemsRepeater 量到的若是被可用宽夹住的宽，它就铺满整格、
-    /// 条带反而贴左，右边留空缺，正是要修的那件事）。列数是照宽度算的，所以这个数永远不大于可用宽，
-    /// 不会顶出横向滚动条。</summary>
+    /// 条带反而贴左，右边留空缺，正是要修的那件事）。
+    /// 宽窗时这个数不大于可用宽（铺满、不出滚动条）；窄窗时它等于整年宽、大于可用宽，
+    /// 由 <see cref="ViewportWidth"/> 那台 ScrollView 滚出剩余部分。</summary>
     public double StripWidth => _stripWidth;
 
-    /// <summary>页里那张卡的 <c>SizeChanged</c> 把可用宽报进来：<b>换成"放得下几列"</b>，列数没变就一根手指都不动
-    /// （拖窗沿会连发几十发，收口只收在这一条——格子是固定 16 DIP，宽度只决定画几天，不决定格子多大）。
-    /// 这是本图唯一一处"界面量出来的数进 ViewModel"：条带要<b>右对齐并按宽度往左补更早的日子</b>，
-    /// 列数就只能由实测宽度给，纯 XAML 那头没处表达"缺的宽度用日子填"。
-    /// 口径取 <c>宽度 / 20</c> 向下取整（一列 = 格 16 + 间距 4）：这样算出的列数换算成条带宽是
-    /// <c>列数 × 20 − 4</c>，永远比可用宽小，既顶不出横向滚动条，也不会把最后一列挤到卡片描边外面。
+    /// <summary>外层横向 <c>ScrollView</c> 的宽。条带比可用宽窄时＝<see cref="StripWidth"/>
+    /// （贴右、不出滚动条，与旧形态逐像素一致）；条带比可用宽宽时＝可用宽（整条塞进视口，多出来那段靠横向滚动）。
+    /// 卡里那台 ScrollView 的 <c>Width</c> 绑它、<c>HorizontalAlignment=Right</c>：宽窗时它自己收窄贴右，
+    /// 窄窗时它铺满可用宽、内容在外面露不完——两种形态是同一个绑定，不靠代码切布局。</summary>
+    public double ViewportWidth => _viewportWidth;
+
+    /// <summary>页里那张卡的 <c>SizeChanged</c> 把可用宽报进来：<b>换成"放得下几列"</b>，
+    /// 同时决定条带要不要横向滚（列数没变时格子不重建，只把 ScrollView 的宽对一遍）。
+    /// （拖窗沿会连发几十发，收口只收在这一条——格子是固定 16 DIP，宽度只决定画几天与滚不滚，不决定格子多大。）
+    /// 这是本图唯一一处"界面量出来的数进 ViewModel"：条带要<b>右对齐、宽窗往左补更早的日子、
+    /// 窄窗整年交给 ScrollView 滚</b>，这三件事纯 XAML 那头都没处表达，列数与视口宽就只能由实测宽度给。
+    /// 口径取 <c>宽度 / 20</c> 向下取整（一列 = 格 16 + 间距 4）：宽窗算出的条带宽
+    /// <c>列数 × 20 − 4</c> 永远比可用宽小，既不顶出滚动条，也不会把最后一列挤到卡片描边外面；
+    /// 窄窗列数取整年那一档，条带比可用宽宽，ScrollView 这才有东西可滚。
     /// <c>width&lt;=0</c>（还没排过版）报 0：<b>一格都不建</b>，等第一次量到宽再铺。</summary>
     public void SetAvailableWidth(double width)
     {
-        // 不封顶（2026-10-22 口述"不要设置左边界"）：窗口多宽就往左铺多远，条带永远吃满可用宽。
+        // 不封顶（2026-10-22 口述"不要设置左边界"）：宽度够时窗口多宽就往左铺多远。
         int columns = width > 0 ? Math.Max((int)(width / ColumnPitch), 0) : 0;
-        if (columns == _wantedColumns)
+        bool columnsChanged = columns != _wantedColumns;
+        bool widthChanged = Math.Abs(width - _availableWidth) > 0.01;
+        if (!columnsChanged && !widthChanged)
         {
             return;
         }
 
         _wantedColumns = columns;
-        _ = RefreshAsync();
+        _availableWidth = width;
+
+        // 列数没变、只有窗口宽变了（窄窗那一档里内容宽固定是整年，视口宽跟着窗口走）：不重建格子，只对一次 ScrollView 的宽。
+        UpdateViewportWidth();
+        if (columnsChanged)
+        {
+            _ = RefreshAsync();
+        }
+    }
+
+    /// <summary>按当前条带宽与可用宽重算 ScrollView 的宽；值没变不通知。</summary>
+    private void UpdateViewportWidth()
+    {
+        double viewport = _stripWidth <= 0 ? 0 : Math.Min(_stripWidth, _availableWidth);
+        if (Math.Abs(viewport - _viewportWidth) < 0.01)
+        {
+            return;
+        }
+
+        _viewportWidth = viewport;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ViewportWidth)));
     }
 
     /// <summary>
@@ -232,6 +272,7 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
         _noteVisibility = shot.NoteVisibility;
         _columnCount = shot.Columns;
         _stripWidth = shot.Columns == 0 ? 0 : shot.Columns * ColumnPitch - ColumnSpacing;
+        _viewportWidth = shot.Columns == 0 ? 0 : Math.Min(_stripWidth, _availableWidth);
 
         if (shot.Year != _year)
         {
@@ -308,22 +349,22 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
         DateOnly jan1 = new(year, 1, 1);
         DateOnly dec31 = new(year, 12, 31);
 
-        // 整年按周取齐有几列（52~54）。这一档现在只用来判"这一屏放不放得下整年"（说明那句要讲），
-        // 真正画几列照面板实测宽度给：放得下几列就铺几列，左边不再留空缺（2026-10-22 口述）。
-        // 还没量到宽（wantedColumns=0）时<b>一格都不建</b>：固定大小的条带要是先按整年铺 1036 DIP，
-        // 窄卡里那一发就会溢出到卡片描边外面，等 SizeChanged 纠正已经晚了一帧。
-        DateOnly calStart = jan1.AddDays(-(int)jan1.DayOfWeek);
-        DateOnly calEnd = dec31.AddDays(-(int)dec31.DayOfWeek + 6);
-        int yearColumns = (calEnd.DayNumber - calStart.DayNumber + 1 + DaysPerColumn - 1) / DaysPerColumn;
-        int columns = wantedColumns;
-
         // 右端 = "这一天以里最近的那个真日子"（2026-10-22 口述"最右边是最新的，也就是当天的，
         // 未来的不造格子过去的可造"）：选今年就是今天，选往年就是那年的 12/31。
+        // 列数取"窗口放得下的列数"与"覆盖到 1 月 1 日所需的列数"的大者（2026-11-26 口述）：
+        // · 宽窗：窗口列数更大 → 照旧往左补更早的真日子，条带铺满、不出滚动条；
+        // · 窄窗：整年列数更大 → 整年照建，多出来那段交给外层横向 ScrollView 滚，不再只画最近几周。
         // 上一版把右端取到"今天所在那一周"的周六，右边几天"还没到"也占格——现在未来的一天根本不画，
         // 所以最后一列不满七天就是那列短一截，条带也不再要求每列从周日起（每列就是往前数七天）。
         // 缺口一律往<b>左</b>补，补的是更早的真日子（邻年的），有账就画、没账也照样画空，
-        // 而且<b>不设左边界</b>——列数照窗口宽给，多宽就往左铺多远。
+        // 而且<b>不设左边界</b>——宽窗列数照窗口宽给，多宽就往左铺多远。
+        // 还没量到宽（wantedColumns=0）时<b>一格都不建</b>：固定大小的条带要是先按整年铺 1036 DIP，
+        // 窄卡里那一发就会溢出到卡片描边外面，等 SizeChanged 纠正已经晚了一帧。
         DateOnly gridEnd = today < dec31 ? today : dec31;
+        int yearSpanColumns = gridEnd < jan1
+            ? 0
+            : (gridEnd.DayNumber - jan1.DayNumber + 1 + DaysPerColumn - 1) / DaysPerColumn;
+        int columns = wantedColumns == 0 ? 0 : Math.Max(wantedColumns, yearSpanColumns);
         DateOnly gridStart = gridEnd.AddDays(-(columns * DaysPerColumn - 1));
 
         // 汇总只认这一年内、且已经过去的日子：还没到的那几个月不能算进"看过多久"。
@@ -347,9 +388,9 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
             ? year + " 年看过 " + DurationText(total) + " · " + activeDays + " 天有记录"
             : year + " 年还没有观看记录";
 
-        // 说明这一行是"能拼就拼"：账本从哪天起、这一屏放得下几周，两件事用户都会问。
+        // 说明这一行是"能拼就拼"：账本从哪天起、这一屏要不要滚，两件事用户都会问。
         // 排他地只留一句会把另一件说没——账本才几星期大时，"从 X 开始记录"年年抢先，
-        // "这一屏只放得下 N 周"就永远看不见（固定大小之后这条最该说，2026-10-22）。
+        // "这一屏放不下整年、可左右滚"就永远看不见（固定大小之后这条最该说，2026-10-22）。
         var parts = new List<string>();
         if (UsageStore.RecordRejected)
         {
@@ -366,11 +407,11 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
             parts.Add("本机从 " + Key(earliest.Value) + " 开始记录，之前的日期留空");
         }
 
-        if (wantedColumns > 0 && columns < yearColumns)
+        if (wantedColumns > 0 && yearSpanColumns > wantedColumns)
         {
-            // 格子固定大小、不随面板缩放，窄屏就只画得下离右端最近的这几周；
-            // 把"想看更早的日子就把窗口拉宽"这句话留给用户，省得他以为那一年没数据。
-            parts.Add("格子是固定大小：这一屏只放得下 " + columns + " 周，把窗口拉宽会往左边补更早的日子");
+            // 窄窗：整年照建但一屏放不下，条带可横向滚（2026-11-26 口述"宽度不够显示一年时，
+            // 使用 scrollview 的滚动来展示剩余部分"）。宽窗会直接铺满，不需要这句。
+            parts.Add("这一屏放不下整年：条带可以左右滚动查看更早的日子");
         }
 
         string note = string.Join("；", parts);
@@ -519,6 +560,6 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
     private static readonly string[] Names =
     [
         nameof(Days), nameof(MonthLabels), nameof(YearLabels), nameof(ColumnCount), nameof(StripWidth),
-        nameof(Year), nameof(YearIndex), nameof(Summary), nameof(Note), nameof(NoteVisibility),
+        nameof(ViewportWidth), nameof(Year), nameof(YearIndex), nameof(Summary), nameof(Note), nameof(NoteVisibility),
     ];
 }
