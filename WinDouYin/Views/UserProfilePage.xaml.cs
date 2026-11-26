@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Linq;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -373,17 +374,24 @@ public sealed partial class UserProfilePage : Page
     /// <summary>被浮卡压住收透明的那枚卡面。</summary>
     private UIElement? _folderFace;
 
+    /// <summary>热力图那一发"滚到最右"已经排进 dispatcher、还没落地（集合换批会连发几百声，只排一发）。</summary>
+    private bool _heatmapScrollPending;
+
     public UserProfilePage()
     {
         InitializeComponent();
 
         // 诊断裁剪链（"正文留前几块"与"热力图卡内留前几块"两档）2026-10-21 结案后拆干净了。
-        // 那颗点页尾「账号」时的 0xC0000005 定死在"Viewbox 缩放宿主 + 第二台并排 ItemsRepeater"这棵树上：
+        // 那颗点页尾「账号」时的 0xC0000005 定死在"Viewbox 缩放宿主 + 这台 repeater"这棵树上：
         // 标签一枚都不喂、集合一次都不改也必崩 ⇒ 与数据与线程无关；摘掉任一样都确定不崩。
-        // 现在整张热力图只剩一台 repeater（月份标签并回列里），外层换成定高横向 ScrollView。
+        // 现在外层是定高横向 ScrollView（宽窗不出滚动条、窄窗整年可滚），不碰 Viewbox。
         // 结论与那三步确定结果记在 XAML 上那段注释与仓库笔记里。
 
         // 热力图的底色全走 ThemeResource，换主题由系统自己重取，不必重建那一年几百个格子。
+
+        // 热力图内容换了一整批（进页/换年/窗口跨档）就把横向偏移摆回最右：
+        // 条带右边永远是"今天/那年 12/31"，不主动摆的话 ScrollView 默认停在最左（最旧那几周）。
+        ViewModel.Heatmap.Days.CollectionChanged += OnHeatmapDaysChanged;
 
         // 骨架屏的收放走 XAML 绑定，心跳却起停不了（VisualState 那套只吃 Control），
         // 所以听一声 SkeletonVisibility 的通知，在代码里配一对 Begin/Stop。
@@ -629,16 +637,54 @@ public sealed partial class UserProfilePage : Page
     }
 
     /// <summary>
-    /// 热力图那张卡量到宽了：把可用宽交给 <see cref="UsageHeatmapViewModel.SetAvailableWidth"/> 换成"往左画几周"。
+    /// 热力图那张卡量到宽了：把可用宽交给 <see cref="UsageHeatmapViewModel.SetAvailableWidth"/>——
+    /// 宽窗换成"往左画几周"，窄窗换成"整年照建、条带比视口宽、交给 ScrollView 滚"。
     /// 这是"界面尺寸的出处"唯一进热力图 ViewModel 的一道口子——格子固定 16 DIP 不缩放，
-    /// 宽度只决定画几天（2026-10-22 口述"左边空缺的继续用过去的事格子填充"），
-    /// 纯 XAML 那头表达不了"缺出来的宽度用日子填"，只能报个数进去；列数没变时 VM 那头发空转，
-    /// 拖窗沿不会重排格子，也不会顶出横向滚动条。
+    /// 宽度只决定画几天与滚不滚（2026-10-22 口述"左边空缺的继续用过去的事格子填充"，
+    /// 2026-11-26 口述"宽度不够显示一年时，使用 scrollview 的滚动来展示剩余部分"），
+    /// 纯 XAML 那头表达不了这两件事，只能报个数进去；列数没变时 VM 那头不重建格子，只对一次 ScrollView 的宽。
+    /// 量完还要把横向偏移摆回最右：窗口一窄，ScrollView 的视口变了，停在旧偏移就不再贴右。
     /// 事件是老式 <c>SizeChangedEventHandler(object, SizeChangedEventArgs)</c>，sender 只能写 object。
     /// </summary>
     private void OnHeatmapSizeChanged(object sender, SizeChangedEventArgs e)
     {
         ViewModel.Heatmap.SetAvailableWidth(e.NewSize.Width);
+        QueueHeatmapScrollToEnd();
+    }
+
+    /// <summary>热力图那一批格子换完（进页 / 换年 / 窗口跨档）后把横向偏移摆回最右。
+    /// 集合是"Clear + 逐条 Add"，会连发几百声 <c>CollectionChanged</c>：只排一发、排过了就不再排。
+    /// 排到下一拍再量：集合刚换完还没排版时 <c>ScrollableWidth</c> 还是旧值，先 <c>UpdateLayout()</c> 逼一次。</summary>
+    private void OnHeatmapDaysChanged(object? sender, NotifyCollectionChangedEventArgs e) => QueueHeatmapScrollToEnd();
+
+    /// <summary>进树时补一发落位：页面是缓存页，集合可能在上一次离树期间就换好了，
+    /// 那一批的 <c>CollectionChanged</c> 因未加载被跳过，回到树里要靠这一发把偏移摆回最右。</summary>
+    private void OnHeatmapScrollLoaded(object sender, RoutedEventArgs e) => QueueHeatmapScrollToEnd();
+
+    private void QueueHeatmapScrollToEnd()
+    {
+        if (_heatmapScrollPending)
+        {
+            return;
+        }
+
+        _heatmapScrollPending = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            _heatmapScrollPending = false;
+            if (!HeatmapScroll.IsLoaded)
+            {
+                return;
+            }
+
+            HeatmapScroll.UpdateLayout();
+            double end = HeatmapScroll.ScrollableWidth;
+            if (end > 0)
+            {
+                // 落位不要动画：这是"一进页右边就是今天"，不是用户按了一下。
+                HeatmapScroll.ScrollTo(end, 0, new ScrollingScrollOptions(ScrollingAnimationMode.Disabled));
+            }
+        });
     }
 
     /// <summary>共享设置 VM（统一音量的音乐那路就读它）。</summary>
