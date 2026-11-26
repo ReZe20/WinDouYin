@@ -73,6 +73,29 @@ public sealed class MpvStageBackend : IDisposable
         presenter.Attach(_client);
     }
 
+    /// <summary>
+    /// 把出画口当前这一帧读回来（幕布位图）。只在 UI 线程调，且只在
+    /// <see cref="HasPresentedFrame"/> 为真时才有意义——否则拿到的是上一条的残留。
+    /// </summary>
+    public bool TryCaptureFrame(int targetWidth, out byte[]? bgra, out int width, out int height,
+        out int videoWidth, out int videoHeight)
+    {
+        videoWidth = (int)_client.Snapshot.VideoWidth;
+        videoHeight = (int)_client.Snapshot.VideoHeight;
+        if (_anglePresenter is null)
+        {
+            bgra = null;
+            width = 0;
+            height = 0;
+            return false;
+        }
+
+        return _anglePresenter.TryCaptureFrame(targetWidth, out bgra, out width, out height);
+    }
+
+    /// <summary>这一代装载的首帧是否已经落在这块画布上（幕布只认这个判据）。</summary>
+    public bool PresentedNow => !_disposed && _openedUrl.Length != 0 && _anglePresenter?.HasPresentedFrame == true;
+
     internal bool HasPresentedFrame(string url) => !_disposed && url.Length != 0
         && string.Equals(_openedUrl, url, StringComparison.Ordinal) && _anglePresenter?.HasPresentedFrame == true;
 

@@ -311,8 +311,14 @@ internal static class MemoryHost
     }
 
     /// <summary>
-    /// 均衡/宽松档提前铺几张幕布（后台抓帧，见 <see cref="FrameScanner"/>）。
-    /// 省内存档一张都不铺——那一档连候场管线都不留，换台就该是黑幕；
+    /// 「幕布一共准备几条」（含台下正在装着的那一条 n+1）。三档的分工：
+    ///
+    /// · 省内存档 **0**：连候场管线都不留，换台就是黑幕——这一档拿手感换内存；
+    /// · 均衡档 **3**：n+1 由台下那台自己出帧时读回（零成本，换台即刻可播），
+    ///   扫描器只补 n+2、n+3 两张远景，够一次连跳；
+    /// · 宽松档 **5**：远景补到 n+4，连跳三格也有位图兜着，不在乎那点内存。
+    ///
+    /// 远景那几张走独立扫描器（<see cref="FrameScanner"/>），队列排空即释放会话；
     /// <c>WDY_CURTAIN_DEPTH</c> 是给对照实验留的覆盖口（0 可关掉整条链）。
     /// </summary>
     public static int CurtainDepth
@@ -332,11 +338,11 @@ internal static class MemoryHost
 
             try
             {
-                return CurrentBudget().TotalBytes >= MemoryBudget.High.TotalBytes ? 6 : 4;
+                return CurrentBudget().TotalBytes >= MemoryBudget.High.TotalBytes ? 5 : 3;
             }
             catch
             {
-                return 4;
+                return 3;
             }
         }
     }
