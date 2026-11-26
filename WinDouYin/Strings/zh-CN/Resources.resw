@@ -269,7 +269,73 @@
     <value>播放与缓存</value>
   </data>
   <data name="Settings_Shortcuts.Text" xml:space="preserve">
-    <value>快捷键</value>
+    <value>键盘快捷键</value>
+  </data>
+  <data name="Settings_Gamepad.Text" xml:space="preserve">
+    <value>控制器</value>
+  </data>
+  <data name="Settings_GamepadNavigateGroup.Text" xml:space="preserve">
+    <value>翻条与进度</value>
+  </data>
+  <data name="Settings_GamepadNavigateHint.Text" xml:space="preserve">
+    <value>上下换一条、左右各拨 5 秒，与键盘方向键同一档；按住会连发。</value>
+  </data>
+  <data name="Settings_GamepadInteractGroup.Text" xml:space="preserve">
+    <value>互动</value>
+  </data>
+  <data name="Settings_GamepadInteractHint.Text" xml:space="preserve">
+    <value>播放/暂停、赞、收藏、打开评论。</value>
+  </data>
+  <data name="Settings_GamepadPlayerGroup.Text" xml:space="preserve">
+    <value>播放</value>
+  </data>
+  <data name="Settings_GamepadPlayerHint.Text" xml:space="preserve">
+    <value>音量加减、全屏、弹幕开关。</value>
+  </data>
+  <data name="Settings_GamepadPrev.Text" xml:space="preserve">
+    <value>上一条</value>
+  </data>
+  <data name="Settings_GamepadNext.Text" xml:space="preserve">
+    <value>下一条</value>
+  </data>
+  <data name="Settings_GamepadSeekBack.Text" xml:space="preserve">
+    <value>快退 5 秒</value>
+  </data>
+  <data name="Settings_GamepadSeekFwd.Text" xml:space="preserve">
+    <value>快进 5 秒</value>
+  </data>
+  <data name="Settings_GamepadPause.Text" xml:space="preserve">
+    <value>播放/暂停</value>
+  </data>
+  <data name="Settings_GamepadLike.Text" xml:space="preserve">
+    <value>赞/取消赞</value>
+  </data>
+  <data name="Settings_GamepadCollect.Text" xml:space="preserve">
+    <value>收藏</value>
+  </data>
+  <data name="Settings_GamepadComment.Text" xml:space="preserve">
+    <value>评论</value>
+  </data>
+  <data name="Settings_GamepadVolumeUp.Text" xml:space="preserve">
+    <value>音量 +</value>
+  </data>
+  <data name="Settings_GamepadVolumeDown.Text" xml:space="preserve">
+    <value>音量 −</value>
+  </data>
+  <data name="Settings_GamepadFullscreen.Text" xml:space="preserve">
+    <value>全屏</value>
+  </data>
+  <data name="Settings_GamepadDanmaku.Text" xml:space="preserve">
+    <value>弹幕开关</value>
+  </data>
+  <data name="Settings_GamepadPressButton.Text" xml:space="preserve">
+    <value>按手柄键…</value>
+  </data>
+  <data name="Settings_GamepadButtonName_Format" xml:space="preserve">
+    <value>{0}：{1}</value>
+  </data>
+  <data name="Settings_GamepadConflict_Format" xml:space="preserve">
+    <value>「{0}」已经占着这一枚键，先把它改到别的键上。</value>
   </data>
   <data name="Settings_ShortcutInteractionGroup.Text" xml:space="preserve">
     <value>互动类</value>

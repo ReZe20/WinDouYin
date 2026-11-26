@@ -18,11 +18,11 @@ namespace WinDouYin.Views;
 /// </summary>
 public sealed partial class VideoPage : Page, INotifyPropertyChanged
 {
-    /// <summary>键盘左右键一次拨多少秒（按住会连发，跟系统按键重复走）。</summary>
-    private const double SeekStepSeconds = 5;
+    /// <summary>键盘左右键/手柄左摇杆左右一次拨多少秒（按住会连发，跟系统按键重复走）。</summary>
+    public const double SeekStepSeconds = 5;
 
-    /// <summary>Shift + / Shift - 一次调多少音量（0~100 的档位）。</summary>
-    private const int VolumeStep = 5;
+    /// <summary>Shift + / Shift -、手柄右摇杆上下一次调多少音量（0~100 的档位）。</summary>
+    public const int VolumeStep = 5;
 
     /// <summary>
     /// 主键区的 + / −（Win32 的 VK_OEM_PLUS / VK_OEM_MINUS）——WinRT 的 VirtualKey 枚举里没有这两项，
@@ -434,6 +434,18 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
 
     /// <summary>系统热键：播/停当前这条（与空格键同一条路，界面上的暂停图标跟着换）。</summary>
     public bool TogglePlayback() => Stage.InvokeShortcut("pause");
+
+    /// <summary>手柄：前后拨 <paramref name="seconds"/> 秒（与键盘左右键同一档、同一条落点）。</summary>
+    public void SeekBy(double seconds) => Stage.SeekBy(seconds);
+
+    /// <summary>手柄：音量档 ±<paramref name="delta"/>（与 Shift +/- 同一条路）。</summary>
+    public void AdjustVolume(int delta) => Stage.AdjustVolume(delta);
+
+    /// <summary>
+    /// 手柄：按 <see cref="ShortcutActions"/> 的 Tag 走舞台同一入口（点赞/收藏/评论/全屏/弹幕…）。
+    /// 认不出、或这一档还没有对应能力的动作回 false，与键盘那一手同一口径。
+    /// </summary>
+    public bool InvokeShortcut(string tag) => Stage.InvokeShortcut(tag);
 
     /// <summary>系统热键：上一条 / 下一条，交给宿主照它自己的换台路走（与方向键同一手）。</summary>
     public void RequestSwitch(int direction) => SwitchRequested?.Invoke(this, direction);

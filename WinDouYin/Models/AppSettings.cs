@@ -384,4 +384,11 @@ public class AppSettings
     /// 官网钉死的那四枚（音量/上下翻页/快进快退/暂停）不进这本账。
     /// </summary>
     public Dictionary<string, string> ShortcutKeys { get; set; } = [];
+
+    /// <summary>
+    /// 手柄改键账：动作 Tag（见 <see cref="GamepadActions"/>）→ <see cref="GamepadButton"/> 的名字
+    /// （<c>"A"</c>、<c>"DPadUp"</c>…），<b>只存与默认表不同的那几条</b>。
+    /// 空字典＝整张表照默认走，以后默认映射调整了老配置不会被钉在旧值上。
+    /// </summary>
+    public Dictionary<string, string> GamepadButtons { get; set; } = [];
 }
