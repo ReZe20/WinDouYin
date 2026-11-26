@@ -181,6 +181,13 @@ public sealed partial class MpvAnglePresenter : Grid
     private bool _loopRunning;
     private int _presentCount;
     private long _presentedGeneration;
+
+    /// <summary>
+    /// 换台/改尺寸会把渲染目标（或交换链）重建，旧内容一清就没了。此刻源可能还是**暂停**的，
+    /// mpv 不会有 update，于是画面上只剩幕布位图，直到播放真正跑起来——用户看到的就是
+    /// 「切过去要等一秒」。这一拍标记「欠一次重画」，由渲染循环在有源时补上。
+    /// </summary>
+    private bool _redrawPending;
     private int _frameErrors;
     private string _hwdecLabel = "(none)";
 
@@ -668,6 +675,7 @@ public sealed partial class MpvAnglePresenter : Grid
             AttachToPanel();
             ApplyCompositionMatrixLocked();
             EnsureRenderTargetLocked(width, height);
+            _redrawPending = true;   // 新链/新目标里什么都没有：有源就立刻重画一帧
             return true;
         }
 
@@ -685,6 +693,7 @@ public sealed partial class MpvAnglePresenter : Grid
         _matrixScale = default;
         ApplyCompositionMatrixLocked();
         EnsureRenderTargetLocked(width, height);
+        _redrawPending = true;   // ResizeBuffers 之后旧内容没了，同上
         Log($"mpv-angle: 交换链改尺寸 {width}x{height}");
         return true;
     }
@@ -809,6 +818,7 @@ public sealed partial class MpvAnglePresenter : Grid
 
     private void EnsureRenderTargetCoreLocked(uint width, uint height)
     {
+        _redrawPending = true;
         if (_device is null || _eglDisplay == IntPtr.Zero)
         {
             ReleaseRenderTargetLocked();
@@ -1156,9 +1166,10 @@ public sealed partial class MpvAnglePresenter : Grid
 
                 bool updated = (_render.Update() & 1) != 0;
                 bool first = _presentedGeneration != generation;
+                bool redraw = _redrawPending;
                 // 「这一帧是不是当前文件的」判据与后台扫描器共用一处，见 MpvFrameGate。
                 bool ready = !first || MpvFrameGate.IsCurrentFileReady(_client);
-                if (!updated && !(first && ready))
+                if (!updated && !(first && ready) && !(redraw && ready))
                 {
                     return;
                 }
@@ -1189,6 +1200,7 @@ public sealed partial class MpvAnglePresenter : Grid
                 }
 
                 _presentedGeneration = generation;
+                _redrawPending = false;   // 目标重建后欠的那一帧已经补上了
                 _presentCount++;
                 Rendered?.Invoke();
 

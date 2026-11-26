@@ -762,6 +762,8 @@ public sealed partial class ForYouPage : Page
         (_front, _back) = (incoming, outgoing);
         PrepareBack();
 
+        LogSwitchMemory();
+
         // 刻度条钉在页面上，两张页轮流上场：落位之后按新前台那一页的清屏档重摆一次
         // （幕外页留的是它上次上场的旧档，那一发事件不该说话）。
         SyncEdgeChrome(_front.IsCleared);
@@ -771,6 +773,26 @@ public sealed partial class ForYouPage : Page
 
         // 这一发期间被推迟的 Current 变化在这里补上（通常会再起一次对滑）
         ApplyDeferred();
+    }
+
+    /// <summary>
+    /// 每次切台把「私有/工作集/线程/句柄」记一行：这一轮排查内存增长就是靠它看斜率的。
+    /// 便宜（一次 Process.Refresh），留着也不碍事。
+    /// </summary>
+    private static void LogSwitchMemory()
+    {
+        try
+        {
+            using System.Diagnostics.Process me = System.Diagnostics.Process.GetCurrentProcess();
+            me.Refresh();
+            MfLog.Write($"mem: 切台后 · 私有 {me.PrivateMemorySize64 / 1048576}MB"
+                + $" · 工作集 {me.WorkingSet64 / 1048576}MB"
+                + $" · 线程 {me.Threads.Count} · 句柄 {me.HandleCount}");
+        }
+        catch (Exception e)
+        {
+            MfLog.Write("mem: 切台后取样失败 " + e.GetType().Name);
+        }
     }
 
     /// <summary>幕外那条去装列表里的下一条，静音起播预热；没有下一条就空着停在台下。</summary>

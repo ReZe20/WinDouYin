@@ -335,10 +335,12 @@ public sealed class MpvStageBackend : IDisposable
             .Set("http-header-fields", $"Referer: {MediaHttp.Origin}")
             .Set("cache", "yes")
             // 之前只开 cache 不设上限，mpv 默认前/后缓存按百 MB 级走；三个 client（台上/候下/预览）
-            // 就能把提交推到 1GB 以上，而这些页里大半是已经播过的旧数据。上限按 1080p 每段几秒估算：
-            // 64MB 前向足够扛突发，16MB 回退够拖动回看；实测换台/拖动是否回退见 mf.log 的 Under-run。
-            .Set("demuxer-max-bytes", "64MiB")
-            .Set("demuxer-max-back-bytes", "16MiB");
+            // 就能把提交推到 1GB 以上，而这些页里大半是已经播过的旧数据。
+            // 64MiB 前向实测太重：两个 client 各自 77.8MB 的块在 vq 里一眼可见，峰值把治理器顶到
+            // severe（1.25×预算）后预载就被关掉、换台退化成冷装。收到 32MiB 后仍够扛 1080p 突发，
+            // 回退档留给拖动回看的余量从 16MiB 降到 8MiB。
+            .Set("demuxer-max-bytes", "32MiB")
+            .Set("demuxer-max-back-bytes", "8MiB");
 
         // 诊断开关：WDY_MPV_LOG=info 时可看到 "VO: [libmpv] ... d3d11[nv12]" 这类信息
         string? logLevel = Environment.GetEnvironmentVariable("WDY_MPV_LOG");
