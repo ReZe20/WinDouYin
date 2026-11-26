@@ -310,6 +310,37 @@ internal static class MemoryHost
         }
     }
 
+    /// <summary>
+    /// 均衡/宽松档提前铺几张幕布（后台抓帧，见 <see cref="FrameScanner"/>）。
+    /// 省内存档一张都不铺——那一档连候场管线都不留，换台就该是黑幕；
+    /// <c>WDY_CURTAIN_DEPTH</c> 是给对照实验留的覆盖口（0 可关掉整条链）。
+    /// </summary>
+    public static int CurtainDepth
+    {
+        get
+        {
+            string? forced = Environment.GetEnvironmentVariable("WDY_CURTAIN_DEPTH");
+            if (int.TryParse(forced, out int depth) && depth >= 0)
+            {
+                return Math.Min(depth, 8);
+            }
+
+            if (SinglePipeline)
+            {
+                return 0;
+            }
+
+            try
+            {
+                return CurrentBudget().TotalBytes >= MemoryBudget.High.TotalBytes ? 6 : 4;
+            }
+            catch
+            {
+                return 4;
+            }
+        }
+    }
+
     /// <summary>每 2 秒把进程私有字节送进治理器：这是压力的唯一真实口径，见 MemoryGovernor.ReportProcess。</summary>
     private static void SampleProcess()
     {

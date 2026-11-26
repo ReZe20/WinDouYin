@@ -89,6 +89,9 @@ public sealed partial class MpvAnglePresenter : Grid
     private static extern int eglMakeCurrent(IntPtr display, IntPtr draw, IntPtr read, IntPtr context);
 
     [DllImport("libEGL.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr eglGetCurrentContext();
+
+    [DllImport("libEGL.dll", CallingConvention = CallingConvention.Cdecl)]
     private static extern int eglQueryDisplayAttribEXT(IntPtr display, int attrib, out IntPtr value);
 
     [DllImport("libEGL.dll", CallingConvention = CallingConvention.Cdecl)]
@@ -144,6 +147,10 @@ public sealed partial class MpvAnglePresenter : Grid
 
     private static EglImageTargetTextureDelegate? _imageTargetTexture;
 
+    private static readonly object DisplayGate = new();
+    private static IntPtr _sharedDisplay;
+    private static int _displayUsers;
+
     private readonly SwapChainPanel _panel = new()
     {
         HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -173,6 +180,7 @@ public sealed partial class MpvAnglePresenter : Grid
     private Vector2 _matrixScale;
     private bool _loopRunning;
     private int _presentCount;
+    private long _presentedGeneration;
     private int _frameErrors;
     private string _hwdecLabel = "(none)";
 
@@ -195,6 +203,8 @@ public sealed partial class MpvAnglePresenter : Grid
         get => (Stretch)GetValue(StretchProperty);
         set => SetValue(StretchProperty, value);
     }
+
+    internal bool HasPresentedFrame => _presentedGeneration != 0 && _client?.Generation == _presentedGeneration;
 
     public event Action? Rendered;
 
@@ -272,13 +282,10 @@ public sealed partial class MpvAnglePresenter : Grid
             _client = client;
             try
             {
-                if (!EnsureEglLocked())
+                if (!EnsureEglLocked() || !EnsureSwapChainLocked(Math.Max(_bufferWidth, 2), Math.Max(_bufferHeight, 2)))
                 {
-                    return false;
-                }
-
-                if (!EnsureSwapChainLocked(Math.Max(_bufferWidth, 2), Math.Max(_bufferHeight, 2)))
-                {
+                    DetachLocked();
+                    _client = null;
                     return false;
                 }
 
@@ -318,17 +325,21 @@ public sealed partial class MpvAnglePresenter : Grid
     {
         lock (_gate)
         {
-            if (_swapChain is null || _context is null)
+            _presentedGeneration = 0;
+            if (_swapChain is null || _context is null || _device is null)
             {
                 return;
             }
 
             try
             {
-                using ID3D11Texture2D backBuffer = _swapChain.GetBuffer<ID3D11Texture2D>(0);
-                using ID3D11RenderTargetView view = _device.CreateRenderTargetView(backBuffer);
-                _context.ClearRenderTargetView(view, new Color4(0f, 0f, 0f, 1f));
-                _swapChain.Present(1, PresentFlags.None);
+                lock (DeviceGate)
+                {
+                    using ID3D11Texture2D backBuffer = _swapChain.GetBuffer<ID3D11Texture2D>(0);
+                    using ID3D11RenderTargetView view = _device.CreateRenderTargetView(backBuffer);
+                    _context.ClearRenderTargetView(view, new Color4(0f, 0f, 0f, 1f));
+                    _swapChain.Present(1, PresentFlags.None);
+                }
             }
             catch (Exception e)
             {
@@ -339,30 +350,41 @@ public sealed partial class MpvAnglePresenter : Grid
 
     private void DetachLocked()
     {
-        StopRenderLoop();
-        try
+        lock (DeviceGate)
         {
-            _render?.Dispose();
+            DetachCoreLocked();
         }
-        catch
+    }
+
+    private void DetachCoreLocked()
+    {
+        StopRenderLoop();
+        if (_render is not null)
         {
-            // ignore
+            // UI 线程可能最后画的是另一台；mpv 销毁时也要在创建它的 GL 上下文里。
+            eglMakeCurrent(_eglDisplay, _eglSurface, _eglSurface, _eglContext);
+            _render.Dispose();
+            _render = null;
         }
 
-        _render = null;
         ReleaseRenderTargetLocked();
         _swapChain?.Dispose();
         _swapChain = null;
-        _context?.Dispose();
+
+        // ImmediateContext 由 Vortice 的 device 包装器持有并释放，这里只清本地别名。
         _context = null;
         _device?.Dispose();
         _device = null;
 
         if (_eglDisplay != IntPtr.Zero)
         {
-            if (_eglSurface != IntPtr.Zero)
+            if (_eglContext != IntPtr.Zero && eglGetCurrentContext() == _eglContext)
             {
                 eglMakeCurrent(_eglDisplay, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            }
+
+            if (_eglSurface != IntPtr.Zero)
+            {
                 eglDestroySurface(_eglDisplay, _eglSurface);
                 _eglSurface = IntPtr.Zero;
             }
@@ -373,7 +395,7 @@ public sealed partial class MpvAnglePresenter : Grid
                 _eglContext = IntPtr.Zero;
             }
 
-            eglTerminate(_eglDisplay);
+            ReleaseDisplay();
             _eglDisplay = IntPtr.Zero;
         }
 
@@ -381,9 +403,49 @@ public sealed partial class MpvAnglePresenter : Grid
         _bufferWidth = 0;
         _bufferHeight = 0;
         _presentCount = 0;
+        _presentedGeneration = 0;
     }
 
     // ── EGL / 设备 ───────────────────────────────────────────────────────
+
+    // 同一组平台参数拿到的是同一个 EGLDisplay；eglInitialize 不会累加引用。
+    // 台上、候场和预览各有 GL 上下文，但最后一个使用者离开才能终止 display。
+    internal static IntPtr AcquireDisplay()
+    {
+        lock (DisplayGate)
+        {
+            if (_displayUsers == 0)
+            {
+                int[] platformAttribs =
+                [
+                    EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE,
+                    EGL_NONE,
+                ];
+                IntPtr display = eglGetPlatformDisplayEXT(EGL_PLATFORM_ANGLE_ANGLE, IntPtr.Zero, platformAttribs);
+                if (display == IntPtr.Zero || eglInitialize(display, out _, out _) == 0)
+                {
+                    return IntPtr.Zero;
+                }
+
+                _sharedDisplay = display;
+            }
+
+            _displayUsers++;
+            return _sharedDisplay;
+        }
+    }
+
+    internal static void ReleaseDisplay()
+    {
+        lock (DisplayGate)
+        {
+            if (--_displayUsers == 0)
+            {
+                eglTerminate(_sharedDisplay);
+                _sharedDisplay = IntPtr.Zero;
+            }
+        }
+    }
 
     private bool EnsureEglLocked()
     {
@@ -394,13 +456,8 @@ public sealed partial class MpvAnglePresenter : Grid
 
         try
         {
-            int[] platformAttribs =
-            [
-                EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE,
-                EGL_NONE,
-            ];
-            _eglDisplay = eglGetPlatformDisplayEXT(EGL_PLATFORM_ANGLE_ANGLE, IntPtr.Zero, platformAttribs);
-            if (_eglDisplay == IntPtr.Zero || eglInitialize(_eglDisplay, out _, out _) == 0)
+            _eglDisplay = AcquireDisplay();
+            if (_eglDisplay == IntPtr.Zero)
             {
                 Log("mpv-angle: ANGLE display 初始化失败");
                 return false;
@@ -444,6 +501,10 @@ public sealed partial class MpvAnglePresenter : Grid
                 return false;
             }
 
+            // eglQueryDeviceAttribEXT 返回 ANGLE 持有的借用指针；Vortice 的 raw-pointer 构造器
+            // 不会 AddRef，却会在 Dispose 时 Release。先取得自己的 COM 引用，避免拆 EGL display 时
+            // 把 ANGLE 仍在使用的 D3D11 device 引用一并释放。
+            Marshal.AddRef(d3dDevice);
             _device = new ID3D11Device(d3dDevice);
             _context = _device.ImmediateContext;
             Log("mpv-angle: EGL/ANGLE 就绪（D3D11 后端）");
@@ -483,6 +544,15 @@ public sealed partial class MpvAnglePresenter : Grid
     }
 
     private bool EnsureSwapChainLocked(uint width, uint height)
+    {
+        // 改尺寸 / 建链都会碰同一个 D3D11 immediate context，必须与后台抓帧串行
+        lock (DeviceGate)
+        {
+            return EnsureSwapChainCoreLocked(width, height);
+        }
+    }
+
+    private bool EnsureSwapChainCoreLocked(uint width, uint height)
     {
         if (width < 2 || height < 2 || _device is null)
         {
@@ -630,6 +700,14 @@ public sealed partial class MpvAnglePresenter : Grid
 
     private void EnsureRenderTargetLocked(uint width, uint height)
     {
+        lock (DeviceGate)
+        {
+            EnsureRenderTargetCoreLocked(width, height);
+        }
+    }
+
+    private void EnsureRenderTargetCoreLocked(uint width, uint height)
+    {
         if (_device is null || _eglDisplay == IntPtr.Zero)
         {
             ReleaseRenderTargetLocked();
@@ -700,6 +778,14 @@ public sealed partial class MpvAnglePresenter : Grid
     }
 
     private void ReleaseRenderTargetLocked()
+    {
+        lock (DeviceGate)
+        {
+            ReleaseRenderTargetCoreLocked();
+        }
+    }
+
+    private void ReleaseRenderTargetCoreLocked()
     {
         // 删 GL 物前先解绑：ANGLE 对"删除仍绑定的对象"会留下粘连的 GL 错误，
         // 下一次 mpv 建纹理时就会以 INVALID_FRAMEBUFFER_OPERATION 冒出来。
@@ -942,6 +1028,13 @@ public sealed partial class MpvAnglePresenter : Grid
         CompositionTarget.Rendering -= OnRendering;
     }
 
+    /// <summary>
+    /// 全进程共用一把「D3D11 设备闸」：ANGLE 的 device 与它的 immediate context 都不允许两个线程同时用。
+    /// 出画口在 UI 线程、后台抓帧器在扫描线程，两者拿到的是**同一个** device（EGL display 是共享的），
+    /// 不串行就会在 mpv 的 render 里崩（实测 0xC0000005 · RenderContextRender → TryDraw）。
+    /// </summary>
+    internal static readonly object DeviceGate = new();
+
     private void OnRendering(object? sender, object e)
     {
         lock (_gate)
@@ -954,30 +1047,48 @@ public sealed partial class MpvAnglePresenter : Grid
 
             try
             {
-                if ((_render.Update() & 1) == 0)
+                long generation = _client.Generation;
+                if (generation == 0 || eglMakeCurrent(_eglDisplay, _eglSurface, _eglSurface, _eglContext) == 0)
                 {
                     return;
                 }
 
-                SyncFitIfVideoChanged();
-
-                if (eglMakeCurrent(_eglDisplay, _eglSurface, _eglSurface, _eglContext) == 0)
+                bool updated = (_render.Update() & 1) != 0;
+                bool first = _presentedGeneration != generation;
+                // 「这一帧是不是当前文件的」判据与后台扫描器共用一处，见 MpvFrameGate。
+                bool ready = !first || MpvFrameGate.IsCurrentFileReady(_client);
+                if (!updated && !(first && ready))
                 {
                     return;
                 }
 
-                _render.RenderOpenGl((int)_fbo, (int)_bufferWidth, (int)_bufferHeight, false);
-
-                using (ID3D11Texture2D backBuffer = _swapChain.GetBuffer<ID3D11Texture2D>(0))
+                // 首帧必须先让 mpv 消费掉才会完成 restart。候场或暂停可能没有第二次通知，
+                // 所以确认新文件就绪后即使 update 为 0，也要把这帧重画一次再提交。
+                // 这一段全是设备操作（mpv render → GL → D3D11 拷贝 → Present），必须与后台抓帧串行。
+                lock (DeviceGate)
                 {
-                    _context!.CopyResource(backBuffer, _offscreen);
+                    SyncFitIfVideoChanged();
+                    _render.RenderOpenGl((int)_fbo, (int)_bufferWidth, (int)_bufferHeight, false);
+                    if (!ready || generation != _client.Generation)
+                    {
+                        return;
+                    }
+
+                    using (ID3D11Texture2D backBuffer = _swapChain.GetBuffer<ID3D11Texture2D>(0))
+                    {
+                        _context!.CopyResource(backBuffer, _offscreen);
+                    }
                 }
 
-                _swapChain.Present(1, PresentFlags.None);
+                var result = _swapChain.Present(1, PresentFlags.None);
+                result.CheckError();
+                if (result.Code != 0)
+                {
+                    return;   // DXGI 的非零状态码不意味着画面已经提交
+                }
+
+                _presentedGeneration = generation;
                 _presentCount++;
-
-                // 每一帧都通知：会话层靠它判断「新文件的帧已经上屏」。只在第 1 帧发一次的话，
-                // 同一个 presenter 后续换条就永远等不到首帧，幕布只能等超时。
                 Rendered?.Invoke();
 
                 if (_presentCount == 1)
