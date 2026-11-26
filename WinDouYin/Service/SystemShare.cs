@@ -25,7 +25,8 @@ internal static class SystemShare
     /// <param name="title">分享文案第一行。</param>
     /// <param name="link">要打开/复制的链接。</param>
     /// <param name="description">摘要，本档只拼进剪贴板文本。</param>
-    public static void Show(IntPtr hwnd, string title, string link, string description)
+    /// <param name="delivered">真被系统取走之后回调一次（本档＝剪贴板+浏览器都走完），成功才报。</param>
+    public static void Show(IntPtr hwnd, string title, string link, string description, Action? delivered = null)
     {
         string text = title + "\n" + link;
 
@@ -42,6 +43,7 @@ internal static class SystemShare
         }
 
         OpenInBrowser(link);
+        delivered?.Invoke();
     }
 
     /// <summary>xdg-open / open 都是"交给桌面环境的默认处理器"；失败只当没发生，不打扰用户。</summary>
@@ -74,11 +76,15 @@ internal static class SystemShare
     private static string _link = string.Empty;
     private static string _description = string.Empty;
 
-    public static void Show(IntPtr hwnd, string title, string link, string description)
+    /// <summary>这次系统分享“真分享完成”时要回调的那一下（热力图记转发用）；取消/只复制链接都不报。</summary>
+    private static Action? _delivered;
+
+    public static void Show(IntPtr hwnd, string title, string link, string description, Action? delivered = null)
     {
         _title = title;
         _link = link;
         _description = description;
+        _delivered = delivered;
 
         _manager = DataTransferManagerInterop.GetForWindow(hwnd);
         _manager.DataRequested -= OnDataRequested;
@@ -101,6 +107,26 @@ internal static class SystemShare
         catch (UriFormatException)
         {
             // 链接格式不对时至少还有文本
+        }
+
+        // “分享完成”只能听 DataPackage 自己报：DataRequested 只是分享面板刚打开；
+        // 取消根本不会来这一声，而“复制链接”两条都不报——正合本意（复制不算转发）。
+        // 回调按“这一次”捕获，不留在静态里：连开两次分享也不会把前一次的完成算到后一次头上。
+        Action? delivered = _delivered;
+        _delivered = null;
+        data.ShareCompleted += (_, _) => Deliver(delivered);
+    }
+
+    /// <summary>把“这一次真分享了”回调出去；回调出岔子不能影响分享本身。</summary>
+    private static void Deliver(Action? delivered)
+    {
+        try
+        {
+            delivered?.Invoke();
+        }
+        catch
+        {
+            // 记账出岔子不能影响分享本身
         }
     }
 #endif

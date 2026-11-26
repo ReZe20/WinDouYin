@@ -8,23 +8,31 @@ using WinDouYin.Service;
 
 namespace WinDouYin.ViewModels;
 
-/// <summary>热力图的一格：哪一天、累计看了多久、强调色那层铺多浓。</summary>
+/// <summary>热力图能画哪条指标：观看时长，以及本机记下的四类互动动作。顺序与卡片顶上那排选项一致。</summary>
+public enum UsageHeatmapMetric
+{
+    Watch,
+    Like,
+    Collect,
+    Comment,
+    Share,
+}
+
+/// <summary>热力图的一格：哪一天、这个指标的值、强调色那层铺多浓、悬停那句说什么。</summary>
 public sealed class UsageHeatmapDay
 {
-    public UsageHeatmapDay(DateOnly date, double seconds, double fillOpacity)
+    public UsageHeatmapDay(DateOnly date, double value, double fillOpacity, string tooltip)
     {
         Date = date;
-        Seconds = seconds;
+        Value = value;
         FillOpacity = fillOpacity;
-        // 条带右端就是"这一天以里最近的那个真日子"（选今年=今天，选往年=那年 12/31），
-        // 未来的一天都不画，所以这里也不必有"还没到"那一句（2026-10-22 口述"未来的不造格子"）。
-        Tooltip = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " · "
-            + (seconds > 0 ? "看了 " + UsageHeatmapViewModel.DurationText(seconds) : "没有观看");
+        Tooltip = tooltip;
     }
 
     public DateOnly Date { get; }
 
-    public double Seconds { get; }
+    /// <summary>那天这条指标的原始值：观看是秒数，四类动作是次数（诊断读数用，上屏的是 <see cref="Tooltip"/>）。</summary>
+    public double Value { get; }
 
     /// <summary>0（那天没看，只留中性底那一层）/ 0.25 / 0.5 / 0.75 / 1。
     /// 底色与填充色都由 XAML 那侧的 ThemeResource 给（<c>ControlFillColorSecondary</c> 与
@@ -54,6 +62,10 @@ public sealed record UsageHeatmapYearLabel(string Text);
 /// <summary>
 /// 本人主页的“使用热力图”：<b>按年份</b>画那一年每天累计看了多久（按实际播放计时）。
 /// 一年一档是右边那颗年份选项换来的口径（2026-10-21 口述“过长可以链接下一年，即使那一年没有数据”），选项照旧留。
+/// 2026-11-26 起卡顶再加一排<b>指标</b>（观看 / 点赞 / 收藏 / 评论 / 转发，见 <see cref="SelectMetric"/>）：
+/// 同一条带、同一个年份选项，换一项就换一本账画。四类动作读本机账本的 <c>actions</c> 段，
+/// <b>只算在本应用里做出来的正向动作</b>（取消赞/取消收藏不扣、复制链接不算转发）——
+/// 远端没有按天的动作流水，喜欢/收藏列表只带作品发布时间，补不出来。
 /// <b>格子是固定大小</b>：16 DIP 一方、列间 4 DIP，<c>ItemsStretch=None</c>（2026-10-22 口述
 /// "现在是自动缩放填充面板，改成固定大小，用之前的大小"——"之前的大小"就是最初那版
 /// 16×16 + 4 间距，<c>aafb279</c> 里 Viewbox 内那颗 Border 的宽高），不再随面板宽缩放。
@@ -102,6 +114,7 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
     /// <summary>年份选项最远往前列几年：防一本被写花的账（掺进 1900 年）把选项列满屏。</summary>
     private const int MaxYearBack = 5;
 
+    private UsageHeatmapMetric _metric = UsageHeatmapMetric.Watch;
     private int _year = DateOnly.FromDateTime(DateTime.Now).Year;
     private int _columnCount;
     private double _stripWidth;
@@ -130,6 +143,11 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
+    /// <summary>一发重算真正落地（集合已经换完、界面可以淡入了），参数是它画的是哪条指标。
+    /// 页里换指标时要等这一声再淡入——不然会拿上一本账的格子先亮一下。
+    /// 指纹没变、或被更新的一发顶掉时不会发（那一发没有东西可给界面）。</summary>
+    public event EventHandler<UsageHeatmapMetric>? Applied;
+
     /// <summary>这一条带的格子，<b>按列优先平铺</b>（一天接一天，七天一列，最后一列可以不满七天）。
     /// 布局那侧 <c>Orientation=Horizontal</c> + <c>MaximumRowsOrColumns=7</c> 认的就是这个顺序：
     /// 一列放满七天再往右换列。ItemsRepeater.ItemsSource 走 WinRT 向量：必须是 ObservableCollection，
@@ -148,6 +166,9 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
 
     /// <summary>当前看的是哪一年。</summary>
     public int Year => _year;
+
+    /// <summary>当前画的是哪条指标（观看 / 点赞 / 收藏 / 评论 / 转发）。</summary>
+    public UsageHeatmapMetric Metric => _metric;
 
     /// <summary>当前年在候选里的第几档。
     /// XAML 那侧绑的是 <c>ComboBox.SelectedIndex</c> 而不是 <c>SelectedItem</c>：
@@ -187,6 +208,20 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
 
         _year = year;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Year)));
+        _ = RefreshAsync();
+    }
+
+    /// <summary>换指标：立刻重画同一年的那条带。与当前相同就当没这回事
+    /// （页里那排选项被程序改选时也会走一发，不收口就会自转一圈）。</summary>
+    public void SelectMetric(UsageHeatmapMetric metric)
+    {
+        if (metric == _metric)
+        {
+            return;
+        }
+
+        _metric = metric;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Metric)));
         _ = RefreshAsync();
     }
 
@@ -258,9 +293,10 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
     public async Task RefreshAsync()
     {
         int gen = ++_refreshGen;
+        UsageHeatmapMetric metric = _metric;
         int year = _year;
         int wantedColumns = _wantedColumns;
-        HeatmapSnapshot shot = await Task.Run(() => BuildSnapshot(year, wantedColumns));
+        HeatmapSnapshot shot = await Task.Run(() => BuildSnapshot(metric, year, wantedColumns));
         if (gen != _refreshGen || string.Equals(shot.Stamp, _stamp, StringComparison.Ordinal))
         {
             return;   // 又发了一发（让新的落地），或账本没长、日子没翻、年没换、列数没变：一格都不用重建
@@ -309,18 +345,22 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
         }
 
         NotifyAll();
+
+        // 最后一声：告诉页里“这一条指标的格子已经换完，可以淡入了”（换指标过场等它）。
+        Applied?.Invoke(this, metric);
     }
 
     /// <summary>线程池那一半：只碰纯 CLR 对象（ObservableCollection 不是 DependencyObject，可以在后台建）。
-    /// <paramref name="wantedColumns"/> 是页里报进来的可用宽换算成的列数，0 = 还没量到。</summary>
-    private static HeatmapSnapshot BuildSnapshot(int requestedYear, int wantedColumns)
+    /// <paramref name="wantedColumns"/> 是页里报进来的可用宽换算成的列数，0 = 还没量到；
+    /// <paramref name="metric"/> 决定这条带读账本的哪一本（观看秒数 / 四类动作计数之一）。</summary>
+    private static HeatmapSnapshot BuildSnapshot(UsageHeatmapMetric metric, int requestedYear, int wantedColumns)
     {
-        IReadOnlyDictionary<string, double> secondsByDay = UsageStore.Snapshot();
+        IReadOnlyDictionary<string, double> valuesByDay = ValuesFor(UsageStore.Snapshot(), metric);
         DateOnly today = DateOnly.FromDateTime(DateTime.Now);
         int thisYear = today.Year;
 
         DateOnly? earliest = null;
-        foreach (string key in secondsByDay.Keys)
+        foreach (string key in valuesByDay.Keys)
         {
             if (DateOnly.TryParseExact(key, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly one)
                 && (earliest is null || one < earliest))
@@ -367,7 +407,7 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
         int columns = wantedColumns == 0 ? 0 : Math.Max(wantedColumns, yearSpanColumns);
         DateOnly gridStart = gridEnd.AddDays(-(columns * DaysPerColumn - 1));
 
-        // 汇总只认这一年内、且已经过去的日子：还没到的那几个月不能算进"看过多久"。
+        // 汇总只认这一年内、且已经过去的日子：还没到的那几个月不能算进“看过多久”。
         DateOnly countedEnd = dec31 < today ? dec31 : today;
         double total = 0;
         int activeDays = 0;
@@ -375,18 +415,18 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
         {
             for (DateOnly day = jan1; day <= countedEnd; day = day.AddDays(1))
             {
-                double seconds = secondsByDay.GetValueOrDefault(Key(day));
-                if (seconds > 0)
+                double value = valuesByDay.GetValueOrDefault(Key(day));
+                if (value > 0)
                 {
-                    total += seconds;
+                    total += value;
                     activeDays++;
                 }
             }
         }
 
         string summary = total > 0
-            ? year + " 年看过 " + DurationText(total) + " · " + activeDays + " 天有记录"
-            : year + " 年还没有观看记录";
+            ? SummaryText(metric, year, total, activeDays)
+            : EmptySummary(metric, year);
 
         // 说明这一行是"能拼就拼"：账本从哪天起、这一屏要不要滚，两件事用户都会问。
         // 排他地只留一句会把另一件说没——账本才几星期大时，"从 X 开始记录"年年抢先，
@@ -399,7 +439,14 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
 
         if (earliest is null)
         {
-            parts.Add("从本版本开始累计：播放时按实际时长计时");
+            parts.Add(metric switch
+            {
+                UsageHeatmapMetric.Watch => "从本版本开始累计：播放时按实际时长计时",
+                UsageHeatmapMetric.Like => "从本版本开始累计：在本应用里点赞时按天计数",
+                UsageHeatmapMetric.Collect => "从本版本开始累计：在本应用里收藏时按天计数",
+                UsageHeatmapMetric.Comment => "从本版本开始累计：在本应用里发评论时按天计数",
+                _ => "从本版本开始累计：在本应用里转发时按天计数",
+            });
         }
         else if (earliest.Value > gridStart)
         {
@@ -424,8 +471,8 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
         var days = new List<UsageHeatmapDay>();
         for (DateOnly day = gridStart; day <= gridEnd; day = day.AddDays(1))
         {
-            double seconds = secondsByDay.GetValueOrDefault(Key(day));
-            days.Add(new UsageHeatmapDay(day, seconds, OpacityFor(seconds)));
+            double value = valuesByDay.GetValueOrDefault(Key(day));
+            days.Add(new UsageHeatmapDay(day, value, OpacityFor(metric, value), TooltipFor(metric, day, value)));
         }
 
         // 天数就是列数的出处（七天一列，进位留一列短的）；还没量到宽时 0 天 → 0 列，两行标签跟着空。
@@ -443,9 +490,11 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
         }
 
         // 列数进指纹：拖动窗口只改宽度、不改列数时这一发整张图空转，一根格子都不重建。
-        string stamp = year.ToString(CultureInfo.InvariantCulture) + "|" + columns.ToString(CultureInfo.InvariantCulture)
+        // 指标也进指纹：换一项就是另一本账，哪怕总数碰巧一样也必须重画。
+        string stamp = metric.ToString() + "|" + year.ToString(CultureInfo.InvariantCulture)
+            + "|" + columns.ToString(CultureInfo.InvariantCulture)
             + "|" + Key(today)
-            + "|" + secondsByDay.Count.ToString(CultureInfo.InvariantCulture)
+            + "|" + valuesByDay.Count.ToString(CultureInfo.InvariantCulture)
             + "|" + total.ToString("F0", CultureInfo.InvariantCulture)
             + "|" + (earliest is null ? "-" : Key(earliest.Value))
             + "|" + (UsageStore.RecordRejected ? "1" : "0");
@@ -517,15 +566,104 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
         return string.Empty;
     }
 
-    /// <summary>五档按“当天累计分钟数”分：0 / &lt;10 / &lt;30 / &lt;60 / 60+，报成强调色那层的浓淡。</summary>
-    private static double OpacityFor(double seconds) => seconds switch
+    /// <summary>浓淡分五档。观看按“当天累计分钟数”：0 / &lt;10 / &lt;30 / &lt;60 / 60+；
+    /// 四类动作按“当天次数”：0 / 1 / 2-4 / 5-9 / 10+（一天做出十次以上已经是那一档的顶）。
+    /// 都只是强调色那层的不透明度，色本身由 ThemeResource 给。</summary>
+    private static double OpacityFor(UsageHeatmapMetric metric, double value)
     {
-        <= 0 => 0,
-        < 600 => 0.25,
-        < 1800 => 0.5,
-        < 3600 => 0.75,
-        _ => 1,
+        if (metric != UsageHeatmapMetric.Watch)
+        {
+            return value switch
+            {
+                <= 0 => 0,
+                < 2 => 0.25,
+                < 5 => 0.5,
+                < 10 => 0.75,
+                _ => 1,
+            };
+        }
+
+        return value switch
+        {
+            <= 0 => 0,
+            < 600 => 0.25,
+            < 1800 => 0.5,
+            < 3600 => 0.75,
+            _ => 1,
+        };
+    }
+
+    /// <summary>把账本快照换成“这条指标每天一个值”的那本字典：观看直接取秒数，动作那四本按类挑。</summary>
+    private static IReadOnlyDictionary<string, double> ValuesFor(UsageSnapshot snapshot, UsageHeatmapMetric metric)
+    {
+        if (metric == UsageHeatmapMetric.Watch)
+        {
+            return snapshot.WatchSeconds;
+        }
+
+        var values = new Dictionary<string, double>(snapshot.Actions.Count, StringComparer.Ordinal);
+        foreach ((string day, DayActions actions) in snapshot.Actions)
+        {
+            int count = metric switch
+            {
+                UsageHeatmapMetric.Like => actions.Likes,
+                UsageHeatmapMetric.Collect => actions.Collects,
+                UsageHeatmapMetric.Comment => actions.Comments,
+                _ => actions.Shares,
+            };
+            if (count > 0)
+            {
+                values[day] = count;
+            }
+        }
+
+        return values;
+    }
+
+    /// <summary>汇总那句：观看说时长，四类动作说次数（口径与工具提示同一套字）。</summary>
+    private static string SummaryText(UsageHeatmapMetric metric, int year, double total, int activeDays) => metric switch
+    {
+        UsageHeatmapMetric.Watch => year + " 年看过 " + DurationText(total) + " · " + activeDays + " 天有记录",
+        UsageHeatmapMetric.Like => year + " 年点赞 " + CountText(total) + " 次 · " + activeDays + " 天有记录",
+        UsageHeatmapMetric.Collect => year + " 年收藏 " + CountText(total) + " 次 · " + activeDays + " 天有记录",
+        UsageHeatmapMetric.Comment => year + " 年发了 " + CountText(total) + " 条评论 · " + activeDays + " 天有记录",
+        _ => year + " 年转发 " + CountText(total) + " 次 · " + activeDays + " 天有记录",
     };
+
+    /// <summary>这一年一条记录都没有时那句话：说清是“还没有”，别让空图看着像加载失败。</summary>
+    private static string EmptySummary(UsageHeatmapMetric metric, int year) => metric switch
+    {
+        UsageHeatmapMetric.Watch => year + " 年还没有观看记录",
+        UsageHeatmapMetric.Like => year + " 年还没有点赞记录",
+        UsageHeatmapMetric.Collect => year + " 年还没有收藏记录",
+        UsageHeatmapMetric.Comment => year + " 年还没有发过评论",
+        _ => year + " 年还没有转发记录",
+    };
+
+    /// <summary>一格悬停那句话：日期 + 这条指标当天的量（没做过就明说，别只给个 0）。</summary>
+    private static string TooltipFor(UsageHeatmapMetric metric, DateOnly day, double value)
+    {
+        string date = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        if (metric == UsageHeatmapMetric.Watch)
+        {
+            // 条带右端就是"这一天以里最近的那个真日子"（选今年=今天，选往年=那年 12/31），
+            // 未来的一天都不画，所以这里也不必有"还没到"那一句（2026-10-22 口述"未来的不造格子"）。
+            return date + " · " + (value > 0 ? "看了 " + DurationText(value) : "没有观看");
+        }
+
+        long count = (long)Math.Round(value);
+        return date + " · " + (metric switch
+        {
+            UsageHeatmapMetric.Like => count > 0 ? "点赞 " + count + " 次" : "没有点赞",
+            UsageHeatmapMetric.Collect => count > 0 ? "收藏 " + count + " 次" : "没有收藏",
+            UsageHeatmapMetric.Comment => count > 0 ? "发评论 " + count + " 条" : "没有发评论",
+            _ => count > 0 ? "转发 " + count + " 次" : "没有转发",
+        });
+    }
+
+    /// <summary>次数直接说个数；动作一天做不了几千次，不必再折成“千”这种量级词。</summary>
+    private static string CountText(double total) =>
+        ((long)Math.Round(total)).ToString(CultureInfo.InvariantCulture);
 
     /// <summary>账本里存的是秒，界面按分钟/小时说话；不足一分钟给秒，避免“看了 0 分钟”。</summary>
     public static string DurationText(double seconds)
@@ -560,6 +698,7 @@ public sealed partial class UsageHeatmapViewModel : INotifyPropertyChanged
     private static readonly string[] Names =
     [
         nameof(Days), nameof(MonthLabels), nameof(YearLabels), nameof(ColumnCount), nameof(StripWidth),
-        nameof(ViewportWidth), nameof(Year), nameof(YearIndex), nameof(Summary), nameof(Note), nameof(NoteVisibility),
+        nameof(ViewportWidth), nameof(Year), nameof(YearIndex), nameof(Metric),
+        nameof(Summary), nameof(Note), nameof(NoteVisibility),
     ];
 }

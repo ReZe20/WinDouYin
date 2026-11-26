@@ -1809,12 +1809,6 @@
   <data name="Relation_ViewList.Text" xml:space="preserve">
     <value>单列</value>
   </data>
-  <data name="Profile_HeatmapToggle.Text" xml:space="preserve">
-    <value>显示观看热力图</value>
-  </data>
-  <data name="Profile_HeatmapDescription.Text" xml:space="preserve">
-    <value>本机每日观看时长（按年统计）</value>
-  </data>
   <data name="Profile_SelectYear.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>选择年份</value>
   </data>

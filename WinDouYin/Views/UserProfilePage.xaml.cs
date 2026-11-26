@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Linq;
+using System.Numerics;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using Microsoft.UI.Dispatching;
@@ -377,6 +378,15 @@ public sealed partial class UserProfilePage : Page
     /// <summary>热力图那一发"滚到最右"已经排进 dispatcher、还没落地（集合换批会连发几百声，只排一发）。</summary>
     private bool _heatmapScrollPending;
 
+    /// <summary>这一发指标切换的目标档：连点同一项不重演，点回原项只淡回来。</summary>
+    private UsageHeatmapMetric _heatmapSwitchTarget = UsageHeatmapMetric.Watch;
+
+    /// <summary>指标切换的代数：连点几项时只让最后那一发收尾（旧那一发回来看到号不对就直接退出）。</summary>
+    private int _heatmapSwitchGen;
+
+    /// <summary>上一次点选的档位序号：只用来判过场方向（往右点，新图就从右边进）。</summary>
+    private int _heatmapMetricIndex;
+
     public UserProfilePage()
     {
         InitializeComponent();
@@ -633,6 +643,159 @@ public sealed partial class UserProfilePage : Page
         if (sender is ComboBox { SelectedItem: int year })
         {
             ViewModel.Heatmap.SelectYear(year);
+        }
+    }
+
+    /// <summary>
+    /// 热力图顶上那排指标（观看时长 / 点赞 / 收藏 / 评论 / 转发）。换一项就让 VM 重画同一年的条带，
+    /// 并演一段过场：旧图淡出、往点选方向退 10px → 等新那一批格子真正落地 → 从另一侧 10px 淡入。
+    /// 用条目 <c>Tag</c> 里的枚举名认档，不靠序号——XAML 顺序改了也不会把点赞画成收藏。
+    /// 事件走 <c>TypedEventHandler&lt;SelectorBar, …&gt;</c>，第一个参数可以写具体类型（与 OnTabChanged 同）。
+    /// </summary>
+    private async void OnHeatmapMetricChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if ((sender.SelectedItem as FrameworkElement)?.Tag is not string tag
+            || !Enum.TryParse(tag, out UsageHeatmapMetric metric))
+        {
+            return;
+        }
+
+        int index = sender.Items.IndexOf(sender.SelectedItem);
+        bool forward = index >= _heatmapMetricIndex;
+        _heatmapMetricIndex = Math.Max(index, 0);
+
+        if (metric == _heatmapSwitchTarget)
+        {
+            return;   // 同一项连点：不重演
+        }
+
+        _heatmapSwitchTarget = metric;
+        int gen = ++_heatmapSwitchGen;
+
+        if (metric == ViewModel.Heatmap.Metric)
+        {
+            // 点回“正在画的那一项”（多半是上一发还没落地）：不换账，只把画面淡回来
+            await RestoreHeatmapAsync(gen);
+            return;
+        }
+
+        await AnimateHeatmapSwitchAsync(metric, forward, gen);
+    }
+
+    /// <summary>
+    /// 换指标那一发过场。用 <c>UIElement.OpacityTransition</c> / <c>TranslationTransition</c> 的隐式过渡：
+    /// 只改 Opacity 与 Translation，值一变自己就animate；中途又点别的一项时从当前值接着走，不跳帧。
+    /// 格子仍是原来那台 repeater——不碰 Viewbox 那条 0xC0000005 老坑。
+    /// </summary>
+    private async Task AnimateHeatmapSwitchAsync(UsageHeatmapMetric metric, bool forward, int gen)
+    {
+        const int OutMs = 100;
+        const int InMs = 170;
+        float outX = forward ? -10f : 10f;
+
+        SetHeatmapTransitions(OutMs);
+        HeatmapScroll.Opacity = 0;
+        HeatmapSummary.Opacity = 0;
+        HeatmapScroll.Translation = new Vector3(outX, 0, 0);
+
+        await Task.Delay(OutMs);
+        if (gen != _heatmapSwitchGen)
+        {
+            return;   // 又点了别的一项：让新那一发收尾，这里不再碰画面
+        }
+
+        // 等这一本账真的换上来（RefreshAsync 落地才发 Applied）——不能拿上一本的格子先亮一下
+        Task applied = WaitForHeatmapAppliedAsync(metric);
+        ViewModel.Heatmap.SelectMetric(metric);
+        await applied;
+        if (gen != _heatmapSwitchGen)
+        {
+            return;
+        }
+
+        // 入场位在另一侧：此刻不可见，先把 Translation 跳过去再开过渡，
+        // 免得把“退场位 → 入场位”那一段横移也演出来。
+        HeatmapScroll.TranslationTransition = null;
+        HeatmapScroll.Translation = new Vector3(-outX, 0, 0);
+        SetHeatmapTransitions(InMs);
+        HeatmapScroll.Opacity = 1;
+        HeatmapSummary.Opacity = 1;
+        HeatmapScroll.Translation = new Vector3(0, 0, 0);
+
+        await Task.Delay(InMs);
+        if (gen != _heatmapSwitchGen)
+        {
+            return;
+        }
+
+        FinishHeatmapSwitch();
+    }
+
+    /// <summary>点回正在画的那一项：不换账，把画面从半透明/偏出去的位置淡回原位。</summary>
+    private async Task RestoreHeatmapAsync(int gen)
+    {
+        const int Ms = 150;
+        SetHeatmapTransitions(Ms);
+        HeatmapScroll.Opacity = 1;
+        HeatmapSummary.Opacity = 1;
+        HeatmapScroll.Translation = new Vector3(0, 0, 0);
+
+        await Task.Delay(Ms);
+        if (gen != _heatmapSwitchGen)
+        {
+            return;
+        }
+
+        FinishHeatmapSwitch();
+    }
+
+    /// <summary>过场收尾：把过渡摘掉（平日换年、拖窗沿改宽不该跟着演动画），位置钉回原点。</summary>
+    private void FinishHeatmapSwitch()
+    {
+        ClearHeatmapTransitions();
+        HeatmapScroll.Opacity = 1;
+        HeatmapSummary.Opacity = 1;
+        HeatmapScroll.Translation = new Vector3(0, 0, 0);
+        _heatmapSwitchTarget = ViewModel.Heatmap.Metric;
+    }
+
+    /// <summary>给热力图那两截挂上隐式过渡（淡入淡出 + 位移）。</summary>
+    private void SetHeatmapTransitions(int milliseconds)
+    {
+        TimeSpan duration = TimeSpan.FromMilliseconds(milliseconds);
+        HeatmapScroll.OpacityTransition = new ScalarTransition { Duration = duration };
+        HeatmapSummary.OpacityTransition = new ScalarTransition { Duration = duration };
+        HeatmapScroll.TranslationTransition = new Vector3Transition { Duration = duration };
+    }
+
+    private void ClearHeatmapTransitions()
+    {
+        HeatmapScroll.OpacityTransition = null;
+        HeatmapSummary.OpacityTransition = null;
+        HeatmapScroll.TranslationTransition = null;
+    }
+
+    /// <summary>等这一条指标的重算真正落地（<see cref="UsageHeatmapViewModel.Applied"/>）。
+    /// 万一那一发被顶掉或账本读不出来，最多等 500ms——宁可早一点淡入，也不让图一直停在看不见。</summary>
+    private async Task WaitForHeatmapAppliedAsync(UsageHeatmapMetric metric)
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnApplied(object? sender, UsageHeatmapMetric applied)
+        {
+            if (applied == metric)
+            {
+                done.TrySetResult();
+            }
+        }
+
+        ViewModel.Heatmap.Applied += OnApplied;
+        try
+        {
+            await Task.WhenAny(done.Task, Task.Delay(500));
+        }
+        finally
+        {
+            ViewModel.Heatmap.Applied -= OnApplied;
         }
     }
 
