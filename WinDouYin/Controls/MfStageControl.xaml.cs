@@ -1879,6 +1879,45 @@ public sealed partial class MfStageControl : UserControl
     public event EventHandler? Ended;
 
     /// <summary>
+    /// 这一页刚把「这一条」的首帧提交到画布上（幕布位图就是这一帧）。
+    /// 台下那页出帧时宿主要抓一张存着——这就是「借播放管线铺幕布」的来源，
+    /// 不再额外养一条只能抓帧的解码器。
+    /// </summary>
+    public event Action<string>? FramePresented;
+
+    /// <summary>这一条的首帧是否已经在画布上（判据含地址与代次，换条立刻为假）。</summary>
+    public bool HasPresentedFrame => _player.Backend == PlaybackBackend.Mpv && _player.Mpv?.PresentedNow == true;
+
+    /// <summary>
+    /// 把当前这一帧读回成幕布位图。抓不到（没出画口 / 还没出帧）就返回 false，
+    /// **绝不返回上一帧**——那正是「别的视频的帧挂在这一条上」的老毛病。
+    /// </summary>
+    public bool TryCaptureCurtainFrame(out CurtainFrame? frame)
+    {
+        frame = null;
+        string url = _playing;
+        if (!HasPresentedFrame || url.Length == 0 || ItemId is null
+            || !_player.TryCaptureFrame(480, out byte[]? pixels, out int w, out int h, out int vw, out int vh)
+            || pixels is null || w <= 0 || h <= 0 || vw <= 0 || vh <= 0)
+        {
+            return false;
+        }
+
+        frame = new CurtainFrame
+        {
+            ItemId = ItemId,
+            Url = url,
+            Pixels = pixels,
+            GrabWidth = w,
+            GrabHeight = h,
+            VideoWidth = vw,
+            VideoHeight = vh,
+            Position = _player.PlaybackSession.Position,
+        };
+        return true;
+    }
+
+    /// <summary>
     /// 换台是否还挂着：从发起装载到播放器报 Playing 之前。
     /// 页面用它挡滚轮——上一次没落地就再滚，装载会被一路打断，每条都从头开始拉流，看着反而更慢。
     /// 卡住的装载不该拉滚轮陪葬：超过 <see cref="SwitchGuardMilliseconds"/> 就放手。
@@ -4311,6 +4350,12 @@ public sealed partial class MfStageControl : UserControl
             _curtainSourceReady = true;
             MfLog.Write($"幕布: 首帧落地 · {PageTag()}");
             RequestReveal();
+        }
+
+        // 宿主（推荐页）要拿这一帧当幕布：只报真在画布上的那一代
+        if (_player.Backend == PlaybackBackend.Mpv && HasPresentedFrame)
+        {
+            FramePresented?.Invoke(_playing);
         }
     }
 

@@ -348,6 +348,107 @@ public sealed partial class MpvAnglePresenter : Grid
         }
     }
 
+    private ID3D11Texture2D? _captureStaging;
+    private uint _captureWidth;
+    private uint _captureHeight;
+
+    /// <summary>
+    /// 把出画口手上这一帧缩成 <paramref name="targetWidth"/> 宽的小位图交出去（幕布用）。
+    ///
+    /// 为什么从 presenter 读：这一帧就是它刚提交给面板的那一帧——不需要第二套解码管线、
+    /// 不会有「抓到上一条」的归属问题，也不额外占 mpv 会话。只能 UI 线程调：
+    /// offscreen 是这台 presenter 自己的渲染目标，拷贝与 Map 走同一份 immediate context。
+    /// </summary>
+    public bool TryCaptureFrame(int targetWidth, out byte[]? bgra, out int width, out int height)
+    {
+        bgra = null;
+        width = 0;
+        height = 0;
+
+        lock (DeviceGate)
+        {
+            if (_device is null || _context is null || _offscreen is null ||
+                _bufferWidth < 2 || _bufferHeight < 2 || targetWidth < 16)
+            {
+                return false;
+            }
+
+            try
+            {
+                uint sw = _bufferWidth;
+                uint sh = _bufferHeight;
+                if (_captureStaging is null || _captureWidth != sw || _captureHeight != sh)
+                {
+                    _captureStaging?.Dispose();
+                    _captureStaging = _device.CreateTexture2D(new Texture2DDescription
+                    {
+                        Width = sw,
+                        Height = sh,
+                        MipLevels = 1,
+                        ArraySize = 1,
+                        Format = Format.B8G8R8A8_UNorm,
+                        SampleDescription = new SampleDescription(1, 0),
+                        Usage = ResourceUsage.Staging,
+                        BindFlags = BindFlags.None,
+                        CPUAccessFlags = CpuAccessFlags.Read,
+                        MiscFlags = ResourceOptionFlags.None,
+                    });
+                    _captureWidth = sw;
+                    _captureHeight = sh;
+                }
+
+                _context.CopyResource(_captureStaging, _offscreen);
+                MappedSubresource map = _context.Map(_captureStaging, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
+                try
+                {
+                    int dw = Math.Min(targetWidth, (int)sw);
+                    int dh = Math.Max(2, (int)Math.Round(sh * (double)dw / sw));
+                    var pixels = new byte[dw * dh * 4];
+                    var row = new byte[(int)sw * 4];
+                    int rowPitch = (int)map.RowPitch;
+
+                    for (int y = 0; y < dh; y++)
+                    {
+                        int sy = Math.Min((int)sh - 1, y * (int)sh / dh);
+                        Marshal.Copy(IntPtr.Add(map.DataPointer, sy * rowPitch), row, 0, row.Length);
+
+                        int di = y * dw * 4;
+                        if (dw == (int)sw)
+                        {
+                            Buffer.BlockCopy(row, 0, pixels, di, dw * 4);
+                            continue;
+                        }
+
+                        // 最近邻：幕布最后要铺到一个几百像素的框里，双线性换不来可见收益
+                        for (int x = 0; x < dw; x++)
+                        {
+                            int si = x * (int)sw / dw * 4;
+                            pixels[di] = row[si];
+                            pixels[di + 1] = row[si + 1];
+                            pixels[di + 2] = row[si + 2];
+                            pixels[di + 3] = 255;
+                            di += 4;
+                        }
+                    }
+
+                    bgra = pixels;
+                    width = dw;
+                    height = dh;
+                    return true;
+                }
+                finally
+                {
+                    _context.Unmap(_captureStaging, 0);
+                }
+            }
+            catch (Exception e)
+            {
+                Log("mpv-angle: 读回当前帧失败 " + e.GetType().Name + " · " + e.Message);
+                return false;
+            }
+        }
+    }
+
     private void DetachLocked()
     {
         lock (DeviceGate)

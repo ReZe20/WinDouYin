@@ -357,6 +357,19 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
     /// </summary>
     public void ShowCurtainFrame(Service.CurtainFrame? frame) => Stage.ShowCurtainFrame(frame);
 
+    /// <summary>舞台把「这一条的首帧已经上画布」报上来（幕布位图由宿主抓，见 FrameScanner 的继任者）。</summary>
+    public event Action<string>? FramePresented
+    {
+        add => Stage.FramePresented += value;
+        remove => Stage.FramePresented -= value;
+    }
+
+    /// <summary>这一条的首帧是否已经在画布上。</summary>
+    public bool HasPresentedFrame => Stage.HasPresentedFrame;
+
+    /// <summary>把当前这一帧读回成幕布位图（只在 UI 线程、只在出过帧时有效）。</summary>
+    public bool TryCaptureCurtainFrame(out Service.CurtainFrame? frame) => Stage.TryCaptureCurtainFrame(out frame);
+
     /// <summary>来源评论按 cid 置顶到评论列表（分享卡详情/@通知用）；条目 id 一起带上，等 ItemId 落位后不被换条清掉。</summary>
     public void SetPinnedComment(string commentId, string author, string text, string imageUrl, string authorSecUid = "") =>
         Stage.SetPinnedComment(Entry.Id, commentId, author, text, imageUrl, authorSecUid);

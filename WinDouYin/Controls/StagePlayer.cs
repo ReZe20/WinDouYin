@@ -96,6 +96,23 @@ public sealed class StagePlayer
     /// </summary>
     public StageSession PlaybackSession { get; }
 
+    /// <summary>把当前这一帧读回来（幕布用）。只有 mpv 后端有这条口。</summary>
+    public bool TryCaptureFrame(int targetWidth, out byte[]? bgra, out int width, out int height,
+        out int videoWidth, out int videoHeight)
+    {
+        if (Backend == PlaybackBackend.Mpv && Mpv is not null)
+        {
+            return Mpv.TryCaptureFrame(targetWidth, out bgra, out width, out height, out videoWidth, out videoHeight);
+        }
+
+        bgra = null;
+        width = 0;
+        height = 0;
+        videoWidth = 0;
+        videoHeight = 0;
+        return false;
+    }
+
     public PlaybackBackend Backend { get; private set; } = PlaybackBackend.MfHardware;
 
     /// <summary>业务侧仍在读这个 bool，保留语义：只要不是 MF 硬解就是"另一个出画口"。</summary>

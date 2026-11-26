@@ -1,5 +1,6 @@
-﻿
+
 using WinDouYin.Contracts;
+using WinDouYin.Controls;
 using WinDouYin.Service;
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
@@ -62,10 +63,18 @@ public sealed partial class ForYouPage : Page
     private VideoPage _back;
 
     /// <summary>
-    /// 后台抓帧：给幕外那条准备「它自己的第一帧」，盖幕时铺上去（见 <see cref="FrameScanner"/>）。
-    /// 一条串行管线、不常驻解码，比多开一页舞台便宜一个数量级；抓不到就退回黑幕。
+    /// 幕布位图缓存：键是条目 Id，值是从「台下那页自己出的那一帧」读回来的缩略图。
+    ///
+    /// 不再单养一台抓帧解码器——幕布帧直接借台下这条播放管线：它把 n+1..n+k 依次装一遍，
+    /// 每出一条首帧就抓一张存着，最后再装回 n+1 待命。省下的是那一整条 mpv 会话
+    /// （实测 87~120MB），代价是「下一条」要等这轮扫描走完才真正热起来。
     /// </summary>
-    /// <summary>抓帧的所有 GL/D3D 动作都由它在 UI 线程上执行（见 FrameScanner.RunOnUi）。</summary>
+    private readonly Dictionary<string, CurtainFrame> _curtains = new(StringComparer.Ordinal);
+
+    /// <summary>缓存顺序（软上限：只保留最近用到的十来张）。</summary>
+    private readonly List<string> _curtainOrder = [];
+
+    /// <summary>远景抓帧器：一条独立的后台解码器，只负责 n+2 以后那几张（见 FrameScanner）。</summary>
     private readonly FrameScanner _scanner;
 
     /// <summary>
@@ -103,8 +112,17 @@ public sealed partial class ForYouPage : Page
         InitializeComponent();
         _front = PageA;
         _back = PageB;
-        // 抓帧器要一个 UI 队列：它的 EGL/D3D 动作必须回到出画口所在的线程上做
+        // n+1 的幕布帧：台下那页一出首帧就地读回一张（零成本，帧就是它要播的那张）
+        PageA.FramePresented += url => OnStageFramePresented(PageA, url);
+        PageB.FramePresented += url => OnStageFramePresented(PageB, url);
+
+        // n+2 以后的远景：一条独立的后台管线（挂在 UI 队列上做 GL/D3D）
         _scanner = new FrameScanner(DispatcherQueue);
+        _scanner.FrameReady += frame => DispatcherQueue.TryEnqueue(() =>
+        {
+            Remember(frame);
+            ApplyCurtainFrame(frame);
+        });
 #if HAS_UNO
         PointerWheelChanged += OnWheel;
 #endif
@@ -144,8 +162,7 @@ public sealed partial class ForYouPage : Page
         PageA.CommentsPaneChanged += OnCommentsPaneChanged;
         PageB.CommentsPaneChanged += OnCommentsPaneChanged;
 
-        // 抓帧在工作线程上回来：封送 UI 线程再碰 XAML
-        _scanner.FrameReady += frame => DispatcherQueue.TryEnqueue(() => ApplyCurtainFrame(frame));
+
 
         // 沉浸（程序内全屏）时右缘那条播放列表/作者栏整条收起：与舞台里那条上下文边栏同一条口径
         Chrome.ImmersiveChanged += OnPlaylistImmersiveChanged;
@@ -348,7 +365,7 @@ public sealed partial class ForYouPage : Page
         }
 
         _suspended = true;
-        _scanner.Cancel();   // 离场就别再占解码器；回场 PrepareBack 会重新排
+        CancelCurtainScan();   // 离场就别再折腾台下的管线；回场 PrepareBack 会重新排
         _wheelAccumulator = 0;
         _deferredItem = null;
         _endedWhileDragging = false;
@@ -654,6 +671,10 @@ public sealed partial class ForYouPage : Page
     {
         int direction = _direction;
 
+        // 手一动就把扫描掐掉：台下那台要立刻转去装用户真正要的那一条，
+        // 不能还耗在「往后第三条」上。
+        CancelCurtainScan();
+
         // 省内存档下幕外页多半是拆台态：ArmBack 会先 Bind 把条目落定、再 Resume 让它按新条目装载。
         // 默认档下它装着同一条时 IsShowing 为真，Bind 与 Resume 都是空转。
         ArmBack(item);
@@ -768,10 +789,10 @@ public sealed partial class ForYouPage : Page
         {
             _back.Standby = true;
             _back.Bind(ToEntry(next));
-            RequestCurtainFrame(next, first: true);
+            RequestCurtainFrame(next);
         }
 
-        PrepareCurtains();
+        StartCurtainScan();
         ParkBack(1);
     }
 
@@ -812,66 +833,102 @@ public sealed partial class ForYouPage : Page
         RequestCurtainFrame(item);
     }
 
-    /// <summary>
-    /// 让后台扫描器去抓「这一条自己的第一帧」。命中缓存直接铺，没命中排队。
-    /// <paramref name="first"/> 为真时插到队首（换台/预览要的那条先抓）。
-    /// 抓不到（网络慢、解码起不来）时幕布照旧黑——它只负责提前一点点，不能当同步点。
-    /// </summary>
-    private void RequestCurtainFrame(VideoItem item, bool first = false)
+    /// <summary>命中缓存就把它铺到还挂着这一条的页上；没有就等台下那台出帧时抓。</summary>
+    private void RequestCurtainFrame(VideoItem item)
     {
         if (MemoryHost.CurtainDepth == 0)
         {
-            return;   // 省内存档：一张幕布都不铺——连换台那一发也不发，不为看不见的帧开解码器
+            return;   // 省内存档：一张幕布都不铺
         }
 
-        string url = item.PlayUrl;
-        if (url.Length == 0)
-        {
-            return;
-        }
-
-        if (_scanner.TryTake(item.Id, out CurtainFrame? ready) && ready is not null)
+        if (_curtains.TryGetValue(item.Id, out CurtainFrame? ready))
         {
             ApplyCurtainFrame(ready);
-            return;
-        }
-
-        if (first)
-        {
-            _scanner.RequestFirst(item.Id, url);
-        }
-        else
-        {
-            _scanner.Request(item.Id, url);
         }
     }
 
     /// <summary>
-    /// 把「往下几格」排进扫描队列（条数按档位：均衡 4、宽松 6、省内存 0）。
-    /// 一次整批替换：用户已经滑到新位置，旧队列里排在前面的是过期目标。
+    /// 台下那页出了一帧（UI 线程）：这一帧就是它的幕布位图，抓一张收着。
+    /// 抓取只在「台下」做——台上那页正对着用户，没有理由为它再拷一次显存。
     /// </summary>
-    private void PrepareCurtains()
+    private void OnStageFramePresented(VideoPage stage, string url)
+    {
+        if (!ReferenceEquals(stage, _back) || url.Length == 0)
+        {
+            return;
+        }
+
+        if (stage.TryCaptureCurtainFrame(out CurtainFrame? frame) && frame is not null)
+        {
+            Remember(frame);
+        }
+
+
+    }
+
+    private void Remember(CurtainFrame frame)
+    {
+        _curtains[frame.ItemId] = frame;
+        _curtainOrder.Remove(frame.ItemId);
+        _curtainOrder.Add(frame.ItemId);
+        while (_curtainOrder.Count > 10)
+        {
+            _curtains.Remove(_curtainOrder[0]);
+            _curtainOrder.RemoveAt(0);
+        }
+
+        MfLog.Write($"幕布: 抓到首帧 · {frame.GrabWidth}x{frame.GrabHeight} ← {frame.VideoWidth}x{frame.VideoHeight}"
+            + $" · 缓存 {_curtains.Count} 张 · id={frame.ItemId[^Math.Min(6, frame.ItemId.Length)..]} · 来自台下管线");
+
+        // 用户可能已经滑到这一条了：位图晚到也补上
+        ApplyCurtainFrame(frame);
+    }
+
+    /// <summary>
+    /// 换台/离场：让扫描器把手里的远景作废。它跑在**自己的**管线上，
+    /// 掐掉只是省电，不会拖住台下那台（那一台照旧装着 n+1 待命）。
+    /// </summary>
+    private void CancelCurtainScan() => _scanner.Cancel();
+
+    /// <summary>
+    /// 排「远景」：n+1 由台下那台自己出帧时抓（零成本，见 <see cref="OnStageFramePresented"/>），
+    /// 扫描器只管 n+2..n+depth。这样换台永远是「已在播的那一帧推上来」，
+    /// 而连跳两格时也有位图兜着。档位决定 depth：省内存 0 / 均衡 3 / 宽松 5。
+    /// </summary>
+    private void StartCurtainScan()
     {
         int depth = MemoryHost.CurtainDepth;
-        if (depth <= 0)
+        if (depth <= 1 || SinglePipeline)
+        {
+            _scanner.Cancel();   // 省内存档：一张都不铺，连扫描器都不惊动
+            return;
+        }
+
+        var items = new List<(string ItemId, string Url, double StartSeconds)>(depth);
+        for (int offset = 2; offset <= depth; offset++)
+        {
+            VideoItem? item = ViewModel.ItemAt(offset);
+            if (item is null || item.PlayUrl.Length == 0)
+            {
+                break;
+            }
+
+            if (_curtains.ContainsKey(item.Id))
+            {
+                continue;
+            }
+
+            items.Add((item.Id, item.PlayUrl, 0));
+        }
+
+        if (items.Count == 0)
         {
             _scanner.Cancel();
             return;
         }
 
-        var items = new List<(string ItemId, string Url, double StartSeconds)>(depth);
-        for (int offset = 1; offset <= depth; offset++)
-        {
-            if (ViewModel.ItemAt(offset) is { } item && item.PlayUrl.Length > 0)
-            {
-                items.Add((item.Id, item.PlayUrl, 0));
-            }
-        }
-
-        if (items.Count > 0)
-        {
-            _scanner.RequestBatch(items);
-        }
+        MfLog.Write($"幕布: 排远景 {items.Count} 条 · depth={depth}");
+        _scanner.RequestBatch(items);
     }
 
     /// <summary>帧回来了（已在 UI 线程）：哪一页还挂着这条就交给哪一页，其余丢弃。</summary>
