@@ -6012,6 +6012,9 @@ public sealed partial class MfStageControl : UserControl
     {
         LayoutLiveVideo();   // 实况元素同理：铺满整层时播放器自己补的黑边会把页面底盖掉
 
+        // mpv 出画口有自己一套 SyncFit：评论面板开合/窗口拖宽后让它在合拍点按新宿主重摆一次。
+        MpvAngleFrame.Reflow();
+
         double vw = VideoWidth;
         double vh = VideoHeight;
         double availW = VideoHost.ActualWidth;
@@ -6022,15 +6025,13 @@ public sealed partial class MfStageControl : UserControl
             double scale = Math.Min(availW / vw, availH / vh);
             double w = Math.Round(vw * scale);
             double h = Math.Round(vh * scale);
-            if (Math.Abs(Video.Width - w) < 0.5 && Math.Abs(Video.Height - h) < 0.5)
+            if (Math.Abs(Video.Width - w) >= 0.5 || Math.Abs(Video.Height - h) >= 0.5)
             {
-                return;
+                Video.HorizontalAlignment = HorizontalAlignment.Center;
+                Video.VerticalAlignment = VerticalAlignment.Center;
+                Video.Width = w;
+                Video.Height = h;
             }
-
-            Video.HorizontalAlignment = HorizontalAlignment.Center;
-            Video.VerticalAlignment = VerticalAlignment.Center;
-            Video.Width = w;
-            Video.Height = h;
         }
         else if (!double.IsNaN(Video.Width))
         {
@@ -14261,15 +14262,18 @@ public sealed partial class MfStageControl : UserControl
     private void SyncVideoVisibility(bool? imageMode = null)
     {
         bool image = imageMode ?? (ImageGallery.Visibility == Visibility.Visible);
-        Video.Visibility = _player.Software || image
+        bool mpv = _player.Backend == PlaybackBackend.Mpv;
+
+        // mpv 档（ANGLE + SwapChainPanel）自己一块画面出口，与 MediaPlayerElement 互斥。
+        // MediaPlayerElement 即使没源也会铺一块黑底；它留在可见层里就会在视频旁边露出“黑填充块”。
+        Video.Visibility = _player.Software || image || mpv
             ? Visibility.Collapsed
             : Visibility.Visible;
 
-        // mpv 档（ANGLE + SwapChainPanel）自己一块画面出口，与 MediaPlayerElement 互斥
-        MpvAngleFrame.Visibility = _player.Backend == PlaybackBackend.Mpv && !image
+        MpvAngleFrame.Visibility = mpv && !image
             ? Visibility.Visible
             : Visibility.Collapsed;
-        MfLog.Write($"app: 可见性 backend={_player.Backend} image={image} mpvAngle={MpvAngleFrame.Visibility}");
+        MfLog.Write($"app: 可见性 backend={_player.Backend} image={image} video={Video.Visibility} mpvAngle={MpvAngleFrame.Visibility}");
 
         SyncCenterPlay();
     }
