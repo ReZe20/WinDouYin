@@ -8,6 +8,24 @@
       "commandName": "Project",
       "nativeDebugging": true,
       "commandLineArgs": "--login-mock"
+    },
+    "WinDouYin (MPV Trace 800ms)": {
+      "commandName": "Project",
+      "nativeDebugging": true,
+      "environmentVariables": {
+        "WDY_MPV_SWITCH_TRACE": "1",
+        "WDY_MPV_SWITCH_AV": "1",
+        "WDY_PREPARE_BACK_MS": "800"
+      }
+    },
+    "WinDouYin (MPV Trace 2500ms)": {
+      "commandName": "Project",
+      "nativeDebugging": true,
+      "environmentVariables": {
+        "WDY_MPV_SWITCH_TRACE": "1",
+        "WDY_MPV_SWITCH_AV": "1",
+        "WDY_PREPARE_BACK_MS": "2500"
+      }
     }
   }
 }

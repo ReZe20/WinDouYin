@@ -17,6 +17,23 @@ public enum PlaybackBackend
 }
 
 /// <summary>
+/// 一次装载的播放意图（计划 §2.1）。候场页必须在装载时就停住：
+/// 「先无条件起播、收到 Playing 再补停」会让同一条会话在 UI 线程上同步 pause，
+/// 实测把前台出画顶出 150~180ms 的空档。
+/// </summary>
+public enum StagePlayIntent
+{
+    /// <summary>前台自动起播。</summary>
+    Play,
+
+    /// <summary>前台但保持用户暂停（暂停着换清晰度/重新加载）。</summary>
+    Paused,
+
+    /// <summary>候场：装载即暂停、不建音轨、不出声。</summary>
+    Standby,
+}
+
+/// <summary>
 /// 播放核门面。MfStageControl 那 9000 多行里 35 处读的是 <c>_player.PlaybackSession</c>，
 /// 若为了换后端把它们逐个改成接口，弹幕/续播/倍速这些老逻辑全要回归一遍。
 /// 这里让门面同时长得像 MediaPlayer：硬解时转发 WinRT PlaybackSession，mpv 时转发 MpvStageBackend，
@@ -209,6 +226,14 @@ public sealed class StagePlayer
         // 接上之前已经挂在门面上的音量/音轨/解码档，一律在这个会话上补一遍。
         ApplyMpvState();
 
+        // 池里那枚会话可能已经装着同一个文件（暖槽）：把门面的“有源”账接回来。
+        // 否则上台那一拍 `_player.Source is not null` 判 false，没人发 Play，
+        // 画面就停在暖槽暂停的那一帧（计划 §2.4 的“升台只接管”）。
+        if (!_hasSource && backend.LoadedUrl.Length > 0)
+        {
+            _hasSource = true;
+        }
+
         // mpv 接管出画：MF 那条源必须清掉，否则 MF 还在后台硬解。
         if (Mf.Source is not null)
         {
@@ -320,9 +345,15 @@ public sealed class StagePlayer
     /// <summary>
     /// 装一条源。mpv 档只认地址（mpv 自己取流），<paramref name="media"/> 给 null 即可；
     /// 硬解档必须给源。<paramref name="localFallback"/> 是 Range 失败时整段落地的临时文件路径（MF 档用）。
+    ///
+    /// <paramref name="startSeconds"/> 是续播落点：mpv 档把它作为 loadfile 的 per-file <c>start=</c>
+    /// 一次带下去（不再先起播再从 0 跳），MF 档仍由舞台的 ApplyResumeSeek 链处理。
+    /// <paramref name="intent"/> 是这一次装载的播放意图（前台自动播／保持暂停／候场）。
+    /// <paramref name="forceReload"/> 要求真重开，不能命中同 URL 暖槽快路径。
     /// </summary>
     public void Open(MediaSource? media, string url, Stream? rangeStream = null, string? localFallback = null,
-        MediaPlaybackItem? item = null)
+        MediaPlaybackItem? item = null, double startSeconds = 0, StagePlayIntent intent = StagePlayIntent.Play,
+        bool forceReload = false)
     {
         _url = url;
         _rangeStream = rangeStream;
@@ -331,7 +362,7 @@ public sealed class StagePlayer
         {
             _hasSource = true;
             // mpv 自己取流：UA/Referer 走实例选项 http-header-fields（与旧 VLC 同口径）
-            _mpv!.Open(url);
+            _mpv!.Open(url, startSeconds, intent, forceReload);
             return;
         }
 

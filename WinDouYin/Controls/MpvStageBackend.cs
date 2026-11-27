@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using Windows.Media.Playback;
@@ -12,11 +13,26 @@ namespace WinDouYin.Controls;
 ///
 /// 本类只管 mpv 会话与事件；GL 渲染循环跑在 presenter 的 UI 线程上。
 /// 2026-11-25 起 VLC/MF 软解档全部清退，这里不再有软件出帧线程与 XAML 位图上屏路径。
+///
+/// 2026-11-27（docs/mpv-switch-fix-plan.md）：
+///   · 装载带上播放意图（前台自动播／前台保持暂停／候场暂停），候场不再“先播再停”；
+///   · 换台命令全部交给 <see cref="MpvClient"/> 的异步顺序泵，UI 不等原生回复；
+///   · 揭幕判据收在这里：当前代、当前画口有有效帧、非 seek/缓冲，
+///     自动起播还要求“起播后确有新内容帧且位置真的前进”——首帧到了不等于开始走。
 /// </summary>
 public sealed class MpvStageBackend : IDisposable
 {
+    /// <summary>自动起播揭幕要求位置相对本次起点至少前进这么多秒。</summary>
+    private const double RevealAdvanceSeconds = 0.10;
+
+    /// <summary>暂停档揭幕允许的落点误差（start= 落地后 time-pos 的读数抖动）。</summary>
+    private const double PausedRevealSlackSeconds = 1.0;
+
     private readonly DispatcherQueue _ui;
     private readonly MpvClient _client;
+    private readonly int _traceCore;
+    private readonly MpvAvTrace? _avTrace;
+    private long _lastTracePositionTick;
 
     private static int _liveSessions;
 
@@ -32,12 +48,32 @@ public sealed class MpvStageBackend : IDisposable
 
     /// <summary>本次装载已经为重解码报错重建过几次音轨（见 <see cref="OnMpvLog"/>）。</summary>
     private int _audioRecoveries;
-    private MediaPlaybackState _lastState = MediaPlaybackState.None;
+    private volatile MediaPlaybackState _lastState = MediaPlaybackState.None;
+
+    // ── 揭幕判据状态（§3.1）：事件线程与 UI 线程都写，统一走 _revealGate ──
+    private readonly object _revealGate = new();
+    private long _revealGeneration;
+    private double _revealBaseSeconds;
+    private double _maxPositionSeconds;
+    private int _freshPresents;
+    private long _restartSeen;
+    private bool _sawRestart;
+    private bool _startSeekTried;
+    private double _loadStartSeconds;
+    private bool _pausedDesired;
 
     public MpvStageBackend(DispatcherQueue ui)
     {
         _ui = ui;
         _client = new MpvClient(CreateOptions());
+        if (MpvSwitchTrace.Enabled)
+        {
+            _traceCore = MpvSwitchTrace.IdFor(_client);
+            if (Environment.GetEnvironmentVariable("WDY_MPV_SWITCH_AV") != "0")
+            {
+                _avTrace = new(_client, _traceCore);
+            }
+        }
         _client.SnapshotChanged += OnSnapshot;
         _client.EndFile += OnEndFile;
         _client.LogMessage += OnMpvLog;
@@ -64,6 +100,8 @@ public sealed class MpvStageBackend : IDisposable
             return;
         }
 
+        using var measured = TraceSpan("mpv.sink-change");
+        _avTrace?.SetSink(0);
         if (_anglePresenter is not null)
         {
             _anglePresenter.Rendered -= OnAngleRendered;
@@ -77,6 +115,7 @@ public sealed class MpvStageBackend : IDisposable
 
         _presenterFailed = null;
         _anglePresenter = presenter;
+        _avTrace?.SetSink(_audioEnabled ? presenter?.TraceSinkId ?? 0 : 0);
         _firstFrameSent = false;
         if (presenter is null)
         {
@@ -102,102 +141,106 @@ public sealed class MpvStageBackend : IDisposable
     internal bool HasPresentedFrame(string url) => !_disposed && url.Length != 0
         && string.Equals(_openedUrl, url, StringComparison.Ordinal) && _anglePresenter?.HasPresentedFrame == true;
 
-    private void OnAngleRendered()
-    {
-        if (_firstFrameSent || !HasPresentedFrame(_openedUrl))
-        {
-            return;
-        }
-
-        _firstFrameSent = true;
-        string url = _openedUrl;
-        long generation = _client.Generation;
-        var presenter = _anglePresenter;
-        MfLog.Write($"mpv: 首帧已上屏（ANGLE）· gen={generation} · hwdec="
-            + (_client.GetPropertyString("hwdec-current") ?? "(none)")
-            + " · pixel=" + (_client.GetPropertyString("video-format") ?? "(none)")
-            + " · codec=" + (_client.GetPropertyString("video-codec") ?? "(none)")
-            + " · 音轨=" + (_client.GetPropertyString("audio-codec-name") ?? "(none)")
-            + " · aid=" + (_client.GetPropertyString("aid") ?? "(none)")
-            + " · 音量=" + (_client.GetPropertyString("volume") ?? "?")
-            + " · mute=" + (_client.GetPropertyString("mute") ?? "?")
-            + " · audio-device=" + (_client.GetPropertyString("audio-device") ?? "?")
-            + " · ao=" + (_client.GetPropertyString("ao") ?? "(none)")
-            + " · out=" + (_client.GetPropertyString("audio-out-params") ?? "(none)"));
-        // 排队期间可能换了装载或换了出画口：认账前再对一次。
-        _ui.TryEnqueue(() =>
-        {
-            if (ReferenceEquals(_anglePresenter, presenter) && _client.Generation == generation
-                && HasPresentedFrame(url))
-            {
-                FirstFrame?.Invoke(url);
-            }
-        });
-    }
+    /// <summary>前向缓存时长（秒）；看门狗判「mpv 自取流还在长」用。</summary>
+    public double CacheSeconds => _client.Snapshot.CacheSeconds;
 
     /// <summary>
-    /// mpv 日志转发。顺带做一件自愈的事：AAC（尤其隐式 SBR 的 HE-AAC）被坏帧打挂时，
-    /// ffmpeg 会吐 `ffmpeg/audio: aac: … invalid`，之后就表现为「有画面没声音」——
-    /// 每轮装载最多重建一次音轨（aid no → auto），强制换一个干净的音频解码器与输出。
+    /// 揭幕判据（§3.2 的唯一判定点）：
+    ///   · 当前装载代次、当前出画口已经提交过有效帧；
+    ///   · 不在 seek、不在缓存暂停；未知状态不算“没问题”；
+    ///   · 自动起播：本代已提交过“新内容帧”（重画/换画口不算），且位置相对本次起点前进过；
+    ///   · 暂停档：目标落点对应的帧已提交、seek 收尾即可，不要求位置前进。
     /// </summary>
-    private void OnMpvLog(string message)
+    public bool IsRevealReady()
     {
-        MfLog.Write("mpv: " + message);
-
-        if (_audioRecoveries > 0 || !_audioEnabled
-            || !message.Contains("ffmpeg/audio", StringComparison.Ordinal))
+        if (_disposed || _openedUrl.Length == 0)
         {
-            return;
+            return false;
         }
 
-        _audioRecoveries++;
-        MfLog.Write("mpv: 音频解码报错 → 重建音轨（aid no → auto）");
-        _ui.TryEnqueue(() =>
+        MpvAnglePresenter? presenter = _anglePresenter;
+        if (presenter is null || !presenter.HasPresentedFrame)
         {
-            _client.SetPropertyString("aid", "no");
-            _ = Task.Delay(160).ContinueWith(_ => _ui.TryEnqueue(() =>
+            return false;
+        }
+
+        MpvSnapshot snapshot = _client.Snapshot;
+        if (!snapshot.FileLoaded || snapshot.Generation != _client.Generation)
+        {
+            return false;
+        }
+
+        if (snapshot.Seeking == true || snapshot.PausedForCache == true)
+        {
+            return false;
+        }
+
+        lock (_revealGate)
+        {
+            if (_revealGeneration != snapshot.Generation)
             {
-                if (_disposed || !_audioEnabled)
+                return false;
+            }
+
+            if (_pausedDesired)
+            {
+                // 暂停档：不要求位置前进，只要求画面上这一帧就是目标落点。
+                if (_loadStartSeconds > 0.5)
                 {
-                    return;
+                    return snapshot.PositionObserved
+                        && snapshot.PositionSeconds >= _loadStartSeconds - PausedRevealSlackSeconds;
                 }
 
-                _client.SetPropertyString("aid", "auto");
-                MfLog.Write("mpv: 音轨已重建 · aid=" + (_client.GetPropertyString("aid") ?? "?")
-                    + " · ao=" + (_client.GetPropertyString("ao") ?? "?")
-                    + " · out=" + (_client.GetPropertyString("audio-out-params") ?? "(none)"));
-            }));
-        });
+                return true;
+            }
+
+            if (_freshPresents == 0)
+            {
+                return false;
+            }
+
+            // 缓冲/seek 状态还没确认时，至少要有本代的 PLAYBACK_RESTART 实证；
+            // 明确为 no 才可以直接看位置前进。
+            if ((snapshot.Seeking is null || snapshot.PausedForCache is null) && !_sawRestart)
+            {
+                return false;
+            }
+
+            return snapshot.State == MpvPlaybackState.Playing
+                && _maxPositionSeconds >= _revealBaseSeconds + RevealAdvanceSeconds;
+        }
     }
 
     /// <summary>
-    /// 硬件解码开关（对应设置里的「硬件解码」）。mpv 档恒为
-    /// <c>d3d11va</c> + <c>gpu-hwdec-interop=d3d11-egl</c>：解码与出画都在 GPU 内，不看这个开关；
-    /// 诊断可用 <c>WDY_MPV_HWDEC</c> 覆盖。
+    /// 装载一条源。
+    /// <paramref name="intent"/> 决定 per-file 选项：候场 = pause=yes,aid=no；
+    /// 前台自动播 = pause=no,aid=auto；前台保持暂停 = pause=yes,aid=auto。
+    /// <paramref name="forceReload"/> 区分「暖槽复用」与「用户/看门狗要求真重开」：
+    /// 后者必须走新装载代次，不能被同 URL 快路径吞掉。
     /// </summary>
-    public void SetHardwareDecoding(bool enabled)
+    public void Open(string url, double startSeconds = 0, StagePlayIntent intent = StagePlayIntent.Play,
+        bool forceReload = false)
     {
-        _ = enabled;   // 开关对零拷贝档无效，保留参数只为门面口径统一
-        string mode = Environment.GetEnvironmentVariable("WDY_MPV_HWDEC") ?? "d3d11va";
-        _client.SetPropertyString("hwdec", mode);
-        _client.SetPropertyString("gpu-hwdec-interop", "d3d11-egl");
-        MfLog.Write("mpv: hwdec → " + mode);
-    }
-
-    public void Open(string url, double startSeconds = 0, bool paused = false)
-    {
+        using var measured = TraceSpan("mpv.open", intent == StagePlayIntent.Standby ? "standby=1" : "standby=0");
         bool sameUrl = string.Equals(_openedUrl, url, StringComparison.Ordinal);
-        if (!_disposed && sameUrl && _client.Snapshot.FileLoaded)
+        bool fileLoaded = _client.Snapshot.FileLoaded;
+        if (!_disposed && !forceReload && sameUrl && (fileLoaded || _client.IsLoadInFlight))
         {
-            // 槽位轮转 / 回滑到刚放过的上一条：会话里还是同一个文件，不重新 loadfile，
-            // 位置也原样保留（这条是「留着的上一帧」的全部价值）。
+            // 槽位轮转 / 回滑到刚放过的上一条 / 已下发但文件还没打开：都不重新 loadfile。
+            // 文件已打开时位置原样保留（这条是「留着的上一帧」的全部价值）；
+            // 还在途中时只更新意图，暂停/音轨由泵等 FILE_LOADED 后再落地。
             _firstFrameSent = false;
-            if (startSeconds > 0)
+            _pausedDesired = intent != StagePlayIntent.Play;
+            _audioEnabled = intent != StagePlayIntent.Standby;
+            ResetRevealForWarm(_client.Generation, startSeconds);
+            if (fileLoaded && startSeconds > 0
+                && Math.Abs(_client.Snapshot.PositionSeconds - startSeconds) > 1.0)
             {
                 _client.Seek(startSeconds);
             }
 
-            if (paused)
+            _client.SetAudioEnabled(_audioEnabled);
+            if (_pausedDesired)
             {
                 _client.Pause();
             }
@@ -207,7 +250,7 @@ public sealed class MpvStageBackend : IDisposable
             }
 
             _anglePresenter?.RequestRedraw();
-            MfLog.Write($"mpv: 续用已装载文件 {SafeUrl(url)} · 起点 {startSeconds:F2}s · {(paused ? "暂停" : "起播")}");
+            MfLog.Write($"mpv: 续用已装载文件 {SafeUrl(url)} · 起点 {startSeconds:F2}s · {(intent == StagePlayIntent.Play ? "起播" : intent == StagePlayIntent.Paused ? "暂停" : "候场")}{(fileLoaded ? string.Empty : "（装载中）")}");
             // 不在这里补 FirstFrame：RequestRedraw 会让渲染循环提交一帧，OnAngleRendered 再统一报。
             // 两处都报的话，声音探测、时长日志这些「开出来只做一次」的事会做两遍。
             return;
@@ -218,7 +261,7 @@ public sealed class MpvStageBackend : IDisposable
         {
             // 诊断：回滑本该续用却没续上时，分清是地址变了还是 fileLoaded 掉了。
             MfLog.Write($"mpv: 不续用 · 同一地址={sameUrl} · fileLoaded={_client.Snapshot.FileLoaded}"
-                + $" · 已装={SafeUrl(_openedUrl)} · 新={SafeUrl(url)}");
+                + $" · 强制重开={forceReload} · 已装={SafeUrl(_openedUrl)} · 新={SafeUrl(url)}");
         }
 
         _firstFrameSent = false;
@@ -229,18 +272,42 @@ public sealed class MpvStageBackend : IDisposable
         // 幕布万一没盖住，用户就会看到上一条的最后一帧闪一下。
         _anglePresenter?.Clear();
 
-        _client.Open(url, startSeconds, paused);
+        MpvOpenIntent mpvIntent = intent switch
+        {
+            StagePlayIntent.Play => MpvOpenIntent.Play,
+            StagePlayIntent.Paused => MpvOpenIntent.Paused,
+            _ => MpvOpenIntent.Standby,
+        };
+
+        long generation;
+        using (TraceSpan("mpv.loadfile"))
+        {
+            generation = _client.BeginLoad(url, startSeconds, mpvIntent);
+        }
+
         _openedUrl = url;
-        MfLog.Write($"mpv: 装载 {SafeUrl(url)} · 起点 {startSeconds:F2}s · {(paused ? "暂停" : "起播")}");
+        _pausedDesired = intent != StagePlayIntent.Play;
+        _audioEnabled = intent != StagePlayIntent.Standby;
+        ResetRevealForLoad(generation, startSeconds);
+        MpvSwitchTrace.Current?.Mark("mpv.load-sent", _anglePresenter?.TraceSinkId ?? 0, _traceCore,
+            generation, _audioEnabled ? "standby=0" : "standby=1");
+        MfLog.Write($"mpv: 装载 {SafeUrl(url)} · 起点 {startSeconds:F2}s · {(intent == StagePlayIntent.Play ? "起播" : intent == StagePlayIntent.Paused ? "暂停" : "候场暂停")}");
     }
 
-    public void Play() => _client.Play();
+    public void Play()
+    {
+        using var measured = TraceSpan("mpv.play");
+        _pausedDesired = false;
+        ResetRevealForResume();
+        _client.Play();
+    }
 
     /// <summary>
     /// 换台日志里的缓存读数：mpv 前向缓存时长/字节。取不到（属性不存在、会话已停）就返回空串。
     /// </summary>
     public string CacheNote()
     {
+        using var measured = TraceSpan("mpv.cache-note");
         try
         {
             // 只有「前向缓存时长」这一个标量属性可靠；字节数只在 demuxer-cache-state 节点里，
@@ -278,19 +345,36 @@ public sealed class MpvStageBackend : IDisposable
             return;
         }
 
+        using var measured = TraceSpan("mpv.audio-track", on ? "aid=auto" : "aid=no");
         _audioEnabled = on;
-        _client.SetPropertyString("aid", on ? "auto" : "no");
+        _avTrace?.SetSink(on ? _anglePresenter?.TraceSinkId ?? 0 : 0);
+        _client.SetAudioEnabled(on);
         MfLog.Write("mpv: 音轨 → " + (on ? "auto" : "no（候场）"));
     }
 
-    public void Pause() => _client.Pause();
+    public void Pause()
+    {
+        using var measured = TraceSpan("mpv.pause");
+        _pausedDesired = true;
+        _client.Pause();
+    }
 
-    public void Seek(TimeSpan position) => _client.Seek(Math.Max(0, position.TotalSeconds));
+    public void Seek(TimeSpan position)
+    {
+        using var measured = TraceSpan("mpv.seek");
+        double seconds = Math.Max(0, position.TotalSeconds);
+        ResetRevealForSeek(seconds);
+        _client.Seek(seconds);
+    }
 
     /// <summary>0..1，与 StagePlayer 的 Volume 口径一致；mpv 内部是 0..100。</summary>
     public double Volume
     {
-        set => _client.SetVolume(Math.Clamp(value, 0, 1) * 100.0);
+        set
+        {
+            using var measured = TraceSpan("mpv.volume");
+            _client.SetVolume(Math.Clamp(value, 0, 1) * 100.0);
+        }
     }
 
     public double Rate
@@ -308,9 +392,17 @@ public sealed class MpvStageBackend : IDisposable
     /// <summary>停止不算自然播完：end-file 的 Stop 不触发 <see cref="Ended"/>。</summary>
     public void Stop()
     {
+        using var measured = TraceSpan("mpv.stop");
         _openedUrl = string.Empty;
         _firstFrameSent = false;
         _client.Stop();
+        lock (_revealGate)
+        {
+            _revealGeneration = _client.Generation;
+            _freshPresents = 0;
+            _revealBaseSeconds = 0;
+            _maxPositionSeconds = 0;
+        }
     }
 
     public TimeSpan Position => TimeSpan.FromSeconds(Math.Max(0, _client.Snapshot.PositionSeconds));
@@ -325,11 +417,227 @@ public sealed class MpvStageBackend : IDisposable
 
     public bool CanSeek => _client.Snapshot.Seekable && _client.Snapshot.DurationSeconds > 0;
 
+    // ── 揭幕状态 ────────────────────────────────────────────────────────────
+
+    private void ResetRevealForLoad(long generation, double startSeconds)
+    {
+        lock (_revealGate)
+        {
+            _revealGeneration = generation;
+            _loadStartSeconds = Math.Max(0, startSeconds);
+            _revealBaseSeconds = _loadStartSeconds;
+            _maxPositionSeconds = _loadStartSeconds;
+            _freshPresents = 0;
+            _restartSeen = 0;
+            _sawRestart = false;
+            _startSeekTried = _loadStartSeconds <= 0.5;
+        }
+    }
+
+    private void ResetRevealForWarm(long generation, double startSeconds)
+    {
+        double position = Math.Max(0, _client.Snapshot.PositionSeconds);
+        lock (_revealGate)
+        {
+            _revealGeneration = generation;
+            _loadStartSeconds = Math.Max(0, startSeconds);
+            _revealBaseSeconds = _loadStartSeconds > 0 ? _loadStartSeconds : position;
+            _maxPositionSeconds = _revealBaseSeconds;
+            _freshPresents = 0;
+            _startSeekTried = _loadStartSeconds <= 0.5;
+            _sawRestart = true;   // 暖槽已经有过一次成功装载/重启，不必再等新的 PLAYBACK_RESTART
+        }
+    }
+
+    private void ResetRevealForResume()
+    {
+        double position = Math.Max(0, _client.Snapshot.PositionSeconds);
+        lock (_revealGate)
+        {
+            _revealGeneration = _client.Generation;
+            _revealBaseSeconds = position;
+            _maxPositionSeconds = position;
+            _freshPresents = 0;
+            _sawRestart = true;
+        }
+    }
+
+    private void ResetRevealForSeek(double seconds)
+    {
+        lock (_revealGate)
+        {
+            _revealGeneration = _client.Generation;
+            _loadStartSeconds = seconds;
+            _revealBaseSeconds = seconds;
+            _maxPositionSeconds = seconds;
+            _freshPresents = 0;
+            _startSeekTried = true;
+        }
+    }
+
+    private void OnAngleRendered()
+    {
+        MpvAnglePresenter? presenter = _anglePresenter;
+        if (presenter is null)
+        {
+            return;
+        }
+
+        long generation = _client.Generation;
+        if (presenter.LastPresentFresh)
+        {
+            lock (_revealGate)
+            {
+                if (_revealGeneration == generation)
+                {
+                    _freshPresents++;
+                }
+            }
+        }
+
+        if (_firstFrameSent || !HasPresentedFrame(_openedUrl))
+        {
+            return;
+        }
+
+        _firstFrameSent = true;
+        string url = _openedUrl;
+        var current = presenter;
+        string hwdec = _client.GetPropertyString("hwdec-current") ?? "(none)";
+        string pixel = _client.GetPropertyString("video-format") ?? "(none)";
+        MpvSwitchTrace.Current?.Mark("mpv.video-ready", current?.TraceSinkId ?? 0, _traceCore, generation,
+            $"hwdec={hwdec} format={pixel} width={VideoWidth} height={VideoHeight}");
+        MfLog.Write($"mpv: 首帧已上屏（ANGLE）· gen={generation} · hwdec="
+            + hwdec
+            + " · pixel=" + pixel
+            + " · codec=" + (_client.GetPropertyString("video-codec") ?? "(none)")
+            + " · 音轨=" + (_client.GetPropertyString("audio-codec-name") ?? "(none)")
+            + " · aid=" + (_client.GetPropertyString("aid") ?? "(none)")
+            + " · 音量=" + (_client.GetPropertyString("volume") ?? "?")
+            + " · mute=" + (_client.GetPropertyString("mute") ?? "?")
+            + " · audio-device=" + (_client.GetPropertyString("audio-device") ?? "?")
+            + " · ao=" + (_client.GetPropertyString("ao") ?? "(none)")
+            + " · out=" + (_client.GetPropertyString("audio-out-params") ?? "(none)"));
+        // 排队期间可能换了装载或换了出画口：认账前再对一次。
+        _ui.TryEnqueue(() =>
+        {
+            if (ReferenceEquals(_anglePresenter, current) && _client.Generation == generation
+                && HasPresentedFrame(url))
+            {
+                FirstFrame?.Invoke(url);
+            }
+        });
+    }
+
+    /// <summary>
+    /// mpv 日志转发。顺带做一件自愈的事：AAC（尤其隐式 SBR 的 HE-AAC）被坏帧打挂时，
+    /// ffmpeg 会吐 `ffmpeg/audio: aac: … invalid`，之后就表现为「有画面没声音」——
+    /// 每轮装载最多重建一次音轨（aid no → auto），强制换一个干净的音频解码器与输出。
+    /// </summary>
+    private void OnMpvLog(string message)
+    {
+        if (MpvSwitchTrace.Current is { } trace)
+        {
+            bool underrun = message.Contains("Under-run", StringComparison.OrdinalIgnoreCase);
+            bool decode = message.Contains("ffmpeg/audio", StringComparison.Ordinal);
+            if (underrun || decode)
+            {
+                trace.Mark("mpv.audio.warn", core: _traceCore, gen: _client.Generation,
+                    data: underrun ? "kind=underrun" : "kind=decode");
+            }
+            else if (message.Contains("not being called or stuck", StringComparison.OrdinalIgnoreCase))
+            {
+                trace.Mark("mpv.vo.warn", core: _traceCore, gen: _client.Generation, data: "kind=render-wait");
+            }
+            else if (message.Contains("desynchron", StringComparison.OrdinalIgnoreCase))
+            {
+                trace.Mark("mpv.vo.warn", core: _traceCore, gen: _client.Generation, data: "kind=av-desync");
+            }
+        }
+        MfLog.Write("mpv: " + message);
+
+        if (_audioRecoveries > 0 || !_audioEnabled
+            || !message.Contains("ffmpeg/audio", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _audioRecoveries++;
+        MfLog.Write("mpv: 音频解码报错 → 重建音轨（aid no → auto）");
+        _client.SetAudioEnabled(false);
+        _ = Task.Delay(160).ContinueWith(_ => _ui.TryEnqueue(() =>
+        {
+            if (_disposed || !_audioEnabled)
+            {
+                return;
+            }
+
+            _client.SetAudioEnabled(true);
+            MfLog.Write("mpv: 音轨已重建 · aid=" + (_client.GetPropertyString("aid") ?? "?")
+                + " · ao=" + (_client.GetPropertyString("ao") ?? "?")
+                + " · out=" + (_client.GetPropertyString("audio-out-params") ?? "(none)"));
+        }));
+    }
+
+    /// <summary>
+    /// 硬件解码开关（对应设置里的「硬件解码」）。mpv 档恒为
+    /// <c>d3d11va</c> + <c>gpu-hwdec-interop=d3d11-egl</c>：解码与出画都在 GPU 内，不看这个开关；
+    /// 诊断可用 <c>WDY_MPV_HWDEC</c> 覆盖。
+    /// </summary>
+    public void SetHardwareDecoding(bool enabled)
+    {
+        _ = enabled;   // 开关对零拷贝档无效，保留参数只为门面口径统一
+        string mode = Environment.GetEnvironmentVariable("WDY_MPV_HWDEC") ?? "d3d11va";
+        _client.SetPropertyString("hwdec", mode);
+        _client.SetPropertyString("gpu-hwdec-interop", "d3d11-egl");
+        MfLog.Write("mpv: hwdec → " + mode);
+    }
+
     // ── mpv 事件 ────────────────────────────────────────────────────────────
 
     private void OnSnapshot(MpvSnapshot snapshot)
     {
+        lock (_revealGate)
+        {
+            if (snapshot.Generation == _client.Generation)
+            {
+                if (snapshot.PositionObserved && snapshot.PositionSeconds > _maxPositionSeconds)
+                {
+                    _maxPositionSeconds = snapshot.PositionSeconds;
+                }
+
+                if (snapshot.PlaybackRestarts > _restartSeen)
+                {
+                    _restartSeen = snapshot.PlaybackRestarts;
+                    _sawRestart = true;
+                }
+            }
+        }
+
+        CheckStartSeek(snapshot);
+
         MediaPlaybackState next = MapState(snapshot.State);
+        if (MpvSwitchTrace.Current is { } trace)
+        {
+            long generation = _client.Generation;
+            if (next != _lastState)
+            {
+                trace.Mark("mpv.state", core: _traceCore, gen: generation,
+                    data: FormattableString.Invariant($"state={snapshot.State} pos={snapshot.PositionSeconds:F3} loaded={(snapshot.FileLoaded ? 1 : 0)}"));
+            }
+            if (snapshot.Generation == generation && snapshot.FileLoaded && snapshot.State == MpvPlaybackState.Playing
+                && !_ui.HasThreadAccess)
+            {
+                long now = Stopwatch.GetTimestamp();
+                long last = Volatile.Read(ref _lastTracePositionTick);
+                if (Stopwatch.GetElapsedTime(last, now).TotalMilliseconds >= 50
+                    && Interlocked.CompareExchange(ref _lastTracePositionTick, now, last) == last)
+                {
+                    trace.Record("mpv.clock", now, now, core: _traceCore, gen: generation,
+                        data: FormattableString.Invariant($"pos={snapshot.PositionSeconds:F3} state={snapshot.State}"));
+                }
+            }
+        }
         if (next == _lastState)
         {
             return;
@@ -339,8 +647,48 @@ public sealed class MpvStageBackend : IDisposable
         _ui.TryEnqueue(() => StateChanged?.Invoke());
     }
 
+    /// <summary>
+    /// start= 没落地才补一次 seek（计划 §2.2）：先等 time-pos 的真实读数，
+    /// 落到起点附近就销账；明显没落（仍停在 0）才发一次，避免和 per-file start 打架。
+    /// </summary>
+    private void CheckStartSeek(MpvSnapshot snapshot)
+    {
+        if (_disposed || !snapshot.FileLoaded || snapshot.Generation != _client.Generation)
+        {
+            return;
+        }
+
+        double start;
+        lock (_revealGate)
+        {
+            if (_startSeekTried)
+            {
+                return;
+            }
+
+            start = _loadStartSeconds;
+            if (start <= 0.5 || !snapshot.PositionObserved)
+            {
+                return;
+            }
+
+            if (snapshot.PositionSeconds >= start - 1.0)
+            {
+                _startSeekTried = true;
+                return;
+            }
+
+            _startSeekTried = true;
+        }
+
+        MfLog.Write($"mpv: 起播点未落（{snapshot.PositionSeconds:F2}s < {start:F2}s）→ 补一次 seek");
+        _client.Seek(start);
+    }
+
     private void OnEndFile(MpvEndFileReason reason, int error)
     {
+        MpvSwitchTrace.Current?.Mark("mpv.end", core: _traceCore, gen: _client.Generation,
+            data: $"reason={reason} error={error}");
         MfLog.Write($"mpv: end-file reason={reason} error={error}");
         switch (reason)
         {
@@ -405,6 +753,9 @@ public sealed class MpvStageBackend : IDisposable
         _ => MediaPlaybackState.None,
     };
 
+    private MpvSwitchTrace.Span TraceSpan(string name, string data = "") =>
+        MpvSwitchTrace.Current?.Measure(name, _anglePresenter?.TraceSinkId ?? 0, _traceCore, _client.Generation, data) ?? default;
+
     public void Dispose()
     {
         if (_disposed)
@@ -412,6 +763,8 @@ public sealed class MpvStageBackend : IDisposable
             return;
         }
 
+        using var measured = TraceSpan("mpv.dispose-ui");
+        _avTrace?.SetSink(0);
         _disposed = true;
         Interlocked.Decrement(ref _liveSessions);
         MfLog.Write("mpv: 释放会话 · 剩 " + LiveSessions);
@@ -431,6 +784,7 @@ public sealed class MpvStageBackend : IDisposable
         _client.SnapshotChanged -= OnSnapshot;
         _client.EndFile -= OnEndFile;
         _client.LogMessage -= OnMpvLog;
-        _client.Dispose();
+        if (_avTrace is null) _client.Dispose();
+        else _avTrace.Close(_client.Dispose);
     }
 }
