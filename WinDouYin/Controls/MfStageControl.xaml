@@ -1099,7 +1099,8 @@
             <SplitView.Content>
                 <Grid>
         <!-- 单通道视频层：视频按画面比例居中，四周直接让给页面底（模糊封面铺底 2026-10-30 已删，Windows 档）。
-             铺满整个可用区——早前给右侧交互列预留的 60px 边距已取消，点赞/评论等直接浮在视频上。 -->
+             铺满整个可用区——交互列直接浮在视频上。mpv 档下 MediaPlayerElement 必须 Collapsed
+             （见 SyncVideoVisibility）：它没源时也铺黑底，会在视频旁边露出“黑填充块”。 -->
         <controls:HandCursorLayer x:Name="Layer">
             <Grid x:Name="VideoHost" Background="Transparent">
                 <MediaPlayerElement x:Name="Video"
