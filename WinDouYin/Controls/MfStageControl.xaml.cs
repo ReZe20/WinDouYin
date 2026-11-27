@@ -6210,25 +6210,25 @@ public sealed partial class MfStageControl : UserControl
     public void AdjustVolume(int delta) =>
         AppSettings().VideoVolume = Math.Clamp(AppSettings().VideoVolume + delta, 0, 100);
 
-    public void SeekBy(double seconds)
+    public double SeekBy(double seconds, bool quiet = false)
     {
         if (_tornDown || seconds == 0 || _player.Source is null)
         {
-            return;
+            return 0;
         }
 
         var session = _player.PlaybackSession;
         double total = session.NaturalDuration.TotalSeconds;
         if (total <= 0 || !session.CanSeek)
         {
-            return;
+            return 0;
         }
 
         double from = session.Position.TotalSeconds;
         double target = Math.Clamp(from + seconds, 0, Math.Max(0, total - 0.25));
         if (Math.Abs(target - from) < 0.05)
         {
-            return;   // 已经在头/尾上了：不动，也不弹那句假话
+            return 0;   // 已经在头/尾上了：不动，也不弹那句假话
         }
 
         _resumeTarget = 0;
@@ -6240,13 +6240,36 @@ public sealed partial class MfStageControl : UserControl
         catch (Exception ex)
         {
             MfLog.Write("app: 键盘跳转失败 " + ex.GetType().Name + " · " + ex.Message);
-            return;
+            return 0;
         }
 
         ProgressSlider.Value = target;
         UpdateTimeLabel();
         SeekDanmaku(target);
-        Toast(target > from ? $"快进 {target - from:0} 秒" : $"后退 {from - target:0} 秒");
+
+        // quiet：手柄连拨时由调用方统一报"这一整段累计拨了多少"，这里不逐发弹
+        if (!quiet)
+        {
+            Toast(target > from ? $"快进 {target - from:0} 秒" : $"后退 {from - target:0} 秒");
+        }
+
+        return target - from;
+    }
+
+    /// <summary>
+    /// 手柄连拨进度时的累计提示：一次连续拨动里报"总共拨了多少"，不是每一发都重新报一遍。
+    /// 由调用方把每发实际拨动的秒数累加后传进来（带符号：正＝快进，负＝后退）。
+    /// </summary>
+    public void ShowSeekToast(double accumulatedSeconds)
+    {
+        if (Math.Abs(accumulatedSeconds) < 0.5)
+        {
+            return;
+        }
+
+        Toast(accumulatedSeconds > 0
+            ? $"快进 {accumulatedSeconds:0} 秒"
+            : $"后退 {-accumulatedSeconds:0} 秒");
     }
 
     // ===== 底部面板显隐 =====
@@ -9139,8 +9162,33 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>评论面板是否展开（宿主处理滚轮时判断落点用）。</summary>
     public bool IsCommentsPaneOpen => CommentSplit.IsPaneOpen;
 
+    /// <summary>
+    /// 手柄滚评论：按像素滚一段（正＝往下翻，负＝往上翻），夹在 0..可滚高度之间。
+    /// 回"有没有真的滚起来"——顶到顶/底时回 false，调用方据此给一发"顶住"的震动，
+    /// 免得用户以为手柄失灵。评论面板没开时不动。
+    /// </summary>
+    public bool ScrollCommentsBy(double pixels)
+    {
+        if (!IsCommentsPaneOpen || pixels == 0)
+        {
+            return false;
+        }
+
+        double max = Math.Max(0, CommentScroll.ScrollableHeight);
+        double target = Math.Clamp(CommentScroll.VerticalOffset + pixels, 0, max);
+        if (Math.Abs(target - CommentScroll.VerticalOffset) < 0.5)
+        {
+            return false;
+        }
+
+        CommentScroll.ChangeView(null, target, null, disableAnimation: true);
+        return true;
+    }
+
     /// <summary>评论面板展开宽度：面板贴着舞台右缘，落在这一条上的滚轮归评论列表。</summary>
     public double CommentsPaneWidth => CommentSplit.OpenPaneLength;
+
+
 
     /// <summary>外部宿主（分享卡详情页）进门就把评论面板展开：用户点分享卡多半是来看评论的。</summary>
     public void OpenCommentsPanel() => SetCommentPanel(true);

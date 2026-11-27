@@ -391,4 +391,7 @@ public class AppSettings
     /// 空字典＝整张表照默认走，以后默认映射调整了老配置不会被钉在旧值上。
     /// </summary>
     public Dictionary<string, string> GamepadButtons { get; set; } = [];
+
+    /// <summary>手柄震动反馈：开着时按下动作会给一发短震动（力度按动作分档）。</summary>
+    public bool GamepadRumble { get; set; } = true;
 }

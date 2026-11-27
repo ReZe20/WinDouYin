@@ -1088,6 +1088,10 @@ public partial class AppSettingsViewModel : ObservableObject
     /// <summary>改过的手柄键（动作 Tag → 柄键名）。改回默认的那条会从账里摘掉，空账＝照默认表。</summary>
     public IReadOnlyDictionary<string, string> GamepadButtons => _gamepadButtons;
 
+    /// <summary>手柄震动反馈开关（关掉整段不碰马达）。</summary>
+    [ObservableProperty]
+    public partial bool GamepadRumble { get; set; } = true;
+
 
     /// <summary>翻条那 4 条（上一条/下一条/快退/快进）：第一次被绑定问到才搭，理由同快捷键那三组。</summary>
     public ObservableCollection<GamepadBindingViewModel> GamepadNavigate =>
@@ -1527,6 +1531,7 @@ public partial class AppSettingsViewModel : ObservableObject
         McpEnabled = settings.McpEnabled;
         ApplyShortcutKeys(settings.ShortcutKeys);
         ApplyGamepadButtons(settings.GamepadButtons);
+        GamepadRumble = settings.GamepadRumble;
         PickerTab = settings.FlatPickerTab();
         PickerHeight = double.IsFinite(settings.PickerHeight)
             ? Math.Clamp(settings.PickerHeight, AppSettings.PickerMinHeight, AppSettings.PickerMaxHeight)
@@ -1603,6 +1608,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.McpEnabled = McpEnabled;
         settings.ShortcutKeys = OrderedShortcutKeys();
         settings.GamepadButtons = OrderedGamepadButtons();
+        settings.GamepadRumble = GamepadRumble;
         settings.PickerTab = PickerTab;
         settings.PickerHeight = PickerHeight;
         settings.CommentPickerTab = CommentPickerTab;

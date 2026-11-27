@@ -63,6 +63,11 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="25,10,25,24">
 
+            <!-- 震动开关：与下面三组同一副卡面，开关一拨当场生效（主窗听 GamepadRumble 变更） -->
+            <controls:SettingsCard x:Uid="Settings_GamepadRumble" Margin="0,0,0,10">
+                <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.GamepadRumble, Mode=TwoWay}" />
+            </controls:SettingsCard>
+
             <TextBlock x:Uid="Settings_GamepadNavigateGroup"
                        Style="{StaticResource BodyStrongTextBlockStyle}"
                        Margin="5,10,0,10" />
