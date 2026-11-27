@@ -226,7 +226,7 @@
                         </StackPanel>
                     </Grid>
                     <!-- 链接字用系统强调色（HyperlinkButton 默认就是 AccentTextFillColorPrimaryBrush） -->
-                    <HyperlinkButton Content="{x:Bind Row.ExpandLabel}"
+                    <HyperlinkButton Content="{x:Bind Row.ExpandLabel, Mode=OneWay}"
                                      Visibility="{x:Bind Row.ExpandVisibility}"
                                      FontSize="12"
                                      Padding="0,2,0,2"
@@ -236,19 +236,25 @@
                 </StackPanel>
             </Grid>
 
-            <!-- 子回复：嵌在父卡内部；负边距抵消父卡水平 padding，所有层级卡片左缘对齐、不再缩进 -->
-            <ItemsControl ItemsSource="{x:Bind Row.Children}" Margin="-10,0,-10,0">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:CommentReplyRowViewModel">
-                        <controls:ReplyCardControl ImageTapped="OnChildImageTapped"
-                                                   AuthorTapped="OnChildAuthorTapped"
-                                                   AuthorPointerEntered="OnChildAuthorPointerEntered"
-                                                   AuthorPointerExited="OnChildAuthorPointerExited"
-                                                   MentionTapped="OnChildMentionTapped"
-                                                   ShareTapped="OnChildShareTapped" />
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
+            <!-- 子回复：嵌在父卡内部；展开/收起由宿主按真实高度做动画
+                 （见 ReplyCardControl.xaml.cs 的 OnCardLoaded / OnExpandClick）。 -->
+            <!-- 负边距放在宿主上：子卡比父卡内容区宽 20，左缘才能与父卡对齐；
+                 放在内层 ItemsControl 上会被宿主的裁切框切掉左右各 10。 -->
+            <controls:ExpandCollapseHost x:Name="ChildrenHost"
+                                         Margin="-10,0,-10,0">
+                <ItemsControl ItemsSource="{x:Bind Row.Children}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:CommentReplyRowViewModel">
+                            <controls:ReplyCardControl ImageTapped="OnChildImageTapped"
+                                                       AuthorTapped="OnChildAuthorTapped"
+                                                       AuthorPointerEntered="OnChildAuthorPointerEntered"
+                                                       AuthorPointerExited="OnChildAuthorPointerExited"
+                                                       MentionTapped="OnChildMentionTapped"
+                                                       ShareTapped="OnChildShareTapped" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </controls:ExpandCollapseHost>
             </StackPanel>
         </StackPanel>
     </Border>

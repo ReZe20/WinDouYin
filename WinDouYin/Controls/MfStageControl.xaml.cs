@@ -1627,7 +1627,7 @@ public sealed partial class MfStageControl : UserControl
         //（Bind 在 Suspend 期间先跑过的那一路已经在取，别重发）
         if (CommentSplit.IsPaneOpen && !_commentLoading)
         {
-            CommentScroll.ChangeView(null, 0, null, true);
+            ResetCommentScroll();
             _ = LoadCommentsAsync(reset: true);
         }
 
@@ -9181,7 +9181,7 @@ public sealed partial class MfStageControl : UserControl
             return false;
         }
 
-        CommentScroll.ChangeView(null, target, null, disableAnimation: true);
+        CommentScroll.ScrollTo(0, target, new ScrollingScrollOptions(ScrollingAnimationMode.Disabled));
         return true;
     }
 
@@ -9287,7 +9287,7 @@ public sealed partial class MfStageControl : UserControl
         if (at > 0)
         {
             CommentRows.Move(at, 0);
-            CommentScroll.ChangeView(null, 0, null, true);
+            ResetCommentScroll();
         }
 
         hit.SetPinned(true);
@@ -9589,7 +9589,7 @@ public sealed partial class MfStageControl : UserControl
             // 只有评论页要重取——合集页那一本自己按 MixId 认账。
             if (open && comments && !string.Equals(_commentFor, ItemId ?? string.Empty, StringComparison.Ordinal))
             {
-                CommentScroll.ChangeView(null, 0, null, true);
+                ResetCommentScroll();
                 _commentCursor = 0;
                 _commentHasMore = true;
                 _ = LoadCommentsAsync(reset: true);
@@ -9601,7 +9601,7 @@ public sealed partial class MfStageControl : UserControl
         CommentSplit.IsPaneOpen = open;
         if (open)
         {
-            CommentScroll.ChangeView(null, 0, null, true);
+            ResetCommentScroll();
             if (comments && !string.Equals(_commentFor, ItemId ?? string.Empty, StringComparison.Ordinal))
             {
                 _commentCursor = 0;
@@ -10509,8 +10509,16 @@ public sealed partial class MfStageControl : UserControl
         }
     }
 
+    /// <summary>
+    /// 评论列表回到顶上（ScrollView 版的 ChangeView(null,0,null,true)：横向禁用、纵向无动画）。
+    /// ScrollView 只认 <see cref="ScrollView.ScrollTo(double, double, ScrollingScrollOptions)"/>，
+    /// 没有 ScrollViewer 那种“传 null 表示不动”的写法：两个轴向都得给值。
+    /// </summary>
+    private void ResetCommentScroll() =>
+        CommentScroll.ScrollTo(0, 0, new ScrollingScrollOptions(ScrollingAnimationMode.Disabled));
+
     /// <summary>滚到底（留 40px 提前量）且还有下一页就续页；ViewChanged 一页里连发，靠 _commentLoading 挡重入。</summary>
-    private void OnCommentScrollChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    private void OnCommentScrollChanged(ScrollView sender, object args)
     {
         if (_commentLoading || !_commentHasMore || CommentRows.Count == 0)
         {
@@ -10642,11 +10650,14 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private async void OnReplyExpandClick(object sender, RoutedEventArgs e)
     {
-        if (_tornDown || (sender as FrameworkElement)?.DataContext is not ViewModels.CommentRowViewModel row)
+        var source = sender as FrameworkElement;
+        MfLog.Write($"app: 展开回复入口 torn={_tornDown} sender={source?.GetType().Name} dc={source?.DataContext?.GetType().Name}");
+        if (_tornDown || source?.DataContext is not ViewModels.CommentRowViewModel row)
         {
             return;
         }
 
+        MfLog.Write($"app: 展开回复点击 cid={row.Id} expanded={row.IsExpanded} replies={row.Replies.Count}");
         if (row.IsExpanded)
         {
             row.CollapseReplies();
@@ -10661,6 +10672,7 @@ public sealed partial class MfStageControl : UserControl
 
         if (row.Replies.Count > 0)
         {
+            MfLog.Write($"app: 展开回复走缓存 tree={row.Replies.Count}");
             row.CompleteRepliesLoad();   // 上一轮已经取到了，收起后再开直接摆回来
             return;
         }
@@ -10679,6 +10691,7 @@ public sealed partial class MfStageControl : UserControl
                 return;   // 期间换了条/清了列表：这一发回来没用了
             }
 
+            MfLog.Write($"app: 展开回复取回 page={page.Items.Count} ok={page.Ok} hasMore={page.HasMore}");
             row.ReplyItems.Clear();
             row.ReplyItems.AddRange(page.Items);
             FillReplyRows(row);
@@ -10686,6 +10699,7 @@ public sealed partial class MfStageControl : UserControl
 
             if (row.Replies.Count == 0)
             {
+                MfLog.Write("app: 展开回复树为空，按失败收起");
                 row.FailRepliesLoad();
                 Toast("二级评论没取到（服务端回空），再点一次试试");
                 return;
@@ -10705,6 +10719,7 @@ public sealed partial class MfStageControl : UserControl
     /// 直接回复进一级评论的 <see cref="ViewModels.CommentRowViewModel.Replies"/>，
     /// 已展开的回复把子回复放进自己的 <see cref="ViewModels.CommentReplyRowViewModel.Children"/>，
     /// 界面据此把子卡嵌进父卡。父不在已取回的页里（被翻页截断）→ 当作这一层的根；成环的脏数据靠 visited 兜底。
+    /// 只在首次取回/加载更多/置顶重铺时走整棵；单支展开收起走 <see cref="FillReplyChildren"/>。
     /// </summary>
     private void FillReplyRows(ViewModels.CommentRowViewModel row)
     {
@@ -10761,58 +10776,7 @@ public sealed partial class MfStageControl : UserControl
 
             bool hasChildren = children.TryGetValue(r.Id, out List<ReplyItem>? kids) && kids.Count > 0;
             bool expanded = hasChildren && row.ExpandedReplyIds.Contains(r.Id);
-
-            string replyTo = string.Empty;
-            if (r.ReplyToId.Length > 0 && !string.Equals(r.ReplyToId, r.Id, StringComparison.Ordinal)
-                && byId.TryGetValue(r.ReplyToId, out ReplyItem? parent) && parent.Author.Length > 0
-                && !r.Text.Contains("@" + parent.Author, StringComparison.Ordinal))
-            {
-                replyTo = "回复 @" + parent.Author;
-            }
-
-            // 重铺前先看本地点过的状态（赞过的回复不能因为展开/收起又变回空心；踩同理）
-            bool likedState = r.Liked;
-            bool buriedState = r.Buried;
-            int diggState = r.Digg;
-            if (row.ReplyVoteState.TryGetValue(r.Id, out (bool Liked, bool Buried, int Digg) saved))
-            {
-                likedState = saved.Liked;
-                buriedState = saved.Buried;
-                diggState = saved.Digg;
-            }
-            else if (CommentVoteStore.TryGet(
-                Douyin.Feed.MyUid, ItemId ?? string.Empty, r.Id, out CommentVoteRecord localReply))
-            {
-                // 本会话没点过，但那本跨刷新的本机账记着：服务端不记这族动作，只能信自己
-                (likedState, buriedState, diggState) = (localReply.Liked, localReply.Buried, localReply.Digg);
-            }
-
-            var vm = new ViewModels.CommentReplyRowViewModel(
-                r.Author.Length > 0 ? r.Author : "抖音用户",
-                r.Text,
-                CommentMeta(r.CreateTime, r.IpLabel),
-                r.Id,
-                row,
-                r.Avatar,
-                replyTo,
-                hasChildren,
-                expanded,
-                ToggleReplyRow,
-                r.Images,
-                r.Sticker,
-                LikeReplyRow,
-                diggState,
-                likedState,
-                buriedState,
-                ReplyToRow,
-                null,
-                BuryReplyRow,
-                r.Status,
-                mine: CommentIsMine(r.AuthorUid),
-                delete: DeleteReplyRow,
-                authorSecUid: r.AuthorSecUid,
-                authorUid: r.AuthorUid,
-                mentions: r.Mentions);
+            var vm = CreateReplyRowVm(row, r, hasChildren, expanded, byId);
             target.Add(vm);
 
             if (hasChildren)
@@ -10835,7 +10799,136 @@ public sealed partial class MfStageControl : UserControl
         }
     }
 
-    /// <summary>回复卡上的"展开回复"/"收起回复"：只动这一支的展开状态，重铺后卡片按层嵌套。</summary>
+    /// <summary>
+    /// 只铺/清某一支的子回复。展开收起不再重铺整棵树：整树重铺会把所有回复卡（连同头像）
+    /// 重新建一遍，既费布局又看得见头像闪一下。
+    /// </summary>
+    private void FillReplyChildren(ViewModels.CommentRowViewModel row, ViewModels.CommentReplyRowViewModel parent)
+    {
+        parent.Children.Clear();
+
+        var byId = new Dictionary<string, ReplyItem>(StringComparer.Ordinal);
+        foreach (ReplyItem r in row.ReplyItems)
+        {
+            if (r.Id.Length > 0)
+            {
+                byId[r.Id] = r;
+            }
+        }
+
+        var children = new Dictionary<string, List<ReplyItem>>(StringComparer.Ordinal);
+        foreach (ReplyItem r in row.ReplyItems)
+        {
+            if (r.ReplyToId.Length == 0 || string.Equals(r.ReplyToId, r.Id, StringComparison.Ordinal)
+                || !byId.ContainsKey(r.ReplyToId))
+            {
+                continue;
+            }
+
+            if (!children.TryGetValue(r.ReplyToId, out List<ReplyItem>? kids))
+            {
+                children[r.ReplyToId] = kids = [];
+            }
+
+            kids.Add(r);
+        }
+
+        var visited = new HashSet<string>(StringComparer.Ordinal) { parent.Id };
+        void Walk(ReplyItem r, ObservableCollection<ViewModels.CommentReplyRowViewModel> target)
+        {
+            if (!visited.Add(r.Id))
+            {
+                return;
+            }
+
+            bool hasChildren = children.TryGetValue(r.Id, out List<ReplyItem>? kids) && kids.Count > 0;
+            bool expanded = hasChildren && row.ExpandedReplyIds.Contains(r.Id);
+            var vm = CreateReplyRowVm(row, r, hasChildren, expanded, byId);
+            target.Add(vm);
+
+            if (hasChildren && expanded)
+            {
+                foreach (ReplyItem k in kids!)
+                {
+                    Walk(k, vm.Children);
+                }
+            }
+        }
+
+        if (children.TryGetValue(parent.Id, out List<ReplyItem>? direct))
+        {
+            foreach (ReplyItem r in direct)
+            {
+                Walk(r, parent.Children);
+            }
+        }
+    }
+
+    /// <summary>把一条原始回复变成界面行（赞踩状态、回复对象、图片/表情、文本提及都在这一处收口）。</summary>
+    private ViewModels.CommentReplyRowViewModel CreateReplyRowVm(
+        ViewModels.CommentRowViewModel row,
+        ReplyItem r,
+        bool hasChildren,
+        bool expanded,
+        IReadOnlyDictionary<string, ReplyItem> byId)
+    {
+        string replyTo = string.Empty;
+        if (r.ReplyToId.Length > 0 && !string.Equals(r.ReplyToId, r.Id, StringComparison.Ordinal)
+            && byId.TryGetValue(r.ReplyToId, out ReplyItem? parent) && parent.Author.Length > 0
+            && !r.Text.Contains("@" + parent.Author, StringComparison.Ordinal))
+        {
+            replyTo = "回复 @" + parent.Author;
+        }
+
+        // 重铺前先看本地点过的状态（赞过的回复不能因为展开/收起又变回空心；踩同理）
+        bool likedState = r.Liked;
+        bool buriedState = r.Buried;
+        int diggState = r.Digg;
+        if (row.ReplyVoteState.TryGetValue(r.Id, out (bool Liked, bool Buried, int Digg) saved))
+        {
+            likedState = saved.Liked;
+            buriedState = saved.Buried;
+            diggState = saved.Digg;
+        }
+        else if (CommentVoteStore.TryGet(
+            Douyin.Feed.MyUid, ItemId ?? string.Empty, r.Id, out CommentVoteRecord localReply))
+        {
+            // 本会话没点过，但那本跨刷新的本机账记着：服务端不记这族动作，只能信自己
+            (likedState, buriedState, diggState) = (localReply.Liked, localReply.Buried, localReply.Digg);
+        }
+
+        return new ViewModels.CommentReplyRowViewModel(
+            r.Author.Length > 0 ? r.Author : "抖音用户",
+            r.Text,
+            CommentMeta(r.CreateTime, r.IpLabel),
+            r.Id,
+            row,
+            r.Avatar,
+            replyTo,
+            hasChildren,
+            expanded,
+            ToggleReplyRow,
+            r.Images,
+            r.Sticker,
+            LikeReplyRow,
+            diggState,
+            likedState,
+            buriedState,
+            ReplyToRow,
+            null,
+            BuryReplyRow,
+            r.Status,
+            mine: CommentIsMine(r.AuthorUid),
+            delete: DeleteReplyRow,
+            authorSecUid: r.AuthorSecUid,
+            authorUid: r.AuthorUid,
+            mentions: r.Mentions);
+    }
+
+    /// <summary>
+    /// 回复卡上的"展开回复"/"收起回复"：只动这一支的 Children，不重铺整棵树。
+    /// 收起时卡片已经先播完高度动画，这里只把子 VM 摘掉；展开时补上子 VM，卡片自己接着做展开动画。
+    /// </summary>
     private void ToggleReplyRow(ViewModels.CommentReplyRowViewModel reply)
     {
         if (_tornDown)
@@ -10844,12 +10937,16 @@ public sealed partial class MfStageControl : UserControl
         }
 
         ViewModels.CommentRowViewModel row = reply.Owner;
-        if (!row.ExpandedReplyIds.Remove(reply.Id))
+        if (row.ExpandedReplyIds.Remove(reply.Id))
         {
-            row.ExpandedReplyIds.Add(reply.Id);
+            reply.Children.Clear();
+            reply.SetExpanded(false);
+            return;
         }
 
-        FillReplyRows(row);
+        row.ExpandedReplyIds.Add(reply.Id);
+        FillReplyChildren(row, reply);
+        reply.SetExpanded(reply.Children.Count > 0);
     }
 
     /// <summary>
@@ -10892,6 +10989,10 @@ public sealed partial class MfStageControl : UserControl
             }
 
             FillReplyRows(row);
+
+            // 追加回复时 IsExpanded 一直是 true，绑定不会触发 Expand；手动让宿主按新内容高度做一次揭幕。
+            ExpandCollapseHost.AnimateGrowthFor(row);
+
             bool advanced = page.Cursor > asked;
             bool keepMore = !page.Ok || (page.HasMore && added > 0 && advanced);
             row.SetReplyPage(advanced ? page.Cursor : asked, keepMore, page.Total, loading: false);

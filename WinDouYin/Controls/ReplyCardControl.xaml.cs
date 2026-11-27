@@ -12,7 +12,15 @@ public sealed partial class ReplyCardControl : UserControl
     public ReplyCardControl()
     {
         InitializeComponent();
-        DataContextChanged += (_, _) => Bindings.Update();
+        DataContextChanged += (_, _) =>
+        {
+            Bindings.Update();
+            if (IsLoaded)
+            {
+                SyncChildrenHost();
+            }
+        };
+        Loaded += OnCardLoaded;
     }
 
     /// <summary>模板里的数据行。x:Bind 走它，避免每张回复卡二十多条反射绑定。</summary>
@@ -75,11 +83,68 @@ public sealed partial class ReplyCardControl : UserControl
     /// <summary>点折叠提示：放开这条回复的全文，赞踩状态不动。</summary>
     private void OnFoldClick(object sender, RoutedEventArgs e) => Row?.ExpandFold();
 
-    private void OnExpandClick(object sender, RoutedEventArgs e)
+    private bool _toggling;
+    private CommentReplyRowViewModel? _syncedRow;
+
+    /// <summary>
+    /// 展开/收起这一支子回复：只增删这一支的 Children，卡片本身不重铺。
+    /// 收起先让 ChildrenHost 播完高度动画再摘子 VM；展开先补子 VM，等一拍布局后再量高播动画。
+    /// </summary>
+    private async void OnExpandClick(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is CommentReplyRowViewModel reply)
+        if (_toggling || (sender as FrameworkElement)?.DataContext is not CommentReplyRowViewModel reply)
         {
-            reply.Toggle?.Invoke(reply);
+            return;
+        }
+
+        _toggling = true;
+        try
+        {
+            if (reply.Children.Count > 0)
+            {
+                await ChildrenHost.CollapseAsync();
+                if (!IsLoaded)
+                {
+                    return;   // 收动画期间这张卡被拆了（换条/整楼收起）：不要再动
+                }
+
+                reply.Toggle?.Invoke(reply);   // 只摘这一支的子 VM，卡片本身不重铺
+            }
+            else
+            {
+                reply.Toggle?.Invoke(reply);   // 只补这一支的子 VM
+                if (reply.Children.Count > 0)
+                {
+                    // 等这一拍布局把子卡铺出来再量高度，否则展开宿主会量到 0
+                    DispatcherQueue.TryEnqueue(() => ChildrenHost.Expand());
+                }
+            }
+        }
+        finally
+        {
+            _toggling = false;
+        }
+    }
+
+    /// <summary>卡片进树时按账面摆子回复块：有子就摆开、没有就收起，不在这里做动画。</summary>
+    private void OnCardLoaded(object sender, RoutedEventArgs e) => SyncChildrenHost();
+
+    /// <summary>按当前行摆子回复块；同一行只认第一次（Loaded 与 DataContextChanged 谁先到都行）。</summary>
+    private void SyncChildrenHost()
+    {
+        if (Row is not { } row || ReferenceEquals(row, _syncedRow))
+        {
+            return;
+        }
+
+        _syncedRow = row;
+        if (row.Children.Count == 0)
+        {
+            ChildrenHost.SnapCollapsed();
+        }
+        else
+        {
+            ChildrenHost.SnapExpanded();
         }
     }
 
