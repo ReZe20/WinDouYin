@@ -887,6 +887,15 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>上一拍看到的播放位置：位置不往前走 + 网络不进货，才叫真卡住。</summary>
     private double _loadLastPos = -1;
 
+    /// <summary>上一拍的 mpv 前向缓存时长：mpv 自取流时 NetTrace 永远安静，缓存还在长才算“活着”。</summary>
+    private double _loadLastCache = -1;
+
+    /// <summary>
+    /// 下一发装载是否必须真重开（右键重载 / 看门狗自动重开 / 硬解热切换）。
+    /// mpv 的同 URL 暖槽复用只服务「回滑到刚放过的上一条」，不能把用户点名的重开吞掉。
+    /// </summary>
+    private bool _forceReloadNext;
+
     /// <summary>这一轮已经自动重开过几次（每次新的装载清零）。</summary>
     private int _loadRetries;
 
@@ -1367,6 +1376,10 @@ public sealed partial class MfStageControl : UserControl
                 return;
             }
 
+            var trace = MpvSwitchTrace.Current;
+            int sink = MpvAngleFrame?.TraceSinkId ?? 0;
+            trace?.SetStageRole(sink, value);
+            using var measured = trace?.Measure("stage.handoff", sink, data: value ? "standby=1" : "standby=0") ?? default;
             _standby = value;
             _player.SetAudioEnabled(!value);
             ApplyVolume();
@@ -1384,7 +1397,13 @@ public sealed partial class MfStageControl : UserControl
                 // 退场先让出 SMTC 卡片再暂停：否则「旧暂停 + 新播放」会同时挂两张卡，
                 // 按键可能落到旧卡上（表现为按一下切到第二个卡片）。候场视频照常暂停。
                 SystemMediaSession.Yield(_player);
-                if (_player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
+                if (_player.Backend == PlaybackBackend.Mpv)
+                {
+                    // mpv 是意图式暂停：装载还在路上也要先把意图改成“停”，
+                    // 否则它会在滑走之后自己播起来（文件落地时按前台意图起播）。
+                    _player.Pause();
+                }
+                else if (_player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
                 {
                     _player.Pause();
                 }
@@ -1418,12 +1437,6 @@ public sealed partial class MfStageControl : UserControl
                     _pendingLoad = string.Empty;
                     Load(pending);   // 重新走一遍装载，由它自己的收灯去揭幕
                 }
-                else if (_player.Backend == PlaybackBackend.Mpv && _curtainSourceReady && !_loading)
-                {
-                    // 候场那条已经解出首帧并停在那儿：这一拍直接揭幕，画面就是它准备好的
-                    // 第一帧（看过的那条则是续播点附近的一帧），不需要再等 4 拍合成。
-                    RevealNow("候场帧");
-                }
                 else
                 {
                     // 已经预载好、没有新装载：候场收灯时特意不揭幕（台下页保持盖着），
@@ -1433,6 +1446,8 @@ public sealed partial class MfStageControl : UserControl
                     // 源落地（LoadAsync 里 _player.Open 之后）自己会置真。
                     // 台下盖幕时没启表（防兜底在台下揭幕），上台这一拍补上——
                     // 万一源一直不落地，硬兜底还有机会收场，不会永久黑屏。
+                    // mpv 也走这一条：揭不揭由 MpvRevealReady 统一判，暖槽“已出首帧”
+                    // 不等于“画面已经开始走”（计划 §3.2）。
                     StartRevealTimer();
                     RequestReveal();
                 }
@@ -4198,8 +4213,28 @@ public sealed partial class MfStageControl : UserControl
         // 手动 SMTC 路线：卡片由 SystemMediaSession 的专用宿主统一发布，与本播放器无关。
         // 这里照常把源给 Mf；不包 MediaPlaybackItem 显示属性（自动集成已全关，设了也没用）。
         // 候场页连音轨都不建：否则它的 WASAPI 会话被音量 0 压住，前台实例会跟着没声。
+        // 播放意图随装载一次带下去（计划 §2.1）：候场=装载即暂停，不再“先播再停”。
+        StagePlayIntent intent = _standby ? StagePlayIntent.Standby
+            : stayPaused ? StagePlayIntent.Paused
+            : StagePlayIntent.Play;
+        bool forceReload = _forceReloadNext;
+        _forceReloadNext = false;
         _player.SetAudioEnabled(!_standby);
-        _player.Open(media, url, stream, tempPath);
+        if (_player.Backend == PlaybackBackend.Mpv)
+        {
+            // 倍速是会话级属性：在解暂停前把当前用户值写进去，起播就不会先按 1x 跑一拍
+            // （计划 §3.3）。MF 档仍在 Playing 那一拍由 ApplyRate 收尾。
+            _player.PlaybackSession.PlaybackRate = Math.Clamp(_rate, SpeedMin, SpeedMax);
+        }
+
+        _player.Open(media, url, stream, tempPath, startSeconds: resume, intent: intent, forceReload: forceReload);
+
+        if (_player.Backend == PlaybackBackend.Mpv)
+        {
+            // mpv 的暂停由 per-file pause=yes 落实，不会再有 Playing 那一拍来收尾。
+            // 不清这笔账的话，用户点播放会被 _stayPaused 又按回去（计划 §2.2 的意图口径）。
+            _stayPaused = false;
+        }
 
         // 新源这才真正换上播放器。此前旧源在装载途中抛的 Playing 会把加载圈提前收掉
         // （快速划时几乎每轮都有，日志 `状态 Playing · 0.8s · 装载中`），那一发不能当揭幕依据。
@@ -4215,7 +4250,11 @@ public sealed partial class MfStageControl : UserControl
         // 期限从"源落下"起算：装载自己花掉的网络时间不该吃掉这一跳的窗口
         _resumeDeadlineMs = Environment.TickCount64 + ResumeDeadlineMs;
         ApplyResumeSeek("Source 落下");   // 跳点最早的一次机会；管线不认还有 MediaOpened 与 Playing 两次
-        _player.Play();
+        if (intent == StagePlayIntent.Play)
+        {
+            // 候场/保持暂停的装载由 per-file 选项停住，不能再补一发 Play 把意图改回起播。
+            _player.Play();
+        }
 
         // 上一条现在才真正松手：按延后收尸的规矩处理（线程池上关管线、删落地文件）
         Retire(previous, previousMfStream, previousStream, previousTemp);
@@ -4450,6 +4489,7 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        using var measured = MpvSwitchTrace.Current?.Measure("stage.media-opened", MpvAngleFrame.TraceSinkId) ?? default;
         var session = _player.PlaybackSession;
         MfLog.Write($"{PageTag()} MediaOpened 总长 {session.NaturalDuration.TotalSeconds:F1}s · 画面 {session.NaturalVideoWidth}x{session.NaturalVideoHeight}");
 
@@ -4560,6 +4600,13 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        if (_player.Backend == PlaybackBackend.Mpv)
+        {
+            // mpv 的落点随 loadfile 的 start= 一次带下去（计划 §2.2）。这里再补 seek 会和
+            // per-file start 打架、多一次缓冲；真正没落地由后端补一次受代次保护的 seek。
+            return;
+        }
+
         var session = _player.PlaybackSession;
         if (!session.CanSeek)
         {
@@ -4612,6 +4659,8 @@ public sealed partial class MfStageControl : UserControl
         }
 
         MediaPlaybackState state = _player.PlaybackSession.PlaybackState;
+        using var measured = MpvSwitchTrace.Current?.Measure("stage.state-ui", MpvAngleFrame.TraceSinkId,
+            data: $"state={state} standby={(_standby ? 1 : 0)}") ?? default;
         SyncDanmakuMotion();   // 暂停把在飞的弹幕按住、恢复再放开——弹幕跟视频时间走
 
         // 操作中心卡片的播放/暂停图标跟着状态变。暂停时刷表停了，得在这里补一发。
@@ -4631,6 +4680,15 @@ public sealed partial class MfStageControl : UserControl
                 // 候场这条是幕外的：它的加载圈没有任何人看得见，留着只会变成"上台后还挂着一枚圈"的隐患。
                 // 这里必须显式收灯——下面的 `_opening` 收尾在 return 之后，走不到。
                 SetLoading(false);
+
+                if (_player.Backend == PlaybackBackend.Mpv)
+                {
+                    // mpv 候场是 pause=yes,aid=no 装进来的（计划 §2.1）：不会走到 Playing，
+                    // 也就没有“先播一截再补停”这一步。真走到这里也不能补 Pause——
+                    // 那会把正在升台的新前台按停。
+                    return;
+                }
+
                 _player.Pause();
 
                 // 看过的那条要把画面停在续播点，而不是 0 秒首帧；下面 Playing 档的
@@ -4806,6 +4864,8 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        var trace = MpvSwitchTrace.Current;
+        using var measured = trace?.Measure("stage.transport-ui", MpvAngleFrame.TraceSinkId) ?? default;
         var session = _player.PlaybackSession;
         double total = session.NaturalDuration.TotalSeconds;
         if (total > 0)
@@ -4819,7 +4879,10 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        PumpDanmaku(seconds);
+        using (trace?.Measure("stage.danmaku-ui", MpvAngleFrame.TraceSinkId) ?? default)
+        {
+            PumpDanmaku(seconds);
+        }
         SettleResume(seconds);
 
         // 跳点还没落地的那几拍先不记账：这会儿 seconds 是"从零起步"的那点秒数，记下去就把换档前的真进度盖掉了
@@ -5287,6 +5350,7 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _pauseNextLoad = pausedOverride ?? (session.PlaybackState == MediaPlaybackState.Paused);
+        _forceReloadNext = true;   // 重开就是重开：同 URL 暖槽复用不能把它吞掉
         _playing = string.Empty;
         Load(url);
     }
@@ -5306,6 +5370,8 @@ public sealed partial class MfStageControl : UserControl
         }
         else
         {
+            // 用户点播放：这一发“保持暂停”的收尾账就此作废，别在 Playing 那一拍又按回去。
+            _stayPaused = false;
             _player.Play();
         }
 
@@ -5374,7 +5440,7 @@ public sealed partial class MfStageControl : UserControl
         _loadWatch?.Stop();
         HideLoadingRing();
 
-        // 这一轮已经起来了（或已判失败）：自救名额给回下一轮。
+        // 这一轮已经开始走（或已判失败）：自救名额给回下一轮。
         // 名额只在"收灯"时发还——重开过一次仍旧卡住的那一轮，名额已经用掉，不会变成无限重开。
         _loadRetries = 0;
 
@@ -5387,6 +5453,13 @@ public sealed partial class MfStageControl : UserControl
         // 收灯＝首帧已就位（或出错/换图文）：不是当场揭幕，而是登记一次请求，
         // 由 UI 帧驱动的表等合成器把新帧提交上来再揭（见 RequestReveal）。
         RequestReveal();
+
+        // mpv 幕布还盖着（等“真正开始走”）：看门狗继续跑，
+        // 否则「首帧到了但缓存停摆」会变成一枚永远盖着的幕布（计划 §3.2 第 5 条）。
+        if (WatchRevealPending)
+        {
+            _loadWatch?.Start();
+        }
     }
 
     /// <summary>
@@ -5601,11 +5674,27 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>
     /// 登记揭幕请求。候场页不揭（台下保持盖着），上台时 Standby setter 会再来一次。
     /// 真机日志里 Playing 紧跟 Opening 只差几十毫秒、位置还是 0.0s——当拍揭开必然露旧帧。
+    ///
+    /// mpv 走 <see cref="MpvRevealReady"/> 的统一判据（计划 §3.2）：首帧落地、暖槽升台、
+    /// Playing/Paused 状态事件都只算“候选”，谁都不能绕过它直接揭幕。
     /// </summary>
     private void RequestReveal()
     {
         if (!_curtainOn || _standby || !_curtainSourceReady)
         {
+            return;
+        }
+
+        if (IsMpvVideoSource)
+        {
+            if (!MpvRevealReady())
+            {
+                // 帧到了/状态变了都可能只是“还没开始走”：表继续走，条件一满足就揭。
+                StartRevealTimer();
+                return;
+            }
+
+            RevealNow("起播");
             return;
         }
 
@@ -5617,6 +5706,23 @@ public sealed partial class MfStageControl : UserControl
         _revealArmed = true;
         StartRevealTimer();
     }
+
+    /// <summary>
+    /// 当前这一条是不是 mpv 直出的视频。图文/文章的画面由各自的层负责，
+    /// 没有 mpv 帧可等：它们的揭幕必须继续走原来的收灯拍数，不能被 mpv 判据卡住。
+    /// </summary>
+    private bool IsMpvVideoSource =>
+        _player.Backend == PlaybackBackend.Mpv
+        && _playing.Length > 0
+        && !_playing.StartsWith(ImageScheme, StringComparison.Ordinal)
+        && !IsArticleSource(_playing);
+
+    /// <summary>
+    /// mpv 的揭幕判据（后端统一判定）：当前代、当前画口有效帧、非 seek/缓冲，
+    /// 自动起播还要求起播后确有新内容帧且位置真的前进。UI 不自己查原生属性。
+    /// </summary>
+    private bool MpvRevealReady() =>
+        _player.Backend == PlaybackBackend.Mpv && _player.Mpv?.IsRevealReady() == true;
 
     private void StartRevealTimer()
     {
@@ -5648,6 +5754,19 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _revealTicks++;
+
+        if (IsMpvVideoSource)
+        {
+            // 计划 §3.2：mpv 只认这一条判据，条件满足当拍就揭（不再固定等 4 拍）。
+            // 超时兜底也不再放旧帧/冻结帧：失败由错误层与看门狗收场。
+            if (_curtainSourceReady && MpvRevealReady())
+            {
+                RevealNow("起播");
+            }
+
+            return;
+        }
+
         if (_revealArmed && _revealTicks - _armedAtTick >= RevealTicks)
         {
             RevealNow("首帧");
@@ -5679,15 +5798,32 @@ public sealed partial class MfStageControl : UserControl
         _curtainOn = false;
         _revealArmed = false;
         _revealTimer?.Stop();
+
+        // 幕布收了，看门狗不再需要替“还没开始走”盯梢。
+        if (!_loading)
+        {
+            _loadWatch?.Stop();
+        }
         LoadingPosterHost.Visibility = Visibility.Collapsed;
         VideoCurtain.Visibility = Visibility.Collapsed;
         Video.Opacity = 1;
 
         long held = Environment.TickCount64 - _curtainSinceMs;
+        if (!_standby && !_tornDown)
+        {
+            MpvSwitchTrace.Current?.Mark("stage.reveal", MpvAngleFrame.TraceSinkId, data: $"reason={why} held_ms={held}");
+        }
         MfLog.Write($"幕布: 揭 · {why} · 盖了 {held}ms · {_revealTicks} 拍 · 源就绪 {(_curtainSourceReady ? "是" : "否")}"
             + (_player.Mpv?.CacheNote() ?? string.Empty));
         Revealed?.Invoke(why, held);
     }
+
+    /// <summary>
+    /// mpv 幕布还盖着、正等「真正开始走」：加载圈可以灭，看门狗不能停——
+    /// 否则「首帧已提交但缓存停摆」会变成一枚永远盖着的幕布（计划 §3.2 第 5 条）。
+    /// </summary>
+    private bool WatchRevealPending =>
+        _curtainOn && !_standby && !_tornDown && IsMpvVideoSource;
 
     /// <summary>
     /// 看门狗一拍：把"播放器状态 + 取流账 + 流位置"写进日志；彻底没动静就自动重开一次。
@@ -5698,7 +5834,7 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private void OnLoadWatchTick()
     {
-        if (!_loading || _tornDown)
+        if (_tornDown || (!_loading && !WatchRevealPending))
         {
             _loadWatch?.Stop();
             return;
@@ -5725,6 +5861,15 @@ public sealed partial class MfStageControl : UserControl
         bool moved = _loadLastPos >= 0 && Math.Abs(pos - _loadLastPos) > 0.05;
         _loadLastPos = pos;
 
+        // mpv 自己取流，NetTrace 永远“安静”；判活要看本代前向缓存是否还在长
+        // （计划 §3.2：不用 MF 的网络计数充当 mpv 的证据）。
+        double cache = _player.Mpv?.CacheSeconds ?? 0;
+        bool cacheGrowing = cache > _loadLastCache + 0.25;
+        _loadLastCache = cache;
+        bool fetchStalled = _player.Backend == PlaybackBackend.Mpv
+            ? !cacheGrowing
+            : NetTrace.Quiet(NetQuietMs);
+
         // 前 40 秒每 5 秒一行，之后每 15 秒一行：够看清走势，又不至于把日志刷满
         int every = elapsed < 40_000 ? 5 : 15;
         if (_loadTicks % every == 0)
@@ -5734,7 +5879,7 @@ public sealed partial class MfStageControl : UserControl
                 + (_player.Mpv?.CacheNote() ?? string.Empty));
         }
 
-        if (elapsed < LoadStallMs || moved || !NetTrace.Quiet(NetQuietMs))
+        if (elapsed < LoadStallMs || moved || !fetchStalled)
         {
             return;
         }
@@ -5779,6 +5924,7 @@ public sealed partial class MfStageControl : UserControl
         _loadSinceMs = Environment.TickCount64;
         _loadTicks = 0;
         _loadLastPos = -1;
+        _loadLastCache = -1;
         _loadGaveUp = false;
         if (!_loadAutoRetry)
         {

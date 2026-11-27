@@ -8,6 +8,7 @@ namespace WinDouYin.Controls;
 public sealed partial class MpvAnglePresenter : Grid
 {
     public event Action<string>? Log;
+    internal int TraceSinkId => 0;
 
     public void Attach(object client) => _ = Log;
 
@@ -19,6 +20,7 @@ public sealed partial class MpvAnglePresenter : Grid
 }
 #else
 using System;
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
@@ -210,6 +212,8 @@ public sealed partial class MpvAnglePresenter : Grid
     private int _fitVideoWidth;
     private int _fitVideoHeight;
     private string _appliedPan = "?";
+    private int _traceCore;
+    internal int TraceSinkId { get; } = MpvSwitchTrace.NewId();
 
     /// <summary>
     /// 与 MediaPlayerElement 同义：Uniform（默认）=按比例缩到面板里、四周透出页面底；
@@ -231,10 +235,16 @@ public sealed partial class MpvAnglePresenter : Grid
         public event Action<string>? Failed;
 
         /// <summary>
-    /// 当前这一代装载的首帧是否已经落在这块画布上（曲目/出画口都可能换过）。
-    /// `_client.Generation` 在每次 Open 时递增，Present 成功后记下代次；两者一致才算数。
-    /// </summary>
-    internal bool HasPresentedFrame => _presentedGeneration != 0 && _client?.Generation == _presentedGeneration;
+        /// 当前这一代装载的首帧是否已经落在这块画布上（曲目/出画口都可能换过）。
+        /// `_client.Generation` 在每次 Open 时递增，Present 成功后记下代次；两者一致才算数。
+        /// </summary>
+        internal bool HasPresentedFrame => _presentedGeneration != 0 && _client?.Generation == _presentedGeneration;
+
+        /// <summary>
+        /// 刚提交的这一帧是不是 mpv 的新内容帧（<c>render_context_update</c> 给了更新）。
+        /// 重画保留帧、resize 补画、换出画口补画都是 false：揭幕判据不能用它们冒充“画面开始走了”。
+        /// </summary>
+        internal bool LastPresentFresh { get; private set; }
 
     /// <summary>渲染目标被重建/换出画口后，欠一帧要补画（源可能停着，mpv 不会自己 update）。</summary>
     internal void RequestRedraw() => _redrawPending = true;
@@ -303,6 +313,8 @@ public sealed partial class MpvAnglePresenter : Grid
     /// 元素还没有尺寸时先记下，等 ApplySize（Loaded/SizeChanged）再真正接。</summary>
     public bool Attach(MpvClient client)
     {
+        _traceCore = MpvSwitchTrace.IdFor(client);
+        using var measured = MpvSwitchTrace.Current?.Measure("angle.attach", TraceSinkId, _traceCore, client.Generation) ?? default;
         _pendingClient = client;
 
         // 同一个出画口在槽位轮转里会被摘了再挂（Detach 把 buffer 尺寸清零了）。
@@ -330,12 +342,15 @@ public sealed partial class MpvAnglePresenter : Grid
                 return true;
             }
 
-            if (_swapChain is null && (_bufferWidth < 2 || _bufferHeight < 2))
+            uint width = _bufferWidth;
+            uint height = _bufferHeight;
+            if (width < 2 || height < 2)
             {
                 // 尺寸还没到：等 ApplySize
                 return false;
             }
 
+            // 拆旧资源会清掉缓冲尺寸。新会话须用这一拍量到的尺寸，否则会一直等窗口再触发 SizeChanged。
             DetachLocked();
             _client = client;
             try
@@ -347,7 +362,7 @@ public sealed partial class MpvAnglePresenter : Grid
                     return false;
                 }
 
-                if (!EnsureSwapChainLocked(Math.Max(_bufferWidth, 2), Math.Max(_bufferHeight, 2)))
+                if (!EnsureSwapChainLocked(width, height))
                 {
                     DetachLocked();
                     _client = null;
@@ -373,11 +388,13 @@ public sealed partial class MpvAnglePresenter : Grid
 
     public void Detach()
     {
+        using var measured = MpvSwitchTrace.Current?.Measure("angle.detach", TraceSinkId, _traceCore, _client?.Generation ?? 0) ?? default;
         lock (_gate)
         {
             DetachLocked();
             _client = null;
             _pendingClient = null;
+            _traceCore = 0;
         }
     }
 
@@ -388,6 +405,7 @@ public sealed partial class MpvAnglePresenter : Grid
     /// </summary>
     public void Clear()
     {
+        using var measured = MpvSwitchTrace.Current?.Measure("angle.clear", TraceSinkId, _traceCore, _client?.Generation ?? 0) ?? default;
         lock (_gate)
         {
             if (_swapChain is null || _context is null || _device is null)
@@ -627,6 +645,8 @@ public sealed partial class MpvAnglePresenter : Grid
 
         if (_swapChain is null)
         {
+            using var measured = MpvSwitchTrace.Current?.Measure("angle.create", TraceSinkId, _traceCore,
+                _client?.Generation ?? 0, $"width={width} height={height}") ?? default;
             _swapChain = CreateSwapChain(_device, width, height);
             _bufferWidth = width;
             _bufferHeight = height;
@@ -642,6 +662,8 @@ public sealed partial class MpvAnglePresenter : Grid
             return true;
         }
 
+        using var resize = MpvSwitchTrace.Current?.Measure("angle.resize", TraceSinkId, _traceCore,
+            _client?.Generation ?? 0, $"width={width} height={height}") ?? default;
         ReleaseRenderTargetLocked();
         _context?.Flush();
         _swapChain.ResizeBuffers(2, width, height, Format.B8G8R8A8_UNorm, SwapChainFlags.None);
@@ -1088,23 +1110,47 @@ public sealed partial class MpvAnglePresenter : Grid
             return;
         }
 
+        var trace = MpvSwitchTrace.Current;
+        long tickStart = trace is null ? 0 : Stopwatch.GetTimestamp();
         lock (_gate)
         {
             if (_render is null || _client is null || _swapChain is null || _offscreen is null ||
                 _eglDisplay == IntPtr.Zero || _fbo == 0)
             {
+                if (_client is not null || _pendingClient is not null)
+                {
+                    trace?.Mark("angle.sink_not_ready", TraceSinkId, _traceCore, (_client ?? _pendingClient)?.Generation ?? 0);
+                }
                 return;
             }
 
             try
             {
                 long generation = _client.Generation;
-                if (generation == 0 || eglMakeCurrent(_eglDisplay, _eglSurface, _eglSurface, _eglContext) == 0)
+                if (generation == 0)
                 {
                     return;
                 }
+                if (trace is not null)
+                {
+                    trace.Record("angle.lock", tickStart, Stopwatch.GetTimestamp(), TraceSinkId, _traceCore, generation);
+                }
+                int current;
+                using (trace?.Measure("angle.make_current", TraceSinkId, _traceCore, generation) ?? default)
+                {
+                    current = eglMakeCurrent(_eglDisplay, _eglSurface, _eglSurface, _eglContext);
+                }
+                if (current == 0)
+                {
+                    trace?.Mark("angle.make_current_failed", TraceSinkId, _traceCore, generation);
+                    return;
+                }
 
-                bool updated = (_render.Update() & 1) != 0;
+                bool updated;
+                using (trace?.Measure("angle.update", TraceSinkId, _traceCore, generation) ?? default)
+                {
+                    updated = (_render.Update() & 1) != 0;
+                }
                 bool first = _presentedGeneration != generation;
                 bool redraw = _redrawPending;
                 // 首帧必须先让 mpv 消费掉才会完成 restart；暂停的源可能没有第二次通知，
@@ -1112,24 +1158,44 @@ public sealed partial class MpvAnglePresenter : Grid
                 bool ready = !first || _client.Snapshot.FileLoaded;
                 if (!updated && !(first && ready) && !(redraw && ready))
                 {
+                    trace?.Mark("angle.no_frame", TraceSinkId, _traceCore, generation);
                     return;
                 }
 
-                SyncFitIfVideoChanged();
-                _render.RenderOpenGl((int)_fbo, (int)_bufferWidth, (int)_bufferHeight, false);
+                using (trace?.Measure("angle.fit", TraceSinkId, _traceCore, generation) ?? default)
+                {
+                    SyncFitIfVideoChanged();
+                }
+                using (trace?.Measure("angle.render", TraceSinkId, _traceCore, generation) ?? default)
+                {
+                    _render.RenderOpenGl((int)_fbo, (int)_bufferWidth, (int)_bufferHeight, false);
+                }
                 if (!ready || generation != _client.Generation)
                 {
                     // 新文件还没 file-loaded（或这一拍里又换了源）：上面那一下只是在推进 restart，
                     // 绝不能把这张（上一条的）画面记成当前代的帧。
+                    trace?.Mark("angle.frame_withheld", TraceSinkId, _traceCore, generation);
                     return;
                 }
 
-                using (ID3D11Texture2D backBuffer = _swapChain.GetBuffer<ID3D11Texture2D>(0))
+                using (trace?.Measure("angle.copy", TraceSinkId, _traceCore, generation) ?? default)
                 {
+                    using ID3D11Texture2D backBuffer = _swapChain.GetBuffer<ID3D11Texture2D>(0);
                     _context!.CopyResource(backBuffer, _offscreen);
                 }
 
+                long presentStart = trace is null ? 0 : Stopwatch.GetTimestamp();
                 var result = _swapChain.Present(1, PresentFlags.None);
+                if (trace is not null)
+                {
+                    long submitted = Stopwatch.GetTimestamp();
+                    trace.Record("angle.present", presentStart, submitted, TraceSinkId, _traceCore, generation, $"hr=0x{result.Code:X8}");
+                    if (result.Code == 0)
+                    {
+                        trace.Record("present.ok", submitted, submitted, TraceSinkId, _traceCore, generation,
+                            FormattableString.Invariant($"updated={(updated ? 1 : 0)} pos={_client.Snapshot.PositionSeconds:F3}"));
+                    }
+                }
                 result.CheckError();
                 if (result.Code != 0)
                 {
@@ -1139,6 +1205,7 @@ public sealed partial class MpvAnglePresenter : Grid
                 _presentedGeneration = generation;
                 _redrawPending = false;   // 目标重建后欠的那一帧已经补上了
                 _presentCount++;
+                LastPresentFresh = updated;   // 揭幕判据只认这一种“新内容帧”
 
                 // 正常 60Hz 是 16ms 一帧；超过 80ms 就是肉眼可见的一顿。
                 // 记下来和 mf.log 里换台/预载的时间线对齐，不要拿猜测代替这一行。
@@ -1151,7 +1218,10 @@ public sealed partial class MpvAnglePresenter : Grid
                 _lastPresentTick = nowTick;
 
                 // 每一帧都通知：会话层靠它判断「新文件的帧已经上屏」。
-                Rendered?.Invoke();
+                using (trace?.Measure("angle.callback", TraceSinkId, _traceCore, generation) ?? default)
+                {
+                    Rendered?.Invoke();
+                }
 
                 if (_presentCount == 1)
                 {
@@ -1167,6 +1237,7 @@ public sealed partial class MpvAnglePresenter : Grid
             catch (Exception ex)
             {
                 // 绝不在这里停循环：一停就是"首帧冻住、进度条照走"。
+                trace?.Mark("angle.error", TraceSinkId, _traceCore, _client?.Generation ?? 0, "type=" + ex.GetType().Name);
                 // 连续失败只在头几次打日志，随后每 300 帧补一条，避免刷屏。
                 if (_frameErrors++ < 3 || _frameErrors % 300 == 0)
                 {

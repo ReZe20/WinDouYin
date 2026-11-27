@@ -91,6 +91,7 @@ public sealed partial class ForYouPage : Page
     private static readonly int PrepareBackDelayMs = ReadPrepareBackDelay();
 
     private DispatcherQueueTimer? _prepareBackDelay;
+    private DispatcherQueueTimer? _switchTracePulse;
 
     /// <summary>每 2 秒看一次真实内存：越线立即退槽，回落要连续 5 拍（10 秒）才敢加回来。</summary>
     private DispatcherQueueTimer? _poolGovernor;
@@ -149,8 +150,22 @@ public sealed partial class ForYouPage : Page
         _prepareBackDelay.Tick += (_, _) =>
         {
             _prepareBackDelay?.Stop();
+            MpvSwitchTrace.Current?.Mark("preload.fire", data: $"delay_ms={PrepareBackDelayMs}");
             PrepareBack(_lastDirection);
         };
+
+        if (MpvSwitchTrace.Enabled)
+        {
+            MpvSwitchTrace.Arm();
+            _switchTracePulse = DispatcherQueue.CreateTimer();
+            _switchTracePulse.Interval = TimeSpan.FromMilliseconds(40);
+            _switchTracePulse.IsRepeating = true;
+            _switchTracePulse.Tick += (_, _) =>
+            {
+                if (MpvSwitchTrace.Current is { } trace) trace.Mark("ui.pulse");
+                else _switchTracePulse?.Stop();
+            };
+        }
 
         // WDY_SLOT_AUDIT=1：每 2 秒把「实际上还活着几条 mpv 会话」落一行，
         // 三档验收直接按这一行数（不要拿 Playing 状态代替会话数）。
@@ -427,6 +442,8 @@ public sealed partial class ForYouPage : Page
 
         _suspended = true;
         _prepareBackDelay?.Stop();
+        _switchTracePulse?.Stop();
+        MpvSwitchTrace.End();
         _wheelAccumulator = 0;
         _deferredItem = null;
         _endedWhileDragging = false;
@@ -785,6 +802,7 @@ public sealed partial class ForYouPage : Page
         _prepareBackDelay?.Stop();
         _switchStartedMs = Environment.TickCount64;
         _switchTargetId = item.Id;
+        BeginSwitchTrace("step", direction);
 
         if (_poolEnabled)
         {
@@ -874,6 +892,9 @@ public sealed partial class ForYouPage : Page
     /// <summary>收尾：旧页下场（静音停播、挪回台下基准位），换上来的那条接续预热再下一条。</summary>
     private void FinishSwitch(VideoPage outgoing, VideoPage incoming)
     {
+        var trace = MpvSwitchTrace.Current;
+        trace?.Mark("switch.finish", data: $"pool={_pool?.Count ?? 0}/{_pool?.Capacity ?? 0}");
+        using var measured = trace?.Measure("switch.finish-ui") ?? default;
         outgoing.Standby = true;
         outgoing.Visibility = Visibility.Visible;
         ((TranslateTransform)outgoing.RenderTransform).Y = 0;
@@ -943,6 +964,7 @@ public sealed partial class ForYouPage : Page
 
     private void PrepareBack(int direction)
     {
+        using var measured = MpvSwitchTrace.Current?.Measure("preload.prepare", data: $"direction={direction} pool={_pool?.Count ?? 0}/{_pool?.Capacity ?? 0}") ?? default;
         _lastDirection = direction;
         if (_poolEnabled)
         {
@@ -983,7 +1005,16 @@ public sealed partial class ForYouPage : Page
         }
 
         _prepareBackDelay.Stop();
+        MpvSwitchTrace.Current?.Mark("preload.schedule", data: $"delay_ms={PrepareBackDelayMs} direction={direction}");
         _prepareBackDelay.Start();
+    }
+
+    private void BeginSwitchTrace(string input, int direction)
+    {
+        if (_switchTracePulse is null) return;
+        string suffix = _switchTargetId[^Math.Min(6, _switchTargetId.Length)..];
+        MpvSwitchTrace.Begin(PrepareBackDelayMs, suffix, input, direction);
+        if (!_switchTracePulse.IsRunning) _switchTracePulse.Start();
     }
 
     /// <summary>
@@ -2021,6 +2052,7 @@ public sealed partial class ForYouPage : Page
         }
 
         int before = _pool.Capacity;
+        using var resize = MpvSwitchTrace.Current?.Measure("pool.capacity", data: $"before={before} target={target}") ?? default;
         _pool.SetCapacity(target);
         MfLog.Write($"slot: 容量调整 · {before} → {_pool.Capacity} · 现有 {_pool.Count}/{_pool.Capacity} · 压力口径 {target}");
 
@@ -2273,6 +2305,7 @@ public sealed partial class ForYouPage : Page
         {
             _switchTargetId = dragTarget.Id;
         }
+        BeginSwitchTrace("drag", direction);
 
         if (_poolEnabled)
         {

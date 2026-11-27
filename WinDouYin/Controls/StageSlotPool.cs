@@ -297,8 +297,8 @@ internal sealed class StageSlotPool
             slot.Backend.SetAudioEnabled(false);
             try
             {
-                slot.Backend.Open(url);
-                slot.Backend.Play();
+                // 没有有效出画面：只下发“暂停装载”，不 Open+Play 去换一次无意义的起播。
+                slot.Backend.Open(url, 0, StagePlayIntent.Standby);
             }
             catch (Exception ex)
             {
@@ -320,23 +320,15 @@ internal sealed class StageSlotPool
             }
 
             RemovePreloadHandler(slot);
-            try
-            {
-                slot.Backend.Pause();
-            }
-            catch
-            {
-                /* 预载暂停失败不影响上台装载 */
-            }
-
+            // 装载本身就是 pause=yes / aid=no：首帧到位后不需要再补一次 Pause
+            // （那次同步 pause 正是把前台出画顶出空档的来源，计划 §2.1）。
             MfLog.Write($"slot: 预载首帧到位 #{slot.Id} · {Stub(url)}");
         }
 
         slot.PreloadHandler = OnFirst;
         slot.Backend.FirstFrame += OnFirst;
         slot.LastUsedMs = Environment.TickCount64;
-        slot.Backend.Open(url);
-        slot.Backend.Play();
+        slot.Backend.Open(url, 0, StagePlayIntent.Standby);
         MfLog.Write($"slot: 预载上一条 #{slot.Id} · {Stub(url)}");
     }
 
