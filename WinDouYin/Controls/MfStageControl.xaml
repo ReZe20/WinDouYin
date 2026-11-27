@@ -135,14 +135,20 @@
 
                         <!-- 列表：滚到底自动要下一页。临时状态（正在取 / 还没评论）盖在列表中央，
                              取到东西或列表空态结束就收起，不再单独占一行。
-                             分享卡来源评论不另造卡：按 cid 找到那一行后移到最上面、卡头显示“置顶”。 -->
+                             分享卡来源评论不另造卡：按 cid 找到那一行后移到最上面、卡头显示“置顶”。
+                             顶层评论先退回 ItemsControl：ItemsRepeater 下卡片里的按钮点击收不到
+                             （展开/点赞都没进 handler），虚拟化这一轮先回滚，等功能恢复后用别的容器再做。
+                             卡内回复区也仍是 ItemsControl。 -->
                         <Grid x:Name="CommentListHost" Grid.Row="1">
-                        <ScrollViewer x:Name="CommentScroll"
-                                      Padding="0,0,4,0"
-                                      VerticalScrollBarVisibility="Auto"
-                                      VerticalScrollMode="Auto"
-                                      ViewChanged="OnCommentScrollChanged">
-                            <ItemsControl ItemsSource="{x:Bind CommentRows}">
+                        <ScrollView x:Name="CommentScroll"
+                                    HorizontalScrollMode="Disabled"
+                                    HorizontalScrollBarVisibility="Hidden"
+                                    VerticalScrollBarVisibility="Auto"
+                                    VerticalScrollMode="Auto"
+                                    ZoomMode="Disabled"
+                                    ViewChanged="OnCommentScrollChanged">
+                            <ItemsControl ItemsSource="{x:Bind CommentRows}"
+                                          Margin="0,0,4,0">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:CommentRowViewModel">
                                         <!-- 一级评论卡（与回复卡共用 CommentCardStyle）；它的直接回复卡/加载更多都在这张卡里面 -->
@@ -366,20 +372,37 @@
                                                 </Grid>
 
                                                 <!-- 回复区脱离正文列、铺满一级卡宽度；每张回复卡再递归包住子回复卡，
-                                                     所有层级的卡片左缘对齐，不再逐级缩进。 -->
-                                                <ItemsControl ItemsSource="{x:Bind Replies}"
-                                                              Visibility="{x:Bind RepliesVisibility, Mode=OneWay}">
-                                                    <ItemsControl.ItemTemplate>
-                                                        <DataTemplate x:DataType="vm:CommentReplyRowViewModel">
-                                                            <controls:ReplyCardControl ImageTapped="OnCommentImageTapped"
-                                                                                       AuthorTapped="OnReplyAuthorTapped"
-                                                                                       AuthorPointerEntered="OnReplyAuthorPointerEntered"
-                                                                                       AuthorPointerExited="OnReplyAuthorPointerExited"
-                                                                                       MentionTapped="OnReplyMentionTapped"
-                                                                                       ShareTapped="OnReplyShareTapped" />
-                                                        </DataTemplate>
-                                                    </ItemsControl.ItemTemplate>
-                                                </ItemsControl>
+                                                     所有层级的卡片左缘对齐，不再逐级缩进。
+                                                     展开/收起走 ExpandCollapseHost：按真实高度做 200ms 揭幕/裁切，
+                                                     列表下面的内容跟着一起让位。 -->
+                                                <!-- 收起按钮在展开态出现两份：一份留在原“展开N条回复”的位置（列表上方），
+                                                     一份在回复列表底部；不用滚到最下面才能收起。
+                                                     顶部这颗必须放在 ExpandCollapseHost 内容里：收起时它会跟着宿主高度被裁掉，
+                                                     不会在动画刚开始就瞬间消失、把下面的内容抽一下。 -->
+                                                <controls:ExpandCollapseHost IsExpanded="{x:Bind IsExpanded, Mode=OneWay}"
+                                                                             UseIsExpanded="True">
+                                                    <StackPanel>
+                                                        <HyperlinkButton Content="收起回复"
+                                                                         HorizontalAlignment="Left"
+                                                                         FontSize="12"
+                                                                         Margin="48,0,0,0"
+                                                                         Padding="0,2,0,2"
+                                                                         MinHeight="0"
+                                                                         Click="OnReplyExpandClick" />
+                                                        <ItemsControl ItemsSource="{x:Bind Replies}">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate x:DataType="vm:CommentReplyRowViewModel">
+                                                                    <controls:ReplyCardControl ImageTapped="OnCommentImageTapped"
+                                                                                               AuthorTapped="OnReplyAuthorTapped"
+                                                                                               AuthorPointerEntered="OnReplyAuthorPointerEntered"
+                                                                                               AuthorPointerExited="OnReplyAuthorPointerExited"
+                                                                                               MentionTapped="OnReplyMentionTapped"
+                                                                                               ShareTapped="OnReplyShareTapped" />
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </StackPanel>
+                                                </controls:ExpandCollapseHost>
 
                                                 <!-- "展开N条回复" / "收起回复" + "加载更多回复"：与正文左缘对齐 -->
                                                 <StackPanel Orientation="Horizontal" Spacing="12" Margin="48,0,0,0">
@@ -402,7 +425,7 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                        </ScrollViewer>
+                        </ScrollView>
 
                         <!-- 临时状态：只写"正在取/还没评论"这类话；不再报已加载条数与总数 -->
                         <TextBlock x:Name="CommentStatus"

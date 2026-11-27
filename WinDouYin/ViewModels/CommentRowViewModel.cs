@@ -367,6 +367,7 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
         _expanding = false;
         _expanded = true;
         ExpandLabel = "收起回复";
+        Notify(nameof(IsExpanded));
         Notify(nameof(RepliesVisibility));
         Notify(nameof(MoreRepliesVisibility));
     }
@@ -377,6 +378,7 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
         _expanding = false;
         _expanded = false;
         ExpandLabel = $"展开{ReplyTotal}条回复（没取到，再点一次）";
+        Notify(nameof(IsExpanded));
         Notify(nameof(RepliesVisibility));
         Notify(nameof(MoreRepliesVisibility));
     }
@@ -385,6 +387,7 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
     {
         _expanded = false;
         ExpandLabel = $"展开{ReplyTotal}条回复";
+        Notify(nameof(IsExpanded));
         Notify(nameof(RepliesVisibility));
         Notify(nameof(MoreRepliesVisibility));
     }
@@ -400,8 +403,47 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
         Notify(nameof(MoreRepliesLabel));
     }
 
-    internal static ImageSource? AvatarFrom(string url) =>
-        url.Length > 0 ? new BitmapImage(new Uri(url)) : null;
+    // 头像按 URL 共用一份 BitmapImage：回复树重铺/列表回收时不再重新下载+解码，
+    // 否则展开收起会看到头像闪一下。上限 256 个（评论头像 100×100 量级，占用很小）。
+    private const int AvatarCacheLimit = 256;
+    private static readonly object AvatarGate = new();
+    private static readonly Dictionary<string, ImageSource> AvatarCache = new(StringComparer.Ordinal);
+    private static readonly LinkedList<string> AvatarLru = new();
+
+    internal static ImageSource? AvatarFrom(string url)
+    {
+        if (url.Length == 0)
+        {
+            return null;
+        }
+
+        lock (AvatarGate)
+        {
+            if (AvatarCache.TryGetValue(url, out ImageSource? cached))
+            {
+                LinkedListNode<string>? hit = AvatarLru.Find(url);
+                if (hit is not null)
+                {
+                    AvatarLru.Remove(hit);
+                    AvatarLru.AddFirst(hit);
+                }
+
+                return cached;
+            }
+
+            var bitmap = new BitmapImage(new Uri(url));
+            AvatarCache[url] = bitmap;
+            AvatarLru.AddFirst(url);
+            if (AvatarLru.Count > AvatarCacheLimit)
+            {
+                string oldest = AvatarLru.Last!.Value;
+                AvatarLru.RemoveLast();
+                AvatarCache.Remove(oldest);
+            }
+
+            return bitmap;
+        }
+    }
 
     private void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
@@ -661,7 +703,23 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
     /// <summary>手里已经取到它的子回复，才摆"展开回复"。</summary>
     public Visibility ExpandVisibility { get; }
 
-    public string ExpandLabel { get; }
+    public string ExpandLabel { get; private set; }
+
+    /// <summary>
+    /// 这一支的展开标签（“展开回复 / 收起回复”）。以前靠整棵树重铺来翻标签，
+    /// 现在只改这一支的 Children，标签必须自己发通知，x:Bind 才跟得上。
+    /// </summary>
+    public void SetExpanded(bool expanded)
+    {
+        string label = expanded ? "收起回复" : "展开回复";
+        if (string.Equals(ExpandLabel, label, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        ExpandLabel = label;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ExpandLabel)));
+    }
 }
 
 /// <summary>评论输入框 @ 面板里的一枚候选：昵称、头像、身份，以及发送 <c>text_extra</c> 需要的两枚号。</summary>
