@@ -16,8 +16,9 @@ namespace WinDouYin.Service;
 /// 这类原始 HID 设备要另走 RawGameController，本类不猜。
 /// </para>
 /// <para>
-/// 只在主窗在前台时读（<see cref="NotificationState.WindowActive"/>）：用户在别的程序里打游戏时，
-/// 手柄不该还在拨我们的视频。窗口失焦期间按下的键不算数，回来也补不上。
+/// **只有本程序是前台时才读**（<see cref="ForegroundGate"/>：当前前台窗口属于本进程，主窗/小窗/聊天窗都算）：
+/// 用户在别的程序里打游戏时，手柄不该还在拨我们的视频。失焦期间按下的键不算数，回来也补不上；
+/// 正在震的那一发也会当场掐掉，不会带进别的程序里继续响。
 /// </para>
 /// <para>
 /// Skia/Uno 档没有 XInput 这一套，整段退成空桩（与 <see cref="GlobalHotkeys"/> 同一写法）。
@@ -28,7 +29,7 @@ public static class GamepadInput
 #if HAS_UNO
 
     /// <summary>某个动作被拨出（Skia 档恒不触发，仅为公共面与 Windows 档对齐）。</summary>
-    public static event Action<string>? Pressed
+    public static event Action<string, double>? Pressed
     {
         add { }
         remove { }
@@ -46,6 +47,25 @@ public static class GamepadInput
     }
 
     public static void Apply(IReadOnlyList<(string Tag, GamepadButton Button)> bindings)
+    {
+    }
+
+    /// <summary>震动反馈总开关（Skia 档恒为死开关）。</summary>
+    public static bool HapticsEnabled { get; set; }
+
+    public static void PlayHaptic(string action)
+    {
+    }
+
+    public static void PlaySeekHaptic(int direction)
+    {
+    }
+
+    public static void PlayScrollHaptic()
+    {
+    }
+
+    public static void PlayScrollEdgeHaptic()
     {
     }
 
@@ -103,6 +123,53 @@ public static class GamepadInput
     private static DispatcherQueue? _queue;
     private static bool _connected;
 
+    // ==== 震动反馈 ====
+
+    /// <summary>马达满量程（XINPUT_VIBRATION 是 0..65535）。</summary>
+    private const double HapticPeak = 65535;
+
+    /// <summary>这一发震动最短间隔：连发（按住翻条每 90ms 一发）不该响成一片。</summary>
+    private const int HapticDebounceMs = 150;
+
+    /// <summary>快进/快退那一档：一发多长、连发之间留多久（比 <see cref="HapticDebounceMs"/> 短，按住才连续）。</summary>
+    private const int HapticSeekMs = 80;
+    private const int HapticSeekDebounceMs = 60;
+
+    /// <summary>
+    /// 快进/快退的震动：**往哪边拨就只有那边那只马达响**（前进＝右、回退＝左），
+    /// 一次连续拨动里越拨越大（第一发 Base，之后每发 +Step，封顶 Max）；
+    /// 停手 <see cref="SeekRampResetMs"/> 以上或换方向就从头起。
+    /// </summary>
+    private const double SeekHapticBase = 0.18;
+    private const double SeekHapticStep = 0.10;
+    private const double SeekHapticMax = 0.85;
+    private const int SeekRampResetMs = 600;
+
+    /// <summary>右马达是高频轻震、同数值下体感更弱，前进那一路乘这个补偿。</summary>
+    private const double SeekHapticRightGain = 1.25;
+
+    /// <summary>滚评论：每滚一步一发很轻的对称 tick；滚到顶/底给一发"顶住"回执（带独立节流）。</summary>
+    private const int ScrollHapticMs = 30;
+    private const int ScrollHapticDebounceMs = 50;
+    private const int ScrollEdgeDebounceMs = 300;
+
+    /// <summary>四个槽位这帧读没读到设备：震动要发给真正连着的那几路。</summary>
+    private static readonly bool[] SlotConnected = new bool[4];
+
+    private static ushort _hapticLeft;
+    private static ushort _hapticRight;
+    private static long _hapticStartTick;
+    private static long _hapticUntilTick;
+    private static long _lastHapticTick;
+    private static long _lastSeekHapticTick;
+    private static long _seekRampTick;
+    private static double _seekRamp;
+    private static int _seekDirection;
+    private static long _lastScrollHapticTick;
+    private static long _lastScrollEdgeTick;
+    private static bool _hapticRunning;
+    private static bool _foregroundActive;
+
 
     /// <summary>
     /// xinput1_4.dll 只在第一次真要读的时候试装：老系统/被剥离的镜像里没有这枚时，
@@ -110,11 +177,183 @@ public static class GamepadInput
     /// </summary>
     private static bool _loadFailed;
 
-    /// <summary>某个动作被拨出：UI 线程上抛，动作名见 <see cref="GamepadActions"/>。连发会重复来。</summary>
-    public static event Action<string>? Pressed;
+    /// <summary>
+    /// 某个动作被拨出：UI 线程上抛，动作名见 <see cref="GamepadActions"/>。连发会重复来。
+    /// 第二个参数是**模拟量强度**（0..1）：摇杆推出来的方向给推杆比例，数字按键/十字键给 0——
+    /// 快进/快退靠它把速度做成可变的（见 MainWindow 的 seek 分支）。
+    /// </summary>
+    public static event Action<string, double>? Pressed;
 
     /// <summary>某一枚手柄键刚被按下（只认「按下那一帧」，按住不重复）：设置页捕获改键用。</summary>
     public static event Action<GamepadButton>? ButtonPressed;
+
+    /// <summary>
+    /// 震动反馈总开关（设置页「控制器」那枚开关）：关掉整段不碰马达。
+    /// 默认开——按下有明显的落到手上的回执，比只看画面更像"手柄在用过"。
+    /// </summary>
+    public static bool HapticsEnabled { get; set; } = true;
+
+    /// <summary>
+    /// 按动作给一发震动。力度/时长按动作分档：翻条轻而短、点赞偏左马达、收藏偏右马达、
+    /// 播放暂停两只一起给。150ms 内的重复请求直接丢掉——按住翻条时连发每 90ms 一发，
+    /// 不挡的话手柄会一直嗡嗡响；一次按下只该给一下。
+    /// </summary>
+    public static void PlayHaptic(string action)
+    {
+        if (!HapticsEnabled || _loadFailed)
+        {
+            return;
+        }
+
+        long now = Environment.TickCount64;
+        if (now - _lastHapticTick < HapticDebounceMs)
+        {
+            return;
+        }
+
+        _lastHapticTick = now;
+
+        (double left, double right, int ms) = action switch
+        {
+            "prev" or "next" => (0.32, 0.32, 90),
+            "vol-up" or "vol-down" => (0.12, 0.12, 45),
+            "pause" => (0.40, 0.40, 110),
+            "like" => (0.65, 0.25, 150),
+            "collect" => (0.25, 0.65, 150),
+            "comment" => (0.35, 0.35, 90),
+            _ => (0.22, 0.22, 70),
+        };
+
+        StartPulse(left, right, ms);
+    }
+
+    /// <summary>
+    /// 快进 / 快退的震动：往哪边拨，就只有那一边的握把响——
+    /// 前进（direction &gt; 0）＝右握把，回退＝左握把；
+    /// 一次连续拨动里越拨越大（Base 起、每发 +Step、封顶 Max），停手或换向重头起。
+    /// 按住连发每 90ms 一发，所以这条不走 150ms 那道防抖，另记 60ms。
+    /// </summary>
+    /// <param name="direction">+1 = 快进，-1 = 快退。</param>
+    public static void PlaySeekHaptic(int direction)
+    {
+        if (!HapticsEnabled || _loadFailed)
+        {
+            return;
+        }
+
+        long now = Environment.TickCount64;
+        if (now - _lastSeekHapticTick < HapticSeekDebounceMs)
+        {
+            return;
+        }
+
+        _lastSeekHapticTick = now;
+
+        // 同一次连续拨动才累加：停手 600ms 以上或换方向，从 Base 重新起
+        bool sameBurst = direction == _seekDirection && now - _seekRampTick <= SeekRampResetMs;
+        _seekRamp = sameBurst ? Math.Min(_seekRamp + SeekHapticStep, SeekHapticMax) : SeekHapticBase;
+        _seekDirection = direction;
+        _seekRampTick = now;
+
+        double left = direction > 0 ? 0 : _seekRamp;
+        double right = direction > 0 ? _seekRamp * SeekHapticRightGain : 0;
+
+        StartPulse(left, right, HapticSeekMs);
+    }
+
+    /// <summary>起一发震动：先记状态，再当场推一帧（按下要有个立刻的回执，不等下一帧的 16ms）。</summary>
+    private static void StartPulse(double left, double right, int ms)
+    {
+        long now = Environment.TickCount64;
+
+        _hapticLeft = (ushort)(Math.Clamp(left, 0, 1) * HapticPeak);
+        _hapticRight = (ushort)(Math.Clamp(right, 0, 1) * HapticPeak);
+        _hapticStartTick = now;
+        _hapticUntilTick = now + ms;
+        _hapticRunning = true;
+
+        ApplyHaptic(now);
+    }
+
+    /// <summary>
+    /// 滚评论的一小格：很轻的对称 tick。滚动是连续动作，不该像按键那样一顿一顿；
+    /// 50ms 节流让它跟着连发节拍走，又不会在推杆抖动时连成一片。
+    /// </summary>
+    public static void PlayScrollHaptic()
+    {
+        if (!HapticsEnabled || _loadFailed)
+        {
+            return;
+        }
+
+        long now = Environment.TickCount64;
+        if (now - _lastScrollHapticTick < ScrollHapticDebounceMs)
+        {
+            return;
+        }
+
+        _lastScrollHapticTick = now;
+        StartPulse(0.10, 0.10, ScrollHapticMs);
+    }
+
+    /// <summary>
+    /// 滚到顶/底的那一下"顶住"回执：比 tick 明显一档（双马达、更久），
+    /// 但 300ms 节流——一直推着到底不该每 90ms 都震一次。
+    /// </summary>
+    public static void PlayScrollEdgeHaptic()
+    {
+        if (!HapticsEnabled || _loadFailed)
+        {
+            return;
+        }
+
+        long now = Environment.TickCount64;
+        if (now - _lastScrollEdgeTick < ScrollEdgeDebounceMs)
+        {
+            return;
+        }
+
+        _lastScrollEdgeTick = now;
+        StartPulse(0.45, 0.45, 80);
+    }
+
+    /// <summary>
+    /// 逐帧推一次震动：线性衰减到 0 收尾（比"整段恒速再猛地停"更像真手柄的回弹）。
+    /// 只发给这一帧真读到的槽位；结束时把马达归零一次，之后安静。
+    /// </summary>
+    private static void ApplyHaptic(long now)
+    {
+        if (!_hapticRunning)
+        {
+            return;
+        }
+
+        double factor;
+        if (now >= _hapticUntilTick)
+        {
+            factor = 0;
+            _hapticRunning = false;
+        }
+        else
+        {
+            long total = Math.Max(1, _hapticUntilTick - _hapticStartTick);
+            factor = Math.Clamp((_hapticUntilTick - now) / (double)total, 0, 1);
+        }
+
+        var vibration = new XInputVibration
+        {
+            LeftMotorSpeed = (ushort)(_hapticLeft * factor),
+            RightMotorSpeed = (ushort)(_hapticRight * factor),
+        };
+
+        for (uint index = 0; index < 4; index++)
+        {
+            if (SlotConnected[index])
+            {
+                TrySetState(index, ref vibration);
+            }
+        }
+    }
 
     /// <summary>把轮询线程拉起来；重复调用只换投递队列，不另起线程。</summary>
     public static void Attach(DispatcherQueue queue)
@@ -167,6 +406,7 @@ public static class GamepadInput
     public static void Detach()
     {
         _running = false;
+        StopHaptic();
         _queue = null;
         _thread = null;
         ResetHeld();
@@ -176,7 +416,15 @@ public static class GamepadInput
     {
         while (_running)
         {
-            bool active = NotificationState.WindowActive;
+            // 每帧直接问系统"前台是不是我们"，不用事件驱动的那份副本（会漏：小窗/对话框/托盘操作）
+            bool active = ForegroundGate.IsOwnProcessForeground();
+
+            if (active != _foregroundActive)
+            {
+                _foregroundActive = active;
+                App.Log(active ? "gamepad: 程序在前台，开始读手柄" : "gamepad: 程序不在前台，暂停读手柄");
+            }
+
             if (active)
             {
                 try
@@ -189,13 +437,39 @@ public static class GamepadInput
                     App.Log("gamepad: 轮询异常：" + ex.Message);
                 }
             }
-            else if (_connected)
+            else
             {
-                // 失焦期间按下的东西不算数：回来时不补发，也不残留"按住"
-                ResetHeld();
+                if (_connected)
+                {
+                    // 失焦期间按下的东西不算数：回来时不补发，也不残留"按住"
+                    ResetHeld();
+                }
+
+                // 正在震的那一发当场掐掉：不能让它在别的程序里继续嗡嗡响
+                StopHaptic();
             }
 
             Thread.Sleep(active ? ActivePollMs : IdlePollMs);
+        }
+    }
+
+    /// <summary>立刻把马达归零（失焦、关窗时用）。这一发之后不会再推，直到下一次 <see cref="StartPulse"/>。</summary>
+    private static void StopHaptic()
+    {
+        if (!_hapticRunning)
+        {
+            return;
+        }
+
+        _hapticRunning = false;
+        var vibration = default(XInputVibration);
+
+        for (uint index = 0; index < 4; index++)
+        {
+            if (SlotConnected[index])
+            {
+                TrySetState(index, ref vibration);
+            }
         }
     }
 
@@ -222,10 +496,12 @@ public static class GamepadInput
             XInputState state = default;
             if (!TryGetState(index, ref state))
             {
+                SlotConnected[index] = false;
                 continue;
             }
 
             connected = true;
+            SlotConnected[index] = true;
             XInputGamepad pad = state.Gamepad;
             buttons |= pad.Buttons;
             leftTrigger = Math.Max(leftTrigger, pad.LeftTrigger);
@@ -243,6 +519,9 @@ public static class GamepadInput
             App.Log(connected ? "gamepad: 手柄已连接" : "gamepad: 手柄已断开");
         }
 
+        // 震动这一发该给谁、还该不该继续，逐帧在这里收尾（停发也要走一次，把马达归零）
+        ApplyHaptic(now);
+
         if (!connected)
         {
             return;
@@ -252,20 +531,21 @@ public static class GamepadInput
         int count = Math.Min(ButtonCount, Math.Min(tags.Length, repeat.Length));
         for (int i = 0; i < count; i++)
         {
-            Step(
-                i,
-                IsHeld((GamepadButton)i, buttons, leftTrigger, rightTrigger, lx, ly, rx, ry),
-                now,
-                tags[i],
-                repeat[i]);
+            bool held = HeldOf(
+                (GamepadButton)i, buttons, leftTrigger, rightTrigger, lx, ly, rx, ry, out double strength);
+
+            Step(i, held, now, tags[i], repeat[i], strength);
         }
     }
 
     /// <summary>
-    /// 这一帧这枚键按着没有。十字与左摇杆同一档（推摇杆＝按十字，见 <see cref="GamepadButton"/> 的注释），
+    /// 这一帧这枚键按着没有，以及它的**模拟强度**（0..1）。
+    /// 十字与左摇杆同一档（推摇杆＝按十字，见 <see cref="GamepadButton"/> 的注释），
     /// 右摇杆四向各算各的（默认给了音量那两条）。
+    /// 强度只对摇杆推出来的方向有意义（＝推杆比例），十字键/按键一律 0——
+    /// 调用方拿它区分"摇杆可变速"与"按键固定速度"。
     /// </summary>
-    private static bool IsHeld(
+    private static bool HeldOf(
         GamepadButton button,
         ushort buttons,
         byte leftTrigger,
@@ -273,34 +553,112 @@ public static class GamepadInput
         short lx,
         short ly,
         short rx,
-        short ry) => button switch
+        short ry,
+        out double strength)
     {
-        GamepadButton.A => (buttons & XInputA) != 0,
-        GamepadButton.B => (buttons & XInputB) != 0,
-        GamepadButton.X => (buttons & XInputX) != 0,
-        GamepadButton.Y => (buttons & XInputY) != 0,
-        GamepadButton.LB => (buttons & XInputLeftShoulder) != 0,
-        GamepadButton.RB => (buttons & XInputRightShoulder) != 0,
-        GamepadButton.LT => leftTrigger >= TriggerThreshold,
-        GamepadButton.RT => rightTrigger >= TriggerThreshold,
-        GamepadButton.View => (buttons & XInputBack) != 0,
-        GamepadButton.Menu => (buttons & XInputStart) != 0,
-        GamepadButton.DPadUp => (buttons & XInputDPadUp) != 0 || ly > StickThreshold,
-        GamepadButton.DPadDown => (buttons & XInputDPadDown) != 0 || ly < -StickThreshold,
-        GamepadButton.DPadLeft => (buttons & XInputDPadLeft) != 0 || lx < -StickThreshold,
-        GamepadButton.DPadRight => (buttons & XInputDPadRight) != 0 || lx > StickThreshold,
-        GamepadButton.RSUp => ry > StickThreshold,
-        GamepadButton.RSDown => ry < -StickThreshold,
-        GamepadButton.RSLeft => rx < -StickThreshold,
-        GamepadButton.RSRight => rx > StickThreshold,
-        _ => false,
-    };
+        strength = 0;
+
+        switch (button)
+        {
+            case GamepadButton.A: return (buttons & XInputA) != 0;
+            case GamepadButton.B: return (buttons & XInputB) != 0;
+            case GamepadButton.X: return (buttons & XInputX) != 0;
+            case GamepadButton.Y: return (buttons & XInputY) != 0;
+            case GamepadButton.LB: return (buttons & XInputLeftShoulder) != 0;
+            case GamepadButton.RB: return (buttons & XInputRightShoulder) != 0;
+            case GamepadButton.LT: return leftTrigger >= TriggerThreshold;
+            case GamepadButton.RT: return rightTrigger >= TriggerThreshold;
+            case GamepadButton.View: return (buttons & XInputBack) != 0;
+            case GamepadButton.Menu: return (buttons & XInputStart) != 0;
+
+            // 十字四向：摇杆推过死区就算按着，强度＝推杆比例（0..1）；否则看十字键本身（强度 0）
+            case GamepadButton.DPadUp:
+                if (ly > StickThreshold)
+                {
+                    strength = StickStrength(ly);
+                    return true;
+                }
+
+                return (buttons & XInputDPadUp) != 0;
+
+            case GamepadButton.DPadDown:
+                if (ly < -StickThreshold)
+                {
+                    strength = StickStrength(ly);
+                    return true;
+                }
+
+                return (buttons & XInputDPadDown) != 0;
+
+            case GamepadButton.DPadLeft:
+                if (lx < -StickThreshold)
+                {
+                    strength = StickStrength(lx);
+                    return true;
+                }
+
+                return (buttons & XInputDPadLeft) != 0;
+
+            case GamepadButton.DPadRight:
+                if (lx > StickThreshold)
+                {
+                    strength = StickStrength(lx);
+                    return true;
+                }
+
+                return (buttons & XInputDPadRight) != 0;
+
+            // 右摇杆只有摇杆这一路，四向都是模拟量
+            case GamepadButton.RSUp:
+                if (ry > StickThreshold)
+                {
+                    strength = StickStrength(ry);
+                    return true;
+                }
+
+                return false;
+
+            case GamepadButton.RSDown:
+                if (ry < -StickThreshold)
+                {
+                    strength = StickStrength(ry);
+                    return true;
+                }
+
+                return false;
+
+            case GamepadButton.RSLeft:
+                if (rx < -StickThreshold)
+                {
+                    strength = StickStrength(rx);
+                    return true;
+                }
+
+                return false;
+
+            case GamepadButton.RSRight:
+                if (rx > StickThreshold)
+                {
+                    strength = StickStrength(rx);
+                    return true;
+                }
+
+                return false;
+
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>摇杆量 → 0..1 的推杆比例（线性：刚好过死区约 0.45，推到底 1.0）。</summary>
+    private static double StickStrength(short value) =>
+        Math.Clamp(Math.Abs((int)value) / (double)short.MaxValue, 0, 1);
 
     /// <summary>
     /// 一枚键的这一帧：刚按下那一帧立刻发一次，并把「按下的是哪一枚」告诉捕获方；
     /// 按住不放按节拍连发（只给翻条/进度/音量）；松开就把节拍清掉，下次按下重新从"立刻发"算起。
     /// </summary>
-    private static void Step(int index, bool held, long now, string? tag, bool repeat)
+    private static void Step(int index, bool held, long now, string? tag, bool repeat, double strength)
     {
         if (!held)
         {
@@ -323,7 +681,7 @@ public static class GamepadInput
 
         if (firstPress)
         {
-            Emit(tag);
+            Emit(tag, strength);
             return;
         }
 
@@ -335,10 +693,10 @@ public static class GamepadInput
         }
 
         LastEmit[index] = now;
-        Emit(tag);
+        Emit(tag, strength);
     }
 
-    private static void Emit(string action)
+    private static void Emit(string action, double strength)
     {
         DispatcherQueue? queue = _queue;
         if (queue is null)
@@ -350,7 +708,7 @@ public static class GamepadInput
         {
             try
             {
-                Pressed?.Invoke(action);
+                Pressed?.Invoke(action, strength);
             }
             catch (Exception ex)
             {
@@ -442,6 +800,20 @@ public static class GamepadInput
         }
     }
 
+    /// <summary>把这一发震动送到某一路手柄上；失败不重试（下一帧还有机会，或者设备就是没有）。</summary>
+    private static void TrySetState(uint index, ref XInputVibration vibration)
+    {
+        try
+        {
+            XInputSetState(index, ref vibration);
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            _loadFailed = true;
+            App.Log("gamepad: xinput1_4.dll 不可用（" + ex.GetType().Name + "），震动停用");
+        }
+    }
+
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
     private struct XInputGamepad
     {
@@ -461,8 +833,18 @@ public static class GamepadInput
         public XInputGamepad Gamepad;
     }
 
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct XInputVibration
+    {
+        public ushort LeftMotorSpeed;
+        public ushort RightMotorSpeed;
+    }
+
     [System.Runtime.InteropServices.DllImport("xinput1_4.dll")]
     private static extern uint XInputGetState(uint userIndex, ref XInputState state);
+
+    [System.Runtime.InteropServices.DllImport("xinput1_4.dll")]
+    private static extern uint XInputSetState(uint userIndex, ref XInputVibration vibration);
 
 #endif
 }

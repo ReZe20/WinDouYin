@@ -165,6 +165,7 @@ public sealed partial class MainWindow : Window
         GamepadInput.Pressed += OnGamepadAction;
         // 映射表照设置账建一份（设置页「控制器」改键后会经 GamepadButtons 变更再整盘换一次）
         GamepadInput.Apply(App.Settings.EffectiveGamepadBindings());
+        GamepadInput.HapticsEnabled = App.Settings.GamepadRumble;
         App.Settings.PropertyChanged += OnShortcutKeysChanged;
         ContentFrame.Navigated += OnContentFrameNavigatedForShortcutSettings;
         ApplyGlobalHotkeys(initial: true);
@@ -466,6 +467,12 @@ public sealed partial class MainWindow : Window
     private bool _hotkeyConflictPromptShown;
     private bool _pendingShortcutSettings;
 
+    /// <summary>手柄连拨进度的一段：累计拨了多少、朝向哪边、上次什么时候拨的（停手超时重开一段）。</summary>
+    private const int SeekBurstResetMs = 600;
+    private double _seekBurstSeconds;
+    private int _seekBurstDirection;
+    private long _seekBurstTick;
+
     private void OnShortcutKeysChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(AppSettingsViewModel.ShortcutKeys))
@@ -481,6 +488,11 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // 震动开关同样当场生效
+        if (e.PropertyName == nameof(AppSettingsViewModel.GamepadRumble))
+        {
+            GamepadInput.HapticsEnabled = App.Settings.GamepadRumble;
+        }
     }
 
     /// <summary>把当前这 4 条组合整盘交给系统重注册；失败的类型/错误码挂回设置页那几行。</summary>
@@ -950,11 +962,28 @@ public sealed partial class MainWindow : Window
     /// 没有台前视频页时：暂停仍可落到小窗/直播（<see cref="ToggleGlobalPlayback"/> 自己认），
     /// 换条被 <see cref="SkipGlobalVideo"/> 的小窗守卫挡掉，其余动作自然什么都不做。
     /// </para>
+    /// <para>
+    /// <paramref name="strength"/> 是模拟量（0..1）：摇杆推出来的动作带推杆比例，
+    /// 十字键/按键给 0。快进/快退拿它做"推多少拨多少"，按键绑定则退回固定档。
+    /// </para>
     /// </summary>
-    private void OnGamepadAction(string action)
+    private void OnGamepadAction(string action, double strength)
     {
-        // 手柄没有按键提示层可看：每发一行日志，插着手柄按两下就能判「读到没有、落到哪个动作」
-        App.Log("gamepad: 动作 " + action);
+        // 手柄没有按键提示层可看：每发一行日志，插着手柄按两下就能判「读到没有、落到哪个动作」。
+        // 摇杆推出来的那一发带上强度——快进/快退的速度就是按它算的，排查时一眼看得出推了多少。
+        App.Log(strength > 0
+            ? $"gamepad: 动作 {action}（摇杆强度 {strength:F2}）"
+            : "gamepad: 动作 " + action);
+
+        // 先给手感（震动），再做事：动作里有的要等网络，震动不该跟着慢半拍。
+        // 快进/快退、以及"评论开着时的上下（那是滚评论）"是例外——它们的震动在 case 里给。
+        bool scrollComments = action is "prev" or "next"
+            && VideoPage.FrontPage is { IsCommentsPaneOpen: true };
+
+        if (!scrollComments && action is not ("seek-fwd" or "seek-back"))
+        {
+            GamepadInput.PlayHaptic(action);
+        }
 
         switch (action)
         {
@@ -963,10 +992,22 @@ public sealed partial class MainWindow : Window
                 return;
 
             case "prev":
+                if (VideoPage.FrontPage is { IsCommentsPaneOpen: true } commentsUp)
+                {
+                    ScrollComments(commentsUp, -1, strength);
+                    return;
+                }
+
                 SkipGlobalVideo(-1);
                 return;
 
             case "next":
+                if (VideoPage.FrontPage is { IsCommentsPaneOpen: true } commentsDown)
+                {
+                    ScrollComments(commentsDown, +1, strength);
+                    return;
+                }
+
                 SkipGlobalVideo(1);
                 return;
 
@@ -979,17 +1020,86 @@ public sealed partial class MainWindow : Window
                 return;
 
             case "seek-fwd":
-                VideoPage.FrontPage?.SeekBy(VideoPage.SeekStepSeconds);
+                if (VideoPage.FrontPage is { } forward)
+                {
+                    // 往前进：右握把响，越拨越大；摇杆推多少拨多少（按键绑定走固定档）
+                    GamepadInput.PlaySeekHaptic(+1);
+                    SeekBurst(+1, forward, SeekStepOf(strength));
+                }
+
                 return;
 
             case "seek-back":
-                VideoPage.FrontPage?.SeekBy(-VideoPage.SeekStepSeconds);
+                if (VideoPage.FrontPage is { } backward)
+                {
+                    // 往回退：左握把响，越拨越大；同样按推杆比例给速度
+                    GamepadInput.PlaySeekHaptic(-1);
+                    SeekBurst(-1, backward, SeekStepOf(strength));
+                }
+
                 return;
 
             default:
                 // like / collect / comment / fullscreen / danmaku …：一律按快捷键表的 Tag 走舞台入口
                 VideoPage.FrontPage?.InvokeShortcut(action);
                 return;
+        }
+    }
+
+    /// <summary>
+    /// 快进/快退这一次拨多少秒：**摇杆推出来的**按推杆比例线性给速度（推到底
+    /// <see cref="VideoPage.SeekStickMaxSeconds"/> 秒，推一半就是一半，至少 1 秒）；
+    /// **绑在按键/十字键上**的没有模拟量（强度 0），一律走固定档 <see cref="VideoPage.SeekStepSeconds"/> 秒。
+    /// </summary>
+    private static double SeekStepOf(double strength) =>
+        strength > 0
+            ? Math.Max(1, VideoPage.SeekStickMaxSeconds * strength)
+            : VideoPage.SeekStepSeconds;
+
+    /// <summary>
+    /// 手柄拨进度：这一发按 <paramref name="step"/> 秒拨，并把同一段连续拨动里的**累计**报给提示——
+    /// 用户该看到的是"这段一共快进/后退了多少秒"，不是每发那一步。
+    /// 停手 <see cref="SeekBurstResetMs"/> 以上或换方向就重开一段。
+    /// </summary>
+    private void SeekBurst(int direction, VideoPage page, double step)
+    {
+        long now = Environment.TickCount64;
+        if (direction != _seekBurstDirection || now - _seekBurstTick > SeekBurstResetMs)
+        {
+            _seekBurstSeconds = 0;
+            _seekBurstDirection = direction;
+        }
+
+        _seekBurstTick = now;
+
+        double moved = page.SeekBy(direction * step, quiet: true);
+        if (moved == 0)
+        {
+            return;   // 顶到头/尾了：画面没动，提示也不该跟着加
+        }
+
+        _seekBurstSeconds += moved;
+        page.ShowSeekToast(_seekBurstSeconds);
+    }
+
+    /// <summary>
+    /// 评论面板开着时，上下改成滚评论（换条让位——那是最顺手的轴，评论一开就该读评论）。
+    /// 摇杆推多少滚多少（推到底 <see cref="VideoPage.ScrollCommentsMaxStep"/> 像素/发），
+    /// 绑在按键/十字键上按同一档固定步长；滚不动（到顶/到底）给一发"顶住"的震动。
+    /// </summary>
+    private void ScrollComments(VideoPage page, int direction, double strength)
+    {
+        double step = strength > 0
+            ? Math.Max(VideoPage.ScrollCommentsMinStep, VideoPage.ScrollCommentsMaxStep * strength)
+            : VideoPage.ScrollCommentsMaxStep;
+
+        if (page.ScrollCommentsBy(direction * step))
+        {
+            GamepadInput.PlayScrollHaptic();
+        }
+        else
+        {
+            GamepadInput.PlayScrollEdgeHaptic();
         }
     }
 

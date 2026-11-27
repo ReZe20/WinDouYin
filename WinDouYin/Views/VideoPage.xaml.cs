@@ -21,8 +21,20 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
     /// <summary>键盘左右键/手柄左摇杆左右一次拨多少秒（按住会连发，跟系统按键重复走）。</summary>
     public const double SeekStepSeconds = 5;
 
+    /// <summary>
+    /// 手柄摇杆推到底时一次拨多少秒：摇杆那一档按推杆比例线性乘它（推一半＝一半速度），
+    /// 动作绑在按键/十字键上时仍走固定档 <see cref="SeekStepSeconds"/>。
+    /// </summary>
+    public const double SeekStickMaxSeconds = 5;
+
     /// <summary>Shift + / Shift -、手柄右摇杆上下一次调多少音量（0~100 的档位）。</summary>
     public const int VolumeStep = 5;
+
+    /// <summary>手柄滚评论：摇杆推到底一发滚多少像素；推一半按比例减半。</summary>
+    public const double ScrollCommentsMaxStep = 150;
+
+    /// <summary>手柄滚评论的最小一发（推杆刚过死区时也滚得动，只是慢）。</summary>
+    public const double ScrollCommentsMinStep = 40;
 
     /// <summary>
     /// 主键区的 + / −（Win32 的 VK_OEM_PLUS / VK_OEM_MINUS）——WinRT 的 VirtualKey 枚举里没有这两项，
@@ -135,6 +147,9 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
 
     /// <summary>评论面板是否展开（宿主处理滚轮落点用）。</summary>
     public bool IsCommentsPaneOpen => Stage.IsCommentsPaneOpen;
+
+    /// <summary>手柄滚评论（像素，正＝往下翻）。回有没有真的滚起来，见 <see cref="Controls.MfStageControl.ScrollCommentsBy"/>。</summary>
+    public bool ScrollCommentsBy(double pixels) => Stage.ScrollCommentsBy(pixels);
 
     /// <summary>评论面板开合变了：宿主把状态同步到另一页，两页保持同一个开合。</summary>
     public event EventHandler<bool>? CommentsPaneChanged;
@@ -435,8 +450,16 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
     /// <summary>系统热键：播/停当前这条（与空格键同一条路，界面上的暂停图标跟着换）。</summary>
     public bool TogglePlayback() => Stage.InvokeShortcut("pause");
 
-    /// <summary>手柄：前后拨 <paramref name="seconds"/> 秒（与键盘左右键同一档、同一条落点）。</summary>
-    public void SeekBy(double seconds) => Stage.SeekBy(seconds);
+    /// <summary>
+    /// 手柄：前后拨 <paramref name="seconds"/> 秒（与键盘左右键同一条落点），
+    /// 回实际拨动了多少秒（带符号；0＝已经在头/尾上没动）。<paramref name="quiet"/> 为真时
+    /// 不弹逐发提示——连拨的累计提示由调用方用 <see cref="ShowSeekToast"/> 报。
+    /// </summary>
+    public double SeekBy(double seconds, bool quiet = false) => Stage.SeekBy(seconds, quiet);
+
+    /// <summary>手柄连拨进度时的累计提示：报这一整段总共拨了多少，不逐发报。</summary>
+    public void ShowSeekToast(double accumulatedSeconds) => Stage.ShowSeekToast(accumulatedSeconds);
+
 
     /// <summary>手柄：音量档 ±<paramref name="delta"/>（与 Shift +/- 同一条路）。</summary>
     public void AdjustVolume(int delta) => Stage.AdjustVolume(delta);
