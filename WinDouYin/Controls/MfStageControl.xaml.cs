@@ -10661,6 +10661,8 @@ public sealed partial class MfStageControl : UserControl
         MfLog.Write($"app: 展开回复点击 cid={row.Id} expanded={row.IsExpanded} replies={row.Replies.Count}");
         if (row.IsExpanded)
         {
+            // 收起会把回复区高度减掉；如果这块内容在视口上方，ScrollView 不补滚动就会把一级评论顶出去。
+            KeepTopCommentVisibleWhileCollapsing(sender, row);
             row.CollapseReplies();
             return;
         }
@@ -10713,6 +10715,94 @@ public sealed partial class MfStageControl : UserControl
             row.FailRepliesLoad();
             MfLog.Write("app: 取二级评论出错 " + ex.GetType().Name + ": " + ex.Message);
         }
+    }
+
+    /// <summary>
+    /// 折叠一级评论的回复时，按宿主正在减少的高度同步回滚 ScrollView：
+    /// 一级评论顶已经滚到视口上方时，减掉多少回复高度就把列表往上带多少，
+    /// 让评论顶在收起过程中重新回到视口；评论顶本来就在视口里时不动，避免把评论往下推。
+    /// </summary>
+    private void KeepTopCommentVisibleWhileCollapsing(object? sender, ViewModels.CommentRowViewModel row)
+    {
+        if (_tornDown || sender is not FrameworkElement source)
+        {
+            return;
+        }
+
+        ExpandCollapseHost? host = ExpandCollapseHost.FindFor(row);
+        if (host is null)
+        {
+            return;
+        }
+
+        double removedTotal = host.ActualHeight;
+        if (removedTotal <= 0.5)
+        {
+            return;
+        }
+
+        FrameworkElement? card = FindTopLevelCommentCard(source, row);
+        if (card is null)
+        {
+            return;
+        }
+
+        double cardTop;
+        try
+        {
+            // 用内容坐标系比 VerticalOffset：滚动偏移在 ScrollView 模板里，直接 Transform 到 ScrollView
+            // 在不同 WinUI 版本上是否含滚动量并不稳，和 VerticalOffset 同坐标系比较才可靠。
+            UIElement relativeTo = CommentScroll.Content as UIElement ?? CommentScroll;
+            cardTop = card.TransformToVisual(relativeTo).TransformPoint(new Point(0, 0)).Y;
+        }
+        catch
+        {
+            return;
+        }
+
+        double startOffset = CommentScroll.VerticalOffset;
+        if (startOffset <= 0.5 || cardTop >= startOffset - 0.5)
+        {
+            return;
+        }
+
+        double targetOffset = Math.Max(0, startOffset - removedTotal);
+        MfLog.Write($"app: 收起补偿 cardTop={cardTop:F0} host={removedTotal:F0} offset={startOffset:F0} target={targetOffset:F0}");
+
+        // 不要每帧 ScrollTo：逐帧调用会把 ScrollView 钉在目标偏移上，收起结束后还继续抢滚动，
+        // 用户就完全滚不动，只有重新展开（宿主恢复）才解套。这里只发一次可被用户手势打断的动画滚动，
+        // 让 ScrollView 自己和回复高度动画并行跑。
+        CommentScroll.ScrollTo(0, targetOffset,
+            new ScrollingScrollOptions(ScrollingAnimationMode.Enabled));
+    }
+
+    /// <summary>从按钮往上找这张一级评论卡的根元素（DataContext 是这一行、再往上就换行的最高一层）。</summary>
+    private static FrameworkElement? FindTopLevelCommentCard(FrameworkElement source, object row)
+    {
+        FrameworkElement? card = null;
+        DependencyObject? node = source;
+        while (node is not null)
+        {
+            if (node is FrameworkElement element && ReferenceEquals(element.DataContext, row))
+            {
+                card = element;
+            }
+
+            DependencyObject? parent = VisualTreeHelper.GetParent(node);
+            if (parent is null)
+            {
+                break;
+            }
+
+            if (parent is FrameworkElement parentElement && !ReferenceEquals(parentElement.DataContext, row))
+            {
+                break;
+            }
+
+            node = parent;
+        }
+
+        return card;
     }
 
     /// <summary>

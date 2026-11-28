@@ -210,6 +210,9 @@ public sealed partial class ExpandCollapseHost : ContentControl
     /// 展开态下往回复列表里追加内容（“加载更多回复”）时，把宿主高度从当前值动画到新的内容高度。
     /// 只靠 IsExpanded 绑定不会触发，因为 true→true 没有属性变化。
     /// </summary>
+    internal static ExpandCollapseHost? FindFor(object? dataContext) =>
+        dataContext is not null && Hosts.TryGetValue(dataContext, out ExpandCollapseHost? host) ? host : null;
+
     internal static void AnimateGrowthFor(object? dataContext)
     {
         if (dataContext is not null && Hosts.TryGetValue(dataContext, out ExpandCollapseHost? host))
