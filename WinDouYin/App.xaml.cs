@@ -307,6 +307,10 @@ namespace WinDouYin
                 await ViewModel.InitializeAsync();
                 Log("设置已装载");
 
+                // 代理要在任何网络出口首次使用前落下：DouyinBoot.Attach 会构造那条进程级会话。
+                // 改设置不重建连接，本次运行内保持一致，重启才换。
+                ViewModel.AppSettingsVM.ApplyProxy();
+
                 // 组合根：闭源那半对外的唯一入口就这一枚 DouyinBoot（见 DouyinBoot.cs），
                 // 挂上之后界面只认 Douyin.Feed，编译期碰不到任何实现类型。
                 DouyinBoot.Attach();
