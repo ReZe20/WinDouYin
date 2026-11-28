@@ -72,7 +72,6 @@ public static class SettingsSearchIndex
 #endif
         // 控制器三组各占一条：落点是那一组的行容器（Skia 档没有 XInput，整组不进表）
 #if !HAS_UNO
-
         new("gamepad-navigate", 5, "Settings_GamepadNavigateGroup/Text", "Settings_GamepadNavigateHint/Text", "Settings_Gamepad/Text"),
         new("gamepad-interact", 5, "Settings_GamepadInteractGroup/Text", "Settings_GamepadInteractHint/Text", "Settings_Gamepad/Text"),
         new("gamepad-player", 5, "Settings_GamepadPlayerGroup/Text", "Settings_GamepadPlayerHint/Text", "Settings_Gamepad/Text"),
@@ -80,6 +79,10 @@ public static class SettingsSearchIndex
         new("mcp-enable", 6, "Settings_McpEnable/Header", "Settings_McpEnable/Description", "Settings_Mcp/Text"),
         new("mcp-access-config", 6, "Settings_McpAccessHeader/Text", "Settings_McpPerClientConfig/Text", "Settings_Mcp/Text"),
         new("mcp-access-list", 6, "Settings_McpAccessListHeader/Text", "Settings_McpAccessListDescription/Text", "Settings_Mcp/Text"),
+        // 网络页插在「关于」之前，索引 6；关于那四条同为 7
+        new("proxy-enabled", 6, "Settings_ProxyEnabled/Header", "Settings_ProxyEnabled/Description", "Settings_Network/Text"),
+        new("proxy-address", 6, "Settings_ProxyAddress/Header", "Settings_ProxyAddress/Description", "Settings_Network/Text"),
+        new("proxy-scopes", 6, "Settings_ProxyScopes/Header", "Settings_ProxyScopes/Description", "Settings_Network/Text"),
         // 关于页那四块：不是设置项，但「版本」「日志」「数据目录」「致谢/开源组件」都是会被搜的词
         new("about-version", 7, "Settings_AboutApp/Text", "Settings_AboutVersionHint/Text", "Settings_About/Text"),
         new("about-environment", 7, "Settings_AboutEnvironment/Text", "Settings_AboutEnvironmentHint/Text", "Settings_About/Text"),
