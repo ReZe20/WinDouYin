@@ -719,6 +719,12 @@ public sealed partial class MfStageControl : UserControl
     private SidePage _sidePage = SidePage.Comments;
 
     /// <summary>
+    /// 四页各自滚到哪了。换页＝把上一页摘出 <see cref="SidePages"/>，滚动器重新进树会从 0 量起，
+    /// 所以离开前记一笔、回来再摆回去（见 <see cref="SaveSideScroll"/> / <see cref="RestoreSideScroll"/>）。
+    /// </summary>
+    private readonly Dictionary<SidePage, double> _sideScrollOffsets = [];
+
+    /// <summary>
     /// 进沉浸前右侧面板开没开：null＝这次进沉浸还没记过。真全屏是复用沉浸那套，
     /// 进出时这段会连着触发几次 "on"，只在第一次记、退出时消费一次，别被中间那几发覆盖。
     /// </summary>
@@ -992,6 +998,16 @@ public sealed partial class MfStageControl : UserControl
         // XAML 里滑杆那发初值 ValueChanged 到此为止：之后的值一律由 ApplyRate 摆
         _speedSyncing = false;
         _ui = DispatcherQueue;
+
+        // 四页里只留评论页挂在 SidePages 上（其余三页 XAML 里是先铺好的，这里先摘掉，首帧不演动画）。
+        // 之后换页＝换 Children，转场由系统的 ContentThemeTransition 演，见 ShowSidePage。
+        ShowSidePage(CommentsPage, _sidePage, animate: false);
+
+        // 换页时新页从一侧滑进来，会画到面板内容区之外（面板不裁子元素）；给宿主按实际尺寸裁一刀。
+        SidePages.SizeChanged += (_, e) => SidePages.Clip =
+            e.NewSize.Width > 0 && e.NewSize.Height > 0
+                ? new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) }
+                : null;
 
         // 先关掉「没会话时把音量写给 MF」那条：舞台在第一次真正装载前还没有 mpv 会话，
         // 候场静音若写 Mf.Volume=0 会把整个应用的音频会话压到 0（前台刚起播的 mpv 一起没声）。
@@ -9655,8 +9671,10 @@ public sealed partial class MfStageControl : UserControl
         : SidePage.Comments;
 
     /// <summary>
-    /// 各页的显隐。评论页 = 列表 + 输入两行；详情 / AI / 合集三页都 RowSpan=2 盖在同一块区域上，
-    /// 所以切页时把评论那两行收掉，选中的那一页自然铺满。
+    /// 换到哪一页。<see cref="SidePages"/> 里始终只挂当前这一页（换页＝换 Children），
+    /// 动画由 XAML 里挂好的系统内容转场预设（<c>ContentThemeTransition</c>）自己演：
+    /// 新页从 <c>HorizontalOffset</c> 指的那一侧滑进来并淡入，旧页摘掉。
+    /// 方向按页签次序（<see cref="SidePage"/> 的次序就是页签次序）：往后点从右边进、往回点从左边进。
     /// </summary>
     private void ApplySidePage(SidePage page)
     {
@@ -9671,13 +9689,21 @@ public sealed partial class MfStageControl : UserControl
             CommentMentionFlyout.Hide();
         }
 
+        UIElement next = page switch
+        {
+            SidePage.Mix => MixPage,
+            SidePage.Detail => DetailPage,
+            SidePage.Ai => AiSidePage,
+            _ => CommentsPage,
+        };
+
+        // 同一页再叫一遍不重演（SelectSidePage 拨页签会先让 SelectionChanged 走一遍，这里被叫两次）
+        if (page != _sidePage)
+        {
+            ShowSidePage(next, page, animate: IsLoaded);
+        }
+
         _sidePage = page;
-        bool comments = page == SidePage.Comments;
-        CommentListHost.Visibility = comments ? Visibility.Visible : Visibility.Collapsed;
-        CommentComposer.Visibility = comments ? Visibility.Visible : Visibility.Collapsed;
-        MixPage.Visibility = page == SidePage.Mix ? Visibility.Visible : Visibility.Collapsed;
-        DetailPage.Visibility = page == SidePage.Detail ? Visibility.Visible : Visibility.Collapsed;
-        AiSidePage.Visibility = page == SidePage.Ai ? Visibility.Visible : Visibility.Collapsed;
 
         switch (page)
         {
@@ -9701,6 +9727,106 @@ public sealed partial class MfStageControl : UserControl
         {
             _aiSideScroll?.Stop();
         }
+    }
+
+    /// <summary>
+    /// 把 <paramref name="next"/> 摆成 <see cref="SidePages"/> 唯一的子元素。换 Children 这一拍才会触发
+    /// <c>ChildrenTransitions</c> 里的内容转场；被摘下来的那一页滚动器会从 0 重新量，所以离开前先记账。
+    /// </summary>
+    private void ShowSidePage(UIElement next, SidePage page, bool animate)
+    {
+        SaveSideScroll(_sidePage);
+
+        foreach (UIElement child in SidePages.Children)
+        {
+            if (!ReferenceEquals(child, next))
+            {
+                child.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        next.Visibility = Visibility.Visible;
+
+        // 距离按面板当下的宽度取（窄了也不至于只挪几像素）；正＝从右侧滑进来，负＝从左侧。
+        // 纵向这段必须压成 0：预设自带一点向下的位移，长条面板里斜着进很别扭，这里只走横向。
+        double distance = Math.Clamp(SidePages.ActualWidth * 0.18, 24, 72);
+        SidePageTransition.VerticalOffset = 0;
+        SidePageTransition.HorizontalOffset = animate
+            ? ((int)page > (int)_sidePage ? distance : -distance)
+            : 0;   // 首帧/未上屏：只落位，不演（偏移 0 时这一发就是纯淡入）
+
+        SidePages.Children.Clear();
+        SidePages.Children.Add(next);
+
+        RestoreSideScroll(page);
+    }
+
+    /// <summary>离开某一页之前记下它滚到哪了（没滚过就清掉那一笔）。</summary>
+    private void SaveSideScroll(SidePage page)
+    {
+        double offset = page switch
+        {
+            SidePage.Comments => CommentScroll?.VerticalOffset ?? 0,
+            SidePage.Mix => MixScroll?.VerticalOffset ?? 0,
+            SidePage.Ai => AiSideScroll?.VerticalOffset ?? 0,
+            _ => 0,
+        };
+
+        if (offset > 0.5)
+        {
+            _sideScrollOffsets[page] = offset;
+        }
+        else
+        {
+            _sideScrollOffsets.Remove(page);
+        }
+    }
+
+    /// <summary>
+    /// 把记下的滚动位置摆回去。等两跳是给滚动器留量范围的时间——新页刚进树时 ScrollableHeight 还是 0，
+    /// 这一拍摆会被夹回 0。
+    /// </summary>
+    private void RestoreSideScroll(SidePage page)
+    {
+        if (!_sideScrollOffsets.TryGetValue(page, out double offset))
+        {
+            return;
+        }
+
+        _ui.TryEnqueue(() => _ui.TryEnqueue(() =>
+        {
+            SidePages.UpdateLayout();
+            switch (page)
+            {
+                case SidePage.Comments:
+                    double commentMax = CommentScroll.ScrollableHeight;
+                    if (commentMax > 0.5)
+                    {
+                        CommentScroll.ScrollTo(0, Math.Min(offset, commentMax),
+                            new ScrollingScrollOptions(ScrollingAnimationMode.Disabled));
+                    }
+
+                    break;
+
+                case SidePage.Mix:
+                    double mixMax = MixScroll.ScrollableHeight;
+                    if (mixMax > 0.5)
+                    {
+                        MixScroll.ChangeView(null, Math.Min(offset, mixMax), null, true);
+                    }
+
+                    break;
+
+                case SidePage.Ai:
+                    double aiMax = AiSideScroll.ScrollableHeight;
+                    if (aiMax > 0.5)
+                    {
+                        AiSideScroll.ChangeView(null, Math.Min(offset, aiMax), null, true);
+                    }
+
+                    break;
+            }
+        }));
     }
 
     /// <summary>

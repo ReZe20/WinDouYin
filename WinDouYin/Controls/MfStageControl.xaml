@@ -99,7 +99,6 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
-                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
                         <!-- 头：右侧面板四页（评论 / 详情 / AI抖音 / 合集）用 SelectorBar 切——系统控件，
@@ -139,7 +138,29 @@
                              顶层评论先退回 ItemsControl：ItemsRepeater 下卡片里的按钮点击收不到
                              （展开/点赞都没进 handler），虚拟化这一轮先回滚，等功能恢复后用别的容器再做。
                              卡内回复区也仍是 ItemsControl。 -->
-                        <Grid x:Name="CommentListHost" Grid.Row="1">
+                        <!-- 四页共用这一块宿主：SidePages 里始终只挂当前这一页（换页＝换 Children）。
+                             动画交给系统的内容转场预设（ContentThemeTransition，挂在 ChildrenTransitions 上）：
+                             新页从 HorizontalOffset 指的那一侧滑进来并淡入——这就是官方给"容器不动、
+                             里面的内容换一页"场景的预设（主从视图的右半边）。四页仍是本文件里的具名元素，
+                             代码按名字直接拿，没为动画另造 Page/Frame。 -->
+                        <Grid x:Name="SidePages" Grid.Row="1">
+                            <Grid.ChildrenTransitions>
+                                <TransitionCollection>
+                                    <!-- VerticalOffset 必须显式压成 0：这枚预设自带一段纵向位移，
+                                         不压的话新页是"从侧下方"斜着进来的——面板又窄又长，斜进很别扭，
+                                         这里只要横向滑。方向每次换页由代码摆 HorizontalOffset。 -->
+                                    <ContentThemeTransition x:Name="SidePageTransition" VerticalOffset="0" />
+                                </TransitionCollection>
+                            </Grid.ChildrenTransitions>
+
+                            <!-- 评论页：列表（*）+ 输入（Auto）两行，与拆开前同形 -->
+                            <Grid x:Name="CommentsPage" RowSpacing="12">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                        <Grid x:Name="CommentListHost">
                         <ScrollView x:Name="CommentScroll"
                                     HorizontalScrollMode="Disabled"
                                     HorizontalScrollBarVisibility="Hidden"
@@ -440,7 +461,7 @@
 
                         <!-- 尾：发评论（Enter 或点"发送"）。输入框与弹幕那格一样用 RichEditBox——
                              只有它能把官方表情图当正文的一部分显示；发送时靠透明标签把码还回来。 -->
-                        <Grid x:Name="CommentComposer" Grid.Row="2" RowSpacing="4">
+                        <Grid x:Name="CommentComposer" Grid.Row="1" RowSpacing="4">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
@@ -683,15 +704,14 @@
                             </Grid>
                             </Grid>
                         </Grid>
+                            </Grid>
 
                         <!-- 合集页：与评论页同一块面板，SelectorBar 切过来。
                              内容是"当前这条视频所属合集"的逐集目录：集号 + 标题 + 时长，一页 15 集；
                              滚到底往后接、滚到顶往回补，两个方向都插进同一张列表（不按集数分段）。
                              点某一集把 aweme_id 抛给宿主去换台（舞台只管一条视频，切条是宿主的账）。
-                             RowSpan=2：评论页的列表与输入两行都收起来时，这一页正好铺满同一块区域。 -->
+                             四页共用 SidePages 这块区域：谁上场谁铺满。 -->
                         <Grid x:Name="MixPage"
-                              Grid.Row="1"
-                              Grid.RowSpan="2"
                               RowSpacing="12"
                               Visibility="Collapsed">
                             <Grid.RowDefinitions>
@@ -858,10 +878,8 @@
 
                         <!-- 详情页：同一条面板的第三页。内容全是舞台已经拿到的字段（作者/时间/四个计数/
                              时长/分辨率/清晰度/音乐/合集/各种 id），换条时由舞台重新摊一遍，不为一页
-                             静态信息再打请求。RowSpan=2 与合集页同理：评论那两行收起时正好铺满。 -->
+                             静态信息再打请求。 -->
                         <controls:VideoDetailPanel x:Name="DetailPage"
-                                                   Grid.Row="1"
-                                                   Grid.RowSpan="2"
                                                    Visibility="Collapsed" />
 
                         <!-- AI抖音页：第四页，**跟着当前这条视频走**（2026-11-13 按官方推荐页那枚 AI 图标页签对齐）。
@@ -871,8 +889,6 @@
                              账在 AiWatchPanel.For(id)（按 aweme id 缓存，换条再回来不重打）；与左侧完整页
                              「AI 抖音」是两段对话，互不覆盖。 -->
                         <Grid x:Name="AiSidePage"
-                              Grid.Row="1"
-                              Grid.RowSpan="2"
                               RowSpacing="8"
                               Visibility="Collapsed">
                             <Grid.RowDefinitions>
@@ -1092,6 +1108,7 @@
                                         Content="发送"
                                         Click="OnAiSideSendClick" />
                             </Grid>
+                        </Grid>
                         </Grid>
                     </Grid>
                 </Border>
