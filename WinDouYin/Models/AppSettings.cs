@@ -384,4 +384,23 @@ public class AppSettings
     /// 官网钉死的那四枚（音量/上下翻页/快进快退/暂停）不进这本账。
     /// </summary>
     public Dictionary<string, string> ShortcutKeys { get; set; } = [];
+
+    /// <summary>
+    /// 网络代理总开关。只影响本程序，不改系统代理；改动需重启才生效（连接与浏览器内核在启动时建立）。
+    /// 本机行为，不属于配置预设——切预设时由 KeepInterfaceState 保留当前值。
+    /// </summary>
+    public bool ProxyEnabled { get; set; }
+
+    /// <summary>代理主机（不含 scheme 与端口）。空串＝没配。</summary>
+    public string ProxyHost { get; set; } = string.Empty;
+
+    /// <summary>代理端口。0＝没配。</summary>
+    public int ProxyPort { get; set; }
+
+    /// <summary>
+    /// 走代理的范畴，取值见 <c>ProxyConfig</c> 的 Scope* 常量。
+    /// 出厂勾接口/媒体/推送，不勾登录验证页（出口 IP 变动容易触发风控）。
+    /// 本机行为，切预设时保留。
+    /// </summary>
+    public List<string> ProxyScopes { get; set; } = ["api", "media", "push"];
 }

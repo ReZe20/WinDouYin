@@ -1,5 +1,6 @@
 using WinDouYin.Contracts;
 using WinDouYin.Memory;
+using WinDouYin.Service;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -17,7 +18,15 @@ namespace WinDouYin;
 /// </summary>
 internal sealed partial class HttpRangeStream : Stream
 {
-    private static readonly HttpClient Http = new();
+    // 媒体面单独一条客户端：代理按范畴挂，跟 API 那条互不牵连。
+    // Lazy 保证读到的永远是 Configure 之后的配置（首次取流才实例化）。
+    private static readonly Lazy<HttpClient> HttpLazy = new(static () =>
+        new HttpClient(new HttpClientHandler
+        {
+            Proxy = ProxyConfig.For(ProxyConfig.ScopeMedia),
+        }));
+
+    private static HttpClient Http => HttpLazy.Value;
 
     private readonly string _url;
 

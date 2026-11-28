@@ -73,11 +73,15 @@ public static class SettingsSearchIndex
         new("mcp-enable", 5, "Settings_McpEnable/Header", "Settings_McpEnable/Description", "Settings_Mcp/Text"),
         new("mcp-access-config", 5, "Settings_McpAccessHeader/Text", "Settings_McpPerClientConfig/Text", "Settings_Mcp/Text"),
         new("mcp-access-list", 5, "Settings_McpAccessListHeader/Text", "Settings_McpAccessListDescription/Text", "Settings_Mcp/Text"),
+        // 网络页插在「关于」之前，索引 6；关于那四条随之挪到 7
+        new("proxy-enabled", 6, "Settings_ProxyEnabled/Header", "Settings_ProxyEnabled/Description", "Settings_Network/Text"),
+        new("proxy-address", 6, "Settings_ProxyAddress/Header", "Settings_ProxyAddress/Description", "Settings_Network/Text"),
+        new("proxy-scopes", 6, "Settings_ProxyScopes/Header", "Settings_ProxyScopes/Description", "Settings_Network/Text"),
         // 关于页那四块：不是设置项，但「版本」「日志」「数据目录」「致谢/开源组件」都是会被搜的词
-        new("about-version", 6, "Settings_AboutApp/Text", "Settings_AboutVersionHint/Text", "Settings_About/Text"),
-        new("about-environment", 6, "Settings_AboutEnvironment/Text", "Settings_AboutEnvironmentHint/Text", "Settings_About/Text"),
-        new("about-data", 6, "Settings_AboutDataSection/Text", "Settings_AboutDataFolder/Header", "Settings_About/Text"),
-        new("about-components", 6, "Settings_AboutCredits/Text", "Settings_AboutCreditsHint/Text", "Settings_About/Text"),
+        new("about-version", 7, "Settings_AboutApp/Text", "Settings_AboutVersionHint/Text", "Settings_About/Text"),
+        new("about-environment", 7, "Settings_AboutEnvironment/Text", "Settings_AboutEnvironmentHint/Text", "Settings_About/Text"),
+        new("about-data", 7, "Settings_AboutDataSection/Text", "Settings_AboutDataFolder/Header", "Settings_About/Text"),
+        new("about-components", 7, "Settings_AboutCredits/Text", "Settings_AboutCreditsHint/Text", "Settings_About/Text"),
     ];
 
     /// <summary>可搜条目的总数，给段标题那句「设置项（共 N 条）」用。</summary>

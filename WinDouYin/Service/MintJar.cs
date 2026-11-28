@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using WinDouYin.Service;
 using Microsoft.UI.Xaml.Controls;
 using WinDouYin.Contracts;
 using WinDouYin.Controls;
@@ -195,6 +196,9 @@ internal sealed partial class MintJar
                     + "--disable-renderer-backgrounding "
                     + "--disable-background-timer-throttling",
             };
+            // 登录/铸罐那一档勾上才把代理交给 Chromium；参数只在内核创建时读一次。
+            options.AdditionalBrowserArguments = ProxyConfig.WithBrowserProxy(
+                options.AdditionalBrowserArguments ?? string.Empty, ProxyConfig.ScopeWeb);
             CoreWebView2Environment env = await CoreWebView2Environment.CreateWithOptionsAsync(null, ProfileDir, options);
             CoreWebView2 core = await WebView2Host.EnsureCoreAsync(view, env, TimeSpan.FromSeconds(20), Note, ct);
             core.Settings.AreDevToolsEnabled = false;
@@ -328,6 +332,9 @@ internal sealed partial class MintJar
                     + "--disable-renderer-backgrounding "
                     + "--disable-background-timer-throttling",
             };
+            // 登录/铸罐那一档勾上才把代理交给 Chromium；参数只在内核创建时读一次。
+            options.AdditionalBrowserArguments = ProxyConfig.WithBrowserProxy(
+                options.AdditionalBrowserArguments ?? string.Empty, ProxyConfig.ScopeWeb);
             CoreWebView2Environment env = await CoreWebView2Environment.CreateWithOptionsAsync(null, ProfileDir, options);
             CoreWebView2 core = await WebView2Host.EnsureCoreAsync(view, env, TimeSpan.FromSeconds(20), Note, ct);
             core.Settings.AreDevToolsEnabled = false;

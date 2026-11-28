@@ -1,4 +1,5 @@
 using System.Text;
+using WinDouYin.Service;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.UI.Xaml;
@@ -160,7 +161,7 @@ internal sealed class WebProbeWindow : Window
             var options = new CoreWebView2EnvironmentOptions
             {
                 // 全量抓包（--webprobe-all）时要拿"举报那一发"这种还没进观察名单的请求，出事了能自己上手看
-                AdditionalBrowserArguments = "--remote-debugging-port=9222",
+                AdditionalBrowserArguments = ProxyConfig.WithBrowserProxy("--remote-debugging-port=9222", ProxyConfig.ScopeWeb),
             };
             CoreWebView2Environment env = await CoreWebView2Environment.CreateWithOptionsAsync(null, ProfileDir, options);
             Task init = _view.EnsureCoreWebView2Async(env).AsTask();

@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="WinDouYin.Views.SettingsNetworkPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:conv="using:WinDouYin.Converters"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:viewmodels="using:WinDouYin.ViewModels"
+    d:DataContext="{d:DesignInstance Type=viewmodels:SettingsViewModel}"
+    mc:Ignorable="d"
+    NavigationCacheMode="Required">
+
+    <Page.Resources>
+        <!-- 直连那颗绑同一个 bool 的反值：一组两颗钮共用一个状态，互斥交给 GroupName -->
+        <conv:InverseBoolConverter x:Key="Negate" />
+    </Page.Resources>
+
+    <!-- 设置的二级页：网络。页名与页签由 SettingsPage 外壳负责，这里只摆代理那几组。 -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="25,10,25,110">
+
+            <controls:SettingsCard x:Name="ProxyEnabledCard"
+                                   x:Uid="Settings_ProxyEnabled"
+                                   Margin="0,0,0,10">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE968;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.ProxyEnabled, Mode=TwoWay}" />
+            </controls:SettingsCard>
+
+            <controls:SettingsExpander x:Name="ProxyAddressCard"
+                                       x:Uid="Settings_ProxyAddress"
+                                       Margin="0,0,0,10"
+                                       IsExpanded="True">
+                <controls:SettingsExpander.HeaderIcon>
+                    <FontIcon Glyph="&#xE7F1;" />
+                </controls:SettingsExpander.HeaderIcon>
+                <controls:SettingsExpander.Items>
+                    <!-- 宽度交给卡片自身延展，不写死固定值 -->
+                    <controls:SettingsCard x:Name="ProxyHostCard" x:Uid="Settings_ProxyHost">
+                        <TextBox x:Name="ProxyHostBox"
+                                 x:Uid="Settings_ProxyHostBox"
+                                 HorizontalAlignment="Stretch"
+                                 Text="{x:Bind ViewModel.AppSettingsVM.ProxyHost, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                    </controls:SettingsCard>
+                    <controls:SettingsCard x:Name="ProxyPortCard" x:Uid="Settings_ProxyPort">
+                        <TextBox x:Name="ProxyPortBox"
+                                 x:Uid="Settings_ProxyPortBox"
+                                 HorizontalAlignment="Stretch"
+                                 InputScope="Number"
+                                 Text="{x:Bind ViewModel.AppSettingsVM.ProxyPortText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                    </controls:SettingsCard>
+                </controls:SettingsExpander.Items>
+            </controls:SettingsExpander>
+
+            <!-- 覆盖范围：回到 SettingsExpander。组名与说明由 x:Uid 的 Header/Description
+                 出在卡左（这是 Expander 内嵌卡的标准排版），右侧只放两颗钮。
+                 之前 Description 看不见是 resw 键名没带属性后缀（裸键不会灌值），不是 Expander 的问题。 -->
+            <controls:SettingsExpander x:Name="ProxyScopesCard"
+                                       x:Uid="Settings_ProxyScopes"
+                                       Margin="0,0,0,10"
+                                       IsExpanded="True">
+                <controls:SettingsExpander.HeaderIcon>
+                    <FontIcon Glyph="&#xE8B7;" />
+                </controls:SettingsExpander.HeaderIcon>
+                <controls:SettingsExpander.Items>
+                    <controls:SettingsCard x:Uid="Settings_ProxyScopeApi">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <RadioButton x:Uid="Settings_ProxyChoiceDirect"
+                                         GroupName="ProxyScopeApi"
+                                         IsChecked="{x:Bind ViewModel.AppSettingsVM.ProxyScopeApi, Mode=TwoWay, Converter={StaticResource Negate}}" />
+                            <RadioButton x:Uid="Settings_ProxyChoiceProxy"
+                                         GroupName="ProxyScopeApi"
+                                         IsChecked="{x:Bind ViewModel.AppSettingsVM.ProxyScopeApi, Mode=TwoWay}" />
+                        </StackPanel>
+                    </controls:SettingsCard>
+                    <controls:SettingsCard x:Uid="Settings_ProxyScopeMedia">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <RadioButton x:Uid="Settings_ProxyChoiceDirect"
+                                         GroupName="ProxyScopeMedia"
+                                         IsChecked="{x:Bind ViewModel.AppSettingsVM.ProxyScopeMedia, Mode=TwoWay, Converter={StaticResource Negate}}" />
+                            <RadioButton x:Uid="Settings_ProxyChoiceProxy"
+                                         GroupName="ProxyScopeMedia"
+                                         IsChecked="{x:Bind ViewModel.AppSettingsVM.ProxyScopeMedia, Mode=TwoWay}" />
+                        </StackPanel>
+                    </controls:SettingsCard>
+                    <controls:SettingsCard x:Uid="Settings_ProxyScopePush">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <RadioButton x:Uid="Settings_ProxyChoiceDirect"
+                                         GroupName="ProxyScopePush"
+                                         IsChecked="{x:Bind ViewModel.AppSettingsVM.ProxyScopePush, Mode=TwoWay, Converter={StaticResource Negate}}" />
+                            <RadioButton x:Uid="Settings_ProxyChoiceProxy"
+                                         GroupName="ProxyScopePush"
+                                         IsChecked="{x:Bind ViewModel.AppSettingsVM.ProxyScopePush, Mode=TwoWay}" />
+                        </StackPanel>
+                    </controls:SettingsCard>
+                    <controls:SettingsCard x:Uid="Settings_ProxyScopeWeb">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <RadioButton x:Uid="Settings_ProxyChoiceDirect"
+                                         GroupName="ProxyScopeWeb"
+                                         IsChecked="{x:Bind ViewModel.AppSettingsVM.ProxyScopeWeb, Mode=TwoWay, Converter={StaticResource Negate}}" />
+                            <RadioButton x:Uid="Settings_ProxyChoiceProxy"
+                                         GroupName="ProxyScopeWeb"
+                                         IsChecked="{x:Bind ViewModel.AppSettingsVM.ProxyScopeWeb, Mode=TwoWay}" />
+                        </StackPanel>
+                    </controls:SettingsCard>
+                </controls:SettingsExpander.Items>
+            </controls:SettingsExpander>
+
+            <!-- 底部说明：Windows 设置页惯例——小字、次级色、贴卡片左边距，两条说明各自一行 -->
+            <StackPanel Margin="5,2,5,10" Spacing="2">
+                <TextBlock x:Uid="Settings_ProxyNoteImages"
+                           Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           TextWrapping="Wrap" />
+                <TextBlock x:Uid="Settings_ProxyNoteRestart"
+                           Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           TextWrapping="Wrap" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

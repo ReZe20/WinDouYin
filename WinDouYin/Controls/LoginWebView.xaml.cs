@@ -1,4 +1,5 @@
 using System.IO;
+using WinDouYin.Service;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
@@ -576,8 +577,12 @@ public sealed partial class LoginWebView : UserControl
         {
             try
             {
+                var options = new CoreWebView2EnvironmentOptions
+                {
+                    AdditionalBrowserArguments = ProxyConfig.WithBrowserProxy(string.Empty, ProxyConfig.ScopeWeb),
+                };
                 CoreWebView2Environment env = _env ??= await CoreWebView2Environment.CreateWithOptionsAsync(
-                    null, userDataFolder, new CoreWebView2EnvironmentOptions());
+                    null, userDataFolder, options);
                 CoreWebView2 core = await WebView2Host.EnsureCoreAsync(Web, env, InitTimeout, WebLog.Write);
                 WebLog.Write($"内核就绪（第 {attempt} 次尝试）· 罐子 " + userDataFolder);
                 return core;
@@ -882,3 +887,4 @@ internal static class WebLog
         }
     }
 }
+
