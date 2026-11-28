@@ -36,8 +36,8 @@ public sealed partial class ForYouPage : Page
     private const double SwitchMilliseconds = 250;
 
     /// <summary>
-    /// 「作者作品」那一栏的宽度（DIP，固定这一枚）。与 <c>ForYouPage.xaml</c> 里 <c>Works</c> 的 Width 是一对：
-    /// 开着时 Pane 的宽度 = 设置里的带宽（26/36）+ 这一枚，收起时只剩带宽。
+    /// 「作者作品」那一栏的宽度（DIP，固定这一枚）。与 <c>ForYouPage.xaml</c> 里 <c>Works</c> 的 Width
+    /// 与外层 <c>AuthorSplit</c> 的 OpenPaneLength 三处是一对（同一枚 440）。
     /// 440 是为放下三列竖封面算的（3×120 封面 + 2×10 列距 + 左右各 12 内边 + 滚动条 ~12），
     /// 每格 ~128；条目几何见 AuthorWorksPane.xaml。
     /// </summary>
@@ -53,8 +53,9 @@ public sealed partial class ForYouPage : Page
     /// <summary>上一条报过历史的 id：history/write 的 pre_item_id 串链用它（照页面实录的连播链）。</summary>
     private string _historyPrevId = string.Empty;
 
-    /// <summary>「作者作品」栏是不是开着。开合只走 <see cref="SetWorksOpen"/>：那里同时管可见性、
-    /// Pane 宽度、悬停弹卡与播放列表那本账，别在别处直接改 Works.Visibility。</summary>
+    /// <summary>「作者作品」栏是不是开着。开合只走 <see cref="SetWorksOpen"/>：那里同时管外层
+    /// AuthorSplit 的 Pane 开合、悬停弹卡与播放列表那本账，别在别处直接改 Works.Visibility
+    /// 或 AuthorSplit.IsPaneOpen。</summary>
     private bool _worksOpen;
 
     /// <summary>场上的那条。</summary>
@@ -268,8 +269,8 @@ public sealed partial class ForYouPage : Page
         // 位置与可见性由它自己按这一层的坐标摆（Popup 那套相对父容器的偏移会跑到右侧被栏挡住）。
         Works.PreviewHost = PreviewCard;
 
-        // 带宽（设置里那条带）变了要重算 Pane：作者栏开着时它是「带宽 + 440」，
-        // OpenPaneLength 已经不在 XAML 里绑定，这笔账只此一处算（见 ApplyPaneLength）。
+        // 带宽（设置里那条带）变了要重算列表条那枚 Pane（见 ApplyPaneLength）；
+        // 作者栏住在外层 AuthorSplit，不进这笔账。
         Settings.AppSettingsVM.PropertyChanged += OnSettingsChanged;
         ApplyPaneLength();
 
@@ -1892,9 +1893,10 @@ public sealed partial class ForYouPage : Page
     }
 
     /// <summary>
-    /// 开合那一处。三件事绑在一起改，别在别处单独动它们：
-    /// ① 作者栏的显隐；② Pane 的宽度（带宽 + 440，见 <see cref="ApplyPaneLength"/>）；
-    /// ③ 刻度条的悬停弹卡——它按"带左缘"往左弹，作者栏开着时会整张压在列表上，所以这一档里不许弹。
+    /// 开合那一处。两件事绑在一起改，别在别处单独动它们：
+    /// ① 作者栏的显隐与外层 AuthorSplit 的 Pane 开合（翻转 IsPaneOpen，走 SplitView 自带的
+    ///    滑入挤压动画——作者栏是独立 Pane，不再挤内层 PlaylistSplit 的宽度账）；
+    /// ② 刻度条的悬停弹卡——它按"带左缘"往左弹，作者栏开着时会整张压在列表上，所以这一档里不许弹。
     /// </summary>
     private void SetWorksOpen(bool open)
     {
@@ -1904,6 +1906,9 @@ public sealed partial class ForYouPage : Page
         }
 
         _worksOpen = open;
+        // Pane 开合与栏显隐一起给：IsPaneOpen 翻转演动画，Visibility 收起时不吃命中。
+        // Works 住在外层 AuthorSplit 的 Pane 里，Pane 关着时它整个在外面。
+        AuthorSplit.IsPaneOpen = open;
         Works.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
 
         if (open)
@@ -1917,16 +1922,12 @@ public sealed partial class ForYouPage : Page
             // 所以这里除了藏栏没有别的账要还（真正的二级页是 push 出去的那一页，退出由它自己 GoBack）
             Works.Close();
         }
-
-        ApplyPaneLength();
     }
 
     /// <summary>
-    /// Pane 的唯一宽度口径：设置里那条带的宽度（列表 / 关闭 26，上下按钮 36）＋ 作者栏开着时的 440。
-    /// <c>ForYouPage.xaml</c> 里 OpenPaneLength / IsPaneOpen 都不再 x:Bind（要让位给这笔加法，
-    /// 而且「关闭」档里点作者头像仍得把 Pane 撑开），所以三件事都收到这里：
-    /// 折起来时带宽（或 0）、开不开、悬停弹卡能不能弹。构造函数、设置变更、<see cref="SetWorksOpen"/>、
-    /// 沉浸切换四处调用。
+    /// 列表条那枚 SplitView 的开合与宽度口径：设置里那条带的宽度（列表 / 关闭 26，上下按钮 36）。
+    /// 「作者作品」栏住在外层 AuthorSplit，不进这笔账。构造函数、设置变更、沉浸切换三处调用
+    /// （<see cref="SetWorksOpen"/> 不再走这里——它只翻 AuthorSplit.IsPaneOpen）。
     /// </summary>
     private void ApplyPaneLength()
     {
@@ -1943,12 +1944,10 @@ public sealed partial class ForYouPage : Page
         double band = settings.PlaylistPaneLength;
         bool bandOpen = settings.PlaylistPaneOpen;
 
-        PlaylistSplit.OpenPaneLength = _worksOpen
-            ? WorksPaneWidth + (bandOpen ? band : 0)
-            : band;
-
-        // 「关闭」档里设置把 Pane 收掉了，但作者栏是用户当场点的，得先把 Pane 撑开（只带作者栏那 440）
-        PlaylistSplit.IsPaneOpen = _worksOpen || bandOpen;
+        // 列表条那枚 SplitView 回归纯带宽：作者栏住在外层 AuthorSplit 里，与本枚不再共账。
+        // OpenPaneLength/IsPaneOpen 照其余三页同口径按设置档给；作者栏开着与否不影响这里。
+        PlaylistSplit.OpenPaneLength = band;
+        PlaylistSplit.IsPaneOpen = bandOpen;
 
         // x:Bind 会在设置变更时把 GrowCard.Visibility 写回"按档位"，这里补一手"作者栏开着就不弹"
         GrowCard.Visibility = _worksOpen

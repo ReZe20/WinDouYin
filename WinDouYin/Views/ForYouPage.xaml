@@ -34,16 +34,36 @@
             带宽按档给：列表 / 关闭 26（18 宽刻度条水平居中，左右各 4），上下按钮 36（26 见方按钮左右各 5）；
             PlaylistGrowCard 的 RightGap=36（带 26 + 10 缝）仍按带左缘定位，不跟着杠挪。
 
-            2026-11-06 追加「作者作品」栏：点视频右侧竖排那枚作者头像，Pane 从 26/36 变成 26/36 + 440，
-            窄带内侧多出一列作者作品（见 Controls\AuthorWorksPane）。
+            2026-11-06 追加「作者作品」栏：点视频右侧竖排那枚作者头像展开（见 Controls\AuthorWorksPane）。
             2026-11-07 定稿：这一栏在本页只是**预览 / 选择器**——刻度条始终是推荐流那本账；
             栏顶那枚「播放作者作品列表」或点栏里某条作品才 push 一页标准视频页（SharedVideoPage 的作者模式，
             那一页的视频列表＝该作者的作品），退回来自动接着播本页原来那条。
-            因此 OpenPaneLength 与 IsPaneOpen 都不再 x:Bind（要让位给"基础带宽 + 作者栏"这笔账，
-            并且「关闭」档里点作者头像也得把 Pane 撑开），改成 code-behind 的 ApplyPaneLength() 一处算——
-            设置里换档与作者栏开合都走它。另外三页（关注 / 朋友 / 分享）没有这栏，仍照旧 x:Bind。
-            Pane 里三层都要按"右缘那条带"定位：刻度条/上下按钮自己声明宽度贴右，
-            作者栏贴左；分隔线仍压在 Pane 最左缘（作者栏开着时就是作者栏与视频之间那条）。 -->
+            2026-11-28 改结构：作者栏搬出本 Pane，独立装进外层 AuthorSplit 的 Pane（440；AuthorSplit 嵌在
+            本 SplitView 的 Content 里，层序保证列表条带仍钉在最右缘、作者栏在其左侧）。开合 = AuthorSplit
+            的 IsPaneOpen 翻转，走 SplitView 自带滑入挤压动画（此前只改内层 OpenPaneLength 宽度，
+            SplitView 不演动画）；"带宽 + 440"的加法与「关闭档撑开」特例随之删除。本 SplitView 回归纯
+            列表条：OpenPaneLength/IsPaneOpen 由 VM 派生量 x:Bind，与其他三页同口径。 -->
+        <!-- 外层 AuthorSplit：只装「作者作品」栏（作者栏专用的独立 Pane）。
+             IsPaneOpen 由 code-behind SetWorksOpen 翻转，开合走 SplitView 自带的 0.2s 滑入挤压动画；
+             OpenPaneLength 固定 440。PaneBackground/Background 都透明，与视频的分隔线由 Works 自带的
+             左缘 1px 线承担。嵌在本 SplitView 的 Content 里：层序保证列表条带仍钉在最右缘、作者栏在其左侧。 -->
+        <SplitView x:Name="AuthorSplit"
+                   DisplayMode="Inline"
+                   PanePlacement="Right"
+                   OpenPaneLength="440"
+                   IsPaneOpen="False"
+                   PaneBackground="Transparent"
+                   Background="Transparent"
+                   BorderThickness="0">
+            <SplitView.Pane>
+                <!-- 作者作品栏：宽 440 与宿主 code-behind 的 WorksPaneWidth 是一对；
+                     440 是"放下三列竖封面"算出来的：3×120 封面 + 2×10 列距 + 左右各 12 内边 + 滚动条。 -->
+                <controls:AuthorWorksPane x:Name="Works"
+                                          Width="440"
+                                          VerticalAlignment="Stretch"
+                                          Visibility="Collapsed" />
+            </SplitView.Pane>
+            <SplitView.Content>
         <SplitView x:Name="PlaylistSplit"
                    DisplayMode="Inline"
                    PanePlacement="Right"
@@ -55,17 +75,8 @@
                      两层各罩一个容器，Visibility 由 VM 的派生量 x:Bind；不直接改 Playlist 自己的
                      Visibility（它 Rebuild 时会按清屏状态覆写，见 PlaylistRail.xaml.cs）。 -->
                 <Grid>
-                    <!-- 作者作品栏：贴 Pane 左缘，宽 440（宿主 code-behind 的 WorksPaneWidth 与它是一对；
-                         440 是"放下三列竖封面"算出来的：3×120 封面 + 2×10 列距 + 左右各 12 内边 + 滚动条）。
-                         收起时整块 Collapsed，带宽回到 26/36，看起来与没有它时一模一样。 -->
-                    <controls:AuthorWorksPane x:Name="Works"
-                                              Width="440"
-                                              HorizontalAlignment="Left"
-                                              VerticalAlignment="Stretch"
-                                              Visibility="Collapsed" />
-
-                    <!-- 刻度条与上下按钮仍钉在 Pane 右缘：Pane 被作者栏撑宽时它们不许跟着往中间跑，
-                         所以这里显式声明宽度（＝设置里那条带的宽度），而不是吃满整格再居中。 -->
+                    <!-- 刻度条与上下按钮钉在 Pane 右缘（带宽由 x:Bind 给；作者栏已搬去外层 AuthorSplit，
+                         不再与它们同居一个 Pane）。 -->
                     <Grid x:Name="RailBox"
                           Width="{x:Bind Settings.AppSettingsVM.PlaylistPaneLength, Mode=OneWay}"
                           HorizontalAlignment="Right"
@@ -84,8 +95,7 @@
                                                       VerticalAlignment="Center" />
                     </Grid>
 
-                    <!-- 右侧 Pane 与视频之间的分界线：贴 Pane 左缘、贯穿整高。放在 Pane 里最后画，
-                         作者栏开着时也压在它左缘之上；关闭档 Pane 一收起线就跟着消失；不吃命中。 -->
+                    <!-- 刻度条带与视频之间的分界线：贴 Pane 左缘、贯穿整高；不吃命中。 -->
                     <Border x:Name="PaneDivider"
                             Width="1"
                             HorizontalAlignment="Left"
@@ -108,6 +118,8 @@
                         </views:VideoPage.RenderTransform>
                     </views:VideoPage>
                 </Grid>
+            </SplitView.Content>
+        </SplitView>
             </SplitView.Content>
         </SplitView>
 

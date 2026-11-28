@@ -11,8 +11,8 @@
     <!-- 「作者作品」右栏：点右侧竖排那枚作者头像后从右缘展开，宽度由宿主页的 Pane 给（固定 440，为三列竖封面算的）。
          这一栏在推荐页只是**预览 / 选择器**：栏顶一枚「播放作者作品列表」，点它或点下面任意一条作品，
          都由宿主 push 一页标准视频页（那一页的视频列表换成该作者的作品）；本栏自己不换台。
-         材质与舞台里那块评论面板同口径——亚克力底 + 左缘 1px 分隔线，透出播放页背景板与画面；
-         不套圆角卡，因为它是一整列而不是浮层。
+         面板本身透明、只留左缘 1px 分隔线（与舞台里那块评论面板同口径）：整栏透出播放页背景板
+         （StageBackdropLayer，默认档即主窗那层桌面亚克力）；不套圆角卡，因为它是一整列而不是浮层。
          条目是**竖封面卡三列**（与主页「作品」页签同一套控件与同一个封面比）：
          一张卡 = 3:4 封面（AspectRatioPanel Ratio 1.335），**标题压在封面底部的渐变上**（白字两行省略），
          封面下面不再单开文字行；置顶角标左上，右上「播放中（强调色）+ 时长」一排。
@@ -37,7 +37,7 @@
         </Style>
     </UserControl.Resources>
 
-    <Border Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+    <Border Background="Transparent"
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
             BorderThickness="1,0,0,0">
         <Grid>
