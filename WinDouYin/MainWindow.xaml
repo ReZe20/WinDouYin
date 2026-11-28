@@ -703,19 +703,22 @@
                                             CloseRequested="OnMessagesCloseClick" />
                 </SplitView.Pane>
                 <SplitView.Content>
-                    <!-- 切页那一发的动画交回官方预设：`NavigationThemeTransition` 就是包里那句
+                    <!-- 切页那一发整个交回官方预设，代码里不碰转场：`NavigationThemeTransition` 就是包里那句
                          "Provides page navigation animations"（Microsoft.WinUI.xml 实测有这一枚），
                          整窗这一枚 Frame 挂它＝官方 NavigationView 示例里 ContentFrame 的那套做法。
-                         默认转场在这里点名为 Entrance（内容进场那一套：淡入 + 上移，不手搓 Storyboard、
-                         不自己算方向；DrillIn/Slide 是另两套预设，要按"从哪来"分档才用得着，本轮不分）。
-                         页签内层的 Frame（设置二级页与精选/直播/合集的 FeedHost）各自已经有方向感知的
-                         SlideNavigationTransitionInfo，那一层不动、也不会被这里盖掉。 -->
+                         跑哪一套由里面点名的 `DefaultNavigationTransitionInfo` 定——这里点名 **DrillIn**（钻取）：
+                         新页从略小比例放大进来、旧页放大淡出，官方给"往里进入下一层"用的那一套。
+                         （官方页面预设一共 Entrance/DrillIn/Slide/Continuum/Common/Suppress 六枚，只有 Slide 能挑
+                         从哪边来，而它只有 FromBottom/FromLeft/FromRight、**没有 FromTop**——想按左栏高低分上下
+                         必须自己摆 Storyboard，已试过、效果不行，别再加回来。）
+                         页签内层的 Frame（设置二级页与精选/直播/合集的 FeedHost）各自带着自己的
+                         SlideNavigationTransitionInfo，那一层不受这里影响。 -->
                     <Frame x:Name="ContentFrame">
                         <Frame.ContentTransitions>
                             <TransitionCollection>
                                 <NavigationThemeTransition>
                                     <NavigationThemeTransition.DefaultNavigationTransitionInfo>
-                                        <EntranceNavigationTransitionInfo />
+                                        <DrillInNavigationTransitionInfo />
                                     </NavigationThemeTransition.DefaultNavigationTransitionInfo>
                                 </NavigationThemeTransition>
                             </TransitionCollection>

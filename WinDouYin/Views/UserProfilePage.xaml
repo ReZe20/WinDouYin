@@ -894,6 +894,46 @@
                 </StackPanel>
             </Border>
         </DataTemplate>
+        <!-- 换档滑入：新列表横向补进 + 淡入。目标（宿主 ListPages 与它的 TranslateTransform）由代码在 Begin 前
+             用 Storyboard.SetTarget 指定——资源字典里的 Storyboard 按名字找目标要跨命名域，靠不住；
+             起点的 X 由代码先摆好，这里只写"补到 0 / 淡到 1"。 -->
+        <Storyboard x:Name="ListSlideIn">
+            <DoubleAnimation Storyboard.TargetProperty="X" To="0" Duration="0:0:0.25">
+                <DoubleAnimation.EasingFunction>
+                    <CubicEase EasingMode="EaseOut" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.25">
+                <DoubleAnimation.EasingFunction>
+                    <CubicEase EasingMode="EaseOut" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+        </Storyboard>
+
+        <!-- 空档那行「暂无内容」的进场：与上面同一套参数，单独一份实例（两发会同时开跑） -->
+        <Storyboard x:Name="EmptyHintEnter">
+            <DoubleAnimation Storyboard.TargetProperty="X" To="0" Duration="0:0:0.25">
+                <DoubleAnimation.EasingFunction>
+                    <CubicEase EasingMode="EaseOut" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.25">
+                <DoubleAnimation.EasingFunction>
+                    <CubicEase EasingMode="EaseOut" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+        </Storyboard>
+
+        <!-- 二级页签条收放：目标宿主 SectionsHost，高度终点由代码按现量的自然高填进 To -->
+        <Storyboard x:Name="SectionBarGrow">
+            <DoubleAnimation Storyboard.TargetProperty="Height"
+                             Duration="0:0:0.16"
+                             EnableDependentAnimation="True">
+                <DoubleAnimation.EasingFunction>
+                    <CubicEase EasingMode="EaseOut" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+        </Storyboard>
     </Page.Resources>
 
     <!-- PreviewHost = 浮层量格子与算平移的那把尺的坐标系（页尾 GrowHost 就挂在它下面，与列表同级）。 -->
@@ -1668,10 +1708,15 @@
                      层级用排版表达（2026-10-24 拍板 D2）：整行左移 24、字阶降一档到 12、
                      前面垫一枚灰的「作品 ›」把父档名带进来——两条仍是系统 SelectorBar，
                      指示条照旧由控件自己画（改它就等于自绘，那条规矩不动）。
-                     显隐挂在整行上：前缀标签要跟条一起收，所以条自己不再管 Visibility。 -->
-                <Grid Margin="24,0,0,0"
+                     显隐挂在整行上：前缀标签要跟条一起收，所以条自己不再管 Visibility。
+
+                     两条收在 SectionsHost 里（同一时刻只挂一条，靠各自的 Visibility 绑定）。 -->
+                <Grid x:Name="SectionsHost">
+                <Grid x:Name="WorksSectionsRow"
+                      VerticalAlignment="Top"
+                      Margin="24,0,0,0"
                       ColumnSpacing="8"
-                      Visibility="{x:Bind ViewModel.IsWorksTab, Mode=OneWay}">
+                      Visibility="Visible">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
@@ -1703,9 +1748,11 @@
                 <!-- 收藏下的二级页签：官方五档全摆，端点都实测过
                      （collects/list、aweme/listcollection、music/listcollection、mix/listcollection、series/collections）。
                      与「作品」那一条同一套分层口径：左移 24、字阶 12、前缀垫「收藏 ›」。 -->
-                <Grid Margin="24,0,0,0"
+                <Grid x:Name="FavoritesSectionsRow"
+                      VerticalAlignment="Top"
+                      Margin="24,0,0,0"
                       ColumnSpacing="8"
-                      Visibility="{x:Bind ViewModel.FavoriteSectionsVisibility, Mode=OneWay}">
+                      Visibility="Collapsed">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
@@ -1737,6 +1784,8 @@
                                          FontSize="12" />
                     </SelectorBar>
                 </Grid>
+                </Grid>
+
 
                 <!-- 点开某个收藏夹后的夹头：返回 + 夹名 + 条数（照官方夹内页那一行） -->
                 <Grid Margin="0,8,0,0"
@@ -1771,22 +1820,29 @@
                 <!-- 观看历史没有自己的搜索框：搜索入口统一走顶部搜索框。
                      在本人账号页发起时那一发进的是搜索页的「观看历史」档（服务端在本账号看过的视频里过滤），
                      别的页面进来只有综合/视频/用户三档（见 MainWindow.OpenSearch 与 SearchPage.ApplyScopeTabs）。 -->
-                <Grid Margin="0,8,0,0">
+                <!-- 列表区（ListArea）：四张卡列表、空档占位、骨架层都摆在这一块里。 -->
+                <Grid x:Name="ListArea" Margin="0,8,0,0">
                     <!-- 空档占位：这一档取回来了却一条都没有，就在列表原位摆一行说清为什么是空的。
-                         不摆的话整块列表区一片空白，看着像还没加载出来（文案跟着账面派生，见 EmptyHintText）。 -->
-                    <Border Height="48"
-                            VerticalAlignment="Top"
-                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                            BorderThickness="1"
-                            CornerRadius="{ThemeResource ControlCornerRadius}"
-                            Visibility="{x:Bind ViewModel.EmptyHintVisibility, Mode=OneWay}">
-                        <TextBlock Text="{x:Bind ViewModel.EmptyHintText, Mode=OneWay}"
-                                   Style="{StaticResource BodyTextBlockStyle}"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center" />
-                    </Border>
+                         不摆的话整块列表区一片空白，看着像还没加载出来（文案跟着账面派生，见 EmptyHintText）。
+                         这一枚收在 EmptyHintHost 里，显隐仍走 ViewModel 的绑定。 -->
+                    <Grid x:Name="EmptyHintHost" VerticalAlignment="Top">
+                        <Border x:Name="EmptyHint"
+                                Height="48"
+                                Visibility="{x:Bind ViewModel.EmptyHintVisibility, Mode=OneWay}"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="{ThemeResource ControlCornerRadius}">
+                            <Border.RenderTransform>
+                                <TranslateTransform x:Name="EmptyHintSlide" />
+                            </Border.RenderTransform>
+                            <TextBlock Text="{x:Bind ViewModel.EmptyHintText, Mode=OneWay}"
+                                       Style="{StaticResource BodyTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                        </Border>
+                    </Grid>
                     <!-- 作品 / 喜欢：竖封面。原来压在封面上的点赞数移到卡底信息区，封面只留置顶/图文角标，
                          卡面更接近系统媒体列表。列宽下限 272（原 218，先抬到 240 仍不够四枚计数一行：
                          给浮卡里并排的四枚计数腾一行，浮卡宽度是 card.ActualWidth 抄来的，
@@ -1796,383 +1852,260 @@
                          ItemsSource 必须 Mode=OneWay：ViewModel.Posts 是"按当前档现取集合实例"的计算属性
                          （作品/喜欢/历史/收藏/夹内各一份账），OneTime 只在加载那一刻绑一次，
                          换页签就还挂着作品那份集合——表现就是喜欢、收藏视频、夹内全都"读不到"。 -->
-                    <ItemsRepeater x:Name="PostsList"
-                                   ItemsSource="{x:Bind ViewModel.Posts, Mode=OneWay}"
-                                   Visibility="{x:Bind ViewModel.PostsViewVisibility, Mode=OneWay}">
-                        <ItemsRepeater.Layout>
-                            <UniformGridLayout MinItemWidth="272"
-                                               MinColumnSpacing="12"
-                                               MinRowSpacing="16"
-                                               ItemsStretch="Fill" />
-                        </ItemsRepeater.Layout>
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="vm:UserProfilePostRow">
-                                <!-- 模板根本身不放大：悬停满 0.5 秒后浮起的是 GrowHost 里那枚详情卡。
-                                     Background 必须是 Transparent 而不是留空：PointerEntered/Exited 是直接事件、
-                                     不吃冒泡，没背景的 Grid 不可命中，整条悬停都不会触发。
-                                     Tag="{x:Bind}" 挂的是这一行的数据对象，元素→行从任意后代往上找它
-                                     （不靠 ElementPrepared 记账：列表换批那本账会缺条目）。
-                                     CardFace：浮卡起来时只有它被收透明（根一起收会退出命中测试，悬停链当场断；
-                                     WinUI 的 Visibility 又没有 Hidden，用 Collapsed 会连格子一起收）。 -->
-                                <Grid Background="Transparent"
-                                      Tag="{x:Bind}"
-                                      PointerEntered="OnCardPointerEntered"
-                                      PointerExited="OnCardPointerExited">
-                                    <Button x:Name="CardFace"
-                                            Style="{StaticResource ProfileCardButtonStyle}"
+                    <!-- 四张卡列表的宿主：里面始终只挂当前这一档（换页签＝换 Children），动画交给系统的
+                         内容转场预设（ContentThemeTransition，挂在 ChildrenTransitions 上）——新列表从
+                         HorizontalOffset 指的那一侧滑进来并淡入，这就是官方给"容器不动、里面的内容换一页"
+                         场景的预设（与视频页右侧面板那四页同一套，见 MfStageControl 的 SidePages）。
+                         换了宿主以后显隐由"挂没挂在宿主上"决定，四张列表不再绑 ViewModel 的 *ViewVisibility
+                         （那几个属性留着当骨架层/空态的判据）。VerticalOffset 必须显式压 0：这枚预设自带
+                         一段纵向位移，不压就是斜着进来；方向每次换档由代码摆 HorizontalOffset。 -->
+                    <Grid x:Name="ListPages">
+                        <Grid.RenderTransform>
+                            <TranslateTransform x:Name="ListPageSlide" />
+                        </Grid.RenderTransform>
+
+                        <ItemsRepeater x:Name="PostsList"
+                                       ItemsSource="{x:Bind ViewModel.Posts, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <UniformGridLayout MinItemWidth="272"
+                                                   MinColumnSpacing="12"
+                                                   MinRowSpacing="16"
+                                                   ItemsStretch="Fill" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="vm:UserProfilePostRow">
+                                    <!-- 模板根本身不放大：悬停满 0.5 秒后浮起的是 GrowHost 里那枚详情卡。
+                                         Background 必须是 Transparent 而不是留空：PointerEntered/Exited 是直接事件、
+                                         不吃冒泡，没背景的 Grid 不可命中，整条悬停都不会触发。
+                                         Tag="{x:Bind}" 挂的是这一行的数据对象，元素→行从任意后代往上找它
+                                         （不靠 ElementPrepared 记账：列表换批那本账会缺条目）。
+                                         CardFace：浮卡起来时只有它被收透明（根一起收会退出命中测试，悬停链当场断；
+                                         WinUI 的 Visibility 又没有 Hidden，用 Collapsed 会连格子一起收）。 -->
+                                    <Grid Background="Transparent"
+                                          Tag="{x:Bind}"
+                                          PointerEntered="OnCardPointerEntered"
+                                          PointerExited="OnCardPointerExited">
+                                        <Button x:Name="CardFace"
+                                                Style="{StaticResource ProfileCardButtonStyle}"
+                                                Tag="{x:Bind Id}"
+                                                Loaded="OnCardFaceLoaded"
+                                                Click="OnPostClick">
+                                            <!-- 右键只放对象操作（复制链接 / 浏览器打开 / 复制 ID），不复刻底栏的播放与互动 -->
+                                            <Button.ContextFlyout>
+                                                <MenuFlyout Opened="ThemeRefresh_Opened">
+                                                    <MenuFlyoutItem x:Uid="Profile_CopyLink"
+                                                                    Tag="{x:Bind Id}"
+                                                                    Click="OnCopyVideoLink" />
+                                                    <MenuFlyoutItem x:Uid="Profile_OpenInBrowser"
+                                                                    Tag="{x:Bind Id}"
+                                                                    Click="OnOpenVideoInBrowser" />
+                                                    <MenuFlyoutItem x:Uid="Profile_CopyWorkId"
+                                                                    Tag="{x:Bind Id}"
+                                                                    Click="OnCopyVideoId" />
+                                                </MenuFlyout>
+                                            </Button.ContextFlyout>
+                                            <StackPanel>
+                                                <!-- 封面收在卡内 4px：卡外圆角 8、里层 4，同心；卡面与描边在四周露出一圈 -->
+                                                <Border Margin="4,4,4,0"
+                                                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                        CornerRadius="{ThemeResource ControlCornerRadius}">
+                                                    <!-- 高由宽算（AspectRatioPanel 与精选页/直播页/短剧页/音乐页同一枚控件）：
+                                                         全程不问 Image 要尺寸，所以封面还没解码时卡片也不坍缩、不跳位。
+                                                         Ratio 1.335 = 竖封面 3:4，与音乐页作品卡同一个数。 -->
+                                                    <controls:AspectRatioPanel Ratio="1.335">
+                                                        <Grid>
+                                                            <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
+
+                                                            <!-- 置顶角标：实测 aweme/post 前三条 is_top=1，官方把它放封面左上 -->
+                                                            <Border Height="20"
+                                                                    Padding="6,0"
+                                                                    Margin="8,8,0,0"
+                                                                    HorizontalAlignment="Left"
+                                                                    VerticalAlignment="Top"
+                                                                    Background="{StaticResource ProfileMediaBadgeBrush}"
+                                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                                    Visibility="{x:Bind PinnedVisibility}">
+                                                                <TextBlock x:Uid="Profile_Pinned"
+                                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                                           Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
+                                                                           VerticalAlignment="Center" />
+                                                            </Border>
+
+                                                            <!-- 右上角一组角标：图文（左）+ 观看时间（历史档）/ 观看进度（稍后再看）。
+                                                                 后两枚不会同时出现（各归各档），所以排在同一处；卡底就只剩点赞一行，
+                                                                 喜欢 / 观看历史 / 稍后再看三档的卡高因此完全一致（与浮卡同一处、同一顺序）。 -->
+                                                            <StackPanel Orientation="Horizontal"
+                                                                        Spacing="6"
+                                                                        Margin="0,8,8,0"
+                                                                        HorizontalAlignment="Right"
+                                                                        VerticalAlignment="Top">
+                                                                <Border Height="20"
+                                                                        Padding="6,0"
+                                                                        Background="{StaticResource ProfileMediaBadgeBrush}"
+                                                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                                        Visibility="{x:Bind ImageBadgeVisibility}">
+                                                                    <TextBlock x:Uid="Profile_ImagePost"
+                                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                                               Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
+                                                                               VerticalAlignment="Center" />
+                                                                </Border>
+
+                                                                <!-- 观看历史：什么时候看过（aweme_date，不是发布时间）。
+                                                                     原来在卡底自占一行，会让历史档的卡比别的档高一截，挪上来与进度同处。 -->
+                                                                <Border Height="20"
+                                                                        Padding="6,0"
+                                                                        Background="{StaticResource ProfileMediaBadgeBrush}"
+                                                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                                        Visibility="{x:Bind WatchedAtVisibility}">
+                                                                    <TextBlock Text="{x:Bind WatchedAtText}"
+                                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                                               Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
+                                                                               VerticalAlignment="Center" />
+                                                                </Border>
+
+                                                                <!-- 观看进度（稍后再看的「已看81%」） -->
+                                                                <Border Height="20"
+                                                                        Padding="6,0"
+                                                                        Background="{StaticResource ProfileMediaBadgeBrush}"
+                                                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                                        Visibility="{x:Bind NoteVisibility}">
+                                                                    <TextBlock Text="{x:Bind NoteText}"
+                                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                                               Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
+                                                                               VerticalAlignment="Center" />
+                                                                </Border>
+                                                            </StackPanel>
+
+                                                            <!-- 右下时长（回包 video.duration，毫秒）；图文帖没有这一项 -->
+                                                            <Border Height="20"
+                                                                    Padding="6,0"
+                                                                    Margin="0,0,8,8"
+                                                                    HorizontalAlignment="Right"
+                                                                    VerticalAlignment="Bottom"
+                                                                    Background="{StaticResource ProfileMediaBadgeBrush}"
+                                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                                    Visibility="{x:Bind DurationVisibility}">
+                                                                <TextBlock Text="{x:Bind DurationText}"
+                                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                                           Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
+                                                                           VerticalAlignment="Center" />
+                                                            </Border>
+                                                        </Grid>
+                                                    </controls:AspectRatioPanel>
+                                                </Border>
+
+                                                <StackPanel Padding="12" Spacing="6">
+                                                    <!-- 标题这格高度钉死两行（14 字 · 行高 22.4 → 45）：
+                                                         UniformGridLayout 的"统一格高"是按实测那一刻的内容算的，
+                                                         描述位图/文案晚到一步，格高就按一行甚至零行定下来，
+                                                         卡片底下那行点赞数被裁掉半截（截图实测少 33 DIP）。
+                                                         钉住之后每张卡想要的宽高都与内容无关，量几次都是同一个数。 -->
+                                                    <TextBlock Text="{x:Bind Desc}"
+                                                               Height="45"
+                                                               Style="{StaticResource BodyTextBlockStyle}"
+                                                               MaxLines="2"
+                                                               TextWrapping="Wrap"
+                                                               TextTrimming="CharacterEllipsis" />
+
+                                                    <!-- 作者行：只给混作者的档（推荐 / 稍后再看 / 喜欢 / 观看历史），规格照精选小卡
+                                                         （20 圆头像 + 8 间距 + Caption）。整行钉 24 高，同档每张卡都摆，
+                                                         格高才齐；作品/收藏两档整行收起，不占高度。
+                                                         发布日期也挂在这一行右侧（与作者同行），点赞行只剩点赞。 -->
+                                                    <Grid Height="24"
+                                                          Margin="0,4,0,0"
+                                                          ColumnSpacing="8"
+                                                          Visibility="{x:Bind AuthorVisibility}">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Ellipse Width="20"
+                                                                 Height="20"
+                                                                 VerticalAlignment="Center">
+                                                            <Ellipse.Fill>
+                                                                <ImageBrush ImageSource="{x:Bind AuthorAvatar}" Stretch="UniformToFill" />
+                                                            </Ellipse.Fill>
+                                                        </Ellipse>
+                                                        <TextBlock Grid.Column="1"
+                                                                   Text="{x:Bind AuthorName}"
+                                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                   MaxLines="1"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   VerticalAlignment="Center" />
+                                                        <TextBlock Grid.Column="2"
+                                                                   Text="{x:Bind PublishedText}"
+                                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                   VerticalAlignment="Center"
+                                                                   Visibility="{x:Bind PublishedVisibility}" />
+                                                    </Grid>
+
+                                                    <!-- 卡上那个数实测是点赞（203.9万 ↔ digg_count=2038849），不是播放数；
+                                                         行高钉死 20；发布日期一律写在作者行右侧（有作者行的档就在上面那行，
+                                                         作品/收藏档卡面没有作者行、由浮卡展开补出），这一行只留点赞。
+                                                         卡底越干净，浮卡展开时点赞原地不动越不显眼（用户点名），
+                                                         也让后面三项计数拿得到整行宽度。 -->
+                                                    <Grid Height="20">
+                                                        <StackPanel Orientation="Horizontal"
+                                                                    Spacing="6"
+                                                                    HorizontalAlignment="Left">
+                                                            <FontIcon FontSize="14"
+                                                                      Glyph="&#xEB51;"
+                                                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                      VerticalAlignment="Center" />
+                                                            <TextBlock Text="{x:Bind LikeText}"
+                                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                       VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Button>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+
+                        <!-- 合集 / 短剧：同一张竖封面卡；集数与热度都在卡底信息区。主页「作品→合集/短剧」与
+                             收藏「合集/短剧」两档共用这张（回包数组键同形，只是端点与 count 不同）。
+                             合集点开照官方落到第一集视频页（官方 /collection/{id}/1 实测 302 到 /video/{第一集id}），
+                             上下文带整页集数供滚轮前后切；短剧内容端点还没验，点了只提示。 -->
+                        <ItemsRepeater x:Name="MixesList"
+                                       ItemsSource="{x:Bind ViewModel.Mixes, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <UniformGridLayout MinItemWidth="218"
+                                                   MinColumnSpacing="12"
+                                                   MinRowSpacing="16"
+                                                   ItemsStretch="Fill" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="vm:UserProfileMixRow">
+                                    <Button Style="{StaticResource ProfileCardButtonStyle}"
                                             Tag="{x:Bind Id}"
-                                            Loaded="OnCardFaceLoaded"
-                                            Click="OnPostClick">
-                                        <!-- 右键只放对象操作（复制链接 / 浏览器打开 / 复制 ID），不复刻底栏的播放与互动 -->
-                                        <Button.ContextFlyout>
-                                            <MenuFlyout Opened="ThemeRefresh_Opened">
-                                                <MenuFlyoutItem x:Uid="Profile_CopyLink"
-                                                                Tag="{x:Bind Id}"
-                                                                Click="OnCopyVideoLink" />
-                                                <MenuFlyoutItem x:Uid="Profile_OpenInBrowser"
-                                                                Tag="{x:Bind Id}"
-                                                                Click="OnOpenVideoInBrowser" />
-                                                <MenuFlyoutItem x:Uid="Profile_CopyWorkId"
-                                                                Tag="{x:Bind Id}"
-                                                                Click="OnCopyVideoId" />
-                                            </MenuFlyout>
-                                        </Button.ContextFlyout>
+                                            Click="OnMixClick">
                                         <StackPanel>
-                                            <!-- 封面收在卡内 4px：卡外圆角 8、里层 4，同心；卡面与描边在四周露出一圈 -->
                                             <Border Margin="4,4,4,0"
                                                     Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                                     CornerRadius="{ThemeResource ControlCornerRadius}">
-                                                <!-- 高由宽算（AspectRatioPanel 与精选页/直播页/短剧页/音乐页同一枚控件）：
-                                                     全程不问 Image 要尺寸，所以封面还没解码时卡片也不坍缩、不跳位。
-                                                     Ratio 1.335 = 竖封面 3:4，与音乐页作品卡同一个数。 -->
+                                                <!-- 与作品卡同一套量法：高由宽算（Ratio 1.335），封面没解码也不坍缩 -->
                                                 <controls:AspectRatioPanel Ratio="1.335">
                                                     <Grid>
                                                         <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
-
-                                                        <!-- 置顶角标：实测 aweme/post 前三条 is_top=1，官方把它放封面左上 -->
                                                         <Border Height="20"
                                                                 Padding="6,0"
-                                                                Margin="8,8,0,0"
-                                                                HorizontalAlignment="Left"
+                                                                Margin="0,8,8,0"
+                                                                HorizontalAlignment="Right"
                                                                 VerticalAlignment="Top"
                                                                 Background="{StaticResource ProfileMediaBadgeBrush}"
-                                                                CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                                Visibility="{x:Bind PinnedVisibility}">
-                                                            <TextBlock x:Uid="Profile_Pinned"
+                                                                CornerRadius="{ThemeResource ControlCornerRadius}">
+                                                            <TextBlock Text="{x:Bind BadgeText}"
                                                                        Style="{StaticResource CaptionTextBlockStyle}"
                                                                        Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
                                                                        VerticalAlignment="Center" />
                                                         </Border>
-
-                                                        <!-- 右上角一组角标：图文（左）+ 观看时间（历史档）/ 观看进度（稍后再看）。
-                                                             后两枚不会同时出现（各归各档），所以排在同一处；卡底就只剩点赞一行，
-                                                             喜欢 / 观看历史 / 稍后再看三档的卡高因此完全一致（与浮卡同一处、同一顺序）。 -->
-                                                        <StackPanel Orientation="Horizontal"
-                                                                    Spacing="6"
-                                                                    Margin="0,8,8,0"
-                                                                    HorizontalAlignment="Right"
-                                                                    VerticalAlignment="Top">
-                                                            <Border Height="20"
-                                                                    Padding="6,0"
-                                                                    Background="{StaticResource ProfileMediaBadgeBrush}"
-                                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                                    Visibility="{x:Bind ImageBadgeVisibility}">
-                                                                <TextBlock x:Uid="Profile_ImagePost"
-                                                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                                                           Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
-                                                                           VerticalAlignment="Center" />
-                                                            </Border>
-
-                                                            <!-- 观看历史：什么时候看过（aweme_date，不是发布时间）。
-                                                                 原来在卡底自占一行，会让历史档的卡比别的档高一截，挪上来与进度同处。 -->
-                                                            <Border Height="20"
-                                                                    Padding="6,0"
-                                                                    Background="{StaticResource ProfileMediaBadgeBrush}"
-                                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                                    Visibility="{x:Bind WatchedAtVisibility}">
-                                                                <TextBlock Text="{x:Bind WatchedAtText}"
-                                                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                                                           Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
-                                                                           VerticalAlignment="Center" />
-                                                            </Border>
-
-                                                            <!-- 观看进度（稍后再看的「已看81%」） -->
-                                                            <Border Height="20"
-                                                                    Padding="6,0"
-                                                                    Background="{StaticResource ProfileMediaBadgeBrush}"
-                                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                                    Visibility="{x:Bind NoteVisibility}">
-                                                                <TextBlock Text="{x:Bind NoteText}"
-                                                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                                                           Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
-                                                                           VerticalAlignment="Center" />
-                                                            </Border>
-                                                        </StackPanel>
-
-                                                        <!-- 右下时长（回包 video.duration，毫秒）；图文帖没有这一项 -->
-                                                        <Border Height="20"
-                                                                Padding="6,0"
-                                                                Margin="0,0,8,8"
-                                                                HorizontalAlignment="Right"
-                                                                VerticalAlignment="Bottom"
-                                                                Background="{StaticResource ProfileMediaBadgeBrush}"
-                                                                CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                                Visibility="{x:Bind DurationVisibility}">
-                                                            <TextBlock Text="{x:Bind DurationText}"
-                                                                       Style="{StaticResource CaptionTextBlockStyle}"
-                                                                       Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
-                                                                       VerticalAlignment="Center" />
-                                                        </Border>
-                                                    </Grid>
-                                                </controls:AspectRatioPanel>
-                                            </Border>
-
-                                            <StackPanel Padding="12" Spacing="6">
-                                                <!-- 标题这格高度钉死两行（14 字 · 行高 22.4 → 45）：
-                                                     UniformGridLayout 的"统一格高"是按实测那一刻的内容算的，
-                                                     描述位图/文案晚到一步，格高就按一行甚至零行定下来，
-                                                     卡片底下那行点赞数被裁掉半截（截图实测少 33 DIP）。
-                                                     钉住之后每张卡想要的宽高都与内容无关，量几次都是同一个数。 -->
-                                                <TextBlock Text="{x:Bind Desc}"
-                                                           Height="45"
-                                                           Style="{StaticResource BodyTextBlockStyle}"
-                                                           MaxLines="2"
-                                                           TextWrapping="Wrap"
-                                                           TextTrimming="CharacterEllipsis" />
-
-                                                <!-- 作者行：只给混作者的档（推荐 / 稍后再看 / 喜欢 / 观看历史），规格照精选小卡
-                                                     （20 圆头像 + 8 间距 + Caption）。整行钉 24 高，同档每张卡都摆，
-                                                     格高才齐；作品/收藏两档整行收起，不占高度。
-                                                     发布日期也挂在这一行右侧（与作者同行），点赞行只剩点赞。 -->
-                                                <Grid Height="24"
-                                                      Margin="0,4,0,0"
-                                                      ColumnSpacing="8"
-                                                      Visibility="{x:Bind AuthorVisibility}">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto" />
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <Ellipse Width="20"
-                                                             Height="20"
-                                                             VerticalAlignment="Center">
-                                                        <Ellipse.Fill>
-                                                            <ImageBrush ImageSource="{x:Bind AuthorAvatar}" Stretch="UniformToFill" />
-                                                        </Ellipse.Fill>
-                                                    </Ellipse>
-                                                    <TextBlock Grid.Column="1"
-                                                               Text="{x:Bind AuthorName}"
-                                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                               MaxLines="1"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               VerticalAlignment="Center" />
-                                                    <TextBlock Grid.Column="2"
-                                                               Text="{x:Bind PublishedText}"
-                                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                               VerticalAlignment="Center"
-                                                               Visibility="{x:Bind PublishedVisibility}" />
-                                                </Grid>
-
-                                                <!-- 卡上那个数实测是点赞（203.9万 ↔ digg_count=2038849），不是播放数；
-                                                     行高钉死 20；发布日期一律写在作者行右侧（有作者行的档就在上面那行，
-                                                     作品/收藏档卡面没有作者行、由浮卡展开补出），这一行只留点赞。
-                                                     卡底越干净，浮卡展开时点赞原地不动越不显眼（用户点名），
-                                                     也让后面三项计数拿得到整行宽度。 -->
-                                                <Grid Height="20">
-                                                    <StackPanel Orientation="Horizontal"
-                                                                Spacing="6"
-                                                                HorizontalAlignment="Left">
-                                                        <FontIcon FontSize="14"
-                                                                  Glyph="&#xEB51;"
-                                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                  VerticalAlignment="Center" />
-                                                        <TextBlock Text="{x:Bind LikeText}"
-                                                                   Style="{StaticResource CaptionTextBlockStyle}"
-                                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                   VerticalAlignment="Center" />
-                                                    </StackPanel>
-                                                </Grid>
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </Button>
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
-
-                    <!-- 合集 / 短剧：同一张竖封面卡；集数与热度都在卡底信息区。主页「作品→合集/短剧」与
-                         收藏「合集/短剧」两档共用这张（回包数组键同形，只是端点与 count 不同）。
-                         合集点开照官方落到第一集视频页（官方 /collection/{id}/1 实测 302 到 /video/{第一集id}），
-                         上下文带整页集数供滚轮前后切；短剧内容端点还没验，点了只提示。 -->
-                    <ItemsRepeater x:Name="MixesList"
-                                   ItemsSource="{x:Bind ViewModel.Mixes, Mode=OneWay}"
-                                   Visibility="{x:Bind ViewModel.MixViewVisibility, Mode=OneWay}">
-                        <ItemsRepeater.Layout>
-                            <UniformGridLayout MinItemWidth="218"
-                                               MinColumnSpacing="12"
-                                               MinRowSpacing="16"
-                                               ItemsStretch="Fill" />
-                        </ItemsRepeater.Layout>
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="vm:UserProfileMixRow">
-                                <Button Style="{StaticResource ProfileCardButtonStyle}"
-                                        Tag="{x:Bind Id}"
-                                        Click="OnMixClick">
-                                    <StackPanel>
-                                        <Border Margin="4,4,4,0"
-                                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                                                CornerRadius="{ThemeResource ControlCornerRadius}">
-                                            <!-- 与作品卡同一套量法：高由宽算（Ratio 1.335），封面没解码也不坍缩 -->
-                                            <controls:AspectRatioPanel Ratio="1.335">
-                                                <Grid>
-                                                    <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
-                                                    <Border Height="20"
-                                                            Padding="6,0"
-                                                            Margin="0,8,8,0"
-                                                            HorizontalAlignment="Right"
-                                                            VerticalAlignment="Top"
-                                                            Background="{StaticResource ProfileMediaBadgeBrush}"
-                                                            CornerRadius="{ThemeResource ControlCornerRadius}">
-                                                        <TextBlock Text="{x:Bind BadgeText}"
-                                                                   Style="{StaticResource CaptionTextBlockStyle}"
-                                                                   Foreground="{StaticResource ProfileMediaBadgeTextBrush}"
-                                                                   VerticalAlignment="Center" />
-                                                    </Border>
-                                                </Grid>
-                                            </controls:AspectRatioPanel>
-                                        </Border>
-                                        <StackPanel Padding="12" Spacing="6">
-                                            <TextBlock Text="{x:Bind Name}"
-                                                       Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                       MaxLines="1"
-                                                       TextTrimming="CharacterEllipsis" />
-                                            <StackPanel Orientation="Horizontal" Spacing="12">
-                                                <TextBlock Text="{x:Bind EpisodeText}"
-                                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                           Visibility="{x:Bind EpisodeVisibility}" />
-                                                <TextBlock Text="{x:Bind HotText}"
-                                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                           Visibility="{x:Bind HotVisibility}" />
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </StackPanel>
-                                </Button>
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
-
-                    <!-- 收藏 → 音乐：方封面 + 曲名 + 作者（回包 mc_list 只给这三样）。
-                         卡面是按钮：mc_list 的 id_str 实测就是 music/detail 要的 music_id（回包 id_str 逐字同值），
-                         封面与 play_url 一起带进音乐页——「原声」的 music/detail 不给播放地址，音频只能靠列表这一枚。 -->
-                    <ItemsRepeater x:Name="MusicsList"
-                                   ItemsSource="{x:Bind ViewModel.Musics, Mode=OneWay}"
-                                   Visibility="{x:Bind ViewModel.MusicViewVisibility, Mode=OneWay}">
-                        <ItemsRepeater.Layout>
-                            <UniformGridLayout MinItemWidth="168"
-                                               MinColumnSpacing="12"
-                                               MinRowSpacing="16"
-                                               ItemsStretch="Fill" />
-                        </ItemsRepeater.Layout>
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="vm:UserProfileMusicRow">
-                                <!-- 模板根挂悬停（Tag 是这一行的数据对象），卡面 Button 单独命名：
-                                     浮卡起来时只收 CardFace 那一层，根继续接指针——根一块收透明，悬停链当场断。 -->
-                                <Grid Background="Transparent"
-                                      Tag="{x:Bind}"
-                                      PointerEntered="OnMusicCardPointerEntered"
-                                      PointerExited="OnMusicCardPointerExited">
-                                    <Button x:Name="CardFace"
-                                            Style="{StaticResource ProfileCardButtonStyle}"
-                                            Tag="{x:Bind Id}"
-                                            Loaded="OnCardFaceLoaded"
-                                            Click="OnMusicClick">
-                                        <StackPanel>
-                                            <Border Height="168"
-                                                    Margin="4,4,4,0"
-                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                                                    CornerRadius="{ThemeResource ControlCornerRadius}">
-                                                <Grid>
-                                                    <FontIcon Glyph="&#xE8D6;"
-                                                              FontSize="40"
-                                                              HorizontalAlignment="Center"
-                                                              VerticalAlignment="Center"
-                                                              Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                                    <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
-                                                </Grid>
-                                            </Border>
-                                            <StackPanel Padding="12" Spacing="6">
-                                                <TextBlock Text="{x:Bind Title}"
-                                                           Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                           MaxLines="1"
-                                                           TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Text="{x:Bind Author}"
-                                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                           MaxLines="1"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           Visibility="{x:Bind AuthorVisibility}" />
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </Button>
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
-
-                    <!-- 收藏夹格子：一张 collects_cover 封面 + 夹名 + 条数。
-                         官方卡面上那排 5 枚小封面是页面按夹逐发 collects/video/list 拼出来的（84 夹就是 84 发），
-                         这里只用回包自带的单封面。没封面时垫一枚文件夹字形，不留黑块。 -->
-                    <ItemsRepeater x:Name="FoldersList"
-                                   ItemsSource="{x:Bind ViewModel.CollectFolders, Mode=OneWay}"
-                                   Visibility="{x:Bind ViewModel.FolderGridVisibility, Mode=OneWay}">
-                        <ItemsRepeater.Layout>
-                            <UniformGridLayout MinItemWidth="240"
-                                               MinColumnSpacing="12"
-                                               MinRowSpacing="16"
-                                               ItemsStretch="Fill" />
-                        </ItemsRepeater.Layout>
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="vm:UserProfileCollectFolderRow">
-                                <!-- 与作品卡同一口径：模板根挂行对象 + 透明背景吃悬停，卡面 Button 另挂 id。
-                                     CardFace 只在浮卡压住它那一秒收透明，根一收就退出命中测试、悬停链会断。 -->
-                                <Grid Background="Transparent"
-                                      Tag="{x:Bind}"
-                                      PointerEntered="OnFolderCardPointerEntered"
-                                      PointerExited="OnFolderCardPointerExited">
-                                    <!-- Loaded：ItemsRepeater 会回收复用模板元素。浮卡压住卡面时代码把
-                                         CardFace.Opacity 设成 0，元素一旦被回收再挂给别的卡，这个 0 会跟着
-                                         过去、那张卡就"空白"了。复用时重新 Loaded 一次即把它钉回不透明。 -->
-                                    <Button x:Name="CardFace"
-                                            Style="{StaticResource ProfileCardButtonStyle}"
-                                            Tag="{x:Bind Id}"
-                                            Loaded="OnCardFaceLoaded"
-                                            Click="OnFolderClick">
-                                        <StackPanel>
-                                            <!-- 与作品/合集卡同一套量法：**高由宽算**（Ratio 0.69 ≈ 240 宽列里
-                                                 卡内 232 × 160），全程不问 Image 要尺寸。原来写死 Height="160"，
-                                                 封面还没解码、BlurFillImage 还没进树的那一拍这一格量出来是 0 高，
-                                                 UniformGridLayout 的"统一格高"就按那一版定死，整排卡跟着塌（用户点名）。
-                                                 列宽变大时封面也跟着等比变高，不再被压扁。 -->
-                                            <Border Margin="4,4,4,0"
-                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                                                    CornerRadius="{ThemeResource ControlCornerRadius}">
-                                                <controls:AspectRatioPanel Ratio="0.69">
-                                                    <Grid>
-                                                        <FontIcon Glyph="&#xE8B7;"
-                                                                  FontSize="40"
-                                                                  HorizontalAlignment="Center"
-                                                                  VerticalAlignment="Center"
-                                                                  Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                                        <!-- 与展卡第一帧、FlipView 每页同一枚控件：
-                                                             整幅显示 + 同一张封面的糊图填空缺，第一帧仍逐像素重合。
-                                                             OneWay（不是 OneTime）：卡面封面会被展卡预取按夹内第一条
-                                                             作品纠正，旧 collects_cover 过期时这里要跟着换。 -->
-                                                        <controls:BlurFillImage Source="{x:Bind Cover, Mode=OneWay}"
-                                                                                BlurUrl="{x:Bind CoverUrl, Mode=OneWay}" />
                                                     </Grid>
                                                 </controls:AspectRatioPanel>
                                             </Border>
@@ -2181,16 +2114,148 @@
                                                            Style="{StaticResource BodyStrongTextBlockStyle}"
                                                            MaxLines="1"
                                                            TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Text="{x:Bind CountText}"
-                                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                                    <TextBlock Text="{x:Bind EpisodeText}"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                               Visibility="{x:Bind EpisodeVisibility}" />
+                                                    <TextBlock Text="{x:Bind HotText}"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                               Visibility="{x:Bind HotVisibility}" />
+                                                </StackPanel>
                                             </StackPanel>
                                         </StackPanel>
                                     </Button>
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+
+                        <!-- 收藏 → 音乐：方封面 + 曲名 + 作者（回包 mc_list 只给这三样）。
+                             卡面是按钮：mc_list 的 id_str 实测就是 music/detail 要的 music_id（回包 id_str 逐字同值），
+                             封面与 play_url 一起带进音乐页——「原声」的 music/detail 不给播放地址，音频只能靠列表这一枚。 -->
+                        <ItemsRepeater x:Name="MusicsList"
+                                       ItemsSource="{x:Bind ViewModel.Musics, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <UniformGridLayout MinItemWidth="168"
+                                                   MinColumnSpacing="12"
+                                                   MinRowSpacing="16"
+                                                   ItemsStretch="Fill" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="vm:UserProfileMusicRow">
+                                    <!-- 模板根挂悬停（Tag 是这一行的数据对象），卡面 Button 单独命名：
+                                         浮卡起来时只收 CardFace 那一层，根继续接指针——根一块收透明，悬停链当场断。 -->
+                                    <Grid Background="Transparent"
+                                          Tag="{x:Bind}"
+                                          PointerEntered="OnMusicCardPointerEntered"
+                                          PointerExited="OnMusicCardPointerExited">
+                                        <Button x:Name="CardFace"
+                                                Style="{StaticResource ProfileCardButtonStyle}"
+                                                Tag="{x:Bind Id}"
+                                                Loaded="OnCardFaceLoaded"
+                                                Click="OnMusicClick">
+                                            <StackPanel>
+                                                <Border Height="168"
+                                                        Margin="4,4,4,0"
+                                                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                        CornerRadius="{ThemeResource ControlCornerRadius}">
+                                                    <Grid>
+                                                        <FontIcon Glyph="&#xE8D6;"
+                                                                  FontSize="40"
+                                                                  HorizontalAlignment="Center"
+                                                                  VerticalAlignment="Center"
+                                                                  Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                        <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
+                                                    </Grid>
+                                                </Border>
+                                                <StackPanel Padding="12" Spacing="6">
+                                                    <TextBlock Text="{x:Bind Title}"
+                                                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                               MaxLines="1"
+                                                               TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{x:Bind Author}"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                               MaxLines="1"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Visibility="{x:Bind AuthorVisibility}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Button>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+
+                        <!-- 收藏夹格子：一张 collects_cover 封面 + 夹名 + 条数。
+                             官方卡面上那排 5 枚小封面是页面按夹逐发 collects/video/list 拼出来的（84 夹就是 84 发），
+                             这里只用回包自带的单封面。没封面时垫一枚文件夹字形，不留黑块。 -->
+                        <ItemsRepeater x:Name="FoldersList"
+                                       ItemsSource="{x:Bind ViewModel.CollectFolders, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <UniformGridLayout MinItemWidth="240"
+                                                   MinColumnSpacing="12"
+                                                   MinRowSpacing="16"
+                                                   ItemsStretch="Fill" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="vm:UserProfileCollectFolderRow">
+                                    <!-- 与作品卡同一口径：模板根挂行对象 + 透明背景吃悬停，卡面 Button 另挂 id。
+                                         CardFace 只在浮卡压住它那一秒收透明，根一收就退出命中测试、悬停链会断。 -->
+                                    <Grid Background="Transparent"
+                                          Tag="{x:Bind}"
+                                          PointerEntered="OnFolderCardPointerEntered"
+                                          PointerExited="OnFolderCardPointerExited">
+                                        <!-- Loaded：ItemsRepeater 会回收复用模板元素。浮卡压住卡面时代码把
+                                             CardFace.Opacity 设成 0，元素一旦被回收再挂给别的卡，这个 0 会跟着
+                                             过去、那张卡就"空白"了。复用时重新 Loaded 一次即把它钉回不透明。 -->
+                                        <Button x:Name="CardFace"
+                                                Style="{StaticResource ProfileCardButtonStyle}"
+                                                Tag="{x:Bind Id}"
+                                                Loaded="OnCardFaceLoaded"
+                                                Click="OnFolderClick">
+                                            <StackPanel>
+                                                <!-- 与作品/合集卡同一套量法：**高由宽算**（Ratio 0.69 ≈ 240 宽列里
+                                                     卡内 232 × 160），全程不问 Image 要尺寸。原来写死 Height="160"，
+                                                     封面还没解码、BlurFillImage 还没进树的那一拍这一格量出来是 0 高，
+                                                     UniformGridLayout 的"统一格高"就按那一版定死，整排卡跟着塌（用户点名）。
+                                                     列宽变大时封面也跟着等比变高，不再被压扁。 -->
+                                                <Border Margin="4,4,4,0"
+                                                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                        CornerRadius="{ThemeResource ControlCornerRadius}">
+                                                    <controls:AspectRatioPanel Ratio="0.69">
+                                                        <Grid>
+                                                            <FontIcon Glyph="&#xE8B7;"
+                                                                      FontSize="40"
+                                                                      HorizontalAlignment="Center"
+                                                                      VerticalAlignment="Center"
+                                                                      Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                            <!-- 与展卡第一帧、FlipView 每页同一枚控件：
+                                                                 整幅显示 + 同一张封面的糊图填空缺，第一帧仍逐像素重合。
+                                                                 OneWay（不是 OneTime）：卡面封面会被展卡预取按夹内第一条
+                                                                 作品纠正，旧 collects_cover 过期时这里要跟着换。 -->
+                                                            <controls:BlurFillImage Source="{x:Bind Cover, Mode=OneWay}"
+                                                                                    BlurUrl="{x:Bind CoverUrl, Mode=OneWay}" />
+                                                        </Grid>
+                                                    </controls:AspectRatioPanel>
+                                                </Border>
+                                                <StackPanel Padding="12" Spacing="6">
+                                                    <TextBlock Text="{x:Bind Name}"
+                                                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                               MaxLines="1"
+                                                               TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{x:Bind CountText}"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Button>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+                    </Grid>
 
                     <!-- 推荐档：他人视角官方就是这一句、实测连请求都不发；本人视角由 VM 收起这句并铺视频列表 -->
                     <TextBlock Text="{x:Bind ViewModel.RecommendNotice, Mode=OneWay}"
