@@ -387,6 +387,30 @@ public sealed partial class UserProfilePage : Page
     /// <summary>上一次点选的档位序号：只用来判过场方向（往右点，新图就从右边进）。</summary>
     private int _heatmapMetricIndex;
 
+    /// <summary>列表宿主（ListPages）此刻挂着哪一张卡列表：四张互斥，换档就是换 Children。</summary>
+    private UIElement? _listPage;
+
+    /// <summary>上一次换档时这一档的序号（见 <see cref="ListRank"/>）：只用来判滑入方向。</summary>
+    private int _listRank = -1;
+
+    /// <summary>二级页签条当前挂着哪一条（null＝这一档没有二级页签条）。</summary>
+    private Grid? _sectionRow;
+
+    /// <summary>二级页签条的自然高（收放动画的终点）：换档要用时现量一次就缓存，不挂 SizeChanged。</summary>
+    private double _sectionHeight;
+
+    /// <summary>这一发收放要收掉的那条（展开时为 null）。</summary>
+    private Grid? _sectionPrevious;
+
+    /// <summary>收放这 160ms 里挂着 CompositionTarget.Rendering 跟帧更新裁剪（跑完摘掉）。</summary>
+    private bool _sectionClipHooked;
+
+    /// <summary>这一发滑入的位移（带符号，正＝从右侧进来）。</summary>
+    private double _listSlideOffset;
+
+    /// <summary>换档滑入那一段的裁剪计时器：跑完就摘，不常挂着。</summary>
+    private DispatcherQueueTimer? _listClipTimer;
+
     public UserProfilePage()
     {
         InitializeComponent();
@@ -406,6 +430,25 @@ public sealed partial class UserProfilePage : Page
         // 骨架屏的收放走 XAML 绑定，心跳却起停不了（VisualState 那套只吃 Control），
         // 所以听一声 SkeletonVisibility 的通知，在代码里配一对 Begin/Stop。
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+
+
+        // 换档滑入那一段的裁剪：400ms 后摘掉（要建在 ShowListPage 首次落位之前）
+        _listClipTimer = DispatcherQueue.CreateTimer();
+        _listClipTimer.Interval = TimeSpan.FromMilliseconds(400);
+        _listClipTimer.IsRepeating = false;
+        _listClipTimer.Tick += (_, _) =>
+        {
+            _listClipTimer.Stop();
+            ListPages.Clip = null;
+        };
+
+        // 四张卡列表里只留当前这一档挂在宿主上（XAML 里四张是先铺好的，这里当场把另外三张摘掉，
+        // 首帧不会叠在一起、也不演动画）。之后换页签＝换 Children，滑入动画由 PlayListSlide 手摆。
+        ShowListPage(animate: false, ListRank());
+        SyncSectionBar(animate: false);
+
+        // 视口高度要等上屏才有值：进页再垫一次
+        Loaded += (_, _) => SyncListAreaFill();
 
         // 收藏夹展卡画在列表之外的 Canvas 上，格子靠 TransformToVisual 一次量定。
         // 页面初打开时列表从空/骨架切到有内容，ExtentHeight 与滚动位置还会再稳一次，
@@ -530,6 +573,23 @@ public sealed partial class UserProfilePage : Page
             }
 
             _folderGridWasVisible = visible;
+        }
+
+        // 四张卡列表该谁上场由这几条通知定：换页签 / 换二级页签 / 进·退收藏夹 / 换号都会走一轮 NotifyEverything。
+        // 序号与列表都没变时 ShowListPage 自己早退，所以一轮几十条通知里最多只换一次 Children、只演一次。
+        if (e.PropertyName is nameof(UserProfileViewModel.PostsViewVisibility)
+            or nameof(UserProfileViewModel.MixViewVisibility)
+            or nameof(UserProfileViewModel.MusicViewVisibility)
+            or nameof(UserProfileViewModel.FolderGridVisibility))
+        {
+            ShowListPage(animate: true, ListRank());
+        }
+
+        // 二级页签条跟的是「作品 / 收藏」这两档：换档时收起或展开（程序化换档也不漏）
+        if (e.PropertyName is nameof(UserProfileViewModel.IsWorksTab)
+            or nameof(UserProfileViewModel.IsFavoriteTab))
+        {
+            SyncSectionBar(animate: true);
         }
     }
 
@@ -1045,6 +1105,295 @@ public sealed partial class UserProfilePage : Page
                         ? UserFavoriteSection.Playlet
                         : UserFavoriteSection.Folders;
         _ = ViewModel.SelectFavoriteSectionAsync(section);
+    }
+
+    /// <summary>
+    /// 当前这一档在页签里的位置：一级页签按栏里的次序排（作品 0 / 推荐 10 / 喜欢 20 / 收藏 30 /
+    /// 历史 40 / 稍后再看 50），「作品」「收藏」下的二级页签接着自己那一档往下数。
+    /// 只用来比大小定滑入方向，不参与任何取数——序号撞不上，才敢拿它当"同一档"的判据。
+    /// </summary>
+    private int ListRank()
+    {
+        if (ViewModel.IsWorksTab)
+        {
+            return Math.Max(0, SectionsBar.Items.IndexOf(SectionsBar.SelectedItem));
+        }
+
+        if (ViewModel.IsFavoriteTab)
+        {
+            return 30 + Math.Max(0, FavoriteSectionsBar.Items.IndexOf(FavoriteSectionsBar.SelectedItem));
+        }
+
+        return ViewModel.IsRecommendTab ? 10
+            : ViewModel.IsLikesTab ? 20
+            : ViewModel.IsHistoryTab ? 40
+            : ViewModel.IsWatchLaterTab ? 50
+            : 0;
+    }
+
+    /// <summary>
+    /// 把当前该摆的那张卡列表换进 <see cref="ListPages"/>。只有换 Children 这一拍才会触发 XAML 上挂的
+    /// 内容转场预设（<c>ContentThemeTransition</c>）——所以同一张列表换档（作品↔推荐↔喜欢…）也要先摘再挂，
+    /// 动画才有得演。方向按两档的序号比大小：往后换从右侧滑进来、往回换从左侧（与视频页右侧面板同一口径）。
+    /// 序号与列表都没变就直接返回：初始化那一发 SelectionChanged 不会把首帧再演一遍。
+    /// </summary>
+    private void ShowListPage(bool animate, int rank)
+    {
+        UIElement next = ViewModel.MixViewVisibility == Visibility.Visible
+            ? MixesList
+            : ViewModel.MusicViewVisibility == Visibility.Visible
+                ? MusicsList
+                : ViewModel.FolderGridVisibility == Visibility.Visible
+                    ? FoldersList
+                    : PostsList;
+
+        if (rank == _listRank && ReferenceEquals(next, _listPage))
+        {
+            return;
+        }
+
+        // 序号变大＝往后点（从右侧进）；同序号的只有收藏夹那一处钻取——进夹内算往后、退回夹列表算往回
+        bool forward = _listRank < 0 || rank > _listRank || (rank == _listRank && !ReferenceEquals(next, FoldersList));
+        _listRank = rank;
+
+        // 距离按宿主当下的宽度取（窄了也不至于只挪几像素）；正＝从右侧进来，负＝从左侧
+        double distance = Math.Clamp(ListPages.ActualWidth * 0.18, 24, 72);
+        _listSlideOffset = animate && IsLoaded ? (forward ? distance : -distance) : 0;
+
+        ListPages.Children.Clear();
+        ListPages.Children.Add(next);
+        _listPage = next;
+
+        if (_listSlideOffset != 0)
+        {
+            PlayListSlide(_listSlideOffset);
+            PlayEmptyHintEnter(_listSlideOffset);
+        }
+
+        SyncListAreaFill();
+
+        // 这一档有没有二级页签条：有就展开、没有就收下去
+        SyncSectionBar(animate: true);
+    }
+
+    /// <summary>
+    /// 这一档有没有二级页签条（作品 › / 收藏 ›）：有就展开、没有就收下去。
+    /// 直接 Collapsed 会让下面整块瞬移一条页签条的高度——看着像页面自己往上滚了一下，所以摊成 160ms：
+    /// 展开＝先挂上再长高，收起＝先收矮再撤掉；两条都有条的档之间换（作品 ↔ 收藏）同高，直接换人、不演。
+    /// 自然高在换档这一刻现量（<c>UpdateLayout()</c> 逼一次布局），不再靠 SizeChanged 常量。
+    /// </summary>
+    private void SyncSectionBar(bool animate)
+    {
+        Grid? next = ViewModel.IsWorksTab ? WorksSectionsRow
+            : ViewModel.IsFavoriteTab ? FavoritesSectionsRow
+            : null;
+
+        if (ReferenceEquals(next, _sectionRow))
+        {
+            return;
+        }
+
+        Grid? previous = _sectionRow;
+        _sectionRow = next;
+
+        if (next is not null)
+        {
+            next.Visibility = Visibility.Visible;
+            if (_sectionHeight <= 0)
+            {
+                next.UpdateLayout();
+                _sectionHeight = next.ActualHeight > 0 ? next.ActualHeight : 54;
+            }
+        }
+
+        // 两条都有：同高，直接换人
+        if (previous is not null && next is not null)
+        {
+            previous.Visibility = Visibility.Collapsed;
+            SectionsHost.Height = double.NaN;
+            StopSectionAnimation();
+            return;
+        }
+
+        if (!animate || !IsLoaded || _sectionHeight <= 0)
+        {
+            previous?.Visibility = Visibility.Collapsed;
+            SectionsHost.Height = next is null ? 0 : double.NaN;
+            return;
+        }
+
+        StopSectionAnimation();
+
+        double from = SectionsHost.ActualHeight;
+        if (from <= 0)
+        {
+            from = previous is not null ? _sectionHeight : 0;
+        }
+
+        double to = next is not null ? _sectionHeight : 0;
+        if (Math.Abs(to - from) < 0.5)
+        {
+            previous?.Visibility = Visibility.Collapsed;
+            SectionsHost.Height = next is null ? 0 : double.NaN;
+            return;
+        }
+
+        // 起点就是当下的高度（XAML 里只写时长/缓动，终点 To 现填）
+        _sectionPrevious = previous;
+        SectionsHost.Height = from;
+        ((DoubleAnimation)SectionBarGrow.Children[0]).To = to;
+
+        SectionBarGrow.Stop();
+        Storyboard.SetTarget(SectionBarGrow.Children[0], SectionsHost);
+        SectionBarGrow.Completed -= OnSectionGrowCompleted;
+        SectionBarGrow.Completed += OnSectionGrowCompleted;
+        BeginSectionClip();
+        SectionBarGrow.Begin();
+    }
+
+    private void StopSectionAnimation()
+    {
+        SectionBarGrow.Stop();
+        _sectionPrevious = null;
+        EndSectionClip();
+    }
+
+    private void OnSectionGrowCompleted(object? sender, object e)
+    {
+        SectionBarGrow.Stop();
+        _sectionPrevious?.Visibility = Visibility.Collapsed;
+        _sectionPrevious = null;
+        SectionsHost.Height = _sectionRow is null ? 0 : double.NaN;   // 展开态回 Auto，跟着内容走
+        EndSectionClip();
+    }
+
+    /// <summary>
+    /// 收放这 160ms 里按帧把宿主裁剪框摆成它当下的尺寸（收矮时那条要跟着被切掉）。
+    /// 只在动画期间挂，平时不挂——常挂在改窗口尺寸时每帧重裁，列表项会闪。
+    /// </summary>
+    private void BeginSectionClip()
+    {
+        if (_sectionClipHooked)
+        {
+            return;
+        }
+
+        _sectionClipHooked = true;
+        CompositionTarget.Rendering += OnSectionClipFrame;
+    }
+
+    private void OnSectionClipFrame(object? sender, object e)
+    {
+        SectionsHost.Clip = SectionsHost.ActualWidth > 0 && SectionsHost.ActualHeight > 0
+            ? new RectangleGeometry { Rect = new Rect(0, 0, SectionsHost.ActualWidth, SectionsHost.ActualHeight) }
+            : null;
+    }
+
+    private void EndSectionClip()
+    {
+        if (!_sectionClipHooked)
+        {
+            return;
+        }
+
+        _sectionClipHooked = false;
+        CompositionTarget.Rendering -= OnSectionClipFrame;
+        SectionsHost.Clip = null;
+    }
+
+    /// <summary>
+    /// 空档那行「暂无内容」跟列表同一发、同一方向进场（手摆，参数与 <see cref="PlayListSlide"/> 一致）。
+    /// 空档时列表本身是空的（高度 0），动画落在这一行上才看得见；非空档这里是空操作。
+    /// </summary>
+    private void PlayEmptyHintEnter(double offset)
+    {
+        if (offset == 0 || EmptyHint.Visibility != Visibility.Visible
+            || EmptyHintHost.ActualWidth <= 0 || EmptyHintHost.ActualHeight <= 0)
+        {
+            return;
+        }
+
+        // 横移会画到页面留白上：这一发期间把宿主裁上，跑完摘掉
+        EmptyHintHost.Clip = new RectangleGeometry
+        {
+            Rect = new Rect(0, 0, EmptyHintHost.ActualWidth, EmptyHintHost.ActualHeight),
+        };
+
+        EmptyHintSlide.X = offset;
+        EmptyHint.Opacity = 0;
+
+        EmptyHintEnter.Stop();
+        Storyboard.SetTarget(EmptyHintEnter.Children[0], EmptyHintSlide);
+        Storyboard.SetTarget(EmptyHintEnter.Children[1], EmptyHint);
+        EmptyHintEnter.Completed -= OnEmptyHintCompleted;
+        EmptyHintEnter.Completed += OnEmptyHintCompleted;
+        EmptyHintEnter.Begin();
+    }
+
+    private void OnEmptyHintCompleted(object? sender, object e)
+    {
+        EmptyHintEnter.Stop();
+        EmptyHint.Opacity = 1;
+        EmptyHintSlide.X = 0;
+        EmptyHintHost.Clip = null;
+    }
+
+    /// <summary>
+    /// 换档滑入：新列表横向从 ±distance 补到 0、同时淡入，250ms 缓出。
+    /// 不用 <c>ChildrenTransitions</c> 里的 ContentThemeTransition——那枚在这页（虚拟化列表 + 宽度连续变化）
+    /// 上会让卡片在改窗口尺寸时频闪（已二分到它，见 HANDOVER）；手摆这一发只在换档那一拍跑。
+    /// </summary>
+    private void PlayListSlide(double offset)
+    {
+        ShowListClip();
+
+        // 起点先摆好（XAML 里只写"补到 0 / 淡到 1"）
+        ListPageSlide.X = offset;
+        ListPages.Opacity = 0;
+
+        ListSlideIn.Stop();
+        Storyboard.SetTarget(ListSlideIn.Children[0], ListPageSlide);
+        Storyboard.SetTarget(ListSlideIn.Children[1], ListPages);
+        ListSlideIn.Completed -= OnListSlideCompleted;
+        ListSlideIn.Completed += OnListSlideCompleted;
+        ListSlideIn.Begin();
+    }
+
+    private void OnListSlideCompleted(object? sender, object e)
+    {
+        ListSlideIn.Stop();
+        ListPages.Opacity = 1;
+        ListPageSlide.X = 0;
+    }
+
+    /// <summary>
+    /// 列表区垫一屏：换到没有项（或只有一两张卡）的档时，内容比视口矮，ScrollViewer 会把垂直偏移
+    /// 夹回去——表现就是切档时页面自己往上滚一下。把这一块的最小高度钉在视口高度上就不塌了。
+    /// 只在「进页 / 换档」这两拍算，不挂 SizeChanged。
+    /// </summary>
+    private void SyncListAreaFill()
+    {
+        double viewport = PageScroll.ViewportHeight;
+        if (viewport > 0)
+        {
+            ListArea.MinHeight = viewport;
+        }
+    }
+
+    /// <summary>滑入那一两帧会画到页面留白上：只在换档这一段裁，400ms 后由 _listClipTimer 摘掉。</summary>
+    private void ShowListClip()
+    {
+        if (ListPages.ActualWidth <= 0 || ListPages.ActualHeight <= 0)
+        {
+            return;
+        }
+
+        ListPages.Clip = new RectangleGeometry
+        {
+            Rect = new Rect(0, 0, ListPages.ActualWidth, ListPages.ActualHeight),
+        };
+        _listClipTimer?.Stop();
+        _listClipTimer?.Start();
     }
 
     /// <summary>点收藏夹卡：换到那一夹的夹内列表（同一张卡模板，游标从头）。</summary>
