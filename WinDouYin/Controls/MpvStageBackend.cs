@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using Windows.Media.Playback;
 using WinDouYin.Mpv;
+using WinDouYin.Service;
 
 namespace WinDouYin.Controls;
 
@@ -726,6 +727,12 @@ public sealed class MpvStageBackend : IDisposable
             // 64MB 前向足够扛突发，16MB 回退够拖动回看；实测换台/拖动是否回退见 mf.log 的 Under-run。
             .Set("demuxer-max-bytes", "32MiB")
             .Set("demuxer-max-back-bytes", "8MiB");
+
+        // mpv 自己发 HTTP（不经 HttpRangeStream），媒体范畴勾上时单独给它挂代理。
+        if (ProxyConfig.IsEnabled(ProxyConfig.ScopeMedia) && ProxyConfig.Address is { } proxy)
+        {
+            options.Set("http-proxy", proxy.ToString());
+        }
 
         // 诊断开关：WDY_MPV_LOG=info 时可看到 "VO: [libmpv] ... d3d11[nv12]" 这类信息
         string? logLevel = Environment.GetEnvironmentVariable("WDY_MPV_LOG");

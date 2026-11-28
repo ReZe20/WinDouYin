@@ -1532,6 +1532,16 @@ public partial class AppSettingsViewModel : ObservableObject
         ApplyShortcutKeys(settings.ShortcutKeys);
         ApplyGamepadButtons(settings.GamepadButtons);
         GamepadRumble = settings.GamepadRumble;
+        // 代理四枚：旧档缺 ProxyScopes 时按出厂三项走（登录验证页依旧不勾）
+        ProxyEnabled = settings.ProxyEnabled;
+        ProxyHost = settings.ProxyHost ?? string.Empty;
+        ProxyPort = Math.Clamp(settings.ProxyPort, 0, 65535);
+        IReadOnlyList<string> scopes = settings.ProxyScopes ??
+            [ProxyConfig.ScopeApi, ProxyConfig.ScopeMedia, ProxyConfig.ScopePush];
+        ProxyScopeApi = scopes.Contains(ProxyConfig.ScopeApi);
+        ProxyScopeMedia = scopes.Contains(ProxyConfig.ScopeMedia);
+        ProxyScopePush = scopes.Contains(ProxyConfig.ScopePush);
+        ProxyScopeWeb = scopes.Contains(ProxyConfig.ScopeWeb);
         PickerTab = settings.FlatPickerTab();
         PickerHeight = double.IsFinite(settings.PickerHeight)
             ? Math.Clamp(settings.PickerHeight, AppSettings.PickerMinHeight, AppSettings.PickerMaxHeight)
@@ -1545,6 +1555,57 @@ public partial class AppSettingsViewModel : ObservableObject
             ? Math.Clamp(settings.CommentPickerHeight, AppSettings.PickerMinHeight, AppSettings.PickerMaxHeight)
             : 300;
     }
+
+    // ── 网络代理 ────────────────────────────────────────────────────────────
+    // 四个范畴各自一组「直连/走代理」RadioButton（x:Bind 一物映一物），落盘时收成 List<string>，
+    // 这样以后新增一类出口不用改设置结构，只在 ProxyConfig 加常量 + 这里加一颗。
+
+    /// <summary>代理总开关。改动需重启生效，界面上有固定说明。</summary>
+    [ObservableProperty]
+    public partial bool ProxyEnabled { get; set; }
+
+    [ObservableProperty]
+    public partial string ProxyHost { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial int ProxyPort { get; set; }
+
+    /// <summary>端口输入框用的字符串镜像：非法输入收敛成 0，别让 x:Bind 的 int 转换在 UI 线程抛。</summary>
+    public string ProxyPortText
+    {
+        get => ProxyPort == 0 ? string.Empty : ProxyPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        set => ProxyPort = int.TryParse(value, out int parsed) ? Math.Clamp(parsed, 0, 65535) : 0;
+    }
+
+    partial void OnProxyPortChanged(int value) => OnPropertyChanged(nameof(ProxyPortText));
+
+    [ObservableProperty]
+    public partial bool ProxyScopeApi { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool ProxyScopeMedia { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool ProxyScopePush { get; set; } = true;
+
+    /// <summary>登录验证页默认不勾：出口 IP 变化容易触发风控，由用户自己决定。</summary>
+    [ObservableProperty]
+    public partial bool ProxyScopeWeb { get; set; }
+
+    /// <summary>把勾选的范畴收成落盘用的稳定 Tag 列表。</summary>
+    public List<string> EnabledProxyScopes()
+    {
+        var scopes = new List<string>();
+        if (ProxyScopeApi) scopes.Add(ProxyConfig.ScopeApi);
+        if (ProxyScopeMedia) scopes.Add(ProxyConfig.ScopeMedia);
+        if (ProxyScopePush) scopes.Add(ProxyConfig.ScopePush);
+        if (ProxyScopeWeb) scopes.Add(ProxyConfig.ScopeWeb);
+        return scopes;
+    }
+
+    /// <summary>启动时把设置灌给进程级代理中心；网络出口都在首次使用前读它。</summary>
+    public void ApplyProxy() =>
+        ProxyConfig.Configure(ProxyEnabled, ProxyHost, ProxyPort, EnabledProxyScopes());
 
     public void SaveTo(AppSettings settings)
     {
@@ -1609,6 +1670,10 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.ShortcutKeys = OrderedShortcutKeys();
         settings.GamepadButtons = OrderedGamepadButtons();
         settings.GamepadRumble = GamepadRumble;
+        settings.ProxyEnabled = ProxyEnabled;
+        settings.ProxyHost = ProxyHost;
+        settings.ProxyPort = ProxyPort;
+        settings.ProxyScopes = EnabledProxyScopes();
         settings.PickerTab = PickerTab;
         settings.PickerHeight = PickerHeight;
         settings.CommentPickerTab = CommentPickerTab;

@@ -3139,4 +3139,73 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   <data name="Settings_AboutDisclaimer.Text" xml:space="preserve">
     <value>本项目仅供学习交流，与抖音官方无关。视频、音乐与图片等内容来自抖音，相关权利归原作者所有。</value>
   </data>
+  <data name="Settings_Network.Text" xml:space="preserve">
+    <value>网络</value>
+  </data>
+  <data name="Settings_ProxyEnabled.Header" xml:space="preserve">
+    <value>使用网络代理</value>
+  </data>
+  <data name="Settings_ProxyEnabled.Description" xml:space="preserve">
+    <value>只影响本程序，不改系统代理。改动需重启生效。</value>
+  </data>
+  <data name="Settings_ProxyAddress.Header" xml:space="preserve">
+    <value>代理服务器</value>
+  </data>
+  <data name="Settings_ProxyAddress.Description" xml:space="preserve">
+    <value>HTTP 代理的地址与端口。SOCKS5 暂不支持。</value>
+  </data>
+  <data name="Settings_ProxyHost.Header" xml:space="preserve">
+    <value>主机</value>
+  </data>
+  <data name="Settings_ProxyHostBox.PlaceholderText" xml:space="preserve">
+    <value>例如 127.0.0.1</value>
+  </data>
+  <data name="Settings_ProxyPort.Header" xml:space="preserve">
+    <value>端口</value>
+  </data>
+  <data name="Settings_ProxyPortBox.PlaceholderText" xml:space="preserve">
+    <value>例如 7890</value>
+  </data>
+  <data name="Settings_ProxyScopes.Header" xml:space="preserve">
+    <value>覆盖范围</value>
+  </data>
+  <data name="Settings_ProxyScopes.Description" xml:space="preserve">
+    <value>每一类网络请求各自二选一：直连，或走上面配置的代理。</value>
+  </data>
+  <data name="Settings_ProxyScopeApi.Header" xml:space="preserve">
+    <value>信息流、搜索、评论、弹幕、点赞收藏、私信内容读写。</value>
+  </data>
+  <data name="Settings_ProxyScopeMedia.Header" xml:space="preserve">
+    <value>视频取流、悬停预览与音乐播放，含播放器自身发出的请求。</value>
+  </data>
+  <data name="Settings_ProxyScopePush.Header" xml:space="preserve">
+    <value>消息到达的实时长连接；代理需支持 CONNECT 隧道。</value>
+  </data>
+  <data name="Settings_ProxyScopeWeb.Header" xml:space="preserve">
+    <value>扫码登录与网页验证。出口 IP 变化可能触发风控，默认不勾选。</value>
+  </data>
+  <data name="Settings_ProxyNoteImages.Text" xml:space="preserve">
+    <value>图片与头像由系统网络栈加载，不受此设置影响。</value>
+  </data>
+  <data name="Settings_ProxyNoteRestart.Text" xml:space="preserve">
+    <value>代理设置的改动在下次启动时生效。</value>
+  </data>
+  <data name="Settings_ProxyChoiceDirect.Content" xml:space="preserve">
+    <value>直连</value>
+  </data>
+  <data name="Settings_ProxyChoiceProxy.Content" xml:space="preserve">
+    <value>走代理</value>
+  </data>
+  <data name="Settings_ProxyScopeApiTitle.Text" xml:space="preserve">
+    <value>接口请求</value>
+  </data>
+  <data name="Settings_ProxyScopeMediaTitle.Text" xml:space="preserve">
+    <value>视频与音频</value>
+  </data>
+  <data name="Settings_ProxyScopePushTitle.Text" xml:space="preserve">
+    <value>私信实时推送</value>
+  </data>
+  <data name="Settings_ProxyScopeWebTitle.Text" xml:space="preserve">
+    <value>登录与验证页面</value>
+  </data>
 </root>

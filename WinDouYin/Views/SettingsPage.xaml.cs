@@ -27,6 +27,7 @@ public sealed partial class SettingsPage : Page
         typeof(SettingsShortcutsPage),
         typeof(SettingsGamepadPage),
         typeof(SettingsMcpPage),
+        typeof(SettingsNetworkPage),
         typeof(SettingsAboutPage),
     ];
 

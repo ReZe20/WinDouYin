@@ -90,6 +90,7 @@
             <SelectorBarItem x:Uid="Settings_Shortcuts" />
             <SelectorBarItem x:Uid="Settings_Gamepad" />
             <SelectorBarItem x:Uid="Settings_Mcp" />
+            <SelectorBarItem x:Uid="Settings_Network" />
             <SelectorBarItem x:Uid="Settings_About" />
         </SelectorBar>
 

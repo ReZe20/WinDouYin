@@ -1,3 +1,5 @@
+using WinDouYin.Service;
+
 #if !HAS_UNO
 using Microsoft.Web.WebView2.Core;
 #endif
@@ -50,7 +52,11 @@ internal static class BrowserEnvironment
     {
         Directory.CreateDirectory(UserDataFolder);
 
-        var options = new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = BrowserArguments };
+        var options = new CoreWebView2EnvironmentOptions
+        {
+            // 代理只在内核创建那一刻读；登录页范畴勾上才带 --proxy-server。
+            AdditionalBrowserArguments = ProxyConfig.WithBrowserProxy(BrowserArguments, ProxyConfig.ScopeWeb),
+        };
         return await CoreWebView2Environment.CreateWithOptionsAsync(null, UserDataFolder, options);
     }
 #else
