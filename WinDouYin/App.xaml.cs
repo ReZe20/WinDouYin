@@ -19,16 +19,26 @@ namespace WinDouYin
         private Window? _window;
 
         /// <summary>
+        /// 当前 App 实例，托管侧自己留的一枚。
+        /// <see cref="Application.Current"/> 在退出阶段会先变成 null；静态门面若还去问它，
+        /// 关窗之后仍在跑的后台线（内存治理器定时器、IM 推送续体）就会撞 NRE，
+        /// VS 挂调试器时表现为「每次关程序都弹一条 App.get_Settings 的 NullReferenceException」。
+        /// 构造期记下来，之后不再依赖框架属性。
+        /// </summary>
+        private static App? _instance;
+
+        /// <summary>
         /// 当前那枚外壳窗口。Skia 档没有 Win32 句柄可问（<c>Win32Interop.GetWindowIdFromWindow</c> 当场抛），
         /// 全屏这路只能直接从外壳窗口要 <c>AppWindow</c>。
         /// </summary>
-        public static Window? Shell => ((App)Application.Current)._window;
+        public static Window? Shell => _instance?._window;
 
         /// <summary>
         /// 共享设置账的静态入口（<see cref="ViewModel"/> 那条快捷路）：给没有 ViewModel 字段的调用点用，
         /// 与各页头自己取的那份是同一个实例——设置依旧只有一本账，这里不多存任何东西。
+        /// 构造期就挂上；不走 <see cref="Application.Current"/>，原因见 <see cref="_instance"/>。
         /// </summary>
-        public static AppSettingsViewModel Settings =>  ((App)Application.Current).ViewModel.AppSettingsVM;
+        public static AppSettingsViewModel Settings { get; private set; } = null!;
 
         private static readonly string StartupLogPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin", "startup.log");
@@ -120,6 +130,8 @@ namespace WinDouYin
 #endif
             ApplyStartupTheme();
             ViewModel = new SettingsViewModel(new ConfigService());
+            Settings = ViewModel.AppSettingsVM;
+            _instance = this;
             TrackDisposedThrows();
             UnhandledException += (_, e) => LogException("xaml-unhandled", e.Exception);
         }
@@ -143,7 +155,7 @@ namespace WinDouYin
 
         /// <summary>按设置里的当前值给根元素刷一次（建窗与重置设置之后都走这里）。
         /// 认 EffectiveTheme：自定义档下真正生效的是展开区选的「应用默认主题」。</summary>
-        public static void ApplyTheme() => ApplyRuntimeTheme(((App)Current).ViewModel.AppSettingsVM.EffectiveTheme);
+        public static void ApplyTheme() => ApplyRuntimeTheme(Settings.EffectiveTheme);
 
         /// <summary>
         /// 运行期换肤只认这一条路：<see cref="FrameworkElement.RequestedTheme"/> 写在主窗 Content 根上，
