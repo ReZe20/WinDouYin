@@ -1880,7 +1880,7 @@ public sealed partial class MessagesPanel : UserControl
             {
                 Messages.NoteSendStatus("正在取这条视频的播放地址…");
                 Contracts.VideoCard? card =
-                    await Douyin.Feed.VideoDetailAsync(row.ShareVideoId, CancellationToken.None);
+                    await Task.Run(() => Douyin.Feed.VideoDetailAsync(row.ShareVideoId, CancellationToken.None));
                 if (card is null || card.Play.Length == 0)
                 {
                     Messages.NoteSendStatus("这条视频的播放地址没取到，存不了");

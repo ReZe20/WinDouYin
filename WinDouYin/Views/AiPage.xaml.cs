@@ -1070,9 +1070,9 @@ public sealed partial class AiPage : Page
         _openingVideo = true;
         try
         {
-            (VideoCard? card, bool takenDown) = await Douyin.Feed.VideoDetailProbeAsync(
+            (VideoCard? card, bool takenDown) = await Task.Run(() => Douyin.Feed.VideoDetailProbeAsync(
                 e.Video.AwemeId,
-                CancellationToken.None);
+                CancellationToken.None));
 
             List<SharedVideoRef> context = e.Siblings
                 .Where(static video => video.AwemeId.Length > 0)

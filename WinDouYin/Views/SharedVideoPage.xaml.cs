@@ -1015,7 +1015,7 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         try
         {
             (VideoCard? card, bool takenDown) =
-                await Douyin.Feed.VideoDetailProbeAsync(id, CancellationToken.None);
+                await Task.Run(() => Douyin.Feed.VideoDetailProbeAsync(id, CancellationToken.None));
             VideoEntry video = takenDown || card is null
                 ? VideoEntry.TakenDown(id)
                 : VideoEntry.From(card);

@@ -520,7 +520,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
         LiveRoom initial = _room!;
         try
         {
-            LiveRoomResult result = await Douyin.Feed.LiveRoomEnterAsync(initial.WebRid, CancellationToken.None);
+            LiveRoomResult result = await Task.Run(() => Douyin.Feed.LiveRoomEnterAsync(initial.WebRid, CancellationToken.None));
             if (_left || version != _version)
             {
                 return;
@@ -944,7 +944,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
             LiveChatFrame frame;
             try
             {
-                frame = await Douyin.Feed.LiveChatAsync(roomId, _chatCursor, _chatExt, ct);
+                frame = await Task.Run(() => Douyin.Feed.LiveChatAsync(roomId, _chatCursor, _chatExt, ct));
             }
             catch (OperationCanceledException)
             {

@@ -508,9 +508,9 @@ public sealed partial class CommentEmojiPicker : UserControl
             {
                 IReadOnlyList<ImSticker> got = source switch
                 {
-                    StickerSource.Favorite => await Douyin.Feed.ImFavoriteStickersAsync(false, CancellationToken.None),
+                    StickerSource.Favorite => await Task.Run(() => Douyin.Feed.ImFavoriteStickersAsync(false, CancellationToken.None)),
                     StickerSource.Search => await SearchAsync(),
-                    _ => await Douyin.Feed.ImStickersAsync(false, CancellationToken.None),
+                    _ => await Task.Run(() => Douyin.Feed.ImStickersAsync(false, CancellationToken.None)),
                 };
 
                 var built = new List<StickerItem>(got.Count);
@@ -633,8 +633,8 @@ public sealed partial class CommentEmojiPicker : UserControl
             }
         }
 
-        foreach (ImSticker s in (await Douyin.Feed.ImSearchStickersAsync(
-                     _keyword, 0, string.Empty, CancellationToken.None)).Items)
+        foreach (ImSticker s in (await Task.Run(() => Douyin.Feed.ImSearchStickersAsync(
+                     _keyword, 0, string.Empty, CancellationToken.None))).Items)
         {
             if (seen.Add(s.Id))
             {

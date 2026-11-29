@@ -241,7 +241,7 @@ public sealed partial class ForYouViewModel : ObservableObject
             presented.Add(_history[i]);
         }
 
-        IReadOnlyList<VideoCard> page = await Douyin.Feed.NextBurstAsync(presented, BurstFanout, CancellationToken.None);
+        IReadOnlyList<VideoCard> page = await Task.Run(() => Douyin.Feed.NextBurstAsync(presented, BurstFanout, CancellationToken.None));
         bool grew = false;
         foreach (VideoCard card in page)
         {

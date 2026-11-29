@@ -195,7 +195,7 @@ public sealed class NoticesViewModel : INotifyPropertyChanged
         // 已登录时不先清零：头像菜单开时这一发会重取，先清零会让「通知（N）」闪一下没数。
         try
         {
-            NoticeUnread unread = await Douyin.Feed.NoticeUnreadAsync(CancellationToken.None);
+            NoticeUnread unread = await Task.Run(() => Douyin.Feed.NoticeUnreadAsync(CancellationToken.None));
             UnreadTotal = unread.Total;
         }
         catch (Exception ex)
@@ -230,7 +230,7 @@ public sealed class NoticesViewModel : INotifyPropertyChanged
         RefreshStates();
         try
         {
-            NoticePage page = await Douyin.Feed.NoticeListAsync(_current.Group, 0, PageSize, CancellationToken.None);
+            NoticePage page = await Task.Run(() => Douyin.Feed.NoticeListAsync(_current.Group, 0, PageSize, CancellationToken.None));
             Rows.Clear();
             Append(page.Items);
             Apply(page);
@@ -239,7 +239,7 @@ public sealed class NoticesViewModel : INotifyPropertyChanged
 
             for (int i = 1; i < InitialPages && _hasMore; i++)
             {
-                NoticePage more = await Douyin.Feed.NoticeListAsync(_current.Group, _nextMaxTime, PageSize, CancellationToken.None);
+                NoticePage more = await Task.Run(() => Douyin.Feed.NoticeListAsync(_current.Group, _nextMaxTime, PageSize, CancellationToken.None));
                 Append(more.Items);
                 Apply(more);
             }
@@ -268,7 +268,7 @@ public sealed class NoticesViewModel : INotifyPropertyChanged
         RefreshStates();
         try
         {
-            NoticePage page = await Douyin.Feed.NoticeListAsync(_current.Group, _nextMaxTime, PageSize, CancellationToken.None);
+            NoticePage page = await Task.Run(() => Douyin.Feed.NoticeListAsync(_current.Group, _nextMaxTime, PageSize, CancellationToken.None));
             Append(page.Items);
             Apply(page);
         }

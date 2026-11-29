@@ -7268,10 +7268,27 @@ public sealed partial class MfStageControl : UserControl
             };
         }
 
-        // 宽度先自己量：动画终点（完全滑出左边）与"挑哪条道"都要用它，等布局回填太晚
+        // 宽度先自己量：动画终点（完全滑出左边）与"挑哪条道"都要用它，等布局回填太晚。
+        // 同台词+同字号+同壳形直接吃缓存（见 DanmakuText.WidthCache），量宽同步排版只跑新形状；
+        // 表情表没到时不进缓存——那会儿量的是字面量宽，表一到全变（表落地时整表作废）。
         label.PrepareForMeasure();
-        view.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-        double width = view.DesiredSize.Width;
+        int widthKind = mine ? 2 : lightBackdrop ? 1 : 0;
+        double fontSize = DanmakuFontSize();
+        double width;
+        if (EmojiCatalog.Count > 0
+            && WinDouYin.Controls.DanmakuText.TryCachedWidth(text, fontSize, widthKind, out double cachedWidth))
+        {
+            width = cachedWidth;
+        }
+        else
+        {
+            view.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            width = view.DesiredSize.Width;
+            if (EmojiCatalog.Count > 0)
+            {
+                WinDouYin.Controls.DanmakuText.CacheWidth(text, fontSize, widthKind, width);
+            }
+        }
 
         // 暂停里发出的字（只有自己发的那条会这么来）：视频时钟没在走，它"现在就该在"的地方就是右缘外——
         // 那样暂停时既看不见、也点不到。把锚点前挪"一条字宽 + 空当"，让它停在屏内（下面那拍会把它停住：
@@ -8140,7 +8157,7 @@ public sealed partial class MfStageControl : UserControl
         {
             // 与弹幕并行取表情表，不要求先打开评论/表情面板；表晚到时 EmojiText 会刷新场上的码。
             _ = EnsureEmojiAsync();
-            DanmakuPage page = await Douyin.Feed.DanmakuPageAsync(id, startMs, CancellationToken.None);
+            DanmakuPage page = await Task.Run(() => Douyin.Feed.DanmakuPageAsync(id, startMs, CancellationToken.None));
             if (_tornDown || !string.Equals(_danmakuFor, id, StringComparison.Ordinal))
             {
                 return;   // 已经换到别的条了，这一页作废
@@ -13805,7 +13822,7 @@ public sealed partial class MfStageControl : UserControl
         int gen = ++_collectLoadGen;
         try
         {
-            IReadOnlyList<CollectFolder> folders = await Douyin.Feed.CollectsFoldersAsync(force, CancellationToken.None);
+            IReadOnlyList<CollectFolder> folders = await Task.Run(() => Douyin.Feed.CollectsFoldersAsync(force, CancellationToken.None));
             if (_tornDown || gen != _collectLoadGen
                 || !string.Equals(id, _collectFlyoutVideoId, StringComparison.Ordinal))
             {
@@ -14094,7 +14111,7 @@ public sealed partial class MfStageControl : UserControl
         try
         {
             IReadOnlyList<ImConversation> list =
-                await Douyin.Feed.ImConversationsAsync(force: false, CancellationToken.None);
+                await Task.Run(() => Douyin.Feed.ImConversationsAsync(force: false, CancellationToken.None));
             var rows = list
                 .Where(static c => c.Ticket.Length > 0)
                 .Take(8)

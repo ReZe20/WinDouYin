@@ -29,6 +29,8 @@ public static class EmojiText
     /// <summary>表情表装好后由 <see cref="EmojiCatalog.Set"/> 叫一声：把已经按字面量排过的正文全部重建。</summary>
     internal static void OnCatalogChanged()
     {
+        // 表换了宽度全变：弹幕量宽缓存整表作废（在飞的那几条由 SizeChanged→ResizeDanmaku 当场修正）。
+        DanmakuText.InvalidateWidthCache();
         for (int i = Live.Count - 1; i >= 0; i--)
         {
             if (!Live[i].TryGetTarget(out RichTextBlock? block))
