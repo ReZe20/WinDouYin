@@ -405,7 +405,24 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>页面被换掉时整套拆干净（一条视频一个页面，见 Views/VideoPage），
     /// 之后迟到的媒体线程回调一律不许再碰 XAML。</summary>
+    /// <summary>评论落卡填充：骨架淡出 / 真内容淡入 / 骨架长成真卡的时长（用户嫌 160ms 那档像闪现）。</summary>
+    private const int CommentFillMs = 360;
+
+    /// <summary>评论落卡填充：最多演几行（骨架对齐 / 续页淡入都按这个封顶）。</summary>
+    private const int CommentMorphRows = 12;
+
     private bool _tornDown;
+
+    /// <summary>评论首屏那一次"骨架长成真卡"还在演：这期间别让 finally 把骨架直接收掉。</summary>
+    private bool _commentSkeletonFill;
+
+    /// <summary>首屏"骨架长成真卡"那条 Storyboard：收骨架前必须 Stop，否则 Height/Opacity 停在 HeldEnd 的值上
+    /// （骨架行高会永远停在上一条视频的卡片高度上——用户报的"骨架屏卡片高度不统一"就是这么来的）。</summary>
+    private Storyboard? _commentFillBoard;
+
+    /// <summary>合集那一份的"骨架长成真行"标记 / Storyboard（与评论同一套）。</summary>
+    private bool _mixSkeletonFill;
+    private Storyboard? _mixFillBoard;
 
     /// <summary>当前这条的播放源 / WinRT 流包装 / 分段流 / 落地文件。</summary>
     private MediaSource? _media;
@@ -698,6 +715,23 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>XAML 里那张列表绑它（集合本身会通知增删，不用重建 ItemsSource）。</summary>
     public System.Collections.ObjectModel.ObservableCollection<MixEpisodeRow> MixRows => _mixRows;
 
+    /// <summary>
+    /// 评论骨架屏铺几行：**一次铺到超过任何面板高度**（28 行 × 106 ≈ 2968 逻辑像素），多出来的由外面那层
+    /// 禁滚宿主裁掉。不按面板高度现算、也不挂 SizeChanged——尺寸一变就改集合会让整屏重建，
+    /// 拖窗口时就是频闪（与用户主页那次二分同一条教训，见 HANDOVER §157）。建好之后这本账不再动。
+    /// x:Bind 只认控件自己的属性，所以挂在舞台上。
+    /// </summary>
+    public ObservableCollection<int> CommentSkeletonSlots { get; } = [.. Enumerable.Range(0, 28)];
+
+    /// <summary>合集骨架屏铺几行：36 行 × 76 ≈ 2736，同样一次铺满、交给宿主裁。</summary>
+    public ObservableCollection<int> MixSkeletonSlots { get; } = [.. Enumerable.Range(0, 36)];
+
+    /// <summary>评论骨架屏的呼吸表（0.55↔1 / 800ms，与精选页、直播宫格同一拍）。</summary>
+    private Storyboard? _commentSkeletonPulse;
+
+    /// <summary>合集骨架屏的呼吸表。</summary>
+    private Storyboard? _mixSkeletonPulse;
+
     private const int MixPageSize = 15;
 
     /// <summary>每次触发续页时额外多取的分组数（限速下先备货，往回/往下滚不用等）。</summary>
@@ -924,10 +958,13 @@ public sealed partial class MfStageControl : UserControl
     private readonly DispatcherQueueTimer _toastTimer;
 
     // ===== 评论区的资料卡（悬停在头像/昵称上）=====
-    /// <summary>悬停多久才弹：350ms，与直播聊天那张卡同一档（见 LiveRoomPage.CardOpenDelayMs）。</summary>
-    private const int UserCardOpenDelayMs = 350;
+    /// <summary>
+    /// 悬停多久才弹：<b>1 秒</b>（用户口径——扫过评论列表、顺手划过名字都不弹）。
+    /// 挪到同一行另一枚入口（头像 ↔ 昵称）算另一次悬停，从头计时；卡已经开着时只换锚点，不重弹。
+    /// </summary>
+    private const int UserCardOpenDelayMs = 1000;
 
-    /// <summary>离开后多久收：260ms，同样对齐直播那张卡（CardCloseDelayMs）。</summary>
+    /// <summary>离开后多久收：260ms，与直播聊天那张卡同一档（LiveRoomPage.CardCloseDelayMs）。</summary>
     private const int UserCardCloseDelayMs = 260;
 
     /// <summary>悬停卡的开关表：停满 <see cref="UserCardOpenDelayMs"/> 才弹、离开 <see cref="UserCardCloseDelayMs"/> 才收。</summary>
@@ -936,7 +973,16 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>弹在评论卡边上的那张资料卡（内容每次悬停现做，见 <see cref="ShowUserCard"/>）。</summary>
     private Flyout? _userCard;
-    private FrameworkElement? _userCardAnchor;
+
+    /// <summary>
+    /// 弹层的锚：这一行所属的那张一级评论卡（不是名字/头像本身）。
+    /// 锚在整张卡上、落点取卡宽一半，卡片才相对评论区居中——头像与昵称只是另一枚可悬停元素，不再各弹一处。
+    /// </summary>
+    private FrameworkElement? _userCardCard;
+
+    /// <summary>真正悬停的那枚元素（头像 / 昵称）：只用来定纵向位置——卡片就落在它上方，不随整栋楼的高度跑远。</summary>
+    private FrameworkElement? _userCardHovered;
+
     private string _userCardSecUid = string.Empty;
     private string _userCardName = string.Empty;
     private ImageSource? _userCardAvatar;
@@ -946,6 +992,9 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>卡片代数：收起时 +1，回来晚了的资料对不上号就不往卡上填。</summary>
     private int _userCardVersion;
+
+    /// <summary>换页滑入那一段的临时裁剪表（跑完就把 <c>SidePages.Clip</c> 摘掉，不常挂）。</summary>
+    private readonly DispatcherQueueTimer _sideClipTimer;
 
     /// <summary>音量条的自动收表（鼠标移开后 350ms）。</summary>
     private readonly DispatcherQueueTimer _volumeHoverTimer;
@@ -999,15 +1048,17 @@ public sealed partial class MfStageControl : UserControl
         _speedSyncing = false;
         _ui = DispatcherQueue;
 
-        // 四页里只留评论页挂在 SidePages 上（其余三页 XAML 里是先铺好的，这里先摘掉，首帧不演动画）。
-        // 之后换页＝换 Children，转场由系统的 ContentThemeTransition 演，见 ShowSidePage。
-        ShowSidePage(CommentsPage, _sidePage, animate: false);
+        // 换页滑入那一小段挂的临时裁剪：跑完就摘。**不常挂、更不挂 SizeChanged**——每帧换一枚
+        // RectangleGeometry 是拖窗口频闪的老病根（用户主页那次二分，见 HANDOVER §157）。
+        _sideClipTimer = _ui.CreateTimer();
+        _sideClipTimer.Interval = TimeSpan.FromMilliseconds(300);
+        _sideClipTimer.IsRepeating = false;
+        _sideClipTimer.Tick += (_, _) => SidePages.Clip = null;
+        SidePageEnter.Completed += OnSidePageEnterCompleted;
 
-        // 换页时新页从一侧滑进来，会画到面板内容区之外（面板不裁子元素）；给宿主按实际尺寸裁一刀。
-        SidePages.SizeChanged += (_, e) => SidePages.Clip =
-            e.NewSize.Width > 0 && e.NewSize.Height > 0
-                ? new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) }
-                : null;
+        // 四页里只留评论页挂在 SidePages 上（其余三页 XAML 里是先铺好的，这里先摘掉，首帧不演动画）。
+        // 之后换页＝换 Children + 手摆一发滑入（SidePageEnter），见 ShowSidePage。
+        ShowSidePage(CommentsPage, _sidePage, animate: false);
 
         // 先关掉「没会话时把音量写给 MF」那条：舞台在第一次真正装载前还没有 mpv 会话，
         // 候场静音若写 Mf.Volume=0 会把整个应用的音频会话压到 0（前台刚起播的 mpv 一起没声）。
@@ -1164,6 +1215,9 @@ public sealed partial class MfStageControl : UserControl
         _userCardOpenTimer.Interval = TimeSpan.FromMilliseconds(UserCardOpenDelayMs);
         _userCardOpenTimer.IsRepeating = false;
         _userCardOpenTimer.Tick += (_, _) => ShowUserCard();
+
+        // 资料卡开着的时候滚轮不再换台（卡面自己那条见 ShowUserCard：弹层是独立弹出树，冒不到这一层）
+        Root.PointerWheelChanged += OnStageWheelWithUserCard;
 
         _userCardCloseTimer = _ui.CreateTimer();
         _userCardCloseTimer.Interval = TimeSpan.FromMilliseconds(UserCardCloseDelayMs);
@@ -1560,6 +1614,9 @@ public sealed partial class MfStageControl : UserControl
         HideCommentImage();
         ApplyCommentTotal();
         SetCommentStatus(string.Empty);
+        _commentSkeletonFill = false;
+        CommentScroll.Opacity = 1;
+        HideCommentSkeleton();   // 正在取的那条作废了：骨架别留在空列表上
 
         if (_collectFlyout.IsOpen)
         {
@@ -2144,6 +2201,7 @@ public sealed partial class MfStageControl : UserControl
 
         stage._mixPanelFor = string.Empty;
         stage._mixRows.Clear();
+        stage.HideMixSkeleton();   // 换了本（或这条没合集）：上一本的骨架不能留在空列表上
         stage._mixPanelCursor = 0;
         stage._mixPanelTopCursor = 0;
         stage._mixPanelPlayText = string.Empty;
@@ -2217,6 +2275,125 @@ public sealed partial class MfStageControl : UserControl
     {
         CommentStatus.Text = text;
         CommentStatus.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 评论首屏骨架：开面板 / 换条那一发在飞的时候铺着，回来（有数据、空、失败）就从 <c>finally</c> 收掉。
+    /// 骨架顶上来的时候先把状态文字清掉——两者叠在同一块地方会打架。
+    /// </summary>
+    private void ShowCommentSkeleton()
+    {
+        SetCommentStatus(string.Empty);
+        StopSkeletonFill(ref _commentFillBoard, CommentSkeletonList);   // 上一发没演完就换条：别带着旧行高显示
+        SetSkeleton(CommentSkeleton, ref _commentSkeletonPulse, true);
+    }
+
+    private void HideCommentSkeleton()
+    {
+        _commentSkeletonFill = false;
+        StopSkeletonFill(ref _commentFillBoard, CommentSkeletonList);
+        SetSkeleton(CommentSkeleton, ref _commentSkeletonPulse, false);
+        CommentScroll.Opacity = 1;   // 填充演到一半被别的路径收掉：别把真内容留在 0 透明度上
+    }
+
+    /// <summary>停掉骨架填充那条 Storyboard（HoldEnd 还按着 Height），再把骨架行高清回 Auto。</summary>
+    private static void StopSkeletonFill(ref Storyboard? board, ItemsControl slots)
+    {
+        board?.Stop();
+        board = null;
+        ResetSkeletonRows(slots);
+    }
+
+    /// <summary>骨架行高清回 Auto（动画期间被逐行写死过，收骨架时必须还原）。</summary>
+    private static void ResetSkeletonRows(ItemsControl slots)
+    {
+        if (slots?.ItemsPanelRoot is not Panel panel)
+        {
+            return;
+        }
+
+        foreach (UIElement child in panel.Children)
+        {
+            if (child is FrameworkElement slot)
+            {
+                slot.ClearValue(FrameworkElement.HeightProperty);
+            }
+        }
+    }
+
+    /// <summary>合集首屏骨架：只在"这一本还一行没铺出来"时铺；续页 / 往回补不铺（那时列表已经有内容顶着）。</summary>
+    private void ShowMixSkeleton()
+    {
+        MixStatus.Text = string.Empty;
+        MixStatus.Visibility = Visibility.Collapsed;
+        StopSkeletonFill(ref _mixFillBoard, MixSkeletonList);
+        SetSkeleton(MixSkeleton, ref _mixSkeletonPulse, true);
+    }
+
+    private void HideMixSkeleton()
+    {
+        _mixSkeletonFill = false;
+        StopSkeletonFill(ref _mixFillBoard, MixSkeletonList);
+        SetSkeleton(MixSkeleton, ref _mixSkeletonPulse, false);
+        MixScroll.Opacity = 1;
+    }
+
+    /// <summary>
+    /// 骨架屏的显隐与呼吸：显示那一段跑 0.55→1、800ms、自动往返、无限循环（与精选页、直播宫格、
+    /// AI 回答同一拍）；收起时停表并把透明度摆回 1，免得下一次显示停在半透明上。
+    /// 页面不在可视树上时（<c>SidePages</c> 只挂当前那一页）等它挂上再起表：这时铺骨架的是
+    /// "停在别的页签上换条"那条路，起早了动画没有宿主。
+    /// </summary>
+    private static void SetSkeleton(FrameworkElement host, ref Storyboard? pulse, bool show)
+    {
+        host.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!show)
+        {
+            pulse?.Stop();
+            host.Opacity = 1;
+            return;
+        }
+
+        Storyboard? storyboard = pulse;
+        if (storyboard is null)
+        {
+            storyboard = pulse = BuildSkeletonPulse(host);
+
+            // 页面被 SidePages 摘下来再挂回去时（换页签来回切）动画不跟着元素回来：挂上就按可见性再起一次。
+            // 钩子只挂这一枚（跟着呼吸表一起只建一次），不随每次显示累加。
+            Storyboard once = storyboard;
+            host.Loaded += (_, _) =>
+            {
+                if (host.Visibility == Visibility.Visible)
+                {
+                    once.Begin();
+                }
+            };
+        }
+
+        if (host.IsLoaded)
+        {
+            storyboard.Begin();
+        }
+    }
+
+    private static Storyboard BuildSkeletonPulse(FrameworkElement host)
+    {
+        var fade = new DoubleAnimation
+        {
+            From = 0.55,
+            To = 1,
+            Duration = TimeSpan.FromMilliseconds(800),
+            AutoReverse = true,
+            RepeatBehavior = RepeatBehavior.Forever,
+        };
+        Storyboard.SetTarget(fade, host);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+
+        var storyboard = new Storyboard();
+        storyboard.Children.Add(fade);
+        return storyboard;
     }
 
     /// <summary>头像是网络图：取回来可能已经换到下一条了，所以对不上地址就不往画布上盖。</summary>
@@ -8108,6 +8285,9 @@ public sealed partial class MfStageControl : UserControl
         _commentTotal = -1;
         ApplyCommentTotal();
         SetCommentStatus(string.Empty);
+        _commentSkeletonFill = false;
+        CommentScroll.Opacity = 1;
+        HideCommentSkeleton();   // 换条：上一条的骨架先收，新的那一发会在 LoadCommentsAsync 里重新铺
         ApplyCommentsPreference();   // 用户手动开/关过就按记忆来；没选过就保持入口默认
         if (CommentSplit.IsPaneOpen)
         {
@@ -9636,6 +9816,7 @@ public sealed partial class MfStageControl : UserControl
         if (open)
         {
             ResetCommentScroll();
+            _ui.TryEnqueue(LogSideTabsState);   // 面板铺开这一拍把四条页签的实际状态记一行（诊断用）
             if (comments && !string.Equals(_commentFor, ItemId ?? string.Empty, StringComparison.Ordinal))
             {
                 _commentCursor = 0;
@@ -9717,6 +9898,18 @@ public sealed partial class MfStageControl : UserControl
         // 同一页再叫一遍不重演（SelectSidePage 拨页签会先让 SelectionChanged 走一遍，这里被叫两次）
         if (page != _sidePage)
         {
+            // 旧页马上要被摘下：挂在上面的骨架填充 Storyboard 不会再有 Completed，就地收尾
+            //（停表 + 收骨架 + 真内容摆回不透明），下次回来就是干净的已加载态
+            if (_commentSkeletonFill)
+            {
+                EndCommentSkeletonFill();
+            }
+
+            if (_mixSkeletonFill)
+            {
+                EndMixSkeletonFill();
+            }
+
             ShowSidePage(next, page, animate: IsLoaded);
         }
 
@@ -9747,8 +9940,12 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
-    /// 把 <paramref name="next"/> 摆成 <see cref="SidePages"/> 唯一的子元素。换 Children 这一拍才会触发
-    /// <c>ChildrenTransitions</c> 里的内容转场；被摘下来的那一页滚动器会从 0 重新量，所以离开前先记账。
+    /// 把 <paramref name="next"/> 摆成 <see cref="SidePages"/> 唯一的子元素，并按方向手摆一发滑入
+    /// （<see cref="SidePageEnter"/>：X 从 ±距离 补到 0、同时淡入）。被摘下来的那一页滚动器会从 0 重新量，
+    /// 所以离开前先记账。
+    ///
+    /// **为什么不用 ChildrenTransitions + ContentThemeTransition**：那枚系统内容转场在“跟着窗口改尺寸”
+    /// 的容器上会被重演——拖窗口时整页频闪（用户主页那边已二分确认，见 HANDOVER §157）。手摆只在换页这一拍跑。
     /// </summary>
     private void ShowSidePage(UIElement next, SidePage page, bool animate)
     {
@@ -9764,18 +9961,74 @@ public sealed partial class MfStageControl : UserControl
 
         next.Visibility = Visibility.Visible;
 
-        // 距离按面板当下的宽度取（窄了也不至于只挪几像素）；正＝从右侧滑进来，负＝从左侧。
-        // 纵向这段必须压成 0：预设自带一点向下的位移，长条面板里斜着进很别扭，这里只走横向。
-        double distance = Math.Clamp(SidePages.ActualWidth * 0.18, 24, 72);
-        SidePageTransition.VerticalOffset = 0;
-        SidePageTransition.HorizontalOffset = animate
-            ? ((int)page > (int)_sidePage ? distance : -distance)
-            : 0;   // 首帧/未上屏：只落位，不演（偏移 0 时这一发就是纯淡入）
+        SidePageEnter.Stop();
+
+        FrameworkElement? incoming = next as FrameworkElement;
+        bool slide = animate && incoming is not null && SidePages.ActualWidth > 0;
+        TranslateTransform? shift = null;
+        if (slide)
+        {
+            // 距离按面板当下的宽度取（窄了也不至于只挪几像素）；正＝从右侧滑进来，负＝从左侧。
+            double distance = Math.Clamp(SidePages.ActualWidth * 0.18, 24, 72);
+            shift = new TranslateTransform { X = (int)page > (int)_sidePage ? distance : -distance };
+            incoming!.RenderTransform = shift;
+            incoming.Opacity = 0;
+        }
+        else if (incoming is not null)
+        {
+            // 首帧 / 未上屏：只落位，不演；顺手把上一次可能留下的位移与透明度收干净
+            incoming.RenderTransform = null;
+            incoming.Opacity = 1;
+        }
 
         SidePages.Children.Clear();
         SidePages.Children.Add(next);
 
+        if (slide)
+        {
+            ShowSideClip();   // 滑入那两帧会画到面板留白与视频上：只在这一段裁
+            Storyboard.SetTarget(SidePageEnter.Children[0], shift);
+            Storyboard.SetTarget(SidePageEnter.Children[1], next);
+            SidePageEnter.Begin();
+        }
+
         RestoreSideScroll(page);
+    }
+
+    /// <summary>滑入跑完：把临时挂在页上的位移与透明度收干净（X 已到 0，摘掉不会跳）。</summary>
+    private void OnSidePageEnterCompleted(object? sender, object e)
+    {
+        SidePageEnter.Stop();
+
+        foreach (UIElement child in SidePages.Children)
+        {
+            if (child is FrameworkElement element)
+            {
+                element.Opacity = 1;
+                element.RenderTransform = null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 滑入那两帧会画到面板留白与视频上：只在这一段裁，300ms 后由 <c>_sideClipTimer</c> 摘掉。
+    /// **不要常挂**：拖窗口时每帧换一枚 RectangleGeometry 会把整棵子树反复重裁，正是频闪的老病根
+    /// （用户主页那次二分，见 HANDOVER §157）。
+    /// </summary>
+    private void ShowSideClip()
+    {
+        if (SidePages.ActualWidth <= 0 || SidePages.ActualHeight <= 0)
+        {
+            return;
+        }
+
+        SidePages.Clip = new RectangleGeometry
+        {
+            Rect = new Rect(0, 0, SidePages.ActualWidth, SidePages.ActualHeight),
+        };
+
+        _sideClipTimer.Stop();
+        _sideClipTimer.Start();
     }
 
     /// <summary>离开某一页之前记下它滚到哪了（没滚过就清掉那一笔）。</summary>
@@ -9847,6 +10100,26 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
+    /// 页签条的实际状态（诊断用）：条目数、逐条的文案/可见性/实际宽高、条本身宽高。
+    /// 只报事实，不修东西——页面出现"只剩一枚页签"时先看这一行，分清是没条目、没文案还是没 realize。
+    /// </summary>
+    private void LogSideTabsState()
+    {
+        if (SideTabs is null)
+        {
+            return;
+        }
+
+        var parts = new List<string>(SideTabs.Items.Count);
+        foreach (var item in SideTabs.Items)
+        {
+            parts.Add($"[{item.Text}|{item.Visibility}|{item.ActualWidth:F0}x{item.ActualHeight:F0}]");
+        }
+
+        MfLog.Write($"app: 页签 count={SideTabs.Items.Count} bar={SideTabs.ActualWidth:F0}x{SideTabs.ActualHeight:F0} " + string.Join(" ", parts));
+    }
+
+    /// <summary>
     /// 合集页签跟着当前条走：不在任何合集里就整枚收起（并清掉那一页的账）。
     /// 面板正停在合集页时把它叫回评论页——不能把用户留在一枚已经收起的页签上。
     /// </summary>
@@ -9865,6 +10138,7 @@ public sealed partial class MfStageControl : UserControl
         {
             _mixPanelFor = string.Empty;
             _mixRows.Clear();
+            HideMixSkeleton();
             _mixPanelTopCursor = 0;
             _mixPanelPlayText = string.Empty;
             if (_sidePage == SidePage.Mix && CommentSplit is not null && CommentSplit.IsPaneOpen)
@@ -10155,6 +10429,7 @@ public sealed partial class MfStageControl : UserControl
             MixPanelSubtitle.Text = string.Empty;
             MixStatus.Text = "这条视频不在合集里";
             MixStatus.Visibility = Visibility.Visible;
+            HideMixSkeleton();   // 不在合集里：上一本可能还挂着骨架，一起收掉
             RefreshMixCollectButton();
             return;
         }
@@ -10188,8 +10463,7 @@ public sealed partial class MfStageControl : UserControl
         _mixPanelPlayText = _mixPlayTextCache.TryGetValue(id, out string? playText) ? playText : string.Empty;
         RefreshMixHeader();
         RefreshMixCollectButton();
-        MixStatus.Text = "正在取合集…";
-        MixStatus.Visibility = Visibility.Visible;
+        ShowMixSkeleton();   // 首屏在飞：先铺骨架（原来那行「正在取合集…」由它顶替），回来再收
         _ = LoadMixRowsAsync();
         _ = LoadMixInfoAsync(id);
     }
@@ -10377,11 +10651,10 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        string id = _mixPanelFor;
         _mixPanelLoading = true;
         try
         {
-            string id = _mixPanelFor;
-
             for (int batch = 0; batch <= MixStockPages && _mixPanelHasMore; batch++)
             {
                 if (batch > 0)
@@ -10407,6 +10680,7 @@ public sealed partial class MfStageControl : UserControl
 
                 bool firstPage = _mixRows.Count == 0;
                 int oldest = int.MaxValue;
+                var fresh = new List<MixEpisodeRow>(page.Items.Count);
                 foreach (MixEpisode one in page.Items)
                 {
                     if (one.Number > 0 && one.Number < oldest)
@@ -10414,7 +10688,9 @@ public sealed partial class MfStageControl : UserControl
                         oldest = one.Number;
                     }
 
-                    _mixRows.Add(new MixEpisodeRow(one.Number, one.Card));
+                    var row = new MixEpisodeRow(one.Number, one.Card);
+                    _mixRows.Add(row);
+                    fresh.Add(row);
                 }
 
                 // 首屏的页首以「回来的最小集号」为准：服务端页边界不一定正好落在请求的 cursor 上，
@@ -10424,11 +10700,12 @@ public sealed partial class MfStageControl : UserControl
                     _mixPanelTopCursor = Math.Max(0, oldest - 1);
                 }
 
-                // 第一页一落就收掉"正在取"：后面几发是备货，不该继续挂着加载文案
+                // 第一页一落就收掉"正在取"与骨架：后面几发是备货，列表已经有内容顶着
                 if (_mixRows.Count > 0)
                 {
                     MixStatus.Text = string.Empty;
                     MixStatus.Visibility = Visibility.Collapsed;
+                    AnimateMixFill(fresh);   // 首屏这批"长成真行"；后面几发备货没有骨架在铺，只渐显
                 }
 
                 // 这一页里可能就含着正在放的那一集（从第 100 集进、第一页正好盖住）：标记在这儿落一次
@@ -10461,6 +10738,12 @@ public sealed partial class MfStageControl : UserControl
         finally
         {
             _mixPanelLoading = false;
+
+            // 这一发结束（回来 / 失败 / 空）就收骨架；只有还停在这本上才动，别把新一本的骨架收掉
+            if (string.Equals(_mixPanelFor, id, StringComparison.Ordinal) && !_mixSkeletonFill)
+            {
+                HideMixSkeleton();
+            }
         }
 
         MaybeFillMixViewport();
@@ -10702,7 +10985,7 @@ public sealed partial class MfStageControl : UserControl
 
         if (reset)
         {
-            SetCommentStatus("正在加载");
+            ShowCommentSkeleton();
         }
 
         try
@@ -10728,6 +11011,8 @@ public sealed partial class MfStageControl : UserControl
             // 评论/回复正文要把 [码] 铺成官方表情图；表没到就晚一点再铺这一页
             await emojiTask;
 
+            var fresh = new List<ViewModels.CommentRowViewModel>(page.Items.Count);
+
             foreach (CommentItem c in page.Items)
             {
                 // 服务端不记这族动作（见 API-MAP），读回来的赞态一律以本机账为准；本机没记过才用服务端的
@@ -10737,7 +11022,7 @@ public sealed partial class MfStageControl : UserControl
                     (liked, buried, digg) = (local.Liked, local.Buried, local.Digg);
                 }
 
-                CommentRows.Add(new ViewModels.CommentRowViewModel(
+                var row = new ViewModels.CommentRowViewModel(
                     c.Author.Length > 0 ? c.Author : "抖音用户",
                     c.Text,
                     CommentMeta(c.CreateTime, c.IpLabel),
@@ -10754,7 +11039,9 @@ public sealed partial class MfStageControl : UserControl
                     c.AuthorSecUid,
                     c.AuthorUid,
                     c.Mentions,
-                    c.ReplyPreview is { Count: > 0 } preview ? [.. preview.Select(static r => r.Id)] : null));
+                    c.ReplyPreview is { Count: > 0 } preview ? [.. preview.Select(static r => r.Id)] : null);
+                CommentRows.Add(row);
+                fresh.Add(row);
             }
 
             _commentFor = id;
@@ -10764,14 +11051,209 @@ public sealed partial class MfStageControl : UserControl
             ApplyPinnedCommentRow();   // 置顶那条可能正好在这一页落地
             ApplyCommentTotal();
             SetCommentStatus(CommentRows.Count == 0 ? "这条还没评论" : string.Empty);
+            AnimateCommentFill(fresh);   // 新落地的这一批逐条淡入（续页只演新那几页，不动已在屏上的）
         }
         finally
         {
             if (gen == _commentGen)
             {
                 _commentLoading = false;
+                // 有数据 / 空 / 失败 / 取数抛了：骨架一律在这一拍收掉——除非它正在"长成真卡"（那一条自己收）
+                if (!_commentSkeletonFill)
+                {
+                    HideCommentSkeleton();
+                }
+
             }
         }
+    }
+
+    /// <summary>
+    /// 评论落卡后的"填充"：**以骨架屏为底**——骨架当场按每张真卡的高度"长高/压扁"，
+    /// 同时骨架淡出、真内容淡入（<see cref="CommentFillMs"/>，EaseOut）。不是逐条往上叠的瀑布。
+    /// 续页 / 自己发的那条没有骨架在铺：只让新落的那几条淡入，已在屏上的一根手指都不碰。
+    /// 骨架行高对齐用的是一次性 <see cref="Storyboard"/>（Height 是布局属性，必须 EnableDependentAnimation）；
+    /// 演完把行高清回 Auto，下次铺骨架还是天然行高。
+    /// </summary>
+    /// <summary>
+    /// 评论落卡后的"填充"：**以骨架屏为底**——骨架按每张真卡的高度"长高/压扁"，同时骨架淡出、真内容淡入。
+    /// 不是逐条往上叠的瀑布（用户否过）。
+    /// </summary>
+    private void AnimateCommentFill(IReadOnlyList<ViewModels.CommentRowViewModel> fresh)
+    {
+        if (_tornDown || fresh.Count == 0)
+        {
+            return;
+        }
+
+        Storyboard? board = BuildSkeletonFill(
+            CommentSkeleton, CommentSkeletonList, CommentList, CommentScroll, fresh,
+            ref _commentSkeletonPulse, out bool fromSkeleton);
+
+        if (board is null)
+        {
+            if (fromSkeleton)
+            {
+                EndCommentSkeletonFill();   // 一条都没演成（量不出高度）：别把真内容按在 0 透明度上
+            }
+
+            return;
+        }
+
+        _commentFillBoard = board;
+        if (fromSkeleton)
+        {
+            _commentSkeletonFill = true;
+            board.Completed += (_, _) => EndCommentSkeletonFill();
+        }
+
+        board.Begin();
+    }
+
+    /// <summary>合集落行后的"填充"：与评论同一套（骨架长成真行 + 交叉渐显）。</summary>
+    private void AnimateMixFill(IReadOnlyList<MixEpisodeRow> fresh)
+    {
+        if (_tornDown || fresh.Count == 0)
+        {
+            return;
+        }
+
+        Storyboard? board = BuildSkeletonFill(
+            MixSkeleton, MixSkeletonList, MixList, MixScroll, fresh,
+            ref _mixSkeletonPulse, out bool fromSkeleton);
+
+        if (board is null)
+        {
+            if (fromSkeleton)
+            {
+                EndMixSkeletonFill();
+            }
+
+            return;
+        }
+
+        _mixFillBoard = board;
+        if (fromSkeleton)
+        {
+            _mixSkeletonFill = true;
+            board.Completed += (_, _) => EndMixSkeletonFill();
+        }
+
+        board.Begin();
+    }
+
+    /// <summary>
+    /// 骨架"长成真内容"（评论 / 合集共用）：骨架第 i 行的高度动画到第 i 个真条目的高度，
+    /// 同一条 Storyboard 里骨架淡出、真内容淡入；骨架没在铺（续页 / 自己发的）时只让新那几条各自渐显，
+    /// 不位移、不错开。返回的 Storyboard 由调用方存着：Height 是布局属性，默认 HoldEnd 会一直按着它，
+    /// 收尾/中断时必须 Stop 再还原（否则骨架行高会停在上一次的条目高度上）。
+    /// </summary>
+    private Storyboard? BuildSkeletonFill(
+        ScrollViewer skeleton, ItemsControl slots, ItemsControl list, FrameworkElement scroll,
+        IReadOnlyList<object> fresh, ref Storyboard? pulse, out bool fromSkeleton)
+    {
+        list.UpdateLayout();   // 非虚拟化：量这一下真条目容器就都在了
+
+        var board = new Storyboard();
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        fromSkeleton = skeleton.Visibility == Visibility.Visible && skeleton.IsLoaded;
+
+        if (!fromSkeleton)
+        {
+            int order = 0;
+            foreach (object row in fresh)
+            {
+                if (order >= CommentMorphRows)
+                {
+                    break;
+                }
+
+                if (list.ContainerFromItem(row) is FrameworkElement item)
+                {
+                    AddFade(board, item, 0, 1, ease);   // 只渐显，不位移、不错开
+                }
+
+                order++;
+            }
+
+            return board.Children.Count > 0 ? board : null;
+        }
+
+        // 骨架的呼吸表先停、透明度摆回 1（0.55↔1 的循环跟淡出打架）；真内容先按住，这一拍还没渲染，不会闪
+        pulse?.Stop();
+        skeleton.Opacity = 1;
+        scroll.Opacity = 0;
+
+        skeleton.UpdateLayout();
+        Panel? panel = slots.ItemsPanelRoot;
+        int pairs = Math.Min(fresh.Count, Math.Min(CommentMorphRows, panel?.Children.Count ?? 0));
+        for (int i = 0; i < pairs; i++)
+        {
+            if (panel!.Children[i] is not FrameworkElement slot
+                || list.ContainerFromItem(fresh[i]) is not FrameworkElement item)
+            {
+                continue;
+            }
+
+            double to = item.ActualHeight;
+            double from = slot.ActualHeight;
+            if (double.IsNaN(to) || double.IsNaN(from) || to <= 0 || Math.Abs(to - from) < 2)
+            {
+                continue;
+            }
+
+            slot.Height = from;   // 先把起点钉住，免得动画从 Auto 起跳
+            var grow = new DoubleAnimation
+            {
+                From = from,
+                To = to,
+                Duration = TimeSpan.FromMilliseconds(CommentFillMs),
+                EasingFunction = ease,
+                EnableDependentAnimation = true,
+            };
+            Storyboard.SetTarget(grow, slot);
+            Storyboard.SetTargetProperty(grow, "Height");
+            board.Children.Add(grow);
+        }
+
+        AddFade(board, skeleton, 1, 0, ease);
+        AddFade(board, scroll, 0, 1, ease);
+        return board;
+    }
+
+    private static void AddFade(Storyboard board, FrameworkElement target, double from, double to, EasingFunctionBase ease)
+    {
+        var fade = new DoubleAnimation
+        {
+            From = from,
+            To = to,
+            Duration = TimeSpan.FromMilliseconds(CommentFillMs),
+            EasingFunction = ease,
+        };
+
+        Storyboard.SetTarget(fade, target);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        board.Children.Add(fade);
+    }
+
+    /// <summary>
+    /// 骨架填充演完：收骨架（顺带 Stop 掉那条 Storyboard、把行高清回 Auto），再把真内容摆回不透明。
+    /// 淡入淡出刻意用 HoldEnd 而不是 FillBehavior.Stop：Stop 会在最后一拍把 Opacity 弹回基准值
+    ///（真列表基准是 0），会闪一下透明；收尾在同一拍里 Stop + 摆定值就不会渲染到中间态。
+    /// </summary>
+    private void EndCommentSkeletonFill()
+    {
+        _commentSkeletonFill = false;
+        HideCommentSkeleton();
+        CommentScroll.Opacity = 1;
+    }
+
+    /// <summary>合集那一份收尾：与评论同形。</summary>
+    private void EndMixSkeletonFill()
+    {
+        _mixSkeletonFill = false;
+        HideMixSkeleton();
+        MixScroll.Opacity = 1;
     }
 
     /// <summary>评论尾注：相对时间（赞数与"赞过没有"在尾注右边那颗心+数字里）。</summary>
@@ -11563,9 +12045,34 @@ public sealed partial class MfStageControl : UserControl
         CommentUserOpenRequested?.Invoke(this, new AuthorOpenEventArgs(secUid, nickname));
     }
 
-    // ── 评论区的资料卡（悬停在头像/昵称上 350ms 弹出，与直播聊天那张卡同一份内容、同一档节奏）─────────────
+    // ── 评论区的资料卡（悬停在头像/昵称上满 1 秒弹出；内容与直播聊天那张卡同一份，锚点与卡面按评论区口径）──────────
 
-    /// <summary>指针进了一级评论（含置顶的来源评论）的头像或昵称：记下"弹谁、贴着谁弹"，等悬停表到点。</summary>
+    /// <summary>
+    /// 资料卡开着时的滚轮：就地吃掉，不换台。
+    /// 视频页这只滚轮是「换台」手势——没被处理的一路冒到 ForYouPage / FollowingPage 的 HandleWheel；
+    /// 卡片开着还顺手切走视频，看起来就是「一悬停弹出卡片，滚一下就换了条」。
+    /// 卡面那一层另挂一条（见 <see cref="OnUserCardWheel"/>）：弹层是独立弹出树，事件冒不到这里。
+    /// </summary>
+    private void OnStageWheelWithUserCard(object sender, PointerRoutedEventArgs e)
+    {
+        if (_userCard is { IsOpen: true })
+        {
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>卡面上的滚轮同样吃掉：卡里没有可滚内容，不拦的话整页会拿它去换台（与音量小窗同一条规矩）。</summary>
+    private void OnUserCardWheel(object sender, PointerRoutedEventArgs e) => e.Handled = true;
+
+    /// <summary>
+    /// 骨架屏上的滚轮就地吃掉：骨架本身不滚（宿主禁滚），不拦的话这一发会一路冒到舞台 → 宿主页的
+    /// HandleWheel，把视频切走——「加载中顺手滚一下就换条」。
+    /// 骨架是列表位置上的整块占位、命中是开着的，所以指针压在骨架范围内时滚轮落不到视频那套手势上
+    /// （骨架收起后这块命中随 Visibility 一起消失，列表照常滚）。
+    /// </summary>
+    private void OnSkeletonWheel(object sender, PointerRoutedEventArgs e) => e.Handled = true;
+
+    /// <summary>指针进了一级评论（含置顶的来源评论）的头像或昵称：记下"弹谁、哪一行"，等悬停表到点。</summary>
     private void OnCommentAuthorPointerEntered(object sender, PointerRoutedEventArgs e)
     {
         if (sender is FrameworkElement { DataContext: ViewModels.CommentRowViewModel row } anchor)
@@ -11577,7 +12084,7 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>指针离开：起收卡表。移进卡片本身的那一下不算走开（卡片自己会报 PointerInside）。</summary>
     private void OnCommentAuthorPointerExited(object sender, PointerRoutedEventArgs e)
     {
-        _userCardOpenTimer.Stop();   // 还没弹就走开了：这一发直接取消（否则"停 340ms 再离开"会闪一下）
+        _userCardOpenTimer.Stop();   // 还没弹就走开了：这一发直接取消（否则"停 990ms 再离开"会闪一下）
         _userCardCloseTimer.Start();
     }
 
@@ -11592,7 +12099,8 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
-    /// 记下"要弹谁、贴着哪枚元素弹"再等悬停表到点。
+    /// 记下"要弹谁、贴在哪儿弹"再等悬停表到点。
+    /// 锚点是这一行所属的**一级评论卡**，不是悬停的那枚名字/头像：卡片才相对评论区居中（见 <see cref="UserCardPoint"/>）。
     /// 没有 sec_uid 的行压根不弹——卡片读不到资料就只剩头像和昵称，还不如让它保持安静（点的时候另有提示）。
     /// </summary>
     private void QueueUserCard(FrameworkElement anchor, string secUid, string nickname, ImageSource? avatar)
@@ -11604,13 +12112,18 @@ public sealed partial class MfStageControl : UserControl
 
         _userCardCloseTimer.Stop();
 
+        FrameworkElement card = FindOwnerCommentCard(anchor) ?? anchor;
+
         if (_userCard is { IsOpen: true } && string.Equals(_userCardSecUid, secUid, StringComparison.Ordinal))
         {
-            _userCardAnchor = anchor;   // 同一个人的另一枚元素（头像 ↔ 昵称）：卡已经开着，换个锚点就行，别再弹一遍
+            // 同一个人的另一枚元素（头像 ↔ 昵称）：卡已经开着，换个锚点就行，别再弹一遍
+            _userCardCard = card;
+            _userCardHovered = anchor;
             return;
         }
 
-        _userCardAnchor = anchor;
+        _userCardCard = card;
+        _userCardHovered = anchor;
         _userCardSecUid = secUid;
         _userCardName = nickname;
         _userCardAvatar = avatar;
@@ -11619,14 +12132,67 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
-    /// 把资料卡弹在悬停的那枚头像/昵称上：默认 Flyout 就是一张卡片（圆角、底色、投影都由系统给），
+    /// 从悬停的头像/昵称往上找这一行所属的那张一级评论卡：
+    /// DataContext 是 <see cref="ViewModels.CommentRowViewModel"/> 的最高一层（就是列表里这一行的容器），
+    /// 回复卡里往上走会先跨过回复自己的容器，最后仍旧落到同一张一级卡上。
+    /// </summary>
+    private FrameworkElement? FindOwnerCommentCard(FrameworkElement source)
+    {
+        FrameworkElement? card = null;
+        DependencyObject? node = source;
+
+        for (int depth = 0; depth < 64 && node is not null; depth++)
+        {
+            if (ReferenceEquals(node, CommentScroll))
+            {
+                break;   // 已经走出这一行：再往上就不是评论卡了
+            }
+
+            if (node is FrameworkElement { DataContext: ViewModels.CommentRowViewModel } element)
+            {
+                card = element;
+            }
+
+            node = VisualTreeHelper.GetParent(node);
+        }
+
+        return card;
+    }
+
+    /// <summary>
+    /// 资料卡的落点（相对锚卡左上角）：X 取卡宽一半 = 评论区中线，弹层水平居中；
+    /// Y 跟着真正悬停的那枚头像/昵称走（再上抬 4 留一口气），长楼里悬停楼下的回复时卡片也不会飞到整栋楼的顶上。
+    /// </summary>
+    private Point UserCardPoint(FrameworkElement card)
+    {
+        double x = card.ActualWidth / 2;
+
+        double y = 0;
+        if (_userCardHovered is { } hovered)
+        {
+            try
+            {
+                y = hovered.TransformToVisual(card).TransformPoint(new Point(0, 0)).Y;
+            }
+            catch (Exception)
+            {
+                y = 0;   // 还没布局 / 已经在树外：退回卡顶，宁可贴着卡头也别不弹
+            }
+        }
+
+        return new Point(Math.Max(0, x), Math.Max(0, y - 4));
+    }
+
+    /// <summary>
+    /// 把资料卡弹在这一行的一级评论卡上：水平居中于评论区，纵向就在悬停的那枚头像/昵称上方（见 <see cref="UserCardPoint"/>）。
+    /// 卡面跟「播放页背景板」同一档材质（底子是系统浮层那支磨砂，上面叠当前背景板那一档薄纱），
     /// 内容见 <see cref="UserHoverCard"/>。一上来只有手上现成的（头像、昵称）；抖音号 / IP 属地 / 认证 /
     /// 粉丝·获赞·作品 / 简介要读一发 <c>user/profile/other</c>，读到再填——悬停只是"看一眼"，中间态是一枚小转圈。
     /// Transient 不抢焦点：从悬停发起的浮层走默认那档会被焦点逻辑当场收掉。
     /// </summary>
     private void ShowUserCard()
     {
-        if (_tornDown || _userCardAnchor is not { } anchor || _userCardSecUid.Length == 0)
+        if (_tornDown || _userCardCard is not { } anchorCard || _userCardSecUid.Length == 0)
         {
             return;
         }
@@ -11638,8 +12204,12 @@ public sealed partial class MfStageControl : UserControl
 
         string secUid = _userCardSecUid;
         string name = _userCardName;
-        var card = new UserHoverCard(name, string.Empty, string.Format(Strings.Get("UserCard_OpenProfile"), name));
+        var card = new UserHoverCard(name, string.Empty, string.Format(Strings.Get("UserCard_OpenProfile"), name), followStageBackdrop: true);
         card.SetAvatar(_userCardAvatar);
+
+        // 卡面自己吃滚轮：弹层在独立弹出树里，舞台那层（OnStageWheelWithUserCard）收不到
+        card.Root.PointerWheelChanged += OnUserCardWheel;
+
         card.PointerInside += inside =>
         {
             if (inside)
@@ -11661,6 +12231,14 @@ public sealed partial class MfStageControl : UserControl
         {
             _userCard = new Flyout { Placement = FlyoutPlacementMode.Top, ShowMode = FlyoutShowMode.Transient };
 
+            // 卡面由内容自己画（见 UserHoverCard.BuildStageSurface）：系统浮层那圈内边距与描边让出来，
+            // 否则薄纱/描边会缩在浮层自己的框里，看着像卡里套卡。样式见 App.xaml。
+            if (Application.Current.Resources.TryGetValue("UserCardFlyoutPresenterStyle", out object? presenterStyle)
+                && presenterStyle is Style style)
+            {
+                _userCard.FlyoutPresenterStyle = style;
+            }
+
             // 代码造的弹层挂在独立顶层，不跟主窗根元素的运行期主题翻，开一次补一次
             _userCard.Opened += (_, e) => App.ApplyFlyoutTheme(_userCard, e);
         }
@@ -11672,7 +12250,19 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _userCard.Content = card.Root;
-        _userCard.ShowAt(anchor);
+
+        // 锚在整张一级评论卡上、落点取卡宽一半：弹层相对评论区居中（Position 是相对锚点的 DIP）。
+        // **ShowMode 必须在 options 里再写一次**：传了 FlyoutShowOptions 就以 options 为准，
+        // 不写等于回到 Standard——悬停发起的浮层没有焦点可接，那一套焦点/light-dismiss 会当场把卡收掉
+        // （用户实测「打开后又迅速关闭」，与音量条那条同一个坑，见 OnVolumePointerEntered）。
+        Point point = UserCardPoint(anchorCard);
+        MfLog.Write($"app: 资料卡 落点=({point.X:F0},{point.Y:F0}) 锚宽={anchorCard.ActualWidth:F0} 锚={anchorCard.GetType().Name}");
+        _userCard.ShowAt(anchorCard, new FlyoutShowOptions
+        {
+            Placement = FlyoutPlacementMode.Top,
+            Position = point,
+            ShowMode = FlyoutShowMode.Transient,
+        });
 
         _ = LoadUserCardProfileAsync(card, secUid);
     }
@@ -11726,6 +12316,10 @@ public sealed partial class MfStageControl : UserControl
         _userCardOpenTimer.Stop();
         _userCardCloseTimer.Stop();
         _userCardSecUid = string.Empty;
+
+        // 锚点一起清掉：卡片已经收了，再留着那枚元素只会挂在旧行上
+        _userCardCard = null;
+        _userCardHovered = null;
 
         // 卡片一收，还在路上的资料请求与它的结果一起作废
         _userCardVersion++;
@@ -12989,9 +13583,11 @@ public sealed partial class MfStageControl : UserControl
         string meta = "刚发的";
         if (_replyRootRow is null)
         {
-            CommentRows.Insert(0, new ViewModels.CommentRowViewModel(
+            var mine = new ViewModels.CommentRowViewModel(
                 "我", text, meta, id: cid, mine: true, authorSecUid: Douyin.Feed.MySecUid,
-                authorUid: Douyin.Feed.MyUid, mentions: mentions));
+                authorUid: Douyin.Feed.MyUid, mentions: mentions);
+            CommentRows.Insert(0, mine);
+            AnimateCommentFill([mine]);
             return;
         }
 

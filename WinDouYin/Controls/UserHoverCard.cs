@@ -33,7 +33,7 @@ internal sealed class UserHoverCard
     private readonly ProgressRing _ring;
     private readonly TextBlock _note;
 
-    public UserHoverCard(string userName, string avatarUrl, string openTip)
+    public UserHoverCard(string userName, string avatarUrl, string openTip, bool followStageBackdrop = false)
     {
         _picture = new PersonPicture
         {
@@ -169,15 +169,65 @@ internal sealed class UserHoverCard
         root.Children.Add(_stats);
         root.Children.Add(_signature);
         root.Children.Add(footer);
-        root.PointerEntered += (_, _) => PointerInside?.Invoke(true);
-        root.PointerExited += (_, _) => PointerInside?.Invoke(false);
 
-        Root = root;
+        // 卡面：评论面板那条链要跟播放页背景板同一档材质（见 BuildStageSurface）；
+        // 直播聊天那张不传这一档，仍是系统浮层原本的样子。
+        FrameworkElement surface = followStageBackdrop ? BuildStageSurface(root) : root;
+        surface.PointerEntered += (_, _) => PointerInside?.Invoke(true);
+        surface.PointerExited += (_, _) => PointerInside?.Invoke(false);
+
+        Root = surface;
 
         if (avatarUrl.Length > 0)
         {
             _ = LoadAvatarAsync(avatarUrl);
         }
+    }
+
+    /// <summary>
+    /// 卡面跟「播放页背景板」同一档（评论区那条链用；直播聊天那张不传这一档，仍是系统浮层原本的样子）。
+    /// 底下那层磨砂由 FlyoutPresenter 自己出（<c>FlyoutPresenterBackground</c> 那支 AcrylicInApp，与全仓浮层同一支），
+    /// 这里按顺序再叠：
+    /// ① <see cref="StageBackdropLayer"/>——与播放页背景板是同一个控件、读同一份设置，
+    ///    所以现在选的哪一档（磨砂薄纱 / 实底 / 纯色 / 图片）卡片上就是哪一档；
+    /// ② 一圈 1px 卡片描边（<c>UserCardSurfaceStyle</c>，见 App.xaml）；
+    /// ③ 内容区，内边距照搬系统浮层的 16,15,16,17——原来由 FlyoutPresenter 给，现在挪到这里，
+    ///    卡片外廓与改之前一样大。
+    /// 指针进出挂在整块卡面上（透明底也吃命中）：挪到卡片留白里不算离开。
+    /// </summary>
+    private static FrameworkElement BuildStageSurface(FrameworkElement content)
+    {
+        var material = new StageBackdropLayer
+        {
+            IsHitTestVisible = false,
+            CornerRadius = Radius("OverlayCornerRadius", 8),
+            Backdrop = App.Settings.StageBackdrop,
+            BackdropColor = App.Settings.StageBackdropColor,
+            BackdropImage = App.Settings.StageBackdropImageSource,
+            BackdropImageMode = App.Settings.StageBackdropImageMode,
+            BackdropTheme = App.Settings.EffectiveStageBackdropTheme,
+        };
+
+        var stroke = new Border
+        {
+            Style = Res("UserCardSurfaceStyle") as Style,
+            IsHitTestVisible = false,
+        };
+
+        var host = new Border
+        {
+            Padding = new Thickness(16, 15, 16, 17),
+            Child = content,
+        };
+
+        var surface = new Grid
+        {
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+        };
+        surface.Children.Add(material);
+        surface.Children.Add(stroke);
+        surface.Children.Add(host);
+        return surface;
     }
 
     /// <summary>卡片本体：交给 Flyout 当内容。</summary>

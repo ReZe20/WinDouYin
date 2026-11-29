@@ -31,6 +31,25 @@
             </Style>
 
             <!--
+              评论资料卡（鼠标停在评论者头像/昵称上弹的那张）的两件外套：
+              · UserCardFlyoutPresenterStyle —— 只把系统浮层自带的内边距与描边让出来：底子仍旧是
+                FlyoutPresenterBackground 那支磨砂（AcrylicInAppFillColorDefaultBrush），
+                卡面（描边/圆角/薄纱）交给内容自己画（见 Controls/UserHoverCard.cs 的 BuildStageSurface）；
+              · UserCardSurfaceStyle —— 卡面那一圈 1px 描边 + 浮层圆角，与全仓浮层/设置卡同一档系统画刷，
+                不自己调色，明暗主题靠 ThemeResource 自己翻。
+            -->
+            <Style x:Key="UserCardFlyoutPresenterStyle" TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="BorderThickness" Value="0" />
+            </Style>
+            <Style x:Key="UserCardSurfaceStyle" TargetType="Border">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
+            </Style>
+
+            <!--
               评论卡里的"人"（头像 / 昵称）专用的裸按钮：自己不画底、不占边，只剩系统模板那层悬停底色当
               "这里能点"的提示（§68 一度把这条底色整个去掉，用户否掉了——见 §69）。
               一级评论卡与回复卡共用（前者在 MfStageControl.xaml、后者在 ReplyCardControl.xaml）。
