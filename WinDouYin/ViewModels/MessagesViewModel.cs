@@ -198,15 +198,20 @@ public sealed partial class MessageRow : INotifyPropertyChanged
     /// </summary>
     private string _avatarKey = string.Empty;
 
+    /// <summary>头像地址与「读过没」分开记：位图等面板里的行真被绑定时（进视口）才建，见 <see cref="Avatar"/>。</summary>
+    private string _avatarUrl = string.Empty;
+
+    private bool _avatarStarted;
+
     public MessageRow(ImConversation conversation)
     {
         Conversation = conversation;
         _avatarKey = AvatarKeyOf(conversation.AvatarUrl);
+        _avatarUrl = conversation.AvatarUrl;
         Title = Clean(conversation.Title, "抖音用户");
         Nickname = conversation.Nickname.ReplaceLineEndings(" ");
         Preview = Clean(conversation.Preview, "暂无消息");
         TimeText = FormatTime(conversation.LastTimeMs);
-        Avatar = ImageOf(conversation.AvatarUrl);
         Initials = Title[..1];
         Unread = conversation.Unread;
         UnreadText = FormatUnread(Unread);
@@ -276,7 +281,24 @@ public sealed partial class MessageRow : INotifyPropertyChanged
 
     public string Initials { get; private set; }
 
-    public ImageSource? Avatar { get; private set; }
+    public ImageSource? Avatar
+    {
+        get
+        {
+            // 懒解：模板（x:Bind OneWay）在行真正进视口时才读这一格，也只有这时才建位图。
+            // 冷开面板时几十行一次性 new 出几十枚 BitmapImage、几十个后台解密任务，最后那几十发
+            // SetSourceAsync 全续在 UI 线程上——那一下就是开面板的卡顿。读一次就记住，幂等。
+            if (!_avatarStarted)
+            {
+                _avatarStarted = true;
+                _avatar = ImageOf(_avatarUrl);
+            }
+
+            return _avatar;
+        }
+    }
+
+    private ImageSource? _avatar;
 
     /// <summary>这个会话的真未读（badge − 已读掉的 badge，服务端那本账）。</summary>
     public int Unread { get; private set; }
@@ -341,7 +363,9 @@ public sealed partial class MessageRow : INotifyPropertyChanged
         if (!string.Equals(avatarKey, _avatarKey, StringComparison.Ordinal))
         {
             _avatarKey = avatarKey;
-            Avatar = ImageOf(fresh.AvatarUrl);
+            _avatarUrl = fresh.AvatarUrl;
+            // 这一行已经从视口里读过一次才跟着换；还没读过的留给 Avatar 的懒解。
+            _avatar = _avatarStarted ? ImageOf(_avatarUrl) : null;
             Notify(nameof(Avatar));
         }
 
@@ -2248,9 +2272,24 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     {
         ChatSessionScope? session = _chatSession;
         _chatSession = null;
-        session?.Dispose();
         _chatRefreshGen++;
         _groupMembersGen++;
+        if (session is not null)
+        {
+            // Cancel/Dispose 会在调用线程上同步跑完所有登记回调——里面可能有在飞 HTTP 请求的中止
+            // （实测一次返回按下去卡 141ms 全记在 EndSession 这一段），整段挪线程池，UI 那拍不等它。
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    session.Dispose();
+                }
+                catch
+                {
+                    // 收尾失败不影响界面：这一代已经作废，回来的东西一律被代数挡掉
+                }
+            });
+        }
     }
 
     private bool ChatSessionCurrent(int version, string conversationId) =>
@@ -2307,8 +2346,10 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <summary>
     /// 首屏只铺最新这一小段，更早的本地行由界面按固定间隔分批放行（见 RevealOlderChatRowsAsync）。
     /// Re 那种 50 条里一半是图/动画表情，一次性 realize 50 个容器就是进会话卡顿的主因。
+    /// 2026-11-29 真机：10 行首帧要 219ms、UI 停顿 281ms（逐行 prepared 78→125ms，measure/arrange 再吃掉余下），
+    /// 而第 2 次进同一会话是 0ms——纯粹是首建成本；降到 6 行把它摊给 50ms 一拍的填充。
     /// </summary>
-    private const int ChatInitialRowCount = 10;
+    private const int ChatInitialRowCount = 6;
 
     /// <summary>_chatMessages 里前多少条暂时不上屏（窗口左端）。0 = 全量显示。</summary>
     private int _chatRenderStart;
@@ -3060,7 +3101,10 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             }
 
             MergeChatTimes();
-            NotifyChatState();
+            // 这里不再抬 NotifyChatState：这一发只改了 _chatRenderStart，界面上没有一条绑定读它
+            // （CanLoadOlder 只在代码里用）。整组 25 条 PropertyChanged 里有 ChatVisibility /
+            // ChatPageVisibility 两条，MessagesPanel 收到会跑 ApplyDetachedMode 重摆一次
+            // RightSplit 的 DisplayMode / OpenPaneLength——50ms 一拍的填充里就是白白的布局抖动。
             App.Log($"MSG 历史填充 · +{added.Count} 条 · 后台 {Environment.TickCount64 - startedAt}ms");
             return _chatRenderStart > 0;
         }
@@ -4831,6 +4875,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _chatUsers.Clear();
         _chatContacts.Clear();
         ClearGroupMembers();
+        _chatStateCache.Clear();
         ChatRows.Clear();
         _chatRenderStart = 0;
         _chatRenderFromOlderPage = false;
@@ -5223,7 +5268,12 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
         try
         {
-            _stickers = await (_stickerTask ??= Douyin.Feed.ImStickersAsync(force: false, CancellationToken.None));
+            // 与 EmojiList / 收藏同一条口径：取数层没有 ConfigureAwait(false)，直接 await 会让
+            // 「签名 + 整页 JSON 解析」续在开面板那一拍的 UI 线程上（f7496ac 那轮漏掉了这一处：
+            // 它写成 _stickerTask ??= 的嵌套形式，按 await Douyin.Feed 搜不到）。
+            Task<IReadOnlyList<ImSticker>> task = _stickerTask ??=
+                Task.Run(() => Douyin.Feed.ImStickersAsync(force: false, CancellationToken.None));
+            _stickers = await task;
             AddStickerCatalog(_stickers);
             return _stickers;
         }
@@ -7061,7 +7111,10 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
         try
         {
-            await Douyin.Feed.StartImPushAsync(CancellationToken.None);
+            // StartImPushAsync 首发要 EnsureMyIdentityAsync（user/profile/self）并解回包；取数层
+            // 没有 ConfigureAwait(false)，直接 await 会把这一发网络与解析续在 UI 线程上。推送
+            // 本来就只是加速档，整段挪线程池对语义没有影响（事件回调本来就在后台线程抬）。
+            await Task.Run(() => Douyin.Feed.StartImPushAsync(CancellationToken.None));
         }
         catch
         {
@@ -8366,22 +8419,45 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         Notify(nameof(ChatLoadingVisibility));
         Notify(nameof(ChatStatusVisibility));
         Notify(nameof(CanLoadOlder));
-        Notify(nameof(ChatTitle));
-        Notify(nameof(ChatStreak));
-        Notify(nameof(ChatStreakVisibility));
-        Notify(nameof(ChatTitleMaxWidth));
-        Notify(nameof(ChatInitials));
-        Notify(nameof(ChatAvatar));
-        Notify(nameof(ChatMoreVisibility));
-        Notify(nameof(ChatGroupMemberCountText));
-        Notify(nameof(ChatGroupIdText));
-        Notify(nameof(ChatGroupIdVisibility));
-        Notify(nameof(ChatGroupRecentText));
-        Notify(nameof(ChatGroupRecentVisibility));
-        NotifyGroupMemberState();
+
+        // 页头 / 群资料页的绑定：一条通知就要 15~78ms（PersonPicture 与群页文本重排，2026-11-29 实测），
+        // 而它们只在有会话时才看得见——关会话（_chat == null）这一整块直接不通知；
+        // 就算有会话，也只在值真变了才发，省掉重复失效。
+        if (_chat is not null)
+        {
+            NotifyIfChanged(nameof(ChatTitle), ChatTitle);
+            NotifyIfChanged(nameof(ChatStreak), ChatStreak);
+            NotifyIfChanged(nameof(ChatStreakVisibility), ChatStreakVisibility);
+            NotifyIfChanged(nameof(ChatTitleMaxWidth), ChatTitleMaxWidth);
+            NotifyIfChanged(nameof(ChatInitials), ChatInitials);
+            NotifyIfChanged(nameof(ChatAvatar), ChatAvatar);
+            NotifyIfChanged(nameof(ChatMoreVisibility), ChatMoreVisibility);
+            NotifyIfChanged(nameof(ChatGroupMemberCountText), ChatGroupMemberCountText);
+            NotifyIfChanged(nameof(ChatGroupIdText), ChatGroupIdText);
+            NotifyIfChanged(nameof(ChatGroupIdVisibility), ChatGroupIdVisibility);
+            NotifyIfChanged(nameof(ChatGroupRecentText), ChatGroupRecentText);
+            NotifyIfChanged(nameof(ChatGroupRecentVisibility), ChatGroupRecentVisibility);
+            NotifyGroupMemberState();
+        }
+
         Notify(nameof(ChatStatus));
         Notify(nameof(SendStatus));
         Notify(nameof(SendStatusVisibility));
+    }
+
+    /// <summary>页头那批属性的上一版值；值没变就不发通知（每条通知都要重新量页头，很贵）。</summary>
+    private readonly Dictionary<string, object?> _chatStateCache = [];
+
+    private void NotifyIfChanged(string name, object? value)
+    {
+        if (_chatStateCache.TryGetValue(name, out object? old)
+            && Equals(old, value))
+        {
+            return;
+        }
+
+        _chatStateCache[name] = value;
+        Notify(name);
     }
 
     private void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
