@@ -71,6 +71,24 @@
             <Setter Property="CornerRadius" Value="8" />
             <Setter Property="Padding" Value="16,12,16,12" />
         </Style>
+
+        <!-- 换页滑入：新页横向补进 + 淡入。目标由代码在 Begin 前用 Storyboard.SetTarget 指定
+             （第一枚＝那页自己的 TranslateTransform、第二枚＝那一页），起点 X 也由代码先摆好，
+             这里只写"补到 0 / 淡到 1"（与用户主页 ListSlideIn 同一套写法）。
+             **不再用 ChildrenTransitions + ContentThemeTransition**：那枚内容转场在"会跟着窗口改尺寸"
+             的容器上会被重演——拖窗口时整页频闪（用户主页那边已二分确认，见 HANDOVER §157）。 -->
+        <Storyboard x:Name="SidePageEnter">
+            <DoubleAnimation Storyboard.TargetProperty="X" To="0" Duration="0:0:0.22">
+                <DoubleAnimation.EasingFunction>
+                    <CubicEase EasingMode="EaseOut" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.22">
+                <DoubleAnimation.EasingFunction>
+                    <CubicEase EasingMode="EaseOut" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+        </Storyboard>
     </UserControl.Resources>
 
     <!-- Background 用 Transparent 而非 null：视觉上不铺黑底，但保证空白区域仍能命中测试，鼠标移动才能唤出底部面板 -->
@@ -111,15 +129,25 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
+                            <!-- 四页签：评论 / 详情 / AI抖音 **固定常驻**（不随视频增删），
+                                 只有合集那枚跟着当前条走——不在任何合集里就收起来（收放带动画，
+                                 见 SetMixTabVisible；不再是 Visibility 直切）。 -->
+                            <!-- 横向必须 Stretch：SelectorBar 默认 HorizontalAlignment=Left，宽度取
+                                 ItemsView 的期望宽；这块面板是从 0 宽展开的，首测时 ItemsView 只 realize 第一项，
+                                 条宽就锁死在一项上，后面几项永远不 realize（用户截图里只剩「评论」就是这个）。
+                                 拉满星号列后视口 = 整列宽，四项都会 realize；条目本身仍靠左排，观感不变。 -->
                             <SelectorBar x:Name="SideTabs"
+                                         HorizontalAlignment="Stretch"
                                          SelectionChanged="OnSideTabChanged">
                                 <SelectorBarItem x:Name="CommentsTab"
                                                  x:Uid="MfStage_SideTabComments"
                                                  IsSelected="True" />
                                 <SelectorBarItem x:Name="DetailTab"
-                                                 x:Uid="MfStage_SideTabDetail" />
+                                                 x:Uid="MfStage_SideTabDetail"
+                                                 Visibility="Visible" />
                                 <SelectorBarItem x:Name="AiTab"
-                                                 x:Uid="MfStage_SideTabAi" />
+                                                 x:Uid="MfStage_SideTabAi"
+                                                 Visibility="Visible" />
                                 <SelectorBarItem x:Name="MixTab"
                                                  x:Uid="MfStage_SideTabMix"
                                                  Visibility="Collapsed" />
@@ -139,19 +167,11 @@
                              （展开/点赞都没进 handler），虚拟化这一轮先回滚，等功能恢复后用别的容器再做。
                              卡内回复区也仍是 ItemsControl。 -->
                         <!-- 四页共用这一块宿主：SidePages 里始终只挂当前这一页（换页＝换 Children）。
-                             动画交给系统的内容转场预设（ContentThemeTransition，挂在 ChildrenTransitions 上）：
-                             新页从 HorizontalOffset 指的那一侧滑进来并淡入——这就是官方给"容器不动、
-                             里面的内容换一页"场景的预设（主从视图的右半边）。四页仍是本文件里的具名元素，
-                             代码按名字直接拿，没为动画另造 Page/Frame。 -->
+                             滑入动画**手摆**（SidePageEnter，见 ShowSidePage）：新页从 ±距离 补到 0、同时淡入。
+                             不用 ChildrenTransitions 里的 ContentThemeTransition——那枚在跟着窗口改尺寸的
+                             容器上会被重演，拖窗口时整页频闪（用户主页那边已二分确认，见 HANDOVER §157）。
+                             四页仍是本文件里的具名元素，代码按名字直接拿，没为动画另造 Page/Frame。 -->
                         <Grid x:Name="SidePages" Grid.Row="1">
-                            <Grid.ChildrenTransitions>
-                                <TransitionCollection>
-                                    <!-- VerticalOffset 必须显式压成 0：这枚预设自带一段纵向位移，
-                                         不压的话新页是"从侧下方"斜着进来的——面板又窄又长，斜进很别扭，
-                                         这里只要横向滑。方向每次换页由代码摆 HorizontalOffset。 -->
-                                    <ContentThemeTransition x:Name="SidePageTransition" VerticalOffset="0" />
-                                </TransitionCollection>
-                            </Grid.ChildrenTransitions>
 
                             <!-- 评论页：列表（*）+ 输入（Auto）两行，与拆开前同形 -->
                             <Grid x:Name="CommentsPage" RowSpacing="12">
@@ -168,7 +188,10 @@
                                     VerticalScrollMode="Auto"
                                     ZoomMode="Disabled"
                                     ViewChanged="OnCommentScrollChanged">
-                            <ItemsControl ItemsSource="{x:Bind CommentRows}"
+                            <!-- 落卡后的"填充"动画由代码手摆（AnimateCommentFill）：官方入口转场没有时长/错开可调，
+                                 系统那套时长写死且偏快，用户原话"过快，观感上像闪现"。 -->
+                            <ItemsControl x:Name="CommentList"
+                                          ItemsSource="{x:Bind CommentRows}"
                                           Margin="0,0,4,0">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:CommentRowViewModel">
@@ -457,6 +480,75 @@
                                    TextWrapping="Wrap"
                                    IsHitTestVisible="False"
                                    Visibility="Collapsed" />
+
+                        <!-- 评论加载骨架屏：首屏（开面板 / 换条）那一发在飞的时候垫在列表位置上，回来就整层收掉
+                             （起停见 SetCommentSkeleton）。版式照一级评论卡：圆头像 + 三行正文 + 一排动作位，
+                             底色只用主题三级字色的低透明，不自己调色；呼吸与精选页 / 直播宫格同一拍（0.55↔1、800ms）。
+                             外面套一层禁滚 ScrollViewer：只借它把超出列表高度的那几行裁掉，骨架本身不用滚。 -->
+                        <!-- Background 用 Transparent 而非 null：卡片之间那 8px 缝与末行以下的空白也要吃命中，
+                             滚轮压在骨架的任何一处都就地吃掉（见 OnSkeletonWheel）。 -->
+                        <ScrollViewer x:Name="CommentSkeleton"
+                                      Background="Transparent"
+                                      VerticalScrollMode="Disabled"
+                                      VerticalScrollBarVisibility="Hidden"
+                                      HorizontalScrollMode="Disabled"
+                                      HorizontalScrollBarVisibility="Hidden"
+                                      PointerWheelChanged="OnSkeletonWheel"
+                                      Visibility="Collapsed">
+                            <ItemsControl x:Name="CommentSkeletonList"
+                                          ItemsSource="{x:Bind CommentSkeletonSlots}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource CommentCardStyle}"
+                                                Padding="12"
+                                                Margin="0,0,4,8">
+                                            <Grid ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Ellipse Width="36"
+                                                         Height="36"
+                                                         VerticalAlignment="Top"
+                                                         Fill="{ThemeResource TextFillColorTertiaryBrush}"
+                                                         Opacity="0.35" />
+                                                <StackPanel Grid.Column="1" Spacing="8">
+                                                    <Border Height="10"
+                                                            Width="88"
+                                                            HorizontalAlignment="Left"
+                                                            CornerRadius="4"
+                                                            Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                                            Opacity="0.5" />
+                                                    <Border Height="10"
+                                                            CornerRadius="4"
+                                                            Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                                            Opacity="0.35" />
+                                                    <Border Height="10"
+                                                            Width="212"
+                                                            HorizontalAlignment="Left"
+                                                            CornerRadius="4"
+                                                            Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                                            Opacity="0.35" />
+                                                    <StackPanel Orientation="Horizontal"
+                                                                Spacing="14"
+                                                                Margin="0,6,0,2">
+                                                        <Border Height="10" Width="32" CornerRadius="4"
+                                                                Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                Opacity="0.3" />
+                                                        <Border Height="10" Width="32" CornerRadius="4"
+                                                                Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                Opacity="0.3" />
+                                                        <Border Height="10" Width="32" CornerRadius="4"
+                                                                Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                Opacity="0.3" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
                         </Grid>
 
                         <!-- 尾：发评论（Enter 或点"发送"）。输入框与弹幕那格一样用 RichEditBox——
@@ -763,7 +855,8 @@
                                               ViewChanged="OnMixScrollChanged">
                                     <!-- 右侧 6px 留给滚动条（落在 ScrollViewer 的 Padding 上）：条的浮层就压在内容右缘，
                                          不留这一截行底/悬停色会被它压住 -->
-                                    <ItemsControl ItemsSource="{x:Bind MixRows}">
+                                    <ItemsControl x:Name="MixList"
+                                                  ItemsSource="{x:Bind MixRows}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="controls:MixEpisodeRow">
                                                 <Button Style="{StaticResource SubtleButtonStyle}"
@@ -873,6 +966,58 @@
                                            TextWrapping="Wrap"
                                            IsHitTestVisible="False"
                                            Visibility="Collapsed" />
+
+                                <!-- 合集加载骨架屏：与真列表同一块区域、同一份行度量（封面 104×58、四周 8 边距），
+                                     首屏回来就整层收掉（起停见 SetMixSkeleton）。呼吸与评论那条、精选页同一拍。 -->
+                                <ScrollViewer x:Name="MixSkeleton"
+                                              Background="Transparent"
+                                              Padding="0,0,6,0"
+                                              VerticalScrollMode="Disabled"
+                                              VerticalScrollBarVisibility="Hidden"
+                                              HorizontalScrollMode="Disabled"
+                                              HorizontalScrollBarVisibility="Hidden"
+                                              PointerWheelChanged="OnSkeletonWheel"
+                                              Visibility="Collapsed">
+                                    <ItemsControl x:Name="MixSkeletonList"
+                                                  ItemsSource="{x:Bind MixSkeletonSlots}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <!-- 行高 58 + 上下 8/10 = 76，与真行同高（骨架一次铺满、由宿主裁，行数不按尺寸算） -->
+                                                <Grid Margin="8,8,8,10" Height="58" ColumnSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Width="104"
+                                                            Height="58"
+                                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                            Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                                            Opacity="0.3" />
+                                                    <StackPanel Grid.Column="1"
+                                                                Spacing="6"
+                                                                VerticalAlignment="Center">
+                                                        <Border Height="9"
+                                                                Width="46"
+                                                                HorizontalAlignment="Left"
+                                                                CornerRadius="4"
+                                                                Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                Opacity="0.4" />
+                                                        <Border Height="11"
+                                                                CornerRadius="4"
+                                                                Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                Opacity="0.35" />
+                                                        <Border Height="11"
+                                                                Width="150"
+                                                                HorizontalAlignment="Left"
+                                                                CornerRadius="4"
+                                                                Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                Opacity="0.35" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
                             </Grid>
                         </Grid>
 

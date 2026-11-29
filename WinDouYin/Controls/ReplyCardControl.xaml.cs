@@ -36,7 +36,7 @@ public sealed partial class ReplyCardControl : UserControl
     /// <summary>点了正文里的 @提及：把被提及人的 sec_uid / 昵称抛给宿主（子卡逐层往上传）。</summary>
     public event EventHandler<MentionTappedEventArgs>? MentionTapped;
 
-    /// <summary>指针进了头像/昵称：宿主拿它排"停够时间才弹"的那张资料卡（锚点是真正悬停的那枚元素）。</summary>
+    /// <summary>指针进了头像/昵称：宿主拿它排"停够时间才弹"的那张资料卡（卡片锚在整张一级评论卡上，这枚元素只定纵向位置）。</summary>
     public event EventHandler<AuthorHoverEventArgs>? AuthorPointerEntered;
 
     /// <summary>指针离开头像/昵称：宿主起收卡表（移进卡片本身不算离开，那一段由卡片自己报）。</summary>
@@ -229,7 +229,7 @@ public sealed partial class ReplyCardControl : UserControl
         public string Nickname { get; } = nickname;
     }
 
-    /// <summary>指针进出卡里的头像/昵称：行 + 真正悬停的那枚元素（宿主的资料卡贴着它弹）。</summary>
+    /// <summary>指针进出卡里的头像/昵称：行 + 真正悬停的那枚元素（宿主的资料卡按它定纵向位置）。</summary>
     public sealed class AuthorHoverEventArgs(CommentReplyRowViewModel row, FrameworkElement anchor) : EventArgs
     {
         public CommentReplyRowViewModel Row { get; } = row;
