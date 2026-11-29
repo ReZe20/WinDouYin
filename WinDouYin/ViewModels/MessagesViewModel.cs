@@ -3476,9 +3476,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
             // 跨过零点就绕开那两分钟缓存：缓存里那版火花还是昨天的。
             // 首次装载（_streakDate 还没记过）不强制：启动那发预取已经刚拉过一版，别把 1MB 再来一遍。
-            IReadOnlyList<ImConversation> list = await Douyin.Feed.ImConversationsAsync(
+            IReadOnlyList<ImConversation> list = await Task.Run(() => Douyin.Feed.ImConversationsAsync(
                 force: _streakDate != DateOnly.MinValue && _streakDate != DateOnly.FromDateTime(DateTime.Now),
-                CancellationToken.None);
+                CancellationToken.None));
             if (WorkStale(gen, "会话列表", startedAt))
             {
                 return;   // finally 照旧把灯关掉，重开时重新拉
@@ -3526,8 +3526,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         {
             // 不做"在飞就跳过"：换号时上一发会被 _dataGen 作废，跳过反而让新号一直等不到数。
             // 连着的两发由 Feed 的 _imLock 串行、两分钟缓存去重，不会多发网络。
-            IReadOnlyList<ImConversation> list = await Douyin.Feed.ImConversationsAsync(
-                force: false, CancellationToken.None);
+            IReadOnlyList<ImConversation> list = await Task.Run(() => Douyin.Feed.ImConversationsAsync(
+                force: false, CancellationToken.None));
             if (gen != _dataGen || _panelOpen)
             {
                 return;
@@ -3572,8 +3572,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
         try
         {
-            IReadOnlyList<ImConversation> list = await Douyin.Feed.ImConversationsAsync(
-                force: force, CancellationToken.None);
+            IReadOnlyList<ImConversation> list = await Task.Run(() => Douyin.Feed.ImConversationsAsync(
+                force: force, CancellationToken.None));
             if (gen != _paneGen)
             {
                 return;
@@ -3885,7 +3885,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         try
         {
             IReadOnlyList<ImMember> members =
-                await Douyin.Feed.ImGroupMembersAsync(chat, ChatToken);
+                await Task.Run(() => Douyin.Feed.ImGroupMembersAsync(chat, ChatToken));
             if (gen != _groupMembersGen
                 || _chat is null
                 || !string.Equals(_chat.Id, chat.Id, StringComparison.Ordinal))
@@ -4410,8 +4410,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         long startedAt = Environment.TickCount64;
         try
         {
-            ImMessagePage page = await Douyin.Feed.ImMessagesAsync(
-                chat, anchorSortUs + 10_000, session.Token);
+            ImMessagePage page = await Task.Run(() => Douyin.Feed.ImMessagesAsync(
+                chat, anchorSortUs + 10_000, session.Token));
             if (WorkStale(gen, "锚点定位", startedAt)
                 || refreshGen != _chatRefreshGen
                 || !ChatSessionCurrent(session.Version, conversationId))
@@ -4584,7 +4584,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         IReadOnlyList<ImReadIndex> items;
         try
         {
-            items = await Douyin.Feed.ImReadIndicesAsync(chat, CancellationToken.None);
+            items = await Task.Run(() => Douyin.Feed.ImReadIndicesAsync(chat, CancellationToken.None));
         }
         catch (Exception ex)
         {
@@ -4928,7 +4928,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         int added = 0;
         try
         {
-            ImMessagePage page = await Douyin.Feed.ImMessagesAsync(_chat, _olderCursor, session.Token);
+            ImMessagePage page = await Task.Run(() => Douyin.Feed.ImMessagesAsync(_chat, _olderCursor, session.Token));
             if (!ChatSessionCurrent(session.Version, _chat.Id))
             {
                 return 0;
@@ -5197,7 +5197,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     {
         try
         {
-            IReadOnlyList<EmojiItem> list = await Douyin.Feed.EmojiListAsync(CancellationToken.None);
+            IReadOnlyList<EmojiItem> list = await Task.Run(() => Douyin.Feed.EmojiListAsync(CancellationToken.None));
             EmojiCatalog.Set(list);
         }
         catch
@@ -5208,7 +5208,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
     private static async Task<IReadOnlyList<EmojiItem>> LoadEmojisAsync()
     {
-        IReadOnlyList<EmojiItem> list = await Douyin.Feed.EmojiListAsync(CancellationToken.None);
+        IReadOnlyList<EmojiItem> list = await Task.Run(() => Douyin.Feed.EmojiListAsync(CancellationToken.None));
         EmojiCatalog.Set(list);
         return EmojiCatalog.List;
     }
@@ -5244,7 +5244,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     {
         try
         {
-            AddStickerCatalog(await Douyin.Feed.ImFavoriteStickersAsync(force: false, CancellationToken.None));
+            AddStickerCatalog(await Task.Run(() => Douyin.Feed.ImFavoriteStickersAsync(force: false, CancellationToken.None)));
         }
         catch
         {
@@ -5368,7 +5368,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
                 case StickerSource.Favorite:
                     IReadOnlyList<ImSticker> favorites =
-                        await Douyin.Feed.ImFavoriteStickersAsync(force: false, CancellationToken.None);
+                        await Task.Run(() => Douyin.Feed.ImFavoriteStickersAsync(force: false, CancellationToken.None));
                     FillStickerItems(favorites, allFavorite: true);
                     if (_stickerItems.Count == 0)
                     {
@@ -5429,8 +5429,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         try
         {
             int seq = _searchSeq;   // 这一发续的是"当时那一页搜索"；中途又被提交了新词就该整页作废
-            ImStickerPage page = await Douyin.Feed.ImSearchStickersAsync(
-                _searchKeyword, _searchCursor, _chat?.Id ?? string.Empty, CancellationToken.None);
+            ImStickerPage page = await Task.Run(() => Douyin.Feed.ImSearchStickersAsync(
+                _searchKeyword, _searchCursor, _chat?.Id ?? string.Empty, CancellationToken.None));
             if (seq != _searchSeq)
             {
                 return;
@@ -6017,8 +6017,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         // 自己起的名字服务端根本不知道，所以本机那一叠先摆上，再问官方、按 id 去重（同一枚不会摆两遍）
         FillStickerItems(LocalNamedStickers(_searchKeyword), allFavorite: false);
 
-        ImStickerPage page = await Douyin.Feed.ImSearchStickersAsync(
-            _searchKeyword, 0, _chat?.Id ?? string.Empty, CancellationToken.None);
+        ImStickerPage page = await Task.Run(() => Douyin.Feed.ImSearchStickersAsync(
+            _searchKeyword, 0, _chat?.Id ?? string.Empty, CancellationToken.None));
         if (seq != _searchSeq)
         {
             return;   // 已经又提交了一发，这一发过时
@@ -6169,7 +6169,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             long before = chat.LastSortUs > 0
                 ? chat.LastSortUs + 10_000
                 : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000 + 10_000;
-            ImMessagePage page = await Douyin.Feed.ImMessagesAsync(chat, before, session.Token);
+            ImMessagePage page = await Task.Run(() => Douyin.Feed.ImMessagesAsync(chat, before, session.Token));
             if (WorkStale(gen, "聊天首屏补洞", startedAt)
                 || refreshGen != _chatRefreshGen
                 || !ChatSessionCurrent(session.Version, chat.Id))
@@ -6376,7 +6376,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                     ? chat.LastSortUs + 10_000
                     : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000
                 : _olderCursor;
-            ImMessagePage page = await Douyin.Feed.ImMessagesAsync(chat, before, session.Token);
+            ImMessagePage page = await Task.Run(() => Douyin.Feed.ImMessagesAsync(chat, before, session.Token));
             if (WorkStale(gen, first ? "聊天记录首屏" : "翻更早", startedAt)
                 || !ChatSessionCurrent(session.Version, chat.Id))
             {
@@ -6521,8 +6521,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         try
         {
             // 游标取"现在 +10ms"（微秒）：拿到的就是最新一页，跟首次打开同一口径
-            ImMessagePage page = await Douyin.Feed.ImMessagesAsync(
-                chat, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000 + 10_000, session.Token);
+            ImMessagePage page = await Task.Run(() => Douyin.Feed.ImMessagesAsync(
+                chat, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000 + 10_000, session.Token));
             if (WorkStale(gen, "聊天轮询", startedAt)
                 || !ChatSessionCurrent(session.Version, chat.Id))
             {
@@ -6634,7 +6634,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         try
         {
             IReadOnlyList<ImConversation> list =
-                await Douyin.Feed.ImConversationsAsync(force: true, CancellationToken.None);
+                await Task.Run(() => Douyin.Feed.ImConversationsAsync(force: true, CancellationToken.None));
             if (WorkStale(gen, "会话列表轮询", startedAt))
             {
                 return;
@@ -6946,7 +6946,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         try
         {
             IReadOnlyList<ImConversation> list =
-                await Douyin.Feed.ImConversationsAsync(force: true, CancellationToken.None);
+                await Task.Run(() => Douyin.Feed.ImConversationsAsync(force: true, CancellationToken.None));
             if (WorkStale(gen, "火花刷新", startedAt))
             {
                 return;

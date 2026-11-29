@@ -134,13 +134,13 @@ public sealed partial class SeriesRow : INotifyPropertyChanged
         {
             if (AwemeId.Length > 0)
             {
-                VideoCard? card = await Douyin.Feed.VideoDetailAsync(AwemeId, CancellationToken.None);
+                VideoCard? card = await Task.Run(() => Douyin.Feed.VideoDetailAsync(AwemeId, CancellationToken.None));
                 Preview = card is { Play.Length: > 0 } ? card.Play : string.Empty;
             }
             else
             {
-                PlayletEpisodePage page = await Douyin.Feed.PlayletEpisodesAsync(
-                    SeriesId, 0, 1, CancellationToken.None);
+                PlayletEpisodePage page = await Task.Run(() => Douyin.Feed.PlayletEpisodesAsync(
+                    SeriesId, 0, 1, CancellationToken.None));
                 Preview = page.Items.Count > 0 ? page.Items[0].Card.Play : string.Empty;
             }
         }

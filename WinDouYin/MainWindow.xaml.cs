@@ -2283,7 +2283,7 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            (WinDouYin.Contracts.VideoCard? card, bool takenDown) = await Douyin.Feed.VideoDetailProbeAsync(e.VideoId, CancellationToken.None);
+            (WinDouYin.Contracts.VideoCard? card, bool takenDown) = await Task.Run(() => Douyin.Feed.VideoDetailProbeAsync(e.VideoId, CancellationToken.None));
             if (takenDown)
             {
                 // 下架/不存在：multi/aweme/detail 只回一个空数组。进详情页照样能看来源评论，视频位置放占位。
@@ -2339,7 +2339,7 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            (WinDouYin.Contracts.VideoCard? card, bool takenDown) = await Douyin.Feed.VideoDetailProbeAsync(videoId, CancellationToken.None);
+            (WinDouYin.Contracts.VideoCard? card, bool takenDown) = await Task.Run(() => Douyin.Feed.VideoDetailProbeAsync(videoId, CancellationToken.None));
             if (takenDown)
             {
                 var args = new SharedVideoArgs(VideoEntry.TakenDown(videoId), review)

@@ -952,7 +952,7 @@ public sealed partial class AiViewModel : INotifyPropertyChanged
             long cursor = DateTimeOffset.Now.ToUnixTimeMilliseconds();
             for (int page = 0; page < AiHistoryMaxPages; page++)
             {
-                AiHistoryPage result = await Douyin.Feed.AiHistoryAsync(cursor, AiHistoryPageSize);
+                AiHistoryPage result = await Task.Run(() => Douyin.Feed.AiHistoryAsync(cursor, AiHistoryPageSize));
                 rounds.AddRange(result.Rounds);
                 if (!result.HasMore || result.Rounds.Count == 0 ||
                     result.OldestTs <= 0 || result.OldestTs >= cursor)
@@ -1364,7 +1364,7 @@ public sealed partial class AiViewModel : INotifyPropertyChanged
 
         try
         {
-            (VideoCard? card, bool takenDown) = await Douyin.Feed.VideoDetailProbeAsync(awemeId, CancellationToken.None);
+            (VideoCard? card, bool takenDown) = await Task.Run(() => Douyin.Feed.VideoDetailProbeAsync(awemeId, CancellationToken.None));
             string play = takenDown || card is null ? string.Empty : card.Play;
             if (play.Length > 0)
             {
@@ -1390,7 +1390,7 @@ public sealed partial class AiViewModel : INotifyPropertyChanged
         _promptsLoading = true;
         try
         {
-            IReadOnlyList<AiPrompt> items = await Douyin.Feed.AiPromptsAsync();
+            IReadOnlyList<AiPrompt> items = await Task.Run(() => Douyin.Feed.AiPromptsAsync());
             if (items.Count == 0)
             {
                 items = FallbackPrompts();

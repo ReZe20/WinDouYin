@@ -195,7 +195,7 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
 
         try
         {
-            FamiliarFeedPage page = await Douyin.Feed.FamiliarFeedAsync(0, 0, ct);
+            FamiliarFeedPage page = await Task.Run(() => Douyin.Feed.FamiliarFeedAsync(0, 0, ct));
             if (gen != _generation)
             {
                 return;
@@ -287,7 +287,7 @@ public sealed partial class FriendsViewModel : INotifyPropertyChanged
         {
             // level=2 的续页：把上一页回包的 cursor 原样回传 + pull_type=2，一路往旧翻。
             // （level=1 才是"固定 cursor=0 换一批"——那一档回包 cursor 是本发的时间戳，回传只重复同一批。）
-            FamiliarFeedPage page = await Douyin.Feed.FamiliarFeedAsync(_cursor, 2, ct);
+            FamiliarFeedPage page = await Task.Run(() => Douyin.Feed.FamiliarFeedAsync(_cursor, 2, ct));
             if (gen != _generation)
             {
                 return;

@@ -346,7 +346,7 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
         try
         {
             // 先要视频流；左栏随后单独跑——两路共用发送闸，反正也是串行。
-            FollowFeedPage page = await Douyin.Feed.FollowFeedAsync(0, 0, ct);
+            FollowFeedPage page = await Task.Run(() => Douyin.Feed.FollowFeedAsync(0, 0, ct));
             if (feedGen != _feedGeneration)
             {
                 return;
@@ -469,7 +469,7 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
         ListLoadingVisibility = Visibility.Visible;
         try
         {
-            UserInfoPage page = await Douyin.Feed.FollowingSidebarAsync(_followNext, _sortSource, ListPageSize, ct);
+            UserInfoPage page = await Task.Run(() => Douyin.Feed.FollowingSidebarAsync(_followNext, _sortSource, ListPageSize, ct));
             if (gen != _listGeneration)
             {
                 return;
@@ -514,7 +514,7 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
         ListStatus = string.Empty;
         try
         {
-            UserInfoPage page = await Douyin.Feed.FollowingSidebarAsync(0, _sortSource, ListPageSize, ct);
+            UserInfoPage page = await Task.Run(() => Douyin.Feed.FollowingSidebarAsync(0, _sortSource, ListPageSize, ct));
             if (generation != _listGeneration)
             {
                 return;
@@ -599,7 +599,7 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
         _feedBusy = true;
         try
         {
-            FollowFeedPage page = await Douyin.Feed.FollowFeedAsync(_cursor, 2, ct);
+            FollowFeedPage page = await Task.Run(() => Douyin.Feed.FollowFeedAsync(_cursor, 2, ct));
             if (gen != _feedGeneration)
             {
                 return;
