@@ -1809,6 +1809,11 @@
                 </Border>
 
                 <Grid Grid.Row="1">
+                    <!-- 列表**不做底部对齐**（原先 ScrollViewer 的 VerticalContentAlignment=Bottom +
+                         ItemsRepeater 的 VerticalAlignment=Bottom 一起撤掉）：底部对齐会把「内容比视口高」的那一档
+                         排成「视觉上贴底但 VerticalOffset 仍是 0」，滚动范围被对齐吃掉；跟底那一拍拿
+                         TransformToVisual 量出来是 -1 万多像素，delta 永远为负，于是既不滚也不判贴底——
+                         起步填充卡在 10 行、且往上滚不动。正序列表照常从顶部排，贴底交给 FollowChatBottom 滚。 -->
                     <ScrollViewer x:Name="ChatScroll"
                                   Padding="12,2,16,8"
                                   HorizontalScrollMode="Disabled"
@@ -1816,14 +1821,12 @@
                                   HorizontalContentAlignment="Stretch"
                                   VerticalScrollMode="Auto"
                                   VerticalScrollBarVisibility="Auto"
-                                  VerticalContentAlignment="Bottom"
                                   IsTabStop="False">
                         <ItemsRepeater x:Name="ChatList"
                                        ItemsSource="{x:Bind Messages.ChatRows}"
                                        ItemTemplate="{StaticResource ChatMessageElementFactory}"
                                        ElementPrepared="OnChatRowElementPrepared"
-                                       ElementClearing="OnChatRowElementClearing"
-                                       VerticalAlignment="Bottom">
+                                       ElementClearing="OnChatRowElementClearing">
                             <ItemsRepeater.Layout>
                                 <controls:ChatVirtualizingStackLayout />
                             </ItemsRepeater.Layout>

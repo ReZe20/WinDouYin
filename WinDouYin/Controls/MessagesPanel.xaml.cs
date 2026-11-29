@@ -270,12 +270,14 @@ public sealed partial class MessagesPanel : UserControl
             ConversationPane.Visibility = listVis;
             Grid.SetColumn(ConversationPane, 0);
         }
+
         if (ChatPane is not null)
         {
             ChatPane.Visibility = chatVis;
             // 单列模式两块同在 col0 互斥；两栏模式聊天页挪到 col1 并排。
             Grid.SetColumn(ChatPane, IsDetached ? 1 : 0);
         }
+
         if (IsDetached)
         {
             ListColumn.Width = new GridLength(360);
@@ -552,7 +554,7 @@ public sealed partial class MessagesPanel : UserControl
         PickerFlyout.Hide();
         CloseGroupPages();
         StopFlash();
-        StopJump();   // 上一屏的落点定时器作废，别追着旧行滚
+        StopJump();   // 上一屏的落点定时器先作废，别追着旧行滚
         StopChatViewport();
         StopChatOlder();
         _chatAutoLoadArmed = false;
@@ -3882,6 +3884,8 @@ public sealed partial class MessagesPanel : UserControl
             if (_chatViewportTicks >= ChatFollowMaxTicks)
             {
                 _chatAutoLoadArmed = true;
+                App.Log($"MSG 跟底收尾 · ticks={_chatViewportTicks} · fillRequested={_chatFillRequested}"
+                    + $" · nearBottom={IsChatNearBottom()} · 剩余 {Messages.ChatRenderRemaining}");
                 if (_chatFillRequested && IsChatNearBottom())
                 {
                     BeginChatReveal();
@@ -3981,9 +3985,15 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>
-    /// 跟底的一拍：先拿到最后一行，量它相对视口的底边，再按差值瞬时 ChangeView。
-    /// 不反复调 BringIntoView，避免 StackLayout 还在校正高度时视口来回抽。
-    /// 返回 true 表示最后一行已经贴住视口底。
+    /// 跟底的一拍：直接把视口推到滚动上限。WinUI 自己会把目标夹到真实 extent，不会冲过内容尾；
+    /// 虚拟化布局的 extent 还是估值时会短一节，下一拍再补即可（逐拍收敛）。
+    /// <para>
+    /// **不再拿末行的 TransformToVisual 量差值**：ItemsRepeater + 自定义虚拟化布局下，
+    /// 末行相对视口的 y 实测会给出 -1 万像素这种假值（内容 1524/视口 565），delta 永远为负，
+    /// 于是既不滚也不判贴底——起步填充卡在首屏 10 行、往上也翻不动（2026-11-29 真机取证）。
+    /// 滚动上限 / VerticalOffset / ViewportHeight 这三个数是自洽的，只认它们。
+    /// </para>
+    /// 返回 true 表示已经贴住视口底。
     /// </summary>
     private bool PinChatToBottomOnce()
     {
@@ -3993,54 +4003,20 @@ public sealed partial class MessagesPanel : UserControl
             return true;
         }
 
-        _chatBottomPinPending = true;
         if (FindChatScrollViewer(ChatList) is not { } viewer || viewer.ViewportHeight <= 0)
         {
+            _chatBottomPinPending = true;
             return false;
         }
 
-        ChatMessageRow lastRow = Messages.ChatRows[^1];
-        int lastIndex = Messages.ChatRows.Count - 1;
-        FrameworkElement? row = ChatList.GetOrCreateElement(lastIndex) as FrameworkElement;
-        if (row is not { ActualHeight: > 0 })
-        {
-            // 不在这里同步 UpdateLayout：最后一行的容器/高度由下一趟布局给出，
-            // 50ms 后的下一拍再精确补偏移即可。强制布局会把整窗测量塞进滚动帧。
-            ScrollChatRowIntoView(lastRow, leading: false);
-            return false;
-        }
-
-        Point point;
-        try
-        {
-            point = row.TransformToVisual(viewer).TransformPoint(new Point(0, 0));
-        }
-        catch (ArgumentException)
-        {
-            ScrollChatRowIntoView(lastRow, leading: false);
-            return false;   // 刚建出来还没挂进树：让滚动宿主先把它实化进来
-        }
-
-        double delta = point.Y + row.ActualHeight - viewer.ViewportHeight;
-        if (delta > ChatBottomPinTolerance)
-        {
-            double target = viewer.VerticalOffset + delta;
-            if (target > viewer.ScrollableHeight + 1)
-            {
-                // StackLayout 还没把末行算进 extent：先 BringIntoView 让它实化并扩范围，
-                // 下一拍再按真实高度精确补偏移。
-                ScrollChatRowIntoView(lastRow, leading: false);
-            }
-            else
-            {
-                viewer.ChangeView(null, target, null, disableAnimation: true);
-            }
-
-            return false;
-        }
-
-        bool pinned = viewer.ScrollableHeight - viewer.VerticalOffset <= 24;
+        double bottom = viewer.ScrollableHeight;
+        bool pinned = bottom - viewer.VerticalOffset <= ChatBottomPinTolerance;
         _chatBottomPinPending = !pinned;
+        if (!pinned)
+        {
+            viewer.ChangeView(null, bottom, null, disableAnimation: true);
+        }
+
         return pinned;
     }
 
