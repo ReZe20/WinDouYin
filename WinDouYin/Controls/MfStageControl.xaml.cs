@@ -1204,11 +1204,16 @@ public sealed partial class MfStageControl : UserControl
         // 弹幕的运动不在这儿起表：每条弹幕上屏时自己带一条合成器动画（见 PushDanmaku），
         // 暂停/拖拽/倍速靠 SyncDanmakuMotion 与 SeekDanmaku 对回去。
 
-        // 一句话提示：2.5 秒后自己收
+        // 一句话提示：2.5 秒后自己收（收＝Opacity 归 0，渐隐交给 OpacityTransition；不切 Visibility，
+        // 切了过渡会被砍掉）
         _toastTimer = _ui.CreateTimer();
         _toastTimer.Interval = TimeSpan.FromMilliseconds(2500);
         _toastTimer.IsRepeating = false;
-        _toastTimer.Tick += (_, _) => StageToast.Visibility = Visibility.Collapsed;
+        _toastTimer.Tick += (_, _) =>
+        {
+            StageToast.Opacity = 0;
+            StageToastRing.IsActive = false;
+        };
 
         // 右侧「AI抖音」页：换条时换成那条视频的账（见 SwitchItem / AiWatch DP），
         // 流式增长时靠下面这台表把视口跟到底，只在页签停在 AI 页且还在流式时跑
@@ -5440,7 +5445,7 @@ public sealed partial class MfStageControl : UserControl
             DownloadJob job = DownloadTracker.Begin(System.IO.Path.GetFileName(path));
             var progress = new Progress<WinDouYin.Service.DownloadTick>(job.Report);
 
-            Toast("正在保存视频…");
+            ToastBusy("正在保存视频");
             try
             {
                 await HttpRangeStream.DownloadToFileAsync(url, path, progress, job.Token);
@@ -5540,7 +5545,8 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        Toast("正在重新加载视频…");
+        // 重载的进行中由舞台中央那枚 StageLoading 圈表示（Load() 会亮），这里不再弹一句话，
+        // 免得画面上同时出现两枚转圈。
         ReloadCurrent();
     }
 
@@ -6980,7 +6986,7 @@ public sealed partial class MfStageControl : UserControl
 
         if (png is null)
         {
-            Toast("这个表情的图取不到");
+            Toast("获取表情失败");
             return;
         }
 
@@ -7120,19 +7126,19 @@ public sealed partial class MfStageControl : UserControl
             if (!ok)
             {
                 MfLog.Write("app: 发弹幕没成 " + note);
-                Toast(note);
+                Toast("弹幕发送失败");
                 return;
             }
 
             DanmakuInput.Document.SetText(TextSetOptions.None, string.Empty);
             PushMineDanmaku(new DanmakuItem(position, text, Douyin.Feed.MyUid, id, 0, false));
             MfLog.Write($"app: 弹幕发出去了 id={id} · uid已记={Douyin.Feed.MyUid.Length > 0}");
-            Toast("弹幕发出去了");
+            Toast("弹幕成功发送");
         }
         catch (Exception ex)
         {
             MfLog.Write("app: 发弹幕报错 " + ex.GetType().Name + " · " + ex.Message);
-            Toast("发弹幕报错：" + ex.Message);
+            Toast("弹幕发送失败");
         }
         finally
         {
@@ -9045,7 +9051,7 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        Toast("正在加入稍后再看…");
+        ToastBusy("正在加入稍后再看");
         string note;
         try
         {
@@ -9214,7 +9220,7 @@ public sealed partial class MfStageControl : UserControl
 
         _miniWindow.Activate();
         UpdatePipIcon();
-        Toast("已开小窗：画面挪到屏幕右下角，切页面也不断");
+        Toast("小窗成功打开");
     }
 
     /// <summary>小窗关了：把播放器挂回主窗口这一页（页面已经在拆就不挂了）。</summary>
@@ -9244,7 +9250,7 @@ public sealed partial class MfStageControl : UserControl
         }
     }
 
-    /// <summary>屏上留一句话（2.5 秒后自己收）。</summary>
+    /// <summary>屏上留一句话（2.5 秒后自己收；渐隐渐显由 OpacityTransition 做，连发不重播进场）。</summary>
     private void Toast(string text)
     {
         if (_tornDown)
@@ -9252,8 +9258,28 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        StageToastRing.IsActive = false;
+        StageToastRing.Visibility = Visibility.Collapsed;
+        StageToastText.Visibility = Visibility.Visible;
         StageToastText.Text = text;
-        StageToast.Visibility = Visibility.Visible;
+        StageToast.Opacity = 1;
+        _toastTimer.Stop();
+        _toastTimer.Start();
+    }
+
+    /// <summary>进行中：一句话 + 转圈（文字里不留省略号，圈就是那个「…」）；结果回来由 Toast() 换掉。</summary>
+    private void ToastBusy(string text)
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        StageToastText.Text = text;
+        StageToastText.Visibility = Visibility.Visible;
+        StageToastRing.Visibility = Visibility.Visible;
+        StageToastRing.IsActive = true;
+        StageToast.Opacity = 1;
         _toastTimer.Stop();
         _toastTimer.Start();
     }
@@ -9286,7 +9312,7 @@ public sealed partial class MfStageControl : UserControl
         string secUid = AuthorSecUid ?? string.Empty;
         if (secUid.Length == 0)
         {
-            Toast("这条没带上作者的 sec_uid，主页开不了");
+            Toast("打开主页失败");
             return;
         }
 
@@ -9299,7 +9325,7 @@ public sealed partial class MfStageControl : UserControl
         string musicId = MusicId ?? string.Empty;
         if (musicId.Length == 0)
         {
-            Toast("这条没带上音乐 id，音频页开不了");
+            Toast("打开音乐页面失败");
             return;
         }
 
@@ -9310,7 +9336,8 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>
     /// 点赞：走真接口（commit/item/digg，形状照页面自己的 JS），服务端说成就换实心红心、失败把服务端原话弹出来。
-    /// 界面状态只认回执里的 is_digg；本会话点过的记在 _likedVideos 里，换台回来还认得。
+    /// 本机账按"意图"落：连续同向点击时回执的 is_digg 会落在上一拍（刷子排队的上一发先被应用），
+    /// 不能当最终态；成对发完后的最终态等于意图。本会话点过的记在 _likedVideos 里，换台回来还认得。
     /// </summary>
     private async Task ToggleLikeAsync()
     {
@@ -9336,16 +9363,19 @@ public sealed partial class MfStageControl : UserControl
         try
         {
             bool like = !_likedVideos.Contains(id);
-            Toast(like ? "正在点赞…" : "正在取消赞…");
-            (bool ok, bool liked, string note) = await Douyin.Feed.LikeAsync(id, like, CancellationToken.None);
+            ToastBusy(like ? "正在点赞" : "正在取消赞");
+            (bool ok, bool liked, _) = await Douyin.Feed.LikeAsync(id, like, CancellationToken.None);
             if (_tornDown)
             {
                 return;
             }
 
+            // 连续同向点击时回执的 is_digg 会落在上一拍（刷子排队的上一发先被应用），不能当最终态；
+            // 成对发完后的最终态等于意图，所以本机账按 like 落、不按 liked。is_digg 留给日志对账。
+            MfLog.Write($"app: 点赞 intent={(like ? "赞" : "取消")} ok={ok} is_digg={liked}");
             if (ok)
             {
-                if (liked)
+                if (like)
                 {
                     _likedVideos.Add(id);
                     // 热力图的“点赞”那格：只认赞上去这一下（取消赞不扣），且只算本应用里点出来的。
@@ -9362,7 +9392,7 @@ public sealed partial class MfStageControl : UserControl
                 RefreshRail();
             }
 
-            Toast(note);
+            Toast(ok ? (like ? "点赞成功" : "已取消点赞") : "点赞失败");
         }
         finally
         {
@@ -10585,7 +10615,7 @@ public sealed partial class MfStageControl : UserControl
         }
 
         bool collect = !_collectedMixes.Contains(id);
-        Toast(collect ? "正在收藏合集…" : "正在取消收藏合集…");
+        ToastBusy(collect ? "正在收藏合集" : "正在取消收藏合集");
         MixCollectButton.IsEnabled = false;
 
         // 与视频收藏共用一条写链：这类写接口滞后一拍，两族交叉发会互相刷
@@ -12032,7 +12062,7 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>动作没成时给人说的话（赞与踩分开，别都写成"点赞"）。</summary>
     private static string VoteFailedNote(CommentVote vote) =>
-        vote is CommentVote.Dislike or CommentVote.Undislike ? "点踩没发出去（网络？）" : "点赞没发出去（网络？）";
+        vote is CommentVote.Dislike or CommentVote.Undislike ? "点踩没发出去（网络？）" : "点赞失败";
 
     /// <summary>这条评论是不是当前登录号自己发的。报文没带回作者 uid 时一律按"不是"——宁可少露一颗钮。</summary>
     private bool CommentIsMine(string authorUid) =>
@@ -12088,7 +12118,7 @@ public sealed partial class MfStageControl : UserControl
         // 确认框从没露过面，await 既不返回也不抛，日志停在"点了删除"那一行）。
         if (!TakeDeleteArmed(cid))
         {
-            Toast("再点一次这枚删除，这条就真的删掉了（10 秒内有效）");
+            Toast("再次点击以确认删除");
             return;
         }
 
@@ -12129,7 +12159,7 @@ public sealed partial class MfStageControl : UserControl
 
             CommentVoteStore.Forget(Douyin.Feed.MyUid, id, cid);
             _commentCache.Drop(id);   // 有评论被删：这条的快照账已经旧了
-            Toast("这条删掉了");
+            Toast("删除成功");
         }
         catch (Exception ex)
         {
@@ -13624,7 +13654,7 @@ public sealed partial class MfStageControl : UserControl
 
         if (NoAccount)
         {
-            Toast("登录之后才能发评论");
+            Toast("登录之后才能发表评论");
             return;
         }
 
@@ -14349,7 +14379,8 @@ public sealed partial class MfStageControl : UserControl
         if (!hasText)
         {
             _textOnlyArmed = false;
-            Toast("图片没传上去（" + ShortenNote(note) + "）。这条只有图，先不发——点待发条上的 × 换一张，或等网络稳一点再点发送。");
+            MfLog.Write("app: 图片没传上去（纯图）· " + ShortenNote(note));
+            Toast("图片发送失败");
             return false;
         }
 
@@ -14358,7 +14389,8 @@ public sealed partial class MfStageControl : UserControl
         _textOnlyArmedAt = DateTimeOffset.Now;
         if (!armed)
         {
-            Toast("图片没传上去（" + ShortenNote(note) + "）——10 秒内再点一次发送，就只把文字发出去");
+            MfLog.Write("app: 图片没传上去（有正文）· " + ShortenNote(note));
+            Toast("图片发送失败");
         }
 
         return armed;
@@ -14734,7 +14766,7 @@ public sealed partial class MfStageControl : UserControl
         catch (Exception ex)
         {
             MfLog.Write("app: 加入收藏夹抛了 " + ex.GetType().Name + " · " + ex.Message);
-            Toast("加入收藏夹没发出去（网络？）");
+            Toast("加入收藏失败");
         }
         finally
         {
@@ -14789,7 +14821,7 @@ public sealed partial class MfStageControl : UserControl
         }
 
         bool collect = !_collectedVideos.Contains(id);
-        Toast(collect ? "正在收藏…" : "正在取消收藏…");
+        ToastBusy(collect ? "正在收藏" : "正在取消收藏");
 
         // 与"加入收藏夹"的写链串行：收藏这族有滞后一拍，交叉发会互相刷
         await _collectWriteGate.WaitAsync();
@@ -14797,7 +14829,7 @@ public sealed partial class MfStageControl : UserControl
         {
             // aweme_type 照页面 JS 的默认给普通视频（0）；卡片上是图文时服务端会自己挑毛病，
             // 到时候把类型从报文里带出来再传（见 VideoCard）
-            (bool ok, string note) = await Douyin.Feed.CollectAsync(id, collect, CancellationToken.None);
+            (bool ok, _) = await Douyin.Feed.CollectAsync(id, collect, CancellationToken.None);
             if (_tornDown)
             {
                 return;
@@ -14822,7 +14854,7 @@ public sealed partial class MfStageControl : UserControl
                 RefreshRail();
             }
 
-            Toast(note);
+            Toast(ok ? (collect ? "收藏成功" : "已取消收藏") : "收藏失败");
         }
         finally
         {
@@ -14977,7 +15009,7 @@ public sealed partial class MfStageControl : UserControl
             AuthorId ?? string.Empty,
             Avatar ?? string.Empty,
             comment);
-        Toast("正在分享给 " + row.Name + "…");
+        ToastBusy("正在分享给 " + row.Name);
         try
         {
             var (ok, _, note) = await Douyin.Feed.ImSendShareAsync(
@@ -15103,7 +15135,7 @@ public sealed partial class MfStageControl : UserControl
         string id = ItemId ?? string.Empty;
         if (id.Length > 0)
         {
-            Toast("正在生成分享链接…");
+            ToastBusy("正在生成分享链接");
             (string shortUrl, string note) = await Douyin.Feed.ShortLinkAsync(id, CancellationToken.None);
             if (_tornDown)
             {
