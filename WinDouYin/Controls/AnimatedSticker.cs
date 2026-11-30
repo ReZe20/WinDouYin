@@ -410,8 +410,14 @@ public sealed partial class AnimatedSticker : Grid
             (dest.Width + width) / 2,
             (dest.Height + height) / 2);
         SKRect src = new(0, 0, _frame.Width, _frame.Height);
+#if HAS_UNO
+        // Uno.Sdk 隐式带的 SkiaSharp 3.119 没有带 SKSamplingOptions 的 DrawBitmap 重载；
+        // 退回双矩形版（不做采样选项），Windows 档仍走 4.x 的采样重载。
+        canvas.DrawBitmap(_frame, src, dst);
+#else
         var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear);
         canvas.DrawBitmap(_frame, src, dst, sampling);
+#endif
     }
 
     private static void Register(AnimatedSticker view)

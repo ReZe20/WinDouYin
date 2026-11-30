@@ -95,6 +95,15 @@ public sealed partial class ExpandCollapseHost : ContentControl
             // 还没进树：只记下这次绑定值，Loaded 时按它摆位。这里不急着动 Visibility，
             // 回复卡那种「显式 Snap 之后再进树」的路径不能被默认值 false 覆盖。
             host._isExpandedDirty = true;
+#if HAS_UNO
+            // Skia 档：宿主初始是 Collapsed，Uno 对这种元素的 Loaded 可能迟迟不抬，
+            // 只记 dirty 的话首次展开永远等不到 Loaded——表现就是标签变成"收起回复"、回复区却一直不出现。
+            // 先把可见性摆出来让布局把它载入，Loaded 里再按 dirty 做 Snap（高度走自然排版）。
+            if ((bool)e.NewValue)
+            {
+                host.Visibility = Visibility.Visible;
+            }
+#endif
             return;
         }
 
@@ -229,6 +238,21 @@ public sealed partial class ExpandCollapseHost : ContentControl
         }
 
         double from = ActualHeight;
+#if HAS_UNO
+        // 与 Expand 同一条原因：新追加的行这一拍还没 realize，直接量会量到旧高度。
+        DispatcherQueue.TryEnqueue(() => AnimateContentGrowthMeasured(from));
+#else
+        AnimateContentGrowthMeasured(from);
+#endif
+    }
+
+    private void AnimateContentGrowthMeasured(double from)
+    {
+        if (!_loaded || Visibility != Visibility.Visible || _animCompleted is not null)
+        {
+            return;
+        }
+
         Height = double.NaN;
         UpdateLayout();
         double target = Content is FrameworkElement content ? content.ActualHeight : 0;
@@ -281,12 +305,44 @@ public sealed partial class ExpandCollapseHost : ContentControl
 
         double from = Visibility == Visibility.Visible ? ActualHeight : 0;
 
+#if HAS_UNO
+        // Uno 的 ItemsControl 在"绑上数据 → 进树"之间要多一拍：在绑定回调里直接 UpdateLayout，
+        // 新加的行还没 realize，内容只量到静态那一行（评论实测 27px），下面的回复卡全被 Clip 掉。
+        // 先把可见性摆上并钉在起点，下一拍（这一次布局跑完）再量自然高度开始揭幕。
+        Height = from;
+        Visibility = Visibility.Visible;
+        DispatcherQueue.TryEnqueue(() => ExpandMeasured(from));
+#else
+        ExpandMeasured(from);
+#endif
+    }
+
+    /// <summary>量一次内容的自然高度，从 <paramref name="from"/> 动画过去（Uno 档晚一拍调用）。</summary>
+    private void ExpandMeasured(double from)
+    {
+        if (!_explicitExpanded || !_loaded)
+        {
+            return;
+        }
+
         // 先按自然高度量一遍（量完立刻钉回起点，同一拍里不会见到中间帧），
         // 内容的 DesiredSize 依赖可用宽度，不能在收起态直接读。
-        Height = double.NaN;
-        Visibility = Visibility.Visible;
-        UpdateLayout();
-        double target = Content is FrameworkElement content ? content.ActualHeight : 0;
+        double target;
+        try
+        {
+            Height = double.NaN;
+            Visibility = Visibility.Visible;
+            UpdateLayout();
+            target = Content is FrameworkElement content ? content.ActualHeight : 0;
+        }
+        catch (Exception ex)
+        {
+            // Uno 在布局途中调 UpdateLayout 会抛（这一拍拿不到高度）：至少把内容摆出来，别把回复区留在 0 高。
+            MfLog.Write("app: 宿主展开量高抛了 " + ex.GetType().Name + " · " + ex.Message);
+            SnapExpanded();
+            return;
+        }
+
         MfLog.Write($"app: 宿主展开 use={UseIsExpanded} from={from:F0} target={target:F0} w={ActualWidth:F0} content={Content?.GetType().Name}");
         if (target <= 0.5)
         {

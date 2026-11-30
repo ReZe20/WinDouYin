@@ -2142,7 +2142,9 @@ public sealed class GroupMemberItem
 /// 取 Items 时会抛 ICustomProperty NotSupportedException。
 /// </summary>
 [Microsoft.UI.Xaml.Data.Bindable]
+#if !HAS_UNO
 [WinRT.GeneratedBindableCustomProperty]
+#endif
 public sealed partial class GroupMemberGroup
 {
     public GroupMemberGroup(string key, IEnumerable<GroupMemberItem> members)
