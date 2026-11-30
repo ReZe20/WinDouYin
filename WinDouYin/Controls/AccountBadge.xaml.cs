@@ -11,7 +11,8 @@ namespace WinDouYin.Controls;
 /// <summary>
 /// 标题栏右上角那一格账号头像。做成控件而不是写在 Window 里：
 /// Window 内的 x:Bind 生成类要靠 FrameworkElement 找转换器，Window 不是 FrameworkElement。
-/// 点它弹账号菜单：主页只摆消息/通知/登录/退出，头部右上角那颗按钮翻到"选择账号"页——
+/// 点它弹账号菜单：未登录时主页直接铺已保存账号、末尾摆登录；登录后主页摆消息/通知/退出，
+/// 头部右上角那颗按钮翻到"选择账号"页——
 /// 已保存的账号在那页点谁切谁，列表最后一项"添加账号"喊宿主开登录框，
 /// "退出登录"先弹绑在按钮自己的确认 Flyout，确认后才只清当前号，其他号留在档案里等下一次点回来。
 /// </summary>
@@ -150,7 +151,11 @@ public sealed partial class AccountBadge : UserControl, INotifyPropertyChanged
         ViewModel.LoginVM.RefreshAccounts();
 
         bool on = ViewModel.LoginVM.IsLoggedIn;
-        FlyoutHeader.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        bool showSaved = !on && ViewModel.LoginVM.Accounts.Count > 0;
+        FlyoutTopRow.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        FlyoutTopDivider.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        FlyoutSavedAccountsHost.Visibility = showSaved ? Visibility.Visible : Visibility.Collapsed;
+        FlyoutSavedDivider.Visibility = showSaved ? Visibility.Visible : Visibility.Collapsed;
         FlyoutMessages.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         FlyoutNotices.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         FlyoutLogin.Visibility = on ? Visibility.Collapsed : Visibility.Visible;

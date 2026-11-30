@@ -60,6 +60,7 @@ public sealed partial class PassportLoginViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ShowStatusText))]
     [NotifyPropertyChangedFor(nameof(ShowVerifyChoices))]
     [NotifyPropertyChangedFor(nameof(IsSendingCode))]
+    [NotifyPropertyChangedFor(nameof(ReloadLabel))]
     public partial PassportStatus Status { get; set; } = PassportStatus.Idle;
 
     [ObservableProperty]
@@ -180,6 +181,20 @@ public sealed partial class PassportLoginViewModel : ObservableObject
 
     public string Method2Label => Methods.Count > 2 ? Methods[2].Label : "手机刷脸验证";
 
+    /// <summary>验证方式按钮的行为图标：刷脸=相机、发送短信=发送、其余（接收/短信）=消息。</summary>
+    public string Method0Glyph => MethodGlyph(0);
+
+    public string Method1Glyph => MethodGlyph(1);
+
+    public string Method2Glyph => MethodGlyph(2);
+
+    /// <summary>验证方式按钮的第二行：一句话说明这一步要做什么。</summary>
+    public string Method0Hint => MethodHint(0);
+
+    public string Method1Hint => MethodHint(1);
+
+    public string Method2Hint => MethodHint(2);
+
     public bool CanChooseMethod => IsVerify && !IsChoosingMethod;
 
     /// <summary>验证方式选择屏：发码请求期间让位给“正在发送”的等待态。</summary>
@@ -224,6 +239,37 @@ public sealed partial class PassportLoginViewModel : ObservableObject
         Methods.CollectionChanged += (_, _) => NotifyMethodChoices();
     }
 
+    private string MethodGlyph(int index)
+    {
+        if (index >= Methods.Count)
+        {
+            return "\uE8BD";
+        }
+
+        return Methods[index].Way switch
+        {
+            "face_verify" => "\uE722",             // 相机
+            "mobile_up_sms_verify" => "\uE724",    // 发送
+            _ => "\uE8BD",                         // 消息
+        };
+    }
+
+    private string MethodHint(int index)
+    {
+        if (index >= Methods.Count)
+        {
+            return string.Empty;
+        }
+
+        return Methods[index].Way switch
+        {
+            "face_verify" => "用抖音 App 扫脸完成身份确认",
+            "mobile_up_sms_verify" => "按页面提示用手机发送短信",
+            "mobile_sms_verify" => "验证码将发送到绑定手机号",
+            _ => "按提示完成验证",
+        };
+    }
+
     private void NotifyMethodChoices()
     {
         OnPropertyChanged(nameof(HasMethod0));
@@ -232,6 +278,12 @@ public sealed partial class PassportLoginViewModel : ObservableObject
         OnPropertyChanged(nameof(Method0Label));
         OnPropertyChanged(nameof(Method1Label));
         OnPropertyChanged(nameof(Method2Label));
+        OnPropertyChanged(nameof(Method0Glyph));
+        OnPropertyChanged(nameof(Method1Glyph));
+        OnPropertyChanged(nameof(Method2Glyph));
+        OnPropertyChanged(nameof(Method0Hint));
+        OnPropertyChanged(nameof(Method1Hint));
+        OnPropertyChanged(nameof(Method2Hint));
         OnPropertyChanged(nameof(CanChooseMethod));
         OnPropertyChanged(nameof(ShowVerifyChoices));
         OnPropertyChanged(nameof(SelectedMethod));
@@ -301,13 +353,18 @@ public sealed partial class PassportLoginViewModel : ObservableObject
         && (Status != PassportStatus.Verify || IsUpSms)
         && StatusText.Length > 0;
 
+    /// <summary>底部那颗刷新按钮的字面：扫描后进入二次验证时叫“重扫二维码”，其余时候是“刷新二维码”。</summary>
+    public string ReloadLabel => IsVerify
+        ? Strings.Get("LoginPanel_ReloadVerify/Content")
+        : Strings.Get("LoginPanel_Reload/Content");
+
     /// <summary>二维码那格的占位话：转圈时也得让人知道在准备什么。</summary>
     public string Placeholder => Status switch
     {
         PassportStatus.Working => "正在加载登录二维码",
         PassportStatus.Idle => "准备登录…",
         PassportStatus.Waiting or PassportStatus.Scanned => "正在载入二维码…",
-        PassportStatus.Expired => "二维码已过期，点“重新出码”",
+        PassportStatus.Expired => "二维码已过期，点“刷新二维码”",
         PassportStatus.Verify => "按提示完成验证",
         PassportStatus.Code => "在下面输入短信验证码",
         PassportStatus.Challenge => "需要安全验证",

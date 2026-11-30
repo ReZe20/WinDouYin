@@ -12,13 +12,67 @@
 
     <UserControl.Resources>
         <conv:BoolToVisibilityConverter x:Key="BoolToVisibility" />
+
+        <!-- 二次验证方式：一条一条的行动按钮，不是居中的大块文字。
+             图标 / 标题 + 说明 / 右侧箭头，按下即走（见 OnSelectMethodN）。 -->
+        <Style x:Key="VerifyMethodButtonStyle"
+               TargetType="Button">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="MinHeight" Value="56" />
+            <Setter Property="Padding" Value="14,8" />
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+
+        <!-- 登录面板换阶段的尺寸动画：宽高一起走 220ms；To 由代码按新阶段的内容现量。 -->
+        <Storyboard x:Name="StageSizeGrow">
+            <DoubleAnimation Storyboard.TargetProperty="Width"
+                             Duration="0:0:0.22"
+                             EnableDependentAnimation="True">
+                <DoubleAnimation.EasingFunction>
+                    <CubicEase EasingMode="EaseOut" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+            <DoubleAnimation Storyboard.TargetProperty="Height"
+                             Duration="0:0:0.22"
+                             EnableDependentAnimation="True">
+                <DoubleAnimation.EasingFunction>
+                    <CubicEase EasingMode="EaseOut" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+        </Storyboard>
+
+        <!-- 扫描后进入二次验证选择页：整块淡入并向上补 8px。目标在代码里指，资源字典按名字找目标跨命名域不可靠。 -->
+        <Storyboard x:Name="VerifyBlockEnter">
+            <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                             From="0"
+                             To="1"
+                             Duration="0:0:0.22"
+                             FillBehavior="Stop">
+                <DoubleAnimation.EasingFunction>
+                    <CubicEase EasingMode="EaseOut" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+            <DoubleAnimation Storyboard.TargetProperty="Y"
+                             From="8"
+                             To="0"
+                             Duration="0:0:0.22"
+                             FillBehavior="Stop">
+                <DoubleAnimation.EasingFunction>
+                    <CubicEase EasingMode="EaseOut" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+        </Storyboard>
     </UserControl.Resources>
 
     <!-- 登录面板两条路：
          ① 默认是产品化的 XAML 登录（隐藏铸罐 + 纯 C# passport），见 PassportLoginViewModel；
          ② 原生界面下方常驻「使用 WebView2 登录」入口，随时可切官方登录框；遇到 ec7 也会自动切。
          可见性全部走 VM 的派生属性绑定；代码只负责挂/摘 WebView2 这种"宿主"动作。 -->
-    <Grid>
+    <Grid x:Name="StageHost"
+          HorizontalAlignment="Center"
+          VerticalAlignment="Center">
         <StackPanel
             x:Name="NativeBlock"
             MaxWidth="440"
@@ -80,12 +134,17 @@
                 TextWrapping="Wrap"
                 Visibility="{x:Bind Passport.ShowStatusText, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
 
-            <!-- 二次验证：服务端下发的几种方式；两颗按钮，按下即请求验证 -->
+            <!-- 二次验证：服务端下发的几种方式；三种行式按钮，按下即请求验证 -->
             <StackPanel
+                x:Name="VerifyBlock"
                 Spacing="8"
                 Visibility="{x:Bind Passport.IsVerify, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel.RenderTransform>
+                    <TranslateTransform x:Name="VerifyShift" />
+                </StackPanel.RenderTransform>
                 <TextBlock
                     x:Uid="LoginPanel_VerifyHint"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     HorizontalAlignment="Center"
                     TextAlignment="Center"
                     TextWrapping="Wrap"
@@ -95,30 +154,115 @@
                     Width="320"
                     HorizontalAlignment="Center"
                     Visibility="{x:Bind Passport.ShowVerifyChoices, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
-                    <!-- 三颗都是动作按钮：按下即选中该方式并发码/转验证，不做单选圆点 -->
+                    <!-- 三颗都是动作按钮：按下即选中该方式并发码/转验证，不做单选圆点。
+                         行内摆图标 + 方式名 + 一句说明 + 右箭头，避免三块空荡荡的大字按钮。 -->
                     <Button
-                        Height="40"
-                        HorizontalAlignment="Stretch"
-                        HorizontalContentAlignment="Center"
+                        Style="{StaticResource VerifyMethodButtonStyle}"
                         Click="OnSelectMethod0"
-                        IsEnabled="{x:Bind Passport.CanChooseMethod, Mode=OneWay}"
-                        Content="{x:Bind Passport.Method0Label, Mode=OneWay}" />
+                        AutomationProperties.Name="{x:Bind Passport.Method0Label, Mode=OneWay}"
+                        AutomationProperties.HelpText="{x:Bind Passport.Method0Hint, Mode=OneWay}"
+                        IsEnabled="{x:Bind Passport.CanChooseMethod, Mode=OneWay}">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="24" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Width="24"
+                                      FontSize="20"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center"
+                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                      Glyph="{x:Bind Passport.Method0Glyph, Mode=OneWay}" />
+                            <StackPanel Grid.Column="1"
+                                        Spacing="2"
+                                        VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind Passport.Method0Label, Mode=OneWay}"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock FontSize="12"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           Text="{x:Bind Passport.Method0Hint, Mode=OneWay}"
+                                           TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <FontIcon Grid.Column="2"
+                                      FontSize="12"
+                                      VerticalAlignment="Center"
+                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                      Glyph="&#xE76C;" />
+                        </Grid>
+                    </Button>
                     <Button
-                        Height="40"
-                        HorizontalAlignment="Stretch"
-                        HorizontalContentAlignment="Center"
+                        Style="{StaticResource VerifyMethodButtonStyle}"
                         Click="OnSelectMethod1"
+                        AutomationProperties.Name="{x:Bind Passport.Method1Label, Mode=OneWay}"
+                        AutomationProperties.HelpText="{x:Bind Passport.Method1Hint, Mode=OneWay}"
                         IsEnabled="{x:Bind Passport.CanChooseMethod, Mode=OneWay}"
-                        Visibility="{x:Bind Passport.HasMethod1, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
-                        Content="{x:Bind Passport.Method1Label, Mode=OneWay}" />
+                        Visibility="{x:Bind Passport.HasMethod1, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="24" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Width="24"
+                                      FontSize="20"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center"
+                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                      Glyph="{x:Bind Passport.Method1Glyph, Mode=OneWay}" />
+                            <StackPanel Grid.Column="1"
+                                        Spacing="2"
+                                        VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind Passport.Method1Label, Mode=OneWay}"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock FontSize="12"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           Text="{x:Bind Passport.Method1Hint, Mode=OneWay}"
+                                           TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <FontIcon Grid.Column="2"
+                                      FontSize="12"
+                                      VerticalAlignment="Center"
+                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                      Glyph="&#xE76C;" />
+                        </Grid>
+                    </Button>
                     <Button
-                        Height="40"
-                        HorizontalAlignment="Stretch"
-                        HorizontalContentAlignment="Center"
+                        Style="{StaticResource VerifyMethodButtonStyle}"
                         Click="OnSelectMethod2"
+                        AutomationProperties.Name="{x:Bind Passport.Method2Label, Mode=OneWay}"
+                        AutomationProperties.HelpText="{x:Bind Passport.Method2Hint, Mode=OneWay}"
                         IsEnabled="{x:Bind Passport.CanChooseMethod, Mode=OneWay}"
-                        Visibility="{x:Bind Passport.HasMethod2, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
-                        Content="{x:Bind Passport.Method2Label, Mode=OneWay}" />
+                        Visibility="{x:Bind Passport.HasMethod2, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="24" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Width="24"
+                                      FontSize="20"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center"
+                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                      Glyph="{x:Bind Passport.Method2Glyph, Mode=OneWay}" />
+                            <StackPanel Grid.Column="1"
+                                        Spacing="2"
+                                        VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind Passport.Method2Label, Mode=OneWay}"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock FontSize="12"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           Text="{x:Bind Passport.Method2Hint, Mode=OneWay}"
+                                           TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <FontIcon Grid.Column="2"
+                                      FontSize="12"
+                                      VerticalAlignment="Center"
+                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                      Glyph="&#xE76C;" />
+                        </Grid>
+                    </Button>
                 </StackPanel>
                 <!-- 发码请求已发出：选择项让位给等待态，避免连点或误以为界面没反应 -->
                 <StackPanel
@@ -327,7 +471,7 @@
                 HorizontalAlignment="Center"
                 Visibility="{x:Bind Passport.ShowFooterActions, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                 <Button
-                    x:Uid="LoginPanel_Reload"
+                    Content="{x:Bind Passport.ReloadLabel, Mode=OneWay}"
                     Click="OnReload"
                     IsEnabled="{x:Bind Passport.CanRetry, Mode=OneWay}" />
                 <Button
@@ -344,6 +488,7 @@
 
         <!-- 验证码已通过、会话正在交割：整张登录卡只留这一圈加载指示 -->
         <StackPanel
+            x:Name="FinalizingBlock"
             Spacing="12"
             HorizontalAlignment="Center"
             VerticalAlignment="Center"
