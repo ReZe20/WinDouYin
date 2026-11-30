@@ -237,9 +237,12 @@ public sealed partial class LoginViewModel : ObservableObject
     public void RefreshAccounts()
     {
         string current = Douyin.Feed.CurrentAccountUid;
+        // 未登录时档案里的 CurrentUid 可能还停在过期前的号上：那只是"上次用的"，
+        // 不能按当前账号画勾，否则未登录主页那排已保存账号会假装有一个在登着。
+        bool on = IsLoggedIn;
         List<AccountRowViewModel> rows =
         [
-            .. Douyin.Feed.RecentSavedAccounts().Select(a => new AccountRowViewModel(a.Uid, a.Nickname, a.AvatarUrl, a.Uid == current)),
+            .. Douyin.Feed.RecentSavedAccounts().Select(a => new AccountRowViewModel(a.Uid, a.Nickname, a.AvatarUrl, on && a.Uid == current)),
         ];
 
         Accounts.Clear();

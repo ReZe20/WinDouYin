@@ -692,7 +692,10 @@
     <value>已登录</value>
   </data>
   <data name="LoginPanel_Reload.Content" xml:space="preserve">
-    <value>重新出码</value>
+    <value>刷新二维码</value>
+  </data>
+  <data name="LoginPanel_ReloadVerify.Content" xml:space="preserve">
+    <value>重扫二维码</value>
   </data>
   <data name="LoginPanel_VerifyHint.Text" xml:space="preserve">
     <value>请选择一种验证方式以完成二次验证。</value>

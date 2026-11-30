@@ -1,6 +1,10 @@
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using System.ComponentModel;
+using Windows.Foundation;
 using WinDouYin.Contracts;
 using WinDouYin.Service;
 using WinDouYin.ViewModels;
@@ -14,7 +18,7 @@ namespace WinDouYin.Controls;
 /// ec=7 时也会自动切。
 ///
 /// 这里只做四件事：把隐藏 WebView2 的宿主交给 MintJar、把状态话铺上屏、按需挂/停官方登录框、
-/// 分得清"重新登录"和"再加一个号"。
+/// 分得清"重新登录"和"再加一个号"；换阶段时再给面板做尺寸和进场的过渡动画。
 /// </summary>
 public sealed partial class LoginPanel : UserControl
 {
@@ -29,6 +33,14 @@ public sealed partial class LoginPanel : UserControl
     private double _fitH;
     private bool _addingAccount;
     private bool _startOnLoaded;
+
+    // 换阶段时的尺寸动画：宽高从旧内容量到的值长到新内容的自然尺寸。
+    private string _stageKey = string.Empty;
+    private int _stageAnimGen;
+    private bool _stageClipHooked;
+    private RectangleGeometry? _stageClipGeometry;
+    private double _stageTargetW;
+    private double _stageTargetH;
 
     /// <summary>登录成功后请宿主收起面板（居中面板用；内嵌的"我的"站没人听就没人听）。</summary>
     public event Action? DismissRequested;
@@ -50,6 +62,10 @@ public sealed partial class LoginPanel : UserControl
     /// </summary>
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        // 面板重新进树时让当前阶段也有一次进场机会（mock-verify 直接停在验证页时尤其需要）。
+        _stageKey = string.Empty;
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, AnimateStageIfNeeded);
+
         if (!_startOnLoaded)
         {
             return;
@@ -155,6 +171,7 @@ public sealed partial class LoginPanel : UserControl
         _startOnLoaded = false;
         Passport.Cancel();
         _web?.Stop();
+        StopStageAnimation();
     }
 
     private LoginWebView CreateWeb()
@@ -238,6 +255,248 @@ public sealed partial class LoginPanel : UserControl
         {
             CodeInput.DispatcherQueue.TryEnqueue(() => CodeInput.FocusFirst());
         }
+
+        AnimateStageIfNeeded();
+    }
+
+    /// <summary>
+    /// 面板换阶段（二维码 / 验证方式 / 刷脸 / 上行短信 / 短信码 / 收尾 / 网页兜底）时：
+    /// 先把旧尺寸按住，等一拍让新内容完成绑定和测量，再把宽高动画到新内容量到的自然尺寸。
+    /// </summary>
+    private void AnimateStageIfNeeded()
+    {
+        string key = CurrentStageKey();
+        if (string.Equals(key, _stageKey, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _stageKey = key;
+        if (!IsLoaded)
+        {
+            return;
+        }
+
+        // 进入验证选择页时先把整块按到起点，等下面延迟的那一拍再开演；
+        // 否则绑定先把新块画出来一帧，再被动画拽回去，会看到一下跳。
+        VerifyBlockEnter.Stop();
+        VerifyBlock.Opacity = 1;
+        VerifyShift.Y = 0;
+        if (key == "verify" && VerifyBlock.Visibility == Visibility.Visible)
+        {
+            VerifyBlock.Opacity = 0;
+            VerifyShift.Y = 8;
+        }
+
+        int gen = ++_stageAnimGen;
+        double fromW = StageHost.ActualWidth;
+        double fromH = StageHost.ActualHeight;
+        if (fromW < 1 || fromH < 1)
+        {
+            // 还没完成首布局：别把验证块按在 0 透明上，清回空键等下一拍再算。
+            VerifyBlock.Opacity = 1;
+            VerifyShift.Y = 0;
+            _stageKey = string.Empty;
+            return;
+        }
+
+        StageSizeGrow.Stop();
+        StageHost.Width = fromW;
+        StageHost.Height = fromH;
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            if (gen != _stageAnimGen)
+            {
+                return;
+            }
+
+            if (key == "verify")
+            {
+                PlayVerifyEnter();
+            }
+
+            AnimateStageTo(fromW, fromH);
+        });
+    }
+
+    private string CurrentStageKey()
+    {
+        if (Passport.IsWebFallback)
+        {
+            return "web";
+        }
+
+        if (Passport.IsFinalizing)
+        {
+            return "finalizing";
+        }
+
+        if (Passport.IsFace)
+        {
+            return "face";
+        }
+
+        if (Passport.IsUpSms)
+        {
+            return "up-sms";
+        }
+
+        if (Passport.IsCode)
+        {
+            return "code";
+        }
+
+        if (Passport.IsVerify)
+        {
+            return Passport.ShowVerifyChoices ? "verify" : "verify-busy";
+        }
+
+        return Passport.Status is PassportStatus.Working or PassportStatus.Waiting
+            or PassportStatus.Scanned or PassportStatus.Expired
+            ? "qr"
+            : Passport.Status.ToString();
+    }
+
+    private void AnimateStageTo(double fromW, double fromH)
+    {
+        FrameworkElement active = Passport.IsWebFallback
+            ? WebFallbackBlock
+            : Passport.IsFinalizing
+                ? FinalizingBlock
+                : NativeBlock;
+
+        if (active.Visibility != Visibility.Visible)
+        {
+            StageHost.Width = double.NaN;
+            StageHost.Height = double.NaN;
+            return;
+        }
+
+        double maxW = 600;
+        double maxH = 900;
+        if (XamlRoot is { } root && root.Size.Width > 200 && root.Size.Height > 200)
+        {
+            maxW = Math.Max(200, root.Size.Width - 160);
+            maxH = Math.Max(200, root.Size.Height - 120);
+        }
+
+        // 新内容在不受旧尺寸约束的前提下量一次；量完把基值摆回旧尺寸，下一拍才开始长。
+        active.Measure(new Size(maxW, maxH));
+        Size target = active.DesiredSize;
+        StageHost.Width = fromW;
+        StageHost.Height = fromH;
+        StageHost.UpdateLayout();
+
+        if (target.Width < 1 || target.Height < 1)
+        {
+            StageHost.Width = double.NaN;
+            StageHost.Height = double.NaN;
+            return;
+        }
+
+        if (Math.Abs(target.Width - fromW) < 0.5 && Math.Abs(target.Height - fromH) < 0.5)
+        {
+            StageHost.Width = double.NaN;
+            StageHost.Height = double.NaN;
+            return;
+        }
+
+        _stageTargetW = target.Width;
+        _stageTargetH = target.Height;
+
+        var width = (DoubleAnimation)StageSizeGrow.Children[0];
+        var height = (DoubleAnimation)StageSizeGrow.Children[1];
+        width.From = fromW;
+        width.To = target.Width;
+        height.From = fromH;
+        height.To = target.Height;
+
+        StageSizeGrow.Stop();
+        Storyboard.SetTarget(width, StageHost);
+        Storyboard.SetTarget(height, StageHost);
+        StageSizeGrow.Completed -= OnStageSizeCompleted;
+        StageSizeGrow.Completed += OnStageSizeCompleted;
+        BeginStageClip();
+        StageSizeGrow.Begin();
+    }
+
+    private void PlayVerifyEnter()
+    {
+        if (VerifyBlock.Visibility != Visibility.Visible)
+        {
+            VerifyBlock.Opacity = 1;
+            VerifyShift.Y = 0;
+            return;
+        }
+
+        VerifyBlockEnter.Stop();
+        VerifyBlock.Opacity = 1;
+        VerifyShift.Y = 0;
+        Storyboard.SetTarget(VerifyBlockEnter.Children[0], VerifyBlock);
+        Storyboard.SetTarget(VerifyBlockEnter.Children[1], VerifyShift);
+        VerifyBlockEnter.Begin();
+    }
+
+    private void OnStageSizeCompleted(object? sender, object e)
+    {
+        // 先把基值落到终点，再停表交回自动尺寸；直接 Stop 会先弹回旧基值，收尾那一帧会跳。
+        StageHost.Width = _stageTargetW;
+        StageHost.Height = _stageTargetH;
+        StageSizeGrow.Stop();
+        StageHost.Width = double.NaN;
+        StageHost.Height = double.NaN;
+        EndStageClip();
+    }
+
+    private void StopStageAnimation()
+    {
+        _stageAnimGen++;
+        StageSizeGrow.Stop();
+        VerifyBlockEnter.Stop();
+        VerifyBlock.Opacity = 1;
+        VerifyShift.Y = 0;
+        StageHost.Width = double.NaN;
+        StageHost.Height = double.NaN;
+        EndStageClip();
+    }
+
+    /// <summary>收放这 220ms 里按帧把根格裁剪成当下尺寸，新内容不会先从旧尺寸里溢出来。</summary>
+    private void BeginStageClip()
+    {
+        if (_stageClipHooked)
+        {
+            return;
+        }
+
+        _stageClipHooked = true;
+        _stageClipGeometry = new RectangleGeometry();
+        StageHost.Clip = _stageClipGeometry;
+        CompositionTarget.Rendering += OnStageClipFrame;
+    }
+
+    private void OnStageClipFrame(object? sender, object e)
+    {
+        if (_stageClipGeometry is null)
+        {
+            return;
+        }
+
+        _stageClipGeometry.Rect = StageHost.ActualWidth > 0 && StageHost.ActualHeight > 0
+            ? new Rect(0, 0, StageHost.ActualWidth, StageHost.ActualHeight)
+            : new Rect(0, 0, 0, 0);
+    }
+
+    private void EndStageClip()
+    {
+        if (!_stageClipHooked)
+        {
+            return;
+        }
+
+        _stageClipHooked = false;
+        CompositionTarget.Rendering -= OnStageClipFrame;
+        StageHost.Clip = null;
+        _stageClipGeometry = null;
     }
 
     private void OnWebFallback(object sender, RoutedEventArgs e) => Passport.UseWebFallback();
