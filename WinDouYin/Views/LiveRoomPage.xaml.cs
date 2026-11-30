@@ -556,9 +556,10 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
                 return;
             }
 
-            if (_fallbackHls.Length > 0)
+            string fallback = _room is { } room ? PickQuality(room) : _fallbackHls;
+            if (fallback.Length > 0)
             {
-                Play(_fallbackHls);
+                Play(fallback);
             }
             else
             {
@@ -720,25 +721,36 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
         LoadRoomImages(room);
         EnsureChat(room);
 
-        // 清晰度表只有进房回包给；没有就收起那颗按钮（宫格带进来的地址没有分档）
-        QualityVisibility = room.Qualities is { Count: > 0 } ? Visibility.Visible : Visibility.Collapsed;
+        // 清晰度表优先来自 live_core_sdk_data.pull_data.stream_data（进房回包给）；没有就收起那颗按钮。
+        // MF 回退档跳掉 HEVC 档，避免菜单里选了一个系统解不了的地址。
+        QualityVisibility = room.Qualities is { Count: > 0 } qualities && qualities.Any(CanPlayQuality)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     /// <summary>
-    /// 起播该用哪一路：有清晰度表就按服务端默认档（HD1）取，没有就退回 <see cref="LiveRoom.HlsUrl"/>，
+    /// 起播该用哪一路：有清晰度表就按服务端给的档位顺序取第一档可播的（默认原画），
+    /// 重连时保留用户已经挑过的那一档；没有表才退回 <see cref="LiveRoom.HlsUrl"/>，
     /// 再没有才用宫格带进来的那条。选中的档记在 <see cref="_qualityKey"/>，菜单的圆点照它摆。
     /// </summary>
     private string PickQuality(LiveRoom room)
     {
         if (room.Qualities is { Count: > 0 } qualities)
         {
-            // 重连时保留用户已经挑过的那一档；这一场没有它才退回默认档（HD1），再没有就取第一档
-            LiveQuality pick = qualities.FirstOrDefault(q => string.Equals(q.Key, _qualityKey, StringComparison.Ordinal))
-                ?? qualities.FirstOrDefault(static q => q.Key == "HD1")
-                ?? qualities[0];
-            _qualityKey = pick.Key;
-            CurrentQualityText = pick.Label;
-            return pick.Url.Length > 0 ? pick.Url : room.HlsUrl;
+            LiveQuality? pick = qualities.FirstOrDefault(q =>
+                    string.Equals(q.Key, _qualityKey, StringComparison.Ordinal) && CanPlayQuality(q))
+                ?? qualities.FirstOrDefault(CanPlayQuality);
+            if (pick is not null)
+            {
+                _qualityKey = pick.Key;
+                CurrentQualityText = pick.Label;
+                return pick.Url.Length > 0 ? pick.Url : room.HlsUrl;
+            }
+
+            // 全是 HEVC 而当前后端解不了：退回取数层挑的 H.264 兜底地址，别假装选中了某一档。
+            _qualityKey = string.Empty;
+            CurrentQualityText = string.Empty;
+            return room.HlsUrl.Length > 0 ? room.HlsUrl : _fallbackHls;
         }
 
         _qualityKey = string.Empty;
@@ -746,9 +758,24 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
         return room.HlsUrl.Length > 0 ? room.HlsUrl : _fallbackHls;
     }
 
+    /// <summary>当前播放核能不能解这一档：mpv 全收；MF 回退档只收 H.264 / 未知编码。</summary>
+    private bool CanPlayQuality(LiveQuality quality)
+    {
+        if (_player.Backend == PlaybackBackend.Mpv)
+        {
+            return true;
+        }
+
+        string codec = quality.Codec;
+        return codec.Length == 0
+            || (!codec.Contains("265", StringComparison.OrdinalIgnoreCase)
+                && !codec.Contains("hevc", StringComparison.OrdinalIgnoreCase)
+                && !codec.Contains("bytevc1", StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>
     /// 清晰度菜单：每次展开现搭一份（XAML 里那颗 DropDownButton 的 Flyout），
-    /// 选项就是这场回包里那几档（原画/高清/标清/流畅）；单选、圆点照当前档摆
+    /// 选项就是这场回包里那几档（原画/蓝光/超清/高清/标清/流畅）；单选、圆点照当前档摆
     /// （RadioMenuFlyoutItem 的点从绑定驱动时不渲染，与视频页倍速菜单同一路的坑）。
     /// 选中就换源重播——直播没有进度可言，换源即换档。
     /// </summary>
@@ -760,7 +787,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
         }
 
         flyout.Items.Clear();
-        foreach (LiveQuality quality in qualities)
+        foreach (LiveQuality quality in qualities.Where(CanPlayQuality))
         {
             var item = new RadioMenuFlyoutItem
             {
@@ -776,7 +803,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
 
     private void OnQualityPicked(object sender, RoutedEventArgs e)
     {
-        if (_left || sender is not RadioMenuFlyoutItem { Tag: LiveQuality quality })
+        if (_left || sender is not RadioMenuFlyoutItem { Tag: LiveQuality quality } || !CanPlayQuality(quality))
         {
             return;
         }
