@@ -701,7 +701,8 @@ public sealed class MpvStageBackend : IDisposable
 
     private void OnEndFile(MpvEndFileReason reason, int error)
     {
-        MpvSwitchTrace.Current?.Mark("mpv.end", core: _traceCore, gen: _client.Generation,
+        long generation = _client.Generation;
+        MpvSwitchTrace.Current?.Mark("mpv.end", core: _traceCore, gen: generation,
             data: $"reason={reason} error={error}");
         MfLog.Write($"mpv: end-file reason={reason} error={error}");
         switch (reason)
@@ -712,11 +713,28 @@ public sealed class MpvStageBackend : IDisposable
 
             case MpvEndFileReason.Error:
                 string detail = "mpv end-file error=" + error;
-                _ui.TryEnqueue(() => Failed?.Invoke(detail));
+                // 槽池把旧会话从页上摘下时 mpv 也会报 end-file Error(-15)；这条事件经 UI
+                // 队列迟到，正好落在新条目的装载窗口里，曾被当成"新条播不出"上屏。
+                // 代次变了（同一会话已装新文件）或会话已被摘下（没人订阅 Failed）都不上报。
+                _ui.TryEnqueue(() => ReportFailure(detail, generation, error));
                 break;
 
             // Stop / Quit / Redirect 都不是自然播完：换了源或用户停了，不推页面。
         }
+    }
+
+    /// <summary>Error 的 end-file 可能来自已退场的旧会话：代次/归属对不上就只记日志。</summary>
+    private void ReportFailure(string detail, long generation, int error)
+    {
+        bool stale = _disposed || _client.Generation != generation || Failed is null;
+        if (stale)
+        {
+            MfLog.Write($"mpv: 丢弃旧会话 end-file error={error}"
+                + $"（gen {generation}→{_client.Generation} · 订阅 {(Failed is null ? "无" : "有")}）");
+            return;
+        }
+
+        Failed?.Invoke(detail);
     }
 
     // ── 选项与清理 ──────────────────────────────────────────────────────────
