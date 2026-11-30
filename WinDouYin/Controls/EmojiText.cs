@@ -30,7 +30,9 @@ public static class EmojiText
     internal static void OnCatalogChanged()
     {
         // 表换了宽度全变：弹幕量宽缓存整表作废（在飞的那几条由 SizeChanged→ResizeDanmaku 当场修正）。
+#if !HAS_UNO
         DanmakuText.InvalidateWidthCache();
+#endif
         for (int i = Live.Count - 1; i >= 0; i--)
         {
             if (!Live[i].TryGetTarget(out RichTextBlock? block))
@@ -100,7 +102,6 @@ public static class EmojiText
     /// </summary>
     private static void RefreshEmojiGeometry(RichTextBlock block)
     {
-#if !HAS_UNO
         double size = GetInlineSize(block);
         double offset = GetBaselineOffset(block);
         PrefixHosts.TryGetValue(block, out InlineUIContainer? prefixHost);
@@ -116,10 +117,8 @@ public static class EmojiText
                 ApplyEmojiGeometry(image, size, offset, !GetCopyAsCode(block));
             }
         }
-#endif
     }
 
-#if !HAS_UNO
     /// <summary>同一份尺寸 + 基线平移 + 命中开关，建图和改 InlineSize / BaselineOffset / CopyAsCode 时都走这里。</summary>
     private static void ApplyEmojiGeometry(Image image, double size, double offset, bool hitTestVisible)
     {
@@ -128,7 +127,6 @@ public static class EmojiText
         image.RenderTransform = offset > 0 ? new TranslateTransform { Y = offset } : null;
         image.IsHitTestVisible = hitTestVisible;
     }
-#endif
 
     /// <summary>
     /// 正文里的 @提及段（服务端 <c>text_extra</c> type=0）。与 <see cref="TextProperty"/> 一起决定怎么排版：
@@ -450,16 +448,11 @@ public static class EmojiText
     }
 
     /// <summary>
-    /// 一段 @提及：Win 档用 <see cref="Hyperlink"/> 包住那段字（系统链接色、悬停手形），
-    /// 点击时把被提及人的 sec_uid 交给宿主。Uno 档的 RichTextBlock 整族未实现，退化成普通文字。
+    /// 一段 @提及：用 <see cref="Hyperlink"/> 包住那段字（系统链接色、悬停手形），
+    /// 点击时把被提及人的 sec_uid 交给宿主。Uno 7 起 Hyperlink/InlineUIContainer 已实现，两头同一套。
     /// </summary>
     private static Inline MentionInline(RichTextBlock block, string text, string secUid)
     {
-#if HAS_UNO
-        _ = block;
-        _ = secUid;
-        return new Run { Text = text };
-#else
         if (secUid.Length == 0)
         {
             return new Run { Text = text };
@@ -474,20 +467,10 @@ public static class EmojiText
         link.Inlines.Add(new Run { Text = text });
         link.Click += (_, _) => GetMentionTapped(block)?.Invoke(secUid, nickname);
         return link;
-#endif
     }
 
     private static Inline EmojiInline(string url, string code, double size, double baselineOffset, bool copyAsCode)
     {
-#if HAS_UNO
-        // Uno 的 InlineUIContainer 是空壳：Child 写进去是空转、读出来当场抛（元数据实测）。
-        // 缺项比假项好——这一档先把码原样排进正文，行内表情图留给后面用 Skia 直接画文本图的那一轮。
-        _ = url;
-        _ = size;
-        _ = baselineOffset;
-        _ = copyAsCode;
-        return new Run { Text = code };
-#else
         var image = new Image
         {
             Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(url)),
@@ -500,6 +483,5 @@ public static class EmojiText
         ToolTipService.SetToolTip(image, code);
         AutomationProperties.SetName(image, code);   // 不吃命中后 hover 提示进不来，码留给读屏
         return new InlineUIContainer { Child = image };
-#endif
     }
 }

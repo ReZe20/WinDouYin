@@ -66,6 +66,10 @@ public sealed class MpvStageBackend : IDisposable
     public MpvStageBackend(DispatcherQueue ui)
     {
         _ui = ui;
+#if HAS_UNO
+        // Linux libmpv 要求 LC_NUMERIC=C；启动后 .NET 可能已重置，建实例前再压一次。
+        MpvLocaleGuard.Ensure();
+#endif
         _client = new MpvClient(CreateOptions());
         if (MpvSwitchTrace.Enabled)
         {
@@ -79,8 +83,12 @@ public sealed class MpvStageBackend : IDisposable
         _client.EndFile += OnEndFile;
         _client.LogMessage += OnMpvLog;
         Interlocked.Increment(ref _liveSessions);
+#if HAS_UNO
+        MfLog.Write($"mpv: SW 出帧档（vaapi-copy + Skia） · 会话 {LiveSessions}");
+#else
         MfLog.Write("mpv: ANGLE 零拷贝档（hwdec=d3d11va + gpu-hwdec-interop=d3d11-egl）"
             + $" · 会话 {LiveSessions}");
+#endif
         MfLog.Write("mpv: 缓存上限 前 32MiB / 回 8MiB（demuxer-max-bytes / demuxer-max-back-bytes）");
     }
 
@@ -588,9 +596,14 @@ public sealed class MpvStageBackend : IDisposable
     public void SetHardwareDecoding(bool enabled)
     {
         _ = enabled;   // 开关对零拷贝档无效，保留参数只为门面口径统一
+#if HAS_UNO
+        string mode = Environment.GetEnvironmentVariable("WDY_MPV_HWDEC") ?? "vaapi-copy";
+        _client.SetPropertyString("hwdec", mode);
+#else
         string mode = Environment.GetEnvironmentVariable("WDY_MPV_HWDEC") ?? "d3d11va";
         _client.SetPropertyString("hwdec", mode);
         _client.SetPropertyString("gpu-hwdec-interop", "d3d11-egl");
+#endif
         MfLog.Write("mpv: hwdec → " + mode);
     }
 
@@ -714,9 +727,18 @@ public sealed class MpvStageBackend : IDisposable
         // ao 显式点名 wasapi：实测这个 libmpv 的 ao=auto 选不中任何驱动
         // （日志 "Audio output auto not found"），而 wasapi 驱动本身在包里。
         var options = MpvOptions.Headless(audio: true, video: true)
+#if HAS_UNO
+            // Linux：Pulse/PipeWire 由 mpv 自己探。默认 vaapi-copy：解码在 GPU、
+            // 回拷内存；GL sink 再把这一帧直画进共享纹理（渲染侧零拷贝）。
+            // 直出 vaapi(dmabuf) 需要 X11/DRM interop，LGPL 构建暂不可用。
+            .Set("ao", "auto,pulse,alsa")
+            .Set("hwdec", Environment.GetEnvironmentVariable("WDY_MPV_HWDEC")
+                ?? "vaapi-copy")
+#else
             .Set("ao", "wasapi,dsound,sdl")
             .Set("hwdec", Environment.GetEnvironmentVariable("WDY_MPV_HWDEC") ?? "d3d11va")
             .Set("gpu-hwdec-interop", "d3d11-egl")
+#endif
             // 别把 UA 塞进 http-header-fields：那条选项按逗号分隔，UA 里的 "(KHTML, like Gecko)"
             // 会被劈成两半，请求立即变成 400 Bad Request（2026-11-25 实测）。UA 走 mpv 自己的选项。
             .Set("user-agent", MediaHttp.UserAgent)

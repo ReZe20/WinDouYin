@@ -79,14 +79,25 @@
                                    Style="{StaticResource CaptionTextBlockStyle}"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </Border>
-                    <RichTextBlock controls:EmojiText.Text="{x:Bind Row.Text}"
-                                   controls:EmojiText.Mentions="{x:Bind Row.Mentions}"
-                                   controls:EmojiText.BaselineOffset="4"
-                                   Visibility="{x:Bind Row.TextVisibility}"
-                                   Loaded="OnTextLoaded"
+                    <Grid Visibility="{x:Bind Row.TextVisibility}">
+                        <!-- Win 档：RichTextBlock 把 [表情码] 摆成官方表情图、@提及画成链接。
+                             Skia 档的 RichTextBlock 整族是空壳（正文一个字都不出），由旁边那枚
+                             TextBlock 顶上；两枚由 code-behind 的 HAS_UNO 分支二选一，Win 档行为不变。 -->
+                        <RichTextBlock x:Name="BodyRich"
+                                       controls:EmojiText.Text="{x:Bind Row.Text}"
+                                       controls:EmojiText.Mentions="{x:Bind Row.Mentions}"
+                                       controls:EmojiText.BaselineOffset="4"
+                                       Loaded="OnTextLoaded"
+                                       FontSize="14"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                       TextWrapping="Wrap" />
+                        <TextBlock x:Name="BodyPlain"
+                                   Text="{x:Bind Row.Text}"
+                                   Visibility="Collapsed"
                                    FontSize="14"
                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                    TextWrapping="Wrap" />
+                    </Grid>
                     <!-- 图片评论：单图按原比例画（点开看原图）；多图摆方网格 -->
                     <Button Tag="{x:Bind Row.SingleImageUrl}"
                             Visibility="{x:Bind Row.SingleImageVisibility}"

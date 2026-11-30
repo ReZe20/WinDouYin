@@ -1,24 +1,106 @@
 #if HAS_UNO
 using System;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using WinDouYin.Mpv;
 
 namespace WinDouYin.Controls;
 
-/// <summary>Uno 档没有 ANGLE/D3D11/交换链，这一档整体不编；同形状空壳让共享代码过类型检查。</summary>
+/// <summary>
+/// Uno/Skia 档的 mpv 出画口：把共享 StagePlayer/MpvStageBackend 接到
+/// <see cref="MpvFrameHost"/> 的 SW render 上。Windows 档继续使用 ANGLE/D3D11
+/// 零拷贝实现（#else 分支），两边公开面保持一致。
+/// </summary>
 public sealed partial class MpvAnglePresenter : Grid
 {
+    private IFrameHost? _host;
+    private MpvFrameHost? _swHost;
+    private MpvGlFrameHost? _glHost;
+
+    /// <summary>Windows 档按 Uniform/UniformToFill 摆画幅；Skia 档当前固定 Uniform。</summary>
+    public Stretch Stretch { get; set; } = Stretch.Uniform;
+
     public event Action<string>? Log;
-    internal int TraceSinkId => 0;
 
-    public void Attach(object client) => _ = Log;
+    /// <summary>每个新帧渲染后由 MpvFrameHost 回抬；MpvStageBackend 用它记揭幕帧。</summary>
+    public event Action? Rendered;
 
-    public void Detach() { }
+    public event Action<string>? Failed;
+
+    internal int TraceSinkId => _host?.Id ?? 0;
+
+    internal bool HasPresentedFrame => _swHost?.HasPresentedFrame == true || _glHost?.HasPresentedFrame == true;
+
+    internal bool LastPresentFresh => _swHost?.LastPresentFresh == true || _glHost?.LastPresentFresh == true;
+
+    internal void RequestRedraw()
+    {
+        _swHost?.RequestRedraw();
+        _glHost?.RequestRedraw();
+    }
+
+    /// <summary>MpvStageBackend 把已有会话交进来；会话所有权仍归 backend/槽位池。</summary>
+    public void Attach(object client)
+    {
+        if (client is not MpvClient mpv)
+        {
+            return;
+        }
+
+        Detach();
+        bool wantGl = string.Equals(Environment.GetEnvironmentVariable("WDY_MPV_GL"), "1",
+            StringComparison.OrdinalIgnoreCase);
+        IFrameHost host;
+        if (wantGl && MpvGlFrameHost.TryCreate(mpv, ownsClient: false, out var glHost))
+        {
+            host = glHost!;
+            _glHost = glHost;
+            glHost!.Rendered += () => Rendered?.Invoke();
+            glHost.Failed += why => Failed?.Invoke(why);
+            MfLog.Write($"mpv-angle: sink 接上 GL 零拷贝宿主 #{host.Id}");
+        }
+        else
+        {
+            var sw = new MpvFrameHost(mpv, ownsClient: false);
+            host = sw;
+            _swHost = sw;
+            sw.Rendered += () => Rendered?.Invoke();
+            sw.Failed += why => Failed?.Invoke(why);
+            MfLog.Write($"mpv-angle: sink 接上 SW 宿主 #{host.Id}");
+        }
+
+        var element = (FrameworkElement)host;
+        element.HorizontalAlignment = HorizontalAlignment.Stretch;
+        element.VerticalAlignment = VerticalAlignment.Stretch;
+        _host = host;
+        Children.Add(element);
+    }
+
+    public void Detach()
+    {
+        if (_host is null)
+        {
+            return;
+        }
+
+        if (_host is FrameworkElement element)
+        {
+            Children.Remove(element);
+        }
+
+        (_host as IDisposable)?.Dispose();
+        _host = null;
+        _swHost = null;
+        _glHost = null;
+    }
 
     public void Clear() { }
 
     public void ApplySize() { }
 }
 #else
+
 using System;
 using System.Diagnostics;
 using System.Numerics;

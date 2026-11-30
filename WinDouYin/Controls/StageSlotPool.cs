@@ -93,9 +93,15 @@ internal sealed class StageSlotPool
         PreloadSurface = preloadSurface;
         Capacity = Clamp(MemoryHost.SlotCapacity);
 
+#if HAS_UNO
+        // Skia 档的 MpvAnglePresenter 已接 MpvFrameHost SW 出画，槽位池可以启用。
+        bool mfForced = false;
+        Enabled = ProbeMpv();
+#else
         bool mfForced = string.Equals(Environment.GetEnvironmentVariable("WDY_PLAYBACK_BACKEND"), "mf",
             StringComparison.OrdinalIgnoreCase);
         Enabled = !mfForced && ProbeMpv();
+#endif
         MfLog.Write($"slot: 池就绪 · 容量 {Capacity} · 现有 0 · mpv="
             + (mfForced ? "被 WDY_PLAYBACK_BACKEND=mf 关掉（推荐页退回每页自建）"
                 : Enabled ? "可用" : "不可用（推荐页退回每页自建）"));

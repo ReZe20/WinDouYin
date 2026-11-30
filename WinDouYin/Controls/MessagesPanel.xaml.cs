@@ -2132,28 +2132,7 @@ public sealed partial class MessagesPanel : UserControl
     }
 
 #if !HAS_UNO
-    /// <summary>
-    /// 正文块装好文本命令栏。官方 <c>TextCommandBarFlyout</c> 的「复制」是内置命令、改不了内容，
-    /// 所以按 Command bar flyout 文档的口径（"A CommandBarFlyout can be used to replace the default
-    /// text commands on text controls" / "assign a flyout to SelectionFlyout"）把
-    /// SelectionFlyout / ContextFlyout 换掉：复制走我们自己那份带 <c>[码]</c> 的选区文本。
-    /// 这里用工程里右键菜单统一的 MenuFlyout（同为系统原生控件），两个属性各挂一份实例。
-    /// </summary>
-    private void OnChatBodyLoaded(object sender, RoutedEventArgs e)
-    {
-        if (sender is not RichTextBlock block)
-        {
-            return;
-        }
-
-        // 两套文本菜单只在用户第一次碰这块正文时再建：首屏 10 行文字若每行都预建
-        // 一份 SelectionFlyout + ContextFlyout，会白造二十来个 MenuFlyout 和菜单项。
-        block.PointerPressed -= OnChatBodyMenuPrepare;
-        block.PointerPressed += OnChatBodyMenuPrepare;
-        block.ContextRequested -= OnChatBodyMenuContextRequested;
-        block.ContextRequested += OnChatBodyMenuContextRequested;
-    }
-
+    /// <summary>正文第一次收到指针/右键时再建两套文本菜单（首屏每行预建会白造二十来个 MenuFlyout）。</summary>
     private void OnChatBodyMenuPrepare(object sender, PointerRoutedEventArgs e)
     {
         if (sender is RichTextBlock block)
@@ -2181,6 +2160,90 @@ public sealed partial class MessagesPanel : UserControl
         block.ContextFlyout = MakeChatTextMenu(block);
         block.PointerPressed -= OnChatBodyMenuPrepare;
         block.ContextRequested -= OnChatBodyMenuContextRequested;
+    }
+
+    private static MenuFlyout MakeChatTextMenu(RichTextBlock block)
+    {
+        var menu = new MenuFlyout();
+
+        var copy = new MenuFlyoutItem { Text = "复制" };
+        copy.Click += (_, _) =>
+        {
+            string text = EmojiText.SelectionWithCodes(block);
+            if (text.Length > 0)
+            {
+                WriteChatClipboard(text);
+            }
+        };
+        menu.Items.Add(copy);
+
+        var all = new MenuFlyoutItem { Text = "全选" };
+        all.Click += (_, _) => block.SelectAll();
+        menu.Items.Add(all);
+        return menu;
+    }
+
+    /// <summary>Ctrl+C 直达：RichTextBlock 没有 TextBox 那种 CopyingToClipboard 事件，只能在键盘这一层拦。</summary>
+    private void OnChatCopyKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key != VirtualKey.C
+            || !InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down))
+        {
+            return;
+        }
+
+        string? wanted = EmojiText.ActiveSelectionWithCodes();
+        if (string.IsNullOrEmpty(wanted))
+        {
+            return;
+        }
+
+        WriteChatClipboard(wanted);
+        args.Handled = true;
+    }
+
+    private static void WriteChatClipboard(string text)
+    {
+        var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        pkg.SetText(text);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
+        try
+        {
+            Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
+        }
+        catch (Exception flushEx)
+        {
+            App.Log("MSG 选区复制 Flush 没成（忽略）" + flushEx.GetType().Name);
+        }
+    }
+#endif
+
+    /// <summary>
+    /// 正文块装好文本命令栏。官方 <c>TextCommandBarFlyout</c> 的「复制」是内置命令、改不了内容，
+    /// 所以按 Command bar flyout 文档的口径（"A CommandBarFlyout can be used to replace the default
+    /// text commands on text controls" / "assign a flyout to SelectionFlyout"）把
+    /// SelectionFlyout / ContextFlyout 换掉：复制走我们自己那份带 <c>[码]</c> 的选区文本。
+    /// 这里用工程里右键菜单统一的 MenuFlyout（同为系统原生控件），两个属性各挂一份实例。
+    /// </summary>
+    private void OnChatBodyLoaded(object sender, RoutedEventArgs e)
+    {
+#if !HAS_UNO
+        if (sender is not RichTextBlock block)
+        {
+            return;
+        }
+
+        // 两套文本菜单只在用户第一次碰这块正文时再建：首屏 10 行文字若每行都预建
+        // 一份 SelectionFlyout + ContextFlyout，会白造二十来个 MenuFlyout 和菜单项。
+        block.PointerPressed -= OnChatBodyMenuPrepare;
+        block.PointerPressed += OnChatBodyMenuPrepare;
+        block.ContextRequested -= OnChatBodyMenuContextRequested;
+        block.ContextRequested += OnChatBodyMenuContextRequested;
+#else
+        // Skia 档没有 TextCommandBarFlyout / 选区命令这套，正文菜单不装。
+        _ = sender;
+        _ = e;
+#endif
     }
 
     private void OnChatAvatarLoaded(object sender, RoutedEventArgs e)
@@ -2281,61 +2344,7 @@ public sealed partial class MessagesPanel : UserControl
         }
     }
 
-    private static MenuFlyout MakeChatTextMenu(RichTextBlock block)
-    {
-        var menu = new MenuFlyout();
 
-        var copy = new MenuFlyoutItem { Text = "复制" };
-        copy.Click += (_, _) =>
-        {
-            string text = EmojiText.SelectionWithCodes(block);
-            if (text.Length > 0)
-            {
-                WriteChatClipboard(text);
-            }
-        };
-        menu.Items.Add(copy);
-
-        var all = new MenuFlyoutItem { Text = "全选" };
-        all.Click += (_, _) => block.SelectAll();
-        menu.Items.Add(all);
-        return menu;
-    }
-
-    /// <summary>Ctrl+C 直达：RichTextBlock 没有 TextBox 那种 CopyingToClipboard 事件，只能在键盘这一层拦。</summary>
-    private void OnChatCopyKeyDown(object sender, KeyRoutedEventArgs args)
-    {
-        if (args.Key != VirtualKey.C
-            || !InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down))
-        {
-            return;
-        }
-
-        string? wanted = EmojiText.ActiveSelectionWithCodes();
-        if (string.IsNullOrEmpty(wanted))
-        {
-            return;
-        }
-
-        WriteChatClipboard(wanted);
-        args.Handled = true;
-    }
-
-    private static void WriteChatClipboard(string text)
-    {
-        var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
-        pkg.SetText(text);
-        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
-        try
-        {
-            Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
-        }
-        catch (Exception flushEx)
-        {
-            App.Log("MSG 选区复制 Flush 没成（忽略）" + flushEx.GetType().Name);
-        }
-    }
-#endif
 
     /// <summary>复制这一行的文字。表情码按原样进剪贴板（<c>[捂脸]</c> 这种），与输入框取正文同一口径，
     /// 粘到别处或粘回输入框都还能认。Flush 是免打包 WinUI3 那一步：不 Flush，关掉应用剪贴板就空了。</summary>

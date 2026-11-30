@@ -29,8 +29,8 @@ public class AppTitleBar : Grid
         Content = new FontIcon { Glyph = "\uE72B", FontSize = 16 },
     };
 
-    private UIElement? _body;
-    private UIElement? _rightHeader;
+    private FrameworkElement? _body;
+    private FrameworkElement? _rightHeader;
     private bool _isBackButtonVisible;
 
     public AppTitleBar()
@@ -68,7 +68,7 @@ public class AppTitleBar : Grid
         }
     }
 
-    public UIElement? Content
+    public FrameworkElement? Content
     {
         get => _body;
         set
@@ -92,7 +92,7 @@ public class AppTitleBar : Grid
         }
     }
 
-    public UIElement? RightHeader
+    public FrameworkElement? RightHeader
     {
         get => _rightHeader;
         set
