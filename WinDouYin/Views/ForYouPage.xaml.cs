@@ -967,6 +967,15 @@ public sealed partial class ForYouPage : Page
     {
         using var measured = MpvSwitchTrace.Current?.Measure("preload.prepare", data: $"direction={direction} pool={_pool?.Count ?? 0}/{_pool?.Capacity ?? 0}") ?? default;
         _lastDirection = direction;
+
+        // 评论预取和视频预载分开算：每个内存档位（含省内存档的单管线）都先把下一条首页取回来。
+        // 只建行 VM，图片没进可视树不解码，因此不占快照缓存预算。
+        VideoItem? prefetchItem = ViewModel.ItemAt(direction);
+        if (prefetchItem is not null)
+        {
+            _back.PrefetchComments(prefetchItem.Id);
+        }
+
         if (_poolEnabled)
         {
             PreparePoolBack(direction);

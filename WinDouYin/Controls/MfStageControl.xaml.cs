@@ -810,6 +810,16 @@ public sealed partial class MfStageControl : UserControl
     private bool _commentSending;
     private int _commentGen;
 
+    /// <summary>本舞台最近几条视频的评论快照（离场/换条前收起，回场/换回命中就还原；上限跟着内存三档走）。</summary>
+    private readonly Service.CommentSnapshotCache _commentCache = new();
+
+    /// <summary>幕外下一条的评论预取只跑一份；换目标/重取首页就取消，不占快照缓存预算。</summary>
+    private CancellationTokenSource? _commentPrefetchCts;
+    private string _commentPrefetchFor = string.Empty;
+
+    /// <summary>预取往后挪一点：别和刚起播的视频抢网络/解码。</summary>
+    private const int CommentPrefetchDelayMs = 1200;
+
     /// <summary>触发身份验证那条评论的参数快照——验证通过后用它原样重发（正文/@/图/回复关系都不变）。</summary>
     private sealed record CommentVerifyRetry(
         string Id, string Text, string ReplyId, string ReplyToId,
@@ -1592,8 +1602,9 @@ public sealed partial class MfStageControl : UserControl
         ClearImageFrames();
         ImageGallery.Visibility = Visibility.Collapsed;
 
-        // 评论行也跟着松：大头是头像/缩略图位图，缓存页在别的页面待着时没人看，留着只是占内存。
-        // 回场 Rearm 时面板还开着就按当前条目重取（见 Rearm）。
+        // 评论行跟着松：先按本舞台的上限收一套快照（内存档位管着），再清行。
+        // 回场 Rearm 命中同一条就还原，否则按当前条目重取（见 Rearm）。
+        StashCommentSnapshot(_commentFor);
         _commentGen++;
         _commentLoading = false;
         _mentionLoadGen++;
@@ -1700,8 +1711,11 @@ public sealed partial class MfStageControl : UserControl
         //（Bind 在 Suspend 期间先跑过的那一路已经在取，别重发）
         if (CommentSplit.IsPaneOpen && !_commentLoading)
         {
-            ResetCommentScroll();
-            _ = LoadCommentsAsync(reset: true);
+            if (!TryRestoreCommentSnapshot(ItemId ?? string.Empty))
+            {
+                ResetCommentScroll();
+                _ = LoadCommentsAsync(reset: true);
+            }
         }
 
         // 小窗还拿着这个播放器在放：回场只把页面的架子架好，别把源重新装进小窗那个播放器
@@ -8258,6 +8272,7 @@ public sealed partial class MfStageControl : UserControl
         _mentionInsertEnd = -1;
         _collectLoadGen++;
         HideUserCard();   // 换条：评论列表要清空，弹在旧评论上的资料卡不能留着
+        StashCommentSnapshot(_commentFor);   // 换走前先把上一条的评论收起来（同一舞台来回切还能命中）
         CommentRows.Clear();
 
         // 宿主的 Bind 先写置顶、x:Bind 把 ItemId 落下来才走到这里：条 id 对得上就说明这条置顶
@@ -8289,9 +8304,9 @@ public sealed partial class MfStageControl : UserControl
         CommentScroll.Opacity = 1;
         HideCommentSkeleton();   // 换条：上一条的骨架先收，新的那一发会在 LoadCommentsAsync 里重新铺
         ApplyCommentsPreference();   // 用户手动开/关过就按记忆来；没选过就保持入口默认
-        if (CommentSplit.IsPaneOpen)
+        if (CommentSplit.IsPaneOpen && !TryRestoreCommentSnapshot(id))
         {
-            _ = LoadCommentsAsync(reset: true);     // 面板开着就换这条的评论
+            _ = LoadCommentsAsync(reset: true);     // 面板开着就换这条的评论（有快照就还原，不发请求）
         }
 
         RefreshRail();
@@ -8299,6 +8314,12 @@ public sealed partial class MfStageControl : UserControl
 
         // 右侧「AI抖音」：换成这条视频的账（按 id 缓存；换回来时接着上次的总结与追问）
         AiWatch = id.Length > 0 ? ViewModels.AiWatchPanel.For(id) : null;
+
+        // 幕外页拿到下一条：顺手预取它的评论首页（每个内存档位都做；预取不占快照缓存预算）
+        if (Standby && !CommentSplit.IsPaneOpen)
+        {
+            PrefetchComments(id);
+        }
     }
 
     /// <summary>换了一条：弹幕清空重取（先要第一页，剩下的随播放进度要）。</summary>
@@ -9803,10 +9824,13 @@ public sealed partial class MfStageControl : UserControl
             // 只有评论页要重取——合集页那一本自己按 MixId 认账。
             if (open && comments && !string.Equals(_commentFor, ItemId ?? string.Empty, StringComparison.Ordinal))
             {
-                ResetCommentScroll();
-                _commentCursor = 0;
-                _commentHasMore = true;
-                _ = LoadCommentsAsync(reset: true);
+                if (!TryRestoreCommentSnapshot(ItemId ?? string.Empty))
+                {
+                    ResetCommentScroll();
+                    _commentCursor = 0;
+                    _commentHasMore = true;
+                    _ = LoadCommentsAsync(reset: true);
+                }
             }
 
             return;
@@ -9819,9 +9843,12 @@ public sealed partial class MfStageControl : UserControl
             _ui.TryEnqueue(LogSideTabsState);   // 面板铺开这一拍把四条页签的实际状态记一行（诊断用）
             if (comments && !string.Equals(_commentFor, ItemId ?? string.Empty, StringComparison.Ordinal))
             {
-                _commentCursor = 0;
-                _commentHasMore = true;
-                _ = LoadCommentsAsync(reset: true);
+                if (!TryRestoreCommentSnapshot(ItemId ?? string.Empty))
+                {
+                    _commentCursor = 0;
+                    _commentHasMore = true;
+                    _ = LoadCommentsAsync(reset: true);
+                }
             }
 
             if (comments)
@@ -10944,7 +10971,221 @@ public sealed partial class MfStageControl : UserControl
     private void ResetCommentScroll() =>
         CommentScroll.ScrollTo(0, 0, new ScrollingScrollOptions(ScrollingAnimationMode.Disabled));
 
-    /// <summary>滚到底（留 40px 提前量）且还有下一页就续页；ViewChanged 一页里连发，靠 _commentLoading 挡重入。</summary>
+    /// <summary>
+    /// 把当前评论账收进本舞台的快照缓存。离场（Teardown）与换条（SwitchItem）在清行前各调一次；
+    /// 缓存上限/套数跟着设置页「内存占用」三档走（见 <see cref="CommentSnapshotCache.TierCaps"/>）。
+    /// </summary>
+    private void StashCommentSnapshot(string id)
+    {
+        if (id.Length == 0 || CommentRows.Count == 0 || _pinnedFallbackRow is not null)
+        {
+            return;
+        }
+
+        _commentCache.Store(new CommentSnapshot(
+            id,
+            [.. CommentRows],
+            _commentCursor,
+            _commentHasMore,
+            _commentTotal,
+            _sidePage == SidePage.Comments
+                ? CommentScroll?.VerticalOffset ?? 0
+                : _sideScrollOffsets.GetValueOrDefault(SidePage.Comments),
+            CommentSnapshotCache.EstimateBytes(CommentRows),
+            Environment.TickCount64,
+            CommentSnapshotCacheHub.Epoch));
+    }
+
+    /// <summary>
+    /// 命中快照就原地还原：行、游标、总数、滚动位置一起回来，不铺骨架、不发 comment/list。
+    /// 返回 false 表示这条没有快照（或已过期/已作废），调用方照旧走 <c>LoadCommentsAsync(reset:true)</c>。
+    /// </summary>
+    private bool TryRestoreCommentSnapshot(string id)
+    {
+        if (!_commentCache.TryTake(id, out CommentSnapshot? snapshot) || snapshot is null)
+        {
+            // 没有正经快照就看看有没有预取首页（幕外下一条预先取回来的那一页）
+            if (!_commentCache.TryTakePrefetch(id, out snapshot) || snapshot is null)
+            {
+                return false;
+            }
+        }
+
+        // 还原是整批换行：把在飞的那一发（第一页/续页/骨架）作废，否则它回来还会往这份快照上再叠一页。
+        _commentGen++;
+        _commentLoading = false;
+        HideUserCard();
+        CommentRows.Clear();
+        foreach (ViewModels.CommentRowViewModel row in snapshot.Rows)
+        {
+            CommentRows.Add(row);
+        }
+
+        _commentFor = id;
+        _commentCursor = snapshot.Cursor;
+        _commentHasMore = snapshot.HasMore;
+        _commentTotal = snapshot.Total;
+        _pinnedFallbackRow = null;   // 带兜底置顶行的账不收（见 Stash），这里也不该有
+        _pinnedReplyRevealKey = string.Empty;
+        ClearReplyTarget();
+        _commentSkeletonFill = false;
+        CommentScroll.Opacity = 1;
+        HideCommentSkeleton();
+        ApplyPinnedCommentRow();   // 置顶那条在缓存里就摆回最上面（可能顺带把滚动归零，下面再还原偏移）
+        ApplyCommentTotal();
+        SetCommentStatus(CommentRows.Count == 0 ? "这条还没评论" : string.Empty);
+
+        if (snapshot.ScrollOffset > 0.5)
+        {
+            _sideScrollOffsets[SidePage.Comments] = snapshot.ScrollOffset;
+            RestoreSideScroll(SidePage.Comments);
+        }
+        else
+        {
+            _sideScrollOffsets.Remove(SidePage.Comments);
+            ResetCommentScroll();
+        }
+
+        MfLog.Write($"app: 评论还原 {id} · {snapshot.Rows.Count}条 · 总 {_commentTotal} · 回跳 {snapshot.ScrollOffset:F0}px");
+        return true;
+    }
+
+    /// <summary>
+    /// 把一页 <see cref="CommentItem"/> 铺成行 VM（赞态按本机账覆盖）。
+    /// 正常取数与评论预取共用这一处，保证两边行对象完全同形。
+    /// </summary>
+    private List<ViewModels.CommentRowViewModel> BuildCommentRows(string id, IReadOnlyList<CommentItem> items)
+    {
+        var rows = new List<ViewModels.CommentRowViewModel>(items.Count);
+        foreach (CommentItem c in items)
+        {
+            // 服务端不记这族动作（见 API-MAP），读回来的赞态一律以本机账为准；本机没记过才用服务端的
+            (bool liked, bool buried, int digg) = (c.Liked, c.Buried, c.Digg);
+            if (CommentVoteStore.TryGet(Douyin.Feed.MyUid, id, c.Id, out CommentVoteRecord local))
+            {
+                (liked, buried, digg) = (local.Liked, local.Buried, local.Digg);
+            }
+
+            rows.Add(new ViewModels.CommentRowViewModel(
+                c.Author.Length > 0 ? c.Author : "抖音用户",
+                c.Text,
+                CommentMeta(c.CreateTime, c.IpLabel),
+                c.Id,
+                c.Avatar,
+                c.ReplyTotal,
+                c.Images,
+                c.Sticker,
+                digg,
+                liked,
+                buried,
+                c.Status,
+                CommentIsMine(c.AuthorUid),
+                c.AuthorSecUid,
+                c.AuthorUid,
+                c.Mentions,
+                c.ReplyPreview is { Count: > 0 } preview ? [.. preview.Select(static r => r.Id)] : null));
+        }
+
+        return rows;
+    }
+
+    /// <summary>
+    /// 幕外那页的下一条评论预取（每个内存档位都做，低档没有视频预载也照取）。
+    /// 只取第一页、只建行 VM；BitmapImage 在没进可视树前不解码，所以不占快照缓存预算。
+    /// </summary>
+    public void PrefetchComments(string id)
+    {
+        id ??= string.Empty;
+        if (id.Length == 0 || _commentCache.HasPrefetch(id) || _commentCache.HasSnapshot(id))
+        {
+            return;
+        }
+
+        // 正在显示这条、面板也开着：正常取数那条链会负责，别抢一发
+        if (CommentSplit.IsPaneOpen && string.Equals(id, ItemId ?? string.Empty, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        // 同一条还在飞就不重发
+        if (string.Equals(_commentPrefetchFor, id, StringComparison.Ordinal) && _commentPrefetchCts is not null)
+        {
+            return;
+        }
+
+        CancelCommentPrefetch();
+        var cts = new CancellationTokenSource();
+        _commentPrefetchCts = cts;
+        _commentPrefetchFor = id;
+        _ = PrefetchCommentsAsync(id, cts);
+    }
+
+    private async Task PrefetchCommentsAsync(string id, CancellationTokenSource cts)
+    {
+        CancellationToken ct = cts.Token;
+        int epoch = CommentSnapshotCacheHub.Epoch;   // 换号中途回来：这一发的赞态属于旧号，不收
+        try
+        {
+            await Task.Delay(CommentPrefetchDelayMs, ct);
+            CommentPage page = await Task.Run(
+                () => Douyin.Feed.CommentsAsync(id, 0, 20, ct), ct);
+            ct.ThrowIfCancellationRequested();
+            await EnsureEmojiAsync();   // 与正常取数同一拍：表情表到位后再建行
+            ct.ThrowIfCancellationRequested();
+
+            List<ViewModels.CommentRowViewModel> rows = BuildCommentRows(id, page.Items);
+            if (rows.Count == 0)
+            {
+                MfLog.Write($"app: 评论预取 {id} · 空页（0 条），不收");
+                return;
+            }
+
+            _commentCache.PutPrefetch(new CommentSnapshot(
+                id,
+                rows,
+                page.Cursor,
+                page.HasMore,
+                page.Total,
+                0,
+                CommentSnapshotCache.EstimateBytes(rows),
+                Environment.TickCount64,
+                epoch));
+        }
+        catch (OperationCanceledException)
+        {
+            // 换条/换目标/开始正常取数：这一发作废
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 评论预取失败 " + id + " · " + ex.GetType().Name + " · " + ex.Message);
+        }
+        finally
+        {
+            if (ReferenceEquals(_commentPrefetchCts, cts))
+            {
+                _commentPrefetchCts = null;
+                _commentPrefetchFor = string.Empty;
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    /// <summary>取消本舞台在飞的评论预取（换目标、开始正常取数时用；不 Dispose 在飞那一发，交给它自己的 finally）。</summary>
+    private void CancelCommentPrefetch(string? onlyFor = null)
+    {
+        if (onlyFor is not null && !string.Equals(_commentPrefetchFor, onlyFor, StringComparison.Ordinal))
+        {
+            return;   // 在飞的是别的条目：留着它，别白扔一页
+        }
+
+        CancellationTokenSource? cts = _commentPrefetchCts;
+        _commentPrefetchCts = null;
+        _commentPrefetchFor = string.Empty;
+        cts?.Cancel();
+    }
+
+            /// <summary>滚到底（留 40px 提前量）且还有下一页就续页；ViewChanged 一页里连发，靠 _commentLoading 挡重入。</summary>
     private void OnCommentScrollChanged(ScrollView sender, object args)
     {
         if (_commentLoading || !_commentHasMore || CommentRows.Count == 0)
@@ -10976,6 +11217,8 @@ public sealed partial class MfStageControl : UserControl
         _commentLoading = true;
         if (reset)
         {
+            CancelCommentPrefetch(id);   // 正常取首页了：这条的预取没必要再飞
+            _commentCache.Drop(id);   // 第一页重取：这条的旧快照作废，别再拿它还原
             HideUserCard();   // 行要整个换掉：弹在旧行上的资料卡先收，别让它挂在一个已经不在的可视元素上
             CommentRows.Clear();
             _pinnedFallbackRow = null;
@@ -11011,38 +11254,11 @@ public sealed partial class MfStageControl : UserControl
             // 评论/回复正文要把 [码] 铺成官方表情图；表没到就晚一点再铺这一页
             await emojiTask;
 
-            var fresh = new List<ViewModels.CommentRowViewModel>(page.Items.Count);
-
-            foreach (CommentItem c in page.Items)
-            {
-                // 服务端不记这族动作（见 API-MAP），读回来的赞态一律以本机账为准；本机没记过才用服务端的
-                (bool liked, bool buried, int digg) = (c.Liked, c.Buried, c.Digg);
-                if (CommentVoteStore.TryGet(Douyin.Feed.MyUid, id, c.Id, out CommentVoteRecord local))
-                {
-                    (liked, buried, digg) = (local.Liked, local.Buried, local.Digg);
-                }
-
-                var row = new ViewModels.CommentRowViewModel(
-                    c.Author.Length > 0 ? c.Author : "抖音用户",
-                    c.Text,
-                    CommentMeta(c.CreateTime, c.IpLabel),
-                    c.Id,
-                    c.Avatar,
-                    c.ReplyTotal,
-                    c.Images,
-                    c.Sticker,
-                    digg,
-                    liked,
-                    buried,
-                    c.Status,
-                    CommentIsMine(c.AuthorUid),
-                    c.AuthorSecUid,
-                    c.AuthorUid,
-                    c.Mentions,
-                    c.ReplyPreview is { Count: > 0 } preview ? [.. preview.Select(static r => r.Id)] : null);
-                CommentRows.Add(row);
-                fresh.Add(row);
-            }
+            var fresh = BuildCommentRows(id, page.Items);
+                        foreach (ViewModels.CommentRowViewModel row in fresh)
+                        {
+                            CommentRows.Add(row);
+                        }
 
             _commentFor = id;
             _commentCursor = page.Cursor > asked ? page.Cursor : asked;
@@ -11912,6 +12128,7 @@ public sealed partial class MfStageControl : UserControl
             }
 
             CommentVoteStore.Forget(Douyin.Feed.MyUid, id, cid);
+            _commentCache.Drop(id);   // 有评论被删：这条的快照账已经旧了
             Toast("这条删掉了");
         }
         catch (Exception ex)
@@ -13477,6 +13694,7 @@ public sealed partial class MfStageControl : UserControl
                 }
 
                 _commentFor = id;
+                _commentCache.Drop(id);   // 文本评论本地插入：这条的快照账已经旧了
                 SetCommentStatus(string.Empty);
             }
 
@@ -13569,6 +13787,7 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _commentFor = retry.Id;
+        _commentCache.Drop(retry.Id);
         Toast(note);
     }
 

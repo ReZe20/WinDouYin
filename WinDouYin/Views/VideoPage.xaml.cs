@@ -415,6 +415,9 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
         Entry = entry;
     }
 
+    /// <summary>幕外那页的下一条评论预取：只取首页、只建行 VM，不占快照缓存预算（每个内存档位都做）。</summary>
+    public void PrefetchComments(string id) => Stage.PrefetchComments(id);
+
     /// <summary>来源评论按 cid 置顶到评论列表（分享卡详情/@通知用）；条目 id 一起带上，等 ItemId 落位后不被换条清掉。</summary>
     public void SetPinnedComment(string commentId, string author, string text, string imageUrl, string authorSecUid = "") =>
         Stage.SetPinnedComment(Entry.Id, commentId, author, text, imageUrl, authorSecUid);

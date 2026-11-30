@@ -763,7 +763,9 @@ public sealed class CommentImageViewModel
     {
         Url = url;
         (DisplayWidth, DisplayHeight) = Fit(width, height, MaxSide, MaxSide);
+        (DecodedWidth, DecodedHeight) = DecodedSize(DisplayWidth, DisplayHeight, width, height);
         Source = thumbUrl.Length > 0 ? Decode(thumbUrl, DisplayWidth, width) : null;
+        DecodedBytes = Source is null ? 0 : (long)DecodedWidth * DecodedHeight * 4;
     }
 
     /// <summary>
@@ -772,16 +774,45 @@ public sealed class CommentImageViewModel
     /// </summary>
     internal static BitmapImage Decode(string url, double displayWidth, int sourceWidth)
     {
+        var bitmap = new BitmapImage { DecodePixelWidth = DecodeWidth(displayWidth, sourceWidth) };
+        bitmap.UriSource = new Uri(url);
+        return bitmap;
+    }
+
+    /// <summary>解码宽度：显示宽 ×2 DPI，封顶原图宽（与 <see cref="Decode"/> 同一口径）。</summary>
+    internal static int DecodeWidth(double displayWidth, int sourceWidth)
+    {
         int wanted = Math.Max(1, (int)Math.Ceiling(displayWidth * 2));
         if (sourceWidth > 0)
         {
             wanted = Math.Min(wanted, sourceWidth);
         }
 
-        var bitmap = new BitmapImage { DecodePixelWidth = wanted };
-        bitmap.UriSource = new Uri(url);
-        return bitmap;
+        return wanted;
     }
+
+    /// <summary>
+    /// 解码面尺寸：宽按 <see cref="DecodeWidth"/>，高按原图比例；原图宽高缺失时退回显示尺寸 ×2。
+    /// 评论快照缓存按这张面的大小记账（BGRA 4B/px），不拿原图尺寸吓自己。
+    /// </summary>
+    internal static (int Width, int Height) DecodedSize(
+        double displayWidth, double displayHeight, int sourceWidth, int sourceHeight)
+    {
+        int width = DecodeWidth(displayWidth, sourceWidth);
+        int height = sourceWidth > 0 && sourceHeight > 0
+            ? Math.Max(1, (int)Math.Ceiling((double)sourceHeight * width / sourceWidth))
+            : Math.Max(1, (int)Math.Ceiling(displayHeight * 2));
+        return (width, height);
+    }
+
+    /// <summary>解码面的像素宽（缓存记账用）。</summary>
+    public int DecodedWidth { get; }
+
+    /// <summary>解码面的像素高（缓存记账用）。</summary>
+    public int DecodedHeight { get; }
+
+    /// <summary>解码面大约占多少字节（BGRA 4B/px）。</summary>
+    public long DecodedBytes { get; }
 
     /// <summary>原图地址（点开大图用）。</summary>
     public string Url { get; }
@@ -833,8 +864,19 @@ public sealed class CommentStickerViewModel
     {
         Url = url;
         (DisplayWidth, DisplayHeight) = CommentImageViewModel.Fit(width, height, MaxSide, MaxSide);
+        (DecodedWidth, DecodedHeight) = CommentImageViewModel.DecodedSize(DisplayWidth, DisplayHeight, width, height);
+        DecodedBytes = (long)DecodedWidth * DecodedHeight * 4;
         Source = CommentImageViewModel.Decode(url, DisplayWidth, width);
     }
+
+    /// <summary>解码面的像素宽（缓存记账用）。</summary>
+    public int DecodedWidth { get; }
+
+    /// <summary>解码面的像素高（缓存记账用）。</summary>
+    public int DecodedHeight { get; }
+
+    /// <summary>解码面大约占多少字节（BGRA 4B/px）。</summary>
+    public long DecodedBytes { get; }
 
     public string Url { get; }
 
