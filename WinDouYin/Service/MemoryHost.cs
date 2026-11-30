@@ -145,6 +145,7 @@ internal static class MemoryHost
         MemoryBudget budget = CurrentBudget();
         MemoryGovernor.Configure(budget, Post, Critical);
         ApplyPageCacheSize();
+        CommentSnapshotCacheHub.TrimAll();   // 档位换了：评论快照立刻按新上限收
         MfLog.Write($"mem: 档位 → 总预算 {budget.TotalBytes / Mb}MB · 缓存 {budget.CacheMinBytes / Mb}~{budget.CacheMaxBytes / Mb}MB"
             + $" · 候场预载 {(StandbyPreload ? "开" : "关")}");
     }
@@ -248,6 +249,7 @@ internal static class MemoryHost
     /// </summary>
     public static void InvalidatePageCache()
     {
+        CommentSnapshotCacheHub.BumpEpoch();   // 换号：评论快照里的赞态/删除钮属于上一个号，整代作废
         _pagePoolSuppressedUntilMs = Environment.TickCount64 + 2_000;
         Post(() =>
         {
@@ -393,6 +395,7 @@ internal static class MemoryHost
         _lastCriticalMs = now;
         _pagePoolSuppressedUntilMs = now + 55_000;   // 比下面 60 秒的恢复定时器早一点，避免边界竞争
         MfLog.Write("mem: 严重档 · 清页面池 + 强制 GC · " + MemoryGovernor.Snapshot().ToLogLine());
+        CommentSnapshotCacheHub.TrimAll();   // severe：评论快照一并清空（Trim 内按水位算到 cap=0）
 
         Post(() =>
         {
@@ -456,6 +459,8 @@ internal static class MemoryHost
     {
         try
         {
+            // 评论快照跟着档位/水位收：缓存挂在舞台上，Hub 只持弱引用（不把销毁的舞台钉住）。
+            CommentSnapshotCacheHub.TrimAll();
             MemoryGovernor.ReportManaged(GC.GetTotalMemory(forceFullCollection: false));
 
             // HeapSizeBytes 是 GC 已提交的堆（含空闲段与 LOH 洞），GetTotalMemory 只报活对象。
