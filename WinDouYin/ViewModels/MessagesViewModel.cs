@@ -61,7 +61,7 @@ public readonly record struct ImThumb(string Url, string Skey, bool Encrypted, s
 /// 这一格被虚拟化面板展开——<see cref="EnsureThumbnail"/> 幂等，滚出去再滚回来只补一次；
 /// 解码宽度钉在 <see cref="DecodeWidth"/>，一百格也不过十来兆。
 /// </summary>
-public sealed class HistoryMediaItem : INotifyPropertyChanged
+public sealed partial class HistoryMediaItem : INotifyPropertyChanged
 {
     /// <summary>缩略图解码宽度：格子约 114 宽，留一倍余量给高分屏。</summary>
     private const int DecodeWidth = 220;
