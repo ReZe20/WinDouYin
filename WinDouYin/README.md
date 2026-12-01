@@ -2,7 +2,7 @@
 
 Windows 桌面端界面与播放：`net10.0-windows10.0.19041.0`、Windows App SDK 2.5.1（WinUI 元数据 2.3.9）、未打包（`WindowsPackageType=None`）、Native AOT 发布。取数全部经 `Douyin.Feed`（Contracts 定位器 → WinDouYin.Douyin 门面），界面编译期碰不到报文类型。
 
-**本目录的 Views/Controls/ViewModels/Models/Service/Converters 与顶层 .cs/.xaml 同时被 `WinDouYin.Uno` 头 glob 进去**（Linux/macOS 档），所以这里的代码是"共享代码"，平台差异走 `#if HAS_UNO` 或 Uno 头的 `Platform/` 替身，见 [WinDouYin.Uno/README.md](../WinDouYin.Uno/README.md)。
+**本目录的 App/、Shell/、Media/、Settings/、Common/、Diagnostics/、Views/、Controls/、ViewModels/、Models/、Service/、Converters/ 与顶层入口 .cs/.xaml 同时被 `WinDouYin.Uno` 头 glob 进去**（Linux/macOS 档），所以这里的代码是"共享代码"，平台差异走 `#if HAS_UNO` 或 Uno 头的 `Platform/` 替身，见 [WinDouYin.Uno/README.md](../WinDouYin.Uno/README.md)。
 
 构建/发布的完整口径（AOT 档案、两道闸门、CLI 坑）在 [HANDOVER.md §2/§11](../HANDOVER.md)。日常：VS 打开根 `WinDouYin.slnx`，Debug|x64 F5；命令行必须带 `-p:Platform=x64`。**改过 XAML 一律 Rebuild**——增量 Build 会沿用旧 `.g.cs`，报的 CS1061/CS0103 指向生成文件里早已不存在的名字。
 
@@ -10,21 +10,24 @@ Windows 桌面端界面与播放：`net10.0-windows10.0.19041.0`、Windows App S
 
 | 位置 | 内容 |
 | --- | --- |
-| `MainWindow.xaml(.cs)` | 自绘顶栏（系统 `TitleBar` 控件）+ 72px 窄栏 `NavigationView` + `ContentFrame`；登录 ContentDialog、消息面板（SplitView）宿主 |
-| `App.xaml(.cs)` / `AppPages.cs` / `AppThemes.cs` | 启动挂载（`DouyinBoot.Attach` + 会话还原）、导航注册表（Tag→TitleKey→PageType）、主题三档唯一事实源。**App.xaml 是两档共用的**，加资源只能用标准 XAML |
+| `App.xaml(.cs)` | 启动挂载（`DouyinBoot.Attach` + 会话还原）。**App.xaml 是两档共用的**，加资源只能用标准 XAML |
+| `App/` | 应用装配：`AppAccent`/`AppAccentBrushes`（强调色与官方画刷键表）、`AppThemes`（主题三档唯一事实源）、`AppPages`（导航注册表 Tag→TitleKey→PageType）、`AppUserModel`、`BrowserEnvironment`、`Strings`（resw 访问器） |
+| `Shell/` | 窗口外壳：`MainWindow`（自绘顶栏 + 72px 窄栏 `NavigationView` + `ContentFrame`；登录 ContentDialog、消息面板 SplitView 宿主）、`ChatWindow`、`MiniPlayerWindow`（渲染面铺黑是刻意的例外）、`Chrome`（沉浸状态位） |
+| `Media/` | 播放装载与缓存：`HttpRangeStream` / `MediaSources`（Range 分段流 → `MediaSource.CreateFromStream(…, "video/mp4")`）、`MediaCache`/`ImageDiskCache`/`VideoDiskCache`、`SystemMediaSession`（SMTC）、`NetTrace`（取流现场账） |
+| `Settings/` | 设置选项表（`CloseActions`/`GamepadActions`/`MemoryTiers`/`MessageOptions`/`PageCacheSizes`/`PlaylistEdgeModes`/`QualityFallbacks`/`QualityTiers`/`ShortcutActions`/`StageBackdrops`）、`ProfilePrefetch` 运行期开关、`SettingsSearchIndex` 检索表、`McpAccess` 接入页行模型 |
+| `Common/` | 通用格式化：`CountText`（万/亿计数）、`RelativeTime`（抖音式相对时间） |
+| `Diagnostics/` | 开发探针：`WebProbeWindow`（CDP 抓包窗，不挂产品窗口） |
 | `Views/` | 一站一页：ForYou/Featured(+Feed)/Following/Friends/Live(+Feed/Room)/Series(+Feed)/Search/MusicDetail/UserProfile/UserRelation/Ai(+TurnView)/SharedVideo/VideoPage/Help/Settings 一族 |
 | `Controls/` | `MfStageControl`（播放舞台，九千行级）、`StagePlayer`（三后端播放核）、`LoginPanel`/`LoginWebView`、`MessagesPanel`、悬停浮卡族（`HoverGrowKit`/`FeaturedPreviewControl`/`LivePreviewControl`/`PlaylistGrowCard`…）、`ChatInputBox`、表情族（`EmojiCatalog`/`EmojiImage`/`EmojiText`/`AnimatedSticker`） |
-| `ViewModels/` | 每站一份账；`SettingsViewModel` 是 App 构造时创建的**共享单例**；`PagePrefetch` 预取 |
+| `ViewModels/` | 每站一份账；`SettingsViewModel` 是 App 构造时创建的**共享单例**；`PagePrefetch` 预取；`ForYouViewModel`（含 `VideoItem`） |
 | `Service/` | `ConfigService`（settings.json 唯一读写入口）、`AccountBadge` 配套、`Downloads`、`GlobalHotkeys`、`TrayIcon`（通知区图标）、`DesktopNotificationService`（Windows 通知中心 Toast）、`NotificationState`（通知用的无锁状态闸）、`StartupRegistration`（HKCU Run 项）、`SystemShare`、`SearchHistory`、MCP 接入账本（`McpAccessStore`/`McpAdminClient`）等 |
 | `Models/` | `AppSettings`（POCO+Version）等 |
 | `Converters/` | x:Bind 转换器，**类必须 `sealed partial`**（AOT 下 XAML 激活要用） |
-| `Strings/zh-CN/Resources.resw` + `Strings.cs` | 全部文案资源键化；非打包按系统显示语言解析，`DefaultLanguage=zh-CN` 兜底 |
+| `Strings/zh-CN/Resources.resw` + `App/Strings.cs` | 全部文案资源键化；非打包按系统显示语言解析，`DefaultLanguage=zh-CN` 兜底 |
 | `Bridge/` | 开发期抓包/签名探针桥（WebView2），**不挂在产品窗口上**；Uno 头已把它整片排除 |
-| `HttpRangeStream.cs` / `MediaSources.cs` | 播放装载链：Range 分段流（UA/Referer、Lock 串行 Read/Seek、非 206 判失败）→ `AsRandomAccessStream` → `MediaSource.CreateFromStream(…, "video/mp4")` |
-| `MiniPlayerWindow.xaml(.cs)` | 小窗（渲染面铺黑是刻意的例外） |
 | `Properties/PublishProfiles/` | 四个发布档案（见根 README）；`TrimmerRoots.xml` 只留了反射绑定的两个特例类型 |
 
-内存治理分两层：`WinDouYin.Core/Memory/` 是纯托管核心（见该工程 README），本目录的 `Service/MemoryHost.cs` 负责配预算、登记回收者、10 秒采样 `mem:` 日志、UI 迟到计时与 `ContentFrame.CacheSize`；`MemoryTiers.cs` 是设置页三档的唯一事实源；`Service/ProcessMemoryMap.cs` 是 Windows 档专用（`VirtualQueryEx`，`#if !HAS_UNO`）的地址空间分类诊断，每 60 秒写一行 `vq:`。`Controls/PostImageStore.cs` 管图文帖编码字节 LRU。`MediaCache`/`BlurCover`/`AnimatedSticker`/`EmojiImage`/`ImagePostDecoder`/`MfStageControl`/`MfSoftPlayback` 都向核心记账并注册可回收者；设置二级页「程序」有内存占用、候场预加载、当前内存三张卡。开关：`WDY_MEM_TIER`、`WDY_MEM_LOG`、`WDY_MEM_STANDBY`、`WDY_MEM_STAGE_EST`、`WDY_MEM_TRIM`、`WDY_MEM_VQ`、`WDY_MEM_DETACH`。完整口径见 [HANDOVER.md §71–§78](../HANDOVER.md)。
+内存治理分两层：`WinDouYin.Core/Memory/` 是纯托管核心（见该工程 README），本目录的 `Service/MemoryHost.cs` 负责配预算、登记回收者、10 秒采样 `mem:` 日志、UI 迟到计时与 `ContentFrame.CacheSize`；`Settings/MemoryTiers.cs` 是设置页三档的唯一事实源；`Service/ProcessMemoryMap.cs` 是 Windows 档专用（`VirtualQueryEx`，`#if !HAS_UNO`）的地址空间分类诊断，每 60 秒写一行 `vq:`。`Controls/PostImageStore.cs` 管图文帖编码字节 LRU。`MediaCache`/`BlurCover`/`AnimatedSticker`/`EmojiImage`/`ImagePostDecoder`/`MfStageControl`/`MfSoftPlayback` 都向核心记账并注册可回收者；设置二级页「程序」有内存占用、候场预加载、当前内存三张卡。开关：`WDY_MEM_TIER`、`WDY_MEM_LOG`、`WDY_MEM_STANDBY`、`WDY_MEM_STAGE_EST`、`WDY_MEM_TRIM`、`WDY_MEM_VQ`、`WDY_MEM_DETACH`。完整口径见 [HANDOVER.md §71–§78](../HANDOVER.md)。
 
 ## 导航与页面骨架
 
@@ -84,7 +87,7 @@ Windows 桌面端界面与播放：`net10.0-windows10.0.19041.0`、Windows App S
 - **宿主窗整进程只建一次，收起只 `Hide()` 永不 `Close()`**：`TrayMenuWindow._current` 单例复用，右键只更新光标坐标与两枚命令。原因是窗口销毁会走 `XamlIsland::Close → XamlDiagnostics::RemoveRootObjectFromLVT`，VS 注入的 XAML 诊断 tap（`Microsoft.VisualStudio.DesignTools.WinUITap.dll`）在这条路上读空指针（microsoft-ui-xaml#10587 / DevCom 11159068，F5 且开启 XAML 诊断时 0xC0000005）；每次右键 `new` + `Close` 必踩一发，去掉销毁这一拍就不再触发。弹层 Popup 由框架自己开关，项目里其它 `MenuFlyout` 也一直这么用。托盘消息在 subclass WndProc 里，`TrayIcon.ShowMenu` 只把光标坐标经 `DispatcherQueue.TryEnqueue` 排回 UI 队列，不在窗口过程里同步建 XAML 窗。
 - **主窗关掉必须显式收事件循环，否则进程留空壳**（§85）：WinUI 3 桌面应用默认 `DispatcherShutdownMode=OnLastWindowClose`——该线程上**所有** XAML 窗口都关闭，事件循环才退出；而菜单宿主窗是「只 Hide 不 Close」的单例，「最后一扇窗」永远不出现，主窗消失后只会留下一个没有窗口、百来 MB 的空转进程（VS 调试也不结束）。`MainWindow.Closed` 收尾末尾的 `FinishProcessExit()` 先调 `TrayMenuWindow.PrepareForExit()`（收弹层、钉死 `_exiting`、只 Hide），再 `DispatcherQueue.EnqueueEventLoopExit()` 排队退出消息；拿不到队列、或 3 秒后仍未退则 `Application.Exit()` → `PostQuitMessage` 兜底。**全程不 `Close()` 菜单窗**，退出路径也绕开 `XamlIsland::Close`。「缩到托盘」只 Hide 主窗、不触发 `Closed`，不会误退。
 - **运行期验证（2026-11-09，无调试器、纯窗口消息）**：`PostMessageW(hwnd, WM_APP+1, 0, WM_RBUTTONUP)` 复现右键后主窗关闭 → 进程 `exit code 0`，`startup.log` 依次出现 `MW: Closed 收尾开始` → `MW: 已排队退出事件循环`，**未出现**「退出兜底」，即 `EnqueueEventLoopExit()` 主路径生效；`CloseAction=Tray` 时 WM_CLOSE 只隐藏主窗、进程仍活、日志无 `Closed`，左键消息能把窗捞回；连发两次右键窗口数 7→7、弹层 HWND 不变，单例复用没崩。无人值守会话没有前台窗口，鼠标/键盘注入与屏幕抓图无效，故「真实点菜单项」和菜单外观仍需人工看一眼。
-- **关窗三选与「记住此选项」**：`AppWindow.Closing` 里先 `args.Cancel = true` 再弹 `ContentDialog`（缩到托盘 / 退出程序 / 取消，多一枚 `CheckBox`）；托盘开关关掉、或已明确点过退出就照常关。`Cancel` 必须写在 `await` 之前——Closing 不给 deferral。勾了记住就把本次选择写进 `AppSettings.CloseAction`（`Ask`/`Tray`/`Exit`，见 `CloseActions.cs`），下次进这一拍直接照办：`Tray` 只 `Hide()`、`Exit` 直接放行这一次的 Close。**取消不算表态**；退出那一程要 `SettingsViewModel.FlushAsync()` 跳过 500ms 防抖立刻落盘，否则进程先结束、票没写成。设置→程序「关闭窗口时」下拉是唯一的回改入口（选「每次询问」把确认框请回来）。
+- **关窗三选与「记住此选项」**：`AppWindow.Closing` 里先 `args.Cancel = true` 再弹 `ContentDialog`（缩到托盘 / 退出程序 / 取消，多一枚 `CheckBox`）；托盘开关关掉、或已明确点过退出就照常关。`Cancel` 必须写在 `await` 之前——Closing 不给 deferral。勾了记住就把本次选择写进 `AppSettings.CloseAction`（`Ask`/`Tray`/`Exit`，见 `Settings/CloseActions.cs`），下次进这一拍直接照办：`Tray` 只 `Hide()`、`Exit` 直接放行这一次的 Close。**取消不算表态**；退出那一程要 `SettingsViewModel.FlushAsync()` 跳过 500ms 防抖立刻落盘，否则进程先结束、票没写成。设置→程序「关闭窗口时」下拉是唯一的回改入口（选「每次询问」把确认框请回来）。
 - **开机自启**：`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `WinDouYin` 值带 `--tray`；由它拉起的一程在 `App.OnLaunched` 里 `HideToTray()`，手动启动不带参数照常开窗。这枚开关**以注册表为唯一事实源**（不进 `settings.json`、不进配置预设），写入后回读校验，失败回弹；托盘关掉时 `--tray` 被忽略。
 - `AppSettings.TrayEnabled` / `CloseAction` 落在 settings.json，但 `SettingsViewModel.Presets.cs` 的 `KeepInterfaceState` 护着它们：切「默认 / 游戏」预设不会把本机行为拽回默认。自启仍只认注册表。
 
@@ -104,7 +107,7 @@ Windows 桌面端界面与播放：`net10.0-windows10.0.19041.0`、Windows App S
 
 ## 主题与背景（照 WE Tool 定的口径）
 
-- 应用主题三档（跟随系统/浅/深）**两笔分开写**：`Application.RequestedTheme` 只能启动前写（App 构造里同步读盘钉应用级，运行期写抛 NotSupportedException）；运行期换肤写主窗 Content 根的 `FrameworkElement.RequestedTheme`。事实源 `AppThemes.cs`。
+- 应用主题三档（跟随系统/浅/深）**两笔分开写**：`Application.RequestedTheme` 只能启动前写（App 构造里同步读盘钉应用级，运行期写抛 NotSupportedException）；运行期换肤写主窗 Content 根的 `FrameworkElement.RequestedTheme`。事实源 `App/AppThemes.cs`。
 - 主窗 `DesktopAcrylicBackdrop` **只进 Windows 档**；根层 `Background="Transparent"` 语义写明透出 backdrop；视频渲染面单独铺黑是例外。
 - **弹层不继承运行期主题**：Flyout/MenuFlyout 挂 `Opened` 补主题（涂 FlyoutPresenter 容器那层），ContentDialog 在 `ShowAsync()` 之前写 `RequestedTheme`（Uno 没有 Opening 事件，别挂）。
 - 浮卡/评论/消息面板底色统一 `AcrylicInAppFillColorDefaultBrush`（官方浮层那支应用内亚克力）；**别再垫自造纯色**（PageBackdropBrush 已删）。舞台 Host 透明但**属性不能删**（无 Background 的 Grid 不可命中，滚轮/拖拽链当场断）。
