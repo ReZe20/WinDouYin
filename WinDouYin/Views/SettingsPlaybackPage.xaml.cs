@@ -53,6 +53,8 @@ public sealed partial class SettingsPlaybackPage : Page, ISettingsLocateTarget
                 return PlaylistEdgeModeCard;
             case "hardware-decoding":
                 return HardwareDecodingCard;
+            case "video-super-resolution":
+                return VideoSuperResolutionCard;
             case "video-cache":
                 return VideoCacheCard;
             default:
@@ -73,6 +75,11 @@ public sealed partial class SettingsPlaybackPage : Page, ISettingsLocateTarget
         // （与播放条那几枚滑杆同一做法，见 MfStageControl 的 SecondsToolTipConverter）。
         DefaultQualitySlider.ThumbToolTipValueConverter = new QualityTierToolTipConverter();
 
+#if HAS_UNO
+        // Uno 主舞台默认走 mpv SW 出帧，没有 gl_video 的 GL 着色器链；这一档不摆超分卡。
+        VideoSuperResolutionCard.Visibility = Visibility.Collapsed;
+#endif
+
         // 页面是 Frame 缓存的（Required）：订阅挂在 Loaded/Unloaded 上，离开就摘，回来再接
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -81,12 +88,31 @@ public sealed partial class SettingsPlaybackPage : Page, ISettingsLocateTarget
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         ViewModel.AppSettingsVM.PropertyChanged += OnAppSettingsChanged;
+        ViewModel.AppSettingsVM.VideoSuperResolutionIssueDetected += OnVideoSuperResolutionIssueDetected;
+        ViewModel.AppSettingsVM.RefreshVideoSuperResolutionWarning();
         SyncBackdropTiles();
         SyncBackdropImageOptions();
     }
 
-    private void OnUnloaded(object sender, RoutedEventArgs e) =>
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
         ViewModel.AppSettingsVM.PropertyChanged -= OnAppSettingsChanged;
+        ViewModel.AppSettingsVM.VideoSuperResolutionIssueDetected -= OnVideoSuperResolutionIssueDetected;
+    }
+
+    /// <summary>选到驱动未开启/缺失的 NVIDIA 档时，用 TeachingTip 明确说明原因，而不是只靠图标 tooltip。</summary>
+    private void OnVideoSuperResolutionIssueDetected()
+    {
+        string warning = ViewModel.AppSettingsVM.VideoSuperResolutionWarning;
+        if (string.IsNullOrEmpty(warning))
+        {
+            return;
+        }
+
+        VideoSuperResolutionTeachingTip.Target = VideoSuperResolutionComboBox;
+        VideoSuperResolutionTeachingTip.Subtitle = warning;
+        VideoSuperResolutionTeachingTip.IsOpen = true;
+    }
 
     /// <summary>别处改了这枚值（装载、切换预设、以后别处再添入口）就把单选摆回去；空名字是整盘刷新。</summary>
     private void OnAppSettingsChanged(object? sender, PropertyChangedEventArgs e)

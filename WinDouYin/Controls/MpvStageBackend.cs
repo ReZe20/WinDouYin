@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using Windows.Media.Playback;
@@ -46,6 +47,10 @@ public sealed partial class MpvStageBackend : IDisposable
     private bool _firstFrameSent;
     private string _openedUrl = string.Empty;
     private bool _audioEnabled = true;
+    private string _videoSuperResolution = VideoSuperResolutions.OffTag;
+#if !HAS_UNO
+    private bool _videoSuperResolutionApplied;
+#endif
 
     /// <summary>本次装载已经为重解码报错重建过几次音轨（见 <see cref="OnMpvLog"/>）。</summary>
     private int _audioRecoveries;
@@ -63,9 +68,14 @@ public sealed partial class MpvStageBackend : IDisposable
     private double _loadStartSeconds;
     private bool _pausedDesired;
 
-    public MpvStageBackend(DispatcherQueue ui)
+    public MpvStageBackend(DispatcherQueue ui, bool stageVideoSuperResolution = false)
     {
         _ui = ui;
+        if (stageVideoSuperResolution)
+        {
+            // 主舞台才看这枚设置；预览卡/直播/小窗用默认 Off，别让多枚 mpv 一起跑超分。
+            _videoSuperResolution = VideoSuperResolutions.Normalize(VideoSuperResolutions.CurrentPlaybackTag);
+        }
 #if HAS_UNO
         // Linux libmpv 要求 LC_NUMERIC=C；启动后 .NET 可能已重置，建实例前再压一次。
         MpvLocaleGuard.Ensure();
@@ -90,6 +100,19 @@ public sealed partial class MpvStageBackend : IDisposable
             + $" · 会话 {LiveSessions}");
 #endif
         MfLog.Write("mpv: 缓存上限 前 32MiB / 回 8MiB（demuxer-max-bytes / demuxer-max-back-bytes）");
+        if (_videoSuperResolution != VideoSuperResolutions.OffTag)
+        {
+            string effective = VideoSuperResolutions.Resolve(_videoSuperResolution);
+            if ((_videoSuperResolution == VideoSuperResolutions.NvidiaTag
+                    || _videoSuperResolution == VideoSuperResolutions.AutoTag)
+                && VideoSuperResolutions.HasNvidiaRtx
+                && !VideoSuperResolutions.IsNvidiaDriverSuperResolutionEnabled)
+            {
+                MfLog.Write("mpv: NVIDIA 驱动超分未开启，回退 FSR 1.0");
+            }
+
+            MfLog.Write($"mpv: 超分档 {_videoSuperResolution} → 实际 {effective}");
+        }
     }
 
     /// <summary>首帧已提交给正确宿主：宿主拿它揭幕。参数是这次装载的 URL，用来挡掉迟到的旧首帧。</summary>
@@ -289,6 +312,16 @@ public sealed partial class MpvStageBackend : IDisposable
         };
 
         long generation;
+#if !HAS_UNO
+        // 有些调用会在 mpv 还没配置视频链时先挂超分（槽位刚借出、还没装载）；命令可能被
+        // mpv 拒掉而 _videoSuperResolutionApplied 仍是 false。这里在真正 loadfile 前补一次，
+        // 保证首个文件就按当前档起播，而不是等下一次设置变更。
+        if (!_videoSuperResolutionApplied && _videoSuperResolution != VideoSuperResolutions.OffTag)
+        {
+            SetVideoSuperResolution(_videoSuperResolution);
+        }
+#endif
+
         using (TraceSpan("mpv.loadfile"))
         {
             generation = _client.BeginLoad(url, startSeconds, mpvIntent);
@@ -781,7 +814,152 @@ public sealed partial class MpvStageBackend : IDisposable
             options.LogAt(logLevel);
         }
 
+        AppendVideoSuperResolutionOptions(options);
         return options;
+    }
+
+    /// <summary>
+    /// 创建 mpv 实例时把超分挂上。主舞台的档在构造函数里已定；预览卡/直播默认 Off。
+    /// VSR 走 <c>d3d11vpp</c>（NVIDIA/Intel 驱动级），通用档走随包的 FSR/Anime4K 着色器。
+    /// </summary>
+    private void AppendVideoSuperResolutionOptions(MpvOptions options)
+    {
+#if HAS_UNO
+        // Uno 档主舞台默认走 SW 出帧，没有 gl_video 的 GL 着色器链；这一档不接超分。
+        _ = options;
+#else
+        string effective = VideoSuperResolutions.Resolve(_videoSuperResolution);
+        if (effective is VideoSuperResolutions.NvidiaTag or VideoSuperResolutions.IntelTag)
+        {
+            string mode = effective == VideoSuperResolutions.NvidiaTag ? "nvidia" : "intel";
+            options.Set("vf", $"d3d11vpp=scale=2:scaling-mode={mode}");
+            _videoSuperResolutionApplied = true;
+            MfLog.Write($"mpv: 超分装配 VSR · vf=d3d11vpp=scale=2:scaling-mode={mode}");
+            return;
+        }
+
+        IReadOnlyList<string> shaderPaths = VideoSuperResolutions.ShaderPathsFor(effective);
+        if (shaderPaths.Count == 0)
+        {
+            return;
+        }
+
+        string? missing = null;
+        foreach (string path in shaderPaths)
+        {
+            if (!File.Exists(path))
+            {
+                missing = path;
+                break;
+            }
+        }
+
+        if (missing is not null)
+        {
+            MfLog.Write("mpv: 超分着色器不存在，保持关闭 · " + missing);
+            return;
+        }
+
+        options.Set("glsl-shaders", string.Join(";", shaderPaths));
+        _videoSuperResolutionApplied = true;
+        MfLog.Write($"mpv: 超分装配 {ShaderLabel(effective)} · " + string.Join(";", shaderPaths));
+#endif
+    }
+
+    private static string ShaderLabel(string effective) => effective switch
+    {
+        VideoSuperResolutions.Anime4KEfficiencyTag => "Anime4K·效率",
+        VideoSuperResolutions.Anime4KQualityTag => "Anime4K·画质",
+        _ => "FSR",
+    };
+
+    /// <summary>
+    /// 运行期切换超分档：清掉上一档再挂新的。VSR 与 FSR 互斥，避免两条链一起抢 GPU。
+    /// 返回的 rc 只用于日志，不抛——播放中换档失败应该退回原样，而不是把视频打停。
+    /// </summary>
+    public void SetVideoSuperResolution(string tag)
+    {
+#if HAS_UNO
+        _ = tag;
+        return;
+#else
+        if (_disposed)
+        {
+            return;
+        }
+
+        string normalized = VideoSuperResolutions.Normalize(tag);
+        string before = VideoSuperResolutions.Resolve(_videoSuperResolution);
+        string after = VideoSuperResolutions.Resolve(normalized);
+        _videoSuperResolution = normalized;
+        if (_videoSuperResolutionApplied && string.Equals(before, after, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if ((normalized == VideoSuperResolutions.NvidiaTag
+                || normalized == VideoSuperResolutions.AutoTag)
+            && VideoSuperResolutions.HasNvidiaRtx
+            && !VideoSuperResolutions.IsNvidiaDriverSuperResolutionEnabled)
+        {
+            MfLog.Write("mpv: NVIDIA 驱动超分未开启，回退 FSR 1.0");
+        }
+
+        try
+        {
+            // 先清两条链；命令失败（例如视频尚未配置）只记 rc，不阻断后续设置。
+            int vfClear = _client.Command("vf", "set", string.Empty);
+            int glslClear = _client.Command("change-list", "glsl-shaders", "clr", string.Empty);
+            _videoSuperResolutionApplied = false;
+
+            if (after is VideoSuperResolutions.NvidiaTag or VideoSuperResolutions.IntelTag)
+            {
+                string mode = after == VideoSuperResolutions.NvidiaTag ? "nvidia" : "intel";
+                int rc = _client.Command("vf", "set", $"@vsr:d3d11vpp=scale=2:scaling-mode={mode}");
+                _videoSuperResolutionApplied = rc >= 0;
+                MfLog.Write($"mpv: 超分 → VSR({mode}) · rc={rc} · vf={_client.GetPropertyString("vf") ?? "?"}");
+            }
+            else if (after is VideoSuperResolutions.ShaderTag
+                or VideoSuperResolutions.Anime4KEfficiencyTag
+                or VideoSuperResolutions.Anime4KQualityTag)
+            {
+                IReadOnlyList<string> shaderPaths = VideoSuperResolutions.ShaderPathsFor(after);
+                string? missing = null;
+                foreach (string path in shaderPaths)
+                {
+                    if (!File.Exists(path))
+                    {
+                        missing = path;
+                        break;
+                    }
+                }
+
+                if (missing is not null)
+                {
+                    MfLog.Write($"mpv: 超分 → {ShaderLabel(after)} 跳过，着色器不存在 · {missing}");
+                }
+                else
+                {
+                    int rc = 0;
+                    foreach (string path in shaderPaths)
+                    {
+                        rc = Math.Max(rc, _client.Command("change-list", "glsl-shaders", "append", path));
+                    }
+
+                    _videoSuperResolutionApplied = rc >= 0;
+                    MfLog.Write($"mpv: 超分 → {ShaderLabel(after)} · rc={rc} · glsl={_client.GetPropertyString("glsl-shaders") ?? "?"}");
+                }
+            }
+            else
+            {
+                MfLog.Write($"mpv: 超分 → 关闭 · vfClear={vfClear} glslClear={glslClear}");
+            }
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("mpv: 超分切换抛了 " + ex.GetType().Name + " · " + ex.Message);
+        }
+#endif
     }
 
     /// <summary>日志只留媒体代号：签名查询串不进日志。</summary>

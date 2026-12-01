@@ -1087,6 +1087,9 @@ public sealed partial class MfStageControl : UserControl
         // 启动时先按设置定一次模式（XAML 装载期间就要有正确状态）；
         // 运行期改开关由 ApplyDecodingMode 负责热切换。
         _player.SetMode(!AppSettings().UseHardwareDecoding);
+        // 超分只挂主舞台；预览卡/直播的门面不调这一句。
+        _player.EnableStageVideoSuperResolution();
+        _player.SetVideoSuperResolution(AppSettings().VideoSuperResolution);
 
         // 播放核现在就建：MediaPlayerElement 不等任何初始化回调，组合它自己管
         Video.SetMediaPlayer(_player.Mf);
@@ -1105,6 +1108,10 @@ public sealed partial class MfStageControl : UserControl
             // 停在别的页面时改过清晰度/退让方向：回来按当下的设置与档位表重认一次
             // （与正在放的是同一档就不动，不会白重装）
             ApplyQuality();
+            // 设置页/预设里改过超分档再回来：订阅刚接上，补按当下设置重挂一次
+            _player.SetVideoSuperResolution(_standby
+                ? VideoSuperResolutions.OffTag
+                : AppSettings().VideoSuperResolution);
         };
         Unloaded += (_, _) =>
         {
@@ -1482,6 +1489,11 @@ public sealed partial class MfStageControl : UserControl
             trace?.SetStageRole(sink, value);
             using var measured = trace?.Measure("stage.handoff", sink, data: value ? "standby=1" : "standby=0") ?? default;
             _standby = value;
+            // 超分只给台上那条会话：候场/后台槽不挂，避免多枚 mpv 同时跑 VSR/FSR。
+            // 上台那一拍再从设置恢复；设置页在候场期间改动也走同一口径。
+            _player.SetVideoSuperResolution(value
+                ? VideoSuperResolutions.OffTag
+                : AppSettings().VideoSuperResolution);
             _player.SetAudioEnabled(!value);
             ApplyVolume();
 
@@ -15353,6 +15365,13 @@ public sealed partial class MfStageControl : UserControl
         else if (e.PropertyName == nameof(ViewModels.AppSettingsViewModel.UseHardwareDecoding))
         {
             ApplyDecodingMode();
+        }
+        else if (e.PropertyName == nameof(ViewModels.AppSettingsViewModel.VideoSuperResolution))
+        {
+            // 只换主舞台当前这枚会话的过滤链；候场页保持关闭，避免后台槽也跑超分。
+            _player.SetVideoSuperResolution(_standby
+                ? VideoSuperResolutions.OffTag
+                : AppSettings().VideoSuperResolution);
         }
         else if (e.PropertyName == nameof(ViewModels.AppSettingsViewModel.QualityFallback))
         {

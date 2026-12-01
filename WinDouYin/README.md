@@ -14,7 +14,7 @@ Windows 桌面端界面与播放：`net10.0-windows10.0.19041.0`、Windows App S
 | `App/` | 应用装配：`AppAccent`/`AppAccentBrushes`（强调色与官方画刷键表）、`AppThemes`（主题三档唯一事实源）、`AppPages`（导航注册表 Tag→TitleKey→PageType）、`AppUserModel`、`BrowserEnvironment`、`Strings`（resw 访问器） |
 | `Shell/` | 窗口外壳：`MainWindow`（自绘顶栏 + 72px 窄栏 `NavigationView` + `ContentFrame`；登录 ContentDialog、消息面板 SplitView 宿主）、`ChatWindow`、`MiniPlayerWindow`（渲染面铺黑是刻意的例外）、`Chrome`（沉浸状态位） |
 | `Media/` | 播放装载与缓存：`HttpRangeStream` / `MediaSources`（Range 分段流 → `MediaSource.CreateFromStream(…, "video/mp4")`）、`MediaCache`/`ImageDiskCache`/`VideoDiskCache`、`SystemMediaSession`（SMTC）、`NetTrace`（取流现场账） |
-| `Settings/` | 设置选项表（`CloseActions`/`GamepadActions`/`MemoryTiers`/`MessageOptions`/`PageCacheSizes`/`PlaylistEdgeModes`/`QualityFallbacks`/`QualityTiers`/`ShortcutActions`/`StageBackdrops`）、`ProfilePrefetch` 运行期开关、`SettingsSearchIndex` 检索表、`McpAccess` 接入页行模型 |
+| `Settings/` | 设置选项表（`CloseActions`/`GamepadActions`/`MemoryTiers`/`MessageOptions`/`PageCacheSizes`/`PlaylistEdgeModes`/`QualityFallbacks`/`QualityTiers`/`ShortcutActions`/`StageBackdrops`/`VideoSuperResolutions`）、`ProfilePrefetch` 运行期开关、`SettingsSearchIndex` 检索表、`McpAccess` 接入页行模型 |
 | `Common/` | 通用格式化：`CountText`（万/亿计数）、`RelativeTime`（抖音式相对时间） |
 | `Diagnostics/` | 开发探针：`WebProbeWindow`（CDP 抓包窗，不挂产品窗口） |
 | `Views/` | 一站一页：ForYou/Featured(+Feed)/Following/Friends/Live(+Feed/Room)/Series(+Feed)/Search/MusicDetail/UserProfile/UserRelation/Ai(+TurnView)/SharedVideo/VideoPage/Help/Settings 一族 |

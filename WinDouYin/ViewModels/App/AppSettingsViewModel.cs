@@ -1,5 +1,6 @@
 
 using WinDouYin.Contracts;
+using System;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
@@ -921,6 +922,121 @@ public partial class AppSettingsViewModel : ObservableObject
     public partial bool UseHardwareDecoding { get; set; } = true;
 
     /// <summary>
+    /// 视频超分档：<c>Off</c> / <c>Auto</c> / <c>Shader</c> / <c>Anime4K-Efficiency</c> /
+    /// <c>Anime4K-Quality</c> / <c>Nvidia</c> / <c>Intel</c>，取值见 <see cref="VideoSuperResolutions"/>。
+    /// 改它即防抖落盘，并同步给主舞台的 mpv 会话；预览卡/直播不挂超分。
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedVideoSuperResolution))]
+    [NotifyPropertyChangedFor(nameof(VideoSuperResolutionWarning))]
+    [NotifyPropertyChangedFor(nameof(VideoSuperResolutionWarningVisibility))]
+    [NotifyPropertyChangedFor(nameof(VideoSuperResolutionStatus))]
+    [NotifyPropertyChangedFor(nameof(VideoSuperResolutionStatusVisibility))]
+    public partial string VideoSuperResolution { get; set; } = VideoSuperResolutions.DefaultTag;
+
+    /// <summary>下拉数据源：没有 RTX 时不摆「NVIDIA RTX 超分」那一档。</summary>
+    public ObservableCollection<VideoSuperResolutionMode> VideoSuperResolutionOptions { get; } =
+        [.. VideoSuperResolutions.ChoicesForGpu()];
+
+    /// <summary>选到驱动未开启/缺失等异常档时抬一次，页面用 TeachingTip 弹说明。</summary>
+    public event Action? VideoSuperResolutionIssueDetected;
+
+    /// <summary>下拉框选中项：读走 Find 收敛脏值，写回落到 Tag 字符串。</summary>
+    public VideoSuperResolutionMode SelectedVideoSuperResolution
+    {
+        get => VideoSuperResolutions.Find(VideoSuperResolution);
+        set
+        {
+            if (value is { } mode)
+            {
+                VideoSuperResolution = mode.Tag;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 设置卡下方那行提示：选了 NVIDIA 档（或 RTX 上的自动档）但驱动里的
+    /// 「RTX 视频增强 → 超分辨率」没开时，明确告诉用户会回退 FSR 1.0。
+    /// 驱动开关是全局设置，程序无法替用户改；这里只负责检测与说明。
+    /// </summary>
+    public string VideoSuperResolutionWarning
+    {
+        get
+        {
+            string selected = VideoSuperResolutions.Normalize(VideoSuperResolution);
+            bool mayUseNvidia = selected == VideoSuperResolutions.NvidiaTag
+                || (selected == VideoSuperResolutions.AutoTag && VideoSuperResolutions.HasNvidiaRtx);
+            if (!mayUseNvidia || !VideoSuperResolutions.HasNvidiaRtx)
+            {
+                return string.Empty;
+            }
+
+            if (!VideoSuperResolutions.TryGetNvidiaDriverSuperResolution(out int value))
+            {
+                return Strings.Get("Settings_VideoSuperResolutionDriverMissing");
+            }
+
+            return value == 0 ? Strings.Get("Settings_VideoSuperResolutionDriverOff") : string.Empty;
+        }
+    }
+
+    public Visibility VideoSuperResolutionWarningVisibility =>
+        string.IsNullOrEmpty(VideoSuperResolutionWarning) ? Visibility.Collapsed : Visibility.Visible;
+
+    public string VideoSuperResolutionTeachingTitle => Strings.Get("Settings_VideoSuperResolutionTeachingTitle");
+
+    /// <summary>已检测到 NVIDIA 驱动超分开启时的状态行（含驱动里的 1–4 质量档/自动）。</summary>
+    public string VideoSuperResolutionStatus
+    {
+        get
+        {
+            string selected = VideoSuperResolutions.Normalize(VideoSuperResolution);
+            bool mayUseNvidia = selected == VideoSuperResolutions.NvidiaTag
+                || (selected == VideoSuperResolutions.AutoTag && VideoSuperResolutions.HasNvidiaRtx);
+            if (!mayUseNvidia
+                || !VideoSuperResolutions.HasNvidiaRtx
+                || !VideoSuperResolutions.TryGetNvidiaDriverSuperResolution(out int value)
+                || value == 0)
+            {
+                return string.Empty;
+            }
+
+            string level = value switch
+            {
+                5 => Strings.Get("Settings_VideoSuperResolutionDriverAuto"),
+                >= 1 and <= 4 => string.Format(Strings.Get("Settings_VideoSuperResolutionDriverQuality"), value),
+                _ => Strings.Get("Settings_VideoSuperResolutionDriverOn"),
+            };
+            return string.Format(Strings.Get("Settings_VideoSuperResolutionDriverStatus"), level);
+        }
+    }
+
+    public Visibility VideoSuperResolutionStatusVisibility =>
+        string.IsNullOrEmpty(VideoSuperResolutionStatus) ? Visibility.Collapsed : Visibility.Visible;
+
+    /// <summary>设置页每次进入时重新探测驱动开关（用户可能在 NVIDIA App 里刚改过）。</summary>
+    public void RefreshVideoSuperResolutionWarning()
+    {
+        OnPropertyChanged(nameof(VideoSuperResolutionWarning));
+        OnPropertyChanged(nameof(VideoSuperResolutionWarningVisibility));
+        OnPropertyChanged(nameof(VideoSuperResolutionStatus));
+        OnPropertyChanged(nameof(VideoSuperResolutionStatusVisibility));
+    }
+
+    /// <summary>
+    /// 舞台后端构造时读的是 <see cref="VideoSuperResolutions.CurrentPlaybackTag"/>；
+    /// 设置加载/改动在这里同步，别让「设置页显示 Auto、新起会话却还是 Off」。
+    /// </summary>
+    partial void OnVideoSuperResolutionChanged(string value)
+    {
+        VideoSuperResolutions.CurrentPlaybackTag = VideoSuperResolutions.Normalize(value);
+        if (!string.IsNullOrEmpty(VideoSuperResolutionWarning))
+        {
+            VideoSuperResolutionIssueDetected?.Invoke();
+        }
+    }
+
+    /// <summary>
     /// 评论面板开合：null = 还没手动开/关过（按入口默认），true/false = 跨启动记住用户最后一次选择。
     /// 只有用户亲手点的那两下（评论按钮 / 面板 ×）会写它，宿主同步与进场默认都不写。
     /// </summary>
@@ -1590,6 +1706,7 @@ public partial class AppSettingsViewModel : ObservableObject
         QualityKey = QualityTiers.Normalize(settings.QualityKey);
         QualityFallback = QualityFallbacks.Find(settings.QualityFallback).Tag;
         UseHardwareDecoding = settings.UseHardwareDecoding;
+        VideoSuperResolution = VideoSuperResolutions.Normalize(settings.VideoSuperResolution);
         CommentsPaneOpen = settings.CommentsPaneOpen;
         AiEnterSends = settings.AiEnterSends;
         AiPaneOpen = settings.AiPaneOpen;
@@ -1730,6 +1847,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.QualityKey = QualityKey;
         settings.QualityFallback = QualityFallback;
         settings.UseHardwareDecoding = UseHardwareDecoding;
+        settings.VideoSuperResolution = VideoSuperResolution;
         settings.CommentsPaneOpen = CommentsPaneOpen;
         settings.AiEnterSends = AiEnterSends;
         settings.AiPaneOpen = AiPaneOpen;

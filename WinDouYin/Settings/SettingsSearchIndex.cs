@@ -55,6 +55,9 @@ public static class SettingsSearchIndex
         new("playlist-edge-mode", 2, "Settings_PlaylistEdgeMode/Header", "Settings_PlaylistEdgeMode/Description", "Settings_Playback/Text"),
         new("default-quality", 2, "Settings_DefaultQuality/Header", "Settings_DefaultQuality/Description", "Settings_Playback/Text"),
         new("hardware-decoding", 2, "Settings_HardwareDecoding/Header", "Settings_HardwareDecoding/Description", "Settings_Playback/Text"),
+#if !HAS_UNO
+        new("video-super-resolution", 2, "Settings_VideoSuperResolution/Header", "Settings_VideoSuperResolution/Description", "Settings_Playback/Text"),
+#endif
         new("video-cache", 2, "Settings_VideoCache/Header", "Settings_VideoCache/Description", "Settings_Playback/Text"),
         // 消息四枚：发送键 / 自动已读 / 历史搜索条数 / 通知内容
         new("message-send-key", 3, "Settings_MessageSendKey/Header", "Settings_MessageSendKey/Description", "Settings_Messages/Text"),

@@ -703,6 +703,54 @@
   <data name="Settings_HardwareDecoding.Description" xml:space="preserve">
     <value>关闭后改用 libVLC 软解，兼容性更好、更吃内存和 CPU；切换会重新加载当前视频</value>
   </data>
+  <data name="Settings_VideoSuperResolution.Header" xml:space="preserve">
+    <value>视频超分</value>
+  </data>
+  <data name="Settings_VideoSuperResolution.Description" xml:space="preserve">
+    <value>提升低分辨率视频的清晰度。自动：NVIDIA RTX 显卡用驱动级超分（需在 NVIDIA 控制面板开启「超分辨率」），Intel Arc 显卡用 Intel 超分，其它显卡用 FSR 1.0；动画内容可单独选 Anime4K。只作用于播放页主画面，预览卡和直播不走。默认关闭。</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionDriverOff" xml:space="preserve">
+    <value>NVIDIA 驱动未开启「超分辨率」，VSR 不会生效；当前已回退到 FSR 1.0。请到 NVIDIA App → 系统 → 视频 → 超分辨率 中开启。</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionTeachingTitle" xml:space="preserve">
+    <value>超分不可用</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionDriverMissing" xml:space="preserve">
+    <value>未检测到 NVIDIA 驱动超分辨率设置，当前已回退到 FSR 1.0。</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionDriverStatus" xml:space="preserve">
+    <value>NVIDIA 驱动超分已开启（{0}）</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionDriverQuality" xml:space="preserve">
+    <value>质量 {0}</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionDriverAuto" xml:space="preserve">
+    <value>自动质量</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionDriverOn" xml:space="preserve">
+    <value>已开启</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionOff.Text" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionAuto.Text" xml:space="preserve">
+    <value>自动（推荐）</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionShader.Text" xml:space="preserve">
+    <value>FSR 1.0</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionAnime4KEfficiency.Text" xml:space="preserve">
+    <value>Anime4K 效率</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionAnime4KQuality.Text" xml:space="preserve">
+    <value>Anime4K 画质</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionNvidia.Text" xml:space="preserve">
+    <value>NVIDIA RTX 超分</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionIntel.Text" xml:space="preserve">
+    <value>Intel 超分</value>
+  </data>
   <data name="TitleBar_Account" xml:space="preserve">
     <value>账号</value>
   </data>

@@ -103,6 +103,7 @@
   <!-- 抓取规则放磁盘：抖音换接口路径时只改 patterns.json，不必改 C# 代码、不必重编译 -->
   <ItemGroup>
     <Content Include="Assets\bridge\**\*.*" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Shaders\**\*.*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!--

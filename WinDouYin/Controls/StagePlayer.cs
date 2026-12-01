@@ -101,6 +101,8 @@ public sealed class StagePlayer
     private bool _software;
     private bool _audioOn = true;
     private double _volume = 1;
+    private bool _stageVideoSuperResolution;
+    private string _videoSuperResolution = VideoSuperResolutions.OffTag;
 
     /// <summary>硬解档那枚真正的 WinRT 播放器；MediaPlayerElement 只认它。</summary>
     public MediaPlayer Mf { get; } = new();
@@ -225,6 +227,10 @@ public sealed class StagePlayer
 
         // 接上之前已经挂在门面上的音量/音轨/解码档，一律在这个会话上补一遍。
         ApplyMpvState();
+        if (_stageVideoSuperResolution)
+        {
+            _mpv.SetVideoSuperResolution(_videoSuperResolution);
+        }
 
         // 池里那枚会话可能已经装着同一个文件（暖槽）：把门面的“有源”账接回来。
         // 否则上台那一拍 `_player.Source is not null` 判 false，没人发 Play，
@@ -310,7 +316,7 @@ public sealed class StagePlayer
 
         try
         {
-            var backend = new MpvStageBackend(_ui);
+            var backend = new MpvStageBackend(_ui, _stageVideoSuperResolution);
             AttachMpv(backend, owned);
             MfLog.Write("stage: mpv 后端就绪 · libmpv " + MpvClient.LoadedLibraryPath);
             return true;
@@ -516,6 +522,22 @@ public sealed class StagePlayer
     {
         _angleSink = presenter;
         _mpv?.AttachAngleSink(presenter);
+    }
+
+    /// <summary>
+    /// 主舞台专用：标记这枚门面要接管视频超分。预览卡/直播/小窗的门面不调，避免多个 mpv 实例
+    /// 同时跑 VSR/着色器把 GPU 拉满。槽位池里的会话在挂上来时会按当前设置补一遍。
+    /// </summary>
+    public void EnableStageVideoSuperResolution() => _stageVideoSuperResolution = true;
+
+    /// <summary>设置页改了超分档：落在这枚门面上；已经有 mpv 会话就当场重挂过滤链。</summary>
+    public void SetVideoSuperResolution(string tag)
+    {
+        _videoSuperResolution = VideoSuperResolutions.Normalize(tag);
+        if (_stageVideoSuperResolution)
+        {
+            _mpv?.SetVideoSuperResolution(_videoSuperResolution);
+        }
     }
 
     /// <summary>mpv 档音轨开关（候场预载时关掉，上台再开）。MF 档沿用音量静音，不走这条。</summary>

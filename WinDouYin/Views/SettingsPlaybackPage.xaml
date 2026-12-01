@@ -1170,6 +1170,35 @@
                 <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.UseHardwareDecoding, Mode=TwoWay}" />
             </controls:SettingsCard>
 
+            <!-- 视频超分：只挂主舞台。Auto 在 RTX 显卡上走驱动 VSR，其余显卡走随包的 FSR 着色器。
+                 下拉项的显示名来自 VideoSuperResolutions.ChoicesForGpu()，没有 RTX 时不摆 Nvidia 那档。 -->
+            <controls:SettingsCard x:Name="VideoSuperResolutionCard"
+                                   x:Uid="Settings_VideoSuperResolution">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE91B;" />
+                </controls:SettingsCard.HeaderIcon>
+                <StackPanel Orientation="Horizontal"
+                            Spacing="6"
+                            VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE7BA;"
+                              FontSize="16"
+                              VerticalAlignment="Center"
+                              Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                              ToolTipService.ToolTip="{x:Bind ViewModel.AppSettingsVM.VideoSuperResolutionWarning, Mode=OneWay}"
+                              Visibility="{x:Bind ViewModel.AppSettingsVM.VideoSuperResolutionWarningVisibility, Mode=OneWay}" />
+                    <ComboBox x:Name="VideoSuperResolutionComboBox"
+                              MinWidth="190"
+                              ItemsSource="{x:Bind ViewModel.AppSettingsVM.VideoSuperResolutionOptions}"
+                              SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedVideoSuperResolution, Mode=TwoWay}">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="root:VideoSuperResolutionMode">
+                                <TextBlock Text="{x:Bind DisplayName}" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                </StackPanel>
+            </controls:SettingsCard>
+
             <controls:SettingsCard x:Name="VideoCacheCard"
                                    x:Uid="Settings_VideoCache">
                 <controls:SettingsCard.HeaderIcon>
@@ -1177,6 +1206,12 @@
                 </controls:SettingsCard.HeaderIcon>
                 <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.VideoDiskCache, Mode=TwoWay}" />
             </controls:SettingsCard>
+
+            <TeachingTip x:Name="VideoSuperResolutionTeachingTip"
+                         IsOpen="False"
+                         IsLightDismissEnabled="True"
+                         PreferredPlacement="Bottom"
+                         Title="{x:Bind ViewModel.AppSettingsVM.VideoSuperResolutionTeachingTitle, Mode=OneWay}" />
         </StackPanel>
     </ScrollViewer>
 </Page>

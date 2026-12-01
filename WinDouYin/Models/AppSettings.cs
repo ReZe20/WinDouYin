@@ -318,6 +318,12 @@ public class AppSettings
     public bool UseHardwareDecoding { get; set; } = true;
 
     /// <summary>
+    /// 视频超分档：<c>Off</c>（默认）/ <c>Auto</c> / <c>Shader</c> / <c>Nvidia</c>，
+    /// 取值见 <see cref="VideoSuperResolutions"/>。只作用于播放页主舞台的 mpv 会话，预览卡/直播不挂。
+    /// </summary>
+    public string VideoSuperResolution { get; set; } = VideoSuperResolutions.DefaultTag;
+
+    /// <summary>
     /// 评论面板开合：null = 用户还没手动开/关过，按各入口的默认（消息分享卡展开、其余收起）；
     /// true/false = 用户最后一次手动开/关，跨启动记住并覆盖入口默认。
     /// </summary>
