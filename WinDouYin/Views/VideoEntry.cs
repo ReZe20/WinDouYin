@@ -14,7 +14,7 @@ public sealed record VideoEntry(
     string FriendRecommender = "", string MusicId = "", string MusicCover = "",
     string Kind = "", string Article = "",
     string MixId = "", string MixName = "", int MixEpisode = 0, int MixTotal = 0,
-    int DurationMs = 0)
+    int DurationMs = 0, IReadOnlyList<CommentMentionItem>? Mentions = null)
 {
     /// <summary>时长文案（「01:23」/「1:02:03」）；不知道时长就是空串，详情页整行不摆。</summary>
     public string DurationText
@@ -84,7 +84,7 @@ public sealed record VideoEntry(
         RelativeTime.Format(card.CreateTime), card.Digg, card.Comment, card.Collect, card.Share,
         card.Qualities, card.Music, card.AuthorId, card.SecUid, card.FriendRecommender,
         card.MusicId, card.MusicCover, card.Kind, card.Article,
-        card.MixId, card.MixName, card.MixEpisode, card.MixTotal, card.DurationMs);
+        card.MixId, card.MixName, card.MixEpisode, card.MixTotal, card.DurationMs, card.Mentions);
 
     public static VideoEntry TakenDown(string id) => new(
         id, string.Empty, string.Empty, 0, 0, string.Empty, "这条视频已下架或不存在，无法播放",

@@ -348,6 +348,14 @@ public sealed partial class MfStageControl : UserControl
         typeof(MfStageControl),
         new PropertyMetadata(null, OnInfoChanged));
 
+    /// <summary>信息区：描述里的 @提及（服务端 text_extra 的 type=0 那族，形状见 CommentMentionItem）。
+    /// 与 Desc 同下标（UTF-16、含前导 @）；信息区拿它把对应区间画成可点的主页链接。</summary>
+    public static readonly DependencyProperty DescMentionsProperty = DependencyProperty.Register(
+        nameof(DescMentions),
+        typeof(object),
+        typeof(MfStageControl),
+        new PropertyMetadata(null, OnInfoChanged));
+
     /// <summary>朋友推荐人（已排版好的名字串；空 = 不是朋友推荐）。</summary>
     public static readonly DependencyProperty FriendRecommenderProperty = DependencyProperty.Register(
         nameof(FriendRecommender),
@@ -1296,6 +1304,14 @@ public sealed partial class MfStageControl : UserControl
         // 交给它把词填进顶栏再走那条搜索路（见 MainWindow.SearchFromShell）。
         Info.TopicSearchRequested += (_, topic) => (App.Shell as MainWindow)?.SearchFromShell(topic);
 
+        // 标题里的 @提及：与评论区点头像同一个出口——都是"开这个人的主页"，宿主那几页接的是同一条路。
+        // 作者头像不走这里（它开的是作者作品栏），所以别混进 AuthorOpenRequested。
+        Info.MentionOpenRequested += (_, e) =>
+            CommentUserOpenRequested?.Invoke(this, new AuthorOpenEventArgs(e.SecUid, e.Nickname));
+
+        // 作者行那颗 @昵称：与右侧头像同一个出口（OpenAuthor 认 sec_uid、缺了弹一句）。
+        Info.AuthorNameTapped += (_, _) => OpenAuthor();
+
         // 右侧「详情」页标题里的 #话题走同一条路（两个地方的解析与配色都在 TopicText 里）
         DetailPage.TopicSearchRequested += (_, topic) => (App.Shell as MainWindow)?.SearchFromShell(topic);
 
@@ -1964,6 +1980,13 @@ public sealed partial class MfStageControl : UserControl
         set => SetValue(DescProperty, value);
     }
 
+    /// <summary>信息区：描述里的 @提及（start/end 与 Desc 同下标；空 = 这条描述没有服务端下发的提及）。</summary>
+    public IReadOnlyList<CommentMentionItem>? DescMentions
+    {
+        get => (IReadOnlyList<CommentMentionItem>?)GetValue(DescMentionsProperty);
+        set => SetValue(DescMentionsProperty, value);
+    }
+
     /// <summary>信息区：朋友推荐人（空串则整行不显示）。</summary>
     public string? FriendRecommender
     {
@@ -2090,8 +2113,10 @@ public sealed partial class MfStageControl : UserControl
     public event EventHandler<MixEpisodeEventArgs>? MixEpisodeSelected;
 
     /// <summary>
-    /// 点了评论区里某个人的头像或昵称（一级评论、回复、置顶的来源评论都走这一发）：
-    /// 把要开的人回抛给宿主。与作者头像同一个口径——控件手里没有 Frame，导航归宿主。
+    /// 点了"内容里的人"：评论区里某个人的头像或昵称（一级评论、回复、置顶的来源评论），
+    /// 以及左下标题区描述里的 @提及——都把要开的人回抛给宿主。
+    /// 与作者头像同一个口径（控件手里没有 Frame，导航归宿主），但目的地不同：
+    /// 这里是个人主页，作者头像那边可能开作者作品栏。
     /// 参数类型仍用 <see cref="AuthorOpenEventArgs"/>：形状就是"开谁的哪个主页"，没有第二套。
     /// </summary>
     public event EventHandler<AuthorOpenEventArgs>? CommentUserOpenRequested;
@@ -2179,6 +2204,7 @@ public sealed partial class MfStageControl : UserControl
         stage.Info.Author = stage.Author;
         stage.Info.TimeText = stage.TimeText;
         stage.Info.Desc = stage.Desc;
+        stage.Info.DescMentions = stage.DescMentions;
         stage.Info.FriendRecommender = stage.FriendRecommender;
         stage.Info.IsImagePost = IsImagePostSource(stage.Source);
         stage.Info.MixTitle = stage.MixTitle;

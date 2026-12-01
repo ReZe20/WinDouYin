@@ -16,6 +16,7 @@ public sealed record CommentStickerItem(string Url, int Width, int Height);
 /// 评论正文里的一段 @提及。<see cref="Start"/>/<see cref="End"/> 是正文里的 UTF-16 下标（服务端
 /// <c>text_extra</c> 里 <c>type=0</c> 那一族，网页版原样拿来切字符串）；<see cref="SecUid"/> 是被提及人的
 /// 主页号——官网把这段文字渲染成指向 <c>/user/{sec_uid}</c> 的链接。
+/// 作品描述里的 @提及与评论同源（同一条 <c>text_extra</c> 规则），<c>VideoCard.Mentions</c> 也用它。
 /// </summary>
 public sealed record CommentMentionItem(int Start, int End, string SecUid, string UserId = "");
 

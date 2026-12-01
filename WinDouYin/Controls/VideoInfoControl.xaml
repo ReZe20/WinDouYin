@@ -52,13 +52,15 @@
 
         <StackPanel MaxWidth="300">
             <StackPanel Orientation="Horizontal">
+                <!-- 作者名是官方那样的一跳（与右侧头像/信息弹窗里的作者名同一个出口）：
+                     名字在 code-behind 里做成没有下划线的 Hyperlink（可命中、手形光标），
+                     右侧时间与胶囊照旧不参与。 -->
                 <TextBlock x:Name="AuthorLine"
                            FontFamily="Microsoft YaHei"
                            FontSize="18"
                            FontWeight="SemiBold"
                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                            TextWrapping="NoWrap"
-                           IsHitTestVisible="False"
                            VerticalAlignment="Center" />
                 <!-- 图文/动图的身份提示：放在作者名右侧，走 WinUI 的圆角/内边距与字幕字号。 -->
                 <Border x:Name="ImagePostBadge"
