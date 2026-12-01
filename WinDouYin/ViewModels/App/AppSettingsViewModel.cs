@@ -200,6 +200,58 @@ public partial class AppSettingsViewModel : ObservableObject
         }
     }
 
+    // ==== 主题色（强调色，设置页「程序」那一档）====
+
+    /// <summary>
+    /// 卡面那枚色块：跟随系统时显示系统真正在用的强调色，自选时显示调色板那枚。
+    /// 直接改它的 <c>Color</c> 而不是每次换新对象，绑定那边不用跟着重认。
+    /// </summary>
+    private readonly SolidColorBrush _accentSwatch = new(AppAccents.DefaultColor);
+
+    /// <summary>装载时把「一动颜色就离开跟随系统」那条联动压住（两枚是一起灌进去的）。</summary>
+    private bool _loadingAccent;
+
+    /// <summary>
+    /// 主题色是否跟随系统：true（默认）＝用 Windows 强调色；false＝用 <see cref="AccentColor"/>。
+    /// 亮/暗主题与它互不相干，四种组合都成立。
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AccentTag))]
+    [NotifyPropertyChangedFor(nameof(AccentDisplayName))]
+    public partial bool AccentFollowSystem { get; set; } = true;
+
+    /// <summary>自选强调色：TwoWay 直连 <c>ColorPicker.Color</c>，落盘由 <see cref="SaveTo"/> 转成十六进制。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AccentTag))]
+    [NotifyPropertyChangedFor(nameof(AccentDisplayName))]
+    public partial Color AccentColor { get; set; } = AppAccents.DefaultColor;
+
+    /// <summary>真正拿去装资源的那一枚：跟随系统回 <see cref="AppAccents.FollowSystemTag"/>，否则是十六进制文本。</summary>
+    public string AccentTag =>
+        AccentFollowSystem ? AppAccents.FollowSystemTag : AppAccents.ToHex(AccentColor);
+
+    /// <summary>卡面右侧的说明文字：跟随系统就写「跟随系统」，自选就亮色值。</summary>
+    public string AccentDisplayName =>
+        AccentFollowSystem ? Strings.Get("Settings_ThemeAccentFollow") : AppAccents.ToHex(AccentColor);
+
+    /// <summary>卡面那枚色块（给 <c>Border.Background</c>）。</summary>
+    public SolidColorBrush AccentPreviewBrush => _accentSwatch;
+
+    partial void OnAccentColorChanged(Color value)
+    {
+        _accentSwatch.Color = value;
+
+        // 用户一动调色板就离开「跟随系统」：否则拖了没反应（装资源的那枚 Tag 还是 Default）
+        if (!_loadingAccent && AccentFollowSystem)
+        {
+            AccentFollowSystem = false;
+        }
+    }
+
+    /// <summary>拨回「跟随系统」时色块要换成系统强调色（自选档则回调色板那枚）。</summary>
+    partial void OnAccentFollowSystemChanged(bool value) =>
+        _accentSwatch.Color = value ? AppAccents.SystemAccentOrDefault() : AccentColor;
+
     // ==== 托盘与开机自启（设置页「程序」那一档）====
 
     /// <summary>
@@ -1475,6 +1527,19 @@ public partial class AppSettingsViewModel : ObservableObject
             ? "Default"
             : AppThemes.Find(settings.AppDefaultTheme).Tag;
         VideoTitleTheme = VideoTitleThemes.Find(settings.VideoTitleTheme).Tag;
+        // 主题色两枚一起灌：先颜色后开关，装载期间压住「一动颜色就离开跟随系统」那条联动
+        _loadingAccent = true;
+        try
+        {
+            AccentColor = AppAccents.Parse(settings.ThemeAccentColor) ?? AppAccents.DefaultColor;
+            AccentFollowSystem = settings.ThemeAccentFollowSystem;
+        }
+        finally
+        {
+            _loadingAccent = false;
+        }
+
+        _accentSwatch.Color = AccentFollowSystem ? AppAccents.SystemAccentOrDefault() : AccentColor;
         PageTransitions = settings.PageTransitions;
         PageCache = settings.PageCache;
         SelectedPageCacheSize = PageCacheSizes.Find(settings.PageCacheSize);
@@ -1622,6 +1687,8 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.Theme = Theme;
         settings.AppDefaultTheme = AppDefaultTheme;
         settings.VideoTitleTheme = VideoTitleTheme;
+        settings.ThemeAccentFollowSystem = AccentFollowSystem;
+        settings.ThemeAccentColor = AppAccents.ToHex(AccentColor);
         settings.PageTransitions = PageTransitions;
         settings.PageCache = PageCache;
         settings.PageCacheSize = SelectedPageCacheSize.Tag;
