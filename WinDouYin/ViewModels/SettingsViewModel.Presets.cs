@@ -23,6 +23,8 @@ public partial class SettingsViewModel
         nameof(AppSettingsViewModel.Theme),
         nameof(AppSettingsViewModel.AppDefaultTheme),
         nameof(AppSettingsViewModel.VideoTitleTheme),
+        nameof(AppSettingsViewModel.AccentFollowSystem),
+        nameof(AppSettingsViewModel.AccentColor),
         nameof(AppSettingsViewModel.PageTransitions),
         nameof(AppSettingsViewModel.PageCache),
         nameof(AppSettingsViewModel.SelectedPageCacheSize),

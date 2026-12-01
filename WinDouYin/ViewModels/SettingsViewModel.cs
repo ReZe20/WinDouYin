@@ -81,6 +81,13 @@ public partial class SettingsViewModel : ObservableObject
             App.ApplyRuntimeTheme(AppSettingsVM.EffectiveTheme);
         }
 
+        // 主题色（强调色）：两枚任意一枚变了就按「跟不跟随系统 + 自选色」重装一遍
+        // （批量装载那一拍也会走到这里，启动时窗口还没建，AppAccent 自己会跳过合并直接落）
+        if (e.PropertyName is nameof(AppSettingsViewModel.AccentFollowSystem) or nameof(AppSettingsViewModel.AccentColor))
+        {
+            AppAccent.Apply(AppSettingsVM.AccentTag);
+        }
+
         if (_isBatchUpdating) return;
 
         // 在默认 / 游戏下动了设置：派生一份「自定义」把改动装进去（见 SettingsViewModel.Presets）

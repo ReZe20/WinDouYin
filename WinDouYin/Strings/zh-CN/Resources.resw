@@ -187,6 +187,27 @@
   <data name="Settings_ThemeCustom" xml:space="preserve">
     <value>自定义</value>
   </data>
+  <data name="Settings_ThemeAccent.Header" xml:space="preserve">
+    <value>主题色</value>
+  </data>
+  <data name="Settings_ThemeAccent.Description" xml:space="preserve">
+    <value>挑一枚强调色：按钮、开关、选中态与超链接会一起跟着换。默认跟随系统。</value>
+  </data>
+  <data name="Settings_ThemeAccentFollowCard.Header" xml:space="preserve">
+    <value>跟随系统</value>
+  </data>
+  <data name="Settings_ThemeAccentFollowCard.Description" xml:space="preserve">
+    <value>用 Windows 的强调色（设置 → 个性化 → 颜色）。关掉后使用下面调色板里的颜色。</value>
+  </data>
+  <data name="Settings_ThemeAccentPickerCard.Header" xml:space="preserve">
+    <value>自定义颜色</value>
+  </data>
+  <data name="Settings_ThemeAccentPickerCard.Description" xml:space="preserve">
+    <value>拖动色相环或直接输入色值，选完立即生效并记住。</value>
+  </data>
+  <data name="Settings_ThemeAccentFollow" xml:space="preserve">
+    <value>跟随系统</value>
+  </data>
   <data name="Settings_AppDefaultTheme.Header" xml:space="preserve">
     <value>选择应用默认主题</value>
   </data>

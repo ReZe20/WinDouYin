@@ -100,6 +100,19 @@ public class AppSettings
     public string VideoTitleTheme { get; set; } = VideoTitleThemes.FollowAppTag;
 
     /// <summary>
+    /// 主题色（强调色）是否跟随系统：true（默认）＝不装任何覆盖，按钮/开关/选中态仍用 Windows 强调色；
+    /// false＝用 <see cref="ThemeAccentColor"/> 那一枚，覆盖 <c>AccentFillColor*</c> 一族资源。
+    /// 与「应用主题」的明暗完全独立：浅色/深色档都可以用自选强调色。
+    /// </summary>
+    public bool ThemeAccentFollowSystem { get; set; } = true;
+
+    /// <summary>
+    /// 自选强调色，形如 <c>#AARRGGBB</c>（alpha 恒为 FF）。只在 <see cref="ThemeAccentFollowSystem"/> 关掉时生效；
+    /// 默认是 Windows 蓝，第一次拖调色板就停在这一档。消费方 <c>AppAccent.Apply</c>。
+    /// </summary>
+    public string ThemeAccentColor { get; set; } = "#FF0078D4";
+
+    /// <summary>
     /// 切页动画：开＝主 Frame 用官方那套页转场（ContentTransitions 里的 NavigationThemeTransition），
     /// 关＝整层转场撤下、换页直接落定。只管整窗这一层；页签内层那几个 Frame 自己的滑动转场不受它管。
     /// </summary>

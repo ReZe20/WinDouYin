@@ -115,6 +115,60 @@
                 </controls:SettingsExpander>
             </Grid>
 
+            <!-- 主题色（强调色）：SettingsExpander 里一张 SettingsCard，卡里是一颗带 20×20 色块 + 色值的按钮，
+                 按下由 Button.Flyout 换出官方 ColorPicker（调色板不常驻页面，300×380 会把这一页撑长）；
+                 收起时卡面只显示当前色块。选色走 AppAccent：覆盖 SystemAccentColor 与 AccentFillColor* 一族资源，
+                 按钮、开关、选中态、超链接一起跟着换；「跟随系统」拨回来就撤掉覆盖。 -->
+            <controls:SettingsExpander x:Name="ThemeAccentCard"
+                                       x:Uid="Settings_ThemeAccent"
+                                       Margin="0,0,0,10">
+                <controls:SettingsExpander.HeaderIcon>
+                    <FontIcon Glyph="&#xE790;" />
+                </controls:SettingsExpander.HeaderIcon>
+                <controls:SettingsExpander.Content>
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Border Width="20"
+                                Height="20"
+                                CornerRadius="4"
+                                BorderThickness="1"
+                                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                Background="{x:Bind ViewModel.AppSettingsVM.AccentPreviewBrush, Mode=OneWay}" />
+                        <TextBlock Text="{x:Bind ViewModel.AppSettingsVM.AccentDisplayName, Mode=OneWay}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </controls:SettingsExpander.Content>
+                <controls:SettingsExpander.Items>
+                    <!-- 跟随系统排在上面：拨回去就把自选色撤掉，拨下来沿用调色板里最后那枚 -->
+                    <controls:SettingsCard x:Uid="Settings_ThemeAccentFollowCard">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.AccentFollowSystem, Mode=TwoWay}" />
+                    </controls:SettingsCard>
+
+                    <!-- 自定义颜色：卡里只摆一颗带色块的按钮（不把 300×380 的调色板常驻在页面上），
+                         按下由 Button.Flyout 换出官方 ColorPicker -->
+                    <controls:SettingsCard x:Uid="Settings_ThemeAccentPickerCard">
+                        <Button x:Name="AccentColorButton">
+                            <Button.Flyout>
+                                <Flyout Placement="Bottom" Opened="OnAccentPickerFlyoutOpened">
+                                    <ColorPicker x:Name="AccentColorPicker"
+                                                 IsAlphaEnabled="False"
+                                                 ColorChanged="OnAccentColorPickerChanged" />
+                                </Flyout>
+                            </Button.Flyout>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Border Width="20"
+                                        Height="20"
+                                        CornerRadius="4"
+                                        BorderThickness="1"
+                                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                        Background="{x:Bind ViewModel.AppSettingsVM.AccentPreviewBrush, Mode=OneWay}" />
+                                <TextBlock Text="{x:Bind ViewModel.AppSettingsVM.AccentDisplayName, Mode=OneWay}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </controls:SettingsCard>
+                </controls:SettingsExpander.Items>
+            </controls:SettingsExpander>
+
             <!-- 托盘与自启：两张卡在 Skia 档由 code-behind 收起（那一档没有 Win32 通知区与 Run 项）。 -->
             <controls:SettingsCard x:Name="TrayEnabledCard"
                                    x:Uid="Settings_TrayEnabled"
