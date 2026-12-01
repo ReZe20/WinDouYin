@@ -27,6 +27,17 @@ Windows 桌面端界面与播放：`net10.0-windows10.0.19041.0`、Windows App S
 | `Bridge/` | 开发期抓包/签名探针桥（WebView2），**不挂在产品窗口上**；Uno 头已把它整片排除 |
 | `Properties/PublishProfiles/` | 四个发布档案（见根 README）；`TrimmerRoots.xml` 只留了反射绑定的两个特例类型 |
 
+## 新建文件放哪（目录结构要求）
+
+- `App.xaml` / `App.xaml.cs` 永远留工程根：`WinDouYin.Uno.csproj` 的 `ApplicationDefinition` 硬编码指向它。
+- 新增 `.cs/.xaml` 不得直接放 `WinDouYin/` 根目录；根目录只允许 `App.xaml(.cs)`、`WinDouYin.csproj`、`README.md`、`app.manifest`、`Package.appxmanifest`。
+- 按职责归位：应用装配/主题/导航/字符串/浏览器环境 → `App/`；窗口 → `Shell/`；播放、缓存、SMTC、取流现场账 → `Media/`；设置选项表、设置检索、MCP 接入行模型 → `Settings/`；通用格式化 → `Common/`；开发探针 → `Diagnostics/`；页面、控件、VM、服务分别进已有的 `Views/`、`Controls/`、`ViewModels/`、`Service/`。
+- 共享代码命名空间保持 `WinDouYin`（或已有子命名空间）；`x:Class`、`x:DataType="root:…"`、`xmlns:local="using:WinDouYin"` 都按命名空间匹配，不按文件夹匹配。
+- 移动 `WinDouYin.Uno.csproj` 的 `_WinOnly` 条目（当前含 `Shell\MainWindow.xaml`、`Shell\ChatWindow.xaml(.cs)`、`Diagnostics\WebProbeWindow.cs`）必须同步改排除表，否则 Uno 档会重复编译同名类型。
+- `WinDouYin.Contracts` / `WinDouYin.Core` / `WinDouYin.Douyin` 根目录文件不要随手搬：探针工程的 csproj 逐文件引用了它们，要搬先统一改引用并逐个构建。
+
+完整的提交、发布与目录规则见 [docs/REPO-WORKFLOW.md](../docs/REPO-WORKFLOW.md)。
+
 内存治理分两层：`WinDouYin.Core/Memory/` 是纯托管核心（见该工程 README），本目录的 `Service/MemoryHost.cs` 负责配预算、登记回收者、10 秒采样 `mem:` 日志、UI 迟到计时与 `ContentFrame.CacheSize`；`Settings/MemoryTiers.cs` 是设置页三档的唯一事实源；`Service/ProcessMemoryMap.cs` 是 Windows 档专用（`VirtualQueryEx`，`#if !HAS_UNO`）的地址空间分类诊断，每 60 秒写一行 `vq:`。`Controls/PostImageStore.cs` 管图文帖编码字节 LRU。`MediaCache`/`BlurCover`/`AnimatedSticker`/`EmojiImage`/`ImagePostDecoder`/`MfStageControl`/`MfSoftPlayback` 都向核心记账并注册可回收者；设置二级页「程序」有内存占用、候场预加载、当前内存三张卡。开关：`WDY_MEM_TIER`、`WDY_MEM_LOG`、`WDY_MEM_STANDBY`、`WDY_MEM_STAGE_EST`、`WDY_MEM_TRIM`、`WDY_MEM_VQ`、`WDY_MEM_DETACH`。完整口径见 [HANDOVER.md §71–§78](../HANDOVER.md)。
 
 ## 导航与页面骨架
