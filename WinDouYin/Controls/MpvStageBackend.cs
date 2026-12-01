@@ -21,7 +21,7 @@ namespace WinDouYin.Controls;
 ///   · 揭幕判据收在这里：当前代、当前画口有有效帧、非 seek/缓冲，
 ///     自动起播还要求“起播后确有新内容帧且位置真的前进”——首帧到了不等于开始走。
 /// </summary>
-public sealed class MpvStageBackend : IDisposable
+public sealed partial class MpvStageBackend : IDisposable
 {
     /// <summary>自动起播揭幕要求位置相对本次起点至少前进这么多秒。</summary>
     private const double RevealAdvanceSeconds = 0.10;

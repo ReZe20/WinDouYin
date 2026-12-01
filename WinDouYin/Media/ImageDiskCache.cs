@@ -422,12 +422,12 @@ internal static class ImageDiskCache
                 return;
             }
 
+            Span<byte> head = stackalloc byte[5];
             foreach (string file in Directory.EnumerateFiles(FolderPath, "*.img"))
             {
                 try
                 {
                     using FileStream fs = File.OpenRead(file);
-                    Span<byte> head = stackalloc byte[5];
                     int read = fs.Read(head);
                     if (read < head.Length || !ImImageFileCrypto.IsEncrypted(head))
                     {

@@ -257,8 +257,6 @@ public sealed partial class MessagesPanel : UserControl
         set => SetValue(IsDetachedProperty, value);
     }
 
-    // 独立窗点返回后聊天面板整个收起（不回"抖音用户"空壳）：此时只留会话列表。
-    private bool _detachedChatClosed;
 
     private void ApplyDetachedMode()
     {
@@ -549,7 +547,6 @@ public sealed partial class MessagesPanel : UserControl
     /// </summary>
     public async Task OpenConversationAsync(MessageRow row)
     {
-        _detachedChatClosed = false;
         SetChatPaneEmpty(false);
         PickerFlyout.Hide();
         CloseGroupPages();
@@ -577,7 +574,6 @@ public sealed partial class MessagesPanel : UserControl
         if (IsDetached)
         {
             // 独立窗：不回"抖音用户"空会话——聊天栏空位保留，里面的组件全隐藏。
-            _detachedChatClosed = true;
             SetChatPaneEmpty(true);
         }
     }

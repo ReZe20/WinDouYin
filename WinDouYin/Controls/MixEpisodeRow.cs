@@ -13,7 +13,7 @@ namespace WinDouYin.Controls;
 /// 这一份是**必须**留的，不然点一下还得再打一发详情。</para>
 /// <para>封面解码到 208 宽（显示 104，2 倍封顶）：卡片自带的是 720×720，逐行原图解码在百来集的列表里太肥。</para>
 /// </summary>
-public sealed class MixEpisodeRow : INotifyPropertyChanged
+public sealed partial class MixEpisodeRow : INotifyPropertyChanged
 {
     /// <summary>封面显示宽 104，按 2 倍解码。</summary>
     private const int CoverDecodeWidth = 208;

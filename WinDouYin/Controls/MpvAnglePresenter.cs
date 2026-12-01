@@ -554,7 +554,9 @@ public sealed partial class MpvAnglePresenter : Grid
         }
         catch (Exception e)
         {
-            Log("mpv-angle: Attach 失败 " + e.GetType().Name + " · " + e.Message);
+            string reason = "Attach 失败 " + e.GetType().Name + " · " + e.Message;
+            Log("mpv-angle: " + reason);
+            Failed?.Invoke(reason);
             DetachRenderLocked();
             _client = null;
         }

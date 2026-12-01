@@ -225,7 +225,7 @@ public sealed partial class CommentEmojiPicker : UserControl
     {
         SelectorBarItem? previous = _renderedTab;
         bool animate = previous is not null;
-        bool forward = TabIndex(tab) >= TabIndex(previous ?? EmojiTab);
+        bool forward = TabOrder(tab) >= TabOrder(previous ?? EmojiTab);
 
         _pickerSetting = true;
         try
@@ -246,7 +246,7 @@ public sealed partial class CommentEmojiPicker : UserControl
         await RenderTabAsync(tab, animate, forward);
     }
 
-    private int TabIndex(SelectorBarItem tab)
+    private int TabOrder(SelectorBarItem tab)
     {
         if (ReferenceEquals(tab, EmojiTab))
         {

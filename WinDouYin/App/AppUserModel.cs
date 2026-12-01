@@ -60,6 +60,14 @@ internal static class AppUserModel
     /// 开始菜单里没有带本应用 AUMID 的快捷方式就建一个。Windows 靠它把媒体会话的 AUMID
     /// 解析成应用名（媒体播放控制读开始菜单快捷方式，不读注册表 DisplayName）。
     /// </summary>
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2072",
+        Justification = "ShellLink 是系统 CLSID 注册的 COM 组件，保证有公共无参激活入口；这一发只用于建开始菜单快捷方式。")]
+    private static IShellLinkW CreateShellLink()
+    {
+        Type type = Type.GetTypeFromCLSID(ClsidShellLink)!;
+        return (IShellLinkW)Activator.CreateInstance(type)!;
+    }
+
     private static void EnsureStartMenuShortcut()
     {
         string programs = Environment.GetFolderPath(Environment.SpecialFolder.StartMenu);
@@ -82,7 +90,7 @@ internal static class AppUserModel
             return;
         }
 
-        var shellLink = (IShellLinkW)Activator.CreateInstance(Type.GetTypeFromCLSID(ClsidShellLink)!)!;
+        var shellLink = CreateShellLink();
         try
         {
             shellLink.SetPath(exePath);

@@ -14,7 +14,7 @@ public sealed record NoticeCategory(string Name, int Group);
 /// 昵称 13/500、动作 13、正文 13、时间 12、角标 10；赞族合并写「等12人赞了你的作品」，
 /// 推荐族带空格「等 5 人推荐了你的图文」（官网两种写法就不一致，照抄）。
 /// </summary>
-public sealed class NoticeRow : INotifyPropertyChanged
+public sealed partial class NoticeRow : INotifyPropertyChanged
 {
     private int _followStatus;
 
@@ -99,7 +99,7 @@ public sealed class NoticeRow : INotifyPropertyChanged
 /// 「通知」角标用，面板没开也要能取。
 /// 首开/切分类先铺三页（点开就有内容），之后由列表滚到近底自动续页——不再摆「加载更多」按钮。
 /// </summary>
-public sealed class NoticesViewModel : INotifyPropertyChanged
+public sealed partial class NoticesViewModel : INotifyPropertyChanged
 {
     private const int PageSize = 10;
     private const int InitialPages = 3;

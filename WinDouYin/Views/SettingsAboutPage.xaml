@@ -147,7 +147,7 @@
                     <TextBlock x:Uid="Settings_AboutApp"
                                Style="{StaticResource TitleTextBlockStyle}"
                                HorizontalAlignment="Center" />
-                    <TextBlock Text="{x:Bind VersionText, Mode=OneWay}"
+                    <TextBlock Text="{x:Bind VersionText, Mode=OneTime}"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                HorizontalAlignment="Center" />
@@ -256,7 +256,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Uid="Settings_AboutAppVersion" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind AppVersionText, Mode=OneWay}"
+                                        <TextBlock Grid.Column="1" Text="{x:Bind AppVersionText, Mode=OneTime}"
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                    VerticalAlignment="Center" />
                                     </Grid>
@@ -271,7 +271,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Uid="Settings_AboutRuntime" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind RuntimeText, Mode=OneWay}"
+                                        <TextBlock Grid.Column="1" Text="{x:Bind RuntimeText, Mode=OneTime}"
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                    VerticalAlignment="Center" />
                                     </Grid>
@@ -286,7 +286,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Uid="Settings_AboutFramework" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind FrameworkText, Mode=OneWay}"
+                                        <TextBlock Grid.Column="1" Text="{x:Bind FrameworkText, Mode=OneTime}"
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                    VerticalAlignment="Center" />
                                     </Grid>
@@ -301,7 +301,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Uid="Settings_AboutOperatingSystem" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind OperatingSystemText, Mode=OneWay}"
+                                        <TextBlock Grid.Column="1" Text="{x:Bind OperatingSystemText, Mode=OneTime}"
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                    VerticalAlignment="Center" />
                                     </Grid>
@@ -316,7 +316,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Uid="Settings_AboutArchitecture" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind ArchitectureText, Mode=OneWay}"
+                                        <TextBlock Grid.Column="1" Text="{x:Bind ArchitectureText, Mode=OneTime}"
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                    VerticalAlignment="Center" />
                                     </Grid>
@@ -331,7 +331,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Uid="Settings_AboutCompilation" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind CompilationText, Mode=OneWay}"
+                                        <TextBlock Grid.Column="1" Text="{x:Bind CompilationText, Mode=OneTime}"
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                    VerticalAlignment="Center" />
                                     </Grid>
@@ -374,7 +374,7 @@
                      文件还没生成时那颗按钮退到所在目录，见 code-behind 的 Reveal。 -->
                 <controls:SettingsCard x:Name="DataFolderCard"
                                        x:Uid="Settings_AboutDataFolder"
-                                       Description="{x:Bind DataFolderPath, Mode=OneWay}"
+                                       Description="{x:Bind DataFolderPath, Mode=OneTime}"
                                        Margin="0,0,0,10">
                     <controls:SettingsCard.HeaderIcon>
                         <FontIcon Glyph="&#xE8B7;" />
@@ -390,7 +390,7 @@
                 </controls:SettingsCard>
 
                 <controls:SettingsCard x:Uid="Settings_AboutSettingsFile"
-                                       Description="{x:Bind SettingsFilePath, Mode=OneWay}"
+                                       Description="{x:Bind SettingsFilePath, Mode=OneTime}"
                                        Margin="0,0,0,10">
                     <controls:SettingsCard.HeaderIcon>
                         <FontIcon Glyph="&#xE8A5;" />
@@ -406,7 +406,7 @@
                 </controls:SettingsCard>
 
                 <controls:SettingsCard x:Uid="Settings_AboutStartupLog"
-                                       Description="{x:Bind StartupLogPath, Mode=OneWay}"
+                                       Description="{x:Bind StartupLogPath, Mode=OneTime}"
                                        Margin="0,0,0,10">
                     <controls:SettingsCard.HeaderIcon>
                         <FontIcon Glyph="&#xF738;" />
@@ -422,7 +422,7 @@
                 </controls:SettingsCard>
 
                 <controls:SettingsCard x:Uid="Settings_AboutExceptionLog"
-                                       Description="{x:Bind ExceptionLogPath, Mode=OneWay}"
+                                       Description="{x:Bind ExceptionLogPath, Mode=OneTime}"
                                        Margin="0,0,0,10">
                     <controls:SettingsCard.HeaderIcon>
                         <FontIcon Glyph="&#xE7BA;" />
@@ -438,7 +438,7 @@
                 </controls:SettingsCard>
 
                 <controls:SettingsCard x:Uid="Settings_AboutPlaybackLog"
-                                       Description="{x:Bind PlaybackLogPath, Mode=OneWay}"
+                                       Description="{x:Bind PlaybackLogPath, Mode=OneTime}"
                                        Margin="0,0,0,10">
                     <controls:SettingsCard.HeaderIcon>
                         <FontIcon Glyph="&#xE714;" />
