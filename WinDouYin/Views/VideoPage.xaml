@@ -45,6 +45,7 @@
                                   MixEpisodeSelected="OnMixEpisodeSelected"
                                   TimeText="{x:Bind Entry.TimeText, Mode=OneWay}"
                                   Desc="{x:Bind Entry.Desc, Mode=OneWay}"
+                                  DescMentions="{x:Bind Entry.Mentions, Mode=OneWay}"
                                   DurationMs="{x:Bind Entry.DurationMs, Mode=OneWay}"
                                   FriendRecommender="{x:Bind Entry.FriendRecommender, Mode=OneWay}"
                                   Avatar="{x:Bind Entry.Avatar, Mode=OneWay}"

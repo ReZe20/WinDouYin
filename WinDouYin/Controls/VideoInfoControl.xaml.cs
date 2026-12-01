@@ -90,6 +90,14 @@ public sealed partial class VideoInfoControl : UserControl
         typeof(VideoInfoControl),
         new PropertyMetadata(string.Empty, OnDataChanged));
 
+    /// <summary>描述里的 @提及（服务端 text_extra 的 type=0 那族，形状见 <see cref="CommentMentionItem"/>）：
+    /// 铺正文时把对应区间画成可点的主页链接；为空/没下标时照普通字排。</summary>
+    public static readonly DependencyProperty DescMentionsProperty = DependencyProperty.Register(
+        nameof(DescMentions),
+        typeof(object),
+        typeof(VideoInfoControl),
+        new PropertyMetadata(null, OnDataChanged));
+
     public static readonly DependencyProperty FriendRecommenderProperty = DependencyProperty.Register(
         nameof(FriendRecommender),
         typeof(string),
@@ -165,6 +173,14 @@ public sealed partial class VideoInfoControl : UserControl
         set => SetValue(DescProperty, value);
     }
 
+    /// <summary>描述里的 @提及（<see cref="CommentMentionItem"/> 表：start/end/sec_uid）；
+    /// 与 <see cref="Desc"/> 的原始字符串同下标（UTF-16、含前导 @）。</summary>
+    public IReadOnlyList<CommentMentionItem>? DescMentions
+    {
+        get => (IReadOnlyList<CommentMentionItem>?)GetValue(DescMentionsProperty);
+        set => SetValue(DescMentionsProperty, value);
+    }
+
     /// <summary>朋友推荐人（名字已排好；空串则不显示这一行）。</summary>
     public string? FriendRecommender
     {
@@ -218,6 +234,26 @@ public sealed partial class VideoInfoControl : UserControl
     /// 控件自己不导航——搜索框与搜索历史都在外壳手上，由舞台转给宿主/外壳去搜。
     /// </summary>
     public event EventHandler<string>? TopicSearchRequested;
+
+    /// <summary>
+    /// 点了描述里的 @提及：参数是被提及人的 sec_uid 与昵称（不含 @）。
+    /// 控件自己不导航（手里没有 Frame），由舞台原样上抛给宿主开主页——与评论区点头像同一个出口。
+    /// </summary>
+    public event EventHandler<MentionOpenEventArgs>? MentionOpenRequested;
+
+    /// <summary>@提及那一跳的形状：开谁的哪个主页。与舞台的 <c>AuthorOpenEventArgs</c> 同义。</summary>
+    public sealed class MentionOpenEventArgs(string secUid, string nickname) : EventArgs
+    {
+        public string SecUid { get; } = secUid;
+
+        public string Nickname { get; } = nickname;
+    }
+
+    /// <summary>
+    /// 点了作者行那个 @昵称：与右侧头像同一个出口（舞台转成 AuthorOpenRequested），
+    /// 开作品栏还是开主页由宿主按自己那条路决定。控件自己不导航（手里没有 Frame）。
+    /// </summary>
+    public event EventHandler? AuthorNameTapped;
 
     private void OnMixInvoked(object? sender, EventArgs e) => MixOpenRequested?.Invoke(this, EventArgs.Empty);
 
@@ -407,7 +443,18 @@ public sealed partial class VideoInfoControl : UserControl
                 tailWidth += ImageNavWidth;
             }
 
-            AuthorLine.Text = FitName(author, tailWidth);
+            // 作者名做成 Hyperlink：与正文里的话题/@同一套命中（TextBlock 自己挂 Tapped
+            // 在可供性上不稳，Hyperlink 还自带手形光标）；前景沿用作者行那支主题刷子，
+            // 所以看起来仍是白字，只是鼠标移上去变手、点下去走 AuthorNameTapped。
+            var nameLink = new Hyperlink
+            {
+                UnderlineStyle = UnderlineStyle.None,
+                Foreground = AuthorLine.Foreground,
+            };
+            nameLink.Inlines.Add(new Run { Text = FitName(author, tailWidth) });
+            nameLink.Click += (_, _) => AuthorNameTapped?.Invoke(this, EventArgs.Empty);
+            AuthorLine.Inlines.Clear();
+            AuthorLine.Inlines.Add(nameLink);
         }
 
         AuthorLine.Visibility = author.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -439,9 +486,16 @@ public sealed partial class VideoInfoControl : UserControl
         DescBlock.Inlines.Clear();
         if (desc.Length > 0)
         {
-            // #话题在本地解析成主题强调色 + 可点（点了去顶部搜索框搜）；解析规则与右侧详情页共用一份。
+            // #话题与 @提及都在本地解析成链接（话题去顶部搜索框搜、提及开那个人主页），
+            // 解析规则与右侧详情页共用 TopicText 那一份；提及下标来自服务端 text_extra（见 DescMentions）。
             // 普通字不传画刷（null）：继承 DescBlock 在 XAML 里的主题前景，随应用主题翻档。
-            TopicText.Fill(DescBlock, desc, plain: null, topic => TopicSearchRequested?.Invoke(this, topic));
+            TopicText.Fill(
+                DescBlock,
+                desc,
+                plain: null,
+                topic => TopicSearchRequested?.Invoke(this, topic),
+                DescMentions,
+                (secUid, nickname) => MentionOpenRequested?.Invoke(this, new MentionOpenEventArgs(secUid, nickname)));
         }
 
         DescBlock.Visibility = desc.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
