@@ -348,6 +348,7 @@ internal static class DesktopNotificationService
 
     private static async Task<ImConversation?> FindConversationAsync(string id, bool force)
     {
+        ImConversation? found = null;
         try
         {
             IReadOnlyList<ImConversation> list = await Douyin.Feed.ImConversationsAsync(force, CancellationToken.None);
@@ -355,7 +356,8 @@ internal static class DesktopNotificationService
             {
                 if (string.Equals(conversation.Id, id, StringComparison.Ordinal))
                 {
-                    return conversation;
+                    found = conversation;
+                    break;
                 }
             }
         }
@@ -364,8 +366,51 @@ internal static class DesktopNotificationService
             // 取不到会话只影响昵称/头像，摘要仍然能弹
         }
 
-        return null;
+        // init 包对 1:1 私聊不带真名/头像，真资料在后台 EnrichConversationsAsync 里补
+        // （冷启动实测要 16.5 秒），通知等不到那一拍，标题就落成占位、左侧没有头像。
+        // 本地会话快照整库加密（ImDbSecurity），里面存着上次补齐的真值：按 id 补空位，
+        // 远端有真值仍以远端为准，只把缺的那一格吃回来。
+        if (found is null || PlaceholderOf(found.Title) || string.IsNullOrWhiteSpace(found.AvatarUrl))
+        {
+            ImConversation? cached = await Task.Run(() =>
+            {
+                foreach (ImConversation c in ImConversationStore.Load())
+                {
+                    if (string.Equals(c.Id, id, StringComparison.Ordinal))
+                    {
+                        return c;
+                    }
+                }
+
+                return null;
+            });
+
+            if (cached is not null)
+            {
+                if (found is null)
+                {
+                    found = cached;
+                }
+                else
+                {
+                    found = found with
+                    {
+                        Title = PlaceholderOf(found.Title) ? cached.Title : found.Title,
+                        Nickname = string.IsNullOrWhiteSpace(found.Nickname) ? cached.Nickname : found.Nickname,
+                        AvatarUrl = string.IsNullOrWhiteSpace(found.AvatarUrl) ? cached.AvatarUrl : found.AvatarUrl,
+                    };
+                }
+
+                App.Log("桌面通知：会话身份取自本地加密快照（init 包缺真名/头像）");
+            }
+        }
+
+        return found;
     }
+
+    /// <summary>init 包对缺名私聊兜的占位，遇到它才算「缺真名」。</summary>
+    private static bool PlaceholderOf(string title) =>
+        string.IsNullOrWhiteSpace(title) || title == "抖音用户";
 
     // ── 图片消息：把报文里的图落成 Toast 能吃的本地文件 ──────────
 
