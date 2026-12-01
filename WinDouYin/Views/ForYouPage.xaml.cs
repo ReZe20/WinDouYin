@@ -554,9 +554,17 @@ public sealed partial class ForYouPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+
+        // 首次进场：订阅(:213)已建好，这时才推首条。Current 变化走 OnViewModelChanged → Advance，
+        // 单条装载不撞车。放在 ResumePlayback 之前——回场(_suspended)时 Resume 自己会对齐，不重复推。
+        if (!_started && ViewModel.Current is null)
+        {
+            _ = ViewModel.StartAsync();
+        }
+
         ResumePlayback();
 
-        // 第一发的 Current 通知有可能早于本页订阅（VM 构造就把取数踢出去），进场这里补一发对齐
+        // 刻度条对齐首条账
         UpdatePlaylistRail();
 
         // 进页把键盘交给场上那页：焦点落在 VideoPage 上，方向键才会经过它的 PreviewKeyDown。

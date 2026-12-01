@@ -1,0 +1,101 @@
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using WinDouYin.Contracts;
+
+namespace WinDouYin.Service;
+
+/// <summary>
+/// 评论首页的落盘缓存：冷启动打开某条时先铺这份，不必转圈等 comment/list 回来。
+/// <para>
+/// 只存**纯数据**（CommentItem[] + 游标/总数），不存行 VM——行里有 Action 委托与已解码位图，
+/// 跨进程没法还原。还原时走舞台的 BuildCommentRows 重建行，头像/图片交给各自的全局 LRU 现取。
+/// </para>
+/// 一份文件存最近若干条，按 aweme_id 索引；评论会变（新评论/删除），TTL 到了就当没有、重发网络。
+/// </summary>
+internal static class CommentDiskCache
+{
+    private static readonly string Dir = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin", "comment-disk");
+
+    // 评论会变，留太久不如重取；与进程内快照的 15 分钟同口径。
+    private const int TtlMs = 15 * 60 * 1000;
+
+    internal sealed record Entry(long StoredAtMs, long Cursor, bool HasMore, int Total, CommentItem[] Items);
+
+    public static void Save(string id, IReadOnlyList<CommentItem> items, long cursor, bool hasMore, int total)
+    {
+        // 设置页那枚开关：关掉就不写盘。
+        if (!VideoDiskCache.Enabled)
+        {
+            return;
+        }
+
+        if (id.Length == 0 || items.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(Dir);
+            var entry = new Entry(Environment.TickCount64, cursor, hasMore, total, [.. items]);
+            File.WriteAllText(PathFor(id), JsonSerializer.Serialize(entry, CommentDiskJsonContext.Default.Entry));
+        }
+        catch (Exception)
+        {
+            // 进度记录而已，写失败不影响评论。
+        }
+    }
+
+    /// <summary>命中且未过期就返回第一页数据；否则 null，调用方照旧走网络。</summary>
+    public static CommentPage? Load(string id)
+    {
+        // 设置页那枚开关：关掉就不读盘。
+        if (!VideoDiskCache.Enabled)
+        {
+            return null;
+        }
+
+        if (id.Length == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            string path = PathFor(id);
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            Entry? e = JsonSerializer.Deserialize(File.ReadAllText(path), CommentDiskJsonContext.Default.Entry);
+            if (e is null || e.Items.Length == 0 || Environment.TickCount64 - e.StoredAtMs > TtlMs)
+            {
+                return null;
+            }
+
+            return new CommentPage(e.Items, e.Cursor, e.HasMore, e.Total);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static string PathFor(string id) => Path.Combine(Dir, id + ".json");
+}
+
+[JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Default)]
+[JsonSerializable(typeof(CommentDiskCache.Entry))]
+[JsonSerializable(typeof(CommentItem[]))]
+[JsonSerializable(typeof(CommentItem))]
+[JsonSerializable(typeof(CommentImageItem))]
+[JsonSerializable(typeof(CommentStickerItem))]
+[JsonSerializable(typeof(CommentMentionItem))]
+[JsonSerializable(typeof(ReplyItem))]
+[JsonSerializable(typeof(IReadOnlyList<CommentItem>))]
+internal sealed partial class CommentDiskJsonContext : JsonSerializerContext
+{
+}

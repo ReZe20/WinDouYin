@@ -290,8 +290,9 @@ public class AppSettings
     public string PlaylistEdgeMode { get; set; } = PlaylistEdgeModes.DefaultTag;
 
     /// <summary>
-    /// 视频磁盘缓存：把看过的视频分块落到本机（上限 512MB、低 IO 优先级、写限速），
-    /// 重新打开时起播更快。关掉后不再读写磁盘，已有缓存留着不删。
+    /// 磁盘缓存总开关：① 看过的视频分块落到本机（上限 512MB、低 IO 优先级、写限速）；
+    /// ② 取回但没看过的新视频与评论首页落盘，供冷启动垫底/秒开评论。
+    /// 关掉后这两类都不再读写磁盘，已有缓存留着不删。
     /// </summary>
     public bool VideoDiskCache { get; set; } = true;
 

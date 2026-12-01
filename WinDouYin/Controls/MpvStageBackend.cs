@@ -46,6 +46,15 @@ public sealed partial class MpvStageBackend : IDisposable
     private volatile bool _disposed;
     private bool _firstFrameSent;
     private string _openedUrl = string.Empty;
+
+    /// <summary>
+    /// 等 render context 的挂起装载。mpv 的 vo=libmpv 要先有 render context 才能开文件：
+    /// 没有它时 loadfile 会 fatal「No render context set」、该文件永远没画面（音频照走）。
+    /// 换台时后一发覆盖前一发（只认最新的目标）。
+    /// </summary>
+    private PendingLoad? _pendingLoad;
+
+    private sealed record PendingLoad(string Url, double StartSeconds, StagePlayIntent Intent, bool ForceReload);
     private bool _audioEnabled = true;
     private string _videoSuperResolution = VideoSuperResolutions.OffTag;
 #if !HAS_UNO
@@ -137,6 +146,7 @@ public sealed partial class MpvStageBackend : IDisposable
         if (_anglePresenter is not null)
         {
             _anglePresenter.Rendered -= OnAngleRendered;
+            _anglePresenter.RenderContextReady -= OnRenderContextReady;
             if (_presenterFailed is not null)
             {
                 _anglePresenter.Failed -= _presenterFailed;
@@ -155,10 +165,33 @@ public sealed partial class MpvStageBackend : IDisposable
         }
 
         presenter.Rendered += OnAngleRendered;
+        presenter.RenderContextReady += OnRenderContextReady;
         _presenterFailed = message => _ui.TryEnqueue(() => Failed?.Invoke(message));
         presenter.Failed += _presenterFailed;
         presenter.Attach(_client);
         presenter.RequestRedraw();
+
+        // 换上的 presenter 若已经有 context（比如页面回场重挂），把等着的装载立刻放行。
+        if (presenter.IsRenderContextReady)
+        {
+            _ = _ui.TryEnqueue(FlushPendingLoad);
+        }
+    }
+
+    /// <summary>render context 建好了（渲染线程）：把挂起的装载放回 UI 线程重放。</summary>
+    private void OnRenderContextReady() => _ = _ui.TryEnqueue(FlushPendingLoad);
+
+    private void FlushPendingLoad()
+    {
+        PendingLoad? pending = _pendingLoad;
+        _pendingLoad = null;
+        if (pending is null || _disposed)
+        {
+            return;
+        }
+
+        MfLog.Write($"mpv: render context 就绪，重放挂起的装载 · {SafeUrl(pending.Url)}");
+        Open(pending.Url, pending.StartSeconds, pending.Intent, pending.ForceReload);
     }
 
     /// <summary>已经装到这条会话上的文件地址；空串＝没有文件。</summary>
@@ -226,7 +259,13 @@ public sealed partial class MpvStageBackend : IDisposable
                 return true;
             }
 
-            if (_freshPresents == 0)
+            // 揭幕要"新内容帧"实证；但暖槽复用（同 URL 二次装载/切清晰度）后 presenter 的
+            // LastPresentFresh 可能一直不置位、_freshPresents 卡在 0——此时视频明明在播、
+            // 首帧已上屏、位置也走了，却要等 20 多秒才等来一次偶然重画才揭幕（用户报"卡首帧"）。
+            // 位置相对本次起点前进 0.1s 以上是比 LastPresentFresh 更强的"真在放新内容"实证，
+            // 且已过 generation/hasFrame/FileLoaded/非seek 各关，不会放旧帧——直接放行。
+            if (_freshPresents == 0
+                && _maxPositionSeconds < _revealBaseSeconds + RevealAdvanceSeconds)
             {
                 return false;
             }
@@ -299,6 +338,16 @@ public sealed partial class MpvStageBackend : IDisposable
         _firstFrameSent = false;
         _audioRecoveries = 0;
         _openedUrl = string.Empty;
+
+        // mpv 的 vo=libmpv 必须先有 render context 才能开文件；否则 loadfile 会 fatal
+        // 「No render context set」、这条永远没画面（音频照走）。context 要等布局出尺寸后
+        // 才在渲染线程建好，所以这里没就绪就先挂起，等 RenderContextReady 再重放。
+        if (_anglePresenter is not null && !_anglePresenter.IsRenderContextReady)
+        {
+            _pendingLoad = new PendingLoad(url, startSeconds, intent, forceReload);
+            MfLog.Write($"mpv: 装载挂起（render context 未就绪）· {SafeUrl(url)}");
+            return;
+        }
 
         // 先把上一帧从交换链上抹掉：新文件解码前 render_update 可能还是旧内容，
         // 幕布万一没盖住，用户就会看到上一条的最后一帧闪一下。
@@ -991,11 +1040,13 @@ public sealed partial class MpvStageBackend : IDisposable
         using var measured = TraceSpan("mpv.dispose-ui");
         _avTrace?.SetSink(0);
         _disposed = true;
+        _pendingLoad = null;
         Interlocked.Decrement(ref _liveSessions);
         MfLog.Write("mpv: 释放会话 · 剩 " + LiveSessions);
         if (_anglePresenter is not null)
         {
             _anglePresenter.Rendered -= OnAngleRendered;
+            _anglePresenter.RenderContextReady -= OnRenderContextReady;
             if (_presenterFailed is not null)
             {
                 _anglePresenter.Failed -= _presenterFailed;

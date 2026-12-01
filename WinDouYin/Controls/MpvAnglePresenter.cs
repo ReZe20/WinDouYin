@@ -28,6 +28,12 @@ public sealed partial class MpvAnglePresenter : Grid
 
     public event Action<string>? Failed;
 
+    /// <summary>Windows 档 ANGLE render context 就绪事件；Uno 档 host 建好即就绪。</summary>
+    public event Action? RenderContextReady;
+
+    /// <summary>Uno 档的出画宿主建立即算就绪（同步创建，没有延迟的 GL context）。</summary>
+    public bool IsRenderContextReady => _host is not null;
+
     internal int TraceSinkId => _host?.Id ?? 0;
 
     internal bool HasPresentedFrame => _swHost?.HasPresentedFrame == true || _glHost?.HasPresentedFrame == true;
@@ -75,6 +81,7 @@ public sealed partial class MpvAnglePresenter : Grid
         element.VerticalAlignment = VerticalAlignment.Stretch;
         _host = host;
         Children.Add(element);
+        RenderContextReady?.Invoke();
     }
 
     public void Detach()
@@ -313,6 +320,9 @@ public sealed partial class MpvAnglePresenter : Grid
         private string _hwdecLabel = "(none)";
 
     private int _sizeRetries;
+    // 首屏 ApplySize 的 10 次 TryEnqueue 可能全跑在布局完成前；这时 SizeChanged 早已订阅过，
+    // 不会再有第二发，渲染线程就永远停在 0 尺寸（有音频无画面）。用一个低频计时器兜底重量。
+    private DispatcherQueueTimer? _sizeProbe;
     private int _fitVideoWidth;
     private int _fitVideoHeight;
     private string _appliedPan = "?";
@@ -1187,6 +1197,13 @@ public sealed partial class MpvAnglePresenter : Grid
 
     // ── mpv render context ───────────────────────────────────────────────
 
+    /// <summary>gl render context 是否已建好。mpv 的 vo=libmpv 必须先有它才能打开文件，
+    /// 否则 loadfile 会 fatal「No render context set」、该文件永远没画面（音频照走）。</summary>
+    public bool IsRenderContextReady => _render is not null;
+
+    /// <summary>render context 建好（渲染线程上触发）。MpvStageBackend 用它放行挂起的装载。</summary>
+    public event Action? RenderContextReady;
+
     private void EnsureRenderContextLocked()
     {
         if (_render is not null || _client is null)
@@ -1196,6 +1213,7 @@ public sealed partial class MpvAnglePresenter : Grid
 
         _render = MpvRenderContext.CreateOpenGl(_client, _getProcAddrPtr, IntPtr.Zero);
         Log("mpv-angle: mpv GL render context 已建");
+        RenderContextReady?.Invoke();
     }
 
     // ── 尺寸 / 渲染循环 ──────────────────────────────────────────────────
@@ -1227,6 +1245,15 @@ public sealed partial class MpvAnglePresenter : Grid
                 _sizeRetries++;
                 DispatcherQueue.TryEnqueue(ApplySize);
             }
+            else
+            {
+                // 10 次都赶在布局完成前跑完了：SizeChanged 不会再主动来，起个低频计时器兜底。
+                // 会话没接时不没必要空转——那种情况没有画面要说。
+                if (_uiClient is not null)
+                {
+                    StartSizeProbe();
+                }
+            }
 
             // 只在第 1/10 次打日志：候选页每张卡各有一枚，未 Loaded 的会静默重试
             if (_sizeRetries is 1 or 10)
@@ -1238,10 +1265,43 @@ public sealed partial class MpvAnglePresenter : Grid
         }
 
         _sizeRetries = 0;
+        StopSizeProbe();
 
         uint pw = (uint)Math.Round(w);
         uint ph = (uint)Math.Round(h);
         PostSize(pw, ph, (float)scaleX, (float)scaleY);
+    }
+
+    /// <summary>尺寸探针：布局晚于 Loaded 完成时兜底重量，拿到有效尺寸即在 ApplySize 里停掉。</summary>
+    private void StartSizeProbe()
+    {
+        if (_ui is null || _sizeProbe is not null)
+        {
+            return;
+        }
+
+        var timer = _ui.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(300);
+        timer.IsRepeating = true;
+        timer.Tick += (_, _) =>
+        {
+            // 会话已摘走就别再量：没有画面要说。
+            if (_uiClient is null)
+            {
+                StopSizeProbe();
+                return;
+            }
+
+            ApplySize();
+        };
+        _sizeProbe = timer;
+        timer.Start();
+    }
+
+    private void StopSizeProbe()
+    {
+        _sizeProbe?.Stop();
+        _sizeProbe = null;
     }
 
     private void OnHostSizeChanged(object sender, SizeChangedEventArgs e) => SyncFit();
@@ -1378,6 +1438,7 @@ public sealed partial class MpvAnglePresenter : Grid
         _loopRunning = false;
         _renderThreadStop = true;
         _renderWake.Set();
+        StopSizeProbe();   // 渲染都停了，尺寸探针没必要再量
 
         Thread? thread = _renderThread;
         if (thread is not null && thread != Thread.CurrentThread)

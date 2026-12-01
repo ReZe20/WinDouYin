@@ -53,6 +53,8 @@ public sealed partial class ForYouViewModel : ObservableObject
     private readonly List<VideoItem> _items = new();
     private readonly HashSet<string> _seenIds = new(StringComparer.Ordinal);
     private readonly List<string> _history = new();
+    // 取回但还没真正播放的可播卡片——启动空当垫底用，播过一条就划掉一条。
+    private readonly List<VideoItem> _unplayed = new();
     private int _index = -1;
     private Task? _fetching;
 
@@ -72,7 +74,32 @@ public sealed partial class ForYouViewModel : ObservableObject
     public ForYouViewModel()
     {
         LoadHistory();
-        _ = MoveNextAsync();
+        LoadUnplayed();
+        // 不在构造里推进首条：那发 Current 通知早于页面订阅，且会和 x:Bind 落位的装载撞车
+        // （同一条连装两次、第二次按候场意图暂停，画面停首帧）。改由 ForYouPage 进场后调 StartAsync。
+    }
+
+    /// <summary>页面进场、订阅已建好之后才推首条：缓存垫底与网络回来都走这一条路。</summary>
+    public Task StartAsync() => MoveNextAsync();
+
+    /// <summary>
+    /// 启动空当垫底：把上次取回、还没真正播放过的卡片先装进列表。
+    /// 这些 id 本来就在 feed_seen.txt 里（取回过），LoadHistory 已把它们记进 _seenIds/_history，
+    /// 所以这里不再往那两本账加——只把可播卡片装进 _items 垫空当，免得取数把它们当新条目重推。
+    /// </summary>
+    private void LoadUnplayed()
+    {
+        foreach (VideoItem v in FeedUnplayedCache.Load())
+        {
+            // 缓存内理论上无重复；保险起见按 id 挡一道，别把同一条装两遍。
+            if (_unplayed.Any(x => string.Equals(x.Id, v.Id, StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            _items.Add(v);
+            _unplayed.Add(v);
+        }
     }
 
     /// <summary>下一条：先走已取到的列表；列表见底才等翻页结果（多半是预取已经在取的那一根）。
@@ -197,6 +224,12 @@ public sealed partial class ForYouViewModel : ObservableObject
         if (value is not null)
         {
             Status = Douyin.Feed.Session + " [" + (_index + 1) + "/" + _items.Count + "]";
+
+            // 真播到这一条了：从"没看过"的垫底缓存里划掉，下次启动不再拿它填空当。
+            if (_unplayed.Remove(value))
+            {
+                FeedUnplayedCache.Save(_unplayed);
+            }
         }
 
         UpdateNext();
@@ -248,31 +281,11 @@ public sealed partial class ForYouViewModel : ObservableObject
             // _seenIds.Add 返回 false 表示这条历史里已经推过——跳过，杜绝跨会话的重复条目
             if (card.Play.Length > 0 && _seenIds.Add(card.Id))
             {
-                _items.Add(ItemOf(card));
+                VideoItem item = ItemOf(card);
+                _items.Add(item);
                 _history.Add(card.Id);
-                grew = true;
-            }
-        }
-
-        // 一批全是老条目时不能空手而归：匿名会话的推荐池就那么大，历史只会越攒越长，
-        // 严格去重会把整批都判成"看过"，库存见底就是黑屏没得播。宁可重播最久没看的那条。
-        if (!grew)
-        {
-            VideoCard? replay = null;
-            int oldest = int.MaxValue;
-            foreach (VideoCard c in page)
-            {
-                int at = c.Play.Length > 0 && c.Id != Current?.Id ? _history.IndexOf(c.Id) : -1;
-                if (at >= 0 && at < oldest)
-                {
-                    oldest = at;
-                    replay = c;
-                }
-            }
-
-            if (replay is not null)
-            {
-                _items.Add(ItemOf(replay));
+                // 取回但还没播：进"没看过"缓存，供下次启动垫底。
+                _unplayed.Add(item);
                 grew = true;
             }
         }
@@ -280,6 +293,7 @@ public sealed partial class ForYouViewModel : ObservableObject
         if (grew)
         {
             SaveHistory();
+            FeedUnplayedCache.Save(_unplayed);
         }
 
         // 列表长了，原先"没有下一条"的可能就有了：预载跟着补上

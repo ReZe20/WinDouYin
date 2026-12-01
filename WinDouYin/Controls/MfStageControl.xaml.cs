@@ -8383,6 +8383,17 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _danmakuFor = id;
+
+        // 冷启动先铺磁盘里的第一页（0ms 起），让头 32 秒的弹幕在动画一开始就位，
+        // 不必等 danmaku/get_v2。网络那一发仍照常发，回来按 DanmakuId 去重合并。
+        DanmakuPage? disk = Service.DanmakuDiskCache.Load(id);
+        if (disk is not null && disk.Items.Count > 0)
+        {
+            _danmakuItems.AddRange(disk.Items);
+            _danmakuItems.Sort(static (a, b) => a.Seconds.CompareTo(b.Seconds));
+            _danmakuNextStart = disk.NextStartMs;
+        }
+
         _ = FetchDanmakuAsync(id, 0);
     }
 
@@ -8410,8 +8421,22 @@ public sealed partial class MfStageControl : UserControl
 
             if (page.Items.Count > 0)
             {
-                _danmakuItems.AddRange(page.Items);
+                // 磁盘可能已铺了第一页：按 DanmakuId 去重，只补没有的（续页 id 一般不重，但首屏会重叠）。
+                HashSet<string> have = new(_danmakuItems.Select(static x => x.DanmakuId), StringComparer.Ordinal);
+                foreach (DanmakuItem item in page.Items)
+                {
+                    if (item.DanmakuId.Length == 0 || have.Add(item.DanmakuId))
+                    {
+                        _danmakuItems.Add(item);
+                    }
+                }
+
                 _danmakuItems.Sort(static (a, b) => a.Seconds.CompareTo(b.Seconds));
+                // 第一页（0ms 起）落盘：冷启动先铺它，不等网络。续页不覆盖。
+                if (startMs == 0)
+                {
+                    Service.DanmakuDiskCache.Save(id, page);
+                }
             }
 
             _danmakuNextStart = page.NextStartMs;
@@ -8990,8 +9015,10 @@ public sealed partial class MfStageControl : UserControl
             RememberProgress(url, position, total);
         }
 
-        // 暂停着换的档：新流到货别自己播起来（Playing 那一档里把画面停回去，见 OnPlaybackState）
-        _pauseNextLoad = sameVideo && session.PlaybackState != MediaPlaybackState.Playing;
+        // 暂停着换的档：新流到货别自己播起来。只认明确的 Paused——Opening/Buffering 是
+        // "马上要播还没到 Playing"，缓存条 mpv 直连 0ms 时清晰度第二发常赶在这个窗口，
+        // 旧写法 `!= Playing` 把它误判成用户暂停，第二发就暂停着装、画面停首帧要手动点。
+        _pauseNextLoad = sameVideo && session.PlaybackState == MediaPlaybackState.Paused;
         MfLog.Write("app: 切清晰度 " + LabelOf(url));
         Load(url);
     }
@@ -11075,7 +11102,16 @@ public sealed partial class MfStageControl : UserControl
             // 没有正经快照就看看有没有预取首页（幕外下一条预先取回来的那一页）
             if (!_commentCache.TryTakePrefetch(id, out snapshot) || snapshot is null)
             {
-                return false;
+                // 冷启动：进程内两份都没有，查落盘的第一页（纯数据，重建行后走同一段还原）。
+                CommentPage? disk = Service.CommentDiskCache.Load(id);
+                if (disk is null || disk.Items.Count == 0)
+                {
+                    return false;
+                }
+
+                snapshot = new CommentSnapshot(
+                    id, BuildCommentRows(id, disk.Items), disk.Cursor, disk.HasMore, disk.Total,
+                    0, 0, Environment.TickCount64, CommentSnapshotCacheHub.Epoch);
             }
         }
 
@@ -11208,6 +11244,9 @@ public sealed partial class MfStageControl : UserControl
                 return;
             }
 
+            // 纯数据第一页落盘：冷启动打开这条时先铺它，不等网络。
+            Service.CommentDiskCache.Save(id, page.Items, page.Cursor, page.HasMore, page.Total);
+
             _commentCache.PutPrefetch(new CommentSnapshot(
                 id,
                 rows,
@@ -11323,10 +11362,17 @@ public sealed partial class MfStageControl : UserControl
             await emojiTask;
 
             var fresh = BuildCommentRows(id, page.Items);
-                        foreach (ViewModels.CommentRowViewModel row in fresh)
-                        {
-                            CommentRows.Add(row);
-                        }
+
+            // 第一页落盘（续页不覆盖）：冷启动打开这条时先铺它，不等网络。
+            if (reset && asked == 0 && fresh.Count > 0)
+            {
+                Service.CommentDiskCache.Save(id, page.Items, page.Cursor, page.HasMore, page.Total);
+            }
+
+            foreach (ViewModels.CommentRowViewModel row in fresh)
+            {
+                CommentRows.Add(row);
+            }
 
             _commentFor = id;
             _commentCursor = page.Cursor > asked ? page.Cursor : asked;

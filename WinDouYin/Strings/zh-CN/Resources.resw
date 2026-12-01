@@ -695,7 +695,7 @@
     <value>视频磁盘缓存</value>
   </data>
   <data name="Settings_VideoCache.Description" xml:space="preserve">
-    <value>看过的内容存到本机，再看时起播更快；关掉后不再读写磁盘，已有缓存保留。</value>
+    <value>将未观看的视频提前缓存以加快下次加载速度</value>
   </data>
   <data name="Settings_HardwareDecoding.Header" xml:space="preserve">
     <value>用显卡硬解视频</value>
