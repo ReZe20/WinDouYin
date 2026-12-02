@@ -55,6 +55,7 @@ public static class SettingsSearchIndex
         new("playlist-edge-mode", 2, "Settings_PlaylistEdgeMode/Header", "Settings_PlaylistEdgeMode/Description", "Settings_Playback/Text"),
         new("default-quality", 2, "Settings_DefaultQuality/Header", "Settings_DefaultQuality/Description", "Settings_Playback/Text"),
         new("hardware-decoding", 2, "Settings_HardwareDecoding/Header", "Settings_HardwareDecoding/Description", "Settings_Playback/Text"),
+        new("history-resume", 2, "Settings_HistoryResume/Header", "Settings_HistoryResume/Description", "Settings_Playback/Text"),
 #if !HAS_UNO
         new("video-super-resolution", 2, "Settings_VideoSuperResolution/Header", "Settings_VideoSuperResolution/Description", "Settings_Playback/Text"),
 #endif

@@ -51,6 +51,9 @@ public sealed partial class SettingsPlaybackPage : Page, ISettingsLocateTarget
                 return DefaultQualityCard;
             case "playlist-edge-mode":
                 return PlaylistEdgeModeCard;
+            case "history-resume":
+                return HistoryResumeCard;
+
             case "hardware-decoding":
                 return HardwareDecodingCard;
             case "video-super-resolution":

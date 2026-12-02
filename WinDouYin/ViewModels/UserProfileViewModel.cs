@@ -73,10 +73,11 @@ public sealed class UserProfilePostRow
     /// <summary>卡面作者头像画 20，2 倍多一点就够（40 封顶）。</summary>
     private const int AvatarDecodeWidth = 48;
 
-    public UserProfilePostRow(VideoCard card, long watchedAtMs = 0, string note = "", bool showAuthor = false)
+    public UserProfilePostRow(VideoCard card, long watchedAtMs = 0, string note = "", bool showAuthor = false, long progressMs = 0)
     {
         Card = card;
         Id = card.Id;
+        ProgressMs = progressMs;
         Desc = card.Desc.Length > 0 ? card.Desc : "无标题";
         // 四枚计数并排在浮卡统计行里，用紧凑中文档（万档收掉无信息的 .0），别让长数字把转发挤到第二行。
         LikeText = CountText.FormatCnCompact(card.Digg);
@@ -86,11 +87,23 @@ public sealed class UserProfilePostRow
         IsImagePost = card.Play.StartsWith("imagepost://", StringComparison.Ordinal);
         ImageBadgeVisibility = IsImagePost ? Visibility.Visible : Visibility.Collapsed;
         Cover = card.Cover.Length > 0 ? Decode(card.Cover) : null;
-        // 历史档给「看过 · 时间」（封面角标）；稍后再看档给官方那行「已看81%」（同一处角标）。
-        WatchedAtText = watchedAtMs > 0 ? "看过 · " + FormatWatchedAt(watchedAtMs) : string.Empty;
-        WatchedAtMs = watchedAtMs;
-        NoteText = note;
-        NoteVisibility = note.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        // 历史档把「已看xx%」和观看时间合成一枚角标：有进度写「已看50% · 今天 15:18」，
+        // 读不到进度就写「看过 · 今天 15:18」；稍后再看档没有时间，仍单独摆「已看81%」。
+        if (watchedAtMs > 0)
+        {
+            string watched = FormatWatchedAt(watchedAtMs);
+            WatchedAtText = (note.Length > 0 ? note : "看过") + " · " + watched;
+            WatchedAtMs = watchedAtMs;
+            NoteText = string.Empty;
+        }
+        else
+        {
+            WatchedAtText = string.Empty;
+            WatchedAtMs = 0;
+            NoteText = note;
+        }
+
+        NoteVisibility = NoteText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         // 作者行只给"混作者"的档（推荐 / 稍后再看 / 喜欢 / 观看历史）：作品档从头到尾都是主页本人，
         // 写出来是废话，还会白占一行高度。显隐按档给（同档每张卡一致），这样 UniformGridLayout 量出来的格高仍然齐。
@@ -129,7 +142,7 @@ public sealed class UserProfilePostRow
     public ImageSource? Cover { get; }
 
     /// <summary>
-    /// 封面角标上的「什么时候看过」（观看历史档，如「看过 · 今天 12:30」）。
+    /// 封面角标的历史档文案：有进度时「已看50% · 今天 15:18」，读不到进度时「看过 · 今天 15:18」。
     /// 原来在卡底自占一行，会让历史档的卡比喜欢 / 稍后再看高一截；挪到封面右上角后
     /// 三档卡面结构完全一致（都是"封面角标 + 标题 + 作者 + 点赞"）。
     /// </summary>
@@ -137,6 +150,9 @@ public sealed class UserProfilePostRow
 
     /// <summary>观看时间原值：落盘缓存时要把它跟条目一起存回去（只有历史档有）。</summary>
     public long WatchedAtMs { get; }
+
+    /// <summary>官方 history/read 的 play_progress 毫秒值（进页自动跳转用；0 = 没有进度）。</summary>
+    public long ProgressMs { get; }
 
     public Visibility WatchedAtVisibility => WatchedAtText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -709,6 +725,9 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
 
     /// <summary>「稍后再看」的观看进度文本（官方那行「已看81%」），没有就空表。</summary>
     private static readonly IReadOnlyDictionary<string, string> EmptyProgress = new Dictionary<string, string>();
+
+    /// <summary>历史记录的已播毫秒（进页自动跳转），没有就空表。</summary>
+    private static readonly IReadOnlyDictionary<string, long> EmptyPlayed = new Dictionary<string, long>();
 
     /// <summary>
     /// 每档最多留这么多行。虚拟化只省可视元素、不省行对象里的位图，滚几百条之后内存线性涨；
@@ -2202,6 +2221,7 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
             IReadOnlyList<VideoCard> cards = [];
             IReadOnlyDictionary<string, long> watchedAt = EmptyWatchedAt;
             IReadOnlyDictionary<string, string> progress = EmptyProgress;
+            IReadOnlyDictionary<string, long> playedMs = EmptyPlayed;
             IReadOnlyList<MixCard> mixes = [];
             IReadOnlyList<SeriesCard> series = [];
             IReadOnlyList<MusicCard> musics = [];
@@ -2272,6 +2292,8 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                         requestCursor, HistoryPageSize, CancellationToken.None));
                     cards = page.Items;
                     watchedAt = page.WatchedAt;
+                    progress = page.Progress;
+                    playedMs = page.PlayedMs;
                     nextCursor = page.MaxCursor;
                     nextHasMore = page.HasMore;
                 }
@@ -2463,7 +2485,8 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
 
                     long watched = watchedAt.TryGetValue(card.Id, out long ms) ? ms : 0;
                     string note = progress.TryGetValue(card.Id, out string? rate) ? rate : string.Empty;
-                    var row = new UserProfilePostRow(card, watched, note, showAuthor);
+                    long played = playedMs.TryGetValue(card.Id, out long pm) ? pm : 0;
+                    var row = new UserProfilePostRow(card, watched, note, showAuthor, played);
                     if (topRefresh)
                     {
                         state.Posts.Insert(insertAt++, row);

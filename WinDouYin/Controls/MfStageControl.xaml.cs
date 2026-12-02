@@ -115,6 +115,9 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>尺寸变化日志最快 500ms 记一条：拖拽缩放时它每帧都来，而 MfLog 是同步写盘，逐条落盘会把 resize 循环拖慢。</summary>
     private const long SizeLogIntervalMs = 500;
 
+    /// <summary>播放中每 15 秒补一发观看进度；切台/暂停/拆台另有强制上报（见 ReportPlayProgress）。</summary>
+    private const long PlayProgressIntervalMs = 15_000;
+
     /// <summary>窗口缩放停止后多久才允许修剪：缩放期间（或刚停下）不做页表活，免得帧上添堵。</summary>
     private const long ResizeQuietMs = 1500;
 
@@ -312,6 +315,14 @@ public sealed partial class MfStageControl : UserControl
         typeof(int),
         typeof(MfStageControl),
         new PropertyMetadata(0, OnInfoChanged));
+
+    // 进页起播位置（毫秒）：历史档把官方 play_progress 从这里带进来；0 = 从头放。
+    // 只在首次装源时塞进 _progress/_duration，之后仍走原来的回跳链，不另造一套 seek 状态。
+    public static readonly DependencyProperty StartPositionMsProperty = DependencyProperty.Register(
+        nameof(StartPositionMs),
+        typeof(int),
+        typeof(MfStageControl),
+        new PropertyMetadata(0, OnStartPositionChanged));
 
     // 合集归属：MixId 只在点那张卡时回抛宿主（不需要回调），另两枚是卡上的两行文案（走信息区）。
     public static readonly DependencyProperty MixIdProperty = DependencyProperty.Register(
@@ -523,6 +534,11 @@ public sealed partial class MfStageControl : UserControl
     /// 两张表的键自己设上限（<see cref="SeenCap"/>），看过几百条后由 <see cref="_seenOrder"/> 顺次回收。</summary>
     private readonly Dictionary<string, double> _progress = [];
     private readonly Dictionary<string, double> _duration = [];
+
+    /// <summary>观看进度上报的节流账：当前条、上次发出去的毫秒、上次发包时刻（TickCount64）。</summary>
+    private long _lastPlayProgressSentMs;
+    private string _lastPlayProgressItemId = string.Empty;
+    private long _lastPlayProgressValue = -1;
 
     /// <summary>
     /// 这一发装载要把画面从第几秒接上（0 = 从零起播）。切档时由 <see cref="SwitchTo"/> 按**新地址**记下续播点，
@@ -1484,6 +1500,12 @@ public sealed partial class MfStageControl : UserControl
                 return;
             }
 
+            // 候场/退场：先把这一条看到哪儿补齐再暂停（进候场后播放位置就随新台走了）。
+            if (value)
+            {
+                ReportPlayProgress(ItemId, force: true);
+            }
+
             var trace = MpvSwitchTrace.Current;
             int sink = MpvAngleFrame?.TraceSinkId ?? 0;
             trace?.SetStageRole(sink, value);
@@ -1579,6 +1601,9 @@ public sealed partial class MfStageControl : UserControl
         {
             return;
         }
+
+        // 拆台前先把最后的位置发出去（小窗接管 / 槽位停放都还能拿到这一拍）。
+        ReportPlayProgress(ItemId, force: true);
 
         _tornDown = true;
         SyncCenterPlay();
@@ -1927,6 +1952,13 @@ public sealed partial class MfStageControl : UserControl
     {
         get => (int)GetValue(DurationMsProperty);
         set => SetValue(DurationMsProperty, value);
+    }
+
+    /// <summary>进页起播位置（毫秒）：历史档带回来的 play_progress；0 = 从头放。</summary>
+    public int StartPositionMs
+    {
+        get => (int)GetValue(StartPositionMsProperty);
+        set => SetValue(StartPositionMsProperty, value);
     }
 
     /// <summary>这条视频所属合集的 mix_id：空 = 不在合集里（信息区那一行不摆，点了也无处可去）。</summary>
@@ -5003,6 +5035,7 @@ public sealed partial class MfStageControl : UserControl
         }
 
         // Paused / None：停表；装载中撞上就收掉加载提示（别把转圈亮到下一帧）
+        ReportPlayProgress(ItemId, force: true);
         _transport.Stop();
         UpdatePlayPauseGlyph();
         if (_opening)
@@ -5028,6 +5061,9 @@ public sealed partial class MfStageControl : UserControl
         {
             return;
         }
+
+        // 播完这一条：先把完整进度记上，再交给宿主换下一条/回卷。
+        ReportPlayProgress(ItemId, force: true, atEnd: true);
 
         if (_autoPlay)
         {
@@ -5135,6 +5171,9 @@ public sealed partial class MfStageControl : UserControl
         }
         SettleResume(seconds);
 
+        // 播放中按 15s 节流补进度；切台/暂停另有强制上报。
+        ReportPlayProgress(ItemId, force: false);
+
         // 跳点还没落地的那几拍先不记账：这会儿 seconds 是"从零起步"的那点秒数，记下去就把换档前的真进度盖掉了
         if (_playing.Length > 0 && seconds > 0 && _resumeTarget <= 0)
         {
@@ -5166,6 +5205,85 @@ public sealed partial class MfStageControl : UserControl
         {
             MfLog.Write("smtc: 时间轴推送抛了 " + ex.GetType().Name + " · " + ex.Message);
         }
+    }
+
+    /// <summary>
+    /// 把当前播放位置发给官方的 <c>play/progress</c>。只对真实视频条生效（图文/文章跳过），
+    /// 非强制路径按 <see cref="PlayProgressIntervalMs"/> 节流；切条/暂停/拆台走 force。
+    /// </summary>
+    private void ReportPlayProgress(string? itemId, bool force, bool atEnd = false)
+    {
+        if (_tornDown || _standby || _opening || string.IsNullOrEmpty(itemId) || !Douyin.Attached)
+        {
+            return;
+        }
+
+        if (_playing.Length == 0 || _playing.StartsWith(ImageScheme, StringComparison.Ordinal) || IsArticleSource(_playing))
+        {
+            return;
+        }
+
+        if (!Douyin.Feed.IsLoggedIn || Douyin.Feed.LoginVerified == false)
+        {
+            return;
+        }
+
+        var session = _player.PlaybackSession;
+        double total = session.NaturalDuration.TotalSeconds;
+        double seconds = session.Position.TotalSeconds;
+        if (!(total > 0.5) && DurationMs > 0)
+        {
+            total = DurationMs / 1000.0;
+        }
+
+        if (atEnd && total > 0)
+        {
+            seconds = total;
+        }
+
+        if (!(total > 0.5) || double.IsNaN(seconds) || seconds <= 0)
+        {
+            return;
+        }
+
+        long durationMs = (long)Math.Round(total * 1000);
+        long progressMs = (long)Math.Round(Math.Clamp(seconds, 0, total) * 1000);
+        if (durationMs <= 0)
+        {
+            return;
+        }
+
+        long now = Environment.TickCount64;
+        bool same = string.Equals(itemId, _lastPlayProgressItemId, StringComparison.Ordinal);
+        if (!force && same && now - _lastPlayProgressSentMs < PlayProgressIntervalMs)
+        {
+            return;
+        }
+
+        if (!force && same && Math.Abs(progressMs - _lastPlayProgressValue) < 1000)
+        {
+            return;
+        }
+
+        _lastPlayProgressSentMs = now;
+        _lastPlayProgressItemId = itemId;
+        _lastPlayProgressValue = progressMs;
+        string id = itemId;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                (bool ok, string note) = await Douyin.Feed.PlayProgressAsync(id, durationMs, progressMs, CancellationToken.None);
+                if (!ok)
+                {
+                    MfLog.Write($"app: 进度没记上 {id} · {note}");
+                }
+            }
+            catch (Exception ex)
+            {
+                MfLog.Write("app: 进度上报抛了 " + ex.GetType().Name + " · " + ex.Message);
+            }
+        });
     }
 
     /// <summary>
@@ -5617,6 +5735,8 @@ public sealed partial class MfStageControl : UserControl
 
         if (_player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
         {
+            // 用户主动暂停：趁位置还在，先把进度发出去。
+            ReportPlayProgress(ItemId, force: true);
             _player.Pause();
         }
         else
@@ -8286,8 +8406,13 @@ public sealed partial class MfStageControl : UserControl
 
     // ===== 弹幕取数：换条重取第一页，之后跟着播放往后续 =====
 
-    private static void OnItemIdChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
-        ((MfStageControl)d).SwitchItem((string?)e.NewValue ?? string.Empty);
+    private static void OnItemIdChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var stage = (MfStageControl)d;
+        // 换条第一拍：先把离开那条的播放位置补发出去（播放器还停在旧源上）。
+        stage.ReportPlayProgress((string?)e.OldValue, force: true);
+        stage.SwitchItem((string?)e.NewValue ?? string.Empty);
+    }
 
     /// <summary>
     /// 换了一条：弹幕清空重取（先要第一页，剩下的随播放进度要），右侧那排的"我点过没有"跟着重对
@@ -8876,7 +9001,59 @@ public sealed partial class MfStageControl : UserControl
     private void LoadEffectiveSource()
     {
         SyncQualityMenu();
-        Load(PickUrl());
+        string url = PickUrl();
+        SeedStartPosition(url);
+        Load(url);
+    }
+
+    /// <summary>
+    /// 历史档带回来的起播位置：只在续播表里还没有这条地址时塞一笔，之后完全复用 LoadAsync 的
+    /// 回跳链（预取 + MediaOpened/Playing 两拍补跳），不另造一套 seek 状态。地址已有记录时
+    /// 尊重本机上次看到的进度——同一条视频这次已经在 App 里往后看过，不该被旧历史拉回去。
+    /// </summary>
+    private void SeedStartPosition(string url)
+    {
+        if (StartPositionMs <= 0 || DurationMs <= 0 || url.Length == 0 || _progress.ContainsKey(url))
+        {
+            return;
+        }
+
+        double total = DurationMs / 1000.0;
+        double seconds = Math.Clamp(StartPositionMs / 1000.0, 0, Math.Max(0, total - 0.25));
+        if (total <= 0.5 || seconds <= ResumeMinSeconds)
+        {
+            return;
+        }
+
+        RememberProgress(url, seconds, total);
+        MfLog.Write($"app: 历史进度起播 {seconds:F1}s / {total:F1}s · {UrlStub(url)}");
+    }
+
+    /// <summary>
+    /// 绑定顺序兜底：x:Bind 先落 Source、后落 StartPositionMs 时，LoadAsync 已经算过续播点了。
+    /// 这里把这一笔补进账，并把回跳目标接上——源还没落下就在 Source/MediaOpened 那两拍跳，
+    /// 已经落地就直接补一次 ApplyResumeSeek；已有本机进度的地址不抢（SeedStartPosition 会挡住）。
+    /// </summary>
+    private static void OnStartPositionChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var stage = (MfStageControl)d;
+        if (stage.StartPositionMs <= 0 || stage.DurationMs <= 0 || stage._playing.Length == 0
+            || stage._progress.ContainsKey(stage._playing))
+        {
+            return;
+        }
+
+        double total = stage.DurationMs / 1000.0;
+        double seconds = Math.Clamp(stage.StartPositionMs / 1000.0, 0, Math.Max(0, total - 0.25));
+        if (total <= 0.5 || seconds <= ResumeMinSeconds)
+        {
+            return;
+        }
+
+        stage.SeedStartPosition(stage._playing);
+        stage._resumeTarget = seconds;
+        stage._resumeDeadlineMs = Math.Max(stage._resumeDeadlineMs, Environment.TickCount64 + ResumeDeadlineMs);
+        stage.ApplyResumeSeek("StartPosition 补");
     }
 
     /// <summary>

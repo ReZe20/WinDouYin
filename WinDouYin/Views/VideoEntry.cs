@@ -6,6 +6,7 @@ namespace WinDouYin.Views;
 /// 舞台要的一条视频。推荐流和消息分享卡的数据结构不同，进页面之前都在这里摊平成同一份，
 /// <see cref="VideoPage"/> 只认它，不再反过来依赖某个列表的 ViewModel。
 /// </summary>
+/// <param name="StartPositionMs">进页后第一发装源前要跳到的位置（毫秒）；0 = 从头放。历史档由 play_progress 带进来。</param>
 public sealed record VideoEntry(
     string Id, string Source, string Cover, int Width, int Height,
     string Author, string Desc, string Avatar, string TimeText,
@@ -14,7 +15,7 @@ public sealed record VideoEntry(
     string FriendRecommender = "", string MusicId = "", string MusicCover = "",
     string Kind = "", string Article = "",
     string MixId = "", string MixName = "", int MixEpisode = 0, int MixTotal = 0,
-    int DurationMs = 0, IReadOnlyList<CommentMentionItem>? Mentions = null)
+    int DurationMs = 0, IReadOnlyList<CommentMentionItem>? Mentions = null, int StartPositionMs = 0)
 {
     /// <summary>时长文案（「01:23」/「1:02:03」）；不知道时长就是空串，详情页整行不摆。</summary>
     public string DurationText

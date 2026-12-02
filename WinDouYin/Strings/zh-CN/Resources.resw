@@ -703,6 +703,12 @@
   <data name="Settings_HardwareDecoding.Description" xml:space="preserve">
     <value>关闭后改用 libVLC 软解，兼容性更好、更吃内存和 CPU；切换会重新加载当前视频</value>
   </data>
+  <data name="Settings_HistoryResume.Header" xml:space="preserve">
+    <value>从观看历史继续播放</value>
+  </data>
+  <data name="Settings_HistoryResume.Description" xml:space="preserve">
+    <value>从观看历史进入视频时，自动跳到上次看到的位置；关闭后一律从头播放</value>
+  </data>
   <data name="Settings_VideoSuperResolution.Header" xml:space="preserve">
     <value>视频超分</value>
   </data>

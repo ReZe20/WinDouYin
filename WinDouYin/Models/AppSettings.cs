@@ -225,6 +225,9 @@ public class AppSettings
     /// <summary>自动连播：一条播完自动放列表里的下一条。跨启动记住（用户 2026-10-13 点名要持久化）。</summary>
     public bool AutoPlay { get; set; }
 
+    /// <summary>从观看历史进入视频时跳到上次看到的位置（官方 play_progress）；关掉后一律从头播。</summary>
+    public bool HistoryResume { get; set; } = true;
+
     /// <summary>图文自动播放：每张到点自动往后切（静态三秒、实况播完即切）。关掉就只认手动翻页。默认开。</summary>
     public bool ImageAutoPlay { get; set; } = true;
 

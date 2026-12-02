@@ -654,6 +654,10 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool AutoPlay { get; set; }
 
+    /// <summary>从观看历史进入视频时跳到上次看到的位置（官方 play_progress）；关掉后一律从头播。</summary>
+    [ObservableProperty]
+    public partial bool HistoryResume { get; set; } = true;
+
     /// <summary>图文自动播放（图文帖的图自动往后切）：写它即防抖落盘，舞台那枚开关从这儿读。</summary>
     [ObservableProperty]
     public partial bool ImageAutoPlay { get; set; } = true;
@@ -1681,6 +1685,7 @@ public partial class AppSettingsViewModel : ObservableObject
         _suppressVolumeLink = false;
         VolumeLinked = settings.VolumeLinked;
         AutoPlay = settings.AutoPlay;
+        HistoryResume = settings.HistoryResume;
         ImageAutoPlay = settings.ImageAutoPlay;
         ImageLoop = settings.ImageLoop;
         MiniWidth = Math.Clamp(settings.MiniWidth, 240, 3840);
@@ -1826,6 +1831,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.LivePreviewSoundOn = LivePreviewSoundOn;
         settings.Volume = VideoVolume;   // 旧键镜像：视频那路同步回 Volume，旧版读它不脱节
         settings.AutoPlay = AutoPlay;
+        settings.HistoryResume = HistoryResume;
         settings.ImageAutoPlay = ImageAutoPlay;
         settings.ImageLoop = ImageLoop;
         settings.MiniWidth = MiniWidth;

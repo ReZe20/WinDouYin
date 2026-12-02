@@ -1470,7 +1470,15 @@ public sealed partial class UserProfilePage : Page
             .Select(r => new SharedVideoRef(r.Id, null))
             .ToList();
 
-        if (!Frame.Navigate(typeof(SharedVideoPage), new SharedVideoArgs(VideoEntry.From(row.Card), null, context)))
+        VideoEntry entry = VideoEntry.From(row.Card);
+        // 历史档带回了官方 play_progress（毫秒）；设置里开着「从观看历史继续播放」就把它交给播放页，
+        // 由舞台在装源前塞进进度表，MediaOpened 后按同一条回跳链恢复。其它档的 ProgressMs 是 0。
+        if (row.ProgressMs > 0 && AppSettings().HistoryResume)
+        {
+            entry = entry with { StartPositionMs = (int)Math.Min(row.ProgressMs, int.MaxValue) };
+        }
+
+        if (!Frame.Navigate(typeof(SharedVideoPage), new SharedVideoArgs(entry, null, context)))
         {
             MfLog.Write("app: 主页点开后导航失败 " + row.Id);
         }

@@ -163,9 +163,12 @@ public sealed record FolderPage(IReadOnlyList<CollectFolder> Items, long Cursor,
 /// <summary>收藏的一页作品（夹内或全账号平铺）。</summary>
 public sealed record CollectedPage(IReadOnlyList<VideoCard> Items, long Cursor, bool HasMore);
 
-/// <summary>一页观看历史。<see cref="WatchedAt"/> 是作品 id → 观看时刻（毫秒），与发布时间不是一回事。</summary>
+/// <summary>一页观看历史。<see cref="WatchedAt"/> 是作品 id → 观看时刻（毫秒），与发布时间不是一回事；
+/// <see cref="Progress"/> 是作品 id → 官方那行「已看14%」，没有这一项的条目不在字典里；
+/// <see cref="PlayedMs"/> 是作品 id → 已播毫秒（<c>play_progress.play_progress</c>），用于进页自动跳转。</summary>
 public sealed record WatchHistoryPage(
-    IReadOnlyList<VideoCard> Items, IReadOnlyDictionary<string, long> WatchedAt, long MaxCursor, bool HasMore);
+    IReadOnlyList<VideoCard> Items, IReadOnlyDictionary<string, long> WatchedAt, long MaxCursor, bool HasMore,
+    IReadOnlyDictionary<string, string> Progress, IReadOnlyDictionary<string, long> PlayedMs);
 
 /// <summary>
 /// 一页「稍后再看」（<c>watchlater/list</c>）。<see cref="Cursor"/> 是续页要回传的 <c>offset</c>；

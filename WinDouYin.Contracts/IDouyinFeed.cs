@@ -143,6 +143,12 @@ public interface IDouyinFeed
 
     Task<(bool Ok, string Note)> HistoryWriteAsync(string awemeId, string authorId, string preItemId, CancellationToken ct);
 
+    /// <summary>
+    /// 观看进度（写）。官方 <c>play/progress</c>：<paramref name="durationMs"/> 视频总时长、
+    /// <paramref name="progressMs"/> 已播位置，均按毫秒；body 只带 item_duration/item_id/item_progress。
+    /// </summary>
+    Task<(bool Ok, string Note)> PlayProgressAsync(string awemeId, long durationMs, long progressMs, CancellationToken ct);
+
     // ── 评论与弹幕 ─────────────────────────────────────────────────
     /// <summary>
     /// 评论列表。<paramref name="insertIds"/> 是网页版发完评论自己带的那枚 cid（逗号分隔可为空）：

@@ -1170,6 +1170,15 @@
                 <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.UseHardwareDecoding, Mode=TwoWay}" />
             </controls:SettingsCard>
 
+            <!-- 观看历史续播：历史档卡片带着官方 play_progress 进播放页，舞台在装源前把它塞进续播表。 -->
+            <controls:SettingsCard x:Name="HistoryResumeCard"
+                                   x:Uid="Settings_HistoryResume">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE81C;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.HistoryResume, Mode=TwoWay}" />
+            </controls:SettingsCard>
+
             <!-- 视频超分：只挂主舞台。Auto 在 RTX 显卡上走驱动 VSR，其余显卡走随包的 FSR 着色器。
                  下拉项的显示名来自 VideoSuperResolutions.ChoicesForGpu()，没有 RTX 时不摆 Nvidia 那档。 -->
             <controls:SettingsCard x:Name="VideoSuperResolutionCard"
