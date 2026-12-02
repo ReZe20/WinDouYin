@@ -925,6 +925,10 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool UseHardwareDecoding { get; set; } = true;
 
+    /// <summary>自动去除视频内置黑边：改它即防抖落盘，舞台按新值开关探针。</summary>
+    [ObservableProperty]
+    public partial bool AutoCropBlackBars { get; set; } = true;
+
     /// <summary>
     /// 视频超分档：<c>Off</c> / <c>Auto</c> / <c>Shader</c> / <c>Anime4K-Efficiency</c> /
     /// <c>Anime4K-Quality</c> / <c>Nvidia</c> / <c>Intel</c>，取值见 <see cref="VideoSuperResolutions"/>。
@@ -1712,6 +1716,7 @@ public partial class AppSettingsViewModel : ObservableObject
         QualityFallback = QualityFallbacks.Find(settings.QualityFallback).Tag;
         UseHardwareDecoding = settings.UseHardwareDecoding;
         VideoSuperResolution = VideoSuperResolutions.Normalize(settings.VideoSuperResolution);
+        AutoCropBlackBars = settings.AutoCropBlackBars;
         CommentsPaneOpen = settings.CommentsPaneOpen;
         AiEnterSends = settings.AiEnterSends;
         AiPaneOpen = settings.AiPaneOpen;
@@ -1854,6 +1859,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.QualityFallback = QualityFallback;
         settings.UseHardwareDecoding = UseHardwareDecoding;
         settings.VideoSuperResolution = VideoSuperResolution;
+        settings.AutoCropBlackBars = AutoCropBlackBars;
         settings.CommentsPaneOpen = CommentsPaneOpen;
         settings.AiEnterSends = AiEnterSends;
         settings.AiPaneOpen = AiPaneOpen;

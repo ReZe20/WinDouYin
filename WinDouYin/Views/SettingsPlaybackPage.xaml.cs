@@ -58,6 +58,8 @@ public sealed partial class SettingsPlaybackPage : Page, ISettingsLocateTarget
                 return HardwareDecodingCard;
             case "video-super-resolution":
                 return VideoSuperResolutionCard;
+            case "auto-crop-blackbars":
+                return AutoCropBlackBarsCard;
             case "video-cache":
                 return VideoCacheCard;
             default:

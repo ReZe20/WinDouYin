@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
@@ -61,6 +62,24 @@ public sealed partial class MpvStageBackend : IDisposable
     private bool _videoSuperResolutionApplied;
 #endif
 
+    // ── 自动去黑边：每条会话一套检测器；缓存按 itemId/去参 URL 存归一化比例 ──
+    private readonly VideoBorderDetector _borderDetector = new()
+    {
+        MinSamples = 3,
+        PreferredSamples = 6,
+        MaxSamples = 12,
+    };
+    private static readonly ConcurrentDictionary<string, VideoCropRatio?> AutoCropCache = new(StringComparer.Ordinal);
+    private DispatcherQueueTimer? _probeTimer;
+    private string _autoCropKey = string.Empty;
+    private bool _autoCropEnabled;
+    private VideoCropRatio? _pendingCropRatio;
+    private bool _hasPendingCrop;
+    private int _probeRequests;
+    private long _probeStartedTick;
+    private bool _cropAppliedForGeneration;
+    private VideoCrop? _appliedCrop;
+
     /// <summary>本次装载已经为重解码报错重建过几次音轨（见 <see cref="OnMpvLog"/>）。</summary>
     private int _audioRecoveries;
     private volatile MediaPlaybackState _lastState = MediaPlaybackState.None;
@@ -122,6 +141,15 @@ public sealed partial class MpvStageBackend : IDisposable
 
             MfLog.Write($"mpv: 超分档 {_videoSuperResolution} → 实际 {effective}");
         }
+
+        if (UsePresenterGpuCrop)
+        {
+            MfLog.Write("mpv-crop: D3D11 presenter GPU 裁剪模式（VO 探针与应用层探针关闭）");
+        }
+        else if (UseMpvAutoCrop)
+        {
+            MfLog.Write("mpv-crop: VO 自动裁剪模式（video-auto-crop=yes，应用层探针关闭）");
+        }
     }
 
     /// <summary>首帧已提交给正确宿主：宿主拿它揭幕。参数是这次装载的 URL，用来挡掉迟到的旧首帧。</summary>
@@ -133,7 +161,79 @@ public sealed partial class MpvStageBackend : IDisposable
 
     public event Action? StateChanged;
 
-    /// <summary>ANGLE 零拷贝出画口：接上后由它自己（UI 线程）跑 GL 渲染循环。</summary>
+    /// <summary>自动去黑边：只对主舞台设置；预览卡/直播不打开，避免每条预览都做探针。</summary>
+    public bool AutoCropEnabled
+    {
+        get => _autoCropEnabled;
+        set
+        {
+            if (_autoCropEnabled == value)
+            {
+                return;
+            }
+
+            _autoCropEnabled = value;
+            if (UsePresenterGpuCrop)
+            {
+                _anglePresenter?.GpuCropEnabled = value;
+                MfLog.Write(value
+                    ? "mpv-crop: D3D11 presenter GPU 裁剪（VO 探针与应用层探针关闭）"
+                    : "mpv-crop: D3D11 presenter GPU 裁剪关闭");
+                return;
+            }
+            if (UseMpvAutoCrop)
+            {
+                // 自定义 libmpv 的 VO 层自动裁剪：应用层不再跑小帧探针。
+                try
+                {
+                    _client.SetPropertyString("video-auto-crop", value ? "yes" : "no");
+                }
+                catch (Exception ex)
+                {
+                    MfLog.Write("mpv-crop: 切换 VO 自动裁剪失败 · " + ex.GetType().Name + " · " + ex.Message);
+                }
+
+                return;
+            }
+
+            if (!value)
+            {
+                StopProbeTimer();
+                _borderDetector.Reset();
+                _hasPendingCrop = false;
+                _pendingCropRatio = null;
+                ClearVideoCrop();
+                MfLog.Write("mpv-crop: 已关闭");
+                return;
+            }
+
+            MfLog.Write("mpv-crop: 已开启");
+            TryApplyPendingCrop();
+            BeginAutoCropProbeIfNeeded();
+        }
+    }
+
+    /// <summary>
+    /// 自定义 libmpv 的 VO 自动裁剪开关；旧包没有这个选项时保持应用层探针。
+    /// Windows 档默认走 VO 路径（packaged libmpv 已带 video-auto-crop），
+    /// 需要回退时可显式设 WDY_MPV_AUTO_CROP=0。Uno 档仍用应用层探针，
+    /// 因为 Uno 的 libmpv 包尚未同步这枚扩展选项。
+    /// </summary>
+    private static bool UseMpvAutoCrop =>
+#if HAS_UNO
+        false;
+#else
+        Environment.GetEnvironmentVariable("WDY_MPV_AUTO_CROP") != "0";
+#endif
+
+    /// <summary>D3D11 presenter 内的 GPU 统计+裁剪；默认关闭，显式设 WDY_GPU_PRESENTER_CROP=1 才启用。</summary>
+    private static bool UsePresenterGpuCrop =>
+#if HAS_UNO
+        false;
+#else
+        Environment.GetEnvironmentVariable("WDY_GPU_PRESENTER_CROP") == "1";
+#endif
+
     public void AttachAngleSink(MpvAnglePresenter? presenter)
     {
         if (ReferenceEquals(_anglePresenter, presenter))
@@ -147,6 +247,7 @@ public sealed partial class MpvStageBackend : IDisposable
         {
             _anglePresenter.Rendered -= OnAngleRendered;
             _anglePresenter.RenderContextReady -= OnRenderContextReady;
+            _anglePresenter.ProbeFrameReady -= OnProbeFrameReady;
             if (_presenterFailed is not null)
             {
                 _anglePresenter.Failed -= _presenterFailed;
@@ -161,13 +262,16 @@ public sealed partial class MpvStageBackend : IDisposable
         _firstFrameSent = false;
         if (presenter is null)
         {
+            StopProbeTimer();
             return;
         }
 
         presenter.Rendered += OnAngleRendered;
         presenter.RenderContextReady += OnRenderContextReady;
+        presenter.ProbeFrameReady += OnProbeFrameReady;
         _presenterFailed = message => _ui.TryEnqueue(() => Failed?.Invoke(message));
         presenter.Failed += _presenterFailed;
+        presenter.GpuCropEnabled = UsePresenterGpuCrop && _autoCropEnabled;
         presenter.Attach(_client);
         presenter.RequestRedraw();
 
@@ -290,7 +394,7 @@ public sealed partial class MpvStageBackend : IDisposable
     /// 后者必须走新装载代次，不能被同 URL 快路径吞掉。
     /// </summary>
     public void Open(string url, double startSeconds = 0, StagePlayIntent intent = StagePlayIntent.Play,
-        bool forceReload = false)
+        bool forceReload = false, string? cacheKey = null)
     {
         using var measured = TraceSpan("mpv.open", intent == StagePlayIntent.Standby ? "standby=1" : "standby=0");
         bool sameUrl = string.Equals(_openedUrl, url, StringComparison.Ordinal);
@@ -338,6 +442,7 @@ public sealed partial class MpvStageBackend : IDisposable
         _firstFrameSent = false;
         _audioRecoveries = 0;
         _openedUrl = string.Empty;
+        PrepareAutoCropForNewFile(url, cacheKey);
 
         // mpv 的 vo=libmpv 必须先有 render context 才能开文件；否则 loadfile 会 fatal
         // 「No render context set」、这条永远没画面（音频照走）。context 要等布局出尺寸后
@@ -486,6 +591,12 @@ public sealed partial class MpvStageBackend : IDisposable
         using var measured = TraceSpan("mpv.stop");
         _openedUrl = string.Empty;
         _firstFrameSent = false;
+        StopProbeTimer();
+        _borderDetector.Reset();
+        _hasPendingCrop = false;
+        _pendingCropRatio = null;
+        _cropAppliedForGeneration = false;
+        ClearVideoCrop();
         _client.Stop();
         lock (_revealGate)
         {
@@ -502,9 +613,23 @@ public sealed partial class MpvStageBackend : IDisposable
 
     public MediaPlaybackState State => MapState(_client.Snapshot.State);
 
-    public uint VideoWidth => (uint)Math.Max(0, _client.Snapshot.VideoWidth);
+    public uint VideoWidth
+    {
+        get
+        {
+            MpvSnapshot snapshot = _client.Snapshot;
+            return (uint)Math.Max(0, MpvDisplaySize.Read(_client, snapshot.VideoWidth, snapshot.VideoHeight).Width);
+        }
+    }
 
-    public uint VideoHeight => (uint)Math.Max(0, _client.Snapshot.VideoHeight);
+    public uint VideoHeight
+    {
+        get
+        {
+            MpvSnapshot snapshot = _client.Snapshot;
+            return (uint)Math.Max(0, MpvDisplaySize.Read(_client, snapshot.VideoWidth, snapshot.VideoHeight).Height);
+        }
+    }
 
     public bool CanSeek => _client.Snapshot.Seekable && _client.Snapshot.DurationSeconds > 0;
 
@@ -584,6 +709,12 @@ public sealed partial class MpvStageBackend : IDisposable
                     _freshPresents++;
                 }
             }
+        }
+
+        if (presenter.HasPresentedFrame)
+        {
+            TryApplyPendingCrop();
+            BeginAutoCropProbeIfNeeded();
         }
 
         if (_firstFrameSent || !HasPresentedFrame(_openedUrl))
@@ -819,6 +950,222 @@ public sealed partial class MpvStageBackend : IDisposable
         Failed?.Invoke(detail);
     }
 
+    // ── 自动去黑边 ──────────────────────────────────────────────────────────
+
+    private void PrepareAutoCropForNewFile(string url, string? cacheKey)
+    {
+        StopProbeTimer();
+        _borderDetector.Reset();
+        _probeRequests = 0;
+        _cropAppliedForGeneration = false;
+        _autoCropKey = string.IsNullOrWhiteSpace(cacheKey) ? CacheKeyOf(url) : cacheKey;
+
+        if (UsePresenterGpuCrop)
+        {
+            // presenter 必须拿到完整源帧，不能沿用 video-crop 缓存。
+            _hasPendingCrop = false;
+            _pendingCropRatio = null;
+            ClearVideoCrop();
+            return;
+        }
+
+        _hasPendingCrop = AutoCropCache.TryGetValue(_autoCropKey, out VideoCropRatio? ratio);
+        _pendingCropRatio = ratio;
+        // video-crop 会跨 loadfile 保留；新文件必须先清，否则拿上一条的裁剪框。
+        ClearVideoCrop();
+        if (_hasPendingCrop)
+        {
+            MfLog.Write($"mpv-crop: 命中缓存 {_autoCropKey} → {(ratio is null ? "无黑边" : ratio.ToString())}");
+        }
+    }
+
+    private void TryApplyPendingCrop()
+    {
+        if (UsePresenterGpuCrop)
+        {
+            return;
+        }
+        if (!_autoCropEnabled || !_hasPendingCrop || _cropAppliedForGeneration)
+        {
+            return;
+        }
+
+        MpvSnapshot snapshot = _client.Snapshot;
+        if (snapshot.VideoWidth <= 0 || snapshot.VideoHeight <= 0)
+        {
+            return;
+        }
+
+        _cropAppliedForGeneration = true;
+        if (_pendingCropRatio is { } ratio)
+        {
+            ApplyVideoCrop(ratio.ToCrop(snapshot.VideoWidth, snapshot.VideoHeight));
+        }
+    }
+
+    private void BeginAutoCropProbeIfNeeded()
+    {
+        if (UseMpvAutoCrop || UsePresenterGpuCrop)
+        {
+            return;
+        }
+
+        if (!_autoCropEnabled || _disposed || _hasPendingCrop || _borderDetector.HasDecision || _probeTimer is not null)
+        {
+            return;
+        }
+
+        MpvAnglePresenter? presenter = _anglePresenter;
+        if (presenter is null || !presenter.HasPresentedFrame)
+        {
+            return;
+        }
+
+        MpvSnapshot snapshot = _client.Snapshot;
+        if (!snapshot.FileLoaded || snapshot.VideoWidth <= 0)
+        {
+            return;
+        }
+
+        _probeRequests = 0;
+        _probeStartedTick = Environment.TickCount64;
+        _probeTimer = _ui.CreateTimer();
+        _probeTimer.Interval = TimeSpan.FromMilliseconds(100);
+        _probeTimer.IsRepeating = true;
+        _probeTimer.Tick += (_, _) => OnProbeTick();
+        _probeTimer.Start();
+        MfLog.Write($"mpv-crop: 开始采样 {_autoCropKey} · {snapshot.VideoWidth}x{snapshot.VideoHeight}");
+    }
+
+    private void OnProbeTick()
+    {
+        if (_disposed || !_autoCropEnabled || _anglePresenter is null)
+        {
+            StopProbeTimer();
+            return;
+        }
+
+        if (_borderDetector.HasDecision)
+        {
+            StopProbeTimer();
+            return;
+        }
+
+        if (_probeRequests >= 16 || Environment.TickCount64 - _probeStartedTick >= 5000)
+        {
+            FinishAutoCrop(_borderDetector.Finalize());
+            return;
+        }
+
+        if (_anglePresenter.RequestProbeFrame())
+        {
+            _probeRequests++;
+        }
+    }
+
+    private void OnProbeFrameReady(VideoProbeFrame frame)
+    {
+        if (_disposed || !_autoCropEnabled || _borderDetector.HasDecision
+            || frame.Generation != _client.Generation)
+        {
+            return;
+        }
+
+        VideoBorderDecision? decision = _borderDetector.Accept(frame);
+        if (decision is { Status: not VideoBorderStatus.Pending } final)
+        {
+            FinishAutoCrop(final);
+        }
+    }
+
+    private void FinishAutoCrop(VideoBorderDecision decision)
+    {
+        StopProbeTimer();
+        if (!_autoCropEnabled)
+        {
+            return;
+        }
+
+        MpvSnapshot snapshot = _client.Snapshot;
+        switch (decision.Status)
+        {
+            case VideoBorderStatus.Cropped when decision.Crop is { } crop:
+                MfLog.Write($"mpv-crop: 判定裁边 {crop} · 样本 {decision.Samples} · {_autoCropKey}");
+                ApplyVideoCrop(crop);
+                if (snapshot.VideoWidth > 0 && snapshot.VideoHeight > 0 && _autoCropKey.Length > 0)
+                {
+                    AutoCropCache[_autoCropKey] = VideoCropRatio.FromCrop(crop, snapshot.VideoWidth, snapshot.VideoHeight);
+                }
+
+                break;
+
+            case VideoBorderStatus.NoBars:
+                if (_autoCropKey.Length > 0)
+                {
+                    AutoCropCache[_autoCropKey] = null;
+                }
+
+                MfLog.Write($"mpv-crop: 判定无黑边 · 样本 {decision.Samples} · {_autoCropKey}");
+                break;
+
+            default:
+                MfLog.Write($"mpv-crop: 放弃（{decision.Reason}）· 样本 {decision.Samples} · {_autoCropKey}");
+                break;
+        }
+    }
+
+    private void ApplyVideoCrop(VideoCrop crop)
+    {
+        if (_appliedCrop == crop)
+        {
+            return;
+        }
+
+        try
+        {
+            _client.SetPropertyString("video-crop", crop.ToString());
+            _appliedCrop = crop;
+            _anglePresenter?.RequestRedraw();
+            MfLog.Write($"mpv-crop: 应用 {crop} · dwidth={_client.GetPropertyString("dwidth") ?? "?"} dheight={_client.GetPropertyString("dheight") ?? "?"}");
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("mpv-crop: 应用失败 " + ex.GetType().Name + " · " + ex.Message);
+        }
+    }
+
+    private void ClearVideoCrop()
+    {
+        if (_appliedCrop is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _client.SetPropertyString("video-crop", string.Empty);
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("mpv-crop: 清除失败 " + ex.GetType().Name + " · " + ex.Message);
+        }
+
+        _appliedCrop = null;
+        _anglePresenter?.RequestRedraw();
+    }
+
+    private void StopProbeTimer()
+    {
+        _probeTimer?.Stop();
+        _probeTimer = null;
+    }
+
+    private static string CacheKeyOf(string url)
+    {
+        int query = url.IndexOf('?', StringComparison.Ordinal);
+        return query > 0 ? url[..query] : url;
+    }
+
     // ── 选项与清理 ──────────────────────────────────────────────────────────
 
     private MpvOptions CreateOptions()
@@ -849,6 +1196,12 @@ public sealed partial class MpvStageBackend : IDisposable
             // 64MB 前向足够扛突发，16MB 回退够拖动回看；实测换台/拖动是否回退见 mf.log 的 Under-run。
             .Set("demuxer-max-bytes", "32MiB")
             .Set("demuxer-max-back-bytes", "8MiB");
+
+        // 自定义 libmpv 才有 video-auto-crop；用环境变量隔离，旧包默认不进这条路。
+        if (UseMpvAutoCrop && !UsePresenterGpuCrop)
+        {
+            options.Set("video-auto-crop", "yes");
+        }
 
         // mpv 自己发 HTTP（不经 HttpRangeStream），媒体范畴勾上时单独给它挂代理。
         if (ProxyConfig.IsEnabled(ProxyConfig.ScopeMedia) && ProxyConfig.Address is { } proxy)
@@ -1041,12 +1394,14 @@ public sealed partial class MpvStageBackend : IDisposable
         _avTrace?.SetSink(0);
         _disposed = true;
         _pendingLoad = null;
+        StopProbeTimer();
         Interlocked.Decrement(ref _liveSessions);
         MfLog.Write("mpv: 释放会话 · 剩 " + LiveSessions);
         if (_anglePresenter is not null)
         {
             _anglePresenter.Rendered -= OnAngleRendered;
             _anglePresenter.RenderContextReady -= OnRenderContextReady;
+            _anglePresenter.ProbeFrameReady -= OnProbeFrameReady;
             if (_presenterFailed is not null)
             {
                 _anglePresenter.Failed -= _presenterFailed;

@@ -1113,6 +1113,7 @@ public sealed partial class MfStageControl : UserControl
 
         // mpv 零拷贝档的出画口：只挂不建，尺寸/会话到位时才建 ANGLE 上下文
         _player.AttachAngleSink(MpvAngleFrame);
+        ApplyAutoCropSetting();
 
         // 统一音量的总闸那三枚（总开关/总音量/视频副开关）变了要重算播放器音量；
         // 挂/解随本控件 Loaded/Unloaded 成对走——页面实例不常驻，别给设置 VM 拉常驻引用
@@ -1121,6 +1122,7 @@ public sealed partial class MfStageControl : UserControl
             AppSettings().PropertyChanged += OnSoundSettingsChanged;
             // 切页签回来只是把软帧出口接回；模式没变就不必重开正在播的流
             ApplyDecodingMode(reloadOnChange: false);
+            ApplyAutoCropSetting();
             // 停在别的页面时改过清晰度/退让方向：回来按当下的设置与档位表重认一次
             // （与正在放的是同一档就不动，不会白重装）
             ApplyQuality();
@@ -1831,6 +1833,7 @@ public sealed partial class MfStageControl : UserControl
     public void AttachBackend(MpvStageBackend backend, string slotUrl = "")
     {
         _player.AttachMpv(backend);
+        ApplyAutoCropSetting();
         _player.MfVolumeAllowed = false;   // 有 mpv 会话时音量只走 mpv
         if (_tornDown)
         {
@@ -1870,6 +1873,7 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>把会话从本页摘下（池子托管，舞台不销毁它）。页面应先停放，再摘。</summary>
     public void DropBackend()
     {
+        _player.Mpv?.AutoCropEnabled = false;
         _player.DetachMpv(disposeOwned: false);
 
         // 会话已经换人了：账上的「正在放」不再成立，下一次 Load 必须真的走装载。
@@ -4509,7 +4513,7 @@ public sealed partial class MfStageControl : UserControl
             _player.PlaybackSession.PlaybackRate = Math.Clamp(_rate, SpeedMin, SpeedMax);
         }
 
-        _player.Open(media, url, stream, tempPath, startSeconds: resume, intent: intent, forceReload: forceReload);
+        _player.Open(media, url, stream, tempPath, startSeconds: resume, intent: intent, forceReload: forceReload, cacheKey: ItemId);
 
         if (_player.Backend == PlaybackBackend.Mpv)
         {
@@ -15601,6 +15605,16 @@ public sealed partial class MfStageControl : UserControl
             // 退让方向变了：按新方向重挑当前这条流（档位命中时 PickKey 的结果不变，不会白换）
             ApplyQuality();
         }
+        else if (e.PropertyName == nameof(ViewModels.AppSettingsViewModel.AutoCropBlackBars))
+        {
+            ApplyAutoCropSetting();
+        }
+    }
+
+    /// <summary>把设置里的自动去黑边开关落到当前 mpv 会话；预览卡/直播不经过这里。</summary>
+    private void ApplyAutoCropSetting()
+    {
+        _player.Mpv?.AutoCropEnabled = AppSettings().AutoCropBlackBars;
     }
 
     /// <summary>
@@ -15656,6 +15670,7 @@ public sealed partial class MfStageControl : UserControl
         _player.SetMode(software);
         // 出画口按后端实际状态挂：mpv 虽恒 d3d11va（零拷贝），画面仍走 ANGLE 出口。
         _player.AttachAngleSink(_player.Backend == PlaybackBackend.Mpv ? MpvAngleFrame : null);
+        ApplyAutoCropSetting();
 
         SyncVideoVisibility();
 

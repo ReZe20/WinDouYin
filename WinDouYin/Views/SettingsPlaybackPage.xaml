@@ -1208,6 +1208,14 @@
                 </StackPanel>
             </controls:SettingsCard>
 
+            <controls:SettingsCard x:Name="AutoCropBlackBarsCard"
+                                   x:Uid="Settings_AutoCropBlackBars">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE8A3;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.AutoCropBlackBars, Mode=TwoWay}" />
+            </controls:SettingsCard>
+
             <controls:SettingsCard x:Name="VideoCacheCard"
                                    x:Uid="Settings_VideoCache">
                 <controls:SettingsCard.HeaderIcon>

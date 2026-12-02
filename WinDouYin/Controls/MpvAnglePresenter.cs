@@ -18,6 +18,9 @@ public sealed partial class MpvAnglePresenter : Grid
     private MpvFrameHost? _swHost;
     private MpvGlFrameHost? _glHost;
 
+    /// <summary>Windows 档的 presenter GPU 裁剪；Uno/Skia 档不启用。</summary>
+    public bool GpuCropEnabled { get; set; }
+
     /// <summary>Windows 档按 Uniform/UniformToFill 摆画幅；Skia 档当前固定 Uniform。</summary>
     public Stretch Stretch { get; set; } = Stretch.Uniform;
 
@@ -34,6 +37,9 @@ public sealed partial class MpvAnglePresenter : Grid
     /// <summary>Uno 档的出画宿主建立即算就绪（同步创建，没有延迟的 GL context）。</summary>
     public bool IsRenderContextReady => _host is not null;
 
+    /// <summary>出画宿主抓到一帧低分辨率探测图时抬一次；参数只用于算法，不碰 UI。</summary>
+    public event Action<VideoProbeFrame>? ProbeFrameReady;
+
     internal int TraceSinkId => _host?.Id ?? 0;
 
     internal bool HasPresentedFrame => _swHost?.HasPresentedFrame == true || _glHost?.HasPresentedFrame == true;
@@ -45,6 +51,9 @@ public sealed partial class MpvAnglePresenter : Grid
         _swHost?.RequestRedraw();
         _glHost?.RequestRedraw();
     }
+
+    /// <summary>请求出一张 512 长边以内的小帧；Uno 当前接软件帧宿主。</summary>
+    public bool RequestProbeFrame() => _swHost?.RequestProbeFrame() == true;
 
     /// <summary>MpvStageBackend 把已有会话交进来；会话所有权仍归 backend/槽位池。</summary>
     public void Attach(object client)
@@ -72,6 +81,7 @@ public sealed partial class MpvAnglePresenter : Grid
             host = sw;
             _swHost = sw;
             sw.Rendered += () => Rendered?.Invoke();
+            sw.ProbeFrameReady += frame => ProbeFrameReady?.Invoke(frame);
             sw.Failed += why => Failed?.Invoke(why);
             MfLog.Write($"mpv-angle: sink 接上 SW 宿主 #{host.Id}");
         }
@@ -159,6 +169,9 @@ public sealed partial class MpvAnglePresenter : Grid
     private const uint GL_FRAMEBUFFER = 0x8D40;
     private const uint GL_COLOR_ATTACHMENT0 = 0x8CE0;
     private const uint GL_FRAMEBUFFER_COMPLETE = 0x8CD5;
+    private const uint GL_RGBA = 0x1908;
+    private const uint GL_RGBA8 = 0x8058;
+    private const uint GL_UNSIGNED_BYTE = 0x1401;
 
     [DllImport("libEGL.dll", CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr eglGetProcAddress([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
@@ -229,6 +242,18 @@ public sealed partial class MpvAnglePresenter : Grid
     [DllImport("libGLESv2.dll", CallingConvention = CallingConvention.Cdecl)]
     private static extern void glDeleteFramebuffers(int n, uint[] framebuffers);
 
+    [DllImport("libGLESv2.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void glTexImage2D(
+        uint target, int level, int internalFormat, int width, int height, int border,
+        uint format, uint type, IntPtr pixels);
+
+    [DllImport("libGLESv2.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void glFlush();
+
+    [DllImport("libGLESv2.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void glReadPixels(
+        int x, int y, int width, int height, uint format, uint type, IntPtr pixels);
+
     private delegate void EglImageTargetTextureDelegate(uint target, IntPtr image);
 
     private delegate IntPtr GetProcAddressDelegate(IntPtr ctx, IntPtr name);
@@ -283,10 +308,25 @@ public sealed partial class MpvAnglePresenter : Grid
     private ID3D11DeviceContext? _context;
     private IDXGISwapChain1? _swapChain;
     private ID3D11Texture2D? _offscreen;
+    private GpuCropEngine? _gpuCrop;
+    private bool _gpuCropEnabled;
+
+    /// <summary>
+    /// 实验开关：libmpv 直接渲染到 SwapChain 后缓冲，跳过每帧 CopyResource。
+    /// 只在 WDY_MPV_DIRECT_SWAPCHAIN=1 且 GPU presenter 裁剪关闭时生效；
+    /// 任何一步建不起来就永久回退 _offscreen 路径。
+    /// </summary>
+    private readonly bool _directSwapChainRequested =
+        string.Equals(Environment.GetEnvironmentVariable("WDY_MPV_DIRECT_SWAPCHAIN"), "1", StringComparison.OrdinalIgnoreCase);
+    private bool _directSwapChainActive;
+    private bool _directSwapChainFallback;
+    private ID3D11Texture2D? _directBackBuffer;
     private uint _fbo;
     private uint _glTexture;
     private uint _bufferWidth;
     private uint _bufferHeight;
+    private uint _renderWidth;
+    private uint _renderHeight;
     private float _bufferScaleX = 1f;
     private float _bufferScaleY = 1f;
 
@@ -308,6 +348,16 @@ public sealed partial class MpvAnglePresenter : Grid
         /// <summary>上一帧提交的时刻：用来量两次 Present 之间异常长的那一段。</summary>
         private long _lastPresentTick;
         private long _presentedGeneration;
+
+        // ── 黑边探测：独立小 FBO，不碰主 _offscreen / 交换链 ──
+        private readonly object _probeGate = new();
+        private int _probeRequested;
+        private int _probeWidth;
+        private int _probeHeight;
+        private uint _probeFbo;
+        private uint _probeTexture;
+        private int _probeTextureWidth;
+        private int _probeTextureHeight;
 
         /// <summary>
         /// 换台/改尺寸会把渲染目标（或交换链）重建，旧内容一清就没了。此刻源可能还是**暂停**的，
@@ -348,6 +398,9 @@ public sealed partial class MpvAnglePresenter : Grid
 
         public event Action<string>? Failed;
 
+        /// <summary>渲染线程抓到一帧低分辨率探测图时抬一次；参数只用于算法，不碰 UI。</summary>
+        public event Action<VideoProbeFrame>? ProbeFrameReady;
+
         /// <summary>
         /// 当前这一代装载的首帧是否已经落在这块画布上（曲目/出画口都可能换过）。
         /// `_uiClient.Generation` 在每次 Open 时递增，Present 成功后记下代次；两者一致才算数。
@@ -370,6 +423,80 @@ public sealed partial class MpvAnglePresenter : Grid
     {
         _redrawPending = true;
         _renderWake.Set();
+    }
+
+    /// <summary>主舞台打开 D3D11 presenter GPU 裁剪；预览卡不打开。</summary>
+    public bool GpuCropEnabled
+    {
+        get => _gpuCropEnabled;
+        set
+        {
+            if (_gpuCropEnabled == value)
+            {
+                return;
+            }
+
+            _gpuCropEnabled = value;
+            if (!value)
+            {
+                _gpuCrop?.Dispose();
+                _gpuCrop = null;
+            }
+
+            if (_directSwapChainRequested)
+            {
+                // 直画/离屏的目标类型不同：切换时必须让渲染线程重建渲染目标。
+                Post(() =>
+                {
+                    lock (AngleRenderGate)
+                    {
+                        EnsureRenderTargetLocked(_renderWidth, _renderHeight);
+                    }
+                });
+            }
+
+            RequestRedraw();
+        }
+    }
+
+    /// <summary>直画后缓冲模式是否正在生效（失败/GPU 裁剪时自动关闭）。</summary>
+    private bool DirectSwapChain =>
+        _directSwapChainRequested && !_gpuCropEnabled && !_directSwapChainFallback && _directSwapChainActive;
+
+    /// <summary>
+    /// 请求渲染线程从当前 mpv 帧再画一张小图并读回。尺寸按源画面比例计算，
+    /// 长边不超过 1024；不额外开流、不影响主出画。1024 足够把竖屏视频的
+    /// 上下黑边边界从 512 档的 2–3px 缩小到 1px 以内，代价只有首轮 6 帧。
+    /// </summary>
+    public bool RequestProbeFrame()
+    {
+        MpvClient? client = _uiClient;
+        if (client is null)
+        {
+            return false;
+        }
+
+        MpvSnapshot snapshot = client.Snapshot;
+        int sourceWidth = snapshot.VideoWidth;
+        int sourceHeight = snapshot.VideoHeight;
+        if (sourceWidth <= 0 || sourceHeight <= 0)
+        {
+            return false;
+        }
+
+        double scale = Math.Min(1.0, 1024.0 / Math.Max(sourceWidth, sourceHeight));
+        int width = Math.Max(16, (int)Math.Round(sourceWidth * scale));
+        int height = Math.Max(16, (int)Math.Round(sourceHeight * scale));
+        lock (_probeGate)
+        {
+            _probeWidth = width;
+            _probeHeight = height;
+        }
+
+        Interlocked.Exchange(ref _probeRequested, 1);
+        _redrawPending = true;
+        _renderWake.Set();
+        return true;
     }
 
     /// <summary>把一条命令排到渲染线程队尾；渲染线程会先清命令、再出画。</summary>
@@ -582,7 +709,8 @@ public sealed partial class MpvAnglePresenter : Grid
 
     private void SizeRenderLocked(SizeRequest request)
     {
-        bool changed = request.Width != _bufferWidth || request.Height != _bufferHeight;
+        bool changed = Math.Abs((int)request.Width - (int)_bufferWidth) > 4
+            || Math.Abs((int)request.Height - (int)_bufferHeight) > 4;
 
         if (_client is null)
         {
@@ -600,6 +728,12 @@ public sealed partial class MpvAnglePresenter : Grid
             // 视频看起来偏左、右边一大块黑（评论面板开合触发尺寸变化时最明显）。
             _bufferScaleX = request.ScaleX;
             _bufferScaleY = request.ScaleY;
+            if (!changed && _swapChain is not null && _render is not null)
+            {
+                // 裁边检测的亚像素/1–2px 抖动不值得重建 EGLImage/GL FBO；
+                // 4px 以内沿用上一张交换链，避免每轮检测都触发一次昂贵 resize。
+                return;
+            }
             EnsurePipelineLocked(request.Width, request.Height);
             ApplyCompositionMatrixLocked();
         }
@@ -735,6 +869,8 @@ public sealed partial class MpvAnglePresenter : Grid
         }
 
         ReleaseRenderTargetLocked();
+        _gpuCrop?.Dispose();
+        _gpuCrop = null;
         _swapChain?.Dispose();
         _swapChain = null;
 
@@ -893,7 +1029,7 @@ public sealed partial class MpvAnglePresenter : Grid
 
     // ── 交换链 ───────────────────────────────────────────────────────────
 
-    private static IDXGISwapChain1 CreateSwapChain(ID3D11Device device, uint width, uint height)
+    private static IDXGISwapChain1 CreateSwapChain(ID3D11Device device, uint width, uint height, bool shaderInput)
     {
         using IDXGIDevice dxgiDevice = device.QueryInterface<IDXGIDevice>();
         using IDXGIAdapter adapter = dxgiDevice.GetAdapter();
@@ -906,7 +1042,9 @@ public sealed partial class MpvAnglePresenter : Grid
             Format = Format.B8G8R8A8_UNorm,
             Stereo = false,
             SampleDescription = new SampleDescription(1, 0),
-            BufferUsage = Usage.RenderTargetOutput,
+            // 直画模式必须带 ShaderInput：ANGLE 的 EGL_ANGLE_image_d3d11_texture
+            // 导入后要给纹理建 SRV；实测只给 RenderTargetOutput 时 FBO 报 0x8CD6。
+            BufferUsage = shaderInput ? (Usage.RenderTargetOutput | Usage.ShaderInput) : Usage.RenderTargetOutput,
             BufferCount = 2,
             Scaling = Scaling.Stretch,
             SwapEffect = SwapEffect.FlipSequential,
@@ -928,12 +1066,28 @@ public sealed partial class MpvAnglePresenter : Grid
         {
             using var measured = MpvSwitchTrace.Current?.Measure("angle.create", TraceSinkId, _traceCore,
                 _client?.Generation ?? 0, $"width={width} height={height}") ?? default;
-            _swapChain = CreateSwapChain(_device, width, height);
+            bool wantDirect = _directSwapChainRequested && !_gpuCropEnabled && !_directSwapChainFallback;
+            if (wantDirect)
+            {
+                try
+                {
+                    _swapChain = CreateSwapChain(_device, width, height, shaderInput: true);
+                    Log("mpv-angle: 交换链按直画模式创建（BGRA8 · FlipSequential · RT|SRV）");
+                }
+                catch (Exception e)
+                {
+                    _directSwapChainFallback = true;
+                    Log("mpv-angle: 直画交换链创建失败，回退 RT-only · " + e.GetType().Name + " · " + e.Message);
+                }
+            }
+
+            _swapChain ??= CreateSwapChain(_device, width, height, shaderInput: false);
             _bufferWidth = width;
             _bufferHeight = height;
+            (_renderWidth, _renderHeight) = ComputeRenderSize(width, height);
             RequestAttachToPanel(_swapChain);
             ApplyCompositionMatrixLocked();
-            EnsureRenderTargetLocked(width, height);
+            EnsureRenderTargetLocked(_renderWidth, _renderHeight);
             _redrawPending = true;   // 新链里什么都没有：有源就立刻补一帧
             return true;
         }
@@ -950,10 +1104,11 @@ public sealed partial class MpvAnglePresenter : Grid
         _swapChain.ResizeBuffers(2, width, height, Format.B8G8R8A8_UNorm, SwapChainFlags.None);
         _bufferWidth = width;
         _bufferHeight = height;
+        (_renderWidth, _renderHeight) = ComputeRenderSize(width, height);
         // ResizeBuffers 会让旧后缓冲失效，矩阵要按新链重设一次
         _matrixScale = default;
         ApplyCompositionMatrixLocked();
-        EnsureRenderTargetLocked(width, height);
+        EnsureRenderTargetLocked(_renderWidth, _renderHeight);
         _redrawPending = true;   // ResizeBuffers 之后旧内容没了，同上
         Log($"mpv-angle: 交换链改尺寸 {width}x{height}");
         return true;
@@ -1094,6 +1249,11 @@ public sealed partial class MpvAnglePresenter : Grid
     private void EnsureRenderTargetLocked(uint width, uint height)
     {
         _redrawPending = true;
+        if (width < 2 || height < 2)
+        {
+            return;
+        }
+
         if (_device is null || _eglDisplay == IntPtr.Zero)
         {
             ReleaseRenderTargetLocked();
@@ -1111,6 +1271,25 @@ public sealed partial class MpvAnglePresenter : Grid
 
         ReleaseRenderTargetLocked();
 
+        if (_directSwapChainRequested && !_gpuCropEnabled && !_directSwapChainFallback && _swapChain is not null)
+        {
+            try
+            {
+                _directBackBuffer = _swapChain.GetBuffer<ID3D11Texture2D>(0);
+                AttachRenderTargetTextureLocked(_directBackBuffer, width, height, "直画交换链后缓冲");
+                _directSwapChainActive = true;
+                Log($"mpv-angle: 直画后缓冲 {width}x{height} · 跳过 CopyResource");
+                return;
+            }
+            catch (Exception e)
+            {
+                _directSwapChainActive = false;
+                _directSwapChainFallback = true;
+                Log("mpv-angle: 直画后缓冲不可用，回退离屏路径 · " + e.GetType().Name + " · " + e.Message);
+                ReleaseRenderTargetLocked();
+            }
+        }
+
         var desc = new Texture2DDescription
         {
             Width = width,
@@ -1125,8 +1304,19 @@ public sealed partial class MpvAnglePresenter : Grid
             MiscFlags = ResourceOptionFlags.None,
         };
         _offscreen = _device.CreateTexture2D(desc);
+        _gpuCrop?.ResetSource();
 
-        _eglImage = eglCreateImageKHR(_eglDisplay, IntPtr.Zero, EGL_D3D11_TEXTURE_ANGLE, _offscreen.NativePointer, null);
+        // 渲染目标换尺寸时保留 GpuCropEngine：它内部的统计资源不随画布尺寸变化，
+        // 下一帧 EnsureSource 会按新源纹理重建 _sourceCopy；若这里重建 engine，
+        // 会把已稳定的 crop 清零，形成「裁一下 → 画布变 → 又回全画幅」的循环。
+
+        AttachRenderTargetTextureLocked(_offscreen, width, height, "离屏纹理");
+    }
+
+    /// <summary>把一张 D3D11 纹理经 EGLImage 挂成当前 GL 上下文的 FBO。</summary>
+    private void AttachRenderTargetTextureLocked(ID3D11Texture2D texture, uint width, uint height, string what)
+    {
+        _eglImage = eglCreateImageKHR(_eglDisplay, IntPtr.Zero, EGL_D3D11_TEXTURE_ANGLE, texture.NativePointer, null);
         if (_eglImage == IntPtr.Zero)
         {
             throw new InvalidOperationException("eglCreateImageKHR(EGL_D3D11_TEXTURE_ANGLE) 返回空");
@@ -1160,7 +1350,7 @@ public sealed partial class MpvAnglePresenter : Grid
             throw new InvalidOperationException($"FBO 不完整 0x{status:X}");
         }
 
-        Log($"mpv-angle: 渲染目标 {width}x{height}（D3D11←EGLImage←GL FBO）");
+        Log($"mpv-angle: 渲染目标 {width}x{height}（{what} · D3D11←EGLImage←GL FBO）");
         // 渲染线程独占这套 GL 对象：context 保持 current，直到 DetachRenderLocked 才解绑。
     }
 
@@ -1191,8 +1381,142 @@ public sealed partial class MpvAnglePresenter : Grid
 
         _offscreen?.Dispose();
         _offscreen = null;
+        _directBackBuffer?.Dispose();
+        _directBackBuffer = null;
+        _directSwapChainActive = false;
         _fbo = 0;
         _glTexture = 0;
+        ReleaseProbeTargetLocked();
+    }
+
+    /// <summary>探针目标是纯 GL 纹理/FBO，只在渲染线程创建、读取和释放。</summary>
+    private void EnsureProbeTargetLocked(int width, int height)
+    {
+        if (_probeFbo != 0 && _probeTexture != 0
+            && _probeTextureWidth == width && _probeTextureHeight == height)
+        {
+            return;
+        }
+
+        ReleaseProbeTargetLocked();
+
+        var textures = new uint[1];
+        glGenTextures(1, textures);
+        _probeTexture = textures[0];
+        glBindTexture(GL_TEXTURE_2D, _probeTexture);
+        glTexImage2D(GL_TEXTURE_2D, 0, (int)GL_RGBA8, width, height, 0,
+            GL_RGBA, GL_UNSIGNED_BYTE, IntPtr.Zero);
+
+        var framebuffers = new uint[1];
+        glGenFramebuffers(1, framebuffers);
+        _probeFbo = framebuffers[0];
+        glBindFramebuffer(GL_FRAMEBUFFER, _probeFbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, _probeTexture, 0);
+        uint status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        if (status != GL_FRAMEBUFFER_COMPLETE)
+        {
+            throw new InvalidOperationException($"探针 FBO 不完整 0x{status:X}");
+        }
+
+        _probeTextureWidth = width;
+        _probeTextureHeight = height;
+        Log($"mpv-angle: 黑边探针目标 {width}x{height}");
+    }
+
+    private void ReleaseProbeTargetLocked()
+    {
+        if (_eglDisplay == IntPtr.Zero)
+        {
+            _probeFbo = 0;
+            _probeTexture = 0;
+            _probeTextureWidth = 0;
+            _probeTextureHeight = 0;
+            return;
+        }
+
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (_probeFbo != 0)
+        {
+            glDeleteFramebuffers(1, [_probeFbo]);
+            _probeFbo = 0;
+        }
+
+        glBindTexture(GL_TEXTURE_2D, 0);
+        if (_probeTexture != 0)
+        {
+            glDeleteTextures(1, [_probeTexture]);
+            _probeTexture = 0;
+        }
+
+        _probeTextureWidth = 0;
+        _probeTextureHeight = 0;
+    }
+
+    /// <summary>在渲染线程上把当前帧重画到探针 FBO，读回 RGBA；GL 的原点在左下，翻成顶左。</summary>
+    private void RenderProbeFrameLocked()
+    {
+        MpvRenderContext? render = _render;
+        if (render is null)
+        {
+            return;
+        }
+
+        int width;
+        int height;
+        lock (_probeGate)
+        {
+            width = _probeWidth;
+            height = _probeHeight;
+        }
+
+        if (width < 2 || height < 2)
+        {
+            return;
+        }
+
+        try
+        {
+            EnsureProbeTargetLocked(width, height);
+            render.RenderOpenGl((int)_probeFbo, width, height, false);
+
+            int stride = width * 4;
+            IntPtr native = Marshal.AllocHGlobal(stride * height);
+            try
+            {
+                glBindFramebuffer(GL_FRAMEBUFFER, _probeFbo);
+                glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, native);
+                byte[] raw = new byte[stride * height];
+                Marshal.Copy(native, raw, 0, raw.Length);
+
+                byte[] pixels = new byte[raw.Length];
+                for (int y = 0; y < height; y++)
+                {
+                    Buffer.BlockCopy(raw, (height - 1 - y) * stride, pixels, y * stride, stride);
+                }
+
+                MpvSnapshot snapshot = _client?.Snapshot ?? MpvSnapshot.Empty;
+                var frame = new VideoProbeFrame(
+                    width, height, stride, pixels, VideoProbePixelFormat.Rgba,
+                    snapshot.VideoWidth, snapshot.VideoHeight, snapshot.Generation);
+                if (_ui is { } ui)
+                {
+                    ui.TryEnqueue(() => ProbeFrameReady?.Invoke(frame));
+                }
+                else
+                {
+                    ProbeFrameReady?.Invoke(frame);
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(native);
+                glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log("mpv-angle: 黑边探针失败 " + ex.GetType().Name + " · " + ex.Message);
+        }
     }
 
     // ── mpv render context ───────────────────────────────────────────────
@@ -1306,12 +1630,54 @@ public sealed partial class MpvAnglePresenter : Grid
 
     private void OnHostSizeChanged(object sender, SizeChangedEventArgs e) => SyncFit();
 
+    /// <summary>
+    /// GPU 裁剪时交换链画布是内容裁后的比例，但 mpv 仍要往一张完整源比例的
+    /// 离屏纹理里出帧；否则完整竖屏源会被 Uniform 塞进 16:9 画布，先产生左右柱状黑边。
+    /// </summary>
+    private (uint Width, uint Height) ComputeRenderSize(uint displayWidth, uint displayHeight)
+    {
+        if (!_gpuCropEnabled)
+        {
+            return (displayWidth, displayHeight);
+        }
+
+        MpvSnapshot? snapshot = _uiClient?.Snapshot;
+        int sourceWidth = snapshot?.VideoWidth ?? 0;
+        int sourceHeight = snapshot?.VideoHeight ?? 0;
+        if (sourceWidth <= 0 || sourceHeight <= 0)
+        {
+            return (displayWidth, displayHeight);
+        }
+
+        double aspect = (double)sourceWidth / sourceHeight;
+        uint renderHeight = (uint)Math.Max(2, Math.Round(displayWidth / aspect));
+        return (Math.Max(2, displayWidth), renderHeight);
+    }
+
     /// <summary>视频自然尺寸变了才重算（每帧读一次快照，代价可忽略）。</summary>
     private void SyncFitIfVideoChanged()
     {
-        int vw = _uiClient?.Snapshot.VideoWidth ?? 0;
-        int vh = _uiClient?.Snapshot.VideoHeight ?? 0;
-        if (vw == _fitVideoWidth && vh == _fitVideoHeight)
+        int rawWidth = _uiClient?.Snapshot.VideoWidth ?? 0;
+        int rawHeight = _uiClient?.Snapshot.VideoHeight ?? 0;
+        (int vw, int vh) = MpvDisplaySize.Read(_uiClient, rawWidth, rawHeight);
+
+        // GPU presenter 裁剪没有写 mpv 的 video-crop，dwidth/dheight 仍是完整源尺寸；
+        // 这里按 GPU 引擎给出的归一化四边把画布收到内容比例，避免把 16:9 内容
+        // 拉进竖屏画布（用户会看到非等比例拉伸）。
+        if (_gpuCropEnabled && _gpuCrop is { Enabled: true } gpuCrop && vw > 0 && vh > 0)
+        {
+            Vector4 crop = gpuCrop.Crop;
+            int cropWidth = (int)Math.Round(vw * (1.0 - crop.X - crop.Z));
+            int cropHeight = (int)Math.Round(vh * (1.0 - crop.Y - crop.W));
+            if (cropWidth > 0 && cropHeight > 0
+                && (cropWidth < vw * 0.999 || cropHeight < vh * 0.999))
+            {
+                vw = Math.Max(1, cropWidth);
+                vh = Math.Max(1, cropHeight);
+            }
+        }
+
+        if (Math.Abs(vw - _fitVideoWidth) <= 2 && Math.Abs(vh - _fitVideoHeight) <= 2)
         {
             return;
         }
@@ -1539,7 +1905,8 @@ public sealed partial class MpvAnglePresenter : Grid
 
         var trace = MpvSwitchTrace.Current;
         long tickStart = trace is null ? 0 : Stopwatch.GetTimestamp();
-        if (_render is null || _client is null || _swapChain is null || _offscreen is null ||
+        if (_render is null || _client is null || _swapChain is null ||
+            (_offscreen is null && _directBackBuffer is null) ||
             _eglDisplay == IntPtr.Zero || _fbo == 0)
         {
             if (_client is not null)
@@ -1572,11 +1939,17 @@ public sealed partial class MpvAnglePresenter : Grid
             }
             bool first = Interlocked.Read(ref _presentedGeneration) != generation;
             bool redraw = _redrawPending;
+            bool probe = Interlocked.Exchange(ref _probeRequested, 0) != 0;
             // 首帧必须先让 mpv 消费掉才会完成 restart；暂停的源可能没有第二次通知，
             // 所以确认新文件就绪后即使 update 为 0，也要把这帧重画一次再提交。
             bool ready = !first || _client.Snapshot.FileLoaded;
             if (!updated && !(first && ready) && !(redraw && ready))
             {
+                if (probe)
+                {
+                    Interlocked.Exchange(ref _probeRequested, 1);
+                }
+
                 trace?.Mark("angle.no_frame", TraceSinkId, _traceCore, generation);
                 return;
             }
@@ -1585,20 +1958,53 @@ public sealed partial class MpvAnglePresenter : Grid
             // 不能在渲染线程里调 SyncFit；放到下面 Rendered 回 UI 的队列里做。
             using (trace?.Measure("angle.render", TraceSinkId, _traceCore, generation) ?? default)
             {
-                _render.RenderOpenGl((int)_fbo, (int)_bufferWidth, (int)_bufferHeight, false);
+                _render.RenderOpenGl((int)_fbo, (int)_renderWidth, (int)_renderHeight, false);
+            }
+            if (_gpuCropEnabled && _gpuCrop is null && _device is not null && _context is not null)
+            {
+                _gpuCrop = new GpuCropEngine(_device, _context);
+            }
+            if (_gpuCropEnabled && _gpuCrop is { Enabled: true })
+            {
+                _gpuCrop.Update(_offscreen!, _renderWidth, _renderHeight);
             }
             if (!ready || generation != _client.Generation)
             {
                 // 新文件还没 file-loaded（或这一拍里又换了源）：上面那一下只是在推进 restart，
                 // 绝不能把这张（上一条的）画面记成当前代的帧。
+                if (probe)
+                {
+                    Interlocked.Exchange(ref _probeRequested, 1);
+                }
+
                 trace?.Mark("angle.frame_withheld", TraceSinkId, _traceCore, generation);
                 return;
             }
 
-            using (trace?.Measure("angle.copy", TraceSinkId, _traceCore, generation) ?? default)
+            if (probe)
             {
-                using ID3D11Texture2D backBuffer = _swapChain.GetBuffer<ID3D11Texture2D>(0);
-                _context!.CopyResource(backBuffer, _offscreen);
+                RenderProbeFrameLocked();
+            }
+
+            if (!DirectSwapChain)
+            {
+                using (trace?.Measure("angle.copy", TraceSinkId, _traceCore, generation) ?? default)
+                {
+                    using ID3D11Texture2D backBuffer = _swapChain.GetBuffer<ID3D11Texture2D>(0);
+                    if (_gpuCropEnabled && _gpuCrop is { Enabled: true })
+                    {
+                        _gpuCrop.Draw(backBuffer, _bufferWidth, _bufferHeight);
+                    }
+                    else
+                    {
+                        _context!.CopyResource(backBuffer, _offscreen);
+                    }
+                }
+            }
+            else
+            {
+                // 直画后缓冲没有 CopyResource；glFlush 只提交 ANGLE 的 GL 命令，不等 GPU（不用 glFinish）。
+                glFlush();
             }
 
             long presentStart = trace is null ? 0 : Stopwatch.GetTimestamp();
@@ -1689,7 +2095,7 @@ public sealed partial class MpvAnglePresenter : Grid
                 if (_frameErrors == 3)
                 {
                     // 三次都错：多半是渲染目标被别的 context 弄脏了，整套重建一次
-                    EnsureRenderTargetLocked(_bufferWidth, _bufferHeight);
+                    EnsureRenderTargetLocked(_renderWidth, _renderHeight);
                 }
             }
             catch

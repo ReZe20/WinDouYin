@@ -322,6 +322,12 @@ public class AppSettings
     public bool UseHardwareDecoding { get; set; } = true;
 
     /// <summary>
+    /// 自动去除视频内置黑边（默认开）：检测编码在画面里的纯黑边并设置 mpv 的 video-crop，
+    /// 只改变显示、不重新编码；样本不足或结果像误判时保守放弃。设置卡可关。
+    /// </summary>
+    public bool AutoCropBlackBars { get; set; } = true;
+
+    /// <summary>
     /// 视频超分档：<c>Off</c>（默认）/ <c>Auto</c> / <c>Shader</c> / <c>Nvidia</c>，
     /// 取值见 <see cref="VideoSuperResolutions"/>。只作用于播放页主舞台的 mpv 会话，预览卡/直播不挂。
     /// </summary>

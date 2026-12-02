@@ -359,7 +359,7 @@ public sealed class StagePlayer
     /// </summary>
     public void Open(MediaSource? media, string url, Stream? rangeStream = null, string? localFallback = null,
         MediaPlaybackItem? item = null, double startSeconds = 0, StagePlayIntent intent = StagePlayIntent.Play,
-        bool forceReload = false)
+        bool forceReload = false, string? cacheKey = null)
     {
         _url = url;
         _rangeStream = rangeStream;
@@ -368,7 +368,7 @@ public sealed class StagePlayer
         {
             _hasSource = true;
             // mpv 自己取流：UA/Referer 走实例选项 http-header-fields（与旧 VLC 同口径）
-            _mpv!.Open(url, startSeconds, intent, forceReload);
+            _mpv!.Open(url, startSeconds, intent, forceReload, cacheKey);
             return;
         }
 

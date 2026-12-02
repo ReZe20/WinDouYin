@@ -757,6 +757,12 @@
   <data name="Settings_VideoSuperResolutionIntel.Text" xml:space="preserve">
     <value>Intel 超分</value>
   </data>
+  <data name="Settings_AutoCropBlackBars.Header" xml:space="preserve">
+    <value>自动去除视频黑边</value>
+  </data>
+  <data name="Settings_AutoCropBlackBars.Description" xml:space="preserve">
+    <value>自动识别编码在画面里的纯黑边并裁掉；只改变显示，不重新编码。黑边检测可能误判，可随时关闭。</value>
+  </data>
   <data name="TitleBar_Account" xml:space="preserve">
     <value>账号</value>
   </data>

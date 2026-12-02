@@ -26,6 +26,13 @@
         "WDY_MPV_SWITCH_AV": "1",
         "WDY_PREPARE_BACK_MS": "2500"
       }
+    },
+    "WinDouYin (Direct SwapChain)": {
+      "commandName": "Project",
+      "nativeDebugging": true,
+      "environmentVariables": {
+        "WDY_MPV_DIRECT_SWAPCHAIN": "1"
+      }
     }
   }
 }
