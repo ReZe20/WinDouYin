@@ -1742,8 +1742,17 @@ public sealed partial class MpvStageBackend : IDisposable
     {
         string normalized = VideoSuperResolutions.NormalizeScale(tag);
         _vsrScale = VideoSuperResolutions.ResolveScale(normalized);
-        if (!IsVsrActive || !_videoSuperResolutionApplied)
+        if (!IsVsrActive)
         {
+            return;
+        }
+
+        // 固定档不等待窗口稳定/动态倍率条件：只要选的是 VSR 档，就把当前倍率
+        // 直接落进 vf 链。_videoSuperResolutionApplied 还是 false 时（槽位刚借出、
+        // 视频链还没配置）补一次完整装配，避免固定 2× 看起来没开超分。
+        if (!_videoSuperResolutionApplied)
+        {
+            SetVideoSuperResolution(_videoSuperResolution);
             return;
         }
 

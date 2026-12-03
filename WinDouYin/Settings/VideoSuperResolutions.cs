@@ -296,7 +296,20 @@ public static class VideoSuperResolutions
 
         if (float.TryParse(want, NumberStyles.Float, CultureInfo.InvariantCulture, out float value))
         {
-            return Math.Clamp(value, 1.5f, 2f).ToString("0.0", CultureInfo.InvariantCulture);
+            value = Math.Clamp(value, 1.5f, 2f);
+            // 下拉框的 Tag 是 "1.5"/"2"，旧滑块会留下 "1.50"/"2.0"；不归一的话
+            // FindScale 会把固定 2× 误认成 Auto，随后动态倍率又把用户选择改回去。
+            if (Math.Abs(value - 1.5f) < 0.001f)
+            {
+                return Scale15Tag;
+            }
+
+            if (Math.Abs(value - 2f) < 0.001f)
+            {
+                return Scale2Tag;
+            }
+
+            return value.ToString("0.0", CultureInfo.InvariantCulture);
         }
 
         return ScaleAutoTag;
@@ -311,6 +324,14 @@ public static class VideoSuperResolutions
             {
                 return scale;
             }
+        }
+
+        // 旧滑块留下的 1.6/1.7/1.8/1.9 不在下拉选项里，按最近的固定档展示；
+        // 倍率本身仍按原数值生效，不能被误当成 Auto。
+        if (normalized != ScaleAutoTag)
+        {
+            float value = ResolveScale(normalized);
+            return value < 1.75f ? ScaleChoices[1] : ScaleChoices[2];
         }
 
         return ScaleChoices[0];
