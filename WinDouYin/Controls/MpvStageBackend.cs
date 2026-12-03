@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
@@ -59,6 +60,19 @@ public sealed partial class MpvStageBackend : IDisposable
     private bool _audioEnabled = true;
     private string _videoSuperResolution = VideoSuperResolutions.OffTag;
     private bool _videoSuperResolutionApplied;
+
+    // VSR 的 d3d11vpp 输出倍率由我们控制；动态调整只改倍率，不改“是否超分”。
+    private float _vsrScale = 2f;
+    private long _lastRenderSizeChangeTick;
+    private long _lastVsrScaleChangeTick;
+    private uint _lastRenderPixelWidth;
+    private uint _lastRenderPixelHeight;
+
+    // 窗口尺寸稳定后再切倍率；阈值带滞回，避免 1.75 附近来回抖动。
+    private const long VsrScaleStableMs = 700;
+    private const long VsrScaleCooldownMs = 1200;
+    private const double VsrScaleUpRatio = 1.90;
+    private const double VsrScaleDownRatio = 1.55;
 
     // ── 自动去黑边：每条会话一套检测器；缓存按 itemId/去参 URL 存归一化比例 ──
     private readonly VideoBorderDetector _borderDetector = new()
@@ -240,6 +254,10 @@ public sealed partial class MpvStageBackend : IDisposable
         Environment.GetEnvironmentVariable("WDY_GPU_PRESENTER_CROP") == "1";
 #endif
 
+    /// <summary>动态倍率开关；默认开，WDY_VSR_DYNAMIC_SCALE=0 可做静态 2× A/B。</summary>
+    private static bool DynamicVsrScaleEnabled =>
+        Environment.GetEnvironmentVariable("WDY_VSR_DYNAMIC_SCALE") != "0";
+
     /// <summary>
     /// 当前会话能否用 native VO 自动裁剪。实测 VSR（vf=d3d11vpp）会把
     /// 帧尺寸改成 2x，native 探针在竖屏带黑边素材上会先采到几个候选、随后
@@ -251,7 +269,7 @@ public sealed partial class MpvStageBackend : IDisposable
         _videoSuperResolution == VideoSuperResolutions.OffTag;
 
     /// <summary>
-    /// 当前超分档是否走 d3d11vpp（NVIDIA/Intel VSR）。这条链固定 scale=2；
+    /// 当前超分档是否走 d3d11vpp（NVIDIA/Intel VSR）。倍率由 _vsrScale 控制；
     /// 有裁剪时 crop 前移到 vf 链（先裁后超分），不再走输出阶段的 video-crop。
     /// </summary>
     private bool IsVsrActive =>
@@ -268,11 +286,111 @@ public sealed partial class MpvStageBackend : IDisposable
         string mode = VideoSuperResolutions.Resolve(_videoSuperResolution) is VideoSuperResolutions.NvidiaTag
             ? "nvidia"
             : "intel";
-        string vsr = $"@vsr:d3d11vpp=scale=2:scaling-mode={mode}";
+        string scale = _vsrScale.ToString("0.##", CultureInfo.InvariantCulture);
+        string vsr = $"@vsr:d3d11vpp=scale={scale}:scaling-mode={mode}";
         return crop is { } c && !c.IsEmpty
             ? $"@pre:crop={c.Width}:{c.Height}:{c.X}:{c.Y},{vsr}"
             : vsr;
     }
+
+    /// <summary>
+    /// 画口尺寸稳定后，按当前内容尺寸选择 1.5×/2×。这里只改 VSR 输出倍率，
+    /// 不会把 VSR 关掉，也不会按窗口大小决定“是否需要超分”。
+    /// </summary>
+    private void MaybeUpdateVsrScaleForStableWindow(MpvAnglePresenter presenter)
+    {
+#if HAS_UNO
+        _ = presenter;
+        return;
+#else
+        if (!IsVsrActive || !DynamicVsrScaleEnabled || _probeTimer is not null || _vsrProbeSuspended)
+        {
+            return;
+        }
+
+        uint renderWidth = presenter.RenderPixelWidth;
+        uint renderHeight = presenter.RenderPixelHeight;
+        if (renderWidth < 2 || renderHeight < 2)
+        {
+            return;
+        }
+
+        long now = Environment.TickCount64;
+        if (renderWidth != _lastRenderPixelWidth || renderHeight != _lastRenderPixelHeight)
+        {
+            _lastRenderPixelWidth = renderWidth;
+            _lastRenderPixelHeight = renderHeight;
+            _lastRenderSizeChangeTick = now;
+            return;
+        }
+
+        // 窗格拖动/评论面板动画期间会连续改尺寸；稳定 700ms 才落倍率。
+        if (now - _lastRenderSizeChangeTick < VsrScaleStableMs)
+        {
+            return;
+        }
+
+        MpvSnapshot snapshot = _client.Snapshot;
+        int contentWidth = _appliedCrop?.Width ?? snapshot.VideoWidth;
+        int contentHeight = _appliedCrop?.Height ?? snapshot.VideoHeight;
+        if (contentWidth <= 0 || contentHeight <= 0)
+        {
+            return;
+        }
+
+        double ratio = VsrScaleRatioForDisplay(contentWidth, contentHeight, renderWidth, renderHeight);
+        // 1.5 -> 2 要越过 1.90，2 -> 1.5 要跌破 1.55；中间保留 0.35 的滞回带。
+        if (_vsrScale < 1.75f && ratio < VsrScaleUpRatio)
+        {
+            return;
+        }
+
+        if (_vsrScale >= 1.75f && ratio > VsrScaleDownRatio)
+        {
+            return;
+        }
+
+        if (now - _lastVsrScaleChangeTick < VsrScaleCooldownMs)
+        {
+            return;
+        }
+
+        float desired = ratio < 1.75 ? 1.5f : 2f;
+        if (Math.Abs(desired - _vsrScale) < 0.01f)
+        {
+            return;
+        }
+
+        float previous = _vsrScale;
+        _vsrScale = desired;
+        string chain = BuildVsrFilterChain(_appliedCrop);
+        if (!TrySetVsrChain(chain, "动态倍率"))
+        {
+            // 失败时退回旧倍率，别让播放链停在没 VSR 的状态。
+            _vsrScale = previous;
+            TrySetVsrChain(BuildVsrFilterChain(_appliedCrop), "恢复动态倍率");
+            return;
+        }
+
+        _lastVsrScaleChangeTick = now;
+        MfLog.Write($"mpv-crop: 动态倍率 {desired:0.##}× · 画口 {renderWidth}x{renderHeight} · 内容 {contentWidth}x{contentHeight} · vf={chain}");
+#endif
+    }
+
+#if !HAS_UNO
+    private static double VsrScaleRatioForDisplay(int contentWidth, int contentHeight, uint renderWidth, uint renderHeight)
+    {
+        // Uniform 布局下，画口里真正能放内容的宽度不是整个 renderWidth；
+        // 先按内容比例算可用内容宽，再拿它和源内容宽比较。
+        double contentAspect = (double)contentWidth / contentHeight;
+        double renderAspect = (double)renderWidth / renderHeight;
+        double targetContentWidth = renderAspect > contentAspect
+            ? renderHeight * contentAspect
+            : renderWidth;
+
+        return targetContentWidth / contentWidth;
+    }
+#endif
 
     public void AttachAngleSink(MpvAnglePresenter? presenter)
     {
@@ -755,6 +873,7 @@ public sealed partial class MpvStageBackend : IDisposable
         {
             TryApplyPendingCrop();
             BeginAutoCropProbeIfNeeded();
+            MaybeUpdateVsrScaleForStableWindow(presenter);
         }
 
         if (_firstFrameSent || !HasPresentedFrame(_openedUrl))
@@ -998,6 +1117,10 @@ public sealed partial class MpvStageBackend : IDisposable
         _borderDetector.Reset();
         _probeRequests = 0;
         _cropAppliedForGeneration = false;
+        _lastRenderSizeChangeTick = 0;
+        _lastVsrScaleChangeTick = 0;
+        _lastRenderPixelWidth = 0;
+        _lastRenderPixelHeight = 0;
         _autoCropKey = string.IsNullOrWhiteSpace(cacheKey) ? CacheKeyOf(url) : cacheKey;
 
         if (UsePresenterGpuCrop)

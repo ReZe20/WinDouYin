@@ -37,6 +37,10 @@ public sealed partial class MpvAnglePresenter : Grid
     /// <summary>Uno 档的出画宿主建立即算就绪（同步创建，没有延迟的 GL context）。</summary>
     public bool IsRenderContextReady => _host is not null;
 
+    /// <summary>当前出画口的物理像素尺寸；动态倍率只读这个值。</summary>
+    internal uint RenderPixelWidth => (uint)Math.Max(0, ActualWidth);
+    internal uint RenderPixelHeight => (uint)Math.Max(0, ActualHeight);
+
     /// <summary>出画宿主抓到一帧低分辨率探测图时抬一次；参数只用于算法，不碰 UI。</summary>
     public event Action<VideoProbeFrame>? ProbeFrameReady;
 
@@ -1532,6 +1536,10 @@ public sealed partial class MpvAnglePresenter : Grid
 
     /// <summary>render context 建好（渲染线程上触发）。MpvStageBackend 用它放行挂起的装载。</summary>
     public event Action? RenderContextReady;
+
+    /// <summary>当前出画口的物理像素尺寸；动态倍率只读这个值。</summary>
+    internal uint RenderPixelWidth => _renderWidth;
+    internal uint RenderPixelHeight => _renderHeight;
 
     private void EnsureRenderContextLocked()
     {
