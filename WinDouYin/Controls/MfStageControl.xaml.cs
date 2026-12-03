@@ -15620,7 +15620,8 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>把设置里的自动去黑边开关落到当前 mpv 会话；预览卡/直播不经过这里。</summary>
     private void ApplyAutoCropSetting()
     {
-        _player.Mpv?.AutoCropEnabled = AppSettings().AutoCropBlackBars;
+        // 会话可能还没建（推荐页首次装载前）：门面先把开关记下，建/接后端时补应用。
+        _player.SetAutoCropEnabled(AppSettings().AutoCropBlackBars);
     }
 
     /// <summary>

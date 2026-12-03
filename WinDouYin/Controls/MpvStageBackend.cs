@@ -85,6 +85,9 @@ public sealed partial class MpvStageBackend : IDisposable
     private DispatcherQueueTimer? _probeTimer;
     private string _autoCropKey = string.Empty;
     private bool _autoCropEnabled;
+
+    /// <summary>全局默认值：设置页关闭后，后续懒建/池建的会话也必须继承，不能回到默认 true。</summary>
+    public static bool AutoCropPreference { get; set; } = true;
     private VideoCropRatio? _pendingCropRatio;
     private bool _hasPendingCrop;
     private int _probeRequests;
@@ -112,9 +115,10 @@ public sealed partial class MpvStageBackend : IDisposable
     private double _loadStartSeconds;
     private bool _pausedDesired;
 
-    public MpvStageBackend(DispatcherQueue ui, bool stageVideoSuperResolution = false)
+    public MpvStageBackend(DispatcherQueue ui, bool stageVideoSuperResolution = false, bool? autoCropEnabled = null)
     {
         _ui = ui;
+        _autoCropEnabled = autoCropEnabled ?? AutoCropPreference;
         if (stageVideoSuperResolution)
         {
             // 主舞台才看这枚设置；预览卡/直播/小窗用默认 Off，别让多枚 mpv 一起跑超分。
@@ -165,11 +169,15 @@ public sealed partial class MpvStageBackend : IDisposable
         }
         else if (UseMpvAutoCropForCurrent)
         {
-            MfLog.Write("mpv-crop: VO 自动裁剪模式（video-auto-crop=yes，应用层探针关闭）");
+            MfLog.Write(_autoCropEnabled
+                ? "mpv-crop: VO 自动裁剪模式（video-auto-crop=yes，应用层探针关闭）"
+                : "mpv-crop: 自动裁剪关闭（video-auto-crop=no，应用层探针关闭）");
         }
         else if (UseMpvAutoCrop && _videoSuperResolution != VideoSuperResolutions.OffTag)
         {
-            MfLog.Write("mpv-crop: 超分会话用应用层探针（VO 自动裁剪关闭，避免 VSR 改变帧尺寸后探针失效）");
+            MfLog.Write(_autoCropEnabled
+                ? "mpv-crop: 超分会话用应用层探针（VO 自动裁剪关闭，避免 VSR 改变帧尺寸后探针失效）"
+                : "mpv-crop: 自动裁剪关闭（VSR 会话不启动应用层探针）");
         }
     }
 
@@ -208,6 +216,7 @@ public sealed partial class MpvStageBackend : IDisposable
                 try
                 {
                     _client.SetPropertyString("video-auto-crop", value ? "yes" : "no");
+                    MfLog.Write($"mpv-crop: VO 自动裁剪 → {(value ? "开" : "关")}");
                 }
                 catch (Exception ex)
                 {
@@ -1556,7 +1565,8 @@ public sealed partial class MpvStageBackend : IDisposable
         // 改由 MpvStageBackend 的应用层探针 + video-crop 接。
         if (UseMpvAutoCropForCurrent)
         {
-            options.Set("video-auto-crop", "yes");
+            // 显式写 no，避免自定义 libmpv 的默认值/上一次会话状态让关闭不彻底。
+            options.Set("video-auto-crop", _autoCropEnabled ? "yes" : "no");
         }
 
         // mpv 自己发 HTTP（不经 HttpRangeStream），媒体范畴勾上时单独给它挂代理。
@@ -1751,7 +1761,8 @@ public sealed partial class MpvStageBackend : IDisposable
             return;
         }
 
-        bool useNative = UseMpvAutoCropForCurrent;
+        // 用户把“去除黑边”关掉时，切超分档也不能把 native 自动裁剪重新打开。
+        bool useNative = UseMpvAutoCropForCurrent && _autoCropEnabled;
         try
         {
             _client.SetPropertyString("video-auto-crop", useNative ? "yes" : "no");

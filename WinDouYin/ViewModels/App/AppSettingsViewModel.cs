@@ -12,6 +12,7 @@ using Windows.UI;
 using CommunityToolkit.Mvvm.ComponentModel;
 using WinDouYin.Models;
 using WinDouYin.Service;
+using WinDouYin.Controls;
 
 namespace WinDouYin.ViewModels;
 
@@ -928,6 +929,12 @@ public partial class AppSettingsViewModel : ObservableObject
     /// <summary>自动去除视频内置黑边：改它即防抖落盘，舞台按新值开关探针。</summary>
     [ObservableProperty]
     public partial bool AutoCropBlackBars { get; set; } = true;
+
+    partial void OnAutoCropBlackBarsChanged(bool value)
+    {
+        // 池位/懒建会话可能在舞台还没接上时创建，先更新后端默认值。
+        MpvStageBackend.AutoCropPreference = value;
+    }
 
     /// <summary>
     /// 视频超分档：<c>Off</c> / <c>Auto</c> / <c>Shader</c> / <c>Anime4K-Efficiency</c> /

@@ -104,6 +104,7 @@ public sealed class StagePlayer
     private bool _stageVideoSuperResolution;
     private string _videoSuperResolution = VideoSuperResolutions.OffTag;
     private string _videoSuperResolutionScale = VideoSuperResolutions.CurrentScaleTag;
+    private bool _autoCropEnabled = MpvStageBackend.AutoCropPreference;
 
     /// <summary>硬解档那枚真正的 WinRT 播放器；MediaPlayerElement 只认它。</summary>
     public MediaPlayer Mf { get; } = new();
@@ -215,6 +216,9 @@ public sealed class StagePlayer
         if (ReferenceEquals(_mpv, backend))
         {
             ApplyMpvState();
+            // 设置可能在两次接管之间才从磁盘加载完：同一枚会话也要补一次全局开关。
+            _autoCropEnabled = MpvStageBackend.AutoCropPreference;
+            _mpv.AutoCropEnabled = _autoCropEnabled;
             return;
         }
 
@@ -228,6 +232,9 @@ public sealed class StagePlayer
 
         // 接上之前已经挂在门面上的音量/音轨/解码档，一律在这个会话上补一遍。
         ApplyMpvState();
+        // 设置可能在后端创建后才从磁盘加载完；以全局偏好为准，避免 StagePlayer 的旧字段值把开关又打开。
+        _autoCropEnabled = MpvStageBackend.AutoCropPreference;
+        _mpv.AutoCropEnabled = _autoCropEnabled;
         if (_stageVideoSuperResolution)
         {
             _mpv.SetVideoSuperResolution(_videoSuperResolution);
@@ -318,7 +325,7 @@ public sealed class StagePlayer
 
         try
         {
-            var backend = new MpvStageBackend(_ui, _stageVideoSuperResolution);
+            var backend = new MpvStageBackend(_ui, _stageVideoSuperResolution, MpvStageBackend.AutoCropPreference);
             AttachMpv(backend, owned);
             MfLog.Write("stage: mpv 后端就绪 · libmpv " + MpvClient.LoadedLibraryPath);
             return true;
@@ -540,6 +547,14 @@ public sealed class StagePlayer
         {
             _mpv?.SetVideoSuperResolution(_videoSuperResolution);
         }
+    }
+
+    /// <summary>设置页改自动去黑边：会话还没建时先记着，建/接会话时补应用。</summary>
+    public void SetAutoCropEnabled(bool enabled)
+    {
+        _autoCropEnabled = enabled;
+        MpvStageBackend.AutoCropPreference = enabled;
+        _mpv?.AutoCropEnabled = enabled;
     }
 
     /// <summary>设置页改 VSR 倍率：Auto 由舞台按窗口稳定逻辑处理，1.5/2 固定。</summary>
