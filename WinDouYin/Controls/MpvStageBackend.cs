@@ -58,9 +58,7 @@ public sealed partial class MpvStageBackend : IDisposable
     private sealed record PendingLoad(string Url, double StartSeconds, StagePlayIntent Intent, bool ForceReload);
     private bool _audioEnabled = true;
     private string _videoSuperResolution = VideoSuperResolutions.OffTag;
-#if !HAS_UNO
     private bool _videoSuperResolutionApplied;
-#endif
 
     // ── 自动去黑边：每条会话一套检测器；缓存按 itemId/去参 URL 存归一化比例 ──
     private readonly VideoBorderDetector _borderDetector = new()
@@ -77,8 +75,12 @@ public sealed partial class MpvStageBackend : IDisposable
     private bool _hasPendingCrop;
     private int _probeRequests;
     private long _probeStartedTick;
+    private readonly object _probeAnalyzeGate = new();
+    private volatile bool _probeFinished;
+    private int _probeDecisionQueued;
     private bool _cropAppliedForGeneration;
     private VideoCrop? _appliedCrop;
+    private bool _vsrProbeSuspended;
 
     /// <summary>本次装载已经为重解码报错重建过几次音轨（见 <see cref="OnMpvLog"/>）。</summary>
     private int _audioRecoveries;
@@ -146,9 +148,13 @@ public sealed partial class MpvStageBackend : IDisposable
         {
             MfLog.Write("mpv-crop: D3D11 presenter GPU 裁剪模式（VO 探针与应用层探针关闭）");
         }
-        else if (UseMpvAutoCrop)
+        else if (UseMpvAutoCropForCurrent)
         {
             MfLog.Write("mpv-crop: VO 自动裁剪模式（video-auto-crop=yes，应用层探针关闭）");
+        }
+        else if (UseMpvAutoCrop && _videoSuperResolution != VideoSuperResolutions.OffTag)
+        {
+            MfLog.Write("mpv-crop: 超分会话用应用层探针（VO 自动裁剪关闭，避免 VSR 改变帧尺寸后探针失效）");
         }
     }
 
@@ -181,7 +187,7 @@ public sealed partial class MpvStageBackend : IDisposable
                     : "mpv-crop: D3D11 presenter GPU 裁剪关闭");
                 return;
             }
-            if (UseMpvAutoCrop)
+            if (UseMpvAutoCropForCurrent)
             {
                 // 自定义 libmpv 的 VO 层自动裁剪：应用层不再跑小帧探针。
                 try
@@ -233,6 +239,40 @@ public sealed partial class MpvStageBackend : IDisposable
 #else
         Environment.GetEnvironmentVariable("WDY_GPU_PRESENTER_CROP") == "1";
 #endif
+
+    /// <summary>
+    /// 当前会话能否用 native VO 自动裁剪。实测 VSR（vf=d3d11vpp）会把
+    /// 帧尺寸改成 2x，native 探针在竖屏带黑边素材上会先采到几个候选、随后
+    /// 全部失效并最终 apply 全画幅；超分会话改走应用层 VideoBorderDetector +
+    /// video-crop，避免“开超分后不裁”。
+    /// </summary>
+    private bool UseMpvAutoCropForCurrent =>
+        UseMpvAutoCrop && !UsePresenterGpuCrop &&
+        _videoSuperResolution == VideoSuperResolutions.OffTag;
+
+    /// <summary>
+    /// 当前超分档是否走 d3d11vpp（NVIDIA/Intel VSR）。这条链固定 scale=2；
+    /// 有裁剪时 crop 前移到 vf 链（先裁后超分），不再走输出阶段的 video-crop。
+    /// </summary>
+    private bool IsVsrActive =>
+        _videoSuperResolution != VideoSuperResolutions.OffTag &&
+        VideoSuperResolutions.Resolve(_videoSuperResolution) is VideoSuperResolutions.NvidiaTag
+            or VideoSuperResolutions.IntelTag;
+
+    /// <summary>
+    /// VSR 的滤镜链。crop 是 <b>源坐标</b>；有裁剪时把 crop 放在 d3d11vpp 前面，
+    /// 让驱动级超分只处理裁后的内容（先裁后超分），而不是先放大整帧再裁掉黑边。
+    /// </summary>
+    private string BuildVsrFilterChain(VideoCrop? crop)
+    {
+        string mode = VideoSuperResolutions.Resolve(_videoSuperResolution) is VideoSuperResolutions.NvidiaTag
+            ? "nvidia"
+            : "intel";
+        string vsr = $"@vsr:d3d11vpp=scale=2:scaling-mode={mode}";
+        return crop is { } c && !c.IsEmpty
+            ? $"@pre:crop={c.Width}:{c.Height}:{c.X}:{c.Y},{vsr}"
+            : vsr;
+    }
 
     public void AttachAngleSink(MpvAnglePresenter? presenter)
     {
@@ -1005,7 +1045,7 @@ public sealed partial class MpvStageBackend : IDisposable
 
     private void BeginAutoCropProbeIfNeeded()
     {
-        if (UseMpvAutoCrop || UsePresenterGpuCrop)
+        if (UseMpvAutoCropForCurrent || UsePresenterGpuCrop)
         {
             return;
         }
@@ -1027,10 +1067,30 @@ public sealed partial class MpvStageBackend : IDisposable
             return;
         }
 
+        // VSR 会把整帧先放大；检测器要拿 VSR 之前的源帧判断黑边。
+        // 只在这轮 6 个探针帧期间临时摘掉 VSR，拿到裁剪框后立刻按
+        // 先裁后超分链恢复（见 ApplyVideoCrop / StopProbeTimer）。
+        if (IsVsrActive)
+        {
+            try
+            {
+                _client.Command("vf", "set", string.Empty);
+                _vsrProbeSuspended = true;
+                MfLog.Write("mpv-crop: 源帧采样临时关闭 VSR");
+            }
+            catch (Exception ex)
+            {
+                MfLog.Write("mpv-crop: 源帧采样关 VSR 失败 · " + ex.GetType().Name + " · " + ex.Message);
+            }
+        }
+
         _probeRequests = 0;
         _probeStartedTick = Environment.TickCount64;
+        _probeFinished = false;
         _probeTimer = _ui.CreateTimer();
-        _probeTimer.Interval = TimeSpan.FromMilliseconds(100);
+        // 探针只取开播初期几帧；50ms 一拍比 100ms 少一半起播等待，
+        // 仍高于 30fps 的新帧间隔，不会在同一帧上重复采样。
+        _probeTimer.Interval = TimeSpan.FromMilliseconds(50);
         _probeTimer.IsRepeating = true;
         _probeTimer.Tick += (_, _) => OnProbeTick();
         _probeTimer.Start();
@@ -1047,7 +1107,19 @@ public sealed partial class MpvStageBackend : IDisposable
 
         if (_borderDetector.HasDecision)
         {
-            StopProbeTimer();
+            // 分析已在线程池算出结论：直接按这个结论收口，不能只停表，
+            // 否则默认 StopProbeTimer 会先恢复整帧 VSR，再被队列里的
+            // 最终裁后链覆盖，又多一次大纹理重建。
+            VideoBorderDecision? decided = _borderDetector.Decision;
+            if (decided is { } final)
+            {
+                FinishAutoCrop(final);
+            }
+            else
+            {
+                StopProbeTimer();
+            }
+
             return;
         }
 
@@ -1065,33 +1137,79 @@ public sealed partial class MpvStageBackend : IDisposable
 
     private void OnProbeFrameReady(VideoProbeFrame frame)
     {
-        if (_disposed || !_autoCropEnabled || _borderDetector.HasDecision
+        if (_disposed || !_autoCropEnabled || _probeFinished
             || frame.Generation != _client.Generation)
         {
             return;
         }
 
-        VideoBorderDecision? decision = _borderDetector.Accept(frame);
-        if (decision is { Status: not VideoBorderStatus.Pending } final)
+        // 1024 长边的四边扫描放在线程池：探针帧回调原本在 UI 线程，
+        // 6 帧逐像素分析会和舞台出画抢同一个线程，起播时看起来就是一拍卡顿。
+        _ = Task.Run(() =>
         {
-            FinishAutoCrop(final);
-        }
+            if (_disposed || !_autoCropEnabled || _probeFinished
+                || frame.Generation != _client.Generation)
+            {
+                return;
+            }
+
+            VideoBorderDecision? decision;
+            lock (_probeAnalyzeGate)
+            {
+                if (_probeFinished)
+                {
+                    return;
+                }
+
+                decision = _borderDetector.Accept(frame);
+            }
+
+            if (decision is { Status: not VideoBorderStatus.Pending } final
+                && !_probeFinished
+                && Interlocked.Exchange(ref _probeDecisionQueued, 1) == 0)
+            {
+                _ui.TryEnqueue(() => FinishAutoCrop(final));
+            }
+        });
     }
 
     private void FinishAutoCrop(VideoBorderDecision decision)
     {
-        StopProbeTimer();
-        if (!_autoCropEnabled)
+        if (_probeFinished)
         {
             return;
         }
 
+        _probeFinished = true;
+        _probeDecisionQueued = 0;
+        long probeMs = _probeStartedTick > 0
+            ? Environment.TickCount64 - _probeStartedTick
+            : 0;
+        MfLog.Write($"mpv-crop: 采样结束 {probeMs}ms · {decision.Status} · 样本 {decision.Samples} · {_autoCropKey}");
+
+        // 检测结束时不要先恢复整帧 VSR 再裁：那会让 mpv 配置一次
+        // 整帧 VSR（1440x2574 -> 2880x5148），随后又切裁后 VSR
+        // （2880x1616），多了一次大纹理重建。这里只停止探针，最终链由
+        // 下面的分支一次提交：有黑边直接上裁后 VSR，无黑边才恢复整帧。
+        StopProbeTimer(restoreVsr: false);
+        if (!_autoCropEnabled)
+        {
+            RestoreVsrAfterProbe();
+            return;
+        }
+
+        bool wasVsrSuspended = _vsrProbeSuspended;
         MpvSnapshot snapshot = _client.Snapshot;
         switch (decision.Status)
         {
             case VideoBorderStatus.Cropped when decision.Crop is { } crop:
                 MfLog.Write($"mpv-crop: 判定裁边 {crop} · 样本 {decision.Samples} · {_autoCropKey}");
                 ApplyVideoCrop(crop);
+                _vsrProbeSuspended = false;
+                if (wasVsrSuspended && IsVsrActive)
+                {
+                    MfLog.Write("mpv-crop: 源帧采样结束，直接提交裁后 VSR（跳过整帧 VSR）");
+                }
                 if (snapshot.VideoWidth > 0 && snapshot.VideoHeight > 0 && _autoCropKey.Length > 0)
                 {
                     AutoCropCache[_autoCropKey] = VideoCropRatio.FromCrop(crop, snapshot.VideoWidth, snapshot.VideoHeight);
@@ -1106,18 +1224,52 @@ public sealed partial class MpvStageBackend : IDisposable
                 }
 
                 MfLog.Write($"mpv-crop: 判定无黑边 · 样本 {decision.Samples} · {_autoCropKey}");
+                RestoreVsrAfterProbe();
                 break;
 
             default:
                 MfLog.Write($"mpv-crop: 放弃（{decision.Reason}）· 样本 {decision.Samples} · {_autoCropKey}");
+                RestoreVsrAfterProbe();
                 break;
         }
     }
 
     private void ApplyVideoCrop(VideoCrop crop)
     {
-        if (_appliedCrop == crop)
+        if (_appliedCrop == crop && (!IsVsrActive || _videoSuperResolutionApplied))
         {
+            return;
+        }
+
+        if (IsVsrActive)
+        {
+            // 先裁后超分：crop 放在 d3d11vpp 前面，VSR 只处理裁后的内容。
+            // video-crop 是 VO 输出阶段的第二道裁剪，必须先清掉，否则它会
+            // 盖住滤镜链里 crop 的结果。
+            string chain = BuildVsrFilterChain(crop);
+            try
+            {
+                _client.SetPropertyString("video-crop", string.Empty);
+                _client.SetPropertyString("vf", chain);
+                _appliedCrop = crop;
+                _vsrProbeSuspended = false;
+                _videoSuperResolutionApplied = true;
+                _anglePresenter?.RequestRedraw();
+                MfLog.Write($"mpv-crop: 应用（先裁后超分） {crop} → vf={chain}");
+            }
+            catch (Exception ex)
+            {
+                // 某些片源的 crop 尺寸/帧格式会让 vf 重建失败；这时绝不能把
+                // VSR 留空（用户看到的就是“裁剪后没有超分”）。回退整帧 VSR，
+                // 宁可暂时保留黑边，也不要把超分功能丢掉。
+                MfLog.Write("mpv-crop: 先裁后超分失败，回退整帧 VSR · " + ex.GetType().Name + " · " + ex.Message);
+                _appliedCrop = null;
+                _vsrProbeSuspended = false;
+                _videoSuperResolutionApplied = false;
+                TrySetVsrChain(BuildVsrFilterChain(null), "回退整帧 VSR");
+                _anglePresenter?.RequestRedraw();
+            }
+
             return;
         }
 
@@ -1134,6 +1286,23 @@ public sealed partial class MpvStageBackend : IDisposable
         }
     }
 
+    private bool TrySetVsrChain(string chain, string label)
+    {
+        try
+        {
+            _client.SetPropertyString("vf", chain);
+            _videoSuperResolutionApplied = true;
+            MfLog.Write($"mpv-crop: {label} 成功 · vf={chain}");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _videoSuperResolutionApplied = false;
+            MfLog.Write($"mpv-crop: {label} 失败 · " + ex.GetType().Name + " · " + ex.Message);
+            return false;
+        }
+    }
+
     private void ClearVideoCrop()
     {
         if (_appliedCrop is null)
@@ -1144,6 +1313,10 @@ public sealed partial class MpvStageBackend : IDisposable
         try
         {
             _client.SetPropertyString("video-crop", string.Empty);
+            if (IsVsrActive && !TrySetVsrChain(BuildVsrFilterChain(null), "恢复 VSR 整帧链"))
+            {
+                MfLog.Write("mpv-crop: 清除后 VSR 恢复失败");
+            }
         }
         catch (Exception ex)
         {
@@ -1154,16 +1327,70 @@ public sealed partial class MpvStageBackend : IDisposable
         _anglePresenter?.RequestRedraw();
     }
 
-    private void StopProbeTimer()
+    private void StopProbeTimer(bool restoreVsr = true)
     {
         _probeTimer?.Stop();
         _probeTimer = null;
+
+        if (restoreVsr)
+        {
+            RestoreVsrAfterProbe();
+        }
+    }
+
+    /// <summary>
+    /// 源帧探针期间 VSR 被临时摘掉；只有本轮结论是“无黑边/放弃”时才
+    /// 恢复整帧 VSR。有黑边的路径由 ApplyVideoCrop 直接提交裁后 VSR。
+    /// </summary>
+    private void RestoreVsrAfterProbe()
+    {
+        if (!_vsrProbeSuspended)
+        {
+            return;
+        }
+
+        _vsrProbeSuspended = false;
+        if (!IsVsrActive)
+        {
+            return;
+        }
+
+        TrySetVsrChain(BuildVsrFilterChain(null), "源帧采样结束，恢复 VSR 整帧链");
     }
 
     private static string CacheKeyOf(string url)
     {
+        // 抖音播放地址的 query 里有 video_id；只拿 ? 前面的路径会把所有视频
+        // 归成同一个 https://www.douyin.com/aweme/v1/play/ —— 上一条视频的
+        // 裁边比例会命中到下一条（实测把 576x1030 的上下黑边视频误命中成
+        // 1024x558 的比例，最终只裁掉顶部 32px）。优先用 video_id/item_id，
+        // 没有稳定字段时退回完整 URL，宁可多探测一次也不跨视频复用。
         int query = url.IndexOf('?', StringComparison.Ordinal);
-        return query > 0 ? url[..query] : url;
+        if (query < 0 || query + 1 >= url.Length)
+        {
+            return url;
+        }
+
+        foreach (string pair in url[(query + 1)..].Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int eq = pair.IndexOf('=', StringComparison.Ordinal);
+            if (eq <= 0)
+            {
+                continue;
+            }
+
+            string key = pair[..eq];
+            if (key is "video_id" or "item_id" or "aweme_id")
+            {
+                string value = Uri.UnescapeDataString(pair[(eq + 1)..]);
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    return value;
+                }
+            }
+        }
+
+        return url;
     }
 
     // ── 选项与清理 ──────────────────────────────────────────────────────────
@@ -1198,7 +1425,9 @@ public sealed partial class MpvStageBackend : IDisposable
             .Set("demuxer-max-back-bytes", "8MiB");
 
         // 自定义 libmpv 才有 video-auto-crop；用环境变量隔离，旧包默认不进这条路。
-        if (UseMpvAutoCrop && !UsePresenterGpuCrop)
+        // 超分会话不用 native 自动裁剪（VSR 改变帧尺寸后 native probe 会失效），
+        // 改由 MpvStageBackend 的应用层探针 + video-crop 接。
+        if (UseMpvAutoCropForCurrent)
         {
             options.Set("video-auto-crop", "yes");
         }
@@ -1234,9 +1463,10 @@ public sealed partial class MpvStageBackend : IDisposable
         if (effective is VideoSuperResolutions.NvidiaTag or VideoSuperResolutions.IntelTag)
         {
             string mode = effective == VideoSuperResolutions.NvidiaTag ? "nvidia" : "intel";
-            options.Set("vf", $"d3d11vpp=scale=2:scaling-mode={mode}");
+            string chain = BuildVsrFilterChain(null);
+            options.Set("vf", chain);
             _videoSuperResolutionApplied = true;
-            MfLog.Write($"mpv: 超分装配 VSR · vf=d3d11vpp=scale=2:scaling-mode={mode}");
+            MfLog.Write($"mpv: 超分装配 VSR · vf={chain}");
             return;
         }
 
@@ -1313,11 +1543,15 @@ public sealed partial class MpvStageBackend : IDisposable
             int vfClear = _client.Command("vf", "set", string.Empty);
             int glslClear = _client.Command("change-list", "glsl-shaders", "clr", string.Empty);
             _videoSuperResolutionApplied = false;
+            // 离开 VSR 时 _appliedCrop 还是旧 VSR 的源坐标；清掉这个缓存，
+            // 否则切到 FSR/Anime4K 后 ApplyVideoCrop 会因相同 crop 早退，
+            // 着色器链下没有裁剪，黑边会回来。
+            ClearVideoCrop();
 
             if (after is VideoSuperResolutions.NvidiaTag or VideoSuperResolutions.IntelTag)
             {
                 string mode = after == VideoSuperResolutions.NvidiaTag ? "nvidia" : "intel";
-                int rc = _client.Command("vf", "set", $"@vsr:d3d11vpp=scale=2:scaling-mode={mode}");
+                int rc = _client.Command("vf", "set", BuildVsrFilterChain(_appliedCrop));
                 _videoSuperResolutionApplied = rc >= 0;
                 MfLog.Write($"mpv: 超分 → VSR({mode}) · rc={rc} · vf={_client.GetPropertyString("vf") ?? "?"}");
             }
@@ -1356,12 +1590,53 @@ public sealed partial class MpvStageBackend : IDisposable
             {
                 MfLog.Write($"mpv: 超分 → 关闭 · vfClear={vfClear} glslClear={glslClear}");
             }
+
+            SyncAutoCropModeForVideoSuperResolution();
         }
         catch (Exception ex)
         {
             MfLog.Write("mpv: 超分切换抛了 " + ex.GetType().Name + " · " + ex.Message);
         }
 #endif
+    }
+
+    /// <summary>
+    /// 超分档变化后切换自动裁剪来源：VSR/着色器会话走应用层小帧探针，
+    /// 关掉超分再回到 native VO 自动裁剪。已经在放的文件立即重开一轮检测。
+    /// </summary>
+    private void SyncAutoCropModeForVideoSuperResolution()
+    {
+        if (!UseMpvAutoCrop || UsePresenterGpuCrop)
+        {
+            return;
+        }
+
+        bool useNative = UseMpvAutoCropForCurrent;
+        try
+        {
+            _client.SetPropertyString("video-auto-crop", useNative ? "yes" : "no");
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("mpv-crop: 切换超分/自动裁剪组合失败 · " + ex.GetType().Name + " · " + ex.Message);
+            return;
+        }
+
+        StopProbeTimer();
+        _borderDetector.Reset();
+        _hasPendingCrop = false;
+        _pendingCropRatio = null;
+        _cropAppliedForGeneration = false;
+        if (useNative)
+        {
+            // 从应用层 video-crop 切回 native 自动裁剪时，先把手动 crop 清掉；
+            // apply_video_crop() 对 manual crop 优先，残留会把 native 结果盖住。
+            ClearVideoCrop();
+        }
+        else if (_autoCropEnabled && _anglePresenter is { HasPresentedFrame: true })
+        {
+            BeginAutoCropProbeIfNeeded();
+        }
     }
 
     /// <summary>日志只留媒体代号：签名查询串不进日志。</summary>

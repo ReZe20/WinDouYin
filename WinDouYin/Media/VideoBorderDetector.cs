@@ -288,6 +288,29 @@ public sealed class VideoBorderDetector
             topPx = bottomPx = symmetric;
         }
 
+        // VSR 会先把整帧（含黑边）做驱动级放大，放大后的黑区常带一点噪声/纹理；
+        // 单边扫描会把靠近底部那几十行误判成“还有画面”（实测 576x1030 的上下
+        // 黑边视频只报出 Top=352、Bottom=33，裁完仍留下半屏黑）。这类上下黑边
+        // 片源通常是对称的：一边很大、另一边不到三分之一，且按大边对称后正好
+        // 是标准画幅时，把两边对齐。
+        int contentWidth = first.SourceWidth - leftPx - rightPx;
+        if (topPx > minEdgeY && bottomPx < topPx / 3)
+        {
+            int symmetricHeight = first.SourceHeight - topPx * 2;
+            if (symmetricHeight > 0 && IsStandardAspect(contentWidth, symmetricHeight))
+            {
+                bottomPx = topPx;
+            }
+        }
+        else if (bottomPx > minEdgeY && topPx < bottomPx / 3)
+        {
+            int symmetricHeight = first.SourceHeight - bottomPx * 2;
+            if (symmetricHeight > 0 && IsStandardAspect(contentWidth, symmetricHeight))
+            {
+                topPx = bottomPx;
+            }
+        }
+
         int cropW = first.SourceWidth - leftPx - rightPx;
         int cropH = first.SourceHeight - topPx - bottomPx;
 

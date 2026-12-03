@@ -344,6 +344,7 @@ public sealed partial class MpvAnglePresenter : Grid
         /// </summary>
         private volatile bool _renderEnabled = true;
         private int _presentCount;
+        private long _firstPresentTick;
 
         /// <summary>上一帧提交的时刻：用来量两次 Present 之间异常长的那一段。</summary>
         private long _lastPresentTick;
@@ -907,6 +908,7 @@ public sealed partial class MpvAnglePresenter : Grid
         // 这里清零会把刚量到的有效尺寸丢掉，结果新会话永远等不到第二次 SizeChanged。
         _matrixScale = default;
         _presentCount = 0;
+        _firstPresentTick = 0;
         _lastPresentTick = 0;
         Interlocked.Exchange(ref _presentedGeneration, 0);
         _redrawPending = true;
@@ -1485,13 +1487,16 @@ public sealed partial class MpvAnglePresenter : Grid
             {
                 glBindFramebuffer(GL_FRAMEBUFFER, _probeFbo);
                 glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, native);
-                byte[] raw = new byte[stride * height];
-                Marshal.Copy(native, raw, 0, raw.Length);
-
-                byte[] pixels = new byte[raw.Length];
-                for (int y = 0; y < height; y++)
+                // GL 原点在左下，检测器按顶左扫描；直接在同一个数组里翻行，
+                // 避免每张探针再多分配/复制一份整帧（1024 长边时约 4MB）。
+                byte[] pixels = new byte[stride * height];
+                Marshal.Copy(native, pixels, 0, pixels.Length);
+                byte[] row = new byte[stride];
+                for (int top = 0, bottom = height - 1; top < bottom; top++, bottom--)
                 {
-                    Buffer.BlockCopy(raw, (height - 1 - y) * stride, pixels, y * stride, stride);
+                    Buffer.BlockCopy(pixels, top * stride, row, 0, stride);
+                    Buffer.BlockCopy(pixels, bottom * stride, pixels, top * stride, stride);
+                    Buffer.BlockCopy(row, 0, pixels, bottom * stride, stride);
                 }
 
                 MpvSnapshot snapshot = _client?.Snapshot ?? MpvSnapshot.Empty;
@@ -2033,11 +2038,16 @@ public sealed partial class MpvAnglePresenter : Grid
             Interlocked.Exchange(ref _presentedGeneration, generation);
             _redrawPending = false;   // 目标重建后欠的那一帧已经补上了
             _presentCount++;
+            long nowTick = Environment.TickCount64;
+            if (_presentCount == 1)
+            {
+                _firstPresentTick = nowTick;
+            }
+
             _lastPresentFresh = updated;   // 揭幕判据只认这一种“新内容帧”
 
             // 正常 60Hz 是 16ms 一帧；超过 80ms 就是肉眼可见的一顿。
             // 记下来和 mf.log 里换台/预载的时间线对齐，不要拿猜测代替这一行。
-            long nowTick = Environment.TickCount64;
             if (_lastPresentTick != 0 && nowTick - _lastPresentTick >= 80)
             {
                 Log($"mpv-angle: 出画卡顿 {nowTick - _lastPresentTick}ms（第 {_presentCount} 帧 · 代次 {generation}）");
@@ -2076,7 +2086,9 @@ public sealed partial class MpvAnglePresenter : Grid
             }
             else if (_presentCount == 120)
             {
-                Log($"mpv-angle: 已 Present {_presentCount} 帧 · hwdec={_hwdecLabel}");
+                long elapsedMs = _firstPresentTick > 0 ? nowTick - _firstPresentTick : 0;
+                string fps = elapsedMs > 0 ? $" · 首 {_presentCount} 帧 {elapsedMs}ms · {(_presentCount - 1) * 1000.0 / elapsedMs:F1}fps" : string.Empty;
+                Log($"mpv-angle: 已 Present {_presentCount} 帧 · hwdec={_hwdecLabel}{fps}");
             }
         }
         catch (Exception ex)
