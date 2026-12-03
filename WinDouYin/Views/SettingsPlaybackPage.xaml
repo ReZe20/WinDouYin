@@ -4,6 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:conv="using:WinDouYin.Converters"
     xmlns:root="using:WinDouYin"
     xmlns:stage="using:WinDouYin.Controls"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -15,6 +16,7 @@
 
 
     <Page.Resources>
+        <conv:InverseBoolConverter x:Key="InverseBool" />
         <!-- 展开区里的一格：缩略图 + 档名，整块可点，语义上就是一枚单选（不画箭头、不套卡片）。
              选中环与角标由模板自己画：CheckStates 里两条 DoubleAnimation 切两层的不透明度——
              Storyboard 里放 {ThemeResource} 的 ObjectAnimation 不保险（主题画刷要在运行时再解析一次），
@@ -1181,32 +1183,50 @@
 
             <!-- 视频超分：只挂主舞台。Auto 在 RTX 显卡上走驱动 VSR，其余显卡走随包的 FSR 着色器。
                  下拉项的显示名来自 VideoSuperResolutions.ChoicesForGpu()，没有 RTX 时不摆 Nvidia 那档。 -->
-            <controls:SettingsCard x:Name="VideoSuperResolutionCard"
-                                   x:Uid="Settings_VideoSuperResolution">
-                <controls:SettingsCard.HeaderIcon>
+            <controls:SettingsExpander x:Name="VideoSuperResolutionCard"
+                                       x:Uid="Settings_VideoSuperResolution">
+                <controls:SettingsExpander.HeaderIcon>
                     <FontIcon Glyph="&#xE91B;" />
-                </controls:SettingsCard.HeaderIcon>
-                <StackPanel Orientation="Horizontal"
-                            Spacing="6"
-                            VerticalAlignment="Center">
-                    <FontIcon Glyph="&#xE7BA;"
-                              FontSize="16"
-                              VerticalAlignment="Center"
-                              Foreground="{ThemeResource SystemFillColorCriticalBrush}"
-                              ToolTipService.ToolTip="{x:Bind ViewModel.AppSettingsVM.VideoSuperResolutionWarning, Mode=OneWay}"
-                              Visibility="{x:Bind ViewModel.AppSettingsVM.VideoSuperResolutionWarningVisibility, Mode=OneWay}" />
-                    <ComboBox x:Name="VideoSuperResolutionComboBox"
-                              MinWidth="190"
-                              ItemsSource="{x:Bind ViewModel.AppSettingsVM.VideoSuperResolutionOptions}"
-                              SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedVideoSuperResolution, Mode=TwoWay}">
-                        <ComboBox.ItemTemplate>
-                            <DataTemplate x:DataType="root:VideoSuperResolutionMode">
-                                <TextBlock Text="{x:Bind DisplayName}" />
-                            </DataTemplate>
-                        </ComboBox.ItemTemplate>
-                    </ComboBox>
-                </StackPanel>
-            </controls:SettingsCard>
+                </controls:SettingsExpander.HeaderIcon>
+                <controls:SettingsExpander.Items>
+                    <controls:SettingsCard x:Name="VideoSuperResolutionModeCard"
+                                           x:Uid="Settings_VideoSuperResolutionMode">
+                        <StackPanel Orientation="Horizontal"
+                                    Spacing="6"
+                                    VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE7BA;"
+                                      FontSize="16"
+                                      VerticalAlignment="Center"
+                                      Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                      ToolTipService.ToolTip="{x:Bind ViewModel.AppSettingsVM.VideoSuperResolutionWarning, Mode=OneWay}"
+                                      Visibility="{x:Bind ViewModel.AppSettingsVM.VideoSuperResolutionWarningVisibility, Mode=OneWay}" />
+                            <ComboBox x:Name="VideoSuperResolutionComboBox"
+                                      Width="190"
+                                      ItemsSource="{x:Bind ViewModel.AppSettingsVM.VideoSuperResolutionOptions}"
+                                      SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedVideoSuperResolution, Mode=TwoWay}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="root:VideoSuperResolutionMode">
+                                        <TextBlock Text="{x:Bind DisplayName}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+                    </controls:SettingsCard>
+                    <controls:SettingsCard x:Name="VideoSuperResolutionScaleCard"
+                                           x:Uid="Settings_VideoSuperResolutionScale">
+                        <ComboBox x:Name="VideoSuperResolutionScaleComboBox"
+                                  Width="150"
+                                  ItemsSource="{x:Bind ViewModel.AppSettingsVM.VideoSuperResolutionScaleOptions}"
+                                  SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedVideoSuperResolutionScale, Mode=TwoWay}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="root:VideoSuperResolutionScale">
+                                    <TextBlock Text="{x:Bind DisplayName}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </controls:SettingsCard>
+                </controls:SettingsExpander.Items>
+            </controls:SettingsExpander>
 
             <controls:SettingsCard x:Name="AutoCropBlackBarsCard"
                                    x:Uid="Settings_AutoCropBlackBars">

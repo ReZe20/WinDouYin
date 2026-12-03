@@ -103,6 +103,7 @@ public sealed class StagePlayer
     private double _volume = 1;
     private bool _stageVideoSuperResolution;
     private string _videoSuperResolution = VideoSuperResolutions.OffTag;
+    private string _videoSuperResolutionScale = VideoSuperResolutions.CurrentScaleTag;
 
     /// <summary>硬解档那枚真正的 WinRT 播放器；MediaPlayerElement 只认它。</summary>
     public MediaPlayer Mf { get; } = new();
@@ -230,6 +231,7 @@ public sealed class StagePlayer
         if (_stageVideoSuperResolution)
         {
             _mpv.SetVideoSuperResolution(_videoSuperResolution);
+            _mpv.SetVideoSuperResolutionScale(_videoSuperResolutionScale);
         }
 
         // 池里那枚会话可能已经装着同一个文件（暖槽）：把门面的“有源”账接回来。
@@ -537,6 +539,16 @@ public sealed class StagePlayer
         if (_stageVideoSuperResolution)
         {
             _mpv?.SetVideoSuperResolution(_videoSuperResolution);
+        }
+    }
+
+    /// <summary>设置页改 VSR 倍率：Auto 由舞台按窗口稳定逻辑处理，1.5/2 固定。</summary>
+    public void SetVideoSuperResolutionScale(string tag)
+    {
+        _videoSuperResolutionScale = VideoSuperResolutions.NormalizeScale(tag);
+        if (_stageVideoSuperResolution)
+        {
+            _mpv?.SetVideoSuperResolutionScale(_videoSuperResolutionScale);
         }
     }
 

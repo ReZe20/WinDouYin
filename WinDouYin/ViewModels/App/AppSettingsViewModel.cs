@@ -962,6 +962,26 @@ public partial class AppSettingsViewModel : ObservableObject
         }
     }
 
+    /// <summary>VSR 输出倍率：Auto 跟随窗口，1.5/2 固定。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedVideoSuperResolutionScale))]
+    public partial string VideoSuperResolutionScale { get; set; } = VideoSuperResolutions.DefaultScaleTag;
+
+    public ObservableCollection<VideoSuperResolutionScale> VideoSuperResolutionScaleOptions { get; } =
+        [.. VideoSuperResolutions.ScaleChoices];
+
+    public VideoSuperResolutionScale SelectedVideoSuperResolutionScale
+    {
+        get => VideoSuperResolutions.FindScale(VideoSuperResolutionScale);
+        set
+        {
+            if (value is { } scale)
+            {
+                VideoSuperResolutionScale = scale.Tag;
+            }
+        }
+    }
+
     /// <summary>
     /// 设置卡下方那行提示：选了 NVIDIA 档（或 RTX 上的自动档）但驱动里的
     /// 「RTX 视频增强 → 超分辨率」没开时，明确告诉用户会回退 FSR 1.0。
@@ -1042,6 +1062,11 @@ public partial class AppSettingsViewModel : ObservableObject
         {
             VideoSuperResolutionIssueDetected?.Invoke();
         }
+    }
+
+    partial void OnVideoSuperResolutionScaleChanged(string value)
+    {
+        VideoSuperResolutions.CurrentScaleTag = VideoSuperResolutions.NormalizeScale(value);
     }
 
     /// <summary>
@@ -1716,6 +1741,7 @@ public partial class AppSettingsViewModel : ObservableObject
         QualityFallback = QualityFallbacks.Find(settings.QualityFallback).Tag;
         UseHardwareDecoding = settings.UseHardwareDecoding;
         VideoSuperResolution = VideoSuperResolutions.Normalize(settings.VideoSuperResolution);
+        VideoSuperResolutionScale = VideoSuperResolutions.NormalizeScale(settings.VideoSuperResolutionScale);
         AutoCropBlackBars = settings.AutoCropBlackBars;
         CommentsPaneOpen = settings.CommentsPaneOpen;
         AiEnterSends = settings.AiEnterSends;
@@ -1859,6 +1885,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.QualityFallback = QualityFallback;
         settings.UseHardwareDecoding = UseHardwareDecoding;
         settings.VideoSuperResolution = VideoSuperResolution;
+        settings.VideoSuperResolutionScale = VideoSuperResolutionScale;
         settings.AutoCropBlackBars = AutoCropBlackBars;
         settings.CommentsPaneOpen = CommentsPaneOpen;
         settings.AiEnterSends = AiEnterSends;

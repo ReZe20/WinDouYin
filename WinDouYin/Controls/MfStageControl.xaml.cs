@@ -1106,6 +1106,7 @@ public sealed partial class MfStageControl : UserControl
         // 超分只挂主舞台；预览卡/直播的门面不调这一句。
         _player.EnableStageVideoSuperResolution();
         _player.SetVideoSuperResolution(AppSettings().VideoSuperResolution);
+        _player.SetVideoSuperResolutionScale(AppSettings().VideoSuperResolutionScale);
 
         // 播放核现在就建：MediaPlayerElement 不等任何初始化回调，组合它自己管
         Video.SetMediaPlayer(_player.Mf);
@@ -1130,6 +1131,7 @@ public sealed partial class MfStageControl : UserControl
             _player.SetVideoSuperResolution(_standby
                 ? VideoSuperResolutions.OffTag
                 : AppSettings().VideoSuperResolution);
+            _player.SetVideoSuperResolutionScale(AppSettings().VideoSuperResolutionScale);
         };
         Unloaded += (_, _) =>
         {
@@ -15599,6 +15601,10 @@ public sealed partial class MfStageControl : UserControl
             _player.SetVideoSuperResolution(_standby
                 ? VideoSuperResolutions.OffTag
                 : AppSettings().VideoSuperResolution);
+        }
+        else if (e.PropertyName == nameof(ViewModels.AppSettingsViewModel.VideoSuperResolutionScale))
+        {
+            _player.SetVideoSuperResolutionScale(AppSettings().VideoSuperResolutionScale);
         }
         else if (e.PropertyName == nameof(ViewModels.AppSettingsViewModel.QualityFallback))
         {

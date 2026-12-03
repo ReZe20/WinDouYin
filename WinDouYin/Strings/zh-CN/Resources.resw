@@ -715,6 +715,27 @@
   <data name="Settings_VideoSuperResolution.Description" xml:space="preserve">
     <value>提升低分辨率视频的清晰度。自动：NVIDIA RTX 显卡用驱动级超分（需在 NVIDIA 控制面板开启「超分辨率」），Intel Arc 显卡用 Intel 超分，其它显卡用 FSR 1.0；动画内容可单独选 Anime4K。只作用于播放页主画面，预览卡和直播不走。默认关闭。</value>
   </data>
+  <data name="Settings_VideoSuperResolutionMode.Header" xml:space="preserve">
+    <value>超分模式</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionMode.Description" xml:space="preserve">
+    <value>选择超分引擎；自动会在支持的显卡上优先使用驱动级 VSR。</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionScale.Header" xml:space="preserve">
+    <value>缩放倍率</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionScale.Description" xml:space="preserve">
+    <value>自动会按播放窗口稳定后的画口选择 1.5× 或 2×；固定档不随窗口变化。只对 VSR 超分生效。</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionScaleAuto.Text" xml:space="preserve">
+    <value>自动（推荐）</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionScale15.Text" xml:space="preserve">
+    <value>1.5×</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionScale2.Text" xml:space="preserve">
+    <value>2×</value>
+  </data>
   <data name="Settings_VideoSuperResolutionDriverOff" xml:space="preserve">
     <value>NVIDIA 驱动未开启「超分辨率」，VSR 不会生效；当前已回退到 FSR 1.0。请到 NVIDIA App → 系统 → 视频 → 超分辨率 中开启。</value>
   </data>

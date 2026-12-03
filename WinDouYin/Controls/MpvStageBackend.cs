@@ -119,6 +119,7 @@ public sealed partial class MpvStageBackend : IDisposable
         {
             // 主舞台才看这枚设置；预览卡/直播/小窗用默认 Off，别让多枚 mpv 一起跑超分。
             _videoSuperResolution = VideoSuperResolutions.Normalize(VideoSuperResolutions.CurrentPlaybackTag);
+            _vsrScale = VideoSuperResolutions.ResolveScale(VideoSuperResolutions.CurrentScaleTag);
         }
 #if HAS_UNO
         // Linux libmpv 要求 LC_NUMERIC=C；启动后 .NET 可能已重置，建实例前再压一次。
@@ -258,6 +259,9 @@ public sealed partial class MpvStageBackend : IDisposable
     private static bool DynamicVsrScaleEnabled =>
         Environment.GetEnvironmentVariable("WDY_VSR_DYNAMIC_SCALE") != "0";
 
+    private static bool DynamicVsrScaleActive =>
+        DynamicVsrScaleEnabled && VideoSuperResolutions.IsAutoScale(VideoSuperResolutions.CurrentScaleTag);
+
     /// <summary>
     /// 当前会话能否用 native VO 自动裁剪。实测 VSR（vf=d3d11vpp）会把
     /// 帧尺寸改成 2x，native 探针在竖屏带黑边素材上会先采到几个候选、随后
@@ -303,7 +307,7 @@ public sealed partial class MpvStageBackend : IDisposable
         _ = presenter;
         return;
 #else
-        if (!IsVsrActive || !DynamicVsrScaleEnabled || _probeTimer is not null || _vsrProbeSuspended)
+        if (!IsVsrActive || !DynamicVsrScaleActive || _probeTimer is not null || _vsrProbeSuspended)
         {
             return;
         }
@@ -1721,6 +1725,19 @@ public sealed partial class MpvStageBackend : IDisposable
             MfLog.Write("mpv: 超分切换抛了 " + ex.GetType().Name + " · " + ex.Message);
         }
 #endif
+    }
+
+    /// <summary>设置页改 VSR 倍率：固定档立即重挂；Auto 交给窗口稳定逻辑。</summary>
+    public void SetVideoSuperResolutionScale(string tag)
+    {
+        string normalized = VideoSuperResolutions.NormalizeScale(tag);
+        _vsrScale = VideoSuperResolutions.ResolveScale(normalized);
+        if (!IsVsrActive || !_videoSuperResolutionApplied)
+        {
+            return;
+        }
+
+        TrySetVsrChain(BuildVsrFilterChain(_appliedCrop), "设置倍率");
     }
 
     /// <summary>

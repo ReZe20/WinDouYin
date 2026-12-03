@@ -53,6 +53,7 @@ public partial class SettingsViewModel
         nameof(AppSettingsViewModel.QualityFallback),
         nameof(AppSettingsViewModel.UseHardwareDecoding),
         nameof(AppSettingsViewModel.VideoSuperResolution),
+        nameof(AppSettingsViewModel.VideoSuperResolutionScale),
         nameof(AppSettingsViewModel.AiEnterSends),
         nameof(AppSettingsViewModel.McpEnabled),
         nameof(AppSettingsViewModel.ShortcutKeys),

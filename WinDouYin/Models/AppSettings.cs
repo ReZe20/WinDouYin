@@ -334,6 +334,11 @@ public class AppSettings
     public string VideoSuperResolution { get; set; } = VideoSuperResolutions.DefaultTag;
 
     /// <summary>
+    /// VSR 缩放倍率：Auto 跟随窗口稳定后的画口，1.5/2 固定；只对 VSR 生效。
+    /// </summary>
+    public string VideoSuperResolutionScale { get; set; } = VideoSuperResolutions.DefaultScaleTag;
+
+    /// <summary>
     /// 评论面板开合：null = 用户还没手动开/关过，按各入口的默认（消息分享卡展开、其余收起）；
     /// true/false = 用户最后一次手动开/关，跨启动记住并覆盖入口默认。
     /// </summary>

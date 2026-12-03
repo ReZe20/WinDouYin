@@ -59,6 +59,7 @@ public static class SettingsSearchIndex
         new("auto-crop-blackbars", 2, "Settings_AutoCropBlackBars/Header", "Settings_AutoCropBlackBars/Description", "Settings_Playback/Text"),
 #if !HAS_UNO
         new("video-super-resolution", 2, "Settings_VideoSuperResolution/Header", "Settings_VideoSuperResolution/Description", "Settings_Playback/Text"),
+        new("video-super-resolution-scale", 2, "Settings_VideoSuperResolutionScale/Header", "Settings_VideoSuperResolutionScale/Description", "Settings_Playback/Text"),
 #endif
         new("video-cache", 2, "Settings_VideoCache/Header", "Settings_VideoCache/Description", "Settings_Playback/Text"),
         // 消息四枚：发送键 / 自动已读 / 历史搜索条数 / 通知内容

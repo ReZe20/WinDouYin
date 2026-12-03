@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 #if !HAS_UNO
 using Microsoft.Win32;
@@ -15,6 +16,12 @@ namespace WinDouYin;
 public sealed record VideoSuperResolutionMode(string Tag, string TitleKey)
 {
     /// <summary>界面显示名：每次取值都按当前显示语言从 resw 解析。</summary>
+    public string DisplayName => Strings.Get(TitleKey);
+}
+
+/// <summary>VSR 输出倍率的一项；<c>Auto</c> 由窗口稳定后的画口尺寸决定 1.5×/2×。</summary>
+public sealed record VideoSuperResolutionScale(string Tag, string TitleKey)
+{
     public string DisplayName => Strings.Get(TitleKey);
 }
 
@@ -45,8 +52,13 @@ public static class VideoSuperResolutions
     public const string NvidiaTag = "Nvidia";
     public const string IntelTag = "Intel";
 
+    public const string ScaleAutoTag = "Auto";
+    public const string Scale15Tag = "1.5";
+    public const string Scale2Tag = "2";
+
     /// <summary>出厂默认：保持加这枚设置之前的播放行为。</summary>
     public const string DefaultTag = OffTag;
+    public const string DefaultScaleTag = ScaleAutoTag;
 
     private static readonly string ShaderRoot =
         Path.Combine(AppContext.BaseDirectory, "Assets", "Shaders");
@@ -88,6 +100,16 @@ public static class VideoSuperResolutions
 
     /// <summary>当前舞台要用的档；由 AppSettingsViewModel 在加载/改动设置时写入。</summary>
     public static string CurrentPlaybackTag { get; set; } = DefaultTag;
+
+    /// <summary>当前 VSR 倍率档；Auto 跟随窗口尺寸，1.5/2 固定。</summary>
+    public static string CurrentScaleTag { get; set; } = DefaultScaleTag;
+
+    public static readonly IReadOnlyList<VideoSuperResolutionScale> ScaleChoices =
+    [
+        new(ScaleAutoTag, "Settings_VideoSuperResolutionScaleAuto/Text"),
+        new(Scale15Tag, "Settings_VideoSuperResolutionScale15/Text"),
+        new(Scale2Tag, "Settings_VideoSuperResolutionScale2/Text"),
+    ];
 
     /// <summary>检测到的显卡名（找不到时为空串，只用于日志/诊断）。</summary>
     public static string GpuName => _gpuName ??= DetectGpuName();
@@ -262,6 +284,51 @@ public static class VideoSuperResolutions
         }
 
         return Choices[0];
+    }
+
+    public static string NormalizeScale(string? tag)
+    {
+        string want = (tag ?? string.Empty).Trim();
+        if (want == ScaleAutoTag)
+        {
+            return ScaleAutoTag;
+        }
+
+        if (float.TryParse(want, NumberStyles.Float, CultureInfo.InvariantCulture, out float value))
+        {
+            return Math.Clamp(value, 1.5f, 2f).ToString("0.0", CultureInfo.InvariantCulture);
+        }
+
+        return ScaleAutoTag;
+    }
+
+    public static VideoSuperResolutionScale FindScale(string? tag)
+    {
+        string normalized = NormalizeScale(tag);
+        foreach (VideoSuperResolutionScale scale in ScaleChoices)
+        {
+            if (string.Equals(scale.Tag, normalized, StringComparison.Ordinal))
+            {
+                return scale;
+            }
+        }
+
+        return ScaleChoices[0];
+    }
+
+    public static bool IsAutoScale(string? tag) => NormalizeScale(tag) == ScaleAutoTag;
+
+    public static float ResolveScale(string? tag)
+    {
+        string normalized = NormalizeScale(tag);
+        if (normalized == ScaleAutoTag)
+        {
+            return 2f;
+        }
+
+        return float.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out float value)
+            ? Math.Clamp(value, 1.5f, 2f)
+            : 2f;
     }
 
     private static bool HasAdapter(Func<string, bool> match)
