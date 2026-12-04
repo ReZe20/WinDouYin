@@ -2281,6 +2281,8 @@ public sealed partial class UserProfileViewModel : INotifyPropertyChanged
                         requestCursor, CancellationToken.None));
                     cards = page.Items;
                     progress = page.Progress;
+                    // 从这一页点开的视频，舞台按钮一上来就应该亮（跨舞台的会话账）。
+                    Views.VideoPage.MarkWatchLaterInSession(cards.Select(static c => c.Id));
                     nextCursor = page.Cursor;
                     nextHasMore = page.HasMore;
                 }

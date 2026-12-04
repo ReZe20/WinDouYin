@@ -713,6 +713,10 @@ public sealed partial class MfStageControl : UserControl
     /// 所以刻度条那档黄只认这本会话账：跨会话不保留，也不拿没验过的字段名去凑。</summary>
     private static readonly HashSet<string> _collectedVideos = [];
 
+    /// <summary>本会话加入过「稍后再看」的视频 id（静态跨舞台共享）。detail 不带 watch_later_info，
+    /// 服务端也没有「单条在不在」的读接口，所以按钮亮不亮只认这本会话账；跨会话不保留。</summary>
+    private static readonly HashSet<string> _watchLaterVideos = [];
+
     /// <summary>本会话收藏过的合集 id。初始态来自 <c>mix/detail</c> 的 <c>status.is_collected</c>，
     /// 写回执成功也跟着改；面板抬头那枚星只认这一本（静态，跨舞台共享）。</summary>
     private static readonly HashSet<string> _collectedMixes = [];
@@ -2353,6 +2357,21 @@ public sealed partial class MfStageControl : UserControl
         FavoriteGlyph.Glyph = collected ? "\uE735" : "\uE734";            // 星：实心/空心
         FavoriteGlyph.Foreground = new SolidColorBrush(collected ? CollectGold : Microsoft.UI.Colors.White);
         _ = LoadAvatarAsync();
+        SyncWatchLaterIcon();
+    }
+
+    /// <summary>「稍后再看」按钮亮不亮：本会话加过的那条亮品牌红，其余回落到 XAML 那支次要色。</summary>
+    private void SyncWatchLaterIcon()
+    {
+        string id = ItemId ?? string.Empty;
+        if (id.Length > 0 && _watchLaterVideos.Contains(id))
+        {
+            WatchLaterIcon.Foreground = LitBarIconBrush;
+        }
+        else
+        {
+            WatchLaterIcon.ClearValue(IconElement.ForegroundProperty);
+        }
     }
 
     /// <summary>评论页签的文案：带上服务端总评论数；还没取到时只写页签名本身。</summary>
@@ -5335,6 +5354,21 @@ public sealed partial class MfStageControl : UserControl
     public static bool IsLikedInSession(string id) => _likedVideos.Contains(id);
 
     public static bool IsCollectedInSession(string id) => _collectedVideos.Contains(id);
+
+    /// <summary>这条在不在本会话的稍后再看账里（按钮亮灭与外部读取共用）。</summary>
+    public static bool IsWatchLaterInSession(string id) => _watchLaterVideos.Contains(id);
+
+    /// <summary>「稍后再看」列表读回来时把 id 记进本会话账：从那一页点开的视频，按钮一上来就是亮的。</summary>
+    public static void MarkWatchLaterInSession(IEnumerable<string> ids)
+    {
+        foreach (string id in ids)
+        {
+            if (id.Length > 0)
+            {
+                _watchLaterVideos.Add(id);
+            }
+        }
+    }
 
     /// <summary>
     /// 使用账本：按墙钟累计实际播放时长。倍速按实际耗时算；暂停、缓冲、幕外候场都不记。
@@ -9274,10 +9308,9 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
-    /// 加入稍后再看。抖音那边它是一把系统收藏夹（collects/list 里那把椅子），得先读出来再往里头放。
-    /// 这条链今天被 Argus 签名墙挡着：纯 C# 的 a_bogus 在这个端点族不被认（403 Blocked by ArgusSecurityPlugin
-    /// Signature Not Found），写接口另需 path 绑定的 x-tt-session-dtrait。所以点下去把服务端的原话弹在屏上，
-    /// 不装作加成功了；签名那一档解开后这条链就是现成的（见 NativeFeed.WatchLaterAddAsync）。
+    /// 「稍后再看」开关：没加过的这一下加入（watchlater/upsert，action_type=1），
+    /// 已在会话账里的这一下移除（watchlater/remove，remove_type=0）。形状是 2026-12-04
+    /// WebView2 实录逐字对齐的（见 NativeFeed.WatchLaterAddAsync / WatchLaterRemoveAsync）。
     /// </summary>
     private async void OnWatchLaterClick(object sender, RoutedEventArgs e)
     {
@@ -9295,19 +9328,22 @@ public sealed partial class MfStageControl : UserControl
 
         if (NoAccount)
         {
-            Toast("登录之后才能加入稍后再看");
+            Toast("登录之后才能使用稍后再看");
             return;
         }
 
-        ToastBusy("正在加入稍后再看");
-        string note;
+        bool add = !_watchLaterVideos.Contains(id);
+        ToastBusy(add ? "正在加入稍后再看" : "正在移出稍后再看");
+        (bool Ok, string Note) result;
         try
         {
-            note = await Douyin.Feed.WatchLaterAddAsync(id, CancellationToken.None);
+            result = add
+                ? await Douyin.Feed.WatchLaterAddAsync(id, CancellationToken.None)
+                : await Douyin.Feed.WatchLaterRemoveAsync(id, CancellationToken.None);
         }
         catch (Exception ex)
         {
-            note = "加入失败：" + ex.Message;
+            result = (false, "稍后再看操作失败：" + ex.Message);
         }
 
         if (_tornDown)
@@ -9315,16 +9351,20 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        bool ok = note.StartsWith("已加入", StringComparison.Ordinal);
-        if (ok)
+        if (result.Ok)
         {
-            WatchLaterIcon.Foreground = LitBarIconBrush;
+            if (add)
+            {
+                _watchLaterVideos.Add(id);
+            }
+            else
+            {
+                _watchLaterVideos.Remove(id);
+            }
         }
-        else
-        {
-            WatchLaterIcon.ClearValue(IconElement.ForegroundProperty);
-        }
-        Toast(note);
+
+        SyncWatchLaterIcon();
+        Toast(result.Note);
     }
 
     /// <summary>程序内全屏：状态在窗口外壳那边（Chrome），这里只翻开关；按钮点亮由 OnImmersiveChanged 接。</summary>

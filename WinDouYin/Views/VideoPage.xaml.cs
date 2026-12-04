@@ -171,6 +171,9 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
 
     public static bool IsCollectedInSession(string id) => Controls.MfStageControl.IsCollectedInSession(id);
 
+    /// <summary>稍后再看列表读回来时登记到本会话账（从列表点开的视频按钮直接亮）。</summary>
+    public static void MarkWatchLaterInSession(IEnumerable<string> ids) => Controls.MfStageControl.MarkWatchLaterInSession(ids);
+
     /// <summary>这一页正在放哪条的 id：宿主靠它避免把同一条重复装一次。</summary>
     public string ItemId => Stage.ItemId ?? string.Empty;
 

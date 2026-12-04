@@ -1994,8 +1994,8 @@
                             </Button.Flyout>
                         </Button>
 
-                        <!-- 稍后再看：加入抖音那边「稍后再看」（系统收藏夹）。接口侧见 IDouyinFeed.WatchLaterAddAsync——
-                             今天这条路被 Argus 签名墙挡着，点下去会把服务端的原话弹在屏上。 -->
+                        <!-- 稍后再看：加入/移出抖音那边「稍后再看」（独立接口，不是收藏夹）。
+                             接口侧见 IDouyinFeed.WatchLaterAddAsync / WatchLaterRemoveAsync。 -->
                         <Button x:Name="WatchLaterButton" Style="{StaticResource PanelBtnStyle}"
                                 x:Uid="MfStage_WatchLaterButton"
                                 Click="OnWatchLaterClick">

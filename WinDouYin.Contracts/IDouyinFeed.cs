@@ -120,7 +120,11 @@ public interface IDouyinFeed
 
     Task<(bool Ok, string Note)> CollectsMoveAsync(string awemeId, IReadOnlyList<CollectFolder> folders, CancellationToken ct);
 
-    Task<string> WatchLaterAddAsync(string awemeId, CancellationToken ct);
+    /// <summary>加入「稍后再看」（写）。官方 watchlater/upsert，status_code==0 即成功。</summary>
+    Task<(bool Ok, string Note)> WatchLaterAddAsync(string awemeId, CancellationToken ct);
+
+    /// <summary>从「稍后再看」移除（写）。官方 watchlater/remove，移除条数 &gt; 0 才算成功。</summary>
+    Task<(bool Ok, string Note)> WatchLaterRemoveAsync(string awemeId, CancellationToken ct);
 
     Task<CollectedPage> CollectsVideosAsync(string collectsId, long cursor, int count, CancellationToken ct);
 
