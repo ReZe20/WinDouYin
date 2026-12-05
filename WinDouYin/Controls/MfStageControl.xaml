@@ -2447,6 +2447,7 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0"
@@ -2572,16 +2573,46 @@
                                TextWrapping="Wrap"
                                IsTextSelectionEnabled="True" />
 
+                    <!-- 视频压缩方式来自容器解析（mp4 视频轨）：解析中 label 常驻、内容区转圈；
+                         解析完成但认不出时保留 label 并用「—」占位；图文/文章帖整行不摆。 -->
+                    <TextBlock x:Name="InfoCodecLabel"
+                               Grid.Row="7"
+                               x:Uid="MfStage_InfoCodec"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Top" />
+                    <Grid Grid.Row="7"
+                          Grid.Column="1"
+                          ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <ProgressRing x:Name="InfoCodecRing"
+                                      Width="16"
+                                      Height="16"
+                                      IsActive="False"
+                                      Visibility="Collapsed"
+                                      VerticalAlignment="Top"
+                                      Margin="0,1,0,0" />
+                        <TextBlock x:Name="InfoCodecText"
+                                   Grid.Column="1"
+                                   Style="{StaticResource BodyTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                   TextWrapping="Wrap"
+                                   IsTextSelectionEnabled="True" />
+                    </Grid>
+
                     <!-- 音频参数来自容器解析（视频走 mp4 音轨、图文走 BGM 的 mp3 帧头），
                          解析不出来时 label 与值一起收掉，不留一行「—」。 -->
                     <TextBlock x:Name="InfoAudioLabel"
-                               Grid.Row="7"
+                               Grid.Row="8"
                                x:Uid="MfStage_InfoAudio"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
                     <TextBlock x:Name="InfoAudioText"
-                               Grid.Row="7"
+                               Grid.Row="8"
                                Grid.Column="1"
                                Style="{StaticResource BodyTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
@@ -2594,7 +2625,7 @@
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
                     <TextBlock x:Name="InfoTimeText"
-                               Grid.Row="8"
+                               Grid.Row="9"
                                Grid.Column="1"
                                Style="{StaticResource BodyTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
@@ -2607,7 +2638,7 @@
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
                     <TextBlock x:Name="InfoStatsText"
-                               Grid.Row="9"
+                               Grid.Row="10"
                                Grid.Column="1"
                                Style="{StaticResource BodyTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
@@ -2620,7 +2651,7 @@
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                VerticalAlignment="Top" />
                     <TextBlock x:Name="InfoLinkText"
-                               Grid.Row="10"
+                               Grid.Row="11"
                                Grid.Column="1"
                                Style="{StaticResource BodyTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"

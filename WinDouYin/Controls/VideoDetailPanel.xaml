@@ -79,12 +79,25 @@
                                        TextWrapping="NoWrap"
                                        VerticalAlignment="Top"
                                        Margin="0,2,0,0" />
-                            <TextBlock Grid.Column="1"
-                                       Text="{x:Bind Value}"
-                                       Style="{StaticResource BodyTextBlockStyle}"
-                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                       TextWrapping="Wrap"
-                                       IsTextSelectionEnabled="True" />
+                            <Grid Grid.Column="1" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <ProgressRing Width="16"
+                                              Height="16"
+                                              IsActive="{x:Bind Busy}"
+                                              Visibility="{x:Bind BusyVisibility}"
+                                              VerticalAlignment="Top"
+                                              Margin="0,1,0,0" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{x:Bind Value}"
+                                           Visibility="{x:Bind ValueVisibility}"
+                                           Style="{StaticResource BodyTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                           TextWrapping="Wrap"
+                                           IsTextSelectionEnabled="True" />
+                            </Grid>
                         </Grid>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>

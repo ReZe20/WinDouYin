@@ -416,11 +416,13 @@ public sealed partial class MfStageControl : UserControl
     private string _bgmUrl = string.Empty;
 
     /// <summary>
-    /// 详情页「音频」那一行：视频条解 mp4 音轨、图文/文章条解 BGM 的 mp3 帧头（见 Controls/AudioProbe.cs）。
-    /// 结果只属这一条流/这一首歌，换条就 cancel 上一发，晚到的旧包不许盖到新条上。
+    /// 详情页「压缩方式 / 音频」两行：视频条解 mp4 的视频轨与音轨，图文/文章条解 BGM 的 mp3 帧头
+    /// （见 Controls/MediaProbe.cs）。结果只属这一条流/这一首歌，换条就 cancel 上一发，晚到的旧包不许盖到新条上。
     /// </summary>
     private string _audioInfo = string.Empty;
-    private CancellationTokenSource? _audioCts;
+    private string _videoCodecInfo = string.Empty;
+    private bool _videoCodecBusy;
+    private CancellationTokenSource? _mediaCts;
 
     /// <summary>页面被换掉时整套拆干净（一条视频一个页面，见 Views/VideoPage），
     /// 之后迟到的媒体线程回调一律不许再碰 XAML。</summary>
@@ -1632,7 +1634,7 @@ public sealed partial class MfStageControl : UserControl
         _watch.Stop();
         _watchLastMs = 0;
         _loadWatch?.Stop();
-        CancelAudioProbe();
+        CancelMediaProbe();
 
         // AI 页那台滚底表收掉（舞台换页后还会回来，别叠两发）；在飞的那一发也停掉，回来时按账上的进度接着看
         _aiSideScroll?.Stop();
@@ -3656,7 +3658,7 @@ public sealed partial class MfStageControl : UserControl
         {
             _bgm.Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(url));
             // 图文/文章没有视频流，音频那一行得读这条独立 BGM 的 mp3 帧头
-            StartAudioProbe(url);
+            StartMediaProbe(url, video: false);
             // 与 ApplyVolume 同一口径：该路百分比 × 总闸（总开关×总音量×视频副开关），候场一律静音。
             // 候场这一拍不要写 Volume=0：MediaPlayer 的音量会落到应用的音频会话组上，
             // 把前台 mpv 一起压成 0（2026-11-25 实测 session volume=0.00、实际无声）。
@@ -3679,7 +3681,7 @@ public sealed partial class MfStageControl : UserControl
     private void StopImageMusic()
     {
         // 这首歌的探测连同结果一起作废：换到视频条由 MediaOpened 另起一发
-        CancelAudioProbe();
+        CancelMediaProbe();
 
         if (_bgmUrl.Length == 0 && _bgm.Source is null)
         {
@@ -4820,8 +4822,8 @@ public sealed partial class MfStageControl : UserControl
             RefreshDetailPage();
         }
 
-        // 音频那一行：等首帧落地再探，别跟播放器抢首块带宽；只认 _playing 这条真在播的地址
-        StartAudioProbe(_playing);
+        // 压缩方式 / 音频两行：等首帧落地再探，别跟播放器抢首块带宽；只认 _playing 这条真在播的地址
+        StartMediaProbe(_playing, video: true);
 
         // mpv 的首帧事件（FirstFrame）现在才代表新文件第一帧真的上屏了：
         // 换条时先开闸再揭幕，避免把上一条残留的最后一帧当成新画面放出来。
@@ -4834,31 +4836,44 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
-    /// 起一发容器头探测（mp4 音轨 / 图文 BGM 的 mp3 帧头，见 <see cref="AudioProbe"/>）。
+    /// 起一发容器头探测（mp4 视频轨 + 音轨 / 图文 BGM 的 mp3 帧头，见 <see cref="MediaProbe"/>）。
     /// 结果只认发起那一刻的 url：换条或换歌会 cancel 上一发，晚到的旧包不许盖到新条上。
-    /// 解析不出来就空串，详情页那一行自动不摆，不编参数。
+    /// <paramref name="video"/> 为 true 时「压缩方式」行走解析中转圈；图文 BGM 只解音频。
     /// </summary>
-    private void StartAudioProbe(string url)
+    private void StartMediaProbe(string url, bool video)
     {
-        _audioCts?.Cancel();
-        _audioCts?.Dispose();
-        _audioCts = null;
+        _mediaCts?.Cancel();
+        _mediaCts?.Dispose();
+        _mediaCts = null;
         _audioInfo = string.Empty;
+        _videoCodecInfo = string.Empty;
+        _videoCodecBusy = false;
 
         if (url.Length == 0 || !Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
             || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
+            if (_sidePage == SidePage.Detail)
+            {
+                RefreshDetailPage();
+            }
+
             return;
         }
 
+        _videoCodecBusy = video;
+        if (_sidePage == SidePage.Detail)
+        {
+            RefreshDetailPage();   // 先把「压缩方式」那一行换成解析中的转圈
+        }
+
         var cts = new CancellationTokenSource();
-        _audioCts = cts;
+        _mediaCts = cts;
         _ = Task.Run(async () =>
         {
-            string text;
+            MediaProbe.Details details;
             try
             {
-                text = await AudioProbe.DescribeAsync(url, cts.Token).ConfigureAwait(false);
+                details = await MediaProbe.DescribeAsync(url, cts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -4866,18 +4881,33 @@ public sealed partial class MfStageControl : UserControl
             }
             catch (Exception ex)
             {
-                MfLog.Write("app: 音频参数解析失败 " + ex.GetType().Name + " · " + ex.Message);
+                MfLog.Write("app: 媒体参数解析失败 " + ex.GetType().Name + " · " + ex.Message);
+                _ui.TryEnqueue(() =>
+                {
+                    if (_tornDown || !ReferenceEquals(cts, _mediaCts) || cts.IsCancellationRequested)
+                    {
+                        return;
+                    }
+
+                    _videoCodecBusy = false;
+                    if (_sidePage == SidePage.Detail)
+                    {
+                        RefreshDetailPage();
+                    }
+                });
                 return;
             }
 
             _ui.TryEnqueue(() =>
             {
-                if (_tornDown || !ReferenceEquals(cts, _audioCts) || cts.IsCancellationRequested)
+                if (_tornDown || !ReferenceEquals(cts, _mediaCts) || cts.IsCancellationRequested)
                 {
                     return;
                 }
 
-                _audioInfo = text;
+                _videoCodecBusy = false;
+                _audioInfo = details.Audio;
+                _videoCodecInfo = details.Video;
                 if (_sidePage == SidePage.Detail)
                 {
                     RefreshDetailPage();
@@ -4887,12 +4917,14 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>收掉在飞的那一发（换条/拆台），免得旧结果回来盖住新条。</summary>
-    private void CancelAudioProbe()
+    private void CancelMediaProbe()
     {
-        _audioCts?.Cancel();
-        _audioCts?.Dispose();
-        _audioCts = null;
+        _mediaCts?.Cancel();
+        _mediaCts?.Dispose();
+        _mediaCts = null;
         _audioInfo = string.Empty;
+        _videoCodecInfo = string.Empty;
+        _videoCodecBusy = false;
     }
 
     /// <summary>
@@ -5520,6 +5552,24 @@ public sealed partial class MfStageControl : UserControl
             : Visibility.Visible;
         InfoQualityLabel.Visibility = qualityRowVisibility;
         InfoQualityText.Visibility = qualityRowVisibility;
+        // 视频压缩方式来自容器解析（mp4 视频轨）：解析中 label 常驻、内容区转圈；
+        // 解析完成但认不出时保留 label，用「—」占位；图文/文章帖整行不摆。
+        bool codecVideo = !image && _playing.Length > 0 && !IsArticleSource(_playing);
+        InfoCodecText.Text = !codecVideo
+            ? string.Empty
+            : _videoCodecBusy
+                ? string.Empty
+                : _videoCodecInfo.Length > 0 ? _videoCodecInfo : "—";
+        Visibility codecRowVisibility = codecVideo ? Visibility.Visible : Visibility.Collapsed;
+        Visibility codecRingVisibility = codecVideo && _videoCodecBusy
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        InfoCodecLabel.Visibility = codecRowVisibility;
+        InfoCodecRing.IsActive = codecRingVisibility == Visibility.Visible;
+        InfoCodecRing.Visibility = codecRingVisibility;
+        InfoCodecText.Visibility = codecVideo && !_videoCodecBusy
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         // 音频参数来自容器解析（mp4 音轨 / 图文 BGM 的 mp3 帧头），没解析出来整行不摆
         InfoAudioText.Text = _audioInfo;
         Visibility audioVisibility = string.IsNullOrWhiteSpace(_audioInfo)
@@ -10508,6 +10558,16 @@ public sealed partial class MfStageControl : UserControl
             ? string.Empty
             : mixProgress.Length > 0 ? $"{mixTitle} · {mixProgress}" : mixTitle;
 
+        // 「压缩方式」只在视频流上摆：解析中显示 ProgressRing；解析完成但认不出时保留头部，用「—」占位。
+        bool video = _playing.Length > 0
+            && !_playing.StartsWith(ImageScheme, StringComparison.Ordinal)
+            && !IsArticleSource(_playing);
+        string codec = !video
+            ? string.Empty
+            : _videoCodecBusy
+                ? string.Empty
+                : _videoCodecInfo.Length > 0 ? _videoCodecInfo : "—";
+
         // 规格标签与清晰度标签都只认「当前正在播的那条流」：以 _playing 在档位表里认档。
         // 切档换流后 _playing 一变，两枚规格标签与那一排清晰度标签（当前档主题色实底）一起跟着变；
         // 认档与格式化都在 VideoDetailPanel 里，两档舞台共用同一份。
@@ -10517,6 +10577,7 @@ public sealed partial class MfStageControl : UserControl
                 new VideoDetailRow("作者", author.Length > 0 ? "@" + author : string.Empty),
                 new VideoDetailRow("发布", TimeText ?? string.Empty),
                 new VideoDetailRow("时长", FormatDuration(DurationMs)),
+                new VideoDetailRow("压缩方式", codec, video && _videoCodecBusy),
                 new VideoDetailRow("音频", _audioInfo),
                 new VideoDetailRow("点赞", FormatExact(DiggRaw)),
                 new VideoDetailRow("评论", FormatExact(CommentRaw)),

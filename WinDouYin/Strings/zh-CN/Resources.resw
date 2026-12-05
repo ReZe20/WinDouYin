@@ -1129,6 +1129,9 @@
   <data name="MfStageUno_InfoQuality.Text" xml:space="preserve">
     <value>清晰度</value>
   </data>
+  <data name="MfStageUno_InfoCodec.Text" xml:space="preserve">
+    <value>压缩方式</value>
+  </data>
   <data name="MfStageUno_InfoAudio.Text" xml:space="preserve">
     <value>音频</value>
   </data>
@@ -1662,6 +1665,9 @@
   </data>
   <data name="MfStage_InfoQuality.Text" xml:space="preserve">
     <value>清晰度</value>
+  </data>
+  <data name="MfStage_InfoCodec.Text" xml:space="preserve">
+    <value>压缩方式</value>
   </data>
   <data name="MfStage_InfoAudio.Text" xml:space="preserve">
     <value>音频</value>

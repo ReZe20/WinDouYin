@@ -8,19 +8,23 @@ using WinDouYin.Contracts;
 namespace WinDouYin.Controls;
 
 /// <summary>
-/// 音频参数：直接读**容器头**，不问播放器、不看后端、不发新接口请求。
-/// <para>视频那条 mp4：从 <c>moov/trak/mdia/hdlr(soun)/minf/stbl/stsd</c> 里的音频 sample entry
-/// （<c>mp4a</c> + <c>esds</c>/<c>btrt</c>）拿编码、采样率、声道、平均码率。</para>
+/// 媒体参数：直接读**容器头**，不问播放器、不看后端、不发新接口请求。
+/// <para>视频那条 mp4：在 <c>moov</c> 里同时摊出音轨与视频轨——音轨走
+/// <c>moov/trak/mdia/hdlr(soun)/minf/stbl/stsd</c> 的音频 sample entry
+/// （<c>mp4a</c> + <c>esds</c>/<c>btrt</c>）拿编码、采样率、声道、平均码率；视频轨走
+/// <c>moov/trak/mdia/hdlr(vide)/minf/stbl/stsd</c> 的视频 sample entry
+/// （<c>avc1/avc3</c>、<c>hvc1/hev1</c>、<c>av01</c> …）拿压缩方式与 profile/level。</para>
 /// <para>图文/文章那条 BGM 是独立 mp3：读第一帧帧头（跳过 ID3v2）拿 MPEG 版本/层、采样率、码率、
 /// 声道模式；遇到 Xing/Info 且知道文件总长时按帧数换平均码率（VBR 不再报成第一帧的 CBR 值）。</para>
 /// <para>只发两三次很小的 Range 请求（头 128KB，moov 在尾或更大时再补一段），
 /// 带的是取流那一套头 <c>Douyin.Feed.ApplyMediaHeaders</c>；两档平台共用这一份，
-/// 因为 WinRT MediaPlayer 的 PlaybackSession 根本不暴露音频格式，而 MF 软解/VLC 只有各自的实验档才有。</para>
+/// 因为 WinRT MediaPlayer 的 PlaybackSession 根本不暴露音频/视频编码格式，而 MF 软解/VLC
+/// 只有各自的实验档才有。</para>
 /// </summary>
-internal static class AudioProbe
+internal static class MediaProbe
 {
     /// <summary>一首/一条流的音频规格。<c>BitRate</c> 是 bps；取不到的项留 0。</summary>
-    public sealed record Format(string Codec, int SampleRate, int Channels, int BitRate)
+    public sealed record AudioFormat(string Codec, int SampleRate, int Channels, int BitRate)
     {
         /// <summary>详情页那一行的字面：「AAC-LC · 44.1 kHz · 2ch · 128 kbps」。</summary>
         public string Describe()
@@ -47,19 +51,45 @@ internal static class AudioProbe
         }
     }
 
+    /// <summary>
+    /// 一条视频流的压缩方式：<c>Codec</c> 是常见名（H.264 / H.265 / AV1 …），
+    /// <c>Profile</c>/<c>Level</c> 是容器里 avcC/hvcC/av1C 报的档位（取不到为空）。
+    /// </summary>
+    public sealed record VideoFormat(string Codec, string Profile, string Level, int Width, int Height)
+    {
+        /// <summary>详情页那一行的字面：「H.264 · High@L4.0」。</summary>
+        public string Describe()
+        {
+            string detail = Profile;
+            if (Level.Length > 0)
+            {
+                detail = detail.Length > 0 ? detail + "@" + Level : Level;
+            }
+
+            return detail.Length > 0 ? Codec + " · " + detail : Codec;
+        }
+    }
+
+    /// <summary>一次容器探测的结果：音轨与视频轨各一份，缺哪个就是 null。</summary>
+    public sealed record ProbeResult(AudioFormat? Audio, VideoFormat? Video);
+
+    /// <summary>详情页要的两行：解析不出来给空串（那一行就不摆）。</summary>
+    public sealed record Details(string Audio, string Video);
+
     private const int HeadBytes = 128 * 1024;
     private const int MaxMoovBytes = 2 * 1024 * 1024;
 
     private static readonly HttpClient Http = new();
 
-    /// <summary>详情页要的那一行：解析不出来给空串（那一行就不摆）。</summary>
-    public static async Task<string> DescribeAsync(string url, CancellationToken ct)
+    public static async Task<Details> DescribeAsync(string url, CancellationToken ct)
     {
-        Format? format = await ProbeAsync(url, ct).ConfigureAwait(false);
-        return format?.Describe() ?? string.Empty;
+        ProbeResult? result = await ProbeAsync(url, ct).ConfigureAwait(false);
+        return new Details(
+            result?.Audio?.Describe() ?? string.Empty,
+            result?.Video?.Describe() ?? string.Empty);
     }
 
-    public static async Task<Format?> ProbeAsync(string url, CancellationToken ct)
+    public static async Task<ProbeResult?> ProbeAsync(string url, CancellationToken ct)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
             || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
@@ -75,7 +105,7 @@ internal static class AudioProbe
 
         return IsMp4(head.Data)
             ? await Mp4Async(url, head, ct).ConfigureAwait(false)
-            : ParseMp3(head.Data, head.Total);
+            : new ProbeResult(ParseMp3(head.Data, head.Total), null);
     }
 
     // ===== 取字节：只取头/尾那几小段 =====
@@ -124,11 +154,11 @@ internal static class AudioProbe
         return new Slice(buffer, total);
     }
 
-    // ===== mp4：找 moov 里的音轨 =====
+    // ===== mp4：找 moov 里的音轨与视频轨 =====
 
     private static bool IsMp4(byte[] d) => d.Length >= 12 && TypeAt(d, 4) == "ftyp";
 
-    private static async Task<Format?> Mp4Async(string url, Slice head, CancellationToken ct)
+    private static async Task<ProbeResult?> Mp4Async(string url, Slice head, CancellationToken ct)
     {
         byte[] data = head.Data;
         if (!FindBox(data, 0, data.Length, "moov", out int boxStart, out int payload, out int boxEnd, out long size))
@@ -209,9 +239,14 @@ internal static class AudioProbe
         return false;
     }
 
-    /// <summary>moov → 找 handler 是 soun 的那条 trak → 它的 stsd 第一枚 sample entry。</summary>
-    private static Format? ParseMoov(byte[] d, int from, int to)
+    /// <summary>
+    /// moov → 逐条 trak：handler 是 soun 的取音频 sample entry，handler 是 vide 的取视频 sample entry。
+    /// 两条轨互不依赖，缺哪条都能把另一条带出来。
+    /// </summary>
+    private static ProbeResult? ParseMoov(byte[] d, int from, int to)
     {
+        AudioFormat? audio = null;
+        VideoFormat? video = null;
         int pos = from;
         while (NextBox(d, ref pos, to, out string type, out _, out int ps, out int pe, out _))
         {
@@ -227,7 +262,13 @@ internal static class AudioProbe
             }
 
             if (!FindBox(d, mdiaS, mdiaE, "hdlr", out _, out int hdlrS, out int hdlrE, out _)
-                || hdlrE - hdlrS < 12 || TypeAt(d, hdlrS + 8) != "soun")
+                || hdlrE - hdlrS < 12)
+            {
+                continue;
+            }
+
+            string handler = TypeAt(d, hdlrS + 8);
+            if (handler != "soun" && handler != "vide")
             {
                 continue;
             }
@@ -239,18 +280,28 @@ internal static class AudioProbe
                 continue;
             }
 
-            Format? format = ParseStsd(d, stsdS, Math.Min(stsdE, to));
-            if (format is not null)
+            if (handler == "soun" && audio is null)
             {
-                return format;
+                audio = ParseAudioStsd(d, stsdS, Math.Min(stsdE, to));
+            }
+            else if (handler == "vide" && video is null)
+            {
+                video = ParseVideoStsd(d, stsdS, Math.Min(stsdE, to));
+            }
+
+            if (audio is not null && video is not null)
+            {
+                break;
             }
         }
 
-        return null;
+        return audio is null && video is null ? null : new ProbeResult(audio, video);
     }
 
-    /// <summary>stsd → 第一枚 sample entry（mp4a / esds / btrt）。</summary>
-    private static Format? ParseStsd(byte[] d, int from, int to)
+    // ===== mp4：音频 sample entry（mp4a / esds / btrt） =====
+
+    /// <summary>stsd → 第一枚音频 sample entry（mp4a / esds / btrt）。</summary>
+    private static AudioFormat? ParseAudioStsd(byte[] d, int from, int to)
     {
         if (to - from < 16)
         {
@@ -308,7 +359,7 @@ internal static class AudioProbe
         }
 
         string codec = CodecName(kind, codecObject, ascObject);
-        return new Format(codec, sampleRate, channels, bitRate);
+        return new AudioFormat(codec, sampleRate, channels, bitRate);
     }
 
     /// <summary>
@@ -394,6 +445,140 @@ internal static class AudioProbe
     private static int AscFrequency(int index) =>
         index >= 0 && index < AscRates.Length ? AscRates[index] : 0;
 
+    // ===== mp4：视频 sample entry（avc1 / hvc1 / av01 …） =====
+
+    /// <summary>stsd → 第一枚视频 sample entry：压缩方式（fourcc）+ 画面尺寸 + profile/level。</summary>
+    private static VideoFormat? ParseVideoStsd(byte[] d, int from, int to)
+    {
+        if (to - from < 16)
+        {
+            return null;
+        }
+
+        int entry = from + 8;
+        long entrySize = U32(d, entry);
+        if (entrySize < 86 || entry + entrySize > to)
+        {
+            return null;
+        }
+
+        int entryEnd = entry + (int)entrySize;
+        string kind = TypeAt(d, entry + 4);
+        string codec = VideoCodecName(kind);
+        if (codec.Length == 0)
+        {
+            return null;
+        }
+
+        // VisualSampleEntry：6 reserved + 2 data_ref + 2 pre_defined + 2 reserved + 12 pre_defined
+        // + 2 width + 2 height + 4 horizresolution + 4 vertresolution + 4 reserved + 2 frame_count
+        // + 32 compressorname + 2 depth + 2 pre_defined = sample entry 头之后 78 字节
+        int s = entry + 8;
+        if (entryEnd - s < 78)
+        {
+            return null;
+        }
+
+        int width = U16(d, s + 24);
+        int height = U16(d, s + 26);
+        string profile = string.Empty;
+        string level = string.Empty;
+
+        int child = s + 78;
+        while (NextBox(d, ref child, entryEnd, out string sub, out _, out int cs, out int ce, out _))
+        {
+            if (ce > entryEnd)
+            {
+                break;
+            }
+
+            if (sub == "avcC" && ce - cs >= 4)
+            {
+                profile = AvcProfileName(d[cs + 1]);
+                level = AvcLevelName(d[cs + 3]);
+            }
+            else if (sub == "hvcC" && ce - cs >= 13)
+            {
+                profile = HevcProfileName((byte)(d[cs + 1] & 0x1F));
+                level = HevcLevelName(d[cs + 12]);
+            }
+            else if (sub == "av1C" && ce - cs >= 2)
+            {
+                profile = Av1ProfileName((byte)(d[cs + 1] >> 5));
+                level = Av1LevelName((byte)(d[cs + 1] & 0x1F));
+            }
+        }
+
+        return new VideoFormat(codec, profile, level, width, height);
+    }
+
+    /// <summary>视频 sample entry 的 fourcc → 常见压缩方式名；认不出给空串（整行不摆）。</summary>
+    private static string VideoCodecName(string fourcc) => fourcc switch
+    {
+        "avc1" or "avc2" or "avc3" or "avc4" => "H.264",
+        "hvc1" or "hev1" => "H.265",
+        "av01" => "AV1",
+        "vp09" => "VP9",
+        "mp4v" => "MPEG-4 Visual",
+        "dvh1" or "dvhe" => "Dolby Vision",
+        _ => string.Empty,
+    };
+
+    private static string AvcProfileName(byte profile) => profile switch
+    {
+        66 => "Baseline",
+        77 => "Main",
+        88 => "Extended",
+        100 => "High",
+        110 => "High 10",
+        122 => "High 4:2:2",
+        244 => "High 4:4:4",
+        _ => string.Empty,
+    };
+
+    /// <summary>AVC level_idc（10 → 1.0、31 → 3.1、40 → 4.0、51 → 5.1）。</summary>
+    private static string AvcLevelName(byte level) =>
+        level == 0 ? string.Empty : "L" + (level / 10) + "." + (level % 10);
+
+    private static string HevcProfileName(byte profile) => profile switch
+    {
+        1 => "Main",
+        2 => "Main 10",
+        3 => "Main Still Picture",
+        4 => "Range Extensions",
+        5 => "High Throughput",
+        _ => string.Empty,
+    };
+
+    /// <summary>HEVC general_level_idc（120 → 4.0、123 → 4.1、153 → 5.1）。</summary>
+    private static string HevcLevelName(byte level)
+    {
+        if (level == 0)
+        {
+            return string.Empty;
+        }
+
+        int major = level / 30;
+        int minor = level % 30 / 3;
+        return "L" + major + "." + minor;
+    }
+
+    private static string Av1ProfileName(byte profile) => profile switch
+    {
+        0 => "Main",
+        1 => "High",
+        2 => "Professional",
+        _ => string.Empty,
+    };
+
+    /// <summary>AV1 seq_level_idx_0：每 4 个序号升一个大版本（8 → 4.0、13 → 5.1）。</summary>
+    private static string Av1LevelName(byte index)
+    {
+        int major = 2 + index / 4;
+        int minor = index % 4;
+        return "L" + major + "." + minor;
+    }
+
     // ===== mp3：第一帧帧头（+ Xing/Info 的 VBR 平均码率） =====
 
     private static readonly int[] Mpeg1L3Rates =
@@ -402,7 +587,7 @@ internal static class AudioProbe
     private static readonly int[] Mpeg2L3Rates =
         [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
 
-    private static Format? ParseMp3(byte[] d, long total)
+    private static AudioFormat? ParseMp3(byte[] d, long total)
     {
         int start = 0;
         if (d.Length >= 10 && TypeAt(d, 0) == "ID3")
@@ -463,7 +648,7 @@ internal static class AudioProbe
                 }
             }
 
-            return new Format("MP3", sampleRate, channels, kbps * 1000);
+            return new AudioFormat("MP3", sampleRate, channels, kbps * 1000);
         }
 
         return null;

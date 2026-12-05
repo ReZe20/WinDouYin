@@ -7,11 +7,18 @@ using Microsoft.UI.Xaml.Controls;
 namespace WinDouYin.Controls;
 
 /// <summary>详情页的一行：左边标签、右边值。值可选中复制。</summary>
-public sealed class VideoDetailRow(string label, string value)
+public sealed class VideoDetailRow(string label, string value, bool busy = false)
 {
     public string Label { get; } = label;
 
     public string Value { get; } = value;
+
+    /// <summary>这一行正在取数：内容区摆 ProgressRing，值先不显示。</summary>
+    public bool Busy { get; } = busy;
+
+    public Visibility ValueVisibility => Busy ? Visibility.Collapsed : Visibility.Visible;
+
+    public Visibility BusyVisibility => Busy ? Visibility.Visible : Visibility.Collapsed;
 }
 
 /// <summary>
@@ -20,7 +27,7 @@ public sealed class VideoDetailRow(string label, string value)
 /// （舞台手里已经有作者、时间、四个计数、时长、分辨率、清晰度、音乐、合集与各种 id）。</para>
 /// <para>标题里的 #话题与画面左下那块共用 <see cref="TopicText"/>：主题强调色；标题整段可选中复制，
 /// 所以这一页的话题点不动（画面下那块仍可点）。</para>
-/// <para>值里空串的行不收——少一行比留一行「—」干净。</para>
+/// <para>值里空串的行不收；但 <see cref="VideoDetailRow.Busy"/> 的行例外——它要让内容区转圈。</para>
 /// </summary>
 public sealed partial class VideoDetailPanel : UserControl
 {
@@ -36,7 +43,7 @@ public sealed partial class VideoDetailPanel : UserControl
     public event EventHandler<string>? TopicSearchRequested;
 
     /// <summary>
-    /// 装一页：标题 + 两枚规格标签 + 一排清晰度标签 + 行。值为空白的行整行不摆；
+    /// 装一页：标题 + 两枚规格标签 + 一排清晰度标签 + 行。值为空白的行整行不摆（忙态行例外，它要转圈）；
     /// 两枚规格标签**成对**——分辨率与它对应的码率都齐才一起显示并填主题色，少一项整排不摆。
     /// 一行都没有时露一句空态。
     /// <para>规格与清晰度标签都只认「当前正在播的那条流」：<paramref name="playingUrl"/> 是舞台手里
@@ -71,7 +78,7 @@ public sealed partial class VideoDetailPanel : UserControl
         int count = 0;
         foreach (VideoDetailRow row in rows)
         {
-            if (string.IsNullOrWhiteSpace(row.Value))
+            if (string.IsNullOrWhiteSpace(row.Value) && !row.Busy)
             {
                 continue;
             }
