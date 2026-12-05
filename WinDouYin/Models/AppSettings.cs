@@ -240,6 +240,13 @@ public class AppSettings
     /// <summary>小窗的客户区高度（物理像素）。</summary>
     public int MiniHeight { get; set; } = 225;
 
+    /// <summary>
+    /// 上次「保存视频」挑的目录（绝对路径）：对话框默认落在这里，省得每条都重新挑；
+    /// 目录被删/挪走时退回系统「视频」目录。空串＝还没存过。
+    /// 本机行为，不属于配置预设——切预设时由 <c>KeepInterfaceState</c> 保留当前值。
+    /// </summary>
+    public string DownloadFolder { get; set; } = string.Empty;
+
     /// <summary>弹幕开关：关掉就整层收起并清空。跨启动记住（用户 2026-10-13 点名要持久化）。</summary>
     public bool DanmakuOn { get; set; } = true;
 

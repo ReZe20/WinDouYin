@@ -5653,8 +5653,9 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
-    /// 保存当前正在放的那条流（当前清晰度）。先让用户选文件夹，再按正文/作者 + 视频 id 起名；
-    /// 下载走 HttpRangeStream 同一套 UA/Referer，Range 不吃时的远端地址也能整段拉。
+    /// 保存视频：先弹「下载视频」对话框挑清晰度与保存位置，再按选中的那条流整段拉下来。
+    /// 下载走 HttpRangeStream 同一套 UA/Referer，Range 不吃时的远端地址也能整段拉；
+    /// 进度与取消挂在顶栏那颗下载图标上（<see cref="DownloadTracker"/>），界面这边只报两句话。
     /// </summary>
     private async void OnContextSaveVideoClick(object sender, RoutedEventArgs e)
     {
@@ -5672,29 +5673,43 @@ public sealed partial class MfStageControl : UserControl
 
         try
         {
-            var picker = new FolderPicker
+            // 档位表与保存位置都归对话框那边的 VM 管：界面只摆控件，值一律 x:Bind 到 VM。
+            // 正在播的那条不在档位表里（缓存地址、默认流对不上）时，ForVideo 会补一档「当前播放」。
+            ViewModels.DownloadDialogViewModel vm = ViewModels.DownloadDialogViewModel.ForVideo(
+                Qualities, url, Source, DurationMs, Desc, Author, ItemId, AppSettings().DownloadFolder);
+            if (vm.Options.Count == 0)
             {
-                SuggestedStartLocation = PickerLocationId.VideosLibrary,
+                Toast("这条没有可保存的视频文件");
+                return;
+            }
+
+            var dialog = new DownloadDialog(vm)
+            {
+                // UserControl 里弹对话框必须显式给 XamlRoot；主题在 ShowAsync 之前刷一次
+                // （Uno 的 ContentDialog 没有 Opening 事件，两档统一走这条）。
+                XamlRoot = XamlRoot,
+                RequestedTheme = App.GetPopupTheme(),
             };
-            picker.FileTypeFilter.Add("*");
-            IntPtr hwnd = Microsoft.UI.Win32Interop.GetWindowFromWindowId(HostWindow().Id);
-            InitializeWithWindow.Initialize(picker, hwnd);
-            var folder = await picker.PickSingleFolderAsync();
-            if (folder is null || _tornDown)
+
+            ContentDialogResult result = await dialog.ShowAsync();
+            if (_tornDown || result != ContentDialogResult.Primary || vm.Selected is not { } choice)
             {
                 return;
             }
 
-            string path = UniqueSavePath(folder.Path);
+            // 用户挑过的目录记住，下一发默认还落这里；切预设不该把它拽回系统「视频」。
+            AppSettings().DownloadFolder = vm.FolderPath;
+
+            string path = DiskSave.UniquePath(vm.FolderPath, vm.BaseName, ".mp4");
             // 进度与取消都交给顶栏那颗下载图标（点开是进度表）：一条 35 分钟的视频能下几十兆，只靠 2.5 秒就收的 Toast
             // 既看不见走到哪，也没有一处能把它停下（上一版只能关程序）。
-            DownloadJob job = DownloadTracker.Begin(System.IO.Path.GetFileName(path));
+            DownloadJob job = DownloadTracker.Begin(Path.GetFileName(path));
             var progress = new Progress<WinDouYin.Service.DownloadTick>(job.Report);
 
             ToastBusy("正在保存视频");
             try
             {
-                await HttpRangeStream.DownloadToFileAsync(url, path, progress, job.Token);
+                await HttpRangeStream.DownloadToFileAsync(choice.Url, path, progress, job.Token);
                 job.Finish(path);
                 if (!_tornDown)
                 {
@@ -5715,48 +5730,6 @@ public sealed partial class MfStageControl : UserControl
                 Toast("保存失败：" + ex.Message);
             }
         }
-    }
-
-    /// <summary>保存文件名：正文优先、没有就用作者，尾上挂视频 id 防重名；非法字符换成下划线。</summary>
-    private string UniqueSavePath(string folder)
-    {
-        string title = (Desc ?? string.Empty).Trim().ReplaceLineEndings(" ");
-        if (title.Length == 0)
-        {
-            title = (Author ?? string.Empty).Trim();
-        }
-
-        if (title.Length == 0)
-        {
-            title = "抖音视频";
-        }
-
-        char[] invalid = Path.GetInvalidFileNameChars();
-        var sb = new StringBuilder(title.Length);
-        foreach (char c in title)
-        {
-            sb.Append(invalid.Contains(c) ? '_' : c);
-        }
-
-        string name = sb.ToString().Trim().TrimEnd('.');
-        if (name.Length > 60)
-        {
-            name = name[..60].TrimEnd();
-        }
-
-        string id = ItemId ?? string.Empty;
-        if (id.Length > 0)
-        {
-            name += " - " + id;
-        }
-
-        string path = Path.Combine(folder, name + ".mp4");
-        for (int i = 2; File.Exists(path) && i < 1000; i++)
-        {
-            path = Path.Combine(folder, name + " (" + i + ").mp4");
-        }
-
-        return path;
     }
 
     private void CopyVideoId()

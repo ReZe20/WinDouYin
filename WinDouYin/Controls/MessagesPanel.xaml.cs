@@ -1823,8 +1823,9 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>
-    /// 下载这一行：图片存服务端那张原图的签名地址，分享卡先取一次详情拿播放链再存 mp4
-    /// （聊天里的分享卡只带 id 与封面，播放地址不在正文里，这一步省不掉）。
+    /// 下载这一行：视频分享卡先取一次详情（播放链与清晰度档位都在里面），再走「下载视频」
+    /// 对话框挑清晰度与保存位置；图片没有清晰度可言，仍旧挑个文件夹直接存服务端那张原图
+    /// （私信图片是密文，解不开的不落盘）。
     /// Uno 档不摆这一枚（<see cref="DiskSave.Supported"/> 为假），方法体整块留在 Windows 侧。
     /// </summary>
     private async void OnChatDownloadClick(object sender, RoutedEventArgs e)
@@ -1837,83 +1838,84 @@ public sealed partial class MessagesPanel : UserControl
 #if !HAS_UNO
         if (_savingChat)
         {
-            Messages.NoteSendStatus("已经有一发在存盘，等它落地再点。");
             return;
         }
 
         _savingChat = true;
         try
         {
-            string url;
-            string title;
-            string tail;
-            string ext;
-            bool pictures;
-            byte[]? plainBytes = null;
-
             if (row.Kind == ChatKind.Photo)
             {
-                url = row.PhotoSourceUrl;
-                title = "抖音图片";
-                tail = row.ServerId.ToString();
-                ext = ImageExtOf(url);
-                pictures = true;
-                if (ImImageCrypto.HasKey(row.PhotoSkey))
-                {
-                    // 私信图片的地址取回来是密文（钥匙在正文 skey 里），照原样流式存会落一张打不开的"图"。
-                    // 先解开落到本地缓存，再从那儿搬去用户挑的文件夹——文件名里的扩展名是按文件头认的。
-                    Messages.NoteSendStatus("正在解这张图…");
-                    plainBytes = await ImImageCache.ResolveBytesAsync(
-                        url, row.PhotoSkey, CancellationToken.None, row.PhotoMd5, verifyContent: true);
-                    if (plainBytes is null)
-                    {
-                        Messages.NoteSendStatus("这张图解不开（钥匙或地址不对），没存");
-                        return;
-                    }
-
-                    ext = ImImageCache.ExtOf(plainBytes);
-                }
+                await SaveChatPhotoAsync(row);
+                return;
             }
-            else
+
+            Contracts.VideoCard? card =
+                await Task.Run(() => Douyin.Feed.VideoDetailAsync(row.ShareVideoId, CancellationToken.None));
+            if (card is null || card.Play.Length == 0)
             {
-                Messages.NoteSendStatus("正在取这条视频的播放地址…");
-                Contracts.VideoCard? card =
-                    await Task.Run(() => Douyin.Feed.VideoDetailAsync(row.ShareVideoId, CancellationToken.None));
-                if (card is null || card.Play.Length == 0)
-                {
-                    Messages.NoteSendStatus("这条视频的播放地址没取到，存不了");
-                    return;
-                }
-
-                url = card.Play;
-                title = card.Desc;
-                tail = card.Id;
-                ext = ".mp4";
-                pictures = false;
+                return;
             }
 
-            // 进度不再写那行状态字（一次只存一句话，下一条提示就把"正在保存…"冲掉），
-            // 改成在顶栏那张开着的下载进度表里挂一行，那行自带「取消」——几十兆的东西不能说停不下来。
-            DownloadJob job = DownloadTracker.Begin(DiskSave.SafeBaseName(title, "抖音", tail) + ext);
+            // 长文没有可下载的媒体文件；图文帖没有清晰度档位（Play 是 imagepost:// 那串图），
+            // 直接走「只选位置」的图文模式，逐张存图。
+            if (card.Play.StartsWith("article://", StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            // 和视频页右键「保存视频」同一张对话框：档位表、默认选中、上次目录全由 VM 那边管。
+            DownloadDialogViewModel vm = card.Play.StartsWith("imagepost://", StringComparison.Ordinal)
+                ? DownloadDialogViewModel.ForImagePost(card.Play, card.Desc, "抖音", card.Id, AppSettings().DownloadFolder)
+                : DownloadDialogViewModel.ForVideo(
+                    card.Qualities, card.Play, card.Play, card.DurationMs, card.Desc, "抖音", card.Id,
+                    AppSettings().DownloadFolder);
+            if (!vm.IsImagePost && vm.Options.Count == 0)
+            {
+                return;
+            }
+
+            if (vm.IsImagePost && vm.ImageUrls.Count == 0)
+            {
+                return;
+            }
+
+            var dialog = new DownloadDialog(vm)
+            {
+                // UserControl 里弹对话框必须显式给 XamlRoot；主题在 ShowAsync 之前刷一次。
+                XamlRoot = XamlRoot,
+                RequestedTheme = App.GetPopupTheme(),
+            };
+
+            ContentDialogResult result = await dialog.ShowAsync();
+            if (result != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            // 用户挑过的目录记住（与视频页右键那枚共用同一格），下一发默认还落这里。
+            AppSettings().DownloadFolder = vm.FolderPath;
+
+            if (vm.IsImagePost)
+            {
+                await SaveChatImagesAsync(vm);
+                return;
+            }
+
+            if (vm.Selected is not { } choice)
+            {
+                return;
+            }
+
+            string path = DiskSave.UniquePath(vm.FolderPath, vm.BaseName, ".mp4");
+            // 进度与取消挂在顶栏那张下载进度表上，不写在会话状态行里（一次只存一句话会被下一条冲掉）。
+            DownloadJob job = DownloadTracker.Begin(Path.GetFileName(path));
             var progress = new Progress<DownloadTick>(job.Report);
 
-            Messages.NoteSendStatus("选个文件夹就开始保存…");
             try
             {
-                string? saved = plainBytes is null
-                    ? await DiskSave.SaveFromUrlAsync(
-                        XamlRoot, url, title, tail, ext, pictures, progress, job.Token)
-                    : await DiskSave.SaveFromBytesAsync(XamlRoot, plainBytes, title, tail, ext, pictures);
-                if (saved is null)
-                {
-                    DownloadTracker.Drop(job);   // 文件夹没选：这行没意义，别留在屏上
-                    Messages.NoteSendStatus("没存（文件夹没选）");
-                }
-                else
-                {
-                    job.Finish(saved);
-                    Messages.NoteSendStatus("已保存：" + saved);
-                }
+                await HttpRangeStream.DownloadToFileAsync(choice.Url, path, progress, job.Token);
+                job.Finish(path);
             }
             catch (Exception ex)
             {
@@ -1926,7 +1928,6 @@ public sealed partial class MessagesPanel : UserControl
             App.Log("MSG 下载失败 " + ex.GetType().Name + " · " + ex.Message
                 + " · 0x" + ex.HResult.ToString("X8")
                 + " · " + (ex.StackTrace ?? string.Empty).ReplaceLineEndings(" ⏎ "));
-            Messages.NoteSendStatus("保存失败：" + ex.Message);
         }
         finally
         {
@@ -1934,6 +1935,88 @@ public sealed partial class MessagesPanel : UserControl
         }
 #endif
     }
+
+#if !HAS_UNO
+    /// <summary>
+    /// 聊天里的图文帖存盘：一张一张按序落盘，每张单独挂一行下载账（各自能取消）。
+    /// 文件名照「标题 - id」起，图不止一张时后面挂序号；扩展名按地址尾段认，认不出退 .jpg。
+    /// </summary>
+    private async Task SaveChatImagesAsync(DownloadDialogViewModel vm)
+    {
+        int count = vm.ImageUrls.Count;
+        for (int i = 0; i < count; i++)
+        {
+            string url = vm.ImageUrls[i];
+            string ext = ImageExtOf(url);
+            string baseName = count > 1 ? vm.BaseName + " (" + (i + 1) + ")" : vm.BaseName;
+            string path = DiskSave.UniquePath(vm.FolderPath, baseName, ext);
+            DownloadJob job = DownloadTracker.Begin(Path.GetFileName(path));
+            var progress = new Progress<DownloadTick>(job.Report);
+
+            try
+            {
+                await HttpRangeStream.DownloadToFileAsync(url, path, progress, job.Token);
+                job.Finish(path);
+            }
+            catch (Exception ex)
+            {
+                job.Fail(ex.Message);
+                throw;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 聊天图片存盘：服务端那张原图的签名地址（加密的先用 skey 解开），落用户挑的文件夹。
+    /// 图片没有清晰度档位，所以不进「下载视频」对话框——那枚的档位表对一张图没有意义。
+    /// </summary>
+    private async Task SaveChatPhotoAsync(ChatMessageRow row)
+    {
+        string url = row.PhotoSourceUrl;
+        string title = "抖音图片";
+        string tail = row.ServerId.ToString();
+        string ext = ImageExtOf(url);
+        byte[]? plainBytes = null;
+
+        if (ImImageCrypto.HasKey(row.PhotoSkey))
+        {
+            // 私信图片的地址取回来是密文（钥匙在正文 skey 里），照原样流式存会落一张打不开的"图"。
+            // 先解开落到本地缓存，再从那儿搬去用户挑的文件夹——文件名里的扩展名是按文件头认的。
+            plainBytes = await ImImageCache.ResolveBytesAsync(
+                url, row.PhotoSkey, CancellationToken.None, row.PhotoMd5, verifyContent: true);
+            if (plainBytes is null)
+            {
+                return;
+            }
+
+            ext = ImImageCache.ExtOf(plainBytes);
+        }
+
+        DownloadJob job = DownloadTracker.Begin(DiskSave.SafeBaseName(title, "抖音", tail) + ext);
+        var progress = new Progress<DownloadTick>(job.Report);
+
+        try
+        {
+            string? saved = plainBytes is null
+                ? await DiskSave.SaveFromUrlAsync(
+                    XamlRoot, url, title, tail, ext, true, progress, job.Token)
+                : await DiskSave.SaveFromBytesAsync(XamlRoot, plainBytes, title, tail, ext, true);
+            if (saved is null)
+            {
+                DownloadTracker.Drop(job);   // 文件夹没选：这行没意义，别留在屏上
+            }
+            else
+            {
+                job.Finish(saved);
+            }
+        }
+        catch (Exception ex)
+        {
+            job.Fail(ex.Message);
+            throw;
+        }
+    }
+#endif
 
     /// <summary>图片存盘用的扩展名：照地址尾段认（抖音图床给的是 .jpeg/.webp/.png 这类），认不出退回 .jpg。</summary>
     private static string ImageExtOf(string url)

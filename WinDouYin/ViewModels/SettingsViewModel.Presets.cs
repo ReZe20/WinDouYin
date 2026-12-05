@@ -279,6 +279,7 @@ public partial class SettingsViewModel
         target.CloseAction = _settings.CloseAction;
         target.MiniWidth = _settings.MiniWidth;
         target.MiniHeight = _settings.MiniHeight;
+        target.DownloadFolder = _settings.DownloadFolder;
         target.CommentsPaneOpen = _settings.CommentsPaneOpen;
         target.AiPaneOpen = _settings.AiPaneOpen;
         target.PickerTab = _settings.PickerTab;

@@ -675,6 +675,13 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial int MiniHeight { get; set; } = 225;
 
+    /// <summary>
+    /// 上次「保存视频」挑的目录（绝对路径）：下载对话框默认落在这里，省得每条都重新挑；
+    /// 空串＝还没存过，对话框退回系统「视频」目录。本机行为，切预设时由 KeepInterfaceState 保留。
+    /// </summary>
+    [ObservableProperty]
+    public partial string DownloadFolder { get; set; } = string.Empty;
+
     /// <summary>弹幕开关（面板上那枚「弹」）：写它即防抖落盘，换台时新上场那页从这儿读。</summary>
     [ObservableProperty]
     public partial bool DanmakuOn { get; set; } = true;
@@ -1726,6 +1733,7 @@ public partial class AppSettingsViewModel : ObservableObject
         ImageLoop = settings.ImageLoop;
         MiniWidth = Math.Clamp(settings.MiniWidth, 240, 3840);
         MiniHeight = Math.Clamp(settings.MiniHeight, 135, 2160);
+        DownloadFolder = settings.DownloadFolder ?? string.Empty;
         DanmakuOn = settings.DanmakuOn;
         DanmakuOpacity = Math.Clamp(settings.DanmakuOpacity, 0, 100);
         DanmakuRows = Math.Clamp(settings.DanmakuRows, 0, 2);
@@ -1874,6 +1882,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.ImageLoop = ImageLoop;
         settings.MiniWidth = MiniWidth;
         settings.MiniHeight = MiniHeight;
+        settings.DownloadFolder = DownloadFolder;
         settings.DanmakuOn = DanmakuOn;
         settings.DanmakuOpacity = DanmakuOpacity;
         settings.DanmakuRows = DanmakuRows;
