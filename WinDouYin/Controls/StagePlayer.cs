@@ -110,6 +110,7 @@ public sealed class StagePlayer
     private string _videoSuperResolution = VideoSuperResolutions.OffTag;
     private string _videoSuperResolutionScale = VideoSuperResolutions.CurrentScaleTag;
     private bool _autoCropEnabled = MpvStageBackend.AutoCropPreference;
+    private string _b2LiteShadowUrl = string.Empty;
 
     /// <summary>硬解档那枚真正的 WinRT 播放器；MediaPlayerElement 只认它。</summary>
     public MediaPlayer Mf { get; } = new();
@@ -399,6 +400,7 @@ public sealed class StagePlayer
         backend.SetAudioEnabled(_audioOn);
                 backend.SetVolume(_volume);
                 backend.SetAutoCropEnabled(_autoCropEnabled);
+                backend.SetB2LiteShadowUrl(_b2LiteShadowUrl);
                 MfLog.Write("stage: native 会话接上 · url=" + Stub(_url));
     }
 
@@ -701,9 +703,16 @@ public sealed class StagePlayer
 
     /// <summary>P4.5: native 档的静态内容裁剪；mpv 档由自己的自动裁剪链处理。</summary>
     public void SetContentRect(uint x, uint y, uint width, uint height)
-    {
-        _native?.SetContentRect(x, y, width, height);
-    }
+        {
+            _native?.SetContentRect(x, y, width, height);
+        }
+
+        /// <summary>给 native B2-Lite worker 的 540p/低码率 shadow 地址；空串回退主地址。</summary>
+        public void SetB2LiteShadowUrl(string url)
+        {
+            _b2LiteShadowUrl = url ?? string.Empty;
+            _native?.SetB2LiteShadowUrl(_b2LiteShadowUrl);
+        }
 
     /// <summary>设置页改 VSR 倍率：Auto 由舞台按窗口稳定逻辑处理，1.5/2 固定。</summary>
     public void SetVideoSuperResolutionScale(string tag)

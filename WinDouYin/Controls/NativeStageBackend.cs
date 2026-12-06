@@ -25,6 +25,7 @@ public sealed partial class NativeStageBackend : IDisposable
     private MediaPlaybackState _state = MediaPlaybackState.None;
     private readonly B2LiteShadowService _shadow = new();
     private bool _autoCropEnabled = MpvStageBackend.AutoCropPreference;
+    private string _b2LiteShadowUrl = string.Empty;
 
     public NativeStageBackend()
     {
@@ -121,7 +122,7 @@ public sealed partial class NativeStageBackend : IDisposable
         _shadow.Stop();
         if (_autoCropEnabled)
         {
-            _shadow.Start(path);
+            _shadow.Start(_b2LiteShadowUrl.Length != 0 ? _b2LiteShadowUrl : path);
         }
         StateChanged?.Invoke();
     }
@@ -231,6 +232,11 @@ public sealed partial class NativeStageBackend : IDisposable
     public void SetVideoSuperResolution(string tag) { }
 
     public void SetVideoSuperResolutionScale(string tag) { }
+
+    public void SetB2LiteShadowUrl(string url)
+    {
+        _b2LiteShadowUrl = url ?? string.Empty;
+    }
 
     public void SetAutoCropEnabled(bool enabled)
     {

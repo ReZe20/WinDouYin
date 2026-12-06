@@ -4551,6 +4551,7 @@ public sealed partial class MfStageControl : UserControl
             _player.PlaybackSession.PlaybackRate = Math.Clamp(_rate, SpeedMin, SpeedMax);
         }
 
+        _player.SetB2LiteShadowUrl(PickShadowUrl());
         _player.Open(media, url, stream, tempPath, startSeconds: resume, intent: intent, forceReload: forceReload, cacheKey: ItemId);
 
         if (_player.Software)
@@ -9172,13 +9173,30 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>这条视频该播哪条流：<see cref="PickKey"/> 挑出来的那一档；挑不出来就 feed 下发的那条。</summary>
     private string PickUrl()
-    {
-        IReadOnlyList<VideoQuality> items = Qualities?.Items ?? [];
-        string key = PickKey();
-        return key.Length > 0
-            ? items.FirstOrDefault(q => q.Key == key)?.Url ?? Source ?? string.Empty
-            : Source ?? string.Empty;
-    }
+        {
+            IReadOnlyList<VideoQuality> items = Qualities?.Items ?? [];
+            string key = PickKey();
+            return key.Length > 0
+                ? items.FirstOrDefault(q => q.Key == key)?.Url ?? Source ?? string.Empty
+                : Source ?? string.Empty;
+        }
+
+        /// <summary>B2-Lite shadow：优先最接近 540p 的档；没有档位表就回退主地址。</summary>
+        private string PickShadowUrl()
+        {
+            IReadOnlyList<VideoQuality> items = Qualities?.Items ?? [];
+            VideoQuality? pick = items
+                .Where(q => q.Url.Length != 0 && q.Height > 0)
+                .OrderBy(q => Math.Abs(q.Height - 540))
+                .ThenBy(q => q.BitRate)
+                .FirstOrDefault();
+            if (pick is null)
+            {
+                return string.Empty;
+            }
+            MfLog.Write($"app: B2-Lite shadow {pick.Label} {pick.Width}x{pick.Height} · {pick.BitRate}bps");
+            return pick.Url;
+        }
 
     /// <summary>
     /// 现在放的是哪一档（菜单那枚勾、按钮脸上的档位都以它为准，不认"记住的"那一档）。
