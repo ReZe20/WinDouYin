@@ -67,6 +67,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     private int _snapshotVideoHeight;
 
     public event Action? Rendered;
+    public event Action? ContentRectChanged;
     public event Action<string>? Failed;
     public event Action? FirstFrame;
     public event Action? Ended;
@@ -140,6 +141,28 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             lock (_snapshotGate)
             {
                 return _snapshotVideoHeight;
+            }
+        }
+    }
+
+    public int ContentWidth
+    {
+        get
+        {
+            lock (_snapshotGate)
+            {
+                return _hasPendingContentRect ? (int)_contentWidth : 0;
+            }
+        }
+    }
+
+    public int ContentHeight
+    {
+        get
+        {
+            lock (_snapshotGate)
+            {
+                return _hasPendingContentRect ? (int)_contentHeight : 0;
             }
         }
     }
@@ -255,6 +278,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             _contentHeight = height;
             _hasPendingContentRect = true;
         }
+        NotifyContentRectChanged();
         long generation = Volatile.Read(ref _generation);
         _commands.Add(() =>
         {
@@ -292,6 +316,11 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         MfLog.Write($"native-presenter: content rect command · player=ok · {width}x{height}+{x}+{y}");
         player.SetContentRect(x, y, width, height);
         return true;
+    }
+
+    private void NotifyContentRectChanged()
+    {
+        _ui?.TryEnqueue(() => ContentRectChanged?.Invoke());
     }
 
     /// <summary>B2-Lite stats stay on the player thread; arrays are copied before queueing.</summary>

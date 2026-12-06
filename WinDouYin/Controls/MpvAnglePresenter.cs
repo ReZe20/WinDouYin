@@ -658,12 +658,13 @@ public sealed partial class MpvAnglePresenter : Grid
         MfLog.Write("native-angle: AttachNative");
         _panel.Visibility = Visibility.Collapsed;
         _nativePresenter = new NativePlayerPresenter();
-        _nativePresenter.Rendered += () =>
+                _nativePresenter.Rendered += () =>
                 {
                     _nativeLastPresent = true;
                     SyncFit();
                     Rendered?.Invoke();
                 };
+                _nativePresenter.ContentRectChanged += SyncFit;
                 _nativePresenter.FirstFrame += () =>
                 {
                     _nativeLastPresent = true;
@@ -1816,12 +1817,20 @@ public sealed partial class MpvAnglePresenter : Grid
             int vw = _fitVideoWidth;
             int vh = _fitVideoHeight;
             if (_nativePresenter is { } native
-                && _nativePresenter.VideoWidth > 0
-                && _nativePresenter.VideoHeight > 0)
-            {
-                vw = _nativePresenter.VideoWidth;
-                vh = _nativePresenter.VideoHeight;
-            }
+                        && _nativePresenter.VideoWidth > 0
+                        && _nativePresenter.VideoHeight > 0)
+                    {
+                        vw = _nativePresenter.VideoWidth;
+                        vh = _nativePresenter.VideoHeight;
+                        int cropWidth = _nativePresenter.ContentWidth;
+                        int cropHeight = _nativePresenter.ContentHeight;
+                        if (cropWidth > 0 && cropHeight > 0
+                            && (cropWidth < vw || cropHeight < vh))
+                        {
+                            vw = cropWidth;
+                            vh = cropHeight;
+                        }
+                    }
             Stretch mode = Stretch;
 
             if (vw <= 0 || vh <= 0 || mode is Stretch.UniformToFill or Stretch.Fill)

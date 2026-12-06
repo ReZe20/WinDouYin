@@ -57,6 +57,14 @@ public sealed class B2LiteShadowService : IDisposable
             return;
         }
 
+        string workerInput = input;
+        if (Uri.TryCreate(input, UriKind.Absolute, out Uri? inputUri) && inputUri.IsFile)
+        {
+            // Local probe / 本地回放会传 file:///…；NVDEC worker 的 avformat 要
+            // 文件系统路径，不能吃百分号编码的 file URI（实测 -22）。
+            workerInput = inputUri.LocalPath;
+        }
+
         int generation = ++_generation;
         _cancel = new CancellationTokenSource();
         var startInfo = new ProcessStartInfo
@@ -69,7 +77,7 @@ public sealed class B2LiteShadowService : IDisposable
             RedirectStandardError = true,
         };
         startInfo.ArgumentList.Add("--input");
-        startInfo.ArgumentList.Add(input);
+        startInfo.ArgumentList.Add(workerInput);
         startInfo.ArgumentList.Add("--dll-dir");
         startInfo.ArgumentList.Add(dllDir);
         startInfo.ArgumentList.Add("--seconds");
