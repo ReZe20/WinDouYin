@@ -2204,36 +2204,93 @@
                     x:Uid="MfStage_RepostButton"
                     PointerEntered="OnRepostPointerEntered">
                 <Button.Flyout>
+                    <!-- 分享面板：整块走 WinUI 3 原生件——FlyoutPresenter 自带亚克力/圆角（这里只把系统内边距归零，
+                         各区块自己排），好友列表用 ListViewItem 原生容器（悬停/按下圆角高亮、40 最小行高），
+                         底下两颗命令行走 SubtleButtonStyle（轻量档系统按钮，悬停/按下都是系统那套），
+                         不再用 Background=Transparent 的手搓按钮。 -->
                     <Flyout x:Name="ShareFlyout"
                             Placement="Top"
                             Opening="OnShareFlyoutOpening"
                             Opened="ThemeRefresh_Opened"
                             Closed="OnShareFlyoutClosed">
-                        <StackPanel Width="320"
-                                    Spacing="4">
-                            <TextBlock x:Name="ShareFlyoutHeader"
-                                       x:Uid="MfStage_ShareWithFriends"
-                                       Style="{StaticResource BodyStrongTextBlockStyle}"
-                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                       Margin="4,0,4,4" />
+                        <Flyout.FlyoutPresenterStyle>
+                            <Style TargetType="FlyoutPresenter"
+                                   BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+                                <Setter Property="Padding" Value="0" />
+                            </Style>
+                        </Flyout.FlyoutPresenterStyle>
 
-                            <ListView x:Name="ShareTargetList"
-                                      MaxHeight="240"
+                        <Grid MinWidth="320"
+                              MaxWidth="422">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <!-- 标题行：图标 + 标题（评论分享时标题文字由代码换） -->
+                            <Grid Grid.Row="0"
+                                  Padding="16,14,16,6"
+                                  ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Grid.Column="0"
+                                          FontSize="16"
+                                          Glyph="&#xE72D;"
+                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                          VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1"
+                                           x:Name="ShareFlyoutHeader"
+                                           x:Uid="MfStage_ShareWithFriends"
+                                           Style="{StaticResource BodyStrongTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                           VerticalAlignment="Center" />
+                            </Grid>
+
+                            <!-- 搜索框：按名字/备注过滤会话（官网分享面板同款），只筛本地这批，不再发请求。 -->
+                            <AutoSuggestBox Grid.Row="1"
+                                            x:Name="ShareSearchBox"
+                                            x:Uid="MfStage_ShareSearch"
+                                            Margin="16,2,16,8"
+                                            QueryIcon="Find"
+                                            TextChanged="OnShareSearchTextChanged" />
+
+                            <!-- 好友列表：原生 ListViewItem 容器，行高 48、圆角悬停；头像 36 与文字基线对齐 -->
+                            <ListView Grid.Row="2"
+                                      x:Name="ShareTargetList"
+                                      MaxHeight="400"
                                       Padding="0"
-                                      SelectionMode="None"
-                                      IsItemClickEnabled="True"
-                                      ItemClick="OnShareTargetClick"
+                                      Margin="0,0,0,2"
+                                      SelectionMode="Multiple"
+                                      IsMultiSelectCheckBoxEnabled="True"
+                                      SelectionChanged="OnShareTargetSelectionChanged"
+                                      Loaded="OnShareTargetListLoaded"
                                       Visibility="Collapsed">
+                                <ListView.ItemContainerStyle>
+                                    <Style TargetType="ListViewItem"
+                                           BasedOn="{StaticResource DefaultListViewItemStyle}">
+                                        <Setter Property="MinHeight" Value="48" />
+                                        <Setter Property="Padding" Value="12,0" />
+                                        <Setter Property="Margin" Value="4,0" />
+                                        <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    </Style>
+                                </ListView.ItemContainerStyle>
                                 <ListView.ItemTemplate>
                                     <DataTemplate x:DataType="vm:ShareTargetRow">
-                                        <Grid MinHeight="40"
-                                              ColumnSpacing="12">
+                                        <Grid ColumnSpacing="12">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <PersonPicture Width="32"
-                                                           Height="32"
+                                            <PersonPicture Width="36"
+                                                           Height="36"
                                                            ProfilePicture="{x:Bind Avatar}"
                                                            Initials="{x:Bind Initials}" />
                                             <TextBlock Grid.Column="1"
@@ -2245,12 +2302,40 @@
                                         </Grid>
                                     </DataTemplate>
                                 </ListView.ItemTemplate>
+                                <!-- 划到底时露出来的“正在加载更多”行；加载完自动收起。
+                                     全部装完之后改露“暂时没有更多了”，与官网一致。 -->
+                                <ListView.Footer>
+                                    <StackPanel>
+                                        <StackPanel x:Name="ShareMoreRow"
+                                                    Orientation="Horizontal"
+                                                    Spacing="8"
+                                                    Margin="16,6,16,8"
+                                                    Visibility="Collapsed">
+                                            <ProgressRing x:Name="ShareMoreRing"
+                                                          Width="16"
+                                                          Height="16"
+                                                          IsActive="False" />
+                                            <TextBlock x:Uid="MfStage_LoadingMore"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock x:Name="ShareNoMoreRow"
+                                                   x:Uid="MfStage_NoMoreShareTargets"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                   HorizontalAlignment="Center"
+                                                   Margin="16,6,16,10"
+                                                   Visibility="Collapsed" />
+                                    </StackPanel>
+                                </ListView.Footer>
                             </ListView>
 
-                            <StackPanel x:Name="ShareLoadingRow"
+                            <StackPanel Grid.Row="3"
+                                        x:Name="ShareLoadingRow"
                                         Orientation="Horizontal"
                                         Spacing="8"
-                                        Margin="4,4,4,4"
+                                        Margin="16,6,16,8"
                                         Visibility="Collapsed">
                                 <ProgressRing x:Name="ShareTargetRing"
                                               Width="16"
@@ -2262,51 +2347,80 @@
                                            VerticalAlignment="Center" />
                             </StackPanel>
 
-                            <TextBlock x:Name="ShareTargetStatus"
+                            <TextBlock Grid.Row="4"
+                                       x:Name="ShareTargetStatus"
                                        Style="{StaticResource CaptionTextBlockStyle}"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                        TextWrapping="Wrap"
-                                       Margin="4,2,4,2" />
+                                       Margin="16,4,16,10"
+                                       Visibility="Collapsed" />
 
-                            <Border Height="1"
-                                    Margin="0,4"
+                            <Border Grid.Row="5"
+                                    x:Name="ShareActionDivider"
+                                    Height="1"
                                     Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
-                            <!-- 命令行用系统按钮的悬停态，整行可点；不做并排等宽按钮。
-                                 这两行只属于视频分享：评论分享照官方 hideShareContent 关掉链接区。 -->
-                            <Button x:Name="ShareCopyRow"
-                                    HorizontalAlignment="Stretch"
-                                    HorizontalContentAlignment="Left"
-                                    Background="Transparent"
-                                    BorderThickness="0"
-                                    Padding="12,8"
-                                    Click="OnShareCopyClick">
-                                <StackPanel Orientation="Horizontal"
-                                            Spacing="12">
-                                    <FontIcon FontSize="16"
-                                              Glyph="&#xE8C8;"
-                                              Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                    <TextBlock x:Uid="MfStage_CopyLink"
-                                               Style="{StaticResource BodyTextBlockStyle}" />
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="ShareSystemRow"
-                                    HorizontalAlignment="Stretch"
-                                    HorizontalContentAlignment="Left"
-                                    Background="Transparent"
-                                    BorderThickness="0"
-                                    Padding="12,8"
-                                    Click="OnShareSystemClick">
-                                <StackPanel Orientation="Horizontal"
-                                            Spacing="12">
-                                    <FontIcon FontSize="16"
-                                              Glyph="&#xE72D;"
-                                              Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                    <TextBlock x:Uid="MfStage_SystemShare"
-                                               Style="{StaticResource BodyTextBlockStyle}" />
-                                </StackPanel>
-                            </Button>
-                        </StackPanel>
+                            <!-- 命令行：左一枚主分享（选中的好友），右两枚轻量按钮只属于视频分享；
+                                 评论分享收起复制链接/系统分享，但分享按钮常驻。 -->
+                            <Grid Grid.Row="6"
+                                  x:Name="ShareActionBar"
+                                  Padding="12,10,12,12"
+                                  ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="ShareSelectedButton"
+                                        Grid.Column="0"
+                                        Width="Auto"
+                                        Style="{StaticResource SubtleButtonStyle}"
+                                        Height="40"
+                                        Padding="8,0"
+                                        HorizontalAlignment="Left"
+                                        HorizontalContentAlignment="Center"
+                                        IsEnabled="False"
+                                        Click="OnShareSelectedClick">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon FontSize="16" Glyph="&#xE72D;" />
+                                        <TextBlock x:Uid="MfStage_Share" Style="{StaticResource BodyTextBlockStyle}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="ShareCopyRow"
+                                        Grid.Column="1"
+                                        Width="Auto"
+                                        Style="{StaticResource SubtleButtonStyle}"
+                                        Height="40"
+                                        Padding="8,0"
+                                        HorizontalAlignment="Left"
+                                        HorizontalContentAlignment="Center"
+                                        Click="OnShareCopyClick">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon FontSize="16" Glyph="&#xE8C8;" />
+                                        <TextBlock x:Uid="MfStage_CopyLink" Style="{StaticResource BodyTextBlockStyle}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="ShareMoreButton"
+                                        Grid.Column="2"
+                                        Width="Auto"
+                                        Style="{StaticResource SubtleButtonStyle}"
+                                        Height="40"
+                                        Padding="8,0"
+                                        HorizontalAlignment="Left"
+                                        HorizontalContentAlignment="Center">
+                                    <Button.Flyout>
+                                        <MenuFlyout Placement="Top">
+                                            <MenuFlyoutItem Text="复制视频源地址" Click="OnShareCopyVideoSourceClick" />
+                                            <MenuFlyoutItem Text="复制音乐地址" Click="OnShareCopyMusicUrlClick" />
+                                        </MenuFlyout>
+                                    </Button.Flyout>
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon FontSize="16" Glyph="&#xE712;" />
+                                        <TextBlock Text="更多" Style="{StaticResource BodyTextBlockStyle}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </Grid>
                     </Flyout>
                 </Button.Flyout>
                 <StackPanel>

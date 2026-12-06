@@ -15212,6 +15212,20 @@ public sealed partial class MfStageControl : UserControl
     private DateTimeOffset _shareTargetsAt;
     private string _shareTargetsError = string.Empty;
 
+    /// <summary>分享列表一页多少行（划到底再续下一批，跟官网一样动态加载）。</summary>
+    private const int SharePageSize = 15;
+
+    /// <summary>面板当前挂出去的那批行；每次开面板先只摆一页，滚到底再追。</summary>
+    private readonly ObservableCollection<ViewModels.ShareTargetRow> _shareTargetsView = [];
+
+    /// <summary>当前筛选后的完整名单（搜索时是全量的子集），分页都从这份里取。</summary>
+    private IReadOnlyList<ViewModels.ShareTargetRow> _shareTargetsActive =
+        Array.Empty<ViewModels.ShareTargetRow>();
+
+    private int _shareTargetsShown;
+    private bool _shareMoreBusy;
+    private bool _shareScrollWired;
+
     /// <summary>
     /// 非空 = 这次开分享面板是"分享这条评论"（只给会话列表，链接区照官方 hideShareContent 关掉）。
     /// 点会话发出评论卡（message_type=105），发完或面板关掉就清空。
@@ -15250,17 +15264,31 @@ public sealed partial class MfStageControl : UserControl
 
         ShareFlyoutHeader.Text = commentMode ? "把这条评论发给好友" : _shareHeaderDefault;
         ShareCopyRow.Visibility = commentMode ? Visibility.Collapsed : Visibility.Visible;
-        ShareSystemRow.Visibility = commentMode ? Visibility.Collapsed : Visibility.Visible;
-
+        ShareMoreButton.Visibility = commentMode ? Visibility.Collapsed : Visibility.Visible;
+        // 分享按钮常驻（评论/视频两种模式都要多选后点它才发），链接区才按模式收起。
+        ShareActionBar.Visibility = Visibility.Visible;
+        ShareActionDivider.Visibility = Visibility.Visible;
+        ShareTargetList.SelectedItems.Clear();
+        ShareSelectedButton.IsEnabled = false;
+        _shareTargetsView.Clear();
+        _shareTargetsShown = 0;
+        _shareTargetsActive = Array.Empty<ViewModels.ShareTargetRow>();
+        ShareMoreRow.Visibility = Visibility.Collapsed;
+        ShareMoreRing.IsActive = false;
+        ShareNoMoreRow.Visibility = Visibility.Collapsed;
+        ShareSearchBox.Text = string.Empty;
+        _shareMoreBusy = false;
         ShareTargetList.ItemsSource = null;
         ShareTargetList.Visibility = Visibility.Collapsed;
         ShareTargetStatus.Text = string.Empty;
+        ShareTargetStatus.Visibility = Visibility.Collapsed;
         ShareTargetRing.IsActive = false;
         ShareLoadingRow.Visibility = Visibility.Collapsed;
 
         if (!Douyin.Feed.IsLoggedIn)
         {
             ShareTargetStatus.Text = commentMode ? "登录后可以把这条评论发给朋友" : "登录后可以把视频分享给朋友";
+            ShareTargetStatus.Visibility = Visibility.Visible;
             return;
         }
 
@@ -15274,13 +15302,24 @@ public sealed partial class MfStageControl : UserControl
 
         ShareTargetRing.IsActive = false;
         ShareLoadingRow.Visibility = Visibility.Collapsed;
-        ShareTargetList.ItemsSource = rows;
-        ShareTargetList.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _shareTargetsActive = rows;
+        ShareTargetList.ItemsSource = _shareTargetsView;
+                AppendShareTargetPage(rows);
+                ShareTargetList.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                // Loaded 触发时列表还是 Collapsed，ListView 的模板/内部 ScrollViewer 还没实例化。
+                // 填完首屏并可见后强制模板+布局落地，再挂一次监听；不等下一次打开。
+                if (rows.Count > 0)
+                {
+                    ShareTargetList.ApplyTemplate();
+                    ShareTargetList.UpdateLayout();
+                    WireShareScroll();
+                }
         if (rows.Count == 0)
         {
             ShareTargetStatus.Text = _shareTargetsError.Length > 0
                 ? "朋友列表没读回来：" + _shareTargetsError
                 : "还没有可以分享的会话";
+            ShareTargetStatus.Visibility = Visibility.Visible;
         }
     }
 
@@ -15296,44 +15335,208 @@ public sealed partial class MfStageControl : UserControl
 
     private async Task<IReadOnlyList<ViewModels.ShareTargetRow>> LoadShareTargetsCoreAsync()
     {
+        // 官方面板的数据只吃 spotlight/relation 这一发；IM 会话列表只用来补名字/头像/会话 ticket。
+        ImSharePanel panel;
         try
         {
-            IReadOnlyList<ImConversation> list =
-                await Task.Run(() => Douyin.Feed.ImConversationsAsync(force: false, CancellationToken.None));
-            var rows = list
-                .Where(static c => c.Ticket.Length > 0)
-                .Take(8)
-                .Select(static c => new ViewModels.ShareTargetRow(c))
-                .ToList();
-            _shareTargets = rows;
-            _shareTargetsAt = DateTimeOffset.UtcNow;
-            _shareTargetsError = string.Empty;
-            return rows;
+            panel = await Task.Run(() => Douyin.Feed.ImSharePanelAsync(CancellationToken.None));
         }
         catch (Exception ex)
         {
             _shareTargetsError = ex.GetType().Name + " · " + ex.Message;
-            MfLog.Write("app: 分享会话列表读取失败 " + ex.GetType().Name + " · " + ex.Message);
+            MfLog.Write("app: 分享面板数据读取失败 " + ex.GetType().Name + " · " + ex.Message);
+            _shareTargetsLoading = null;
             return Array.Empty<ViewModels.ShareTargetRow>();
         }
-        finally
+
+        var conversations = new List<ImConversation>();
+        try
         {
-            _shareTargetsLoading = null;
+            conversations.AddRange(await Task.Run(() => Douyin.Feed.ImConversationsAsync(false, CancellationToken.None)));
         }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 分享面板补会话失败 " + ex.GetType().Name + " · " + ex.Message);
+        }
+
+        IReadOnlyList<string> wantSecs = ViewModels.SharePanelComposer.WantedSecUids(panel);
+        IReadOnlyDictionary<string, ImContact> contacts;
+        try
+        {
+            contacts = await Task.Run(() => Douyin.Feed.ImUsersAsync(wantSecs, CancellationToken.None));
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 分享面板补资料失败 " + ex.GetType().Name + " · " + ex.Message);
+            contacts = Douyin.Feed.ImCachedUsers(wantSecs);
+        }
+
+        var rows = ViewModels.SharePanelComposer.Build(panel, conversations, contacts).ToList();
+        _shareTargets = rows;
+        _shareTargetsAt = DateTimeOffset.UtcNow;
+        _shareTargetsError = string.Empty;
+        _shareTargetsLoading = null;
+        return rows;
     }
 
-    /// <summary>
-    /// 点会话发一张卡：带评论 = 评论卡（message_type=105，正文形状照接收侧实录拼），否则 = 视频卡（8）。
-    /// 两族的发送链是同一条 message/send，差别只在 card 上有没有 Comment。
-    /// </summary>
-    private async void OnShareTargetClick(object sender, ItemClickEventArgs e)
+        /// <summary>先摆一页；滚到底再 <see cref="LoadMoreShareTargetsAsync"/> 追下一页。</summary>
+    private void AppendShareTargetPage(IReadOnlyList<ViewModels.ShareTargetRow> all)
     {
-        if (_tornDown || e.ClickedItem is not ViewModels.ShareTargetRow row)
+        int next = Math.Min(_shareTargetsShown + SharePageSize, all.Count);
+        for (; _shareTargetsShown < next; _shareTargetsShown++)
+        {
+            _shareTargetsView.Add(all[_shareTargetsShown]);
+        }
+
+        // 全部装完就露出“暂时没有更多了”（与官网一致）；还有下一页时先收着。
+        ShareNoMoreRow.Visibility = all.Count > 0 && _shareTargetsShown >= all.Count
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    /// <summary>列表模板落地后挂 ScrollViewer 监听（模板没落地时直接跳过，由上面填完首屏后再挂）。</summary>
+        private void OnShareTargetListLoaded(object sender, RoutedEventArgs e) => WireShareScroll();
+
+        private void WireShareScroll()
+        {
+            if (_shareScrollWired || _tornDown)
+            {
+                return;
+            }
+
+            ScrollViewer? viewer = FindDescendant<ScrollViewer>(ShareTargetList);
+            if (viewer is null)
+            {
+                return;
+            }
+
+            _shareScrollWired = true;
+            viewer.ViewChanged += OnShareTargetListScrolled;
+        }
+
+    private async void OnShareTargetListScrolled(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (e.IsIntermediate || sender is not ScrollViewer viewer || _shareMoreBusy
+            || _shareTargetsShown >= _shareTargetsActive.Count)
         {
             return;
         }
 
-        ShareFlyout.Hide();
+        // 离底还有 80px 就提前接下一批，滚到底时已经铺好（官网也是这个手感）。
+        if (viewer.ScrollableHeight - (viewer.VerticalOffset + viewer.ViewportHeight) > 80)
+        {
+            return;
+        }
+
+        await LoadMoreShareTargetsAsync();
+    }
+
+    private async Task LoadMoreShareTargetsAsync()
+    {
+        if (_shareMoreBusy || _shareTargetsShown >= _shareTargetsActive.Count)
+        {
+            return;
+        }
+
+        _shareMoreBusy = true;
+        ShareMoreRing.IsActive = true;
+        ShareMoreRow.Visibility = Visibility.Visible;
+        ShareNoMoreRow.Visibility = Visibility.Collapsed;
+        try
+        {
+            // 给加载行一拍可见的时间；本机列表是内存里的，下一批几乎立刻到。
+            await Task.Delay(160);
+            if (!_tornDown)
+            {
+                AppendShareTargetPage(_shareTargetsActive);
+            }
+        }
+        finally
+        {
+            ShareMoreRing.IsActive = false;
+            ShareMoreRow.Visibility = Visibility.Collapsed;
+            _shareMoreBusy = false;
+        }
+    }
+
+    /// <summary>搜索框：按显示名过滤（备注名优先的那枚就是 <see cref="ViewModels.ShareTargetRow.Name"/>）。</summary>
+    private void OnShareSearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput)
+        {
+            return;
+        }
+
+        string query = sender.Text.Trim();
+        IReadOnlyList<ViewModels.ShareTargetRow> source = query.Length == 0
+            ? _shareTargets
+            : _shareTargets
+                .Where(r => r.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        _shareTargetsActive = source;
+        _shareTargetsView.Clear();
+        ShareTargetList.SelectedItems.Clear();
+        ShareSelectedButton.IsEnabled = false;
+        _shareTargetsShown = 0;
+        ShareMoreRow.Visibility = Visibility.Collapsed;
+        ShareMoreRing.IsActive = false;
+        ShareNoMoreRow.Visibility = Visibility.Collapsed;
+        AppendShareTargetPage(source);
+        ShareTargetList.Visibility = source.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ShareTargetStatus.Text = source.Count == 0 ? "没有找到相关好友" : string.Empty;
+        ShareTargetStatus.Visibility = source.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static T? FindDescendant<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+            {
+                return match;
+            }
+
+            if (FindDescendant<T>(child) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>多选状态变化：没选人时分享按钮置灰，选了一个以上才接。</summary>
+    private void OnShareTargetSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        ShareSelectedButton.IsEnabled = ShareTargetList.SelectedItems.Count > 0;
+    }
+
+    /// <summary>
+    /// 左下「分享」：把当前选中的好友一次发一张卡。带评论 = 评论卡（105），否则 = 视频卡（8）；
+    /// 每个好友都先走 609 换/续会话 ticket，再走同一条 message/send。逐条发，失败只影响那一条。
+    /// </summary>
+    private async void OnShareSelectedClick(object sender, RoutedEventArgs e)
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        List<ViewModels.ShareTargetRow> rows = ShareTargetList.SelectedItems
+            .OfType<ViewModels.ShareTargetRow>()
+            .ToList();
+        if (rows.Count == 0)
+        {
+            Toast("先选择要分享的好友");
+            return;
+        }
+
         CommentShare? comment = _pendingCommentShare;
         _pendingCommentShare = null;
         if (!TryShareLink(out _) && comment is null)
@@ -15341,6 +15544,7 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        ShareFlyout.Hide();
         var card = new ShareCard(
             ItemId ?? string.Empty,
             ShareTitle(),
@@ -15350,31 +15554,90 @@ public sealed partial class MfStageControl : UserControl
             AuthorId ?? string.Empty,
             Avatar ?? string.Empty,
             comment);
-        ToastBusy("正在分享给 " + row.Name);
-        try
+        ToastBusy(rows.Count == 1 ? "正在分享给 " + rows[0].Name + "…" : "正在分享给 " + rows.Count + " 位好友…");
+
+        int okCount = 0;
+        var failed = new List<string>();
+        foreach (ViewModels.ShareTargetRow row in rows)
         {
-            var (ok, _, note) = await Douyin.Feed.ImSendShareAsync(
-                row.Conversation, card, CancellationToken.None);
             if (_tornDown)
             {
                 return;
             }
 
-            if (ok)
+            ImConversation? conversation = await OpenShareConversationAsync(row);
+            if (conversation is null)
             {
-                // 热力图的“转发”那格：发到会话这一下算一次（视频卡、评论卡都算）。
-                UsageStore.AddShare();
+                failed.Add(row.Name);
+                continue;
             }
 
-            Toast(ok ? "已分享给 " + row.Name + ShareNoteTail(note) : "分享失败：" + note);
+            try
+            {
+                var (ok, _, note) = await Douyin.Feed.ImSendShareAsync(
+                    conversation, card, CancellationToken.None);
+                if (_tornDown)
+                {
+                    return;
+                }
+
+                if (ok)
+                {
+                    okCount++;
+                    UsageStore.AddShare();
+                }
+                else
+                {
+                    failed.Add(row.Name + ShareNoteTail(note));
+                }
+            }
+            catch (Exception ex)
+            {
+                MfLog.Write("app: 分享给 " + row.Name + " 失败 " + ex.GetType().Name + " · " + ex.Message);
+                failed.Add(row.Name);
+            }
+        }
+
+        ShareTargetList.SelectedItems.Clear();
+        ShareSelectedButton.IsEnabled = false;
+        if (failed.Count == 0)
+        {
+            Toast(rows.Count == 1 ? "已分享给 " + rows[0].Name : "已分享给 " + okCount + " 位好友");
+        }
+        else
+        {
+            Toast("分享完成：成功 " + okCount + " 位，失败 " + failed.Count + " 位（" + failed[0] + "）");
+        }
+    }
+
+    /// <summary>分享前给这一行换/续会话 ticket：群走已有会话，单聊先走 609（已有也刷新）。</summary>
+    private async Task<ImConversation?> OpenShareConversationAsync(ViewModels.ShareTargetRow row)
+    {
+        ImConversation? conversation = row.Conversation;
+        if (conversation is not null && conversation.Type == 2)
+        {
+            return conversation;
+        }
+
+        try
+        {
+            ImConversation? opened = await Douyin.Feed.ImConversationWithUserAsync(
+                row.Uid, row.SecUid, row.UserShortId, CancellationToken.None);
+            if (opened is not null)
+            {
+                return opened;
+            }
+        }
+        catch (TaskCanceledException)
+        {
+            MfLog.Write("app: 分享打开会话超时 " + row.Uid);
         }
         catch (Exception ex)
         {
-            if (!_tornDown)
-            {
-                Toast("分享失败：" + ex.Message);
-            }
+            MfLog.Write("app: 分享打开会话失败 " + row.Uid + " · " + ex.GetType().Name + " · " + ex.Message);
         }
+
+        return conversation;
     }
 
     /// <summary>面板关掉没发：评论模式退出，下次打开回到视频分享。</summary>
@@ -15440,29 +15703,73 @@ public sealed partial class MfStageControl : UserControl
         CopyShareLink();
     }
 
-    /// <summary>复制站点拼出来的视频链接（分享面板与右键菜单共用）。</summary>
-    private void CopyShareLink()
+    /// <summary>「更多」菜单：复制视频源地址（走抖音官方 web_shorten 换短链，失败回退长链）。</summary>
+    private void OnShareCopyVideoSourceClick(object sender, RoutedEventArgs e)
     {
-        if (!TryShareLink(out string link))
+        ShareFlyout.Hide();
+        CopyShareLink();
+    }
+
+    /// <summary>「更多」菜单：复制这条作品的 BGM 直链（music.play_url）。</summary>
+    private void OnShareCopyMusicUrlClick(object sender, RoutedEventArgs e)
+    {
+        ShareFlyout.Hide();
+        string music = Music ?? string.Empty;
+        if (music.Length == 0)
+        {
+            Toast("这条没有音乐地址");
+            return;
+        }
+
+        CopyText(music);
+        Toast("音乐地址已复制：" + music);
+    }
+
+    /// <summary>复制视频链接：先走官网 copy_link 同一条 web_shorten；失败才回退规范长链。</summary>
+    private void CopyShareLink() => _ = CopyShareLinkAsync();
+
+    private async Task CopyShareLinkAsync()
+    {
+        if (!TryShareLink(out string fallback))
         {
             return;
         }
 
-        Windows.ApplicationModel.DataTransfer.DataPackage pkg = new();
-        pkg.SetText(link);
-        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
+        string id = ItemId ?? string.Empty;
+        string link = fallback;
+        if (id.Length > 0)
+        {
+            ToastBusy("正在生成分享链接");
+            (string shortUrl, string note) = await Douyin.Feed.ShortLinkAsync(id, CancellationToken.None);
+            if (_tornDown)
+            {
+                return;
+            }
+
+            if (shortUrl.Length > 0)
+            {
+                link = shortUrl;
+            }
+            else
+            {
+                MfLog.Write("app: 复制链接短链生成失败，回退长链 · " + note);
+            }
+        }
+
+        CopyText(link);
         Toast("分享链接已复制：" + link);
     }
 
-    private void OnShareSystemClick(object sender, RoutedEventArgs e)
+    private static void CopyText(string text)
     {
-        ShareFlyout.Hide();
-        _ = OpenSystemShareAsync();
+        Windows.ApplicationModel.DataTransfer.DataPackage pkg = new();
+        pkg.SetText(text);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
     }
 
     /// <summary>
     /// Windows 系统分享（分享面板与右键菜单共用）：先把视频 id 换成官网同款
-    /// <c>v.douyin.com</c> 短链，失败才回退规范长链；分享面板里的「复制链接」仍用长链。
+    /// <c>v.douyin.com</c> 短链，失败才回退规范长链；复制链接走同一条 web_shorten。
     /// </summary>
     private async Task OpenSystemShareAsync()
     {
