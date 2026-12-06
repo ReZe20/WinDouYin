@@ -4551,8 +4551,8 @@ public sealed partial class MfStageControl : UserControl
             _player.PlaybackSession.PlaybackRate = Math.Clamp(_rate, SpeedMin, SpeedMax);
         }
 
-        _player.SetB2LiteShadowUrl(PickShadowUrl());
-        _player.Open(media, url, stream, tempPath, startSeconds: resume, intent: intent, forceReload: forceReload, cacheKey: ItemId);
+        _player.SetB2LiteShadowUrl(PickShadowUrl(url));
+                _player.Open(media, url, stream, tempPath, startSeconds: resume, intent: intent, forceReload: forceReload, cacheKey: ItemId);
 
         if (_player.Software)
         {
@@ -9181,22 +9181,35 @@ public sealed partial class MfStageControl : UserControl
                 : Source ?? string.Empty;
         }
 
-        /// <summary>B2-Lite shadow：优先最接近 540p 的档；没有档位表就回退主地址。</summary>
-        private string PickShadowUrl()
-        {
-            IReadOnlyList<VideoQuality> items = Qualities?.Items ?? [];
-            VideoQuality? pick = items
-                .Where(q => q.Url.Length != 0 && q.Height > 0)
-                .OrderBy(q => Math.Abs(q.Height - 540))
-                .ThenBy(q => q.BitRate)
-                .FirstOrDefault();
-            if (pick is null)
+        /// <summary>B2-Lite shadow：从主播放同一 URL 派生 540p；失败再退回档位表。</summary>
+            private string PickShadowUrl(string source)
             {
-                return string.Empty;
+                if (source.Contains("douyin.com/aweme/v1/play/", StringComparison.Ordinal)
+                    && source.Contains("video_id=", StringComparison.Ordinal))
+                {
+                    string derived = System.Text.RegularExpressions.Regex.Replace(
+                        source, @"([?&])ratio=[^&]*", "$1ratio=540p",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    if (!derived.Contains("ratio=", StringComparison.Ordinal))
+                    {
+                        derived += (derived.Contains('?') ? "&" : "?") + "ratio=540p";
+                    }
+                    MfLog.Write("app: B2-Lite shadow 540P · 由主地址派生");
+                    return derived;
+                }
+                IReadOnlyList<VideoQuality> items = Qualities?.Items ?? [];
+                VideoQuality? pick = items
+                    .Where(q => q.Url.Length != 0 && q.Height > 0)
+                    .OrderBy(q => Math.Abs(q.Height - 540))
+                    .ThenBy(q => q.BitRate)
+                    .FirstOrDefault();
+                if (pick is null)
+                {
+                    return string.Empty;
+                }
+                MfLog.Write($"app: B2-Lite shadow {pick.Label} {pick.Width}x{pick.Height} · {pick.BitRate}bps");
+                return pick.Url;
             }
-            MfLog.Write($"app: B2-Lite shadow {pick.Label} {pick.Width}x{pick.Height} · {pick.BitRate}bps");
-            return pick.Url;
-        }
 
     /// <summary>
     /// 现在放的是哪一档（菜单那枚勾、按钮脸上的档位都以它为准，不认"记住的"那一档）。
