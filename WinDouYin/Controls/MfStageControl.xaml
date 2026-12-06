@@ -1980,6 +1980,10 @@
                             </StackPanel>
                             <Button.Flyout>
                                 <MenuFlyout Placement="Top" Opened="ThemeRefresh_Opened">
+                                    <!-- 原画：原始上传文件（iesdouyin play?ratio=default），不在 bit_rate[] 里，
+                                         由取数层插在档位表最前；没有 uri 的视频这一行置灰。流量可能大一个数量级。 -->
+                                    <RadioMenuFlyoutItem Text="原画" Tag="original" GroupName="Quality" Click="OnQualityPick"
+                                                         IsEnabled="{x:Bind Quality.Available, Mode=OneWay, Converter={StaticResource QualityEnabledConverter}, ConverterParameter=original}" />
                                     <RadioMenuFlyoutItem Text="2160P" Tag="2160" GroupName="Quality" Click="OnQualityPick"
                                                          IsEnabled="{x:Bind Quality.Available, Mode=OneWay, Converter={StaticResource QualityEnabledConverter}, ConverterParameter=2160}" />
                                     <RadioMenuFlyoutItem Text="1440P" Tag="1440" GroupName="Quality" Click="OnQualityPick"
@@ -2448,6 +2452,7 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0"
@@ -2652,6 +2657,21 @@
                                VerticalAlignment="Top" />
                     <TextBlock x:Name="InfoLinkText"
                                Grid.Row="11"
+                               Grid.Column="1"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                               TextWrapping="Wrap"
+                               IsTextSelectionEnabled="True" />
+
+                    <!-- 原画体积：只有正在播原画那条、且探测回来了才摆（label 与值一起收，不留「—」）。 -->
+                    <TextBlock x:Name="InfoOriginalSizeLabel"
+                               Grid.Row="12"
+                               x:Uid="MfStage_InfoOriginalSize"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Top" />
+                    <TextBlock x:Name="InfoOriginalSizeText"
+                               Grid.Row="12"
                                Grid.Column="1"
                                Style="{StaticResource BodyTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
