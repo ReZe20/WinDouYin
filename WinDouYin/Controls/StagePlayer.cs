@@ -397,8 +397,9 @@ public sealed class StagePlayer
         backend.StateChanged += OnNativeStateChanged;
         backend.AttachAngleSink(_angleSink);
         backend.SetAudioEnabled(_audioOn);
-        backend.SetVolume(_volume);
-        MfLog.Write("stage: native 会话接上 · url=" + Stub(_url));
+                backend.SetVolume(_volume);
+                backend.SetAutoCropEnabled(_autoCropEnabled);
+                MfLog.Write("stage: native 会话接上 · url=" + Stub(_url));
     }
 
     public void DetachNative(bool disposeOwned = true)
@@ -693,8 +694,9 @@ public sealed class StagePlayer
     public void SetAutoCropEnabled(bool enabled)
     {
         _autoCropEnabled = enabled;
-        MpvStageBackend.AutoCropPreference = enabled;
-        _mpv?.AutoCropEnabled = enabled;
+                MpvStageBackend.AutoCropPreference = enabled;
+                _mpv?.AutoCropEnabled = enabled;
+                _native?.SetAutoCropEnabled(enabled);
     }
 
     /// <summary>P4.5: native 档的静态内容裁剪；mpv 档由自己的自动裁剪链处理。</summary>

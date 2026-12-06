@@ -372,4 +372,11 @@
     -->
     <OptimizationPreference Condition="'$(OptimizationPreference)' == ''">Size</OptimizationPreference>
   </PropertyGroup>
-</Project>
+
+    <!-- P4.5b: 有已构建的 C++ NVDEC worker 时随应用输出；源文件由 tools/nvdec-worker/build.bat 生成。 -->
+    <Target Name="CopyB2LiteNvdecWorker" AfterTargets="Build"
+            Condition="Exists('$(MSBuildProjectDirectory)/../tools/nvdec-worker/b2_lite_nvdec_worker.exe')">
+      <Copy SourceFiles="$(MSBuildProjectDirectory)/../tools/nvdec-worker/b2_lite_nvdec_worker.exe"
+            DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    </Target>
+  </Project>

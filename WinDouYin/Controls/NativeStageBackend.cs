@@ -23,6 +23,13 @@ public sealed partial class NativeStageBackend : IDisposable
     private bool _audioOn = true;
     private double _volume = 1.0;
     private MediaPlaybackState _state = MediaPlaybackState.None;
+    private readonly B2LiteShadowService _shadow = new();
+    private bool _autoCropEnabled = MpvStageBackend.AutoCropPreference;
+
+    public NativeStageBackend()
+    {
+        _shadow.ContentRect += OnShadowContentRect;
+    }
 
     public event Action? FirstFrame;
     public event Action<string>? Failed;
@@ -111,6 +118,11 @@ public sealed partial class NativeStageBackend : IDisposable
             : MediaPlaybackState.Playing;
         _presenter?.OpenNative(path, startSeconds, _state == MediaPlaybackState.Paused);
         ApplyDebugContentRect();
+        _shadow.Stop();
+        if (_autoCropEnabled)
+        {
+            _shadow.Start(path);
+        }
         StateChanged?.Invoke();
     }
 
@@ -147,6 +159,7 @@ public sealed partial class NativeStageBackend : IDisposable
 
     public void Stop()
     {
+        _shadow.Stop();
         _presenter?.NativeStop();
         _loadedUrl = string.Empty;
         _pendingPath = string.Empty;
@@ -219,7 +232,26 @@ public sealed partial class NativeStageBackend : IDisposable
 
     public void SetVideoSuperResolutionScale(string tag) { }
 
-    public void SetAutoCropEnabled(bool enabled) { }
+    public void SetAutoCropEnabled(bool enabled)
+    {
+        _autoCropEnabled = enabled;
+        if (!enabled)
+        {
+            _shadow.Stop();
+        }
+        else if (_loadedUrl.Length != 0)
+        {
+            _shadow.Start(_loadedUrl);
+        }
+    }
+
+    private void OnShadowContentRect(uint x, uint y, uint width, uint height)
+    {
+        if (_autoCropEnabled)
+        {
+            SetContentRect(x, y, width, height);
+        }
+    }
 
     private void OnPresenterEnded()
     {
@@ -289,6 +321,8 @@ public sealed partial class NativeStageBackend : IDisposable
 
     public void Dispose()
     {
+        _shadow.ContentRect -= OnShadowContentRect;
+        _shadow.Dispose();
         if (_presenter is not null)
         {
             _presenter.Rendered -= OnRendered;
