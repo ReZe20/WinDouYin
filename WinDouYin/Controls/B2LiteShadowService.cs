@@ -20,7 +20,16 @@ public sealed class B2LiteShadowService : IDisposable
     private CancellationTokenSource? _cancel;
     private int _generation;
 
-    public event Action<float[], float[], uint, uint>? Activity;
+    public readonly record struct B2LiteActivity(
+        float[] Rows,
+        float[] Columns,
+        uint Width,
+        uint Height,
+        byte[]? Luma,
+        uint LumaWidth,
+        uint LumaHeight);
+
+    public event Action<B2LiteActivity>? Activity;
 
     public void Start(string input)
     {
@@ -150,8 +159,21 @@ public sealed class B2LiteShadowService : IDisposable
             {
                 return;
             }
-            MfLog.Write($"b2-shadow: activity {rows.Length}x{cols.Length} · {width}x{height}");
-            Activity?.Invoke(rows, cols, width, height);
+            byte[]? luma = null;
+            uint lumaWidth = 0;
+            uint lumaHeight = 0;
+            if (root.TryGetProperty("luma", out JsonElement lumaElement)
+                && root.TryGetProperty("luma_width", out JsonElement lumaWidthElement)
+                && root.TryGetProperty("luma_height", out JsonElement lumaHeightElement))
+            {
+                luma = lumaElement.EnumerateArray().Select(v => v.GetByte()).ToArray();
+                lumaWidth = lumaWidthElement.GetUInt32();
+                lumaHeight = lumaHeightElement.GetUInt32();
+            }
+            MfLog.Write($"b2-shadow: activity {rows.Length}x{cols.Length} · {width}x{height}"
+                + (luma is null ? "" : $" · luma {lumaWidth}x{lumaHeight}"));
+            Activity?.Invoke(new B2LiteActivity(rows, cols, width, height,
+                luma, lumaWidth, lumaHeight));
         }
         catch (JsonException)
         {

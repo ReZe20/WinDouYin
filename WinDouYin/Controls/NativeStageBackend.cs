@@ -245,11 +245,18 @@ public sealed partial class NativeStageBackend : IDisposable
         }
     }
 
-    private void OnShadowActivity(float[] rows, float[] columns, uint width, uint height)
+    private void OnShadowActivity(B2LiteShadowService.B2LiteActivity activity)
     {
         if (_autoCropEnabled)
         {
-            _presenter?.NativeSetB2LiteActivity(width, height, rows, columns);
+            _presenter?.NativeSetB2LiteActivity(
+                activity.Width,
+                activity.Height,
+                activity.Rows,
+                activity.Columns,
+                activity.Luma,
+                activity.LumaWidth,
+                activity.LumaHeight);
         }
     }
 

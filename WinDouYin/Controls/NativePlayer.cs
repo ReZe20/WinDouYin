@@ -77,6 +77,21 @@ internal static class NativePlayerApi
         nuint columnLength);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_set_b2lite_activity_with_luma(
+        IntPtr handle,
+        uint sourceWidth,
+        uint sourceHeight,
+        [In] float[] rowPct,
+        nuint rowLength,
+        [In] float[] columnPct,
+        nuint columnLength,
+        [In] byte[] luma,
+        nuint lumaLength,
+        uint lumaWidth,
+        uint lumaHeight,
+        nuint lumaStride);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern double wdy_player_position(IntPtr handle);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
@@ -218,11 +233,35 @@ public sealed partial class NativePlayer : IDisposable
     /// <summary>Feeds B2-Lite row/column percentages; Rust computes and applies the crop.</summary>
     public bool SetB2LiteActivity(uint sourceWidth, uint sourceHeight, float[] rowPct, float[] columnPct)
     {
-        return _handle != IntPtr.Zero
-            && NativePlayerApi.wdy_player_set_b2lite_activity(
+        return SetB2LiteActivity(sourceWidth, sourceHeight, rowPct, columnPct, null, 0, 0);
+    }
+
+    /// <summary>Feeds B2-Lite stats + optional decimated shadow luma; Rust applies the crop.</summary>
+    public bool SetB2LiteActivity(
+        uint sourceWidth,
+        uint sourceHeight,
+        float[] rowPct,
+        float[] columnPct,
+        byte[]? luma,
+        uint lumaWidth,
+        uint lumaHeight)
+    {
+        if (_handle == IntPtr.Zero)
+        {
+            return false;
+        }
+        if (luma is null || lumaWidth == 0 || lumaHeight == 0)
+        {
+            return NativePlayerApi.wdy_player_set_b2lite_activity(
                 _handle, sourceWidth, sourceHeight,
                 rowPct, (nuint)rowPct.Length,
                 columnPct, (nuint)columnPct.Length) == 0;
+        }
+        return NativePlayerApi.wdy_player_set_b2lite_activity_with_luma(
+            _handle, sourceWidth, sourceHeight,
+            rowPct, (nuint)rowPct.Length,
+            columnPct, (nuint)columnPct.Length,
+            luma, (nuint)luma.Length, lumaWidth, lumaHeight, (nuint)lumaWidth) == 0;
     }
 
     public void Stop()

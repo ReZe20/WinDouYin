@@ -255,8 +255,22 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     /// <summary>B2-Lite stats stay on the player thread; arrays are copied before queueing.</summary>
     public void SetB2LiteActivity(uint sourceWidth, uint sourceHeight, float[] rowPct, float[] columnPct)
     {
+        SetB2LiteActivity(sourceWidth, sourceHeight, rowPct, columnPct, null, 0, 0);
+    }
+
+    /// <summary>B2-Lite stats + optional shadow luma stay on the player thread; arrays are copied.</summary>
+    public void SetB2LiteActivity(
+        uint sourceWidth,
+        uint sourceHeight,
+        float[] rowPct,
+        float[] columnPct,
+        byte[]? luma,
+        uint lumaWidth,
+        uint lumaHeight)
+    {
         float[] rows = (float[])rowPct.Clone();
         float[] columns = (float[])columnPct.Clone();
+        byte[]? lumaCopy = luma is null ? null : (byte[])luma.Clone();
         long generation = Volatile.Read(ref _generation);
         _commands.Add(() =>
         {
@@ -264,7 +278,8 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             {
                 return;
             }
-            _player?.SetB2LiteActivity(sourceWidth, sourceHeight, rows, columns);
+            _player?.SetB2LiteActivity(sourceWidth, sourceHeight, rows, columns,
+                lumaCopy, lumaWidth, lumaHeight);
         });
     }
 
