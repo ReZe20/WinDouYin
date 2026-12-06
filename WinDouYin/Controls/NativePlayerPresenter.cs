@@ -252,6 +252,22 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         });
     }
 
+    /// <summary>B2-Lite stats stay on the player thread; arrays are copied before queueing.</summary>
+    public void SetB2LiteActivity(uint sourceWidth, uint sourceHeight, float[] rowPct, float[] columnPct)
+    {
+        float[] rows = (float[])rowPct.Clone();
+        float[] columns = (float[])columnPct.Clone();
+        long generation = Volatile.Read(ref _generation);
+        _commands.Add(() =>
+        {
+            if (generation != Volatile.Read(ref _generation))
+            {
+                return;
+            }
+            _player?.SetB2LiteActivity(sourceWidth, sourceHeight, rows, columns);
+        });
+    }
+
     public void Resize(uint width, uint height, float scaleX, float scaleY)
     {
         long generation = Volatile.Read(ref _generation);

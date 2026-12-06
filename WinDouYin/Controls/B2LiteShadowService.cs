@@ -20,7 +20,7 @@ public sealed class B2LiteShadowService : IDisposable
     private CancellationTokenSource? _cancel;
     private int _generation;
 
-    public event Action<uint, uint, uint, uint>? ContentRect;
+    public event Action<float[], float[], uint, uint>? Activity;
 
     public void Start(string input)
     {
@@ -138,71 +138,25 @@ public sealed class B2LiteShadowService : IDisposable
             using JsonDocument doc = JsonDocument.Parse(line);
             JsonElement root = doc.RootElement;
             if (!root.TryGetProperty("row_pct", out JsonElement rowElement)
-                || !root.TryGetProperty("col_pct", out JsonElement colElement)
-                || !root.TryGetProperty("mb_grid", out JsonElement gridElement))
+                || !root.TryGetProperty("col_pct", out JsonElement colElement))
             {
                 return;
             }
             float[] rows = rowElement.EnumerateArray().Select(v => v.GetSingle()).ToArray();
             float[] cols = colElement.EnumerateArray().Select(v => v.GetSingle()).ToArray();
-            int mbWidth = gridElement[0].GetInt32();
-            int mbHeight = gridElement[1].GetInt32();
             uint width = root.GetProperty("width").GetUInt32();
             uint height = root.GetProperty("height").GetUInt32();
-            if (!TryRect(rows, cols, mbWidth, mbHeight, width, height,
-                    out uint x, out uint y, out uint w, out uint h))
+            if (rows.Length == 0 || cols.Length == 0)
             {
                 return;
             }
-            MfLog.Write($"b2-shadow: rect {x},{y},{w},{h} · {width}x{height}");
-            ContentRect?.Invoke(x, y, w, h);
+            MfLog.Write($"b2-shadow: activity {rows.Length}x{cols.Length} · {width}x{height}");
+            Activity?.Invoke(rows, cols, width, height);
         }
         catch (JsonException)
         {
             // Worker can print a partial line while stdout is closing.
         }
-    }
-
-    private static bool TryRect(float[] rows, float[] cols, int mbWidth, int mbHeight,
-        uint width, uint height, out uint x, out uint y, out uint w, out uint h)
-    {
-        int firstRow = -1;
-        int lastRow = -1;
-        int firstCol = -1;
-        int lastCol = -1;
-        for (int i = 0; i < rows.Length && i < mbHeight; i++)
-        {
-            if (rows[i] > 5.0f)
-            {
-                if (firstRow < 0) firstRow = i;
-                lastRow = i;
-            }
-        }
-        for (int i = 0; i < cols.Length && i < mbWidth; i++)
-        {
-            if (cols[i] > 5.0f)
-            {
-                if (firstCol < 0) firstCol = i;
-                lastCol = i;
-            }
-        }
-        if (firstRow < 0 || firstCol < 0)
-        {
-            x = y = w = h = 0;
-            return false;
-        }
-        x = (uint)(firstCol * 16);
-        y = (uint)(firstRow * 16);
-        w = (uint)((lastCol - firstCol + 1) * 16);
-        h = (uint)((lastRow - firstRow + 1) * 16);
-        if (x >= width || y >= height)
-        {
-            x = y = w = h = 0;
-            return false;
-        }
-        w = Math.Min(w, width - x);
-        h = Math.Min(h, height - y);
-        return w > 0 && h > 0;
     }
 
     private static string? FindWorker()

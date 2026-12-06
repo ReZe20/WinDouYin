@@ -28,7 +28,7 @@ public sealed partial class NativeStageBackend : IDisposable
 
     public NativeStageBackend()
     {
-        _shadow.ContentRect += OnShadowContentRect;
+        _shadow.Activity += OnShadowActivity;
     }
 
     public event Action? FirstFrame;
@@ -245,11 +245,11 @@ public sealed partial class NativeStageBackend : IDisposable
         }
     }
 
-    private void OnShadowContentRect(uint x, uint y, uint width, uint height)
+    private void OnShadowActivity(float[] rows, float[] columns, uint width, uint height)
     {
         if (_autoCropEnabled)
         {
-            SetContentRect(x, y, width, height);
+            _presenter?.NativeSetB2LiteActivity(width, height, rows, columns);
         }
     }
 
@@ -321,7 +321,7 @@ public sealed partial class NativeStageBackend : IDisposable
 
     public void Dispose()
     {
-        _shadow.ContentRect -= OnShadowContentRect;
+        _shadow.Activity -= OnShadowActivity;
         _shadow.Dispose();
         if (_presenter is not null)
         {

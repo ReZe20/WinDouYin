@@ -719,7 +719,10 @@ public sealed partial class MpvAnglePresenter : Grid
     public void NativeSetVolume(double volume) => _nativePresenter?.SetVolume(volume);
 
     public void NativeSetContentRect(uint x, uint y, uint width, uint height) =>
-        _nativePresenter?.SetContentRect(x, y, width, height);
+            _nativePresenter?.SetContentRect(x, y, width, height);
+
+        public void NativeSetB2LiteActivity(uint sourceWidth, uint sourceHeight, float[] rowPct, float[] columnPct) =>
+            _nativePresenter?.SetB2LiteActivity(sourceWidth, sourceHeight, rowPct, columnPct);
 
     public void Detach() => DetachCore(waitForRender: true);
 
