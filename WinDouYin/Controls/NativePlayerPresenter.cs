@@ -238,6 +238,20 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         });
     }
 
+    /// <summary>Applies a coded-source crop; zero dimensions restore full frame.</summary>
+    public void SetContentRect(uint x, uint y, uint width, uint height)
+    {
+        long generation = Volatile.Read(ref _generation);
+        _commands.Add(() =>
+        {
+            if (generation != Volatile.Read(ref _generation))
+            {
+                return;
+            }
+            _player?.SetContentRect(x, y, width, height);
+        });
+    }
+
     public void Resize(uint width, uint height, float scaleX, float scaleY)
     {
         long generation = Volatile.Read(ref _generation);

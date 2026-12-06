@@ -59,6 +59,14 @@ internal static class NativePlayerApi
     internal static extern void wdy_player_set_volume(IntPtr handle, double volume);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_set_content_rect(
+        IntPtr handle,
+        uint x,
+        uint y,
+        uint width,
+        uint height);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern double wdy_player_position(IntPtr handle);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
@@ -188,6 +196,13 @@ public sealed partial class NativePlayer : IDisposable
         {
             NativePlayerApi.wdy_player_set_volume(_handle, volume);
         }
+    }
+
+    /// <summary>Sets a coded-source crop; zero dimensions restore full frame.</summary>
+    public bool SetContentRect(uint x, uint y, uint width, uint height)
+    {
+        return _handle != IntPtr.Zero
+            && NativePlayerApi.wdy_player_set_content_rect(_handle, x, y, width, height) == 0;
     }
 
     public void Stop()
