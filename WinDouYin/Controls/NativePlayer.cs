@@ -250,8 +250,10 @@ public sealed partial class NativePlayer : IDisposable
     /// <summary>Sets a coded-source crop; zero dimensions restore full frame.</summary>
     public bool SetContentRect(uint x, uint y, uint width, uint height)
     {
-        return _handle != IntPtr.Zero
+        bool ok = _handle != IntPtr.Zero
             && NativePlayerApi.wdy_player_set_content_rect(_handle, x, y, width, height) == 0;
+        MfLog.Write($"native-player: set content rect {width}x{height}+{x}+{y} · ok={ok} · handle=0x{_handle.ToInt64():X}");
+        return ok;
     }
 
     /// <summary>Feeds B2-Lite row/column percentages; Rust computes and applies the crop.</summary>

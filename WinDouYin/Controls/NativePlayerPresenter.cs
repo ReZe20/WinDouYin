@@ -55,6 +55,11 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     private float _scaleX = 1f;
     private float _scaleY = 1f;
 
+    private uint _contentX;
+    private uint _contentY;
+    private uint _contentWidth;
+    private uint _contentHeight;
+    private bool _hasPendingContentRect;
     private double _snapshotPosition;
     private double _snapshotDuration;
     private bool _snapshotHasFrame;
@@ -150,6 +155,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     public void Open(string path, double startSeconds, bool paused)
     {
         Interlocked.Increment(ref _generation);
+        _hasPendingContentRect = false;
         _openPosted = false;
         _opening = true;
         _opened = false;
@@ -241,15 +247,51 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     /// <summary>Applies a coded-source crop; zero dimensions restore full frame.</summary>
     public void SetContentRect(uint x, uint y, uint width, uint height)
     {
+        lock (_snapshotGate)
+        {
+            _contentX = x;
+            _contentY = y;
+            _contentWidth = width;
+            _contentHeight = height;
+            _hasPendingContentRect = true;
+        }
         long generation = Volatile.Read(ref _generation);
         _commands.Add(() =>
         {
             if (generation != Volatile.Read(ref _generation))
             {
+                MfLog.Write($"native-presenter: content rect skipped · gen {generation} != {_generation}");
                 return;
             }
-            _player?.SetContentRect(x, y, width, height);
+            if (!ApplyPendingContentRect())
+            {
+                MfLog.Write("native-presenter: content rect deferred · player=null");
+            }
         });
+    }
+
+    private bool ApplyPendingContentRect()
+    {
+        NativePlayer? player = _player;
+        if (player is null)
+        {
+            return false;
+        }
+        uint x, y, width, height;
+        lock (_snapshotGate)
+        {
+            if (!_hasPendingContentRect)
+            {
+                return true;
+            }
+            x = _contentX;
+            y = _contentY;
+            width = _contentWidth;
+            height = _contentHeight;
+        }
+        MfLog.Write($"native-presenter: content rect command · player=ok · {width}x{height}+{x}+{y}");
+        player.SetContentRect(x, y, width, height);
+        return true;
     }
 
     /// <summary>B2-Lite stats stay on the player thread; arrays are copied before queueing.</summary>
@@ -305,6 +347,13 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             }
             _player?.SetB2LiteCounts(sourceWidth, sourceHeight, rows, columns,
                 frames, lumaCopy, lumaWidth, lumaHeight);
+            if (_player is { } applied
+                && applied.TryGetContentRect(out uint x, out uint y, out uint width, out uint height))
+            {
+                // Rust 已经算好并应用了；这里把矩形再走一次 SetContentRect 的
+                // 队列语义，保证它会在换源/重建后重新落到当前 presenter。
+                SetContentRect(x, y, width, height);
+            }
         });
     }
 
@@ -557,6 +606,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
                 }
                 _player.SetPaused(request.Paused);
                 UpdateSnapshot();
+                ApplyPendingContentRect();
                 _paused = request.Paused;
                 _ready = true;
                 IntPtr adoptedSwapChain = _player.GetSwapChain();
@@ -599,6 +649,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             _player.SetPaused(request.Paused);
             _paused = request.Paused;
             UpdateSnapshot();
+            ApplyPendingContentRect();
             _ready = true;
 
             IntPtr swapChain = _player.GetSwapChain();

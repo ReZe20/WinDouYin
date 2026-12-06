@@ -253,6 +253,11 @@ public sealed partial class NativeStageBackend : IDisposable
 
     private void OnShadowActivity(B2LiteShadowService.B2LiteActivity activity)
     {
+        // 调试用：WDY_B2_LITE_RECT 固定矩形时，不让全片统计把它覆盖掉。
+        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WDY_B2_LITE_RECT")))
+        {
+            return;
+        }
         // 裁剪尺寸必须等全片统计完成；中间流只用于观察进度，不能提前裁。
         if (!activity.Final)
         {

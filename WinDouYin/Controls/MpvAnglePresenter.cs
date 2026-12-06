@@ -1824,17 +1824,19 @@ public sealed partial class MpvAnglePresenter : Grid
             }
             Stretch mode = Stretch;
 
-            if (vw <= 0 || vh <= 0)
+            if (vw <= 0 || vh <= 0 || mode is Stretch.UniformToFill or Stretch.Fill)
             {
-                // 还没拿到画面尺寸：先铺满（与之前一致），装载后立刻收
-                ApplyBox(double.NaN, double.NaN, HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
-                ApplyPan(mode);
-                return;
-            }
-
-            if (mode is Stretch.UniformToFill or Stretch.Fill)
-            {
-                ApplyBox(double.NaN, double.NaN, HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
+                // 还没拿到画面尺寸：先铺满（与之前一致），装载后立刻收。
+                if (_nativePresenter is { } nativeFull)
+                {
+                    ApplyNativeBox(nativeFull, double.NaN, double.NaN,
+                        HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
+                }
+                else
+                {
+                    ApplyBox(double.NaN, double.NaN,
+                        HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
+                }
                 ApplyPan(mode);
                 return;
             }
@@ -1842,8 +1844,42 @@ public sealed partial class MpvAnglePresenter : Grid
             double scale = Math.Min(hostW / vw, hostH / vh);
             double w = Math.Max(2, Math.Round(vw * scale));
             double h = Math.Max(2, Math.Round(vh * scale));
-            ApplyBox(w, h, HorizontalAlignment.Center, VerticalAlignment.Center);
+            if (_nativePresenter is { } nativeFit)
+            {
+                // 原生出画口只缩自己，不缩 MpvAnglePresenter 这层外壳；否则
+                // SizeChanged 会把父容器的可用尺寸反向传回来，画面会一轮轮变小。
+                ApplyNativeBox(nativeFit, w, h,
+                    HorizontalAlignment.Center, VerticalAlignment.Center);
+            }
+            else
+            {
+                ApplyBox(w, h, HorizontalAlignment.Center, VerticalAlignment.Center);
+            }
             ApplyPan(Stretch.Uniform);
+        }
+
+        private static void ApplyNativeBox(
+            FrameworkElement native,
+            double width,
+            double height,
+            HorizontalAlignment horizontal,
+            VerticalAlignment vertical)
+        {
+            static bool Near(double a, double b) =>
+                double.IsNaN(a) && double.IsNaN(b) || Math.Abs(a - b) < 0.5;
+
+            if (Near(native.Width, width) && Near(native.Height, height)
+                && native.HorizontalAlignment == horizontal
+                && native.VerticalAlignment == vertical)
+            {
+                return;
+            }
+
+            native.HorizontalAlignment = horizontal;
+            native.VerticalAlignment = vertical;
+            native.Width = width;
+            native.Height = height;
+            MfLog.Write($"native-presenter: 画幅 {(double.IsNaN(width) ? 0 : width):F0}x{(double.IsNaN(height) ? 0 : height):F0}");
         }
 
     private void FitVideoBounds()
