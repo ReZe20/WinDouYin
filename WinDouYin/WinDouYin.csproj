@@ -51,7 +51,7 @@
     <IsAotCompatible>true</IsAotCompatible>
     <CsWinRTAotWarningLevel>2</CsWinRTAotWarningLevel>
     <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
+        <ImplicitUsings>enable</ImplicitUsings>
     <!--
       打包默认就走 Native AOT：这一项必须写在工程里而不是只写在发布档案里。
       原因是时机——发布档案(pubxml)由 SDK 在 Microsoft.NET.Sdk.BeforeCommon.targets 阶段才导入，
@@ -102,14 +102,28 @@
 
   <!-- P1 自研播放核：Rust cdylib；开发树按 Debug 产物复制，正式打包另行走 NuGet/发布配方。 -->
   <ItemGroup Condition="Exists('../rust/target/debug/windouyin_player.dll')">
-    <None Include="../rust/target/debug/windouyin_player.dll"
-          Link="windouyin_player.dll"
-          CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../rust/target/debug/windouyin_player.pdb"
-          Link="windouyin_player.pdb"
-          CopyToOutputDirectory="PreserveNewest"
-          Condition="Exists('../rust/target/debug/windouyin_player.pdb')" />
-  </ItemGroup>
+      <None Include="../rust/target/debug/windouyin_player.dll"
+            Link="windouyin_player.dll"
+            CopyToOutputDirectory="PreserveNewest" />
+      <None Include="../rust/target/debug/windouyin_player.pdb"
+            Link="windouyin_player.pdb"
+            CopyToOutputDirectory="PreserveNewest"
+            Condition="Exists('../rust/target/debug/windouyin_player.pdb')" />
+    </ItemGroup>
+
+    <!--
+      Tell VS's fast up-to-date check that Rust sources are project inputs. A
+      Rust-only edit then invalidates the C# project and runs BuildRustPlayer;
+      without these items VS launches the previous DLL in "already up to date"
+      mode. Do not disable the whole up-to-date check: that forces XAML/C#
+      regeneration on every F5.
+    -->
+    <ItemGroup Condition="'$(Configuration)' == 'Debug'">
+      <UpToDateCheckInput Include="$(MSBuildProjectDirectory)/../rust/Cargo.toml" />
+      <UpToDateCheckInput Include="$(MSBuildProjectDirectory)/../rust/Cargo.lock"
+                          Condition="Exists('$(MSBuildProjectDirectory)/../rust/Cargo.lock')" />
+      <UpToDateCheckInput Include="$(MSBuildProjectDirectory)/../rust/crates/**/*.rs" />
+    </ItemGroup>
 
   <!-- 抓取规则放磁盘：抖音换接口路径时只改 patterns.json，不必改 C# 代码、不必重编译 -->
   <ItemGroup>
@@ -371,12 +385,34 @@
       -p:OptimizationPreference=Speed 或档案覆盖。
     -->
     <OptimizationPreference Condition="'$(OptimizationPreference)' == ''">Size</OptimizationPreference>
-  </PropertyGroup>
+      </PropertyGroup>
 
-    <!-- P4.5b: 有已构建的 C++ NVDEC worker 时随应用输出；源文件由 tools/nvdec-worker/build.bat 生成。 -->
-    <Target Name="CopyB2LiteNvdecWorker" AfterTargets="Build"
-            Condition="Exists('$(MSBuildProjectDirectory)/../tools/nvdec-worker/b2_lite_nvdec_worker.exe')">
-      <Copy SourceFiles="$(MSBuildProjectDirectory)/../tools/nvdec-worker/b2_lite_nvdec_worker.exe"
-            DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
-    </Target>
-  </Project>
+        <!--
+          Rust-only edits do not touch any C# input. Build the cdylib explicitly
+          before the normal build and copy it after Build, so F5 never launches a
+          stale windouyin_player.dll just because the C# project was up to date.
+        -->
+        <Target Name="BuildRustPlayer" BeforeTargets="Build"
+                Condition="'$(Configuration)' == 'Debug' and '$(WDYRustAutoBuild)' != 'false' and Exists('$(MSBuildProjectDirectory)/../rust/Cargo.toml')">
+          <Exec Command="&quot;$(USERPROFILE)/.cargo/bin/cargo.exe&quot; build"
+                WorkingDirectory="$(MSBuildProjectDirectory)/../rust"
+                StandardOutputImportance="Low"
+                StandardErrorImportance="High" />
+        </Target>
+
+        <Target Name="CopyRustPlayer" AfterTargets="Build"
+                Condition="Exists('$(MSBuildProjectDirectory)/../rust/target/debug/windouyin_player.dll')">
+          <Copy SourceFiles="$(MSBuildProjectDirectory)/../rust/target/debug/windouyin_player.dll"
+                DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+          <Copy SourceFiles="$(MSBuildProjectDirectory)/../rust/target/debug/windouyin_player.pdb"
+                DestinationFolder="$(OutDir)" SkipUnchangedFiles="true"
+                Condition="Exists('$(MSBuildProjectDirectory)/../rust/target/debug/windouyin_player.pdb')" />
+        </Target>
+
+        <!-- P4.5b: 有已构建的 C++ NVDEC worker 时随应用输出；源文件由 tools/nvdec-worker/build.bat 生成。 -->
+        <Target Name="CopyB2LiteNvdecWorker" AfterTargets="Build"
+                Condition="Exists('$(MSBuildProjectDirectory)/../tools/nvdec-worker/b2_lite_nvdec_worker.exe')">
+          <Copy SourceFiles="$(MSBuildProjectDirectory)/../tools/nvdec-worker/b2_lite_nvdec_worker.exe"
+                DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+        </Target>
+      </Project>
