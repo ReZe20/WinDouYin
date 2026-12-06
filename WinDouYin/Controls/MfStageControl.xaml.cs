@@ -9181,9 +9181,24 @@ public sealed partial class MfStageControl : UserControl
                 : Source ?? string.Empty;
         }
 
-        /// <summary>B2-Lite shadow：从主播放同一 URL 派生 540p；失败再退回档位表。</summary>
+        /// <summary>B2-Lite shadow：优先使用档位表里的真实低档地址，没有再派生 540p。</summary>
             private string PickShadowUrl(string source)
             {
+                // 先吃档位表里的真实 540p 地址；只有档位表里没有低档时才从主地址派生。
+                // 不能反过来：play?video_id=... 的 video_id 已经绑死分辨率，单加
+                // ratio=540p 在部分 CDN 上仍会回 1080p，导致 B2-Lite 的统计网格
+                // 按 1080p 跑，既慢又不严格。
+                IReadOnlyList<VideoQuality> items = Qualities?.Items ?? [];
+                VideoQuality? pick = items
+                    .Where(q => q.Url.Length != 0 && q.Height > 0)
+                    .OrderBy(q => Math.Abs(q.Height - 540))
+                    .ThenBy(q => q.BitRate)
+                    .FirstOrDefault();
+                if (pick is not null)
+                {
+                    MfLog.Write($"app: B2-Lite shadow {pick.Label} {pick.Width}x{pick.Height} · {pick.BitRate}bps");
+                    return pick.Url;
+                }
                 if (source.Contains("douyin.com/aweme/v1/play/", StringComparison.Ordinal)
                     && source.Contains("video_id=", StringComparison.Ordinal))
                 {
@@ -9194,21 +9209,10 @@ public sealed partial class MfStageControl : UserControl
                     {
                         derived += (derived.Contains('?') ? "&" : "?") + "ratio=540p";
                     }
-                    MfLog.Write("app: B2-Lite shadow 540P · 由主地址派生");
+                    MfLog.Write("app: B2-Lite shadow 540P · 由主地址派生（档位表无低档）");
                     return derived;
                 }
-                IReadOnlyList<VideoQuality> items = Qualities?.Items ?? [];
-                VideoQuality? pick = items
-                    .Where(q => q.Url.Length != 0 && q.Height > 0)
-                    .OrderBy(q => Math.Abs(q.Height - 540))
-                    .ThenBy(q => q.BitRate)
-                    .FirstOrDefault();
-                if (pick is null)
-                {
-                    return string.Empty;
-                }
-                MfLog.Write($"app: B2-Lite shadow {pick.Label} {pick.Width}x{pick.Height} · {pick.BitRate}bps");
-                return pick.Url;
+                return string.Empty;
             }
 
     /// <summary>
