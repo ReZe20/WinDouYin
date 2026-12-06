@@ -253,6 +253,11 @@ public sealed partial class NativeStageBackend : IDisposable
 
     private void OnShadowActivity(B2LiteShadowService.B2LiteActivity activity)
     {
+        // 裁剪尺寸必须等全片统计完成；中间流只用于观察进度，不能提前裁。
+        if (!activity.Final)
+        {
+            return;
+        }
         if (!_autoCropEnabled)
         {
             return;

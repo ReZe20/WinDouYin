@@ -23,6 +23,7 @@ public sealed class B2LiteShadowService : IDisposable
     private int _generation;
 
     public readonly record struct B2LiteActivity(
+        bool Final,
         float[] Rows,
         float[] Columns,
         ulong[] RowCounts,
@@ -184,9 +185,11 @@ public sealed class B2LiteShadowService : IDisposable
             ulong frames = root.TryGetProperty("frames", out JsonElement framesElement)
                 ? framesElement.GetUInt64()
                 : 0;
-            MfLog.Write($"b2-shadow: activity {rows.Length}x{cols.Length} · {width}x{height}"
+            bool final = root.TryGetProperty("final", out JsonElement finalElement)
+                && finalElement.ValueKind == JsonValueKind.True;
+            MfLog.Write($"b2-shadow: activity {(final ? "final" : "partial")} {rows.Length}x{cols.Length} · {width}x{height}"
                 + (luma is null ? "" : $" · luma {lumaWidth}x{lumaHeight}"));
-            Activity?.Invoke(new B2LiteActivity(rows, cols, rowCounts, columnCounts,
+            Activity?.Invoke(new B2LiteActivity(final, rows, cols, rowCounts, columnCounts,
                 frames, width, height, luma, lumaWidth, lumaHeight));
         }
         catch (JsonException)
