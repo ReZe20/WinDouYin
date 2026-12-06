@@ -11,8 +11,10 @@ namespace WinDouYin.Controls;
 
 /// <summary>
 /// P4.5b: launches the C++ NVDEC shadow worker for a native playback URL and
-/// turns its final row/column activity into a source rectangle. The worker
-/// runs outside the playback thread; this class never blocks the render loop.
+/// turns its full-input row/column counts into a source rectangle. The worker
+/// scans the whole input in the background, streaming cumulative counts every
+/// 30 frames; this class never blocks the render loop and never keeps per-frame
+/// stats in memory.
 /// </summary>
 public sealed class B2LiteShadowService : IDisposable
 {
@@ -70,7 +72,7 @@ public sealed class B2LiteShadowService : IDisposable
         startInfo.ArgumentList.Add("--dll-dir");
         startInfo.ArgumentList.Add(dllDir);
         startInfo.ArgumentList.Add("--seconds");
-        startInfo.ArgumentList.Add("12");
+        startInfo.ArgumentList.Add("0");
         startInfo.ArgumentList.Add("--max-frames");
         startInfo.ArgumentList.Add("0");
 
