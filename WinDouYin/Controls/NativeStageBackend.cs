@@ -247,17 +247,33 @@ public sealed partial class NativeStageBackend : IDisposable
 
     private void OnShadowActivity(B2LiteShadowService.B2LiteActivity activity)
     {
-        if (_autoCropEnabled)
+        if (!_autoCropEnabled)
         {
-            _presenter?.NativeSetB2LiteActivity(
+            return;
+        }
+        if (activity.RowCounts.Length != 0
+            && activity.ColumnCounts.Length != 0
+            && activity.Frames != 0)
+        {
+            _presenter?.NativeSetB2LiteCounts(
                 activity.Width,
                 activity.Height,
-                activity.Rows,
-                activity.Columns,
+                activity.RowCounts,
+                activity.ColumnCounts,
+                activity.Frames,
                 activity.Luma,
                 activity.LumaWidth,
                 activity.LumaHeight);
+            return;
         }
+        _presenter?.NativeSetB2LiteActivity(
+            activity.Width,
+            activity.Height,
+            activity.Rows,
+            activity.Columns,
+            activity.Luma,
+            activity.LumaWidth,
+            activity.LumaHeight);
     }
 
     private void OnPresenterEnded()

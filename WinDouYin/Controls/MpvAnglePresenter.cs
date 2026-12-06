@@ -722,9 +722,14 @@ public sealed partial class MpvAnglePresenter : Grid
             _nativePresenter?.SetContentRect(x, y, width, height);
 
         public void NativeSetB2LiteActivity(uint sourceWidth, uint sourceHeight, float[] rowPct, float[] columnPct,
-            byte[]? luma = null, uint lumaWidth = 0, uint lumaHeight = 0) =>
-            _nativePresenter?.SetB2LiteActivity(sourceWidth, sourceHeight, rowPct, columnPct,
-                luma, lumaWidth, lumaHeight);
+                byte[]? luma = null, uint lumaWidth = 0, uint lumaHeight = 0) =>
+                _nativePresenter?.SetB2LiteActivity(sourceWidth, sourceHeight, rowPct, columnPct,
+                    luma, lumaWidth, lumaHeight);
+
+            public void NativeSetB2LiteCounts(uint sourceWidth, uint sourceHeight, ulong[] rowCounts,
+                ulong[] columnCounts, ulong frames, byte[]? luma, uint lumaWidth, uint lumaHeight) =>
+                _nativePresenter?.SetB2LiteCounts(sourceWidth, sourceHeight, rowCounts, columnCounts,
+                    frames, luma, lumaWidth, lumaHeight);
 
     public void Detach() => DetachCore(waitForRender: true);
 

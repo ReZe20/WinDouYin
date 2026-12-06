@@ -283,6 +283,31 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         });
     }
 
+    public void SetB2LiteCounts(
+        uint sourceWidth,
+        uint sourceHeight,
+        ulong[] rowCounts,
+        ulong[] columnCounts,
+        ulong frames,
+        byte[]? luma,
+        uint lumaWidth,
+        uint lumaHeight)
+    {
+        ulong[] rows = (ulong[])rowCounts.Clone();
+        ulong[] columns = (ulong[])columnCounts.Clone();
+        byte[]? lumaCopy = luma is null ? null : (byte[])luma.Clone();
+        long generation = Volatile.Read(ref _generation);
+        _commands.Add(() =>
+        {
+            if (generation != Volatile.Read(ref _generation))
+            {
+                return;
+            }
+            _player?.SetB2LiteCounts(sourceWidth, sourceHeight, rows, columns,
+                frames, lumaCopy, lumaWidth, lumaHeight);
+        });
+    }
+
     public void Resize(uint width, uint height, float scaleX, float scaleY)
     {
         long generation = Volatile.Read(ref _generation);

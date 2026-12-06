@@ -92,6 +92,22 @@ internal static class NativePlayerApi
         nuint lumaStride);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_set_b2lite_counts_with_luma(
+        IntPtr handle,
+        uint sourceWidth,
+        uint sourceHeight,
+        [In] ulong[] rowCounts,
+        nuint rowLength,
+        [In] ulong[] columnCounts,
+        nuint columnLength,
+        ulong frames,
+        [In] byte[]? luma,
+        nuint lumaLength,
+        uint lumaWidth,
+        uint lumaHeight,
+        nuint lumaStride);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern double wdy_player_position(IntPtr handle);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
@@ -262,6 +278,29 @@ public sealed partial class NativePlayer : IDisposable
             rowPct, (nuint)rowPct.Length,
             columnPct, (nuint)columnPct.Length,
             luma, (nuint)luma.Length, lumaWidth, lumaHeight, (nuint)lumaWidth) == 0;
+    }
+
+    public bool SetB2LiteCounts(
+        uint sourceWidth,
+        uint sourceHeight,
+        ulong[] rowCounts,
+        ulong[] columnCounts,
+        ulong frames,
+        byte[]? luma,
+        uint lumaWidth,
+        uint lumaHeight)
+    {
+        if (_handle == IntPtr.Zero || rowCounts.Length == 0 || columnCounts.Length == 0 || frames == 0)
+        {
+            return false;
+        }
+        return NativePlayerApi.wdy_player_set_b2lite_counts_with_luma(
+            _handle, sourceWidth, sourceHeight,
+            rowCounts, (nuint)rowCounts.Length,
+            columnCounts, (nuint)columnCounts.Length,
+            frames,
+            luma, (nuint)(luma?.Length ?? 0),
+            lumaWidth, lumaHeight, (nuint)lumaWidth) == 0;
     }
 
     public void Stop()

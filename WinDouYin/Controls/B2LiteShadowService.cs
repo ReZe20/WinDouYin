@@ -23,6 +23,9 @@ public sealed class B2LiteShadowService : IDisposable
     public readonly record struct B2LiteActivity(
         float[] Rows,
         float[] Columns,
+        ulong[] RowCounts,
+        ulong[] ColumnCounts,
+        ulong Frames,
         uint Width,
         uint Height,
         byte[]? Luma,
@@ -170,10 +173,19 @@ public sealed class B2LiteShadowService : IDisposable
                 lumaWidth = lumaWidthElement.GetUInt32();
                 lumaHeight = lumaHeightElement.GetUInt32();
             }
+            ulong[] rowCounts = root.TryGetProperty("row_counts", out JsonElement rowCountsElement)
+                ? rowCountsElement.EnumerateArray().Select(v => v.GetUInt64()).ToArray()
+                : Array.Empty<ulong>();
+            ulong[] columnCounts = root.TryGetProperty("col_counts", out JsonElement columnCountsElement)
+                ? columnCountsElement.EnumerateArray().Select(v => v.GetUInt64()).ToArray()
+                : Array.Empty<ulong>();
+            ulong frames = root.TryGetProperty("frames", out JsonElement framesElement)
+                ? framesElement.GetUInt64()
+                : 0;
             MfLog.Write($"b2-shadow: activity {rows.Length}x{cols.Length} · {width}x{height}"
                 + (luma is null ? "" : $" · luma {lumaWidth}x{lumaHeight}"));
-            Activity?.Invoke(new B2LiteActivity(rows, cols, width, height,
-                luma, lumaWidth, lumaHeight));
+            Activity?.Invoke(new B2LiteActivity(rows, cols, rowCounts, columnCounts,
+                frames, width, height, luma, lumaWidth, lumaHeight));
         }
         catch (JsonException)
         {
