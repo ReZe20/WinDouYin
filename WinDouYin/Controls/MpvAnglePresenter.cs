@@ -659,15 +659,17 @@ public sealed partial class MpvAnglePresenter : Grid
         _panel.Visibility = Visibility.Collapsed;
         _nativePresenter = new NativePlayerPresenter();
         _nativePresenter.Rendered += () =>
-        {
-            _nativeLastPresent = true;
-            Rendered?.Invoke();
-        };
-        _nativePresenter.FirstFrame += () =>
-        {
-            _nativeLastPresent = true;
-            RenderContextReady?.Invoke();
-        };
+                {
+                    _nativeLastPresent = true;
+                    SyncFit();
+                    Rendered?.Invoke();
+                };
+                _nativePresenter.FirstFrame += () =>
+                {
+                    _nativeLastPresent = true;
+                    SyncFit();
+                    RenderContextReady?.Invoke();
+                };
         _nativePresenter.Failed += why => Failed?.Invoke(why);
         _nativePresenter.Ended += () => NativeEnded?.Invoke();
         Children.Add(_nativePresenter);
@@ -1802,40 +1804,47 @@ public sealed partial class MpvAnglePresenter : Grid
     /// UniformToFill / Fill —— 保持铺满，靠 mpv 的 panscan / keepaspect 处理内容。
     /// </summary>
     private void SyncFit()
-    {
-        FrameworkElement? parent = Parent as FrameworkElement;
-        double hostW = parent?.ActualWidth ?? ActualWidth;
-        double hostH = parent?.ActualHeight ?? ActualHeight;
-        if (hostW < 2 || hostH < 2)
         {
-            return;
+            FrameworkElement? parent = Parent as FrameworkElement;
+            double hostW = parent?.ActualWidth ?? ActualWidth;
+            double hostH = parent?.ActualHeight ?? ActualHeight;
+            if (hostW < 2 || hostH < 2)
+            {
+                return;
+            }
+
+            int vw = _fitVideoWidth;
+            int vh = _fitVideoHeight;
+            if (_nativePresenter is { } native
+                && _nativePresenter.VideoWidth > 0
+                && _nativePresenter.VideoHeight > 0)
+            {
+                vw = _nativePresenter.VideoWidth;
+                vh = _nativePresenter.VideoHeight;
+            }
+            Stretch mode = Stretch;
+
+            if (vw <= 0 || vh <= 0)
+            {
+                // 还没拿到画面尺寸：先铺满（与之前一致），装载后立刻收
+                ApplyBox(double.NaN, double.NaN, HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
+                ApplyPan(mode);
+                return;
+            }
+
+            if (mode is Stretch.UniformToFill or Stretch.Fill)
+            {
+                ApplyBox(double.NaN, double.NaN, HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
+                ApplyPan(mode);
+                return;
+            }
+
+            double scale = Math.Min(hostW / vw, hostH / vh);
+            double w = Math.Max(2, Math.Round(vw * scale));
+            double h = Math.Max(2, Math.Round(vh * scale));
+            ApplyBox(w, h, HorizontalAlignment.Center, VerticalAlignment.Center);
+            ApplyPan(Stretch.Uniform);
         }
-
-        int vw = _fitVideoWidth;
-        int vh = _fitVideoHeight;
-        Stretch mode = Stretch;
-
-        if (vw <= 0 || vh <= 0)
-        {
-            // 还没拿到画面尺寸：先铺满（与之前一致），装载后立刻收
-            ApplyBox(double.NaN, double.NaN, HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
-            ApplyPan(mode);
-            return;
-        }
-
-        if (mode is Stretch.UniformToFill or Stretch.Fill)
-        {
-            ApplyBox(double.NaN, double.NaN, HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
-            ApplyPan(mode);
-            return;
-        }
-
-        double scale = Math.Min(hostW / vw, hostH / vh);
-        double w = Math.Max(2, Math.Round(vw * scale));
-        double h = Math.Max(2, Math.Round(vh * scale));
-        ApplyBox(w, h, HorizontalAlignment.Center, VerticalAlignment.Center);
-        ApplyPan(Stretch.Uniform);
-    }
 
     private void FitVideoBounds()
     {
