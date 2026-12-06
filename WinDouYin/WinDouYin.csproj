@@ -52,6 +52,13 @@
     <CsWinRTAotWarningLevel>2</CsWinRTAotWarningLevel>
     <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
+        <!--
+          VS's fast up-to-date check does not reliably see Rust sources outside the
+          project cone. Keep the build graph running on Debug so BuildRustPlayer
+          always refreshes the cdylib before the process starts. Set
+          WDYRustAutoBuild=false when doing a C#-only speed run.
+        -->
+        <DisableFastUpToDateCheck Condition="'$(Configuration)' == 'Debug' and '$(WDYRustAutoBuild)' != 'false'">true</DisableFastUpToDateCheck>
     <!--
       打包默认就走 Native AOT：这一项必须写在工程里而不是只写在发布档案里。
       原因是时机——发布档案(pubxml)由 SDK 在 Microsoft.NET.Sdk.BeforeCommon.targets 阶段才导入，
