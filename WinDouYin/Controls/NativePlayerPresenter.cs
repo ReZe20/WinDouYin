@@ -21,6 +21,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     {
         HorizontalAlignment = HorizontalAlignment.Stretch,
         VerticalAlignment = VerticalAlignment.Stretch,
+        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
     };
 
     private readonly DispatcherQueue? _ui;
