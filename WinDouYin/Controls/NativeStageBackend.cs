@@ -110,6 +110,7 @@ public sealed partial class NativeStageBackend : IDisposable
             ? MediaPlaybackState.Paused
             : MediaPlaybackState.Playing;
         _presenter?.OpenNative(path, startSeconds, _state == MediaPlaybackState.Paused);
+        ApplyDebugContentRect();
         StateChanged?.Invoke();
     }
 
@@ -182,6 +183,36 @@ public sealed partial class NativeStageBackend : IDisposable
     {
         _volume = Math.Clamp(volume, 0.0, 1.0);
         _presenter?.NativeSetVolume(_audioOn ? _volume : 0.0);
+    }
+
+    /// <summary>P4.5: applies a coded-source content rectangle to the native renderer.</summary>
+    public void SetContentRect(uint x, uint y, uint width, uint height)
+    {
+        MfLog.Write($"native-backend: content rect {x},{y},{width},{height}");
+        _presenter?.NativeSetContentRect(x, y, width, height);
+    }
+
+    private void ApplyDebugContentRect()
+    {
+        // Local-only visual check hook: WDY_B2_LITE_RECT="x,y,width,height".
+        string? raw = Environment.GetEnvironmentVariable("WDY_B2_LITE_RECT");
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return;
+        }
+        string[] parts = raw.Split(',', StringSplitOptions.TrimEntries);
+        if (parts.Length == 4
+            && uint.TryParse(parts[0], out uint x)
+            && uint.TryParse(parts[1], out uint y)
+            && uint.TryParse(parts[2], out uint width)
+            && uint.TryParse(parts[3], out uint height))
+        {
+            SetContentRect(x, y, width, height);
+        }
+        else
+        {
+            MfLog.Write("native-backend: WDY_B2_LITE_RECT 格式应为 x,y,width,height");
+        }
     }
 
     public void SetVideoSuperResolution(string tag) { }

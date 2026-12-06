@@ -697,6 +697,12 @@ public sealed class StagePlayer
         _mpv?.AutoCropEnabled = enabled;
     }
 
+    /// <summary>P4.5: native 档的静态内容裁剪；mpv 档由自己的自动裁剪链处理。</summary>
+    public void SetContentRect(uint x, uint y, uint width, uint height)
+    {
+        _native?.SetContentRect(x, y, width, height);
+    }
+
     /// <summary>设置页改 VSR 倍率：Auto 由舞台按窗口稳定逻辑处理，1.5/2 固定。</summary>
     public void SetVideoSuperResolutionScale(string tag)
     {
