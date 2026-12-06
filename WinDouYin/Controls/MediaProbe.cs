@@ -108,6 +108,44 @@ internal static class MediaProbe
             : new ProbeResult(ParseMp3(head.Data, head.Total), null);
     }
 
+    /// <summary>
+    /// 只问一条流的总长（原画体积用）：发一发 <c>Range: bytes=0-0</c>，读 <c>Content-Range</c> 的总长，
+    /// 不读正文、不落任何缓存。返回 0 = 问不出来（调用方就不摆体积那一行）。
+    /// 与 <see cref="FetchAsync"/> 同一套头（UA/Referer/Cookie），iesdouyin 的 play 302 由 HttpClient 跟随。
+    /// </summary>
+    public static async Task<long> ProbeTotalAsync(string url, CancellationToken ct)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return 0;
+        }
+
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            Douyin.Feed.ApplyMediaHeaders(request);
+            request.Headers.Range = new RangeHeaderValue(0, 0);
+
+            using HttpResponseMessage response = await Http.SendAsync(
+                request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return 0;
+            }
+
+            // 206 时总长在 Content-Range；个别节点对 0-0 回 200 且不带 Content-Range，才退 Content-Length
+            return response.Content.Headers.ContentRange?.Length
+                ?? response.Content.Headers.ContentLength
+                ?? 0;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            MfLog.Write("probe: 原画总长探测失败 " + ex.GetType().Name + " · " + ex.Message);
+            return 0;
+        }
+    }
+
     // ===== 取字节：只取头/尾那几小段 =====
 
     private sealed record Slice(byte[] Data, long Total);
