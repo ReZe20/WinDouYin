@@ -59,6 +59,14 @@ internal static class NativePlayerApi
     internal static extern void wdy_player_set_volume(IntPtr handle, double volume);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_get_content_rect(
+        IntPtr handle,
+        out uint x,
+        out uint y,
+        out uint width,
+        out uint height);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int wdy_player_set_content_rect(
         IntPtr handle,
         uint x,
@@ -294,13 +302,33 @@ public sealed partial class NativePlayer : IDisposable
         {
             return false;
         }
-        return NativePlayerApi.wdy_player_set_b2lite_counts_with_luma(
+        bool ok = NativePlayerApi.wdy_player_set_b2lite_counts_with_luma(
             _handle, sourceWidth, sourceHeight,
             rowCounts, (nuint)rowCounts.Length,
             columnCounts, (nuint)columnCounts.Length,
             frames,
             luma, (nuint)(luma?.Length ?? 0),
             lumaWidth, lumaHeight, (nuint)lumaWidth) == 0;
+        if (luma is not null)
+        {
+            if (ok && TryGetContentRect(out uint x, out uint y, out uint width, out uint height))
+            {
+                MfLog.Write($"b2-shadow: final rect {width}x{height}+{x}+{y}");
+            }
+            else
+            {
+                MfLog.Write($"b2-shadow: final rect 未应用 · ok={ok} · luma={luma.Length}");
+            }
+        }
+        return ok;
+    }
+
+    public bool TryGetContentRect(out uint x, out uint y, out uint width, out uint height)
+    {
+        x = y = width = height = 0;
+        return _handle != IntPtr.Zero
+            && NativePlayerApi.wdy_player_get_content_rect(
+                _handle, out x, out y, out width, out height) == 0;
     }
 
     public void Stop()
