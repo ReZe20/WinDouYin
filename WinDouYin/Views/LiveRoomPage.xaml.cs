@@ -167,7 +167,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
         _player.Mf.AutoPlay = true;
         _player.Mf.IsLoopingEnabled = false;
         _player.SetMode(!Settings.AppSettingsVM.UseHardwareDecoding);
-        bool mpv = _player.Backend == PlaybackBackend.Mpv;
+        bool mpv = _player.Software;
         _player.AttachAngleSink(mpv ? MpvAngleFrame : null);
         MpvAngleFrame.Visibility = mpv ? Visibility.Visible : Visibility.Collapsed;
         Player.Visibility = mpv ? Visibility.Collapsed : Visibility.Visible;
@@ -573,7 +573,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
         try
         {
             _playingUrl = url;
-            bool mpv = _player.Backend == PlaybackBackend.Mpv;
+            bool mpv = _player.Software;
             _player.AttachAngleSink(mpv ? MpvAngleFrame : null);
             MpvAngleFrame.Visibility = mpv ? Visibility.Visible : Visibility.Collapsed;
             Player.Visibility = mpv ? Visibility.Collapsed : Visibility.Visible;
@@ -761,7 +761,7 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
     /// <summary>当前播放核能不能解这一档：mpv 全收；MF 回退档只收 H.264 / 未知编码。</summary>
     private bool CanPlayQuality(LiveQuality quality)
     {
-        if (_player.Backend == PlaybackBackend.Mpv)
+        if (_player.Software)
         {
             return true;
         }

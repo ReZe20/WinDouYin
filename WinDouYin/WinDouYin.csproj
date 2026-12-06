@@ -100,6 +100,17 @@
     <Content Include="Assets\Wide310x150Logo.scale-200.png" />
   </ItemGroup>
 
+  <!-- P1 自研播放核：Rust cdylib；开发树按 Debug 产物复制，正式打包另行走 NuGet/发布配方。 -->
+  <ItemGroup Condition="Exists('../rust/target/debug/windouyin_player.dll')">
+    <None Include="../rust/target/debug/windouyin_player.dll"
+          Link="windouyin_player.dll"
+          CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../rust/target/debug/windouyin_player.pdb"
+          Link="windouyin_player.pdb"
+          CopyToOutputDirectory="PreserveNewest"
+          Condition="Exists('../rust/target/debug/windouyin_player.pdb')" />
+  </ItemGroup>
+
   <!-- 抓取规则放磁盘：抖音换接口路径时只改 patterns.json，不必改 C# 代码、不必重编译 -->
   <ItemGroup>
     <Content Include="Assets\bridge\**\*.*" CopyToOutputDirectory="PreserveNewest" />

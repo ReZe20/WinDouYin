@@ -698,7 +698,7 @@ public sealed partial class FeaturedPreviewControl : UserControl
         _player.SetMode(software);
 
         // 出画口按后端实际状态挂：mpv 走 ANGLE 零拷贝出口
-        bool mpvAngle = _player.Backend == PlaybackBackend.Mpv;
+        bool mpvAngle = _player.Software;
         _player.AttachAngleSink(mpvAngle ? MpvAngleFrame : null);
 
         SyncVideoVisibility();
@@ -712,7 +712,7 @@ public sealed partial class FeaturedPreviewControl : UserControl
     /// <summary>视频层只在 MF 硬解档露脸：软解档画面归帧出口，mpv 档画面归 ANGLE 出画口。</summary>
     private void SyncVideoVisibility()
     {
-        bool mpvAngle = _player.Backend == PlaybackBackend.Mpv;
+        bool mpvAngle = _player.Software;
         Video.Visibility = _player.Software || mpvAngle ? Visibility.Collapsed : Visibility.Visible;
         MpvAngleFrame.Visibility = mpvAngle ? Visibility.Visible : Visibility.Collapsed;
     }

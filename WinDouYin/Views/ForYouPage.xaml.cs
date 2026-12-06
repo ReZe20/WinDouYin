@@ -140,8 +140,9 @@ public sealed partial class ForYouPage : Page
         _back = PageB;
 
         // 槽位池：推荐页先试这一条路线，池子起不来（libmpv 缺库）就整页退回每页自建。
-        _pool = new StageSlotPool(DispatcherQueue, PreloadSurface);
-        _poolEnabled = _pool.Enabled;
+        // P1 native 档不跑 libmpv 槽位池，直接走 StagePlayer 的 native 会话。
+        _pool = NativeStageBackend.Enabled ? null : new StageSlotPool(DispatcherQueue, PreloadSurface);
+        _poolEnabled = _pool?.Enabled == true;
         PageA.UsePooledSlots = _poolEnabled;
         PageB.UsePooledSlots = _poolEnabled;
 

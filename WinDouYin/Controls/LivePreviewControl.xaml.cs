@@ -197,7 +197,7 @@ public sealed partial class LivePreviewControl : UserControl
             StagePlayer core = EnsureCore();
             Fade(0);
 
-            bool mpv = core.Backend == PlaybackBackend.Mpv;
+            bool mpv = core.Software;
             MpvAngleFrame.Visibility = mpv ? Visibility.Visible : Visibility.Collapsed;
             Video.Visibility = mpv ? Visibility.Collapsed : Visibility.Visible;
             core.AttachAngleSink(mpv ? MpvAngleFrame : null);
@@ -267,7 +267,7 @@ public sealed partial class LivePreviewControl : UserControl
 
     private void Fade(double opacity)
     {
-        if (_core?.Backend == PlaybackBackend.Mpv)
+        if (_core?.Software == true)
         {
             MpvAngleFrame.Opacity = opacity;
         }

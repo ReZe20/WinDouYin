@@ -1,0 +1,709 @@
+#if !HAS_UNO
+using System;
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+using System.Threading;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace WinDouYin.Controls;
+
+/// <summary>
+/// WinUI composition surface for the Rust native player. It owns a
+/// <see cref="SwapChainPanel"/>; all demux/decode/render/audio work runs on a
+/// dedicated player thread. The UI thread only forwards commands, attaches the
+/// composition swap chain and reads snapshots.
+/// </summary>
+public sealed partial class NativePlayerPresenter : Grid, IDisposable
+{
+    private readonly SwapChainPanel _panel = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        VerticalAlignment = VerticalAlignment.Stretch,
+    };
+
+    private readonly DispatcherQueue? _ui;
+    private readonly BlockingCollection<Action> _commands = new();
+    private readonly Thread _worker;
+    private readonly object _snapshotGate = new();
+
+    private NativePlayer? _player;
+    private NativePlayer? _preloaded;
+    private string _preloadedPath = string.Empty;
+    private uint _preloadedWidth;
+    private uint _preloadedHeight;
+    private float _preloadedScaleX = 1f;
+    private float _preloadedScaleY = 1f;
+    private volatile bool _stopping;
+    private volatile bool _ready;
+    private volatile bool _paused;
+    private volatile bool _renderErrorReported;
+    private long _generation;
+    private bool _opening;
+    private bool _openPosted;
+    private bool _opened;
+    private bool _firstFrameNotified;
+    private bool _endNotified;
+    private long _frameCount;
+    private string _pendingPath = string.Empty;
+    private double _pendingSeekSeconds;
+    private bool _pendingPaused;
+    private double _volume = 1.0;
+    private uint _width;
+    private uint _height;
+    private float _scaleX = 1f;
+    private float _scaleY = 1f;
+
+    private double _snapshotPosition;
+    private double _snapshotDuration;
+    private bool _snapshotHasFrame;
+    private int _snapshotVideoWidth;
+    private int _snapshotVideoHeight;
+
+    public event Action? Rendered;
+    public event Action<string>? Failed;
+    public event Action? FirstFrame;
+    public event Action? Ended;
+
+    public NativePlayerPresenter()
+    {
+        _ui = DispatcherQueue.GetForCurrentThread();
+        HorizontalAlignment = HorizontalAlignment.Stretch;
+        VerticalAlignment = VerticalAlignment.Stretch;
+        Children.Add(_panel);
+        SizeChanged += (_, _) => ApplySize();
+        _panel.CompositionScaleChanged += (_, _) => ApplySize();
+        _worker = new Thread(WorkerLoop)
+        {
+            IsBackground = true,
+            Name = "native-player",
+        };
+        _worker.Start();
+    }
+
+    public bool HasFrame
+    {
+        get
+        {
+            lock (_snapshotGate)
+            {
+                return _snapshotHasFrame;
+            }
+        }
+    }
+
+    public bool HasPresentedFrame => HasFrame;
+
+    public double Position
+    {
+        get
+        {
+            lock (_snapshotGate)
+            {
+                return _snapshotPosition;
+            }
+        }
+    }
+
+    public double Duration
+    {
+        get
+        {
+            lock (_snapshotGate)
+            {
+                return _snapshotDuration;
+            }
+        }
+    }
+
+    public int VideoWidth
+    {
+        get
+        {
+            lock (_snapshotGate)
+            {
+                return _snapshotVideoWidth;
+            }
+        }
+    }
+
+    public int VideoHeight
+    {
+        get
+        {
+            lock (_snapshotGate)
+            {
+                return _snapshotVideoHeight;
+            }
+        }
+    }
+
+    /// <summary>打开（含网络 demux）在播放线程进行；UI 线程只挂交换链。</summary>
+    public bool IsOpening => _opening;
+
+    public void Open(string path)
+    {
+        Open(path, 0.0, false);
+    }
+
+    public void Open(string path, double startSeconds, bool paused)
+    {
+        Interlocked.Increment(ref _generation);
+        _openPosted = false;
+        _opening = true;
+        _opened = false;
+        _firstFrameNotified = false;
+        _endNotified = false;
+        _paused = paused;
+        _pendingPath = path;
+        _pendingSeekSeconds = startSeconds;
+        _pendingPaused = paused;
+        MfLog.Write($"native-presenter: queued {DescribeUrl(path)}");
+        ApplySize();
+        MaybeStartOpen();
+    }
+
+    public void Play() => SetPaused(false);
+
+    public void Pause() => SetPaused(true);
+
+    public void SetPaused(bool paused)
+    {
+        _paused = paused;
+        long generation = Volatile.Read(ref _generation);
+        _commands.Add(() =>
+        {
+            if (generation != Volatile.Read(ref _generation))
+            {
+                return;
+            }
+            _player?.SetPaused(paused);
+            UpdateSnapshot();
+        });
+    }
+
+    public void Seek(double seconds)
+    {
+        long generation = Volatile.Read(ref _generation);
+        _commands.Add(() =>
+        {
+            if (generation != Volatile.Read(ref _generation))
+            {
+                return;
+            }
+            _player?.Seek(seconds);
+            _player?.Render();
+            UpdateSnapshot();
+            MfLog.Write($"native-presenter: seek {seconds:F2}s → {_snapshotPosition:F2}s");
+            string error = _player?.LastError() ?? string.Empty;
+            if (error.Length != 0)
+            {
+                MfLog.Write("native-presenter: seek 失败 · " + error);
+            }
+        });
+    }
+
+    /// <summary>
+    /// P3：在播放线程预开下一条并停在首帧；上台时 <see cref="Open"/> 直接
+    /// 接管这枚播放器，不再重新走网络 open。
+    /// </summary>
+    public void Preload(string path)
+    {
+        ApplySize();
+        if (path.Length == 0 || _width == 0 || _height == 0)
+        {
+            return;
+        }
+        long generation = Volatile.Read(ref _generation);
+        uint width = _width;
+        uint height = _height;
+        float scaleX = _scaleX;
+        float scaleY = _scaleY;
+        _commands.Add(() => WorkerPreload(generation, path, width, height, scaleX, scaleY));
+    }
+
+    public void SetVolume(double volume)
+    {
+        _volume = Math.Clamp(volume, 0.0, 1.0);
+        long generation = Volatile.Read(ref _generation);
+        _commands.Add(() =>
+        {
+            if (generation != Volatile.Read(ref _generation))
+            {
+                return;
+            }
+            _player?.SetVolume(_volume * 100.0);
+            UpdateSnapshot();
+        });
+    }
+
+    public void Resize(uint width, uint height, float scaleX, float scaleY)
+    {
+        long generation = Volatile.Read(ref _generation);
+        _commands.Add(() =>
+        {
+            if (generation != Volatile.Read(ref _generation))
+            {
+                return;
+            }
+            _player?.Resize(width, height, scaleX, scaleY);
+            UpdateSnapshot();
+        });
+    }
+
+    public void Stop()
+    {
+        Interlocked.Increment(ref _generation);
+        _opening = false;
+        _openPosted = false;
+        _opened = false;
+        _paused = true;
+        _pendingPath = string.Empty;
+        _pendingSeekSeconds = 0.0;
+        // If the worker is currently blocked in avio_open2/av_read_frame, let
+        // FFmpeg's interrupt callback abort it before the queued Stop runs.
+        _player?.Cancel();
+        _commands.Add(() =>
+        {
+            _ready = false;
+            _player?.Stop();
+            _preloaded?.Dispose();
+            _preloaded = null;
+            _preloadedPath = string.Empty;
+            UpdateSnapshot();
+        });
+    }
+
+    public void Clear() => Stop();
+
+    public void Dispose()
+    {
+        if (_stopping)
+        {
+            return;
+        }
+        _stopping = true;
+        _commands.Add(() => { });
+        _commands.CompleteAdding();
+    }
+
+    private readonly record struct OpenRequest(
+        string Path,
+        double StartSeconds,
+        bool Paused,
+        double Volume,
+        uint Width,
+        uint Height,
+        float ScaleX,
+        float ScaleY);
+
+    private void ApplySize()
+    {
+        double width = ActualWidth;
+        double height = ActualHeight;
+        MfLog.Write($"native-presenter: size {width:F0}x{height:F0}");
+        if (width <= 0 || height <= 0)
+        {
+            return;
+        }
+        _scaleX = (float)(_panel.CompositionScaleX <= 0 ? 1 : _panel.CompositionScaleX);
+        _scaleY = (float)(_panel.CompositionScaleY <= 0 ? 1 : _panel.CompositionScaleY);
+        uint pixelWidth = (uint)Math.Max(1, Math.Round(width * _scaleX));
+        uint pixelHeight = (uint)Math.Max(1, Math.Round(height * _scaleY));
+        bool sizeChanged = pixelWidth != _width || pixelHeight != _height;
+        _width = pixelWidth;
+        _height = pixelHeight;
+        if (_opening)
+        {
+            MaybeStartOpen();
+            return;
+        }
+        if (_opened && sizeChanged)
+        {
+            Resize(_width, _height, _scaleX, _scaleY);
+        }
+    }
+
+    private void MaybeStartOpen()
+    {
+        if (!_opening || _openPosted || _pendingPath.Length == 0
+            || _width == 0 || _height == 0)
+        {
+            return;
+        }
+        _openPosted = true;
+        long generation = Volatile.Read(ref _generation);
+        var request = new OpenRequest(
+            _pendingPath,
+            _pendingSeekSeconds,
+            _pendingPaused,
+            _volume,
+            _width,
+            _height,
+            _scaleX,
+            _scaleY);
+        _commands.Add(() => WorkerOpen(generation, request));
+    }
+
+    private void WorkerLoop()
+    {
+        try
+        {
+            while (!_stopping)
+            {
+                if (_commands.TryTake(out Action? command, 5))
+                {
+                    try
+                    {
+                        command();
+                    }
+                    catch (Exception ex)
+                    {
+                        ReportWorkerError(ex);
+                    }
+                    continue;
+                }
+                if (_ready && !_paused && _player is { } player)
+                {
+                    try
+                    {
+                        player.Render();
+                        UpdateSnapshot();
+                        _frameCount++;
+                        if (_frameCount % 120 == 0)
+                        {
+                            MfLog.Write($"native-presenter: tick {_frameCount} · pos {_snapshotPosition:F2}s · frame {_snapshotHasFrame}");
+                        }
+                        if (!_firstFrameNotified && _snapshotHasFrame)
+                        {
+                            NotifyFirstFrame();
+                        }
+                        if (!_endNotified && _snapshotHasFrame && _snapshotDuration > 0.1
+                            && _snapshotPosition >= _snapshotDuration - 0.15)
+                        {
+                            _endNotified = true;
+                            MfLog.Write($"native-presenter: ended at {_snapshotPosition:F2}/{_snapshotDuration:F2}s");
+                            long generation = Volatile.Read(ref _generation);
+                            _ui?.TryEnqueue(() =>
+                            {
+                                if (generation == Volatile.Read(ref _generation))
+                                {
+                                    Ended?.Invoke();
+                                }
+                            });
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        ReportWorkerError(ex);
+                    }
+                }
+                Thread.Sleep(4);
+            }
+        }
+        finally
+        {
+            try
+            {
+                _player?.Dispose();
+                _preloaded?.Dispose();
+            }
+            catch
+            {
+                // 播放线程退出阶段不能把进程带走
+            }
+            _player = null;
+            _preloaded = null;
+        }
+    }
+
+    private void WorkerPreload(long generation, string path, uint width, uint height, float scaleX, float scaleY)
+    {
+        if (generation != Volatile.Read(ref _generation) || _stopping)
+        {
+            return;
+        }
+        if (path == _preloadedPath && _preloaded?.HasFrame == true)
+        {
+            return;
+        }
+        try
+        {
+            _preloaded?.Dispose();
+            _preloaded = null;
+            _preloadedPath = string.Empty;
+            var player = new NativePlayer();
+            player.SetVolume(_volume * 100.0);
+            player.Open(path, width, height, scaleX, scaleY);
+            player.SetPaused(true);
+            player.Seek(0.0);
+            _preloaded = player;
+            _preloadedPath = path;
+            _preloadedWidth = width;
+            _preloadedHeight = height;
+            _preloadedScaleX = scaleX;
+            _preloadedScaleY = scaleY;
+            MfLog.Write($"native-presenter: preloaded {DescribeUrl(path)} · frame={player.HasFrame}");
+        }
+        catch (Exception ex)
+        {
+            _preloaded?.Dispose();
+            _preloaded = null;
+            _preloadedPath = string.Empty;
+            MfLog.Write("native-presenter: preload 失败 · " + ex.GetType().Name + " · " + ex.Message);
+        }
+    }
+
+    private void WorkerOpen(long generation, OpenRequest request)
+    {
+        if (generation != Volatile.Read(ref _generation) || _stopping)
+        {
+            return;
+        }
+        try
+        {
+            _ready = false;
+            _opening = true;
+            _opened = false;
+            _firstFrameNotified = false;
+            _endNotified = false;
+            if (_preloaded is not null
+                && _preloadedPath == request.Path
+                && _preloadedWidth == request.Width
+                && _preloadedHeight == request.Height
+                && _preloadedScaleX == request.ScaleX
+                && _preloadedScaleY == request.ScaleY)
+            {
+                _player?.Stop();
+                _player?.Dispose();
+                _player = _preloaded;
+                _preloaded = null;
+                _preloadedPath = string.Empty;
+                _player.SetVolume(request.Volume * 100.0);
+                if (request.StartSeconds > 0.0)
+                {
+                    _player.Seek(request.StartSeconds);
+                }
+                _player.SetPaused(request.Paused);
+                UpdateSnapshot();
+                _paused = request.Paused;
+                _ready = true;
+                IntPtr adoptedSwapChain = _player.GetSwapChain();
+                MfLog.Write("native-presenter: adopt preloaded");
+                _ui?.TryEnqueue(() => FinishOpen(generation, request, adoptedSwapChain));
+                return;
+            }
+            if (_preloaded is not null)
+            {
+                _preloaded.Dispose();
+                _preloaded = null;
+                _preloadedPath = string.Empty;
+            }
+            // Recreate the player object instead of reusing a disposed state;
+            // the old D3D11 decoder/swap-chain can otherwise keep GPU
+            // resources alive across quality switches.
+            if (_player is not null)
+            {
+                _player.Stop();
+                _player.Dispose();
+                _player = null;
+            }
+            _player = new NativePlayer();
+            _player.Stop();
+            MfLog.Write($"native-presenter: open {DescribeUrl(request.Path)} · {request.Width}x{request.Height} scale {request.ScaleX:F2}/{request.ScaleY:F2}");
+            _player.SetVolume(request.Volume * 100.0);
+            _player.Open(request.Path, request.Width, request.Height, request.ScaleX, request.ScaleY);
+            if (request.StartSeconds > 0.0)
+            {
+                _player.Seek(request.StartSeconds);
+            }
+
+            // 首帧也在播放线程预热，别让 UI 线程接第一帧时做 VideoProcessor
+            // 初始化和首帧解码。
+            _player.SetPaused(false);
+            for (int i = 0; i < 8 && !_player.HasFrame; i++)
+            {
+                _player.Render();
+            }
+            _player.SetPaused(request.Paused);
+            _paused = request.Paused;
+            UpdateSnapshot();
+            _ready = true;
+
+            IntPtr swapChain = _player.GetSwapChain();
+            MfLog.Write("native-presenter: player open ok");
+            _ui?.TryEnqueue(() => FinishOpen(generation, request, swapChain));
+        }
+        catch (Exception ex)
+        {
+            _ui?.TryEnqueue(() => FailOpen(generation, ex));
+        }
+    }
+
+    private void FinishOpen(long generation, OpenRequest request, IntPtr swapChain)
+    {
+        if (generation != Volatile.Read(ref _generation))
+        {
+            Marshal.Release(swapChain);
+            return;
+        }
+        try
+        {
+            MfLog.Write($"native-presenter: swap chain 0x{swapChain.ToInt64():X}");
+            AttachToPanel(swapChain);
+            if (_width != request.Width || _height != request.Height)
+            {
+                Resize(_width, _height, _scaleX, _scaleY);
+            }
+            _opened = true;
+            _opening = false;
+            MfLog.Write("native-presenter: attached to SwapChainPanel");
+            if (HasFrame)
+            {
+                NotifyFirstFrameOnUi(generation);
+            }
+        }
+        catch (Exception ex)
+        {
+            FailOpen(generation, ex);
+        }
+        finally
+        {
+            Marshal.Release(swapChain);
+        }
+    }
+
+    private void FailOpen(long generation, Exception ex)
+    {
+        if (generation != Volatile.Read(ref _generation))
+        {
+            return;
+        }
+        _opening = false;
+        _openPosted = false;
+        MfLog.Write($"native-presenter: FAILED {ex.GetType().Name} · {ex.Message}");
+        Failed?.Invoke($"native-player: {ex.GetType().Name} · {ex.Message}");
+    }
+
+    private void UpdateSnapshot()
+    {
+        NativePlayer? player = _player;
+        if (player is null)
+        {
+            return;
+        }
+        double position = player.Position;
+        double duration = player.Duration;
+        bool hasFrame = player.HasFrame;
+        int width = player.VideoWidth;
+        int height = player.VideoHeight;
+        lock (_snapshotGate)
+        {
+            _snapshotPosition = position;
+            _snapshotDuration = duration;
+            _snapshotHasFrame = hasFrame;
+            _snapshotVideoWidth = width;
+            _snapshotVideoHeight = height;
+        }
+    }
+
+    private void NotifyFirstFrame()
+    {
+        long generation = Volatile.Read(ref _generation);
+        _ui?.TryEnqueue(() => NotifyFirstFrameOnUi(generation));
+    }
+
+    private void NotifyFirstFrameOnUi(long generation)
+    {
+        if (generation != Volatile.Read(ref _generation) || _firstFrameNotified)
+        {
+            return;
+        }
+        _firstFrameNotified = true;
+        MfLog.Write("native-presenter: first frame");
+        Rendered?.Invoke();
+        FirstFrame?.Invoke();
+    }
+
+    private void ReportWorkerError(Exception ex)
+    {
+        if (_renderErrorReported)
+        {
+            return;
+        }
+        _renderErrorReported = true;
+        string message = $"{ex.GetType().Name} · {ex.Message}";
+        MfLog.Write("native-presenter: worker FAILED · " + message);
+        _ui?.TryEnqueue(() => Failed?.Invoke("native-player: " + message));
+    }
+
+    private void AttachToPanel(IntPtr swapChain)
+    {
+        IntPtr panelUnknown = IntPtr.Zero;
+        try
+        {
+            try
+            {
+                panelUnknown = WinRT.MarshalInspectable<object>.FromManaged(_panel);
+            }
+            catch
+            {
+                panelUnknown = Marshal.GetIUnknownForObject(_panel);
+            }
+            if (panelUnknown == IntPtr.Zero)
+            {
+                throw new InvalidOperationException("拿不到 SwapChainPanel 的 IUnknown");
+            }
+
+            string[] guids = ["63AAD0B8-7C24-40FF-85A8-640D944CC325", "F92F19D2-3ADE-45A6-A20C-F6F1EA90554B"];
+            foreach (string text in guids)
+            {
+                Guid iid = new(text);
+                int hr = Marshal.QueryInterface(panelUnknown, in iid, out IntPtr native);
+                if (hr < 0 || native == IntPtr.Zero)
+                {
+                    continue;
+                }
+                try
+                {
+                    IntPtr vtable = Marshal.ReadIntPtr(native);
+                    IntPtr setSwapChain = Marshal.ReadIntPtr(vtable, 3 * IntPtr.Size);
+                    var fn = Marshal.GetDelegateForFunctionPointer<SetSwapChainFn>(setSwapChain);
+                    int rc = fn(native, swapChain);
+                    if (rc >= 0)
+                    {
+                        return;
+                    }
+                    throw new InvalidOperationException($"SetSwapChain 返回 0x{rc:X8}");
+                }
+                finally
+                {
+                    Marshal.Release(native);
+                }
+            }
+            throw new InvalidOperationException("ISwapChainPanelNative 查询失败");
+        }
+        finally
+        {
+            if (panelUnknown != IntPtr.Zero)
+            {
+                Marshal.Release(panelUnknown);
+            }
+        }
+    }
+
+    private static string DescribeUrl(string value)
+    {
+        if (!Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
+            || !uri.Scheme.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            return value;
+        }
+        return uri.GetLeftPart(UriPartial.Path);
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int SetSwapChainFn(IntPtr thisPtr, IntPtr swapChain);
+}
+#endif

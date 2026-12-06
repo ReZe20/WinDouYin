@@ -31,6 +31,9 @@ public sealed partial class MpvAnglePresenter : Grid
 
     public event Action<string>? Failed;
 
+    /// <summary>原生播放核播到尾部时抬一次（连播推进用）。</summary>
+    public event Action? NativeEnded;
+
     /// <summary>Windows 档 ANGLE render context 就绪事件；Uno 档 host 建好即就绪。</summary>
     public event Action? RenderContextReady;
 
@@ -338,6 +341,7 @@ public sealed partial class MpvAnglePresenter : Grid
     private MpvClient? _uiClient;
     private bool _renderClientCurrent;
     private MpvRenderContext? _render;
+    private NativePlayerPresenter? _nativePresenter;
         private Vector2 _matrixScale;
         private bool _loopRunning;
 
@@ -403,6 +407,9 @@ public sealed partial class MpvAnglePresenter : Grid
 
         public event Action<string>? Failed;
 
+        /// <summary>原生播放核播到尾部时抬一次（连播推进用）。</summary>
+        public event Action? NativeEnded;
+
         /// <summary>渲染线程抓到一帧低分辨率探测图时抬一次；参数只用于算法，不碰 UI。</summary>
         public event Action<VideoProbeFrame>? ProbeFrameReady;
 
@@ -410,7 +417,11 @@ public sealed partial class MpvAnglePresenter : Grid
         /// 当前这一代装载的首帧是否已经落在这块画布上（曲目/出画口都可能换过）。
         /// `_uiClient.Generation` 在每次 Open 时递增，Present 成功后记下代次；两者一致才算数。
         /// </summary>
-        internal bool HasPresentedFrame => Interlocked.Read(ref _presentedGeneration) != 0 && _uiClient?.Generation == Interlocked.Read(ref _presentedGeneration);
+        internal bool HasPresentedFrame => _nativePresenter?.HasPresentedFrame == true
+            || (Interlocked.Read(ref _presentedGeneration) != 0 && _uiClient?.Generation == Interlocked.Read(ref _presentedGeneration));
+
+        /// <summary>刚提交的这一帧是不是原生播放器的新内容帧。</summary>
+        private volatile bool _nativeLastPresent;
 
         /// <summary>
         /// 刚提交的这一帧是不是 mpv 的新内容帧（<c>render_context_update</c> 给了更新）。
@@ -418,7 +429,7 @@ public sealed partial class MpvAnglePresenter : Grid
         /// </summary>
         private volatile bool _lastPresentFresh;
 
-        internal bool LastPresentFresh => _lastPresentFresh;
+        internal bool LastPresentFresh => _nativePresenter is not null ? _nativeLastPresent : _lastPresentFresh;
 
     /// <summary>可用区尺寸/评论面板变化后，让 presenter 按当前父尺寸重新摆一次（UI 线程）。</summary>
     internal void Reflow() => SyncFit();
@@ -637,10 +648,81 @@ public sealed partial class MpvAnglePresenter : Grid
         return true;
     }
 
+    /// <summary>
+    /// P1 原生播放器出口：不经过 mpv/ANGLE，把 Rust 播放器创建的 composition
+    /// swap chain 挂到本控件内部的 SwapChainPanel 上。
+    /// </summary>
+    public bool AttachNative()
+    {
+        DetachNative();
+        MfLog.Write("native-angle: AttachNative");
+        _panel.Visibility = Visibility.Collapsed;
+        _nativePresenter = new NativePlayerPresenter();
+        _nativePresenter.Rendered += () =>
+        {
+            _nativeLastPresent = true;
+            Rendered?.Invoke();
+        };
+        _nativePresenter.FirstFrame += () =>
+        {
+            _nativeLastPresent = true;
+            RenderContextReady?.Invoke();
+        };
+        _nativePresenter.Failed += why => Failed?.Invoke(why);
+        _nativePresenter.Ended += () => NativeEnded?.Invoke();
+        Children.Add(_nativePresenter);
+        RenderContextReady?.Invoke();
+        return true;
+    }
+
+    public void DetachNative()
+    {
+        if (_nativePresenter is not null)
+        {
+            Children.Remove(_nativePresenter);
+            _nativePresenter.Dispose();
+            _nativePresenter = null;
+        }
+        _nativeLastPresent = false;
+        _panel.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>P1 原生播放器是否还在后台打开资源。</summary>
+    public bool IsOpening => _nativePresenter?.IsOpening == true;
+
+    /// <summary>P1 原生播放器快照。</summary>
+    public bool NativeHasFrame => _nativePresenter?.HasFrame == true;
+
+    public double NativePosition => _nativePresenter?.Position ?? 0.0;
+
+    public double NativeDuration => _nativePresenter?.Duration ?? 0.0;
+
+    public int NativeVideoWidth => _nativePresenter?.VideoWidth ?? 0;
+
+    public int NativeVideoHeight => _nativePresenter?.VideoHeight ?? 0;
+
+    /// <summary>原生播放器：打开本地文件（presenter 有尺寸后真正建管线）。</summary>
+    public void OpenNative(string path, double startSeconds = 0.0, bool paused = false) =>
+        _nativePresenter?.Open(path, startSeconds, paused);
+
+    /// <summary>P3：预开下一条，上台时由 OpenNative 接管。</summary>
+    public void PreloadNative(string path) => _nativePresenter?.Preload(path);
+
+    public void NativePlay() => _nativePresenter?.Play();
+
+    public void NativePause() => _nativePresenter?.Pause();
+
+    public void NativeStop() => _nativePresenter?.Stop();
+
+    public void NativeSeek(double seconds) => _nativePresenter?.Seek(seconds);
+
+    public void NativeSetVolume(double volume) => _nativePresenter?.SetVolume(volume);
+
     public void Detach() => DetachCore(waitForRender: true);
 
     private void DetachCore(bool waitForRender)
     {
+        DetachNative();
         using var measured = MpvSwitchTrace.Current?.Measure("angle.detach", TraceSinkId, _traceCore, _uiClient?.Generation ?? 0) ?? default;
         _uiClient = null;
         _renderClientCurrent = false;
@@ -674,6 +756,7 @@ public sealed partial class MpvAnglePresenter : Grid
     /// <summary>把交换链后缓冲清成黑色并 Present 一次（在渲染线程上执行）。</summary>
     public void Clear()
     {
+        _nativePresenter?.Clear();
         using var measured = MpvSwitchTrace.Current?.Measure("angle.clear", TraceSinkId, _traceCore, _uiClient?.Generation ?? 0) ?? default;
         Post(ClearRender);
     }

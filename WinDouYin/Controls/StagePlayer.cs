@@ -14,6 +14,9 @@ public enum PlaybackBackend
 
     /// <summary>libmpv（迁移档）：<c>WDY_PLAYBACK_BACKEND=mpv</c> 选中，出画走 ANGLE 零拷贝出口。</summary>
     Mpv,
+
+    /// <summary>自研 Rust 播放核（P1）：<c>WDY_PLAYBACK_BACKEND=native</c> 选中，D3D11VA + composition swap chain。</summary>
+    Native,
 }
 
 /// <summary>
@@ -97,6 +100,8 @@ public sealed class StagePlayer
 
     private MpvStageBackend? _mpv;
     private bool _mpvOwned;
+    private NativeStageBackend? _native;
+    private bool _nativeOwned;
     private MpvAnglePresenter? _angleSink;
     private bool _software;
     private bool _audioOn = true;
@@ -122,8 +127,29 @@ public sealed class StagePlayer
     /// </summary>
     public MpvStageBackend? Mpv => _mpv;
 
-    /// <summary>mpv 后端是否在手上（池化页在槽位没到之前为 false）。</summary>
-    public bool HasMpv => _mpv is not null;
+    /// <summary>P1 自研播放核（native 档）。</summary>
+    public NativeStageBackend? Native => _native;
+
+    /// <summary>当前是否有一枚外部播放核（mpv 或 native）。</summary>
+    public bool HasMpv => _mpv is not null || _native is not null;
+
+    /// <summary>当前外部后端（mpv/native）装载的地址。</summary>
+    public string LoadedUrl => _mpv?.LoadedUrl ?? _native?.LoadedUrl ?? string.Empty;
+
+    /// <summary>当前外部后端是否已经有上屏帧。</summary>
+    public bool HasPresentedFrame(bool playing) =>
+        _mpv?.HasPresentedFrame(_url) ?? _native?.HasPresentedFrame(playing) ?? false;
+
+    public bool HasPresentedFrame(string url) =>
+        _mpv?.HasPresentedFrame(url) ?? _native?.HasPresentedFrame(url) ?? false;
+
+    /// <summary>当前外部后端的揭幕判据。</summary>
+    public bool IsRevealReady => _mpv?.IsRevealReady() ?? _native?.IsRevealReady() ?? false;
+
+    /// <summary>当前外部后端的缓存秒数（native 为 0）。</summary>
+    public double CacheSeconds => _mpv?.CacheSeconds ?? _native?.CacheSeconds ?? 0;
+
+    public string CacheNote() => _mpv?.CacheNote() ?? _native?.CacheNote() ?? string.Empty;
 
     /// <summary>
     /// 故意沿用 MediaPlayer 的属性名：MfStageControl 里 35 处 <c>_player.PlaybackSession</c>
@@ -135,9 +161,9 @@ public sealed class StagePlayer
     /// 只要有 mpv 会话就走 mpv；没有就退回 MF。附件/摘除会当场改变这个值，
     /// 所以 MfStageControl 里的 <c>_player.Backend</c> 判断始终是当下真实的口径。
     /// </summary>
-    public PlaybackBackend Backend => PreferMpv && _mpv is not null
-        ? PlaybackBackend.Mpv
-        : PlaybackBackend.MfHardware;
+    public PlaybackBackend Backend => _native is not null
+        ? PlaybackBackend.Native
+        : (PreferMpv && _mpv is not null ? PlaybackBackend.Mpv : PlaybackBackend.MfHardware);
 
     /// <summary>业务侧仍在读这个 bool，保留语义：只要不是 MF 硬解就是"另一个出画口"。</summary>
     public bool Software => Backend != PlaybackBackend.MfHardware;
@@ -313,9 +339,30 @@ public sealed class StagePlayer
     /// </summary>
     public bool EnsureMpv(bool owned = true)
     {
-        if (_mpv is not null)
+        if (_mpv is not null || _native is not null)
         {
             return true;
+        }
+
+        MfLog.Write("stage: backend env="
+            + (Environment.GetEnvironmentVariable("WDY_PLAYBACK_BACKEND") ?? "(null)")
+            + " nativeEnabled=" + NativeStageBackend.Enabled);
+
+        if (NativeStageBackend.Enabled)
+        {
+            try
+            {
+                var backend = new NativeStageBackend();
+                AttachNative(backend, owned);
+                MfLog.Write("stage: native 后端就绪 · windouyin_player.dll");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                MfLog.Write("stage: native 后端初始化失败，回退 MF · "
+                    + ex.GetType().Name + " · " + ex.Message);
+                return false;
+            }
         }
 
         if (!PreferMpv)
@@ -337,6 +384,71 @@ public sealed class StagePlayer
             return false;
         }
     }
+
+    /// <summary>接上 P1 自研播放核。</summary>
+    public void AttachNative(NativeStageBackend backend, bool owned = false)
+    {
+        DetachNative(disposeOwned: true);
+        _native = backend;
+        _nativeOwned = owned;
+        backend.FirstFrame += OnNativeFirstFrame;
+        backend.Failed += OnNativeFailed;
+        backend.Ended += OnNativeEnded;
+        backend.StateChanged += OnNativeStateChanged;
+        backend.AttachAngleSink(_angleSink);
+        backend.SetAudioEnabled(_audioOn);
+        backend.SetVolume(_volume);
+        MfLog.Write("stage: native 会话接上 · url=" + Stub(_url));
+    }
+
+    public void DetachNative(bool disposeOwned = true)
+    {
+        NativeStageBackend? backend = _native;
+        if (backend is null)
+        {
+            return;
+        }
+        backend.FirstFrame -= OnNativeFirstFrame;
+        backend.Failed -= OnNativeFailed;
+        backend.Ended -= OnNativeEnded;
+        backend.StateChanged -= OnNativeStateChanged;
+        backend.AttachAngleSink(null);
+        _native = null;
+        if (_nativeOwned && disposeOwned)
+        {
+            try
+            {
+                backend.Dispose();
+            }
+            catch (Exception ex)
+            {
+                MfLog.Write("stage: 释放 native 会话抛了 " + ex.GetType().Name + " · " + ex.Message);
+            }
+        }
+        _nativeOwned = false;
+        _hasSource = false;
+        _url = string.Empty;
+        _rangeStream = null;
+        _localFallback = null;
+        SmtcItem = null;
+        MfLog.Write("stage: native 会话摘下");
+    }
+
+    private void OnNativeFirstFrame()
+    {
+        if (_native is null)
+        {
+            return;
+        }
+        OpenedUrl = _native.LoadedUrl;
+        Opened?.Invoke();
+    }
+
+    private void OnNativeFailed(string detail) => Post(() => Failed?.Invoke(detail));
+
+    private void OnNativeEnded() => Post(Ended);
+
+    private void OnNativeStateChanged() => Post(StateChanged);
 
     /// <summary>
     /// 保留旧代码里 `_player.Source is [not] null` 的写法；赋值 null 即拆台。
@@ -373,6 +485,12 @@ public sealed class StagePlayer
         _url = url;
         _rangeStream = rangeStream;
         _localFallback = localFallback;
+        if (Backend == PlaybackBackend.Native)
+        {
+            _hasSource = true;
+            _native!.Open(url, startSeconds, intent, forceReload, cacheKey);
+            return;
+        }
         if (Backend == PlaybackBackend.Mpv)
         {
             _hasSource = true;
@@ -398,6 +516,11 @@ public sealed class StagePlayer
         _url = string.Empty;
         _rangeStream = null;   // 只是借用，不 Dispose；装载链自己在换台时收
         _localFallback = null;
+        if (Backend == PlaybackBackend.Native)
+        {
+            _native!.Stop();
+            return;
+        }
         if (Backend == PlaybackBackend.Mpv)
         {
             _mpv!.Stop();
@@ -444,6 +567,11 @@ public sealed class StagePlayer
 
     public void Play()
     {
+        if (Backend == PlaybackBackend.Native)
+        {
+            _native!.Play();
+            return;
+        }
         if (Backend == PlaybackBackend.Mpv)
         {
             _mpv!.Play();
@@ -458,10 +586,16 @@ public sealed class StagePlayer
     {
         Mf.IsLoopingEnabled = loop;
         _mpv?.SetLoop(loop);
+        _native?.SetLoop(loop);
     }
 
     public void Pause()
     {
+        if (Backend == PlaybackBackend.Native)
+        {
+            _native!.Pause();
+            return;
+        }
         if (Backend == PlaybackBackend.Mpv)
         {
             _mpv!.Pause();
@@ -486,6 +620,11 @@ public sealed class StagePlayer
             // mpv 档只写 mpv：同一进程里 MF 的 MediaPlayer 也要是 0.5 的话，候场页
             // 写 Mf.Volume=0 会把这条应用的音频会话组一起压到 0，前台 mpv 跟着没声
             // （2026-11-25 实测：前台 mpv 会话 volume=0.00，而 mpv 自己的 volume=50）。
+            if (_native is not null)
+            {
+                _native.SetVolume(value);
+                return;
+            }
             if (_mpv is not null)
             {
                 _mpv.Volume = value;
@@ -514,7 +653,7 @@ public sealed class StagePlayer
 
         // 优先级：显式开关 > 默认。mpv 只在 Mpv 真的建起来时才可选——初始化失败时自动落回 MF，
         // 不让一个环境变量把舞台钉死在起不来的后端上。
-        if (Backend == PlaybackBackend.Mpv)
+        if (Backend is PlaybackBackend.Mpv or PlaybackBackend.Native)
         {
             if (Mf.Source is not null)
             {
@@ -531,6 +670,7 @@ public sealed class StagePlayer
     {
         _angleSink = presenter;
         _mpv?.AttachAngleSink(presenter);
+        _native?.AttachAngleSink(presenter);
     }
 
     /// <summary>
@@ -572,16 +712,23 @@ public sealed class StagePlayer
     {
         _audioOn = on;
         _mpv?.SetAudioEnabled(on);
+        _native?.SetAudioEnabled(on);
     }
 
     internal TimeSpan GetPosition() => Backend switch
     {
         PlaybackBackend.Mpv => _mpv!.Position,
+        PlaybackBackend.Native => TimeSpan.FromSeconds(_native!.Position),
         _ => Mf.PlaybackSession.Position,
     };
 
     internal void SetPosition(TimeSpan value)
     {
+        if (Backend == PlaybackBackend.Native)
+        {
+            _native!.Seek(value.TotalSeconds);
+            return;
+        }
         if (Backend == PlaybackBackend.Mpv)
         {
             _mpv!.Seek(value);
@@ -594,23 +741,31 @@ public sealed class StagePlayer
     internal TimeSpan GetDuration() => Backend switch
     {
         PlaybackBackend.Mpv => _mpv!.Duration,
+        PlaybackBackend.Native => TimeSpan.FromSeconds(_native!.Duration),
         _ => Mf.PlaybackSession.NaturalDuration,
     };
 
     internal MediaPlaybackState GetState() => Backend switch
     {
         PlaybackBackend.Mpv => _mpv!.State,
+        PlaybackBackend.Native => _native!.State,
         _ => Mf.PlaybackSession.PlaybackState,
     };
 
     internal double GetRate() => Backend switch
     {
         PlaybackBackend.Mpv => _mpv!.Rate,
+        PlaybackBackend.Native => _native!.Rate,
         _ => Mf.PlaybackSession.PlaybackRate,
     };
 
     internal void SetRate(double value)
     {
+        if (Backend == PlaybackBackend.Native)
+        {
+            _native!.Rate = value;
+            return;
+        }
         if (Backend == PlaybackBackend.Mpv)
         {
             _mpv!.Rate = value;
@@ -623,18 +778,21 @@ public sealed class StagePlayer
     internal uint GetVideoWidth() => Backend switch
     {
         PlaybackBackend.Mpv => _mpv!.VideoWidth,
+        PlaybackBackend.Native => (uint)_native!.VideoWidth,
         _ => Mf.PlaybackSession.NaturalVideoWidth,
     };
 
     internal uint GetVideoHeight() => Backend switch
     {
         PlaybackBackend.Mpv => _mpv!.VideoHeight,
+        PlaybackBackend.Native => (uint)_native!.VideoHeight,
         _ => Mf.PlaybackSession.NaturalVideoHeight,
     };
 
     internal bool GetCanSeek() => Backend switch
     {
         PlaybackBackend.Mpv => _mpv!.CanSeek,
+        PlaybackBackend.Native => _native!.CanSeek,
         _ => Mf.PlaybackSession.CanSeek,
     };
 
@@ -691,6 +849,7 @@ public sealed class StagePlayer
     /// </summary>
     public void Dispose()
     {
+        DetachNative(disposeOwned: _nativeOwned);
         DetachMpv(disposeOwned: _mpvOwned);
         try
         {

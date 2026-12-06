@@ -28,6 +28,14 @@ public sealed record MemoryBudget(long TotalBytes, long CacheMinBytes, long Cach
     /// <summary>宽松档：给 4K 双管线留余量，缓存不缩。</summary>
     public static readonly MemoryBudget High = new(1100 * Mb, 64 * Mb, 240 * Mb, 240 * Mb);
 
+    /// <summary>
+    /// 自研 native 播放核档：D3D11VA 解码面、VideoProcessor 与多档预载比 MF/mpv
+    /// 多一块不可回收的显存/原生内存，不能拿 UI 的 800MB 档位去压它，否则
+    /// 720P+ 播放会把治理器推到 severe，清页面池/强制 GC 反而造成掉帧。
+    /// 这里给 native 单独一条更宽的预算；UI 缓存上限仍按 48~160MB 收。
+    /// </summary>
+    public static readonly MemoryBudget Native = new(1600 * Mb, 48 * Mb, 160 * Mb, 300 * Mb);
+
     /// <summary>盘上的档位名认不出来（旧配置、手改的 json）一律回默认档。</summary>
     public static MemoryBudget ForTier(string? tier) => tier?.Trim().ToLowerInvariant() switch
     {
