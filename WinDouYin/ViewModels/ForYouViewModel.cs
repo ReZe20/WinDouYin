@@ -17,7 +17,9 @@ public sealed record VideoItem(
     // 右缘刻度条与悬停卡吃这两笔：Liked 是报文的 user_digged（那一根的红色动作档），DurationMs 是卡右下的时长角标
     int DurationMs = 0, bool Liked = false,
     // 合集归属（卡片自带 mix_info）：非空即这条在某个合集里，视频页信息区那行与合集二级页吃这四项
-    string MixId = "", string MixName = "", int MixEpisode = 0, int MixTotal = 0)
+    string MixId = "", string MixName = "", int MixEpisode = 0, int MixTotal = 0,
+    // 进度条帧预览（video.big_thumbs）：随卡片一起带进来，标准页绑定后预取整组雪碧图
+    SeekPreview? PreviewSprite = null)
 {
     public string DiggText => CountText.Format(Digg);
 
@@ -99,6 +101,12 @@ public sealed partial class ForYouViewModel : ObservableObject
 
             _items.Add(v);
             _unplayed.Add(v);
+        }
+
+        // 上次写盘时没来得及补图的条目，启动后接着补（已命中磁盘的会被 Prefetch 直接跳过）。
+        if (_unplayed.Count > 0)
+        {
+            PrefetchUnplayedSprites();
         }
     }
 
@@ -229,10 +237,28 @@ public sealed partial class ForYouViewModel : ObservableObject
             if (_unplayed.Remove(value))
             {
                 FeedUnplayedCache.Save(_unplayed);
+                PrefetchUnplayedSprites();
             }
         }
 
         UpdateNext();
+    }
+
+    /// <summary>
+    /// 垫底缓存里的条目也要有雪碧图：这些条目只被“取回”、没被播过，不会走舞台的进条预取，
+    /// 所以在落盘后按 id 把它们整组雪碧图补进 video-cache/preview。后台顺序跑，失败静默。
+    /// </summary>
+    private void PrefetchUnplayedSprites()
+    {
+        if (_unplayed.Count == 0)
+        {
+            return;
+        }
+
+        SeekPreviewDiskCache.Prefetch(_unplayed
+            .TakeLast(12)   // 与 FeedUnplayedCache 的 Cap 对齐：只补会在下次启动垫底的那批
+            .Where(static v => v.PreviewSprite is not null)
+            .Select(static v => (v.Id, v.PreviewSprite!)));
     }
 
     /// <summary>列表里下一条的指针；还没取到下一条（列表见底）时为 null，预载随之暂停。</summary>
@@ -263,7 +289,8 @@ public sealed partial class ForYouViewModel : ObservableObject
         card.SecUid, card.AuthorId, card.Avatar, card.Digg, card.Comment, card.Collect, card.Share, card.Width, card.Height,
         card.Qualities, card.Music, card.FriendRecommender, MusicId: card.MusicId, MusicCover: card.MusicCover,
         DurationMs: card.DurationMs, Liked: card.Liked,
-        MixId: card.MixId, MixName: card.MixName, MixEpisode: card.MixEpisode, MixTotal: card.MixTotal);
+        MixId: card.MixId, MixName: card.MixName, MixEpisode: card.MixEpisode, MixTotal: card.MixTotal,
+        PreviewSprite: card.PreviewSprite);
 
     private async Task FetchPageAsync()
     {
@@ -294,6 +321,7 @@ public sealed partial class ForYouViewModel : ObservableObject
         {
             SaveHistory();
             FeedUnplayedCache.Save(_unplayed);
+            PrefetchUnplayedSprites();
         }
 
         // 列表长了，原先"没有下一条"的可能就有了：预载跟着补上

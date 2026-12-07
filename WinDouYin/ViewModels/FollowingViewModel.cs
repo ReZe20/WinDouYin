@@ -693,7 +693,8 @@ public sealed partial class FollowingViewModel : INotifyPropertyChanged
         card.Id, card.Desc, card.Author, card.Play, card.Cover, card.CreateTime,
         card.SecUid, card.AuthorId, card.Avatar, card.Digg, card.Comment, card.Collect, card.Share,
         card.Width, card.Height, card.Qualities, card.Music, card.FriendRecommender,
-        MusicId: card.MusicId, MusicCover: card.MusicCover, DurationMs: card.DurationMs, Liked: card.Liked);
+        MusicId: card.MusicId, MusicCover: card.MusicCover, DurationMs: card.DurationMs, Liked: card.Liked,
+        PreviewSprite: card.PreviewSprite);
 
     private void Raise([CallerMemberName] string name = "") =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));

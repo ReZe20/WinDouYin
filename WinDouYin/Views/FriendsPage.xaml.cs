@@ -164,7 +164,8 @@ public sealed partial class FriendsPage : Page
         item.Id, item.PlayUrl, item.CoverUrl, item.Width, item.Height,
         item.Author, item.Desc, item.Avatar, RelativeTime.Format(item.CreateTime),
         item.Digg, item.Comment, item.Collect, item.Share, item.Qualities, item.Music,
-        FriendRecommender: item.FriendRecommender, MusicId: item.MusicId, MusicCover: item.MusicCover);
+        FriendRecommender: item.FriendRecommender, MusicId: item.MusicId, MusicCover: item.MusicCover,
+        PreviewSprite: item.PreviewSprite);
 
     private static bool IsShowing(VideoPage page, VideoItem item) =>
         string.Equals(page.ItemId, item.Id, StringComparison.Ordinal);
