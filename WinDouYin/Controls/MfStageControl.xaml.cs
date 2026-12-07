@@ -436,6 +436,21 @@ public sealed partial class MfStageControl : UserControl
     private bool _videoCodecBusy;
     private CancellationTokenSource? _mediaCts;
 
+    /// <summary>
+    /// 原画（原始上传文件）的体积：选中原画那条流时才探测，按 url 认账，换条/换档作废。
+    /// 0 = 还没探到 / 探不出来（界面就不摆这一行）。原片可能是几 GB，只探总长、不预取正文。
+    /// </summary>
+    private long _originalBytes;
+    private string _originalSizeUrl = string.Empty;
+    private string _originalSizeText = string.Empty;
+    private CancellationTokenSource? _originalSizeCts;
+
+    /// <summary>
+    /// 本会话里「原画播不出」的那条视频 id：<see cref="PickKey"/> 见到它就当这条没有原画，
+    /// 不再原地重试（失败只影响本条，不改盘上记住的 <c>QualityKey</c>）。
+    /// </summary>
+    private string _originalBlockedFor = string.Empty;
+
     /// <summary>页面被换掉时整套拆干净（一条视频一个页面，见 Views/VideoPage），
     /// 之后迟到的媒体线程回调一律不许再碰 XAML。</summary>
     /// <summary>评论落卡填充：骨架淡出 / 真内容淡入 / 骨架长成真卡的时长（用户嫌 160ms 那档像闪现）。</summary>
@@ -1933,6 +1948,13 @@ public sealed partial class MfStageControl : UserControl
             _opening = false;
             _loadVersion++;
             Load(want);
+
+            // 原画体积是跟着"这一页真正要放的那条流"的账：换槽后不重探的话，
+            // 按钮脸/详情页会拿上一条的体积（或空串）挂在新的原画流上。
+            if (IsOriginalUrl(want))
+            {
+                ProbeOriginalSize(want);
+            }
         }
     }
 
@@ -2299,8 +2321,14 @@ public sealed partial class MfStageControl : UserControl
         ((MfStageControl)d).ApplyQuality();
 
     // 记住的档变了（点了菜单、另一条页面改的、启动装载）：换流 + 把菜单对齐
-    private static void OnQualitySettingChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
-        ((MfStageControl)d).ApplyQuality();
+    private static void OnQualitySettingChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var stage = (MfStageControl)d;
+        // 用户明确重选了档（含"再点一次原画"）：把本会话的失败标记清掉，给他一次重试的机会。
+        // 失败回退那一路不走这里（它改的是 DP 之外的内部账），所以不会自己把标记抹掉。
+        stage._originalBlockedFor = string.Empty;
+        stage.ApplyQuality();
+    }
 
     private static void OnVideoSizeChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
         ((MfStageControl)d).LayoutVideo();
@@ -4372,17 +4400,37 @@ public sealed partial class MfStageControl : UserControl
             return url;
         }
 
+        string? id = VideoIdOf(url);
+        return id is null ? url[..cut] : url[..cut] + "?video_id=" + id;
+    }
+
+    /// <summary>
+    /// 从播放地址的 query 里取 <c>video_id</c>（原值，不解码）；没有就 null。
+    /// 换档判"同一条视频"用它：转码档在 www.douyin.com、原画在 iesdouyin.com，
+    /// 两边的 host/path 都不同，只有 video_id 是同一条视频的稳定标识。
+    /// </summary>
+    private static string? VideoIdOf(string url)
+    {
+        int cut = url.IndexOf('?');
+        if (cut <= 0)
+        {
+            return null;
+        }
+
         const string Key = "video_id=";
         string query = url[(cut + 1)..];
         int at = query.IndexOf(Key, StringComparison.Ordinal);
         if (at < 0)
         {
-            return url[..cut];
+            return null;
         }
 
-        int end = query.IndexOf('&', at);
-        string id = end > at ? query[at..end] : query[at..];
-        return url[..cut] + "?" + id;
+        int start = at + Key.Length;
+        int end = query.IndexOf('&', start);
+        string raw = end > start ? query[start..end] : query[start..];
+        // 原画那条是我们自己 Escape 过的；转码档的 video_id 是原样。两边都解一次再比，
+        // 免得同一个 id 因为百分号编码不同被判成两条视频（那会把续播进度丢掉）。
+        return Uri.UnescapeDataString(raw);
     }
 
     private string RoleTag() => (_standby ? "台下" : "台上") + "·v" + _loadVersion;
@@ -4520,8 +4568,14 @@ public sealed partial class MfStageControl : UserControl
                 stream = null;
 
                 // 回退到整段落地：这是最早真正播出来过的那条路，代价是要等下载完。
+                // **原画不走这条**：原片可能几 GB，整段落地等于起播前先下完，比直接判失败更糟。
                 try
                 {
+                    if (IsOriginalUrl(url))
+                    {
+                        throw new InvalidOperationException("原画不支持整段落地回退");
+                    }
+
                     tempPath = await HttpRangeStream.DownloadToTempFileAsync(url);
                     media = MediaSource.CreateFromUri(new Uri(tempPath));
                 }
@@ -5007,6 +5061,18 @@ public sealed partial class MfStageControl : UserControl
         _audioInfo = string.Empty;
         _videoCodecInfo = string.Empty;
         _videoCodecBusy = false;
+        CancelOriginalSizeProbe();
+    }
+
+    /// <summary>收掉原画体积那一发（换条/拆台），并清掉账——下一条件不许继承上一条的体积。</summary>
+    private void CancelOriginalSizeProbe()
+    {
+        _originalSizeCts?.Cancel();
+        _originalSizeCts?.Dispose();
+        _originalSizeCts = null;
+        _originalBytes = 0;
+        _originalSizeUrl = string.Empty;
+        _originalSizeText = string.Empty;
     }
 
     /// <summary>
@@ -5287,6 +5353,19 @@ public sealed partial class MfStageControl : UserControl
         _curtainSourceReady = true;   // 装载失败：错误层要露出来，别让幕布一直盖着
         SetLoading(false);
         MfLog.Write("app: 播不出 " + UrlStub(_playing) + " —— " + detail);
+
+        // 原画失败只影响本条：记下这条视频别再试原画，然后按回退档重装一次（不改盘上的 QualityKey）。
+        // 原画是原始上传文件，失败原因多是节点/大文件，回退到普通转码档基本都能放出来。
+        string itemId = ItemId ?? string.Empty;
+        if (IsPlayingOriginal() && itemId.Length > 0 && _originalBlockedFor != itemId)
+        {
+            _originalBlockedFor = itemId;
+            MfLog.Write("app: 原画播不出，本条回退 · " + UrlStub(_playing));
+            Toast("原画播放失败，已切回普通画质");
+            ApplyQuality();
+            return;
+        }
+
         StageError.Text = "MediaPlayer 播不出这条：" + detail;
         StageError.Visibility = Visibility.Visible;
     }
@@ -5642,9 +5721,13 @@ public sealed partial class MfStageControl : UserControl
         // 分辨率与它对应的码率都齐才一起摆（认不出/图文帖/没给码率就整排不摆，不拿卡片声明值凑）。
         (string resolution, string bitRate) = VideoDetailPanel.PlaySpec(Qualities, _playing, Source);
         IReadOnlyList<VideoQualityTag> qualityTags = VideoDetailPanel.QualityTagsOf(Qualities, _playing, Source);
-        bool specs = resolution.Length > 0 && bitRate.Length > 0;
+        // 原画没有码率：分辨率那枚单摆（「原始上传文件」），码率那枚收掉
+        bool original = VideoDetailPanel.CurrentKey(Qualities, _playing, Source) == VideoQuality.OriginalKey;
+        bool specs = resolution.Length > 0 && (bitRate.Length > 0 || original);
         InfoResolutionTagText.Text = specs ? resolution : string.Empty;
         InfoBitRateTagText.Text = specs ? bitRate : string.Empty;
+        InfoResolutionTag.Visibility = specs ? Visibility.Visible : Visibility.Collapsed;
+        InfoBitRateTag.Visibility = bitRate.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         InfoSpecTags.Visibility = specs ? Visibility.Visible : Visibility.Collapsed;
         InfoQualityTags.SetTags(qualityTags);
         InfoTitleDivider.Visibility = hasTitle ? Visibility.Visible : Visibility.Collapsed;
@@ -5698,6 +5781,13 @@ public sealed partial class MfStageControl : UserControl
             + " · 藏 " + CountText.Format(CollectRaw)
             + " · 转 " + CountText.Format(ShareRaw);
         InfoLinkText.Text = id.Length > 0 ? "https://www.douyin.com/video/" + id : "—";
+
+        // 原画体积：只认「正在播的那条就是原画」且探测有结果；两枚一起收放，不留「—」占位
+        string originalSize = IsPlayingOriginal() ? _originalSizeText : string.Empty;
+        Visibility originalVisibility = originalSize.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        InfoOriginalSizeText.Text = originalSize;
+        InfoOriginalSizeLabel.Visibility = originalVisibility;
+        InfoOriginalSizeText.Visibility = originalVisibility;
 
         if (VideoInfoDialog.XamlRoot is null)
         {
@@ -5791,7 +5881,8 @@ public sealed partial class MfStageControl : UserControl
             // 档位表与保存位置都归对话框那边的 VM 管：界面只摆控件，值一律 x:Bind 到 VM。
             // 正在播的那条不在档位表里（缓存地址、默认流对不上）时，ForVideo 会补一档「当前播放」。
             ViewModels.DownloadDialogViewModel vm = ViewModels.DownloadDialogViewModel.ForVideo(
-                Qualities, url, Source, DurationMs, Desc, Author, ItemId, AppSettings().DownloadFolder);
+                Qualities, url, Source, DurationMs, Desc, Author, ItemId, AppSettings().DownloadFolder,
+                IsOriginalUrl(url) ? _originalBytes : 0);
             if (vm.Options.Count == 0)
             {
                 Toast("这条没有可保存的视频文件");
@@ -9217,6 +9308,10 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private void SwitchItem(string id)
     {
+        // 换条：原画体积账属于上一条，先清（新的一条若也在原画档，LoadEffectiveSource/AttachBackend 会重探）。
+        // 原画"失败过"的标记按条记，不用清——PickKey 是按 id 比对的。
+        CancelOriginalSizeProbe();
+
         // 合集列表里"播放中"那一行的标记跟着换条走（列表可能还没取回来，遍历是空的也无妨）
         SyncMixCurrent(id);
 
@@ -9816,6 +9911,13 @@ public sealed partial class MfStageControl : UserControl
         string url = PickUrl();
         SeedStartPosition(url);
         Load(url);
+
+        // 换条就落在原画档（设置里选的就是原画）：体积要跟着探，别等用户再点一次菜单。
+        // 按档位表认 url（Load 对同一地址会早退，_playing 这时还没更新，不能问 CurrentQualityKey）。
+        if (IsOriginalUrl(url))
+        {
+            ProbeOriginalSize(url);
+        }
     }
 
     /// <summary>
@@ -9872,6 +9974,11 @@ public sealed partial class MfStageControl : UserControl
     /// 这条视频该用哪一档：选中的档命中就是它；没有那一档就按设置退到这条视频的端点——
     /// 「优先更低」取这条视频**最低**那一档、「优先更高」取**最高**那一档；
     /// 这条视频没有档位数据时给空串，表示就用 feed 下发的那条。（档位键见 <see cref="QualityTiers"/>。）
+    ///
+    /// 原画（<see cref="VideoQuality.OriginalKey"/>）是特殊档：它不在 <c>bit_rate[]</c> 里，而是
+    /// 原始上传文件。选中原画而这条没有原画（没 uri / 本会话已失败）时，退到**最高数字档**，
+    /// 不按「优先更低」掉到 540P；反过来，数字档缺失时的端点退让只在数字档里挑，
+    /// 免得"优先更高"把一条没打算看原画的视频推到几十倍流量上。
     /// </summary>
     private string PickKey()
     {
@@ -9887,9 +9994,19 @@ public sealed partial class MfStageControl : UserControl
             return string.Empty;
         }
 
-        if (items.Any(q => q.Key == key))
+        // 本会话里这条视频的原画已经失败过：把它当"没有原画"处理，别再原地重试。
+        // 空串（没记过失败）或换了一条视频都算可用。
+        string itemId = ItemId ?? string.Empty;
+        bool originalUsable = _originalBlockedFor.Length == 0 || _originalBlockedFor != itemId;
+        if (items.Any(q => q.Key == key) && (key != VideoQuality.OriginalKey || originalUsable))
         {
             return key;
+        }
+
+        // 原画缺失 / 失败：退到最高数字档（表已按高度降序，第一枚数字键就是它）
+        if (key == VideoQuality.OriginalKey)
+        {
+            return items.FirstOrDefault(static q => q.Key != VideoQuality.OriginalKey)?.Key ?? string.Empty;
         }
 
         if (!int.TryParse(key, out _))
@@ -9897,10 +10014,17 @@ public sealed partial class MfStageControl : UserControl
             return string.Empty;
         }
 
-        // 表是从高到低排好的：优先更高取头、优先更低取尾
+        // 表是从高到低排好的：优先更高取头、优先更低取尾。原画排在最前但不算数字档，
+        // 端点只在数字档里取——"优先更高"不该替用户把流量抬一个数量级。
+        List<VideoQuality> numeric = [.. items.Where(static q => q.Key != VideoQuality.OriginalKey)];
+        if (numeric.Count == 0)
+        {
+            return string.Empty;
+        }
+
         bool preferHigher = string.Equals(
             AppSettings().QualityFallback, QualityFallbacks.HigherTag, StringComparison.Ordinal);
-        return preferHigher ? items[0].Key : items[^1].Key;
+        return preferHigher ? numeric[0].Key : numeric[^1].Key;
     }
 
     /// <summary>这条视频该播哪条流：<see cref="PickKey"/> 挑出来的那一档；挑不出来就 feed 下发的那条。</summary>
@@ -10029,8 +10153,10 @@ public sealed partial class MfStageControl : UserControl
     private void SwitchTo(string url)
     {
         var session = _player.PlaybackSession;
-        string wasStub = _playing.Length > 0 ? UrlStub(_playing) : string.Empty;
-        bool sameVideo = wasStub.Contains("video_id=", StringComparison.Ordinal) && wasStub == UrlStub(url);
+        // 只比 video_id：转码档在 www.douyin.com、原画在 iesdouyin.com，host/path 都不同，
+        // 但同一条视频的 video_id 是同一个（原画本来就是拿 play_addr.uri 拼出来的）。
+        string? wasId = _playing.Length > 0 ? VideoIdOf(_playing) : null;
+        bool sameVideo = wasId is not null && wasId == VideoIdOf(url);
         double position = session.Position.TotalSeconds;
         double total = session.NaturalDuration.TotalSeconds;
         if (sameVideo && !double.IsNaN(position) && !double.IsNaN(total) && position > 0 && total > 0.5)
@@ -10044,6 +10170,75 @@ public sealed partial class MfStageControl : UserControl
         _pauseNextLoad = sameVideo && session.PlaybackState == MediaPlaybackState.Paused;
         MfLog.Write("app: 切清晰度 " + LabelOf(url));
         Load(url);
+
+        // 切到原画：探一发体积（详情页/下载对话框要用）。探不到不影响播放，只是不摆那行字。
+        // 用户主动切档时给一句回执；体积晚到会再补一句「原画 · 3.8 GB」。
+        if (IsOriginalUrl(url))
+        {
+            ProbeOriginalSize(url);
+            if (!_standby)
+            {
+                Toast("已切换到原画");
+            }
+        }
+    }
+
+    /// <summary>
+    /// 原画体积探测：只发一发 <c>Range: bytes=0-0</c> 读总长，不拉正文。
+    /// 结果按 url 认账（换条/换档/拆台后晚到的旧包一律丢掉），写进 <see cref="_originalSizeText"/> 后刷新详情页。
+    /// </summary>
+    private void ProbeOriginalSize(string url)
+    {
+        _originalSizeCts?.Cancel();
+        _originalSizeCts?.Dispose();
+        _originalSizeCts = null;
+        _originalBytes = 0;
+        _originalSizeUrl = url;
+        _originalSizeText = string.Empty;
+
+        var cts = new CancellationTokenSource();
+        _originalSizeCts = cts;
+        _ = Task.Run(async () =>
+        {
+            long bytes;
+            try
+            {
+                bytes = await MediaProbe.ProbeTotalAsync(url, cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                MfLog.Write("app: 原画体积探测失败 " + ex.GetType().Name + " · " + ex.Message);
+                return;
+            }
+
+            _ui.TryEnqueue(() =>
+            {
+                if (_tornDown || !ReferenceEquals(cts, _originalSizeCts) || cts.IsCancellationRequested
+                    || !string.Equals(_originalSizeUrl, url, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                _originalBytes = bytes;
+                _originalSizeText = bytes > 0 ? ByteSize.Format(bytes) : string.Empty;
+                SyncQualityMenu();
+                if (_sidePage == SidePage.Detail)
+                {
+                    RefreshDetailPage();
+                }
+
+                // 切档那一下先报「已切换到原画」，体积晚到：补一句带体积的，别让用户以为没探到。
+                // 幕外候场页不报——两页乒乓时它会跟着换档，那一声没人看得见还刷屏。
+                if (bytes > 0 && !_standby && IsPlayingOriginal())
+                {
+                    Toast("原画 · " + _originalSizeText);
+                }
+            });
+        }, cts.Token);
     }
 
     /// <summary>
@@ -10056,9 +10251,20 @@ public sealed partial class MfStageControl : UserControl
     {
         IReadOnlyList<VideoQuality> items = Qualities?.Items ?? [];
         string current = CurrentQualityKey();
-        Quality.Available = [.. items.Select(static q => q.Key)];
+        // 本会话已判过原画播不出的这条：菜单那行置灰，别让人点了又原地失败一次。
+        // 失败标记只在"当前页就是这条"时算数——重装页面时 ItemId 可能还没落，不能拿空串去比。
+        string itemId = ItemId ?? string.Empty;
+        bool originalBlocked = itemId.Length > 0 && _originalBlockedFor == itemId;
+        Quality.Available = originalBlocked
+            ? [.. items.Where(static q => q.Key != VideoQuality.OriginalKey).Select(static q => q.Key)]
+            : [.. items.Select(static q => q.Key)];
         Quality.CurrentKey = current;
         Quality.CurrentLabel = items.FirstOrDefault(q => q.Key == current)?.Label ?? "清晰度";
+        // 按钮脸带上原画体积（探到才有）：菜单标题不占位，这一行就是唯一的体积读数。
+        if (current == VideoQuality.OriginalKey && _originalSizeText.Length > 0)
+        {
+            Quality.CurrentLabel += " · " + _originalSizeText;
+        }
 
         if (QualityButton.Flyout is not MenuFlyout menu)
         {
@@ -10077,6 +10283,17 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>这条地址是哪一档（切档那行日志用）：档位表里查一下，查不到就是"默认"那条。</summary>
     private string LabelOf(string url) =>
         (Qualities?.Items ?? []).FirstOrDefault(q => q.Url == url)?.Label ?? "默认";
+
+    /// <summary>这条地址是不是原画档（档位表里认 url；认不出就不是）。</summary>
+    private bool IsOriginalUrl(string url) =>
+        (Qualities?.Items ?? []).FirstOrDefault(q => q.Url == url)?.Key == VideoQuality.OriginalKey;
+
+    /// <summary>
+    /// 播放器正在放/正在装的那条是不是原画。体积显示与失败回退都只认 <see cref="_playing"/>：
+    /// 档位表里的 URL 是取数层拼的原文，而真正下发出去的那条可能被播放器/302 改写，
+    /// 逐字比较个别节点上会不相等。
+    /// </summary>
+    private bool IsPlayingOriginal() => IsOriginalUrl(_playing);
 
     private void OnClearScreenToggled(object sender, RoutedEventArgs e)
     {
@@ -11324,6 +11541,9 @@ public sealed partial class MfStageControl : UserControl
                 ? string.Empty
                 : _videoCodecInfo.Length > 0 ? _videoCodecInfo : "—";
 
+        // 原画体积：只有正在播原画那条、且探测回来了才摆（探测不改变播放，只是这一行字）
+        string originalSize = IsPlayingOriginal() ? _originalSizeText : string.Empty;
+
         // 规格标签与清晰度标签都只认「当前正在播的那条流」：以 _playing 在档位表里认档。
         // 切档换流后 _playing 一变，两枚规格标签与那一排清晰度标签（当前档主题色实底）一起跟着变；
         // 认档与格式化都在 VideoDetailPanel 里，两档舞台共用同一份。
@@ -11335,6 +11555,7 @@ public sealed partial class MfStageControl : UserControl
                 new VideoDetailRow("时长", FormatDuration(DurationMs)),
                 new VideoDetailRow("压缩方式", codec, video && _videoCodecBusy),
                 new VideoDetailRow("音频", _audioInfo),
+                new VideoDetailRow("原画体积", originalSize),
                 new VideoDetailRow("点赞", FormatExact(DiggRaw)),
                 new VideoDetailRow("评论", FormatExact(CommentRaw)),
                 new VideoDetailRow("收藏", FormatExact(CollectRaw)),

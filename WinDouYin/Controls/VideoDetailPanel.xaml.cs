@@ -66,12 +66,15 @@ public sealed partial class VideoDetailPanel : UserControl
 
         // 两枚标签是「当前正在播的分辨率 + 它对应的码率」这一对：只有两项都认出来才一起摆、一起填主题色。
         // 少一项就整排不摆——宁可空着，也不拿 feed 卡片声明的分辨率或另一档的码率凑数。
-        bool fillSpecs = resolution.Length > 0 && bitRate.Length > 0;
+        // 原画是唯一例外：它没有码率可言（PlaySpec 给「原始上传文件」+ 空码率），分辨率那枚单摆。
+        bool original = string.Equals(
+            CurrentKey(qualities, playingUrl, defaultUrl), VideoQuality.OriginalKey, StringComparison.Ordinal);
+        bool fillSpecs = resolution.Length > 0 && (bitRate.Length > 0 || original);
         Visibility specVisibility = fillSpecs ? Visibility.Visible : Visibility.Collapsed;
         ResolutionTagText.Text = fillSpecs ? resolution : string.Empty;
         BitRateTagText.Text = fillSpecs ? bitRate : string.Empty;
         ResolutionTag.Visibility = specVisibility;
-        BitRateTag.Visibility = specVisibility;
+        BitRateTag.Visibility = bitRate.Length > 0 ? specVisibility : Visibility.Collapsed;
         SpecTags.Visibility = specVisibility;
 
         Rows.Clear();
@@ -160,6 +163,13 @@ public sealed partial class VideoDetailPanel : UserControl
         if (key.Length == 0 || set is null)
         {
             return (string.Empty, string.Empty);
+        }
+
+        // 原画那一档在报文里没有 width/height/bit_rate（它不是 bit_rate[] 里的条目）：
+        // 播原画时这两枚标签按「原始上传文件」报，别让它们凭空消失。
+        if (string.Equals(key, VideoQuality.OriginalKey, StringComparison.Ordinal))
+        {
+            return ("原始上传文件", string.Empty);
         }
 
         VideoQuality? tier = set.Items.FirstOrDefault(
