@@ -425,7 +425,7 @@ public sealed partial class ForYouPage : Page
         item.AuthorId, item.SecUid, item.FriendRecommender,
         MusicId: item.MusicId, MusicCover: item.MusicCover,
         MixId: item.MixId, MixName: item.MixName, MixEpisode: item.MixEpisode, MixTotal: item.MixTotal,
-        DurationMs: item.DurationMs);
+        DurationMs: item.DurationMs, PreviewSprite: item.PreviewSprite);
 
     private static bool IsShowing(VideoPage page, VideoItem item) =>
         string.Equals(page.ItemId, item.Id, StringComparison.Ordinal);

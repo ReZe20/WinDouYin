@@ -3,6 +3,17 @@ namespace WinDouYin.Contracts;
 // 这一文件是界面侧唯一认得的"数据形状"。字段名与顺序和取数层一一对上，但**不含任何线上知识**：
 // 哪个字段来自报文哪一格、哪种游标形式、哪种参数是服务端要的，全都留在取数层里。
 
+/// <summary>
+/// 进度条悬停/拖动预览（官方 <c>video.big_thumbs[0]</c>）：若干张雪碧图 + 网格/间隔元数据。
+/// 每张图是 <see cref="Cols"/>×<see cref="Rows"/> 格、单格 <see cref="CellWidth"/>×<see cref="CellHeight"/>；
+/// <see cref="Sheets"/> 按顺序拼起整条时间轴，第 i 帧落在第 i/(Cols*Rows) 张图的格子里；
+/// <see cref="IntervalMs"/> 是相邻两帧的时间间隔（报文 <c>interval</c>，实测 2~3 秒）。
+/// 网页端只换 background-position 切格，不另发请求；没有这一格的条目为 null。
+/// </summary>
+public sealed record SeekPreview(
+    IReadOnlyList<string> Sheets, int Frames, int DurationMs,
+    int Cols, int Rows, int CellWidth, int CellHeight, int IntervalMs);
+
 /// <summary>一条作品（视频/图文/合集首集都用它）。<see cref="Kind"/> 用来分档："video" / "imagepost" / …</summary>
 public sealed record VideoCard(
     string Id, string Kind, string Desc, string Author, string Cover, string Play, string Stats, long CreateTime,
@@ -10,7 +21,7 @@ public sealed record VideoCard(
     VideoQualitySet Qualities, string Music = "", bool Pinned = false, int DurationMs = 0, string FriendRecommender = "",
     string MusicId = "", string MusicCover = "", bool Liked = false, string Article = "",
     string MixId = "", string MixName = "", int MixEpisode = 0, int MixTotal = 0,
-    IReadOnlyList<CommentMentionItem>? Mentions = null);
+    IReadOnlyList<CommentMentionItem>? Mentions = null, SeekPreview? PreviewSprite = null);
 
 /// <summary>一条音乐的详情（音乐页头部与播放器用）；时长单位线上不稳，界面以播放器实测为准。</summary>
 public sealed record MusicTrack(string Id, string Title, string Author, string Cover, string Audio, int DurationMs);
