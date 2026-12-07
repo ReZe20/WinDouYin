@@ -1,0 +1,400 @@
+#if !HAS_UNO
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace WinDouYin.Controls;
+
+/// <summary>
+/// P/Invoke wrapper around rust/crates/windouyin-player's C ABI
+/// (`windouyin_player.dll`). The DLL is built from the same player core as the
+/// probes and only exposes composition-swap-chain playback.
+/// </summary>
+internal static class NativePlayerApi
+{
+    private const string Dll = "windouyin_player.dll";
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr wdy_player_create();
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void wdy_player_destroy(IntPtr handle);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_open(
+        IntPtr handle,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        uint width,
+        uint height,
+        float scaleX,
+        float scaleY);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_get_swap_chain(IntPtr handle, out IntPtr swapChain);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_render(IntPtr handle);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_resize(
+        IntPtr handle,
+        uint width,
+        uint height,
+        float scaleX,
+        float scaleY);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void wdy_player_set_paused(IntPtr handle, int paused);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void wdy_player_cancel(IntPtr handle);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void wdy_player_toggle_pause(IntPtr handle);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_seek(IntPtr handle, double seconds);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void wdy_player_set_volume(IntPtr handle, double volume);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_get_content_rect(
+        IntPtr handle,
+        out uint x,
+        out uint y,
+        out uint width,
+        out uint height);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_set_content_rect(
+        IntPtr handle,
+        uint x,
+        uint y,
+        uint width,
+        uint height);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_set_b2lite_activity(
+        IntPtr handle,
+        uint sourceWidth,
+        uint sourceHeight,
+        [In] float[] rowPct,
+        nuint rowLength,
+        [In] float[] columnPct,
+        nuint columnLength);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_set_b2lite_activity_with_luma(
+        IntPtr handle,
+        uint sourceWidth,
+        uint sourceHeight,
+        [In] float[] rowPct,
+        nuint rowLength,
+        [In] float[] columnPct,
+        nuint columnLength,
+        [In] byte[] luma,
+        nuint lumaLength,
+        uint lumaWidth,
+        uint lumaHeight,
+        nuint lumaStride);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_set_b2lite_counts_with_luma(
+        IntPtr handle,
+        uint sourceWidth,
+        uint sourceHeight,
+        [In] ulong[] rowCounts,
+        nuint rowLength,
+        [In] ulong[] columnCounts,
+        nuint columnLength,
+        ulong frames,
+        [In] byte[]? luma,
+        nuint lumaLength,
+        uint lumaWidth,
+        uint lumaHeight,
+        nuint lumaStride);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern double wdy_player_position(IntPtr handle);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern double wdy_player_duration(IntPtr handle);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_video_width(IntPtr handle);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_video_height(IntPtr handle);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_is_paused(IntPtr handle);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_has_frame(IntPtr handle);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void wdy_player_stop(IntPtr handle);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_last_error(IntPtr handle, IntPtr buffer, UIntPtr length);
+}
+
+public sealed partial class NativePlayer : IDisposable
+{
+    private IntPtr _handle;
+
+    public NativePlayer()
+    {
+        _handle = NativePlayerApi.wdy_player_create();
+        if (_handle == IntPtr.Zero)
+        {
+            throw new InvalidOperationException("windouyin_player.dll: wdy_player_create 返回空");
+        }
+    }
+
+    public bool IsOpen => _handle != IntPtr.Zero && NativePlayerApi.wdy_player_has_frame(_handle) != 0;
+
+    public bool HasFrame => _handle != IntPtr.Zero && NativePlayerApi.wdy_player_has_frame(_handle) != 0;
+
+    public bool IsPaused => _handle != IntPtr.Zero && NativePlayerApi.wdy_player_is_paused(_handle) != 0;
+
+    public double Position => _handle == IntPtr.Zero ? 0 : NativePlayerApi.wdy_player_position(_handle);
+
+    public double Duration => _handle == IntPtr.Zero ? 0 : NativePlayerApi.wdy_player_duration(_handle);
+
+    public int VideoWidth => _handle == IntPtr.Zero ? 0 : NativePlayerApi.wdy_player_video_width(_handle);
+
+    public int VideoHeight => _handle == IntPtr.Zero ? 0 : NativePlayerApi.wdy_player_video_height(_handle);
+
+    public void Open(string path, uint width, uint height, float scaleX, float scaleY)
+    {
+        ThrowIfDisposed();
+        int rc = NativePlayerApi.wdy_player_open(_handle, path, width, height, scaleX, scaleY);
+        if (rc != 0)
+        {
+            throw new InvalidOperationException($"native-player open 失败 {rc}: {LastError()}");
+        }
+    }
+
+    public IntPtr GetSwapChain()
+    {
+        ThrowIfDisposed();
+        int rc = NativePlayerApi.wdy_player_get_swap_chain(_handle, out IntPtr swapChain);
+        if (rc != 0 || swapChain == IntPtr.Zero)
+        {
+            throw new InvalidOperationException($"native-player get_swap_chain 失败 {rc}: {LastError()}");
+        }
+        return swapChain;
+    }
+
+    private string _lastRenderError = string.Empty;
+
+    public bool Render()
+    {
+        if (_handle == IntPtr.Zero)
+        {
+            return false;
+        }
+        int rc = NativePlayerApi.wdy_player_render(_handle);
+        if (rc == 0)
+        {
+            _lastRenderError = string.Empty;
+            return true;
+        }
+        // 以前这里把失败直接吞掉：D3D11/解码错误只会让画面停在最后一帧，
+        // 日志里什么也没有。把第一条错误抬到 mf.log，后续同类错误不刷屏。
+        string error = LastError();
+        if (!string.Equals(error, _lastRenderError, StringComparison.Ordinal))
+        {
+            _lastRenderError = error;
+            MfLog.Write("native-player: render failed · " +
+                (error.Length == 0 ? $"rc={rc}" : error));
+        }
+        return false;
+    }
+
+    public void Resize(uint width, uint height, float scaleX, float scaleY)
+    {
+        if (_handle != IntPtr.Zero)
+        {
+            NativePlayerApi.wdy_player_resize(_handle, width, height, scaleX, scaleY);
+        }
+    }
+
+    public void SetPaused(bool paused)
+    {
+        if (_handle != IntPtr.Zero)
+        {
+            NativePlayerApi.wdy_player_set_paused(_handle, paused ? 1 : 0);
+        }
+    }
+
+    public void Cancel()
+    {
+        if (_handle != IntPtr.Zero)
+        {
+            NativePlayerApi.wdy_player_cancel(_handle);
+        }
+    }
+
+    public void TogglePause()
+    {
+        if (_handle != IntPtr.Zero)
+        {
+            NativePlayerApi.wdy_player_toggle_pause(_handle);
+        }
+    }
+
+    public bool Seek(double seconds)
+    {
+        if (_handle == IntPtr.Zero)
+        {
+            return false;
+        }
+        return NativePlayerApi.wdy_player_seek(_handle, seconds) == 0;
+    }
+
+    public void SetVolume(double volume)
+    {
+        if (_handle != IntPtr.Zero)
+        {
+            NativePlayerApi.wdy_player_set_volume(_handle, volume);
+        }
+    }
+
+    /// <summary>Sets a coded-source crop; zero dimensions restore full frame.</summary>
+    public bool SetContentRect(uint x, uint y, uint width, uint height)
+    {
+        bool ok = _handle != IntPtr.Zero
+            && NativePlayerApi.wdy_player_set_content_rect(_handle, x, y, width, height) == 0;
+        MfLog.Write($"native-player: set content rect {width}x{height}+{x}+{y} · ok={ok} · handle=0x{_handle.ToInt64():X}");
+        return ok;
+    }
+
+    /// <summary>Feeds B2-Lite row/column percentages; Rust computes and applies the crop.</summary>
+    public bool SetB2LiteActivity(uint sourceWidth, uint sourceHeight, float[] rowPct, float[] columnPct)
+    {
+        return SetB2LiteActivity(sourceWidth, sourceHeight, rowPct, columnPct, null, 0, 0);
+    }
+
+    /// <summary>Feeds B2-Lite stats + optional decimated shadow luma; Rust applies the crop.</summary>
+    public bool SetB2LiteActivity(
+        uint sourceWidth,
+        uint sourceHeight,
+        float[] rowPct,
+        float[] columnPct,
+        byte[]? luma,
+        uint lumaWidth,
+        uint lumaHeight)
+    {
+        if (_handle == IntPtr.Zero)
+        {
+            return false;
+        }
+        if (luma is null || lumaWidth == 0 || lumaHeight == 0)
+        {
+            return NativePlayerApi.wdy_player_set_b2lite_activity(
+                _handle, sourceWidth, sourceHeight,
+                rowPct, (nuint)rowPct.Length,
+                columnPct, (nuint)columnPct.Length) == 0;
+        }
+        return NativePlayerApi.wdy_player_set_b2lite_activity_with_luma(
+            _handle, sourceWidth, sourceHeight,
+            rowPct, (nuint)rowPct.Length,
+            columnPct, (nuint)columnPct.Length,
+            luma, (nuint)luma.Length, lumaWidth, lumaHeight, (nuint)lumaWidth) == 0;
+    }
+
+    public bool SetB2LiteCounts(
+        uint sourceWidth,
+        uint sourceHeight,
+        ulong[] rowCounts,
+        ulong[] columnCounts,
+        ulong frames,
+        byte[]? luma,
+        uint lumaWidth,
+        uint lumaHeight)
+    {
+        if (_handle == IntPtr.Zero || rowCounts.Length == 0 || columnCounts.Length == 0 || frames == 0)
+        {
+            return false;
+        }
+        bool ok = NativePlayerApi.wdy_player_set_b2lite_counts_with_luma(
+            _handle, sourceWidth, sourceHeight,
+            rowCounts, (nuint)rowCounts.Length,
+            columnCounts, (nuint)columnCounts.Length,
+            frames,
+            luma, (nuint)(luma?.Length ?? 0),
+            lumaWidth, lumaHeight, (nuint)lumaWidth) == 0;
+        if (luma is not null)
+        {
+            if (ok && TryGetContentRect(out uint x, out uint y, out uint width, out uint height))
+            {
+                MfLog.Write($"b2-shadow: final rect {width}x{height}+{x}+{y}");
+            }
+            else
+            {
+                MfLog.Write($"b2-shadow: final rect 未应用 · ok={ok} · luma={luma.Length}");
+            }
+        }
+        return ok;
+    }
+
+    public bool TryGetContentRect(out uint x, out uint y, out uint width, out uint height)
+    {
+        x = y = width = height = 0;
+        return _handle != IntPtr.Zero
+            && NativePlayerApi.wdy_player_get_content_rect(
+                _handle, out x, out y, out width, out height) == 0;
+    }
+
+    public void Stop()
+    {
+        if (_handle != IntPtr.Zero)
+        {
+            NativePlayerApi.wdy_player_stop(_handle);
+        }
+    }
+
+    public string LastError()
+    {
+        if (_handle == IntPtr.Zero)
+        {
+            return string.Empty;
+        }
+        int needed = NativePlayerApi.wdy_player_last_error(_handle, IntPtr.Zero, UIntPtr.Zero);
+        if (needed <= 0)
+        {
+            return string.Empty;
+        }
+        IntPtr buffer = Marshal.AllocHGlobal(needed + 1);
+        try
+        {
+            NativePlayerApi.wdy_player_last_error(_handle, buffer, (UIntPtr)(uint)needed);
+            return Marshal.PtrToStringUTF8(buffer) ?? string.Empty;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    private void ThrowIfDisposed()
+    {
+        if (_handle == IntPtr.Zero)
+        {
+            throw new ObjectDisposedException(nameof(NativePlayer));
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_handle != IntPtr.Zero)
+        {
+            NativePlayerApi.wdy_player_destroy(_handle);
+            _handle = IntPtr.Zero;
+        }
+    }
+}
+#endif

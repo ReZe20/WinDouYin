@@ -9,6 +9,13 @@
       "nativeDebugging": true,
       "commandLineArgs": "--login-mock"
     },
+    "WinDouYin (Native Player)": {
+      "commandName": "Project",
+      "nativeDebugging": true,
+      "environmentVariables": {
+        "WDY_PLAYBACK_BACKEND": "native"
+      }
+    },
     "WinDouYin (MPV Trace 800ms)": {
       "commandName": "Project",
       "nativeDebugging": true,

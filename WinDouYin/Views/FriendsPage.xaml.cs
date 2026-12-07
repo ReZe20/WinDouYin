@@ -1,5 +1,6 @@
-﻿
+
 using WinDouYin.Contracts;
+using WinDouYin.Controls;
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -177,6 +178,7 @@ public sealed partial class FriendsPage : Page
 
         // 第一发的 Current 通知有可能早于本页订阅（VM 构造就把取数踢出去），进场这里补一发对齐
         UpdatePlaylistRail();
+        PushPlaybackContext();
 
         // 进页把键盘交给场上那页（方向键换条/拨进度要它拿住焦点）；等布局这一拍再点。
         DispatcherQueue.TryEnqueue(() =>
@@ -336,14 +338,23 @@ public sealed partial class FriendsPage : Page
             {
                 UpdatePlaylistRail();
                 Advance();
+                PushPlaybackContext();
             });
             return;
         }
 
         // 刻度条跟着账面索引走：拖拽落位那一路（_suppressAdvance）也发这一发，不然亮的是上一条。
         UpdatePlaylistRail();
-
         Advance();
+        PushPlaybackContext();
+    }
+
+    private void PushPlaybackContext()
+    {
+        IReadOnlyList<CropCandidate> context =
+            VideoPage.BuildPlaybackContext(2, ViewModel.ItemAt, ToEntry);
+        _front.SetPlaybackContext(context);
+        _back.SetPlaybackContext(context);
     }
 
     /// <summary>右缘那列播放列表刻度条的账：这一组共几条、当下在放第几条，杠上的短名取那条的作者，

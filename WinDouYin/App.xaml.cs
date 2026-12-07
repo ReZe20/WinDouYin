@@ -383,8 +383,20 @@ namespace WinDouYin
                 }
 #endif
 
-                _window = new MainWindow();
-                Log("MainWindow 已构造");
+                // --local-crop-probe=<path>：静音独立窗，验收本地文件上的 native 出画裁剪。
+                string? localProbe = argv
+                    .FirstOrDefault(a => a.StartsWith("--local-crop-probe=", StringComparison.Ordinal));
+                if (localProbe is not null)
+                                {
+                                    string path = localProbe["--local-crop-probe=".Length..];
+                                    _window = new Diagnostics.LocalCropProbeWindow(path);
+                                    _window.Activate();
+                                    Log("local-crop-probe 窗口已开 · " + path);
+                                    return;
+                                }
+
+                                _window = new MainWindow();
+                                Log("MainWindow 已构造");
 
                 // 内存治理器要赶在第一次装载播放源之前就位：预算与回收者都在这条线上，
                 // 晚一步，前几拍的占用就没人记账（水位会偏低，等于一开始就没管理）

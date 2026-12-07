@@ -1,4 +1,4 @@
-﻿
+
 using WinDouYin.Contracts;
 using WinDouYin.Controls;
 using WinDouYin.Service;
@@ -140,8 +140,9 @@ public sealed partial class ForYouPage : Page
         _back = PageB;
 
         // 槽位池：推荐页先试这一条路线，池子起不来（libmpv 缺库）就整页退回每页自建。
-        _pool = new StageSlotPool(DispatcherQueue, PreloadSurface);
-        _poolEnabled = _pool.Enabled;
+        // P1 native 档不跑 libmpv 槽位池，直接走 StagePlayer 的 native 会话。
+        _pool = NativeStageBackend.Enabled ? null : new StageSlotPool(DispatcherQueue, PreloadSurface);
+        _poolEnabled = _pool?.Enabled == true;
         PageA.UsePooledSlots = _poolEnabled;
         PageB.UsePooledSlots = _poolEnabled;
 
@@ -566,6 +567,7 @@ public sealed partial class ForYouPage : Page
 
         // 刻度条对齐首条账
         UpdatePlaylistRail();
+        PushPlaybackContext();
 
         // 进页把键盘交给场上那页：焦点落在 VideoPage 上，方向键才会经过它的 PreviewKeyDown。
         // 等布局这一拍过去再点（导航当口页面还没量过，Focus 会落空）。
@@ -602,14 +604,23 @@ public sealed partial class ForYouPage : Page
             {
                 UpdatePlaylistRail();
                 Advance();
+                PushPlaybackContext();
             });
             return;
         }
 
         // 刻度条跟着账面索引走：拖拽落位那一路（_suppressAdvance）也发这一发，不然亮的是上一条。
         UpdatePlaylistRail();
-
         Advance();
+        PushPlaybackContext();
+    }
+
+    private void PushPlaybackContext()
+    {
+        IReadOnlyList<CropCandidate> context =
+            VideoPage.BuildPlaybackContext(2, ViewModel.ItemAt, ToEntry);
+        _front.SetPlaybackContext(context);
+        _back.SetPlaybackContext(context);
     }
 
     /// <summary>右缘那列播放列表刻度条的账：这一组共几条、当下在放第几条，杠上的短名取那条的作者，

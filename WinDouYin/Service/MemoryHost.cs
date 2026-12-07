@@ -263,6 +263,13 @@ internal static class MemoryHost
     /// <summary>用户档位优先；<c>WDY_MEM_TIER</c> 是给对照实验留的覆盖口。</summary>
     private static MemoryBudget CurrentBudget()
     {
+        // native 播放核有自己的 D3D11/DXGI 常驻占用；用 UI 的 800MB 档位去看它，
+        // 720P+ 会一路进 severe，触发清页面池/GC，表现就是越播越卡。
+        if (NativeStageBackend.Enabled)
+        {
+            return MemoryBudget.Native;
+        }
+
         string? overrideTier = Environment.GetEnvironmentVariable("WDY_MEM_TIER");
         if (!string.IsNullOrWhiteSpace(overrideTier))
         {

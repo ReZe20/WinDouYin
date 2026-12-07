@@ -72,6 +72,50 @@ public sealed record VideoEntry(
     /// 前缀与 <c>NativeFeed.ArticleScheme</c> 同值（那一枚是 internal，视图这层只能自己写一份）。</summary>
     public bool IsArticle => Source.StartsWith("article://", StringComparison.Ordinal);
 
+    /// <summary>
+    /// Shadow URL used by the host-side crop precomputer. Prefer a real
+    /// ~540p rendition; if none exists, derive ratio=540p from the play URL.
+    /// This never opens a player.
+    /// </summary>
+    public string CropShadowUrl
+    {
+        get
+        {
+            VideoQuality? nearest = null;
+            int nearestDistance = int.MaxValue;
+            foreach (VideoQuality quality in Qualities.Items)
+            {
+                if (quality.Url.Length == 0 || quality.Height <= 0)
+                {
+                    continue;
+                }
+                int distance = Math.Abs(quality.Height - 540);
+                if (distance < nearestDistance)
+                {
+                    nearestDistance = distance;
+                    nearest = quality;
+                }
+            }
+            if (nearest is not null)
+            {
+                return nearest.Url;
+            }
+            if (Source.Contains("douyin.com/aweme/v1/play/", StringComparison.Ordinal)
+                && Source.Contains("video_id=", StringComparison.Ordinal))
+            {
+                string derived = System.Text.RegularExpressions.Regex.Replace(
+                    Source, @"([?&])ratio=[^&]*", "$1ratio=540p",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (!derived.Contains("ratio=", StringComparison.Ordinal))
+                {
+                    derived += (derived.Contains('?') ? "&" : "?") + "ratio=540p";
+                }
+                return derived;
+            }
+            return string.Empty;
+        }
+    }
+
     public string DiggText => CountText.Format(Digg);
     public string CommentText => CountText.Format(Comment);
 

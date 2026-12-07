@@ -115,7 +115,7 @@ public sealed partial class MiniPlayerWindow : Window
 
         // mpv 档画面走 ANGLE 零拷贝出口：挂上会把主舞台那枚摘掉（同一会话只能有一个出画口）。
         // 模式是启动时定死的，直接问门面，别再读 VM——运行期改过设置但没重启时两者会不一致。
-        bool mpvAngle = player.Backend == PlaybackBackend.Mpv;
+        bool mpvAngle = player.Software;
         if (mpvAngle)
         {
             player.AttachAngleSink(MpvAngleFrame);
