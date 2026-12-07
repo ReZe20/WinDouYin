@@ -325,9 +325,22 @@ public interface IDouyinFeed
     string ImPreview(ImMessage message);
 
     // ── 私信 ──────────────────────────────────────────────────────
-    Task<IReadOnlyList<ImConversation>> ImConversationsAsync(bool force, CancellationToken ct);
+        Task<IReadOnlyList<ImConversation>> ImConversationsAsync(bool force, CancellationToken ct);
 
-    Task<ImMessagePage> ImMessagesAsync(ImConversation conversation, long beforeSortUs, CancellationToken ct);
+        /// <summary>
+            /// 官方视频分享面板的「完整数据」：<c>aweme/v1/web/im/spotlight/relation/</c> 一发大 JSON，
+            /// 含互关好友、最近分享（人/群）、最近聊过（sorted_info）、手动移出名单与分页游标。
+            /// 失败抛异常，由面板退化到空态。
+            /// </summary>
+            Task<ImSharePanel> ImSharePanelAsync(CancellationToken ct);
+
+        /// <summary>
+        /// 给一个好友拿（或建）临时单聊会话：官方分享面板对每个人先打 <c>v2/conversation/get_info_list</c>，
+        /// 回包带会话 ticket，之后才发得出去。拿不到（对方关闭私信/风控）返回 null。
+        /// </summary>
+        Task<ImConversation?> ImConversationWithUserAsync(string uid, string secUid, long userShortId, CancellationToken ct);
+
+        Task<ImMessagePage> ImMessagesAsync(ImConversation conversation, long beforeSortUs, CancellationToken ct);
 
     /// <summary>
     /// 本进程已经见过的该会话最近消息（init、推送、最近网络页）。只用于打开会话时先把首屏拼对，

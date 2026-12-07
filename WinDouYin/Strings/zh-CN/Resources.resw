@@ -1627,8 +1627,17 @@
   <data name="MfStage_ShareWithFriends.Text" xml:space="preserve">
     <value>分享给朋友</value>
   </data>
+  <data name="MfStage_ShareSearch.PlaceholderText" xml:space="preserve">
+    <value>搜索好友</value>
+  </data>
   <data name="MfStage_LoadingFriends.Text" xml:space="preserve">
     <value>正在加载朋友列表…</value>
+  </data>
+  <data name="MfStage_LoadingMore.Text" xml:space="preserve">
+    <value>正在加载更多…</value>
+  </data>
+  <data name="MfStage_NoMoreShareTargets.Text" xml:space="preserve">
+    <value>暂时没有更多了</value>
   </data>
   <data name="MfStage_CopyLink.Text" xml:space="preserve">
     <value>复制链接</value>

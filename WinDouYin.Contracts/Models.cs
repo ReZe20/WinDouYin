@@ -406,13 +406,42 @@ public sealed record ImMergeRecord(ImMessage Message, string NickName, string Su
 
 /// <summary>私信对象资料。备注优先上屏。</summary>
 public sealed record ImContact(
-    string Uid, string SecUid, string Nickname, string RemarkName, string AvatarUrl, int FollowStatus = 0)
+    string Uid, string SecUid, string Nickname, string RemarkName, string AvatarUrl,
+    int FollowStatus = 0, long UserShortId = 0)
 {
     public string DisplayName => RemarkName.Length > 0 ? RemarkName : Nickname.Length > 0 ? Nickname : "抖音用户";
 
     /// <summary>服务端 <c>follow_status</c> 为 2/3 时双方互关（与官方群成员卡的「互相关注」同口径）。</summary>
     public bool IsMutual => FollowStatus is 2 or 3;
 }
+
+/// <summary>
+/// 官方分享面板的「可分享好友」（<c>aweme/v1/web/im/spotlight/relation</c> 的 followings 一条）：
+/// 名字/头像直接来自回包；<c>UserShortId</c> 只是对方主页 short_id，不是会话 short_id。
+/// </summary>
+public sealed record ImShareFriend(
+    string Uid, string SecUid, string Nickname, string RemarkName, string AvatarUrl,
+    long UserShortId = 0, int FollowStatus = 0)
+{
+    public string DisplayName => RemarkName.Length > 0 ? RemarkName : Nickname;
+}
+
+/// <summary>官方面板里的一条“最近分享”目标：conv_type=1 是单聊（uid/sec_uid），=2 是群（conv_id）。</summary>
+public sealed record ImSharePanelTarget(
+    string Uid, string SecUid, string ConvId, int ConvType, long Timestamp);
+
+/// <summary>
+/// 官网 <c>aweme/v1/web/im/spotlight/relation</c> 一发的完整数据：互关好友 + 最近分享（人/群）
+/// + 是否还有下一页。面板列表只吃这一份，不再用 IM 会话列表拼接。
+/// </summary>
+public sealed record ImSharePanel(
+    IReadOnlyList<ImShareFriend> Friends,
+    IReadOnlyList<ImSharePanelTarget> Recent,
+    IReadOnlyList<ImSharePanelTarget> Sorted,
+    IReadOnlyList<ImSharePanelTarget> Removed,
+    bool HasMore,
+    long MaxTime,
+    long MinTime);
 
 /// <summary>
 /// 表情包资源。私信发送用静图（<see cref="Url"/>），<see cref="Animated"/> 只用来标"官方那份是动图"。
