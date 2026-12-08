@@ -57,6 +57,9 @@ public static class SettingsSearchIndex
         new("hardware-decoding", 2, "Settings_HardwareDecoding/Header", "Settings_HardwareDecoding/Description", "Settings_Playback/Text"),
         new("history-resume", 2, "Settings_HistoryResume/Header", "Settings_HistoryResume/Description", "Settings_Playback/Text"),
         new("auto-crop-blackbars", 2, "Settings_AutoCropBlackBars/Header", "Settings_AutoCropBlackBars/Description", "Settings_Playback/Text"),
+        new("crop-engine", 2, "Settings_CropEngine/Header", "Settings_CropEngine/Description", "Settings_Playback/Text"),
+        new("crop-gpu", 2, "Settings_CropGpu/Header", "Settings_CropGpu/Description", "Settings_Playback/Text"),
+        new("clear-crop-cache", 2, "Settings_ClearCropCache/Header", "Settings_ClearCropCache/Description", "Settings_Playback/Text"),
 #if !HAS_UNO
         new("video-super-resolution", 2, "Settings_VideoSuperResolution/Header", "Settings_VideoSuperResolution/Description", "Settings_Playback/Text"),
         new("video-super-resolution-scale", 2, "Settings_VideoSuperResolutionScale/Header", "Settings_VideoSuperResolutionScale/Description", "Settings_Playback/Text"),

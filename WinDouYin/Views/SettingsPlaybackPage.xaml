@@ -1242,6 +1242,48 @@
                 <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.AutoCropBlackBars, Mode=TwoWay}" />
             </controls:SettingsCard>
 
+            <controls:SettingsCard x:Name="CropEngineCard"
+                                   x:Uid="Settings_CropEngine">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE8A3;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ComboBox MinWidth="220"
+                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.CropEngineOptions}"
+                          SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedCropEngine, Mode=TwoWay}">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="root:CropEngineChoice">
+                            <TextBlock Text="{x:Bind DisplayName}" />
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+            </controls:SettingsCard>
+
+            <controls:SettingsCard x:Name="CropGpuCard"
+                                   x:Uid="Settings_CropGpu">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE7F4;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ComboBox MinWidth="220"
+                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.CropGpuOptions}"
+                          SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedCropGpu, Mode=TwoWay}">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="root:CropGpuChoice">
+                            <TextBlock Text="{x:Bind DisplayName}" />
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+            </controls:SettingsCard>
+
+            <controls:SettingsCard x:Name="ClearCropCacheCard"
+                                   x:Uid="Settings_ClearCropCache">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE74D;" />
+                </controls:SettingsCard.HeaderIcon>
+                <Button x:Name="ClearCropCacheButton"
+                        x:Uid="Settings_ClearCropCacheButton"
+                        Click="OnClearCropCacheClick" />
+            </controls:SettingsCard>
+
             <controls:SettingsCard x:Name="VideoCacheCard"
                                    x:Uid="Settings_VideoCache">
                 <controls:SettingsCard.HeaderIcon>

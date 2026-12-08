@@ -82,6 +82,12 @@ public sealed partial class MpvStageBackend : IDisposable
         MaxSamples = 12,
     };
     private static readonly ConcurrentDictionary<string, VideoCropRatio?> AutoCropCache = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 设置页「清除视频裁剪缓存」调用：丢掉本进程里按 URL 记下的 mpv 自动裁剪结果。
+    /// 只清内存；磁盘上的 crop-cache 由 <see cref="CropCacheService"/> 一起删。
+    /// </summary>
+    public static void ClearAutoCropCache() => AutoCropCache.Clear();
     private DispatcherQueueTimer? _probeTimer;
     private string _autoCropKey = string.Empty;
     private bool _autoCropEnabled;

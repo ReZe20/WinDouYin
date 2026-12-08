@@ -40,6 +40,14 @@
       "environmentVariables": {
         "WDY_MPV_DIRECT_SWAPCHAIN": "1"
       }
+    },
+    "WinDouYin (Native Player, no crop)": {
+      "commandName": "Project",
+      "nativeDebugging": true,
+      "environmentVariables": {
+        "WDY_PLAYBACK_BACKEND": "native",
+        "WDY_CROP_ENGINE": "off"
+      }
     }
   }
 }

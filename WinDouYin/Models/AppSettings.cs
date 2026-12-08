@@ -335,6 +335,19 @@ public class AppSettings
     public bool AutoCropBlackBars { get; set; } = true;
 
     /// <summary>
+    /// 黑边裁剪方案：<c>d3d11</c>（跨厂商 D3D11 max）或 <c>nvdec</c>（NVIDIA B2）。
+    /// 只决定分析 worker；两套缓存文件和版本各自独立。取值见 <see cref="CropEngineChoices"/>。
+    /// </summary>
+    public string CropEngine { get; set; } = CropEngineChoices.DefaultTag;
+
+    /// <summary>
+    /// 黑边检测用的 GPU：<c>Auto</c> 或 DXGI 的 <c>vendor:device</c>（如
+    /// <c>10de:28a0</c>）。只影响 D3D11 max worker 的计算适配器，不改变主播放的
+    /// 解码/渲染 GPU；取值见 <see cref="CropGpuChoices"/>。
+    /// </summary>
+    public string CropGpu { get; set; } = CropGpuChoices.AutoTag;
+
+    /// <summary>
     /// 视频超分档：<c>Off</c>（默认）/ <c>Auto</c> / <c>Shader</c> / <c>Nvidia</c>，
     /// 取值见 <see cref="VideoSuperResolutions"/>。只作用于播放页主舞台的 mpv 会话，预览卡/直播不挂。
     /// </summary>

@@ -782,8 +782,38 @@
     <value>自动去除视频黑边</value>
   </data>
   <data name="Settings_AutoCropBlackBars.Description" xml:space="preserve">
-    <value>自动识别编码在画面里的纯黑边并裁掉；只改变显示，不重新编码。黑边检测可能误判，可随时关闭。</value>
+  <value>自动识别编码在画面里的纯黑边并裁掉；只改变显示，不重新编码。黑边检测可能误判，可随时关闭。</value>
   </data>
+  <data name="Settings_CropEngine.Header" xml:space="preserve">
+  <value>黑边裁剪方案</value>
+  </data>
+  <data name="Settings_CropEngine.Description" xml:space="preserve">
+  <value>选择黑边检测的计算方式；两套方案的缓存和版本各自独立。改完后下一条视频生效。</value>
+  </data>
+  <data name="Settings_CropEngineD3d11.Text" xml:space="preserve">
+  <value>D3D11 max（跨厂商）</value>
+  </data>
+  <data name="Settings_CropEngineNvdec.Text" xml:space="preserve">
+  <value>NVDEC B2（NVIDIA）</value>
+  </data>
+  <data name="Settings_CropGpu.Header" xml:space="preserve">
+    <value>裁剪检测使用的 GPU</value>
+  </data>
+  <data name="Settings_CropGpu.Description" xml:space="preserve">
+    <value>选择计算黑边检测的显卡；只影响裁剪分析，不改变视频播放使用的 GPU。</value>
+  </data>
+  <data name="Settings_CropGpuAuto.Text" xml:space="preserve">
+    <value>自动（默认适配器）</value>
+  </data>
+  <data name="Settings_ClearCropCache.Header" xml:space="preserve">
+    <value>清除视频裁剪缓存</value>
+  </data>
+    <data name="Settings_ClearCropCache.Description" xml:space="preserve">
+      <value>删除已保存的黑边裁剪结果，下次播放重新扫描；不影响视频磁盘缓存。</value>
+    </data>
+    <data name="Settings_ClearCropCacheButton.Content" xml:space="preserve">
+      <value>清除</value>
+    </data>
   <data name="TitleBar_Account" xml:space="preserve">
     <value>账号</value>
   </data>

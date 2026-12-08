@@ -317,4 +317,3 @@ public interface ICropPrecomputeQueue
 
     void CancelAll();
 }
-

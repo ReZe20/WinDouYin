@@ -27,7 +27,9 @@ public sealed partial class NativeStageBackend : IDisposable
     private double _volume = 1.0;
     private MediaPlaybackState _state = MediaPlaybackState.None;
     private readonly B2LiteShadowService _shadow = new();
+    private readonly D3d11MaxCropService _d3d11Max = new();
     private readonly ICropRegionStore _cropStore = JsonCropRegionStore.Default;
+    private readonly ID3d11CropCacheStore _d3d11CropStore = JsonD3d11CropCacheStore.Default;
     private bool _autoCropEnabled = MpvStageBackend.AutoCropPreference;
     private string _b2LiteShadowUrl = string.Empty;
     private IReadOnlyList<CropCandidate> _playbackContext = Array.Empty<CropCandidate>();
@@ -36,10 +38,16 @@ public sealed partial class NativeStageBackend : IDisposable
     private bool _cachedCropApplied;
     private bool _cropAnalysisStarted;
     private bool _contextQueueReady;
+    private D3d11MaxCropService.CropResult? _pendingD3d11Crop;
+    private string _d3d11CropKey = string.Empty;
+    private string _d3d11CropRequestKey = string.Empty;
+    private D3d11CropRegion? _cachedD3d11Crop;
+    private bool _cachedD3d11CropApplied;
 
     public NativeStageBackend()
     {
         _shadow.Activity += OnShadowActivity;
+        _d3d11Max.CropReady += OnD3d11MaxCropReady;
     }
 
     public event Action? FirstFrame;
@@ -131,7 +139,29 @@ public sealed partial class NativeStageBackend : IDisposable
         _cachedCropApplied = false;
         _cropAnalysisStarted = false;
         _contextQueueReady = false;
-        if (_autoCropEnabled && _cropCacheKey.Length != 0
+        _pendingD3d11Crop = null;
+        _d3d11CropKey = cacheKey ?? string.Empty;
+        _d3d11CropRequestKey = string.Empty;
+        _cachedD3d11Crop = null;
+        _cachedD3d11CropApplied = false;
+        bool useD3d11 = CropEngineChoices.IsD3d11(CropEngineChoices.RuntimeTag);
+        if (useD3d11)
+        {
+            if (_autoCropEnabled && _d3d11CropKey.Length != 0
+                && _d3d11CropStore.TryGet(_d3d11CropKey, out D3d11CropRegion cachedD3d11))
+            {
+                _cachedD3d11Crop = cachedD3d11;
+                MfLog.Write(
+                    $"crop-cache-d3d11: hit {_d3d11CropKey} · " +
+                    $"{cachedD3d11.Width}x{cachedD3d11.Height}+{cachedD3d11.X}+{cachedD3d11.Y} · " +
+                    $"{cachedD3d11.SourceWidth}x{cachedD3d11.SourceHeight}");
+            }
+            else if (_autoCropEnabled && _d3d11CropKey.Length != 0)
+            {
+                MfLog.Write($"crop-cache-d3d11: miss {_d3d11CropKey}");
+            }
+        }
+        else if (_autoCropEnabled && _cropCacheKey.Length != 0
             && _cropStore.TryGet(_cropCacheKey, out CropRegion cached))
         {
             _cachedCrop = cached;
@@ -152,6 +182,8 @@ public sealed partial class NativeStageBackend : IDisposable
         _openGeneration = _presenter?.OpenGeneration ?? 0;
         ApplyDebugContentRect();
         _shadow.Stop();
+        _d3d11Max.Stop();
+        CropPrecomputeStartup.CancelAll();
         // Do not start the full B2 scan before the player has a frame: NVDEC
         // full-scan and D3D11VA opening compete for the same fixed-function
         // decoder, and the log showed switch-to-first-frame rising to 5-8s.
@@ -202,6 +234,13 @@ public sealed partial class NativeStageBackend : IDisposable
         _cachedCropApplied = false;
         _cropAnalysisStarted = false;
         _contextQueueReady = false;
+        _pendingD3d11Crop = null;
+        _d3d11CropKey = string.Empty;
+        _d3d11CropRequestKey = string.Empty;
+        _cachedD3d11Crop = null;
+        _cachedD3d11CropApplied = false;
+        _d3d11Max.Stop();
+        CropPrecomputeStartup.CancelAll();
         SetState(MediaPlaybackState.None);
     }
 
@@ -322,11 +361,11 @@ public sealed partial class NativeStageBackend : IDisposable
         }
         if (near.Count != 0)
         {
-            CropPrecomputeService.Default.Enqueue(near, CropPriority.Next);
+            CropPrecomputeStartup.Enqueue(near, CropPriority.Next);
         }
         if (far.Count != 0)
         {
-            CropPrecomputeService.Default.Enqueue(far, CropPriority.Background);
+            CropPrecomputeStartup.Enqueue(far, CropPriority.Background);
         }
     }
 
@@ -336,12 +375,25 @@ public sealed partial class NativeStageBackend : IDisposable
         {
             return;
         }
+        string engine = CropEngineChoices.RuntimeTag;
+        if (CropEngineChoices.IsOff(engine))
+        {
+            MfLog.Write("native-backend: crop engine=off · 不启动检测");
+            return;
+        }
         _cropAnalysisStarted = true;
         string input = _b2LiteShadowUrl.Length != 0 ? _b2LiteShadowUrl : fallbackPath;
-        if (input.Length != 0)
+        if (input.Length == 0)
+        {
+            return;
+        }
+        if (CropEngineChoices.IsNvdec(engine))
         {
             _shadow.Start(input);
+            return;
         }
+        _d3d11CropRequestKey = _d3d11CropKey;
+        _d3d11Max.Start(input);
     }
 
     private void TryApplyCachedCrop()
@@ -404,6 +456,17 @@ public sealed partial class NativeStageBackend : IDisposable
     public void SetAutoCropEnabled(bool enabled)
     {
         _autoCropEnabled = enabled;
+        if (CropEngineChoices.IsD3d11(CropEngineChoices.RuntimeTag))
+        {
+            if (!enabled)
+            {
+                _d3d11Max.Stop();
+                _pendingD3d11Crop = null;
+                _cachedD3d11Crop = null;
+                _cachedD3d11CropApplied = false;
+            }
+            return;
+        }
         if (!enabled)
         {
             _shadow.Stop();
@@ -433,6 +496,166 @@ public sealed partial class NativeStageBackend : IDisposable
         _contextQueueReady = true;
         QueueContextPrecompute();
     }
+
+    private void MarkD3d11CropReady()
+    {
+        _contextQueueReady = true;
+        QueueContextPrecompute();
+    }
+
+    private void OnD3d11MaxCropReady(D3d11MaxCropService.CropResult result)
+    {
+        if (!_autoCropEnabled)
+        {
+            return;
+        }
+        if (!string.Equals(_d3d11CropRequestKey, _d3d11CropKey, StringComparison.Ordinal))
+        {
+            MfLog.Write("d3d11-max: 忽略过期任务结果");
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WDY_B2_LITE_RECT")))
+        {
+            return;
+        }
+        if (VideoWidth <= 0 || VideoHeight <= 0)
+        {
+            _pendingD3d11Crop = result;
+            MfLog.Write("d3d11-max: 等待首帧后再应用矩形");
+            return;
+        }
+        ApplyD3d11Crop(result);
+    }
+
+    private bool TryApplyCachedD3d11Crop()
+    {
+        if (!_autoCropEnabled || _cachedD3d11Crop is not { } cached
+            || _cachedD3d11CropApplied || !IsD3d11CropEngine())
+        {
+            return false;
+        }
+        int mainWidth = VideoWidth;
+        int mainHeight = VideoHeight;
+        if (mainWidth <= 0 || mainHeight <= 0)
+        {
+            return false;
+        }
+        double cachedAspect = cached.SourceWidth / (double)cached.SourceHeight;
+        double targetAspect = mainWidth / (double)mainHeight;
+        if (Math.Abs(cachedAspect - targetAspect) > 0.02)
+        {
+            MfLog.Write(
+                $"crop-cache-d3d11: aspect mismatch · cache {cached.SourceWidth}x{cached.SourceHeight} " +
+                $"vs main {mainWidth}x{mainHeight} · 重新扫描");
+            _cachedD3d11Crop = null;
+            return false;
+        }
+        D3d11CropRegion scaled = cached.ScaleTo(mainWidth, mainHeight);
+        if (!scaled.IsUsable)
+        {
+            MfLog.Write("crop-cache-d3d11: scaled rect invalid · 重新扫描");
+            _cachedD3d11Crop = null;
+            return false;
+        }
+        _cachedD3d11CropApplied = true;
+        _cropAnalysisStarted = true;
+        if (scaled.X == 0 && scaled.Y == 0
+            && scaled.Width == (uint)mainWidth && scaled.Height == (uint)mainHeight)
+        {
+            MfLog.Write("crop-cache-d3d11: hit full frame · 不裁剪");
+            MarkD3d11CropReady();
+            return true;
+        }
+        MfLog.Write(
+            $"crop-cache-d3d11: apply {scaled.Width}x{scaled.Height}+{scaled.X}+{scaled.Y} " +
+            $"· main {mainWidth}x{mainHeight}");
+        SetContentRect(scaled.X, scaled.Y, scaled.Width, scaled.Height);
+        MarkD3d11CropReady();
+        return true;
+    }
+
+    private void SaveD3d11Crop(int mainWidth, int mainHeight, uint x, uint y, uint width, uint height)
+    {
+        if (!IsD3d11CropEngine() || _d3d11CropKey.Length == 0
+            || mainWidth <= 0 || mainHeight <= 0)
+        {
+            return;
+        }
+        _d3d11CropStore.Save(new D3d11CropRegion(
+            _d3d11CropKey,
+            mainWidth,
+            mainHeight,
+            x,
+            y,
+            width,
+            height,
+            DateTimeOffset.UtcNow,
+            JsonD3d11CropCacheStore.CurrentAnalyzerVersion));
+    }
+
+    private void ApplyD3d11Crop(D3d11MaxCropService.CropResult result)
+    {
+        int mainWidth = VideoWidth;
+        int mainHeight = VideoHeight;
+        if (mainWidth <= 0 || mainHeight <= 0)
+        {
+            return;
+        }
+        if (result.FullFrame)
+        {
+            SaveD3d11Crop(mainWidth, mainHeight, 0, 0, (uint)mainWidth, (uint)mainHeight);
+            MfLog.Write("d3d11-max: full frame · 不裁剪");
+            MarkD3d11CropReady();
+            return;
+        }
+        uint x = 0;
+        uint y = 0;
+        uint width = (uint)mainWidth;
+        uint height = (uint)mainHeight;
+        if (result.Width != 0 && result.Height != 0
+            && result.ShadowWidth != 0 && result.ShadowHeight != 0)
+        {
+            double sx = mainWidth / (double)result.ShadowWidth;
+            double sy = mainHeight / (double)result.ShadowHeight;
+            x = (uint)Math.Round(result.X * sx);
+            y = (uint)Math.Round(result.Y * sy);
+            width = (uint)Math.Round(result.Width * sx);
+            height = (uint)Math.Round(result.Height * sy);
+            if (x >= (uint)mainWidth || y >= (uint)mainHeight)
+            {
+                x = 0;
+                y = 0;
+                width = (uint)mainWidth;
+                height = (uint)mainHeight;
+            }
+            if (x + width > (uint)mainWidth)
+            {
+                width = (uint)mainWidth - x;
+            }
+            if (y + height > (uint)mainHeight)
+            {
+                height = (uint)mainHeight - y;
+            }
+        }
+        if (x == 0 && y == 0 && width == (uint)mainWidth && height == (uint)mainHeight)
+        {
+            SaveD3d11Crop(mainWidth, mainHeight, x, y, width, height);
+            MfLog.Write("d3d11-max: 矩形等于全幅 · 不裁剪");
+            MarkD3d11CropReady();
+            return;
+        }
+        SaveD3d11Crop(mainWidth, mainHeight, x, y, width, height);
+        MfLog.Write($"d3d11-max: apply {width}x{height}+{x}+{y}"
+            + $" · main {mainWidth}x{mainHeight}");
+        SetContentRect(x, y, width, height);
+        MarkD3d11CropReady();
+    }
+
+    private static bool IsCropEngineOff() =>
+        CropEngineChoices.IsOff(CropEngineChoices.RuntimeTag);
+
+    private static bool IsD3d11CropEngine() =>
+        CropEngineChoices.IsD3d11(CropEngineChoices.RuntimeTag);
 
     private void OnShadowActivity(B2LiteShadowService.B2LiteActivity activity)
     {
@@ -536,7 +759,14 @@ public sealed partial class NativeStageBackend : IDisposable
         {
             return;
         }
-        TryApplyCachedCrop();
+        if (CropEngineChoices.IsD3d11(CropEngineChoices.RuntimeTag))
+        {
+            TryApplyCachedD3d11Crop();
+        }
+        else
+        {
+            TryApplyCachedCrop();
+        }
         if (!double.IsNaN(_queuedSeekSeconds))
         {
             double seek = _queuedSeekSeconds;
@@ -563,9 +793,16 @@ public sealed partial class NativeStageBackend : IDisposable
         }
         _firstFrameSent = true;
         FirstFrame?.Invoke();
-        // The player has a real frame now; a full B2 scan can no longer delay
-        // Opening/first-frame with NVDEC contention.
-        if (_cachedCrop is null)
+        // The player has a real frame now; a full scan can no longer delay
+        // Opening/first-frame with decoder contention.
+        if (CropEngineChoices.IsD3d11(CropEngineChoices.RuntimeTag))
+        {
+            if (_cachedD3d11Crop is null)
+            {
+                StartCropAnalysis(_loadedUrl);
+            }
+        }
+        else if (_cachedCrop is null)
         {
             StartCropAnalysis(_loadedUrl);
         }
@@ -601,6 +838,8 @@ public sealed partial class NativeStageBackend : IDisposable
     {
         _shadow.Activity -= OnShadowActivity;
         _shadow.Dispose();
+        _d3d11Max.CropReady -= OnD3d11MaxCropReady;
+        _d3d11Max.Dispose();
         if (_presenter is not null)
         {
             _presenter.Rendered -= OnRendered;
