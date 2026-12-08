@@ -50,12 +50,17 @@ internal static class FeedUnplayedCache
                     continue;
                 }
 
+                // 签名 URL 会过期，雪碧图字节另存在 video-cache/preview；这里只恢复形状，启动时照样能出预览。
+                SeekPreview? preview = s.Preview is { } p && p.Sheets.Length > 0
+                    ? new SeekPreview(p.Sheets, p.Frames, p.DurationMs, p.Cols, p.Rows,
+                        p.CellWidth, p.CellHeight, p.IntervalMs)
+                    : null;
                 items.Add(new VideoItem(
                     s.Id, s.Desc, s.Author, s.PlayUrl, s.CoverUrl, s.CreateTime,
                     s.SecUid, s.AuthorId, s.Avatar, s.Digg, s.Comment, s.Collect, s.Share, s.Width, s.Height,
                     new VideoQualitySet(s.Qualities, s.DefaultQualityKey),
                     s.Music, s.FriendRecommender, s.MusicId, s.MusicCover, s.DurationMs, s.Liked,
-                    s.MixId, s.MixName, s.MixEpisode, s.MixTotal));
+                    s.MixId, s.MixName, s.MixEpisode, s.MixTotal, PreviewSprite: preview));
             }
 
             return items;
@@ -87,7 +92,12 @@ internal static class FeedUnplayedCache
                     v.SecUid, v.AuthorId, v.Avatar, v.Digg, v.Comment, v.Collect, v.Share, v.Width, v.Height,
                     [.. v.Qualities.Items], v.Qualities.DefaultKey,
                     v.Music, v.FriendRecommender, v.MusicId, v.MusicCover, v.DurationMs, v.Liked,
-                    v.MixId, v.MixName, v.MixEpisode, v.MixTotal));
+                    v.MixId, v.MixName, v.MixEpisode, v.MixTotal,
+                    // URL 照存：磁盘还没落好时，启动阶段可在签名有效期内再取一次；字节落好后不再用它们。
+                    v.PreviewSprite is { } p
+                        ? new StoredSeekPreview([.. p.Sheets], p.Frames, p.DurationMs, p.Cols, p.Rows,
+                            p.CellWidth, p.CellHeight, p.IntervalMs)
+                        : null));
             }
 
             Directory.CreateDirectory(Path.GetDirectoryName(CachePath)!);
@@ -105,7 +115,12 @@ internal static class FeedUnplayedCache
         string SecUid, string AuthorId, string Avatar, int Digg, int Comment, int Collect, int Share, int Width, int Height,
         VideoQuality[] Qualities, string DefaultQualityKey,
         string Music, string FriendRecommender, string MusicId, string MusicCover, int DurationMs, bool Liked,
-        string MixId, string MixName, int MixEpisode, int MixTotal);
+        string MixId, string MixName, int MixEpisode, int MixTotal, StoredSeekPreview? Preview = null);
+
+    /// <summary>雪碧图形状：URL 只作记录（多半已过期），真正能用的是 video-cache/preview 里的字节。</summary>
+    internal sealed record StoredSeekPreview(
+        string[] Sheets, int Frames, int DurationMs, int Cols, int Rows,
+        int CellWidth, int CellHeight, int IntervalMs);
 }
 
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Default)]
@@ -113,6 +128,8 @@ internal static class FeedUnplayedCache
 [JsonSerializable(typeof(List<FeedUnplayedCache.StoredItem>))]
 [JsonSerializable(typeof(VideoQuality[]))]
 [JsonSerializable(typeof(VideoQuality))]
+[JsonSerializable(typeof(FeedUnplayedCache.StoredSeekPreview))]
+[JsonSerializable(typeof(FeedUnplayedCache.StoredSeekPreview[]))]
 internal sealed partial class FeedUnplayedJsonContext : JsonSerializerContext
 {
 }

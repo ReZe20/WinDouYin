@@ -2048,7 +2048,7 @@ public sealed partial class MessagesPanel : UserControl
             // 行 + 目标两个值一起要带进回调，Tag 只有一枚——用闭包捕获，不为这一手另造一种 Tag 形状
             // （面板里其余几手读的都是单值 Tag，混两种形状迟早读错）。
             MenuFlyoutItem item = new() { Text = target.Name };
-            item.Click += async (_, _) => await Messages.ForwardRowAsync(row, target.Conversation, target.Name);
+            item.Click += async (_, _) => await Messages.ForwardRowAsync(row, target.Conversation!, target.Name);
             sub.Items.Add(item);
         }
 
@@ -2102,7 +2102,7 @@ public sealed partial class MessagesPanel : UserControl
         foreach (ShareTargetRow target in targets)
         {
             MenuFlyoutItem item = new() { Text = target.Name };
-            item.Click += async (_, _) => await pick(Messages, target.Conversation, target.Name);
+            item.Click += async (_, _) => await pick(Messages, target.Conversation!, target.Name);
             menu.Items.Add(item);
         }
 

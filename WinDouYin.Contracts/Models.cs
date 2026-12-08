@@ -3,6 +3,17 @@ namespace WinDouYin.Contracts;
 // 这一文件是界面侧唯一认得的"数据形状"。字段名与顺序和取数层一一对上，但**不含任何线上知识**：
 // 哪个字段来自报文哪一格、哪种游标形式、哪种参数是服务端要的，全都留在取数层里。
 
+/// <summary>
+/// 进度条悬停/拖动预览（官方 <c>video.big_thumbs[0]</c>）：若干张雪碧图 + 网格/间隔元数据。
+/// 每张图是 <see cref="Cols"/>×<see cref="Rows"/> 格、单格 <see cref="CellWidth"/>×<see cref="CellHeight"/>；
+/// <see cref="Sheets"/> 按顺序拼起整条时间轴，第 i 帧落在第 i/(Cols*Rows) 张图的格子里；
+/// <see cref="IntervalMs"/> 是相邻两帧的时间间隔（报文 <c>interval</c>，实测 2~3 秒）。
+/// 网页端只换 background-position 切格，不另发请求；没有这一格的条目为 null。
+/// </summary>
+public sealed record SeekPreview(
+    IReadOnlyList<string> Sheets, int Frames, int DurationMs,
+    int Cols, int Rows, int CellWidth, int CellHeight, int IntervalMs);
+
 /// <summary>一条作品（视频/图文/合集首集都用它）。<see cref="Kind"/> 用来分档："video" / "imagepost" / …</summary>
 public sealed record VideoCard(
     string Id, string Kind, string Desc, string Author, string Cover, string Play, string Stats, long CreateTime,
@@ -10,7 +21,7 @@ public sealed record VideoCard(
     VideoQualitySet Qualities, string Music = "", bool Pinned = false, int DurationMs = 0, string FriendRecommender = "",
     string MusicId = "", string MusicCover = "", bool Liked = false, string Article = "",
     string MixId = "", string MixName = "", int MixEpisode = 0, int MixTotal = 0,
-    IReadOnlyList<CommentMentionItem>? Mentions = null);
+    IReadOnlyList<CommentMentionItem>? Mentions = null, SeekPreview? PreviewSprite = null);
 
 /// <summary>一条音乐的详情（音乐页头部与播放器用）；时长单位线上不稳，界面以播放器实测为准。</summary>
 public sealed record MusicTrack(string Id, string Title, string Author, string Cover, string Audio, int DurationMs);
@@ -406,13 +417,42 @@ public sealed record ImMergeRecord(ImMessage Message, string NickName, string Su
 
 /// <summary>私信对象资料。备注优先上屏。</summary>
 public sealed record ImContact(
-    string Uid, string SecUid, string Nickname, string RemarkName, string AvatarUrl, int FollowStatus = 0)
+    string Uid, string SecUid, string Nickname, string RemarkName, string AvatarUrl,
+    int FollowStatus = 0, long UserShortId = 0)
 {
     public string DisplayName => RemarkName.Length > 0 ? RemarkName : Nickname.Length > 0 ? Nickname : "抖音用户";
 
     /// <summary>服务端 <c>follow_status</c> 为 2/3 时双方互关（与官方群成员卡的「互相关注」同口径）。</summary>
     public bool IsMutual => FollowStatus is 2 or 3;
 }
+
+/// <summary>
+/// 官方分享面板的「可分享好友」（<c>aweme/v1/web/im/spotlight/relation</c> 的 followings 一条）：
+/// 名字/头像直接来自回包；<c>UserShortId</c> 只是对方主页 short_id，不是会话 short_id。
+/// </summary>
+public sealed record ImShareFriend(
+    string Uid, string SecUid, string Nickname, string RemarkName, string AvatarUrl,
+    long UserShortId = 0, int FollowStatus = 0)
+{
+    public string DisplayName => RemarkName.Length > 0 ? RemarkName : Nickname;
+}
+
+/// <summary>官方面板里的一条“最近分享”目标：conv_type=1 是单聊（uid/sec_uid），=2 是群（conv_id）。</summary>
+public sealed record ImSharePanelTarget(
+    string Uid, string SecUid, string ConvId, int ConvType, long Timestamp);
+
+/// <summary>
+/// 官网 <c>aweme/v1/web/im/spotlight/relation</c> 一发的完整数据：互关好友 + 最近分享（人/群）
+/// + 是否还有下一页。面板列表只吃这一份，不再用 IM 会话列表拼接。
+/// </summary>
+public sealed record ImSharePanel(
+    IReadOnlyList<ImShareFriend> Friends,
+    IReadOnlyList<ImSharePanelTarget> Recent,
+    IReadOnlyList<ImSharePanelTarget> Sorted,
+    IReadOnlyList<ImSharePanelTarget> Removed,
+    bool HasMore,
+    long MaxTime,
+    long MinTime);
 
 /// <summary>
 /// 表情包资源。私信发送用静图（<see cref="Url"/>），<see cref="Animated"/> 只用来标"官方那份是动图"。

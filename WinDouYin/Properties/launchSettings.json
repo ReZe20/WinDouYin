@@ -1,4 +1,4 @@
-﻿{
+{
   "profiles": {
     "WinDouYin (Unpackaged)": {
       "commandName": "Project",
@@ -13,8 +13,7 @@
       "commandName": "Project",
       "nativeDebugging": true,
       "environmentVariables": {
-        "WDY_PLAYBACK_BACKEND": "native",
-        "WDY_D3D11MAX_ADAPTER": "1002:15bf"
+        "WDY_PLAYBACK_BACKEND": "native"
       }
     },
     "WinDouYin (MPV Trace 800ms)": {

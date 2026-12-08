@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 using Microsoft.UI.Dispatching;
@@ -111,7 +112,7 @@ public sealed class StagePlayer
     private string _videoSuperResolutionScale = VideoSuperResolutions.CurrentScaleTag;
     private bool _autoCropEnabled = MpvStageBackend.AutoCropPreference;
     private string _b2LiteShadowUrl = string.Empty;
-    private IReadOnlyList<CropWorkCandidate> _playbackContext = Array.Empty<CropWorkCandidate>();
+    private IReadOnlyList<CropCandidate> _playbackContext = Array.Empty<CropCandidate>();
 
     /// <summary>硬解档那枚真正的 WinRT 播放器；MediaPlayerElement 只认它。</summary>
     public MediaPlayer Mf { get; } = new();
@@ -399,11 +400,11 @@ public sealed class StagePlayer
         backend.StateChanged += OnNativeStateChanged;
         backend.AttachAngleSink(_angleSink);
         backend.SetAudioEnabled(_audioOn);
-                backend.SetVolume(_volume);
-                backend.SetAutoCropEnabled(_autoCropEnabled);
-                backend.SetB2LiteShadowUrl(_b2LiteShadowUrl);
-                backend.SetPlaybackContext(_playbackContext);
-                MfLog.Write("stage: native 会话接上 · url=" + Stub(_url));
+        backend.SetVolume(_volume);
+        backend.SetAutoCropEnabled(_autoCropEnabled);
+        backend.SetB2LiteShadowUrl(_b2LiteShadowUrl);
+        backend.SetPlaybackContext(_playbackContext);
+        MfLog.Write("stage: native 会话接上 · url=" + Stub(_url));
     }
 
     public void DetachNative(bool disposeOwned = true)
@@ -709,19 +710,19 @@ public sealed class StagePlayer
             _native?.SetContentRect(x, y, width, height);
         }
 
-        /// <summary>给 native B2-Lite worker 的 540p/低码率 shadow 地址；空串回退主地址。</summary>
-        public void SetB2LiteShadowUrl(string url)
-        {
-            _b2LiteShadowUrl = url ?? string.Empty;
-            _native?.SetB2LiteShadowUrl(_b2LiteShadowUrl);
-        }
+    /// <summary>给 native B2-Lite worker 的 540p/低码率 shadow 地址；空串回退主地址。</summary>
+    public void SetB2LiteShadowUrl(string url)
+    {
+        _b2LiteShadowUrl = url ?? string.Empty;
+        _native?.SetB2LiteShadowUrl(_b2LiteShadowUrl);
+    }
 
-        /// <summary>标准页维护的上下文；由 native 后端筛掉当前条并预计算邻居。</summary>
-        public void SetPlaybackContext(IReadOnlyList<CropWorkCandidate>? context)
-        {
-            _playbackContext = context ?? Array.Empty<CropWorkCandidate>();
-            _native?.SetPlaybackContext(_playbackContext);
-        }
+    /// <summary>Host-maintained playback context; native backend decides which neighbors need B2 recognition.</summary>
+    public void SetPlaybackContext(IReadOnlyList<CropCandidate>? context)
+    {
+        _playbackContext = context ?? Array.Empty<CropCandidate>();
+        _native?.SetPlaybackContext(_playbackContext);
+    }
 
     /// <summary>设置页改 VSR 倍率：Auto 由舞台按窗口稳定逻辑处理，1.5/2 固定。</summary>
     public void SetVideoSuperResolutionScale(string tag)

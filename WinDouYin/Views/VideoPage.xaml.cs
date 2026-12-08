@@ -1,5 +1,6 @@
 
 using WinDouYin.Contracts;
+using WinDouYin.Controls;
 using System.ComponentModel;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
@@ -410,47 +411,50 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
         return false;
     }
 
+    /// <summary>
+    /// <summary>
+    /// Hand the host-maintained video context to the player. The player decides
+    /// which neighboring entries need B2 recognition; the page does not start a
+    /// second precompute worker here.
+    /// </summary>
+    public void SetPlaybackContext(IReadOnlyList<CropCandidate>? context) =>
+            Stage.SetPlaybackContext(context);
+
+        /// <summary>
+        /// Build the standard-page context around the current item. The hosts pass
+        /// their own relative ItemAt delegate and VideoEntry conversion; this keeps
+        /// the context vocabulary in one place without inventing URLs.
+        /// </summary>
+        internal static IReadOnlyList<CropCandidate> BuildPlaybackContext(
+            int radius,
+            Func<int, VideoItem?> itemAt,
+            Func<VideoItem, VideoEntry> toEntry)
+        {
+            List<CropCandidate> candidates = [];
+            for (int offset = -radius; offset <= radius; offset++)
+            {
+                VideoItem? item = itemAt(offset);
+                if (item is null)
+                {
+                    continue;
+                }
+                VideoEntry entry = toEntry(item);
+                if (entry.Id.Length == 0 || entry.CropShadowUrl.Length == 0)
+                {
+                    continue;
+                }
+                candidates.Add(new CropCandidate(
+                    entry.Id, entry.CropShadowUrl, entry.Width, entry.Height));
+            }
+            return candidates;
+        }
+
     /// <summary>换成本条：舞台上会去装载新地址；起播与静音由 <see cref="Standby"/> 决定。
     /// 使用账本的计时在舞台里按播放状态累计，页面不再按“看了几条”记账。</summary>
     public void Bind(VideoEntry entry, string status = "")
     {
         StatusText = status;
         Entry = entry;
-    }
-
-    /// <summary>
-    /// 把标准页维护的前后文交给舞台；native 后端据此预计算邻居，页面自己
-    /// 不另开裁剪 worker。
-    /// </summary>
-    public void SetPlaybackContext(IReadOnlyList<Controls.CropWorkCandidate>? context) =>
-        Stage.SetPlaybackContext(context);
-
-    /// <summary>
-    /// 从页面的 ItemAt/ToEntry 构造当前条前后各 radius 条的裁剪候选；
-    /// 没有真实 540p shadow 地址或 id 的条目直接跳过，不编造 URL。
-    /// </summary>
-    internal static IReadOnlyList<Controls.CropWorkCandidate> BuildPlaybackContext(
-        int radius,
-        Func<int, VideoItem?> itemAt,
-        Func<VideoItem, VideoEntry> toEntry)
-    {
-        List<Controls.CropWorkCandidate> candidates = [];
-        for (int offset = -radius; offset <= radius; offset++)
-        {
-            VideoItem? item = itemAt(offset);
-            if (item is null)
-            {
-                continue;
-            }
-            VideoEntry entry = toEntry(item);
-            if (entry.Id.Length == 0 || entry.CropShadowUrl.Length == 0)
-            {
-                continue;
-            }
-            candidates.Add(new Controls.CropWorkCandidate(
-                entry.Id, entry.CropShadowUrl, entry.Width, entry.Height));
-        }
-        return candidates;
     }
 
     /// <summary>幕外那页的下一条评论预取：只取首页、只建行 VM，不占快照缓存预算（每个内存档位都做）。</summary>

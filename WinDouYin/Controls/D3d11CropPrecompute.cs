@@ -8,8 +8,8 @@ using System.Threading.Tasks;
 namespace WinDouYin.Controls;
 
 public sealed record D3d11CropAnalysisRequest(
-    CropWorkCandidate Candidate,
-    CropWorkPriority Priority,
+    CropCandidate Candidate,
+    CropPriority Priority,
     CancellationToken CancellationToken = default);
 
 public interface ID3d11CropAnalyzer
@@ -100,7 +100,7 @@ public sealed class D3d11CropAnalyzer : ID3d11CropAnalyzer
 
     private static D3d11CropRegion? ToRegion(
         D3d11MaxCropService.CropResult result,
-        CropWorkCandidate candidate)
+        CropCandidate candidate)
     {
         int sourceWidth = candidate.SourceWidth;
         int sourceHeight = candidate.SourceHeight;
@@ -164,9 +164,9 @@ public sealed class D3d11CropPrecomputeQueue : IDisposable
         _store = store ?? JsonD3d11CropCacheStore.Default;
     }
 
-    public void Enqueue(IEnumerable<CropWorkCandidate> candidates, CropWorkPriority priority)
+    public void Enqueue(IEnumerable<CropCandidate> candidates, CropPriority priority)
     {
-        foreach (CropWorkCandidate candidate in candidates)
+        foreach (CropCandidate candidate in candidates)
         {
             if (candidate.VideoId.Length == 0
                 || candidate.ShadowUrl.Length == 0
@@ -182,7 +182,7 @@ public sealed class D3d11CropPrecomputeQueue : IDisposable
                     continue;
                 }
                 var item = new QueuedCrop(candidate, priority);
-                if (priority == CropWorkPriority.Background)
+                if (priority == CropPriority.Background)
                 {
                     _backgroundQueue.Enqueue(item);
                 }
@@ -229,7 +229,7 @@ public sealed class D3d11CropPrecomputeQueue : IDisposable
         {
             while (!_shutdown.IsCancellationRequested && TryDequeue(out QueuedCrop item))
             {
-                CropWorkCandidate candidate = item.Candidate;
+                CropCandidate candidate = item.Candidate;
                 lock (_queueGate)
                 {
                     _queued.Remove(candidate.VideoId);
@@ -328,8 +328,8 @@ public sealed class D3d11CropPrecomputeQueue : IDisposable
     }
 
     private readonly record struct QueuedCrop(
-        CropWorkCandidate Candidate,
-        CropWorkPriority Priority);
+        CropCandidate Candidate,
+        CropPriority Priority);
 }
 
 /// <summary>Application-wide D3D11 crop precompute service.</summary>

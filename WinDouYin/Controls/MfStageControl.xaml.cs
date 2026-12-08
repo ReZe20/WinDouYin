@@ -14,6 +14,8 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
+using SkiaSharp;
+using SkiaSharp.Views.Windows;
 using Windows.Foundation;
 using Windows.Graphics;
 using Windows.Graphics.Imaging;
@@ -132,6 +134,16 @@ public sealed partial class MfStageControl : UserControl
         typeof(string),
         typeof(MfStageControl),
         new PropertyMetadata(null, OnCoverChanged));
+
+    /// <summary>
+    /// 进度条帧预览（契约层 <see cref="SeekPreview"/>，来自官方 video.big_thumbs）。
+    /// 进条即预取整张雪碧图，悬停/拖动只算行列，不再发请求；null = 这条没有预览。
+    /// </summary>
+    public static readonly DependencyProperty PreviewSpriteProperty = DependencyProperty.Register(
+        nameof(PreviewSprite),
+        typeof(SeekPreview),
+        typeof(MfStageControl),
+        new PropertyMetadata(null, OnPreviewSpriteChanged));
 
     /// <summary>
     /// 长文正文（<c>article_info.article_content.markdown</c>，见 NativeFeed.TryBuildCard）。
@@ -424,6 +436,21 @@ public sealed partial class MfStageControl : UserControl
     private bool _videoCodecBusy;
     private CancellationTokenSource? _mediaCts;
 
+    /// <summary>
+    /// 原画（原始上传文件）的体积：选中原画那条流时才探测，按 url 认账，换条/换档作废。
+    /// 0 = 还没探到 / 探不出来（界面就不摆这一行）。原片可能是几 GB，只探总长、不预取正文。
+    /// </summary>
+    private long _originalBytes;
+    private string _originalSizeUrl = string.Empty;
+    private string _originalSizeText = string.Empty;
+    private CancellationTokenSource? _originalSizeCts;
+
+    /// <summary>
+    /// 本会话里「原画播不出」的那条视频 id：<see cref="PickKey"/> 见到它就当这条没有原画，
+    /// 不再原地重试（失败只影响本条，不改盘上记住的 <c>QualityKey</c>）。
+    /// </summary>
+    private string _originalBlockedFor = string.Empty;
+
     /// <summary>页面被换掉时整套拆干净（一条视频一个页面，见 Views/VideoPage），
     /// 之后迟到的媒体线程回调一律不许再碰 XAML。</summary>
     /// <summary>评论落卡填充：骨架淡出 / 真内容淡入 / 骨架长成真卡的时长（用户嫌 160ms 那档像闪现）。</summary>
@@ -485,11 +512,45 @@ public sealed partial class MfStageControl : UserControl
 
     private string _playing = string.Empty;
     private bool _opening;
+
+    /// <summary>
+    /// 媒体已经播到结尾、正在归零/换条：250ms 刷表这一拍仍在队列里时，
+    /// PlaybackSession.Position 还是总时长；若继续刷表会把刚清零的进度条再写回末尾。
+    /// 从 OnEndReached 起挡住刷表，LoadAsync/LoopBack 重新起播时解锁。
+    /// </summary>
+    private bool _ended;
     private long _switchStartedMs;
 
     /// <summary>这一发装载的起点（TickCount64）。「装载起 → 首次 Playing」就是用户实际等的起播延迟。</summary>
     private long _loadStartedMs;
     private bool _scrubbing;
+
+    // 进度条帧预览：整组雪碧图的 JPEG 字节在进条时预取，指针只做「时间→第几张图/哪一格」，
+    // 真正解码过的位图只留最近三张（一张 1200×680 解码后约 3MB，全解会白占几十 MB）。
+    private bool _progressHover;
+    private double _progressHoverX;
+    private SeekPreview? _previewSpriteInfo;
+    private byte[]?[]? _previewSheets;
+    // Skia 预览：一张雪碧图只解一次 SKBitmap（原生内存，不进 GC 堆）；鼠标移动只改源矩形并
+    // 重绘画布，不再逐格建 WIC/SoftwareBitmap/WriteableBitmap。
+    private static readonly SKSamplingOptions PreviewSampling = new(SKFilterMode.Linear, SKMipmapMode.Linear);
+    private readonly Dictionary<int, SKBitmap> _previewSheetBitmaps = [];
+    private readonly Queue<int> _previewSheetOrder = new();
+    private readonly HashSet<int> _previewSheetLoading = [];
+    private SKBitmap? _previewPaintSheet;
+    private int _previewPaintSheetIndex = -1;
+    private int _previewRequestedSheet = -1;
+    private int _previewPaintCol;
+    private int _previewPaintRow;
+    private int _previewDrawnSheet = -1;
+    private int _previewDrawnCol = -1;
+    private int _previewDrawnRow = -1;
+    private double _previewCardW = 160;
+    private double _previewCardH = 90;
+    private int _lastPreviewSecond = -1;
+    private bool _previewSpriteReady;
+    private CancellationTokenSource? _previewSpriteCts;
+    private DispatcherQueueTimer? _seekPreviewHideTimer;
 
     /// <summary>面板本地能力：倍速当前档、切全屏前留住的那个 presenter</summary>
     private bool _autoPlay;
@@ -1395,6 +1456,11 @@ public sealed partial class MfStageControl : UserControl
         ProgressSlider.AddHandler(PointerCaptureLostEvent, new PointerEventHandler(OnProgressCaptureLost), true);
         ProgressSlider.ThumbToolTipValueConverter = new SecondsToolTipConverter();
 
+        // 进度条帧预览：Thumb 会把 Pointer* 标成已处理，和上面按下/松开一样用 handledEventsToo
+        ProgressSlider.AddHandler(PointerEnteredEvent, new PointerEventHandler(OnProgressPointerEntered), true);
+        ProgressSlider.AddHandler(PointerMovedEvent, new PointerEventHandler(OnProgressPointerMoved), true);
+        ProgressSlider.AddHandler(PointerExitedEvent, new PointerEventHandler(OnProgressPointerExited), true);
+
         // 弹幕设置那四条滑块的气泡：显示的就是标题右边那个值（"适中"/"两行"/"78%"），不是滑块原始值 0/1/2
         DanmakuOpacitySlider.ThumbToolTipValueConverter = new DanmakuStepToolTipConverter(static v => v + "%");
         DanmakuAreaSlider.ThumbToolTipValueConverter = new DanmakuStepToolTipConverter(RowsStepText);
@@ -1416,8 +1482,10 @@ public sealed partial class MfStageControl : UserControl
         // 面板窄到一行放不下时，右边那组从右往左收进「更多」（图文两枚开关的显隐也走这里重算）
         ControlPanel.SizeChanged += (_, _) => UpdateBarOverflow();
 
-        // 收尾对齐一次连播开关：依赖属性可能比开关先到位（见 SyncAutoPlayToggle）
-        SyncAutoPlayToggle();
+        // 收尾对齐一次连播开关：依赖属性可能比开关先到位（见 SyncAutoPlayToggle）。
+        // 连播真值始终以共享设置为准，舞台里的 _autoPlay 只是镜像；DP 的 TwoWay
+        // 绑定在部分宿主页（尤其缓存过的 VideoPage）可能只拿到默认 false。
+        SyncAutoPlayFromSettings();
 
         // 图文那两枚开关同理：真值在共享设置里，控件这边只是镜像，勾由程序摆一次
         _imageAutoAdvance = AppSettings().ImageAutoPlay;
@@ -1655,6 +1723,7 @@ public sealed partial class MfStageControl : UserControl
         // 使用账本：离场这一下把内存里还没落盘的秒数写掉（小窗接管那条也在下面提前返回之前落）
         UsageStore.Flush();
         _toastTimer.Stop();
+        HideSeekPreview();
         _volumeHoverTimer.Stop();
         HideUserCard();   // 评论区的资料卡：表停掉、浮层收掉（行马上也要清了）
         _collectHoverTimer.Stop();
@@ -1816,10 +1885,6 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>宿主回场：按当前依赖属性重新装载（顺序是先 Bind/Suspend 期间落属性，再 Resume 只装一次）。</summary>
     public void Resume() => Rearm();
 
-    /// <summary>把标准页维护的前后文交给 native 后端做裁剪预计算；mpv/MF 档忽略。</summary>
-    public void SetPlaybackContext(IReadOnlyList<CropWorkCandidate>? context) =>
-        _player.SetPlaybackContext(context);
-
     private bool _usePooledSlots;
 
     /// <summary>
@@ -1840,6 +1905,10 @@ public sealed partial class MfStageControl : UserControl
             }
         }
     }
+
+    /// <summary>把当前视频上下文交给播放核；预计算/识别由 native backend 决定。</summary>
+    public void SetPlaybackContext(IReadOnlyList<CropCandidate>? context) =>
+        _player.SetPlaybackContext(context);
 
     /// <summary>槽位池把一枚已经装好（或待装）的会话接到本页：出画口随之一并换过去。</summary>
     public void AttachBackend(MpvStageBackend backend, string slotUrl = "")
@@ -1879,6 +1948,13 @@ public sealed partial class MfStageControl : UserControl
             _opening = false;
             _loadVersion++;
             Load(want);
+
+            // 原画体积是跟着"这一页真正要放的那条流"的账：换槽后不重探的话，
+            // 按钮脸/详情页会拿上一条的体积（或空串）挂在新的原画流上。
+            if (IsOriginalUrl(want))
+            {
+                ProbeOriginalSize(want);
+            }
         }
     }
 
@@ -1933,6 +2009,13 @@ public sealed partial class MfStageControl : UserControl
     {
         get => (string?)GetValue(CoverProperty);
         set => SetValue(CoverProperty, value);
+    }
+
+    /// <summary>进度条预览雪碧图（<c>video.big_thumbs[0]</c>）；null = 这条没有预览。</summary>
+    public SeekPreview? PreviewSprite
+    {
+        get => (SeekPreview?)GetValue(PreviewSpriteProperty);
+        set => SetValue(PreviewSpriteProperty, value);
     }
 
     /// <summary>长文正文（markdown）；只有 Source 是 article:// 时上台，其余为空串。</summary>
@@ -2238,8 +2321,14 @@ public sealed partial class MfStageControl : UserControl
         ((MfStageControl)d).ApplyQuality();
 
     // 记住的档变了（点了菜单、另一条页面改的、启动装载）：换流 + 把菜单对齐
-    private static void OnQualitySettingChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
-        ((MfStageControl)d).ApplyQuality();
+    private static void OnQualitySettingChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var stage = (MfStageControl)d;
+        // 用户明确重选了档（含"再点一次原画"）：把本会话的失败标记清掉，给他一次重试的机会。
+        // 失败回退那一路不走这里（它改的是 DP 之外的内部账），所以不会自己把标记抹掉。
+        stage._originalBlockedFor = string.Empty;
+        stage.ApplyQuality();
+    }
 
     private static void OnVideoSizeChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
         ((MfStageControl)d).LayoutVideo();
@@ -4311,17 +4400,37 @@ public sealed partial class MfStageControl : UserControl
             return url;
         }
 
+        string? id = VideoIdOf(url);
+        return id is null ? url[..cut] : url[..cut] + "?video_id=" + id;
+    }
+
+    /// <summary>
+    /// 从播放地址的 query 里取 <c>video_id</c>（原值，不解码）；没有就 null。
+    /// 换档判"同一条视频"用它：转码档在 www.douyin.com、原画在 iesdouyin.com，
+    /// 两边的 host/path 都不同，只有 video_id 是同一条视频的稳定标识。
+    /// </summary>
+    private static string? VideoIdOf(string url)
+    {
+        int cut = url.IndexOf('?');
+        if (cut <= 0)
+        {
+            return null;
+        }
+
         const string Key = "video_id=";
         string query = url[(cut + 1)..];
         int at = query.IndexOf(Key, StringComparison.Ordinal);
         if (at < 0)
         {
-            return url[..cut];
+            return null;
         }
 
-        int end = query.IndexOf('&', at);
-        string id = end > at ? query[at..end] : query[at..];
-        return url[..cut] + "?" + id;
+        int start = at + Key.Length;
+        int end = query.IndexOf('&', start);
+        string raw = end > start ? query[start..end] : query[start..];
+        // 原画那条是我们自己 Escape 过的；转码档的 video_id 是原样。两边都解一次再比，
+        // 免得同一个 id 因为百分号编码不同被判成两条视频（那会把续播进度丢掉）。
+        return Uri.UnescapeDataString(raw);
     }
 
     private string RoleTag() => (_standby ? "台下" : "台上") + "·v" + _loadVersion;
@@ -4387,6 +4496,7 @@ public sealed partial class MfStageControl : UserControl
         _pauseNextLoad = false;
         _playing = url;
         _opening = true;
+        _ended = false;
         _switchStartedMs = Environment.TickCount64;
 
         StageError.Visibility = Visibility.Collapsed;
@@ -4458,8 +4568,14 @@ public sealed partial class MfStageControl : UserControl
                 stream = null;
 
                 // 回退到整段落地：这是最早真正播出来过的那条路，代价是要等下载完。
+                // **原画不走这条**：原片可能几 GB，整段落地等于起播前先下完，比直接判失败更糟。
                 try
                 {
+                    if (IsOriginalUrl(url))
+                    {
+                        throw new InvalidOperationException("原画不支持整段落地回退");
+                    }
+
                     tempPath = await HttpRangeStream.DownloadToTempFileAsync(url);
                     media = MediaSource.CreateFromUri(new Uri(tempPath));
                 }
@@ -4945,6 +5061,18 @@ public sealed partial class MfStageControl : UserControl
         _audioInfo = string.Empty;
         _videoCodecInfo = string.Empty;
         _videoCodecBusy = false;
+        CancelOriginalSizeProbe();
+    }
+
+    /// <summary>收掉原画体积那一发（换条/拆台），并清掉账——下一条件不许继承上一条的体积。</summary>
+    private void CancelOriginalSizeProbe()
+    {
+        _originalSizeCts?.Cancel();
+        _originalSizeCts?.Dispose();
+        _originalSizeCts = null;
+        _originalBytes = 0;
+        _originalSizeUrl = string.Empty;
+        _originalSizeText = string.Empty;
     }
 
     /// <summary>
@@ -5030,6 +5158,10 @@ public sealed partial class MfStageControl : UserControl
 
         if (state == MediaPlaybackState.Playing)
         {
+            // 真正重新起播了：解除播完时的刷表锁（LoopBack/LoadAsync 也会清，
+            // 这里兜住从候场恢复、换清晰度等不经过 LoadAsync 的起播路径）。
+            _ended = false;
+
             // 候场：媒体开出来、首帧解好就停住。这一步必须放在 _opening 判断之前——
             // libVLC 缓冲恢复会重复抛 Playing，那时 _opening 已是 false，下面那条
             // 「!_opening → return」会把候场流放过去：它便一直解码、一直占着 aout，
@@ -5129,6 +5261,9 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        // 播完这一拍先锁住刷新：Ended 事件与 250ms 刷表可能同一帧排队，
+        // 后者会把 ProgressSlider 从刚清零的 0 再写回末尾。
+        _ended = true;
         _opening = false;
         _transport.Stop();
         SetLoading(false);
@@ -5142,17 +5277,40 @@ public sealed partial class MfStageControl : UserControl
         // 播完这一条：先把完整进度记上，再交给宿主换下一条/回卷。
         ReportPlayProgress(ItemId, force: true, atEnd: true);
 
+        // 播完就把续播账归零：连播换台时不能让下一条按末尾续播，
+        // 非连播回卷时也不能让同一地址下次装载又跳到末尾。
+        ResetResumePoint(_playing);
+
+        // 播完这一拍再对齐一次共享设置：页面缓存/绑定回灌都可能让 _autoPlay
+        // 停在构造时的默认值，不能让播放行为跟着旧镜像走。
+        SyncAutoPlayFromSettings();
         if (_autoPlay)
         {
-            // 播完就算看过：先把这一条的续播点归零，再交给宿主换下一条。
-            // 不开连播那条走 LoopBack，位置当场回 0 秒、续播表跟着从零记起，本来就不用这一步；
-            // 开了连播直接换台，位置停在末尾没人清，所以只能在这儿补一刀。
-            ResetResumePoint(_playing);
+            // 连播换台前先把画面上的进度条归零；宿主随后推列表换下一条。
+            ResetEndedProgress();
             Ended?.Invoke(this, EventArgs.Empty);   // 连播：交给宿主推列表，换下一条
             return;
         }
 
         LoopBack();
+    }
+
+    /// <summary>
+    /// 媒体自己播到结尾时，进度条还停在总时长上；换条/回卷前先把进度条与时间字归零。
+    /// 只动显示，不碰续播账（<see cref="ResetResumePoint"/> 单独负责）。
+    /// </summary>
+    private void ResetEndedProgress()
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        ProgressSlider.Value = 0;
+        double total = _player.PlaybackSession.NaturalDuration.TotalSeconds;
+        TimeLabel.Text = total > 0
+            ? FormatTime(0) + " / " + FormatTime(total)
+            : FormatTime(0);
     }
 
     /// <summary>
@@ -5163,7 +5321,10 @@ public sealed partial class MfStageControl : UserControl
     private void LoopBack()
     {
         MfLog.Write("app: 播完循环 " + UrlStub(_playing));
+        _ended = false;
+        _resumeTarget = 0;
         _player.PlaybackSession.Position = TimeSpan.Zero;
+        ResetEndedProgress();
         SeekDanmaku(0);
         _transport.Start();
         _player.Play();
@@ -5192,6 +5353,19 @@ public sealed partial class MfStageControl : UserControl
         _curtainSourceReady = true;   // 装载失败：错误层要露出来，别让幕布一直盖着
         SetLoading(false);
         MfLog.Write("app: 播不出 " + UrlStub(_playing) + " —— " + detail);
+
+        // 原画失败只影响本条：记下这条视频别再试原画，然后按回退档重装一次（不改盘上的 QualityKey）。
+        // 原画是原始上传文件，失败原因多是节点/大文件，回退到普通转码档基本都能放出来。
+        string itemId = ItemId ?? string.Empty;
+        if (IsPlayingOriginal() && itemId.Length > 0 && _originalBlockedFor != itemId)
+        {
+            _originalBlockedFor = itemId;
+            MfLog.Write("app: 原画播不出，本条回退 · " + UrlStub(_playing));
+            Toast("原画播放失败，已切回普通画质");
+            ApplyQuality();
+            return;
+        }
+
         StageError.Text = "MediaPlayer 播不出这条：" + detail;
         StageError.Visibility = Visibility.Visible;
     }
@@ -5222,7 +5396,7 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>250ms 一拍：读播放会话的秒数刷滑块和时间，顺带记下续播点、回收身后的块。</summary>
     private void RefreshTransport()
     {
-        if (_tornDown)
+        if (_tornDown || _ended)
         {
             return;
         }
@@ -5547,9 +5721,13 @@ public sealed partial class MfStageControl : UserControl
         // 分辨率与它对应的码率都齐才一起摆（认不出/图文帖/没给码率就整排不摆，不拿卡片声明值凑）。
         (string resolution, string bitRate) = VideoDetailPanel.PlaySpec(Qualities, _playing, Source);
         IReadOnlyList<VideoQualityTag> qualityTags = VideoDetailPanel.QualityTagsOf(Qualities, _playing, Source);
-        bool specs = resolution.Length > 0 && bitRate.Length > 0;
+        // 原画没有码率：分辨率那枚单摆（「原始上传文件」），码率那枚收掉
+        bool original = VideoDetailPanel.CurrentKey(Qualities, _playing, Source) == VideoQuality.OriginalKey;
+        bool specs = resolution.Length > 0 && (bitRate.Length > 0 || original);
         InfoResolutionTagText.Text = specs ? resolution : string.Empty;
         InfoBitRateTagText.Text = specs ? bitRate : string.Empty;
+        InfoResolutionTag.Visibility = specs ? Visibility.Visible : Visibility.Collapsed;
+        InfoBitRateTag.Visibility = bitRate.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         InfoSpecTags.Visibility = specs ? Visibility.Visible : Visibility.Collapsed;
         InfoQualityTags.SetTags(qualityTags);
         InfoTitleDivider.Visibility = hasTitle ? Visibility.Visible : Visibility.Collapsed;
@@ -5603,6 +5781,13 @@ public sealed partial class MfStageControl : UserControl
             + " · 藏 " + CountText.Format(CollectRaw)
             + " · 转 " + CountText.Format(ShareRaw);
         InfoLinkText.Text = id.Length > 0 ? "https://www.douyin.com/video/" + id : "—";
+
+        // 原画体积：只认「正在播的那条就是原画」且探测有结果；两枚一起收放，不留「—」占位
+        string originalSize = IsPlayingOriginal() ? _originalSizeText : string.Empty;
+        Visibility originalVisibility = originalSize.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        InfoOriginalSizeText.Text = originalSize;
+        InfoOriginalSizeLabel.Visibility = originalVisibility;
+        InfoOriginalSizeText.Visibility = originalVisibility;
 
         if (VideoInfoDialog.XamlRoot is null)
         {
@@ -5696,7 +5881,8 @@ public sealed partial class MfStageControl : UserControl
             // 档位表与保存位置都归对话框那边的 VM 管：界面只摆控件，值一律 x:Bind 到 VM。
             // 正在播的那条不在档位表里（缓存地址、默认流对不上）时，ForVideo 会补一档「当前播放」。
             ViewModels.DownloadDialogViewModel vm = ViewModels.DownloadDialogViewModel.ForVideo(
-                Qualities, url, Source, DurationMs, Desc, Author, ItemId, AppSettings().DownloadFolder);
+                Qualities, url, Source, DurationMs, Desc, Author, ItemId, AppSettings().DownloadFolder,
+                IsOriginalUrl(url) ? _originalBytes : 0);
             if (vm.Options.Count == 0)
             {
                 Toast("这条没有可保存的视频文件");
@@ -6551,6 +6737,24 @@ public sealed partial class MfStageControl : UserControl
         {
             SeekToSlider();
         }
+
+        // 按住的指针可能被拖到条外：松手时按真实坐标判要不要留卡片，不认 capture 期间的旧标记
+        Point p = e.GetCurrentPoint(ProgressSlider).Position;
+        bool inside = ProgressSlider is not null
+            && p.X >= 0 && p.X <= ProgressSlider.ActualWidth
+            && p.Y >= -2 && p.Y <= ProgressSlider.ActualHeight + 2;
+        _progressHover = inside;
+        _progressHoverX = p.X;
+
+        if (inside && _previewSpriteReady)
+        {
+            CancelSeekPreviewHide();
+            ShowSeekPreview(ProgressSlider!.Value, p.X);
+        }
+        else
+        {
+            ScheduleHideSeekPreview();
+        }
     }
 
     private void OnProgressCaptureLost(object sender, PointerRoutedEventArgs e)
@@ -6559,6 +6763,599 @@ public sealed partial class MfStageControl : UserControl
         {
             SeekToSlider();
         }
+
+        // capture 丢了（点空白、Thumb 交接）不代表指针离开条：还在条上就留着，离开才延时收
+        if (!_progressHover)
+        {
+            ScheduleHideSeekPreview();
+        }
+    }
+
+    // ===== 进度条帧预览（官方 video.big_thumbs 雪碧图）=====
+
+    private static void OnPreviewSpriteChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        => (d as MfStageControl)?.PrefetchSeekPreview();
+
+    private void OnProgressPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        _progressHover = true;
+        CancelSeekPreviewHide();
+        ProbeLog("pointer entered");
+    }
+
+    private void OnProgressPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        _progressHover = true;
+        CancelSeekPreviewHide();
+        Point p = e.GetCurrentPoint(ProgressSlider).Position;
+        _progressHoverX = p.X;
+
+        if (!_previewSpriteReady || _previewSpriteInfo is null)
+        {
+            return;
+        }
+
+        // 拖动中 Value 就是落点（Thumb 有偏移，别再拿 x 反算）；悬停才按轨道宽度折算时间。
+        ShowSeekPreview(_scrubbing ? ProgressSlider.Value : TimeAtProgressX(p.X), p.X);
+    }
+
+    private void OnProgressPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        ProbeLog("pointer exited");
+        _progressHover = false;
+        if (!_scrubbing)
+        {
+            ScheduleHideSeekPreview();
+        }
+    }
+
+    /// <summary>悬停位置 → 秒数；两侧各留半个 Thumb（默认 20）的余量，免得边缘差一格。</summary>
+    private double TimeAtProgressX(double x)
+    {
+        if (ProgressSlider is null)
+        {
+            return 0;
+        }
+
+        const double pad = 10;
+        double width = ProgressSlider.ActualWidth - pad * 2;
+        double max = ProgressSlider.Maximum > 1
+            ? ProgressSlider.Maximum
+            : (_previewSpriteInfo?.DurationMs ?? 0) / 1000.0;
+        if (width <= 1 || max <= 0)
+        {
+            return 0;
+        }
+
+        double fraction = Math.Clamp((x - pad) / width, 0, 1);
+        return ProgressSlider.Minimum + fraction * (max - ProgressSlider.Minimum);
+    }
+
+    private void ShowSeekPreview(double seconds, double pointerX)
+    {
+        if (_tornDown || SeekPreviewCard is null || ProgressSlider is null || !_previewSpriteReady
+            || _previewSpriteInfo is null || _previewSheets is null
+            || ProgressSlider.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        SeekPreview info = _previewSpriteInfo;
+        int index = (int)Math.Floor(seconds / Math.Max(0.001, info.IntervalMs / 1000.0));
+        index = Math.Clamp(index, 0, Math.Max(0, info.Frames - 1));
+        int perSheet = Math.Max(1, info.Cols * info.Rows);
+        int sheet = index / perSheet;
+        int cell = index % perSheet;
+        int col = cell % Math.Max(1, info.Cols);
+        int row = cell / Math.Max(1, info.Cols);
+
+        _previewRequestedSheet = sheet;
+        _previewPaintCol = col;
+        _previewPaintRow = row;
+        EnsurePreviewSheetBitmap(sheet);
+
+        if (_previewDrawnSheet != sheet || _previewDrawnCol != col || _previewDrawnRow != row)
+        {
+            _previewDrawnSheet = sheet;
+            _previewDrawnCol = col;
+            _previewDrawnRow = row;
+            SeekPreviewCanvas?.Invalidate();
+        }
+
+        int wholeSecond = (int)Math.Floor(seconds);
+        if (wholeSecond != _lastPreviewSecond)
+        {
+            _lastPreviewSecond = wholeSecond;
+            SeekPreviewTime.Text = FormatTime(wholeSecond);
+        }
+
+        // 卡片底边压在进度条上方，水平跟指针、夹在舞台内（宽高按这一格的原始比例）
+        Point origin = ProgressSlider.TransformToVisual(Root).TransformPoint(new Point(0, 0));
+        double cardW = _previewCardW;
+        double cardH = _previewCardH;
+        double x = Math.Clamp(origin.X + pointerX - cardW / 2, 8, Math.Max(8, Root.ActualWidth - cardW - 8));
+        double y = Math.Max(8, origin.Y - cardH - 6);
+        SeekPreviewMove.X = x;
+        SeekPreviewMove.Y = y;
+
+        CancelSeekPreviewHide();
+        SeekPreviewCard.Visibility = Visibility.Visible;
+        if (SeekPreviewCard.ActualWidth <= 0)
+        {
+            SeekPreviewCard.UpdateLayout();   // 第一次显形时先把卡片实际宽高量出来，别让首帧空着
+        }
+
+        ProbeVisual("show");
+    }
+
+    /// <summary>当前要的第 N 张雪碧图已经解过就切过去；没解过就丢给线程池（一张只解一次）。</summary>
+    private void EnsurePreviewSheetBitmap(int sheet)
+    {
+        if (_previewSheetBitmaps.TryGetValue(sheet, out SKBitmap? cached))
+        {
+            if (!ReferenceEquals(_previewPaintSheet, cached))
+            {
+                _previewPaintSheet = cached;
+                _previewPaintSheetIndex = sheet;
+            }
+
+            return;
+        }
+
+        if (!_previewSheetLoading.Add(sheet))
+        {
+            return;   // 这一张已经在解
+        }
+
+        _ = Task.Run(() => DecodeSheetBitmapAsync(sheet));
+    }
+
+    private async Task DecodeSheetBitmapAsync(int sheet)
+    {
+        SKBitmap? bitmap = null;
+        try
+        {
+            if (_previewSheets is not null && sheet >= 0 && sheet < _previewSheets.Length
+                && _previewSheets[sheet] is { } bytes)
+            {
+                bitmap = SKBitmap.Decode(bytes);
+            }
+        }
+        catch
+        {
+            bitmap = null;
+        }
+
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            _previewSheetLoading.Remove(sheet);
+            if (bitmap is null || _tornDown || _previewSheets is null
+                || sheet < 0 || sheet >= _previewSheets.Length || _previewSheets[sheet] is null)
+            {
+                bitmap?.Dispose();
+                return;
+            }
+
+            _previewSheetBitmaps[sheet] = bitmap;
+            _previewSheetOrder.Enqueue(sheet);
+            while (_previewSheetOrder.Count > 2)
+            {
+                int old = _previewSheetOrder.Dequeue();
+                if (old == _previewRequestedSheet)
+                {
+                    continue;   // 当前正在看的那张不挤掉
+                }
+
+                if (_previewSheetBitmaps.Remove(old, out SKBitmap? stale))
+                {
+                    if (ReferenceEquals(_previewPaintSheet, stale))
+                    {
+                        _previewPaintSheet = null;
+                        _previewPaintSheetIndex = -1;
+                    }
+
+                    stale.Dispose();
+                }
+            }
+
+            if (sheet == _previewRequestedSheet)
+            {
+                _previewPaintSheet = bitmap;
+                _previewPaintSheetIndex = sheet;
+                SeekPreviewCanvas?.Invalidate();
+            }
+
+            ProbeLog($"sheet {sheet} decoded {bitmap.Width}x{bitmap.Height}");
+        });
+    }
+
+    /// <summary>画布绘制：从整张 SKBitmap 里取当前格（源矩形）铺满 160×90 卡片。</summary>
+    private void OnSeekPreviewPaintSurface(object? sender, SKPaintSurfaceEventArgs e)
+    {
+        SKCanvas canvas = e.Surface.Canvas;
+        canvas.Clear(SKColors.Black);
+        SKBitmap? sheet = _previewPaintSheet;
+        if (sheet is null || _previewSpriteInfo is not { } info)
+        {
+            return;
+        }
+
+        double cellW = Math.Max(1, info.CellWidth);
+        double cellH = Math.Max(1, info.CellHeight);
+        float sx = (float)(_previewPaintCol * cellW);
+        float sy = (float)(_previewPaintRow * cellH);
+        // 整格都画（竖屏不再只取顶部 16:9 一条）
+        var src = new SKRect(sx, sy, sx + (float)cellW, sy + (float)cellH);
+        var dst = new SKRect(0, 0, e.Info.Width, e.Info.Height);
+        canvas.DrawBitmap(sheet, src, dst, PreviewSampling);
+    }
+
+    private void ScheduleHideSeekPreview()
+    {
+        if (DispatcherQueue is null)
+        {
+            HideSeekPreview();
+            return;
+        }
+
+        if (_seekPreviewHideTimer is null)
+        {
+            DispatcherQueueTimer timer = DispatcherQueue.CreateTimer();
+            timer.IsRepeating = false;
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                if (!_progressHover && !_scrubbing)
+                {
+                    HideSeekPreview();
+                }
+            };
+            _seekPreviewHideTimer = timer;
+        }
+
+        _seekPreviewHideTimer.Stop();
+        _seekPreviewHideTimer.Interval = TimeSpan.FromMilliseconds(220);
+        _seekPreviewHideTimer.Start();
+    }
+
+    private void CancelSeekPreviewHide() => _seekPreviewHideTimer?.Stop();
+
+    private void HideSeekPreview([System.Runtime.CompilerServices.CallerMemberName] string caller = "")
+    {
+        _seekPreviewHideTimer?.Stop();
+        ProbeLog("hide ← " + caller);
+        if (SeekPreviewCard is not null)
+        {
+            SeekPreviewCard.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    /// <summary>探针：卡片/图片的真实布局与 Source 状态落一行（定位"黑卡"用，稳定后删）。</summary>
+    private void ProbeVisual(string tag)
+    {
+        if (!ProbeOn || SeekPreviewCard is null || SeekPreviewCanvas is null)
+        {
+            return;
+        }
+
+        ProbeLog($"{tag}: card={SeekPreviewCard.Visibility} "
+            + $"canvas={SeekPreviewCanvas.ActualWidth:F0}x{SeekPreviewCanvas.ActualHeight:F0} "
+            + $"sheet={_previewPaintSheetIndex} cell={_previewPaintCol},{_previewPaintRow} "
+            + $"cardPos={SeekPreviewMove.X:F0},{SeekPreviewMove.Y:F0}");
+    }
+
+    private static readonly bool ProbeOn =
+        Environment.GetEnvironmentVariable("WDY_SEEK_PREVIEW_PROBE") == "1";
+
+    private static void ProbeLog(string line)
+    {
+        if (!ProbeOn)
+        {
+            return;
+        }
+
+        try
+        {
+            string dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin");
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(Path.Combine(dir, "seek-preview-probe.log"),
+                $"{DateTime.Now:HH:mm:ss.fff} {line}{Environment.NewLine}");
+        }
+        catch
+        {
+            // 探针失败不影响业务
+        }
+    }
+
+    /// <summary>
+    /// 进条就预取整组预览雪碧图的字节（用户拍板：预取，不等悬停）。
+    /// 先查 video-cache/preview 里的磁盘字节（启动垫底的缓存条目就靠这份），没命中才走签名 URL；
+    /// 在线取到的组顺手落盘。失败静默——滑块退回系统秒数气泡，不影响播放。
+    /// </summary>
+    private void PrefetchSeekPreview()
+    {
+        SeekPreview? shown = PreviewSprite;
+        string itemId = ItemId ?? string.Empty;
+        ProbeLog(shown is null
+            ? $"dp: null id={itemId}"
+            : $"dp: frames={shown.Frames} durMs={shown.DurationMs} sheets={shown.Sheets.Count} "
+              + $"grid={shown.Cols}x{shown.Rows} cell={shown.CellWidth}x{shown.CellHeight} itv={shown.IntervalMs}ms id={itemId}");
+
+        _previewSpriteCts?.Cancel();
+        _previewSpriteCts = null;
+        _previewSheets = null;
+        _previewSpriteReady = false;
+        _previewSpriteInfo = null;
+        _previewRequestedSheet = -1;
+        _previewPaintSheet = null;
+        _previewPaintSheetIndex = -1;
+        _previewDrawnSheet = -1;
+        _previewDrawnCol = -1;
+        _previewDrawnRow = -1;
+        _lastPreviewSecond = -1;
+        _previewSheetLoading.Clear();
+        foreach (SKBitmap bitmap in _previewSheetBitmaps.Values)
+        {
+            bitmap.Dispose();
+        }
+
+        _previewSheetBitmaps.Clear();
+        _previewSheetOrder.Clear();
+        SeekPreviewCanvas?.Invalidate();
+
+        HideSeekPreview();
+        if (ProgressSlider is not null)
+        {
+            ProgressSlider.IsThumbToolTipEnabled = true;
+        }
+
+        // 没有元数据但有条目 id 也可能命中磁盘（老缓存/刚落盘的组）；两样都没有才收手。
+        if (shown is null && itemId.Length == 0)
+        {
+            return;
+        }
+
+        if (shown is not null && (shown.Sheets.Count == 0 || shown.Frames <= 1
+            || shown.IntervalMs <= 0 || shown.Cols <= 0 || shown.Rows <= 0))
+        {
+            return;
+        }
+
+        _previewSpriteInfo = shown;
+        var cts = new CancellationTokenSource();
+        _previewSpriteCts = cts;
+        _ = PrefetchSeekPreviewAsync(shown, itemId, cts.Token);
+    }
+
+    private async Task PrefetchSeekPreviewAsync(SeekPreview? info, string itemId, CancellationToken ct)
+    {
+        // 先吃磁盘：启动垫底的条目只有过期签名 URL，字节在这儿。
+        if (itemId.Length > 0)
+        {
+            (SeekPreview? Info, byte[]?[] Sheets)? disk = await Task.Run(() =>
+            {
+                return SeekPreviewDiskCache.TryLoad(itemId, out SeekPreview? diskInfo, out byte[]?[] diskSheets)
+                    ? (diskInfo, diskSheets)
+                    : ((SeekPreview?)null, Array.Empty<byte[]?>());
+            }, ct).ConfigureAwait(false);
+
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (disk is { Info: not null } hit && hit.Sheets.Any(static s => s is not null))
+            {
+                ProbeLog($"disk hit id={itemId} sheets={hit.Sheets.Length}");
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (ct.IsCancellationRequested)
+                    {
+                        return;
+                    }
+
+                    _previewSpriteInfo = hit.Info;
+                    ApplySeekPreview(hit.Info, hit.Sheets);
+                });
+                return;
+            }
+        }
+
+        if (info is null)
+        {
+            return;   // 磁盘也没有，且没有可用的签名 URL：这一条就没有预览
+        }
+
+        if (info.Sheets.All(static url => url.StartsWith("disk:", StringComparison.Ordinal)))
+        {
+            ProbeLog($"disk placeholder id={itemId} no bytes");
+            return;   // 落盘只存形状不存 URL：磁盘没命中就别拿占位串发请求
+        }
+
+        try
+        {
+            using var handler = new System.Net.Http.SocketsHttpHandler
+            {
+                Proxy = ProxyConfig.For(ProxyConfig.ScopeMedia),
+                AutomaticDecompression = System.Net.DecompressionMethods.All,
+            };
+            using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+            using var gate = new SemaphoreSlim(2, 2);
+
+            async Task<byte[]?> DownloadAsync(string url)
+            {
+                await gate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                    req.Headers.Referrer = new Uri("https://www.douyin.com/");
+                    req.Headers.TryAddWithoutValidation("User-Agent",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36");
+
+                    using HttpResponseMessage resp = await http
+                        .SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                    if (!resp.IsSuccessStatusCode)
+                    {
+                        ProbeLog($"http: {(int)resp.StatusCode} {ShortUrl(url)}");
+                        return null;
+                    }
+
+                    byte[] bytes = await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+                    ProbeLog($"sheet bytes={bytes.Length} head={(bytes.Length >= 2 ? $"{bytes[0]:X2}{bytes[1]:X2}" : "--")}");
+                    return bytes;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    ProbeLog($"http: {ex.GetType().Name} {ShortUrl(url)}");
+                    return null;
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }
+
+            byte[]?[] sheets = await Task.WhenAll(info.Sheets.Select(DownloadAsync)).ConfigureAwait(false);
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            int ok = sheets.Count(static s => s is not null);
+            ProbeLog($"sheets: {ok}/{sheets.Length}");
+            if (ok == 0)
+            {
+                MfLog.Write("app: 预览图全取失败 · " + ShortUrl(info.Sheets[0]));
+                return;
+            }
+
+            SeekPreviewDiskCache.Save(itemId, info, sheets);   // 下次启动直接吃磁盘，不等签名 URL
+            DispatcherQueue.TryEnqueue(() => ApplySeekPreview(info, sheets));
+        }
+        catch (OperationCanceledException)
+        {
+            // 换条/拆台取消：正常路径
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 预览图取失败 " + ex.GetType().Name + " · " + ex.Message);
+        }
+    }
+
+    private void ApplySeekPreview(SeekPreview info, byte[]?[] sheets)
+    {
+        if (!ReferenceEquals(info, _previewSpriteInfo) || ProgressSlider is null || SeekPreviewCanvas is null)
+        {
+            return;   // 换条了（或控件还没初始化），这一发丢掉
+        }
+
+        int cols = info.Cols > 0 ? info.Cols : 5;
+        int rows = info.Rows > 0 ? info.Rows : 5;
+        int cellW = info.CellWidth;
+        int cellH = info.CellHeight;
+
+        // 老报文可能不带 img_x_size/img_y_size：用第一张图的实际像素除格数补一次
+        byte[]? first = sheets.FirstOrDefault(static s => s is not null);
+        if ((cellW <= 0 || cellH <= 0) && first is not null && TryReadJpegSize(first, out int sheetW, out int sheetH))
+        {
+            cellW = sheetW / Math.Max(1, cols);
+            cellH = sheetH / Math.Max(1, rows);
+        }
+
+        if (cellW < 8 || cellH < 8)
+        {
+            MfLog.Write($"app: 预览图尺寸异常 {cellW}x{cellH} frames={info.Frames}");
+            return;
+        }
+
+        _previewSpriteInfo = info with { Cols = cols, Rows = rows, CellWidth = cellW, CellHeight = cellH };
+        _previewSheets = sheets;
+        _previewSpriteReady = true;
+
+        // 卡片按格子的实际比例：长边固定 160，短边自然缩（竖屏就是竖卡）
+        double drawScale = Math.Min(160.0 / cellW, 160.0 / cellH);
+        _previewCardW = Math.Max(40, cellW * drawScale);
+        _previewCardH = Math.Max(40, cellH * drawScale);
+        if (SeekPreviewCard is not null)
+        {
+            SeekPreviewCard.Width = _previewCardW;
+            SeekPreviewCard.Height = _previewCardH;
+        }
+
+        if (ProgressSlider is not null)
+        {
+            ProgressSlider.IsThumbToolTipEnabled = false;   // 自绘卡片里带时间，别再叠系统气泡
+        }
+
+        ProbeLog($"ready: sheets={sheets.Length} grid={cols}x{rows} cell={cellW}x{cellH}");
+        MfLog.Write($"app: 预览图就绪 sheets={sheets.Length} frames={info.Frames} grid={cols}x{rows} cell={cellW}x{cellH}");
+
+        // 自测探针（无人值守验证悬停卡）：WDY_SEEK_PREVIEW_PROBE=1 时把面板摆上来、
+        // 在固定时间点亮一次卡片，截图核对切图与时间码。正常启动不带这个环境变量。
+        if (Environment.GetEnvironmentVariable("WDY_SEEK_PREVIEW_PROBE") == "1")
+        {
+            ShowPanel();
+            PanelTransform.Y = 0;
+            ControlPanel.Opacity = 1;
+            _progressHover = true;
+            ShowSeekPreview(Math.Min(30, info.DurationMs / 1000.0), Math.Max(40, ProgressSlider!.ActualWidth / 2));
+        }
+        else if (_progressHover)
+        {
+            ShowSeekPreview(_scrubbing ? ProgressSlider!.Value : TimeAtProgressX(_progressHoverX), _progressHoverX);
+        }
+    }
+
+    private static string ShortUrl(string url) => url.Length <= 60 ? url : url[..60] + "…";
+
+    /// <summary>只认 JPEG 的 SOF 段（big_thumbs 实测 fext=jpg）；读不出来就不出预览。</summary>
+    private static bool TryReadJpegSize(byte[] data, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        if (data.Length < 4 || data[0] != 0xFF || data[1] != 0xD8)
+        {
+            return false;
+        }
+
+        int i = 2;
+        while (i + 9 < data.Length)
+        {
+            if (data[i] != 0xFF)
+            {
+                i++;
+                continue;
+            }
+
+            byte marker = data[i + 1];
+            if (marker is 0xD8 or 0xD9 || marker is >= 0xD0 and <= 0xD7)
+            {
+                i += 2;
+                continue;
+            }
+
+            int length = (data[i + 2] << 8) | data[i + 3];
+            if (length < 2 || i + 2 + length > data.Length)
+            {
+                return false;
+            }
+
+            if (marker is 0xC0 or 0xC1 or 0xC2 or 0xC3 or 0xC5 or 0xC6 or 0xC7 or 0xC9 or 0xCA or 0xCB or 0xCD or 0xCE or 0xCF)
+            {
+                height = (data[i + 5] << 8) | data[i + 6];
+                width = (data[i + 7] << 8) | data[i + 8];
+                return width > 0 && height > 0;
+            }
+
+            i += 2 + length;
+        }
+
+        return false;
     }
 
     /// <summary>MF 的 seek 落点直接给播放会话；读不到源（已拆台/未装载）就什么都不做。</summary>
@@ -7052,6 +7849,7 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        HideSeekPreview();
         double h = (ControlPanel.ActualHeight > 0 ? ControlPanel.ActualHeight : 60) + 16;
         var board = new Storyboard();
 
@@ -8496,6 +9294,12 @@ public sealed partial class MfStageControl : UserControl
         // 换条第一拍：先把离开那条的播放位置补发出去（播放器还停在旧源上）。
         stage.ReportPlayProgress((string?)e.OldValue, force: true);
         stage.SwitchItem((string?)e.NewValue ?? string.Empty);
+        // PreviewSprite 还没来（启动垫底的老条目就没有这枚 DP）：先按条目 id 试一次磁盘缓存。
+        // 只有 PreviewSprite 为 null 才试，避免拿上一条的 URL 去存到新 id 名下。
+        if (stage.PreviewSprite is null && !string.IsNullOrEmpty((string?)e.NewValue))
+        {
+            stage.PrefetchSeekPreview();
+        }
     }
 
     /// <summary>
@@ -8504,6 +9308,10 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private void SwitchItem(string id)
     {
+        // 换条：原画体积账属于上一条，先清（新的一条若也在原画档，LoadEffectiveSource/AttachBackend 会重探）。
+        // 原画"失败过"的标记按条记，不用清——PickKey 是按 id 比对的。
+        CancelOriginalSizeProbe();
+
         // 合集列表里"播放中"那一行的标记跟着换条走（列表可能还没取回来，遍历是空的也无妨）
         SyncMixCurrent(id);
 
@@ -8976,6 +9784,21 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
+    /// 连播的唯一真值在共享设置；舞台的 _autoPlay 是显示/分支用的镜像。
+    /// 页面缓存、x:Bind 回灌和设置页改动都可能让镜像落后，统一从这里对齐。
+    /// </summary>
+    private void SyncAutoPlayFromSettings()
+    {
+        bool autoPlay = AppSettings().AutoPlay;
+        _autoPlay = autoPlay;
+        if (AutoPlay != autoPlay)
+        {
+            AutoPlay = autoPlay;
+        }
+        SyncAutoPlayToggle();
+    }
+
+    /// <summary>
     /// 把开关的勾与 <see cref="_autoPlay"/> 对齐。构造函数收尾也要调一次：
     /// 依赖属性是 x:Bind 装的，可能比开关本身先到位，那一下开关还没建出来，只能等树建好再补。
     /// </summary>
@@ -9088,6 +9911,13 @@ public sealed partial class MfStageControl : UserControl
         string url = PickUrl();
         SeedStartPosition(url);
         Load(url);
+
+        // 换条就落在原画档（设置里选的就是原画）：体积要跟着探，别等用户再点一次菜单。
+        // 按档位表认 url（Load 对同一地址会早退，_playing 这时还没更新，不能问 CurrentQualityKey）。
+        if (IsOriginalUrl(url))
+        {
+            ProbeOriginalSize(url);
+        }
     }
 
     /// <summary>
@@ -9144,6 +9974,11 @@ public sealed partial class MfStageControl : UserControl
     /// 这条视频该用哪一档：选中的档命中就是它；没有那一档就按设置退到这条视频的端点——
     /// 「优先更低」取这条视频**最低**那一档、「优先更高」取**最高**那一档；
     /// 这条视频没有档位数据时给空串，表示就用 feed 下发的那条。（档位键见 <see cref="QualityTiers"/>。）
+    ///
+    /// 原画（<see cref="VideoQuality.OriginalKey"/>）是特殊档：它不在 <c>bit_rate[]</c> 里，而是
+    /// 原始上传文件。选中原画而这条没有原画（没 uri / 本会话已失败）时，退到**最高数字档**，
+    /// 不按「优先更低」掉到 540P；反过来，数字档缺失时的端点退让只在数字档里挑，
+    /// 免得"优先更高"把一条没打算看原画的视频推到几十倍流量上。
     /// </summary>
     private string PickKey()
     {
@@ -9159,9 +9994,19 @@ public sealed partial class MfStageControl : UserControl
             return string.Empty;
         }
 
-        if (items.Any(q => q.Key == key))
+        // 本会话里这条视频的原画已经失败过：把它当"没有原画"处理，别再原地重试。
+        // 空串（没记过失败）或换了一条视频都算可用。
+        string itemId = ItemId ?? string.Empty;
+        bool originalUsable = _originalBlockedFor.Length == 0 || _originalBlockedFor != itemId;
+        if (items.Any(q => q.Key == key) && (key != VideoQuality.OriginalKey || originalUsable))
         {
             return key;
+        }
+
+        // 原画缺失 / 失败：退到最高数字档（表已按高度降序，第一枚数字键就是它）
+        if (key == VideoQuality.OriginalKey)
+        {
+            return items.FirstOrDefault(static q => q.Key != VideoQuality.OriginalKey)?.Key ?? string.Empty;
         }
 
         if (!int.TryParse(key, out _))
@@ -9169,10 +10014,17 @@ public sealed partial class MfStageControl : UserControl
             return string.Empty;
         }
 
-        // 表是从高到低排好的：优先更高取头、优先更低取尾
+        // 表是从高到低排好的：优先更高取头、优先更低取尾。原画排在最前但不算数字档，
+        // 端点只在数字档里取——"优先更高"不该替用户把流量抬一个数量级。
+        List<VideoQuality> numeric = [.. items.Where(static q => q.Key != VideoQuality.OriginalKey)];
+        if (numeric.Count == 0)
+        {
+            return string.Empty;
+        }
+
         bool preferHigher = string.Equals(
             AppSettings().QualityFallback, QualityFallbacks.HigherTag, StringComparison.Ordinal);
-        return preferHigher ? items[0].Key : items[^1].Key;
+        return preferHigher ? numeric[0].Key : numeric[^1].Key;
     }
 
     /// <summary>这条视频该播哪条流：<see cref="PickKey"/> 挑出来的那一档；挑不出来就 feed 下发的那条。</summary>
@@ -9301,8 +10153,10 @@ public sealed partial class MfStageControl : UserControl
     private void SwitchTo(string url)
     {
         var session = _player.PlaybackSession;
-        string wasStub = _playing.Length > 0 ? UrlStub(_playing) : string.Empty;
-        bool sameVideo = wasStub.Contains("video_id=", StringComparison.Ordinal) && wasStub == UrlStub(url);
+        // 只比 video_id：转码档在 www.douyin.com、原画在 iesdouyin.com，host/path 都不同，
+        // 但同一条视频的 video_id 是同一个（原画本来就是拿 play_addr.uri 拼出来的）。
+        string? wasId = _playing.Length > 0 ? VideoIdOf(_playing) : null;
+        bool sameVideo = wasId is not null && wasId == VideoIdOf(url);
         double position = session.Position.TotalSeconds;
         double total = session.NaturalDuration.TotalSeconds;
         if (sameVideo && !double.IsNaN(position) && !double.IsNaN(total) && position > 0 && total > 0.5)
@@ -9316,6 +10170,75 @@ public sealed partial class MfStageControl : UserControl
         _pauseNextLoad = sameVideo && session.PlaybackState == MediaPlaybackState.Paused;
         MfLog.Write("app: 切清晰度 " + LabelOf(url));
         Load(url);
+
+        // 切到原画：探一发体积（详情页/下载对话框要用）。探不到不影响播放，只是不摆那行字。
+        // 用户主动切档时给一句回执；体积晚到会再补一句「原画 · 3.8 GB」。
+        if (IsOriginalUrl(url))
+        {
+            ProbeOriginalSize(url);
+            if (!_standby)
+            {
+                Toast("已切换到原画");
+            }
+        }
+    }
+
+    /// <summary>
+    /// 原画体积探测：只发一发 <c>Range: bytes=0-0</c> 读总长，不拉正文。
+    /// 结果按 url 认账（换条/换档/拆台后晚到的旧包一律丢掉），写进 <see cref="_originalSizeText"/> 后刷新详情页。
+    /// </summary>
+    private void ProbeOriginalSize(string url)
+    {
+        _originalSizeCts?.Cancel();
+        _originalSizeCts?.Dispose();
+        _originalSizeCts = null;
+        _originalBytes = 0;
+        _originalSizeUrl = url;
+        _originalSizeText = string.Empty;
+
+        var cts = new CancellationTokenSource();
+        _originalSizeCts = cts;
+        _ = Task.Run(async () =>
+        {
+            long bytes;
+            try
+            {
+                bytes = await MediaProbe.ProbeTotalAsync(url, cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                MfLog.Write("app: 原画体积探测失败 " + ex.GetType().Name + " · " + ex.Message);
+                return;
+            }
+
+            _ui.TryEnqueue(() =>
+            {
+                if (_tornDown || !ReferenceEquals(cts, _originalSizeCts) || cts.IsCancellationRequested
+                    || !string.Equals(_originalSizeUrl, url, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                _originalBytes = bytes;
+                _originalSizeText = bytes > 0 ? ByteSize.Format(bytes) : string.Empty;
+                SyncQualityMenu();
+                if (_sidePage == SidePage.Detail)
+                {
+                    RefreshDetailPage();
+                }
+
+                // 切档那一下先报「已切换到原画」，体积晚到：补一句带体积的，别让用户以为没探到。
+                // 幕外候场页不报——两页乒乓时它会跟着换档，那一声没人看得见还刷屏。
+                if (bytes > 0 && !_standby && IsPlayingOriginal())
+                {
+                    Toast("原画 · " + _originalSizeText);
+                }
+            });
+        }, cts.Token);
     }
 
     /// <summary>
@@ -9328,9 +10251,20 @@ public sealed partial class MfStageControl : UserControl
     {
         IReadOnlyList<VideoQuality> items = Qualities?.Items ?? [];
         string current = CurrentQualityKey();
-        Quality.Available = [.. items.Select(static q => q.Key)];
+        // 本会话已判过原画播不出的这条：菜单那行置灰，别让人点了又原地失败一次。
+        // 失败标记只在"当前页就是这条"时算数——重装页面时 ItemId 可能还没落，不能拿空串去比。
+        string itemId = ItemId ?? string.Empty;
+        bool originalBlocked = itemId.Length > 0 && _originalBlockedFor == itemId;
+        Quality.Available = originalBlocked
+            ? [.. items.Where(static q => q.Key != VideoQuality.OriginalKey).Select(static q => q.Key)]
+            : [.. items.Select(static q => q.Key)];
         Quality.CurrentKey = current;
         Quality.CurrentLabel = items.FirstOrDefault(q => q.Key == current)?.Label ?? "清晰度";
+        // 按钮脸带上原画体积（探到才有）：菜单标题不占位，这一行就是唯一的体积读数。
+        if (current == VideoQuality.OriginalKey && _originalSizeText.Length > 0)
+        {
+            Quality.CurrentLabel += " · " + _originalSizeText;
+        }
 
         if (QualityButton.Flyout is not MenuFlyout menu)
         {
@@ -9349,6 +10283,17 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>这条地址是哪一档（切档那行日志用）：档位表里查一下，查不到就是"默认"那条。</summary>
     private string LabelOf(string url) =>
         (Qualities?.Items ?? []).FirstOrDefault(q => q.Url == url)?.Label ?? "默认";
+
+    /// <summary>这条地址是不是原画档（档位表里认 url；认不出就不是）。</summary>
+    private bool IsOriginalUrl(string url) =>
+        (Qualities?.Items ?? []).FirstOrDefault(q => q.Url == url)?.Key == VideoQuality.OriginalKey;
+
+    /// <summary>
+    /// 播放器正在放/正在装的那条是不是原画。体积显示与失败回退都只认 <see cref="_playing"/>：
+    /// 档位表里的 URL 是取数层拼的原文，而真正下发出去的那条可能被播放器/302 改写，
+    /// 逐字比较个别节点上会不相等。
+    /// </summary>
+    private bool IsPlayingOriginal() => IsOriginalUrl(_playing);
 
     private void OnClearScreenToggled(object sender, RoutedEventArgs e)
     {
@@ -10596,6 +11541,9 @@ public sealed partial class MfStageControl : UserControl
                 ? string.Empty
                 : _videoCodecInfo.Length > 0 ? _videoCodecInfo : "—";
 
+        // 原画体积：只有正在播原画那条、且探测回来了才摆（探测不改变播放，只是这一行字）
+        string originalSize = IsPlayingOriginal() ? _originalSizeText : string.Empty;
+
         // 规格标签与清晰度标签都只认「当前正在播的那条流」：以 _playing 在档位表里认档。
         // 切档换流后 _playing 一变，两枚规格标签与那一排清晰度标签（当前档主题色实底）一起跟着变；
         // 认档与格式化都在 VideoDetailPanel 里，两档舞台共用同一份。
@@ -10607,6 +11555,7 @@ public sealed partial class MfStageControl : UserControl
                 new VideoDetailRow("时长", FormatDuration(DurationMs)),
                 new VideoDetailRow("压缩方式", codec, video && _videoCodecBusy),
                 new VideoDetailRow("音频", _audioInfo),
+                new VideoDetailRow("原画体积", originalSize),
                 new VideoDetailRow("点赞", FormatExact(DiggRaw)),
                 new VideoDetailRow("评论", FormatExact(CommentRaw)),
                 new VideoDetailRow("收藏", FormatExact(CollectRaw)),
@@ -15267,6 +16216,20 @@ public sealed partial class MfStageControl : UserControl
     private DateTimeOffset _shareTargetsAt;
     private string _shareTargetsError = string.Empty;
 
+    /// <summary>分享列表一页多少行（划到底再续下一批，跟官网一样动态加载）。</summary>
+    private const int SharePageSize = 15;
+
+    /// <summary>面板当前挂出去的那批行；每次开面板先只摆一页，滚到底再追。</summary>
+    private readonly ObservableCollection<ViewModels.ShareTargetRow> _shareTargetsView = [];
+
+    /// <summary>当前筛选后的完整名单（搜索时是全量的子集），分页都从这份里取。</summary>
+    private IReadOnlyList<ViewModels.ShareTargetRow> _shareTargetsActive =
+        Array.Empty<ViewModels.ShareTargetRow>();
+
+    private int _shareTargetsShown;
+    private bool _shareMoreBusy;
+    private bool _shareScrollWired;
+
     /// <summary>
     /// 非空 = 这次开分享面板是"分享这条评论"（只给会话列表，链接区照官方 hideShareContent 关掉）。
     /// 点会话发出评论卡（message_type=105），发完或面板关掉就清空。
@@ -15305,17 +16268,31 @@ public sealed partial class MfStageControl : UserControl
 
         ShareFlyoutHeader.Text = commentMode ? "把这条评论发给好友" : _shareHeaderDefault;
         ShareCopyRow.Visibility = commentMode ? Visibility.Collapsed : Visibility.Visible;
-        ShareSystemRow.Visibility = commentMode ? Visibility.Collapsed : Visibility.Visible;
-
+        ShareMoreButton.Visibility = commentMode ? Visibility.Collapsed : Visibility.Visible;
+        // 分享按钮常驻（评论/视频两种模式都要多选后点它才发），链接区才按模式收起。
+        ShareActionBar.Visibility = Visibility.Visible;
+        ShareActionDivider.Visibility = Visibility.Visible;
+        ShareTargetList.SelectedItems.Clear();
+        ShareSelectedButton.IsEnabled = false;
+        _shareTargetsView.Clear();
+        _shareTargetsShown = 0;
+        _shareTargetsActive = Array.Empty<ViewModels.ShareTargetRow>();
+        ShareMoreRow.Visibility = Visibility.Collapsed;
+        ShareMoreRing.IsActive = false;
+        ShareNoMoreRow.Visibility = Visibility.Collapsed;
+        ShareSearchBox.Text = string.Empty;
+        _shareMoreBusy = false;
         ShareTargetList.ItemsSource = null;
         ShareTargetList.Visibility = Visibility.Collapsed;
         ShareTargetStatus.Text = string.Empty;
+        ShareTargetStatus.Visibility = Visibility.Collapsed;
         ShareTargetRing.IsActive = false;
         ShareLoadingRow.Visibility = Visibility.Collapsed;
 
         if (!Douyin.Feed.IsLoggedIn)
         {
             ShareTargetStatus.Text = commentMode ? "登录后可以把这条评论发给朋友" : "登录后可以把视频分享给朋友";
+            ShareTargetStatus.Visibility = Visibility.Visible;
             return;
         }
 
@@ -15329,13 +16306,24 @@ public sealed partial class MfStageControl : UserControl
 
         ShareTargetRing.IsActive = false;
         ShareLoadingRow.Visibility = Visibility.Collapsed;
-        ShareTargetList.ItemsSource = rows;
-        ShareTargetList.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _shareTargetsActive = rows;
+        ShareTargetList.ItemsSource = _shareTargetsView;
+                AppendShareTargetPage(rows);
+                ShareTargetList.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                // Loaded 触发时列表还是 Collapsed，ListView 的模板/内部 ScrollViewer 还没实例化。
+                // 填完首屏并可见后强制模板+布局落地，再挂一次监听；不等下一次打开。
+                if (rows.Count > 0)
+                {
+                    ShareTargetList.ApplyTemplate();
+                    ShareTargetList.UpdateLayout();
+                    WireShareScroll();
+                }
         if (rows.Count == 0)
         {
             ShareTargetStatus.Text = _shareTargetsError.Length > 0
                 ? "朋友列表没读回来：" + _shareTargetsError
                 : "还没有可以分享的会话";
+            ShareTargetStatus.Visibility = Visibility.Visible;
         }
     }
 
@@ -15351,44 +16339,208 @@ public sealed partial class MfStageControl : UserControl
 
     private async Task<IReadOnlyList<ViewModels.ShareTargetRow>> LoadShareTargetsCoreAsync()
     {
+        // 官方面板的数据只吃 spotlight/relation 这一发；IM 会话列表只用来补名字/头像/会话 ticket。
+        ImSharePanel panel;
         try
         {
-            IReadOnlyList<ImConversation> list =
-                await Task.Run(() => Douyin.Feed.ImConversationsAsync(force: false, CancellationToken.None));
-            var rows = list
-                .Where(static c => c.Ticket.Length > 0)
-                .Take(8)
-                .Select(static c => new ViewModels.ShareTargetRow(c))
-                .ToList();
-            _shareTargets = rows;
-            _shareTargetsAt = DateTimeOffset.UtcNow;
-            _shareTargetsError = string.Empty;
-            return rows;
+            panel = await Task.Run(() => Douyin.Feed.ImSharePanelAsync(CancellationToken.None));
         }
         catch (Exception ex)
         {
             _shareTargetsError = ex.GetType().Name + " · " + ex.Message;
-            MfLog.Write("app: 分享会话列表读取失败 " + ex.GetType().Name + " · " + ex.Message);
+            MfLog.Write("app: 分享面板数据读取失败 " + ex.GetType().Name + " · " + ex.Message);
+            _shareTargetsLoading = null;
             return Array.Empty<ViewModels.ShareTargetRow>();
         }
-        finally
+
+        var conversations = new List<ImConversation>();
+        try
         {
-            _shareTargetsLoading = null;
+            conversations.AddRange(await Task.Run(() => Douyin.Feed.ImConversationsAsync(false, CancellationToken.None)));
         }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 分享面板补会话失败 " + ex.GetType().Name + " · " + ex.Message);
+        }
+
+        IReadOnlyList<string> wantSecs = ViewModels.SharePanelComposer.WantedSecUids(panel);
+        IReadOnlyDictionary<string, ImContact> contacts;
+        try
+        {
+            contacts = await Task.Run(() => Douyin.Feed.ImUsersAsync(wantSecs, CancellationToken.None));
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 分享面板补资料失败 " + ex.GetType().Name + " · " + ex.Message);
+            contacts = Douyin.Feed.ImCachedUsers(wantSecs);
+        }
+
+        var rows = ViewModels.SharePanelComposer.Build(panel, conversations, contacts).ToList();
+        _shareTargets = rows;
+        _shareTargetsAt = DateTimeOffset.UtcNow;
+        _shareTargetsError = string.Empty;
+        _shareTargetsLoading = null;
+        return rows;
     }
 
-    /// <summary>
-    /// 点会话发一张卡：带评论 = 评论卡（message_type=105，正文形状照接收侧实录拼），否则 = 视频卡（8）。
-    /// 两族的发送链是同一条 message/send，差别只在 card 上有没有 Comment。
-    /// </summary>
-    private async void OnShareTargetClick(object sender, ItemClickEventArgs e)
+        /// <summary>先摆一页；滚到底再 <see cref="LoadMoreShareTargetsAsync"/> 追下一页。</summary>
+    private void AppendShareTargetPage(IReadOnlyList<ViewModels.ShareTargetRow> all)
     {
-        if (_tornDown || e.ClickedItem is not ViewModels.ShareTargetRow row)
+        int next = Math.Min(_shareTargetsShown + SharePageSize, all.Count);
+        for (; _shareTargetsShown < next; _shareTargetsShown++)
+        {
+            _shareTargetsView.Add(all[_shareTargetsShown]);
+        }
+
+        // 全部装完就露出“暂时没有更多了”（与官网一致）；还有下一页时先收着。
+        ShareNoMoreRow.Visibility = all.Count > 0 && _shareTargetsShown >= all.Count
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    /// <summary>列表模板落地后挂 ScrollViewer 监听（模板没落地时直接跳过，由上面填完首屏后再挂）。</summary>
+        private void OnShareTargetListLoaded(object sender, RoutedEventArgs e) => WireShareScroll();
+
+        private void WireShareScroll()
+        {
+            if (_shareScrollWired || _tornDown)
+            {
+                return;
+            }
+
+            ScrollViewer? viewer = FindDescendant<ScrollViewer>(ShareTargetList);
+            if (viewer is null)
+            {
+                return;
+            }
+
+            _shareScrollWired = true;
+            viewer.ViewChanged += OnShareTargetListScrolled;
+        }
+
+    private async void OnShareTargetListScrolled(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (e.IsIntermediate || sender is not ScrollViewer viewer || _shareMoreBusy
+            || _shareTargetsShown >= _shareTargetsActive.Count)
         {
             return;
         }
 
-        ShareFlyout.Hide();
+        // 离底还有 80px 就提前接下一批，滚到底时已经铺好（官网也是这个手感）。
+        if (viewer.ScrollableHeight - (viewer.VerticalOffset + viewer.ViewportHeight) > 80)
+        {
+            return;
+        }
+
+        await LoadMoreShareTargetsAsync();
+    }
+
+    private async Task LoadMoreShareTargetsAsync()
+    {
+        if (_shareMoreBusy || _shareTargetsShown >= _shareTargetsActive.Count)
+        {
+            return;
+        }
+
+        _shareMoreBusy = true;
+        ShareMoreRing.IsActive = true;
+        ShareMoreRow.Visibility = Visibility.Visible;
+        ShareNoMoreRow.Visibility = Visibility.Collapsed;
+        try
+        {
+            // 给加载行一拍可见的时间；本机列表是内存里的，下一批几乎立刻到。
+            await Task.Delay(160);
+            if (!_tornDown)
+            {
+                AppendShareTargetPage(_shareTargetsActive);
+            }
+        }
+        finally
+        {
+            ShareMoreRing.IsActive = false;
+            ShareMoreRow.Visibility = Visibility.Collapsed;
+            _shareMoreBusy = false;
+        }
+    }
+
+    /// <summary>搜索框：按显示名过滤（备注名优先的那枚就是 <see cref="ViewModels.ShareTargetRow.Name"/>）。</summary>
+    private void OnShareSearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput)
+        {
+            return;
+        }
+
+        string query = sender.Text.Trim();
+        IReadOnlyList<ViewModels.ShareTargetRow> source = query.Length == 0
+            ? _shareTargets
+            : _shareTargets
+                .Where(r => r.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        _shareTargetsActive = source;
+        _shareTargetsView.Clear();
+        ShareTargetList.SelectedItems.Clear();
+        ShareSelectedButton.IsEnabled = false;
+        _shareTargetsShown = 0;
+        ShareMoreRow.Visibility = Visibility.Collapsed;
+        ShareMoreRing.IsActive = false;
+        ShareNoMoreRow.Visibility = Visibility.Collapsed;
+        AppendShareTargetPage(source);
+        ShareTargetList.Visibility = source.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ShareTargetStatus.Text = source.Count == 0 ? "没有找到相关好友" : string.Empty;
+        ShareTargetStatus.Visibility = source.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static T? FindDescendant<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+            {
+                return match;
+            }
+
+            if (FindDescendant<T>(child) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>多选状态变化：没选人时分享按钮置灰，选了一个以上才接。</summary>
+    private void OnShareTargetSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        ShareSelectedButton.IsEnabled = ShareTargetList.SelectedItems.Count > 0;
+    }
+
+    /// <summary>
+    /// 左下「分享」：把当前选中的好友一次发一张卡。带评论 = 评论卡（105），否则 = 视频卡（8）；
+    /// 每个好友都先走 609 换/续会话 ticket，再走同一条 message/send。逐条发，失败只影响那一条。
+    /// </summary>
+    private async void OnShareSelectedClick(object sender, RoutedEventArgs e)
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        List<ViewModels.ShareTargetRow> rows = ShareTargetList.SelectedItems
+            .OfType<ViewModels.ShareTargetRow>()
+            .ToList();
+        if (rows.Count == 0)
+        {
+            Toast("先选择要分享的好友");
+            return;
+        }
+
         CommentShare? comment = _pendingCommentShare;
         _pendingCommentShare = null;
         if (!TryShareLink(out _) && comment is null)
@@ -15396,6 +16548,7 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        ShareFlyout.Hide();
         var card = new ShareCard(
             ItemId ?? string.Empty,
             ShareTitle(),
@@ -15405,31 +16558,90 @@ public sealed partial class MfStageControl : UserControl
             AuthorId ?? string.Empty,
             Avatar ?? string.Empty,
             comment);
-        ToastBusy("正在分享给 " + row.Name);
-        try
+        ToastBusy(rows.Count == 1 ? "正在分享给 " + rows[0].Name + "…" : "正在分享给 " + rows.Count + " 位好友…");
+
+        int okCount = 0;
+        var failed = new List<string>();
+        foreach (ViewModels.ShareTargetRow row in rows)
         {
-            var (ok, _, note) = await Douyin.Feed.ImSendShareAsync(
-                row.Conversation, card, CancellationToken.None);
             if (_tornDown)
             {
                 return;
             }
 
-            if (ok)
+            ImConversation? conversation = await OpenShareConversationAsync(row);
+            if (conversation is null)
             {
-                // 热力图的“转发”那格：发到会话这一下算一次（视频卡、评论卡都算）。
-                UsageStore.AddShare();
+                failed.Add(row.Name);
+                continue;
             }
 
-            Toast(ok ? "已分享给 " + row.Name + ShareNoteTail(note) : "分享失败：" + note);
+            try
+            {
+                var (ok, _, note) = await Douyin.Feed.ImSendShareAsync(
+                    conversation, card, CancellationToken.None);
+                if (_tornDown)
+                {
+                    return;
+                }
+
+                if (ok)
+                {
+                    okCount++;
+                    UsageStore.AddShare();
+                }
+                else
+                {
+                    failed.Add(row.Name + ShareNoteTail(note));
+                }
+            }
+            catch (Exception ex)
+            {
+                MfLog.Write("app: 分享给 " + row.Name + " 失败 " + ex.GetType().Name + " · " + ex.Message);
+                failed.Add(row.Name);
+            }
+        }
+
+        ShareTargetList.SelectedItems.Clear();
+        ShareSelectedButton.IsEnabled = false;
+        if (failed.Count == 0)
+        {
+            Toast(rows.Count == 1 ? "已分享给 " + rows[0].Name : "已分享给 " + okCount + " 位好友");
+        }
+        else
+        {
+            Toast("分享完成：成功 " + okCount + " 位，失败 " + failed.Count + " 位（" + failed[0] + "）");
+        }
+    }
+
+    /// <summary>分享前给这一行换/续会话 ticket：群走已有会话，单聊先走 609（已有也刷新）。</summary>
+    private async Task<ImConversation?> OpenShareConversationAsync(ViewModels.ShareTargetRow row)
+    {
+        ImConversation? conversation = row.Conversation;
+        if (conversation is not null && conversation.Type == 2)
+        {
+            return conversation;
+        }
+
+        try
+        {
+            ImConversation? opened = await Douyin.Feed.ImConversationWithUserAsync(
+                row.Uid, row.SecUid, row.UserShortId, CancellationToken.None);
+            if (opened is not null)
+            {
+                return opened;
+            }
+        }
+        catch (TaskCanceledException)
+        {
+            MfLog.Write("app: 分享打开会话超时 " + row.Uid);
         }
         catch (Exception ex)
         {
-            if (!_tornDown)
-            {
-                Toast("分享失败：" + ex.Message);
-            }
+            MfLog.Write("app: 分享打开会话失败 " + row.Uid + " · " + ex.GetType().Name + " · " + ex.Message);
         }
+
+        return conversation;
     }
 
     /// <summary>面板关掉没发：评论模式退出，下次打开回到视频分享。</summary>
@@ -15495,29 +16707,73 @@ public sealed partial class MfStageControl : UserControl
         CopyShareLink();
     }
 
-    /// <summary>复制站点拼出来的视频链接（分享面板与右键菜单共用）。</summary>
-    private void CopyShareLink()
+    /// <summary>「更多」菜单：复制视频源地址（走抖音官方 web_shorten 换短链，失败回退长链）。</summary>
+    private void OnShareCopyVideoSourceClick(object sender, RoutedEventArgs e)
     {
-        if (!TryShareLink(out string link))
+        ShareFlyout.Hide();
+        CopyShareLink();
+    }
+
+    /// <summary>「更多」菜单：复制这条作品的 BGM 直链（music.play_url）。</summary>
+    private void OnShareCopyMusicUrlClick(object sender, RoutedEventArgs e)
+    {
+        ShareFlyout.Hide();
+        string music = Music ?? string.Empty;
+        if (music.Length == 0)
+        {
+            Toast("这条没有音乐地址");
+            return;
+        }
+
+        CopyText(music);
+        Toast("音乐地址已复制：" + music);
+    }
+
+    /// <summary>复制视频链接：先走官网 copy_link 同一条 web_shorten；失败才回退规范长链。</summary>
+    private void CopyShareLink() => _ = CopyShareLinkAsync();
+
+    private async Task CopyShareLinkAsync()
+    {
+        if (!TryShareLink(out string fallback))
         {
             return;
         }
 
-        Windows.ApplicationModel.DataTransfer.DataPackage pkg = new();
-        pkg.SetText(link);
-        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
+        string id = ItemId ?? string.Empty;
+        string link = fallback;
+        if (id.Length > 0)
+        {
+            ToastBusy("正在生成分享链接");
+            (string shortUrl, string note) = await Douyin.Feed.ShortLinkAsync(id, CancellationToken.None);
+            if (_tornDown)
+            {
+                return;
+            }
+
+            if (shortUrl.Length > 0)
+            {
+                link = shortUrl;
+            }
+            else
+            {
+                MfLog.Write("app: 复制链接短链生成失败，回退长链 · " + note);
+            }
+        }
+
+        CopyText(link);
         Toast("分享链接已复制：" + link);
     }
 
-    private void OnShareSystemClick(object sender, RoutedEventArgs e)
+    private static void CopyText(string text)
     {
-        ShareFlyout.Hide();
-        _ = OpenSystemShareAsync();
+        Windows.ApplicationModel.DataTransfer.DataPackage pkg = new();
+        pkg.SetText(text);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
     }
 
     /// <summary>
     /// Windows 系统分享（分享面板与右键菜单共用）：先把视频 id 换成官网同款
-    /// <c>v.douyin.com</c> 短链，失败才回退规范长链；分享面板里的「复制链接」仍用长链。
+    /// <c>v.douyin.com</c> 短链，失败才回退规范长链；复制链接走同一条 web_shorten。
     /// </summary>
     private async Task OpenSystemShareAsync()
     {

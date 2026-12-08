@@ -83,6 +83,7 @@ public sealed partial class DownloadDialogViewModel : ObservableObject
     /// <param name="title">正文；空则用 <paramref name="fallback"/>（作者名）起名。</param>
     /// <param name="tail">文件名尾巴（视频 id），防重名。</param>
     /// <param name="rememberedFolder">上次存过的文件夹；空则退到系统「视频」目录。</param>
+    /// <param name="originalBytes">原画那条流的总长（已探测时给，0 = 没探到，小字改报「体积可能非常大」）。</param>
     public static DownloadDialogViewModel ForVideo(
         VideoQualitySet? qualities,
         string playingUrl,
@@ -91,7 +92,8 @@ public sealed partial class DownloadDialogViewModel : ObservableObject
         string? title,
         string? fallback,
         string? tail,
-        string? rememberedFolder)
+        string? rememberedFolder,
+        long originalBytes = 0)
     {
         string url = playingUrl.Length > 0 ? playingUrl : sourceUrl ?? string.Empty;
         var vm = new DownloadDialogViewModel(
@@ -109,7 +111,12 @@ public sealed partial class DownloadDialogViewModel : ObservableObject
             }
 
             vm.Options.Add(new DownloadQualityOption(
-                tier.Key, tier.Label, tier.Url, DetailOf(tier.Width, tier.Height, tier.BitRate, durationMs)));
+                tier.Key,
+                tier.Label,
+                tier.Url,
+                tier.Key == VideoQuality.OriginalKey
+                    ? OriginalDetail(originalBytes)
+                    : DetailOf(tier.Width, tier.Height, tier.BitRate, durationMs)));
         }
 
         int current = -1;
@@ -129,9 +136,26 @@ public sealed partial class DownloadDialogViewModel : ObservableObject
             current = vm.Options.Count - 1;
         }
 
+        // 没命中"正在播"时别默认落到第 0 项——原画排在最前，那等于把"下载"默认指到几 GB 的原片上。
+        if (current < 0)
+        {
+            for (int i = 0; i < vm.Options.Count; i++)
+            {
+                if (vm.Options[i].Key != VideoQuality.OriginalKey)
+                {
+                    current = i;
+                    break;
+                }
+            }
+        }
+
         vm.SelectedIndex = current >= 0 ? current : 0;
         return vm;
     }
+
+    /// <summary>原画那一档的小字：明说它是原始上传文件；探到总长就报出来，否则只提醒可能很大。</summary>
+    private static string OriginalDetail(long bytes) =>
+        bytes > 0 ? "原始上传文件 · " + ByteSize.Format(bytes) : "原始上传文件 · 体积可能非常大";
 
     /// <summary>
     /// 图文帖：<c>Play</c> 是 <c>imagepost://url1|url2…</c>，没有清晰度档位可挑，也不存在「哪一档」的问题；

@@ -274,10 +274,12 @@
                                         Maximum="{x:Bind ViewModel.AppSettingsVM.DefaultQualityMaxIndex}"
                                         Value="{x:Bind ViewModel.AppSettingsVM.DefaultQualityIndex, Mode=TwoWay}" />
                                 <!-- 刻度：Fluent 的 Slider 模板不画 TickPlacement（WinUI 3 那套模板里根本没有刻度那一层，
-                                     设了 TickFrequency 也是白设），所以自己摆一排——五格等宽、每格正中一枚 2×4 小竖线。
-                                     等宽排法不去赌拇指内缩多少，Win / Skia 两档同一份 markup 都对得上格子。 -->
+                                     设了 TickFrequency 也是白设），所以自己摆一排——六格等宽、每格正中一枚 2×4 小竖线。
+                                     等宽排法不去赌拇指内缩多少，Win / Skia 两档同一份 markup 都对得上格子。
+                                     末格是「原画」（原始上传文件），默认档仍是 2160P，不会自动落到它身上。 -->
                                 <Grid Height="4" Margin="0,-5,0,0">
                                     <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="*" />
@@ -304,10 +306,14 @@
                                             Width="2" Height="4" CornerRadius="1"
                                             HorizontalAlignment="Center"
                                             Background="{ThemeResource TextFillColorTertiaryBrush}" />
+                                    <Border Grid.Column="5"
+                                            Width="2" Height="4" CornerRadius="1"
+                                            HorizontalAlignment="Center"
+                                            Background="{ThemeResource TextFillColorTertiaryBrush}" />
                                 </Grid>
                             </StackPanel>
                             <!-- 值的出处与滑杆同一个（QualityKey）：面板里换档，这行字当场跟着变 -->
-                            <TextBlock Width="68"
+                            <TextBlock Width="88"
                                        TextAlignment="Right"
                                        VerticalAlignment="Center"
                                        Text="{x:Bind ViewModel.AppSettingsVM.DefaultQualityLabel, Mode=OneWay}" />

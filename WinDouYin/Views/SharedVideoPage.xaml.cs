@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Navigation;
 using Windows.Foundation;
 using WinDouYin.Contracts;
+using WinDouYin.Controls;
 using WinDouYin.Service;
 
 namespace WinDouYin.Views;
@@ -1073,25 +1074,6 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         ParkBack(1);
     }
 
-    /// <summary>把来源上下文交给两张舞台，native 后端会跳过当前条并预计算邻居。</summary>
-    private void PushPlaybackContext()
-    {
-        List<Controls.CropWorkCandidate> candidates = [];
-        foreach (SharedVideoRef reference in _context)
-        {
-            if (reference.VideoId.Length == 0
-                || !_cache.TryGetValue(reference.VideoId, out VideoEntry? entry)
-                || entry.CropShadowUrl.Length == 0)
-            {
-                continue;
-            }
-            candidates.Add(new Controls.CropWorkCandidate(
-                entry.Id, entry.CropShadowUrl, entry.Width, entry.Height));
-        }
-        _frontStage.SetPlaybackContext(candidates);
-        _backStage.SetPlaybackContext(candidates);
-    }
-
     /// <summary>把一条视频交给标准舞台页。</summary>
     private void BindStage(VideoPage stage, VideoEntry video, SharedReviewArgs? review, bool standby)
     {
@@ -1108,6 +1090,34 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         {
             stage.SetPinnedComment(review.CommentId, review.Author, review.Text, review.ImageUrl, review.AuthorSecUid);
         }
+    }
+
+    /// <summary>
+    /// 标准视频页维护的上下文：只把已经取到详情的条目交给播放器做 B2
+    /// 识别；没取到 ShadowUrl 的格子不编造地址。
+    /// </summary>
+    private IReadOnlyList<CropCandidate> BuildPlaybackContext()
+    {
+        List<CropCandidate> candidates = [];
+        foreach (SharedVideoRef reference in _context)
+        {
+            if (reference.VideoId.Length == 0
+                || !_cache.TryGetValue(reference.VideoId, out VideoEntry? entry)
+                || entry.CropShadowUrl.Length == 0)
+            {
+                continue;
+            }
+            candidates.Add(new CropCandidate(
+                entry.Id, entry.CropShadowUrl, entry.Width, entry.Height));
+        }
+        return candidates;
+    }
+
+    private void PushPlaybackContext()
+    {
+        IReadOnlyList<CropCandidate> context = BuildPlaybackContext();
+        _frontStage.SetPlaybackContext(context);
+        _backStage.SetPlaybackContext(context);
     }
 
     /// <summary>换台动效：旧页朝方向反侧滑出，新页从方向侧滑入，中途露 12px 舞台底色。</summary>

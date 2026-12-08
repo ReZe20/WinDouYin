@@ -188,6 +188,8 @@ public sealed partial class NativePlayer : IDisposable
         return swapChain;
     }
 
+    private string _lastRenderError = string.Empty;
+
     public bool Render()
     {
         if (_handle == IntPtr.Zero)
@@ -195,7 +197,21 @@ public sealed partial class NativePlayer : IDisposable
             return false;
         }
         int rc = NativePlayerApi.wdy_player_render(_handle);
-        return rc == 0;
+        if (rc == 0)
+        {
+            _lastRenderError = string.Empty;
+            return true;
+        }
+        // 以前这里把失败直接吞掉：D3D11/解码错误只会让画面停在最后一帧，
+        // 日志里什么也没有。把第一条错误抬到 mf.log，后续同类错误不刷屏。
+        string error = LastError();
+        if (!string.Equals(error, _lastRenderError, StringComparison.Ordinal))
+        {
+            _lastRenderError = error;
+            MfLog.Write("native-player: render failed · " +
+                (error.Length == 0 ? $"rc={rc}" : error));
+        }
+        return false;
     }
 
     public void Resize(uint width, uint height, float scaleX, float scaleY)

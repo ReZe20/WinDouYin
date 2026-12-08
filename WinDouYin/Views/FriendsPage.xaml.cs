@@ -1,5 +1,6 @@
-﻿
+
 using WinDouYin.Contracts;
+using WinDouYin.Controls;
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -164,19 +165,11 @@ public sealed partial class FriendsPage : Page
         item.Id, item.PlayUrl, item.CoverUrl, item.Width, item.Height,
         item.Author, item.Desc, item.Avatar, RelativeTime.Format(item.CreateTime),
         item.Digg, item.Comment, item.Collect, item.Share, item.Qualities, item.Music,
-        FriendRecommender: item.FriendRecommender, MusicId: item.MusicId, MusicCover: item.MusicCover);
+        FriendRecommender: item.FriendRecommender, MusicId: item.MusicId, MusicCover: item.MusicCover,
+        PreviewSprite: item.PreviewSprite);
 
     private static bool IsShowing(VideoPage page, VideoItem item) =>
         string.Equals(page.ItemId, item.Id, StringComparison.Ordinal);
-
-    /// <summary>把当前条前后各两条交给 native 后端预计算裁剪；页面不另开 worker。</summary>
-    private void PushPlaybackContext()
-    {
-        IReadOnlyList<Controls.CropWorkCandidate> context =
-            VideoPage.BuildPlaybackContext(2, ViewModel.ItemAt, ToEntry);
-        _front.SetPlaybackContext(context);
-        _back.SetPlaybackContext(context);
-    }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
@@ -316,7 +309,6 @@ public sealed partial class FriendsPage : Page
 
             _direction = 1;
             Advance();
-            PushPlaybackContext();
         });
     }
 
@@ -353,9 +345,16 @@ public sealed partial class FriendsPage : Page
 
         // 刻度条跟着账面索引走：拖拽落位那一路（_suppressAdvance）也发这一发，不然亮的是上一条。
         UpdatePlaylistRail();
-
         Advance();
         PushPlaybackContext();
+    }
+
+    private void PushPlaybackContext()
+    {
+        IReadOnlyList<CropCandidate> context =
+            VideoPage.BuildPlaybackContext(2, ViewModel.ItemAt, ToEntry);
+        _front.SetPlaybackContext(context);
+        _back.SetPlaybackContext(context);
     }
 
     /// <summary>右缘那列播放列表刻度条的账：这一组共几条、当下在放第几条，杠上的短名取那条的作者，

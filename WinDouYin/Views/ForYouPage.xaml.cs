@@ -1,4 +1,4 @@
-﻿
+
 using WinDouYin.Contracts;
 using WinDouYin.Controls;
 using WinDouYin.Service;
@@ -426,19 +426,10 @@ public sealed partial class ForYouPage : Page
         item.AuthorId, item.SecUid, item.FriendRecommender,
         MusicId: item.MusicId, MusicCover: item.MusicCover,
         MixId: item.MixId, MixName: item.MixName, MixEpisode: item.MixEpisode, MixTotal: item.MixTotal,
-        DurationMs: item.DurationMs);
+        DurationMs: item.DurationMs, PreviewSprite: item.PreviewSprite);
 
     private static bool IsShowing(VideoPage page, VideoItem item) =>
         string.Equals(page.ItemId, item.Id, StringComparison.Ordinal);
-
-    /// <summary>把当前条前后各两条交给 native 后端预计算裁剪；页面不另开 worker。</summary>
-    private void PushPlaybackContext()
-    {
-        IReadOnlyList<Controls.CropWorkCandidate> context =
-            VideoPage.BuildPlaybackContext(2, ViewModel.ItemAt, ToEntry);
-        _front.SetPlaybackContext(context);
-        _back.SetPlaybackContext(context);
-    }
 
     /// <summary>
     /// 离场：松开两页的播放源，并把拖拽/换台动效收干净。
@@ -552,7 +543,6 @@ public sealed partial class ForYouPage : Page
 
             _direction = 1;
             Advance();
-            PushPlaybackContext();
         });
     }
 
@@ -577,6 +567,7 @@ public sealed partial class ForYouPage : Page
 
         // 刻度条对齐首条账
         UpdatePlaylistRail();
+        PushPlaybackContext();
 
         // 进页把键盘交给场上那页：焦点落在 VideoPage 上，方向键才会经过它的 PreviewKeyDown。
         // 等布局这一拍过去再点（导航当口页面还没量过，Focus 会落空）。
@@ -620,9 +611,16 @@ public sealed partial class ForYouPage : Page
 
         // 刻度条跟着账面索引走：拖拽落位那一路（_suppressAdvance）也发这一发，不然亮的是上一条。
         UpdatePlaylistRail();
-
         Advance();
         PushPlaybackContext();
+    }
+
+    private void PushPlaybackContext()
+    {
+        IReadOnlyList<CropCandidate> context =
+            VideoPage.BuildPlaybackContext(2, ViewModel.ItemAt, ToEntry);
+        _front.SetPlaybackContext(context);
+        _back.SetPlaybackContext(context);
     }
 
     /// <summary>右缘那列播放列表刻度条的账：这一组共几条、当下在放第几条，杠上的短名取那条的作者，

@@ -1,4 +1,4 @@
-﻿#if !HAS_UNO
+#if !HAS_UNO
 using System;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
@@ -17,6 +17,14 @@ namespace WinDouYin.Controls;
 /// </summary>
 public sealed partial class NativePlayerPresenter : Grid, IDisposable
 {
+    public readonly record struct B2LiteContentRect(
+        uint X,
+        uint Y,
+        uint Width,
+        uint Height,
+        uint SourceWidth,
+        uint SourceHeight);
+
     private readonly SwapChainPanel _panel = new()
     {
         HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -68,6 +76,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
 
     public event Action? Rendered;
     public event Action? ContentRectChanged;
+    public event Action<B2LiteContentRect>? B2LiteContentRectComputed;
     public event Action<string>? Failed;
     public event Action? FirstFrame;
     public event Action? Ended;
@@ -169,6 +178,10 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
 
     /// <summary>打开（含网络 demux）在播放线程进行；UI 线程只挂交换链。</summary>
     public bool IsOpening => _opening;
+
+    /// <summary>Current open generation; stale Rendered callbacks must not
+    /// start a B2 scan for the new video.</summary>
+    public long OpenGeneration => Volatile.Read(ref _generation);
 
     public void Open(string path)
     {
@@ -362,11 +375,15 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         ulong frames,
         byte[]? luma,
         uint lumaWidth,
-        uint lumaHeight)
+        uint lumaHeight,
+        byte[]? rowBright = null,
+        byte[]? colBright = null)
     {
         ulong[] rows = (ulong[])rowCounts.Clone();
         ulong[] columns = (ulong[])columnCounts.Clone();
         byte[]? lumaCopy = luma is null ? null : (byte[])luma.Clone();
+        byte[]? rowBrightCopy = rowBright is null ? null : (byte[])rowBright.Clone();
+        byte[]? colBrightCopy = colBright is null ? null : (byte[])colBright.Clone();
         long generation = Volatile.Read(ref _generation);
         _commands.Add(() =>
         {
@@ -379,9 +396,36 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             if (_player is { } applied
                 && applied.TryGetContentRect(out uint x, out uint y, out uint width, out uint height))
             {
-                // Rust 已经算好并应用了；这里把矩形再走一次 SetContentRect 的
-                // 队列语义，保证它会在换源/重建后重新落到当前 presenter。
-                SetContentRect(x, y, width, height);
+                uint targetWidth = applied.VideoWidth > 0 ? (uint)applied.VideoWidth : sourceWidth;
+                uint targetHeight = applied.VideoHeight > 0 ? (uint)applied.VideoHeight : sourceHeight;
+                if (rowBrightCopy is { Length: > 0 } rowMask
+                    && colBrightCopy is { Length: > 0 } colMask
+                    // Rust 返回的 rect 已按主视频分辨率缩放，而 row/col mask 是
+                    // shadow 网格；必须用当前视频尺寸映射，不能改用 activity 的
+                    // shadow 尺寸（720P 时 shadow 是 576x1030、主视频是 720x1288）。
+                    && B2LiteEdgeRefine.Refine(x, y, width, height, rowMask, colMask,
+                        targetWidth, targetHeight) is { } refined)
+                {
+                    MfLog.Write(
+                        $"b2-edge: refine {width}x{height}+{x}+{y} → " +
+                        $"{refined.Width}x{refined.Height}+{refined.X}+{refined.Y}");
+                    SetContentRect(refined.X, refined.Y, refined.Width, refined.Height);
+                    B2LiteContentRectComputed?.Invoke(new B2LiteContentRect(
+                        refined.X, refined.Y, refined.Width, refined.Height,
+                        targetWidth, targetHeight));
+                }
+                else
+                {
+                    if (rowBrightCopy is not null || colBrightCopy is not null)
+                    {
+                        MfLog.Write($"b2-edge: no refine · masks {rowBrightCopy?.Length}/{colBrightCopy?.Length}");
+                    }
+                    // Rust 已经算好并应用了；这里把矩形再走一次 SetContentRect 的
+                    // 队列语义，保证它会在换源/重建后重新落到当前 presenter。
+                    SetContentRect(x, y, width, height);
+                    B2LiteContentRectComputed?.Invoke(new B2LiteContentRect(
+                        x, y, width, height, targetWidth, targetHeight));
+                }
             }
         });
     }
@@ -521,8 +565,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
                         _frameCount++;
                         if (_frameCount % 120 == 0)
                         {
-                            MfLog.Write($"native-presenter: tick {_frameCount} · pos {_snapshotPosition:F2}s · frame {_snapshotHasFrame}"
-                                + $" · paused {player.IsPaused}");
+                            MfLog.Write($"native-presenter: tick {_frameCount} · pos {_snapshotPosition:F2}s · frame {_snapshotHasFrame}");
                         }
                         if (!_firstFrameNotified && _snapshotHasFrame)
                         {
@@ -548,10 +591,11 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
                         ReportWorkerError(ex);
                     }
                 }
-                // 不能再叠 Thread.Sleep(4)：Windows 默认 15.6ms 时钟粒度会让
-                                // render 循环变成 30Hz 上下抖动，30fps 片源也会一帧一停。
-                                // TryTake 已经有 5ms 等待，足够让出 CPU；帧同步由时间戳门控。
-                            }
+                // 不要再叠加 Thread.Sleep(4)：BlockingCollection.TryTake 的
+                // 5ms 超时在 Windows 默认 15.6ms 时钟粒度下已经实际等待
+                // ~15.6ms；再睡 4ms 会把渲染循环压到 ~31Hz，60fps 片源
+                // 只能出 ~32 帧/秒（表现为 0.5x 慢放）。
+            }
         }
         finally
         {

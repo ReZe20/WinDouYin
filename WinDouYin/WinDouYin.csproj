@@ -417,16 +417,15 @@
         </Target>
 
         <!-- P4.5b: 有已构建的 C++ NVDEC worker 时随应用输出；源文件由 tools/nvdec-worker/build.bat 生成。 -->
-                <Target Name="CopyB2LiteNvdecWorker" AfterTargets="Build"
-                        Condition="Exists('$(MSBuildProjectDirectory)/../tools/nvdec-worker/b2_lite_nvdec_worker.exe')">
-                  <Copy SourceFiles="$(MSBuildProjectDirectory)/../tools/nvdec-worker/b2_lite_nvdec_worker.exe"
-                        DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
-                </Target>
-
-                <!-- D3D11 max-union 裁剪分析器：Rust example 构建后随应用输出。 -->
-                <Target Name="CopyD3d11MaxWorker" AfterTargets="Build"
-                        Condition="Exists('$(MSBuildProjectDirectory)/../rust/target/debug/examples/blackbar_max_probe.exe')">
-                  <Copy SourceFiles="$(MSBuildProjectDirectory)/../rust/target/debug/examples/blackbar_max_probe.exe"
-                        DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
-                </Target>
+        <Target Name="CopyB2LiteNvdecWorker" AfterTargets="Build"
+                Condition="Exists('$(MSBuildProjectDirectory)/../tools/nvdec-worker/b2_lite_nvdec_worker.exe')">
+          <Copy SourceFiles="$(MSBuildProjectDirectory)/../tools/nvdec-worker/b2_lite_nvdec_worker.exe"
+                DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+        </Target>
+        <!-- D3D11 max-union 裁剪分析器：Rust example 构建后随应用输出。 -->
+        <Target Name="CopyD3d11MaxWorker" AfterTargets="Build"
+                Condition="Exists('$(MSBuildProjectDirectory)/../rust/target/debug/examples/blackbar_max_probe.exe')">
+          <Copy SourceFiles="$(MSBuildProjectDirectory)/../rust/target/debug/examples/blackbar_max_probe.exe"
+                DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+        </Target>
       </Project>

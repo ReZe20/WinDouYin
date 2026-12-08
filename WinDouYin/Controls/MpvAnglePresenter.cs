@@ -1,4 +1,4 @@
-﻿#if HAS_UNO
+#if HAS_UNO
 using System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -407,6 +407,9 @@ public sealed partial class MpvAnglePresenter : Grid
 
         public event Action<string>? Failed;
 
+        /// <summary>B2-Lite 最终 rect（源坐标）算出并应用后转发给宿主缓存。</summary>
+        public event Action<NativePlayerPresenter.B2LiteContentRect>? B2LiteContentRectComputed;
+
         /// <summary>原生播放核播到尾部时抬一次（连播推进用）。</summary>
         public event Action? NativeEnded;
 
@@ -665,6 +668,8 @@ public sealed partial class MpvAnglePresenter : Grid
                     Rendered?.Invoke();
                 };
                 _nativePresenter.ContentRectChanged += SyncFit;
+                _nativePresenter.B2LiteContentRectComputed +=
+                    rect => B2LiteContentRectComputed?.Invoke(rect);
                 _nativePresenter.FirstFrame += () =>
                 {
                     _nativeLastPresent = true;
@@ -693,12 +698,15 @@ public sealed partial class MpvAnglePresenter : Grid
     /// <summary>P1 原生播放器是否还在后台打开资源。</summary>
     public bool IsOpening => _nativePresenter?.IsOpening == true;
 
-    /// <summary>P1 原生播放器快照。</summary>
-    public bool NativeHasFrame => _nativePresenter?.HasFrame == true;
+        /// <summary>Native open generation; stale Rendered events are ignored.</summary>
+            public long OpenGeneration => _nativePresenter?.OpenGeneration ?? 0;
 
-    public double NativePosition => _nativePresenter?.Position ?? 0.0;
+            /// <summary>P1 原生播放器快照。</summary>
+            public bool NativeHasFrame => _nativePresenter?.HasFrame == true;
 
-    public double NativeDuration => _nativePresenter?.Duration ?? 0.0;
+            public double NativePosition => _nativePresenter?.Position ?? 0.0;
+
+            public double NativeDuration => _nativePresenter?.Duration ?? 0.0;
 
     public int NativeVideoWidth => _nativePresenter?.VideoWidth ?? 0;
 
@@ -730,9 +738,10 @@ public sealed partial class MpvAnglePresenter : Grid
                     luma, lumaWidth, lumaHeight);
 
             public void NativeSetB2LiteCounts(uint sourceWidth, uint sourceHeight, ulong[] rowCounts,
-                ulong[] columnCounts, ulong frames, byte[]? luma, uint lumaWidth, uint lumaHeight) =>
-                _nativePresenter?.SetB2LiteCounts(sourceWidth, sourceHeight, rowCounts, columnCounts,
-                    frames, luma, lumaWidth, lumaHeight);
+                    ulong[] columnCounts, ulong frames, byte[]? luma, uint lumaWidth, uint lumaHeight,
+                    byte[]? rowBright = null, byte[]? colBright = null) =>
+                    _nativePresenter?.SetB2LiteCounts(sourceWidth, sourceHeight, rowCounts, columnCounts,
+                        frames, luma, lumaWidth, lumaHeight, rowBright, colBright);
 
     public void Detach() => DetachCore(waitForRender: true);
 
@@ -1817,31 +1826,20 @@ public sealed partial class MpvAnglePresenter : Grid
             int vw = _fitVideoWidth;
             int vh = _fitVideoHeight;
             if (_nativePresenter is { } native
-                && _nativePresenter.VideoWidth > 0
-                && _nativePresenter.VideoHeight > 0)
-            {
-                vw = _nativePresenter.VideoWidth;
-                vh = _nativePresenter.VideoHeight;
-                // 裁剪后就该让面板收到内容比例：黑边是旧画幅留下的，不是视频本身。
-                // resize 现在会把 source rect 重放到新 VideoProcessor（见
-                // D3d11Renderer::resize），不会再压扁。默认收口；
-                // 设 WDY_NATIVE_CROP_FIT=0 可回到整幅旧画幅。
-                bool fitCrop = !string.Equals(
-                    Environment.GetEnvironmentVariable("WDY_NATIVE_CROP_FIT"),
-                    "0",
-                    StringComparison.OrdinalIgnoreCase);
-                if (fitCrop)
-                {
-                    int cropWidth = _nativePresenter.ContentWidth;
-                    int cropHeight = _nativePresenter.ContentHeight;
-                    if (cropWidth > 0 && cropHeight > 0
-                        && (cropWidth < vw || cropHeight < vh))
+                        && _nativePresenter.VideoWidth > 0
+                        && _nativePresenter.VideoHeight > 0)
                     {
-                        vw = cropWidth;
-                        vh = cropHeight;
+                        vw = _nativePresenter.VideoWidth;
+                        vh = _nativePresenter.VideoHeight;
+                        int cropWidth = _nativePresenter.ContentWidth;
+                        int cropHeight = _nativePresenter.ContentHeight;
+                        if (cropWidth > 0 && cropHeight > 0
+                            && (cropWidth < vw || cropHeight < vh))
+                        {
+                            vw = cropWidth;
+                            vh = cropHeight;
+                        }
                     }
-                }
-            }
             Stretch mode = Stretch;
 
             if (vw <= 0 || vh <= 0 || mode is Stretch.UniformToFill or Stretch.Fill)

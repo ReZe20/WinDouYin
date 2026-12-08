@@ -4,19 +4,6 @@ using System.Linq;
 
 namespace WinDouYin.Controls;
 
-/// <summary>预计算请求的公共形态；B2/NVDEC 与 D3D11 共用。</summary>
-public sealed record CropWorkCandidate(
-    string VideoId,
-    string ShadowUrl,
-    int SourceWidth,
-    int SourceHeight);
-
-public enum CropWorkPriority
-{
-    Next,
-    Background,
-}
-
 #if !HAS_UNO
 /// <summary>
 /// 预计算启动的唯一入口。NativeStageBackend/页面只调用
@@ -26,23 +13,11 @@ public enum CropWorkPriority
 /// </summary>
 public static class CropPrecomputeStartup
 {
-    private static Action<IReadOnlyList<CropWorkCandidate>, CropWorkPriority>? _nvdecEnqueue;
-    private static Action? _nvdecCancel;
-
-    /// <summary>由 NVDEC/B2 宿主注册；D3D11-only 树可以不注册。</summary>
-    public static void RegisterNvdec(
-        Action<IReadOnlyList<CropWorkCandidate>, CropWorkPriority> enqueue,
-        Action? cancel = null)
-    {
-        _nvdecEnqueue = enqueue;
-        _nvdecCancel = cancel;
-    }
-
     public static void Enqueue(
-        IEnumerable<CropWorkCandidate> candidates,
-        CropWorkPriority priority)
+        IEnumerable<CropCandidate> candidates,
+        CropPriority priority)
     {
-        List<CropWorkCandidate> list = candidates.ToList();
+        List<CropCandidate> list = candidates.ToList();
         if (list.Count == 0 || IsCropEngineOff())
         {
             return;
@@ -51,12 +26,10 @@ public static class CropPrecomputeStartup
         if (IsD3d11CropEngine())
         {
             D3d11CropPrecomputeService.Default.Enqueue(list, priority);
-            return;
         }
-
-        if (_nvdecEnqueue is not null)
+        else
         {
-            _nvdecEnqueue(list, priority);
+            CropPrecomputeService.Default.Enqueue(list, priority);
         }
     }
 
@@ -73,7 +46,7 @@ public static class CropPrecomputeStartup
         }
         else
         {
-            _nvdecCancel?.Invoke();
+            CropPrecomputeService.Default.CancelAll();
         }
     }
 
