@@ -42,6 +42,7 @@ public static class CropCacheService
             MfLog.Write($"settings: 枚举裁剪缓存失败 · {ex.GetType().Name} · {ex.Message}");
         }
 
+        JsonCropRegionStore.Default.Clear();
         JsonD3d11CropCacheStore.Default.Clear();
         MpvStageBackend.ClearAutoCropCache();
         MfLog.Write($"settings: 清除视频裁剪缓存 · files={removed}");

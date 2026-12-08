@@ -135,6 +135,17 @@ public sealed class JsonCropRegionStore : ICropRegionStore
         }
     }
 
+    /// <summary>清空内存表；磁盘文件由 <see cref="CropCacheService"/> 统一删除。</summary>
+    public void Clear()
+    {
+        lock (_gate)
+        {
+            _regions.Clear();
+            _lastUsedTicks.Clear();
+            _loaded = true;
+        }
+    }
+
     public void Save(CropRegion region)
     {
         region = region with { AnalyzerVersion = CurrentAnalyzerVersion };
