@@ -1,4 +1,4 @@
-#if HAS_UNO
+﻿#if HAS_UNO
 using System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -1817,20 +1817,31 @@ public sealed partial class MpvAnglePresenter : Grid
             int vw = _fitVideoWidth;
             int vh = _fitVideoHeight;
             if (_nativePresenter is { } native
-                        && _nativePresenter.VideoWidth > 0
-                        && _nativePresenter.VideoHeight > 0)
+                && _nativePresenter.VideoWidth > 0
+                && _nativePresenter.VideoHeight > 0)
+            {
+                vw = _nativePresenter.VideoWidth;
+                vh = _nativePresenter.VideoHeight;
+                // 裁剪后就该让面板收到内容比例：黑边是旧画幅留下的，不是视频本身。
+                // resize 现在会把 source rect 重放到新 VideoProcessor（见
+                // D3d11Renderer::resize），不会再压扁。默认收口；
+                // 设 WDY_NATIVE_CROP_FIT=0 可回到整幅旧画幅。
+                bool fitCrop = !string.Equals(
+                    Environment.GetEnvironmentVariable("WDY_NATIVE_CROP_FIT"),
+                    "0",
+                    StringComparison.OrdinalIgnoreCase);
+                if (fitCrop)
+                {
+                    int cropWidth = _nativePresenter.ContentWidth;
+                    int cropHeight = _nativePresenter.ContentHeight;
+                    if (cropWidth > 0 && cropHeight > 0
+                        && (cropWidth < vw || cropHeight < vh))
                     {
-                        vw = _nativePresenter.VideoWidth;
-                        vh = _nativePresenter.VideoHeight;
-                        int cropWidth = _nativePresenter.ContentWidth;
-                        int cropHeight = _nativePresenter.ContentHeight;
-                        if (cropWidth > 0 && cropHeight > 0
-                            && (cropWidth < vw || cropHeight < vh))
-                        {
-                            vw = cropWidth;
-                            vh = cropHeight;
-                        }
+                        vw = cropWidth;
+                        vh = cropHeight;
                     }
+                }
+            }
             Stretch mode = Stretch;
 
             if (vw <= 0 || vh <= 0 || mode is Stretch.UniformToFill or Stretch.Fill)

@@ -1073,11 +1073,31 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         ParkBack(1);
     }
 
+    /// <summary>把来源上下文交给两张舞台，native 后端会跳过当前条并预计算邻居。</summary>
+    private void PushPlaybackContext()
+    {
+        List<Controls.CropWorkCandidate> candidates = [];
+        foreach (SharedVideoRef reference in _context)
+        {
+            if (reference.VideoId.Length == 0
+                || !_cache.TryGetValue(reference.VideoId, out VideoEntry? entry)
+                || entry.CropShadowUrl.Length == 0)
+            {
+                continue;
+            }
+            candidates.Add(new Controls.CropWorkCandidate(
+                entry.Id, entry.CropShadowUrl, entry.Width, entry.Height));
+        }
+        _frontStage.SetPlaybackContext(candidates);
+        _backStage.SetPlaybackContext(candidates);
+    }
+
     /// <summary>把一条视频交给标准舞台页。</summary>
-    private static void BindStage(VideoPage stage, VideoEntry video, SharedReviewArgs? review, bool standby)
+    private void BindStage(VideoPage stage, VideoEntry video, SharedReviewArgs? review, bool standby)
     {
         stage.Standby = standby;
         stage.Bind(video);
+        PushPlaybackContext();
 
         // 来源评论跟着这一条走：有就置顶到评论列表最上面（接口没回这条时用消息自带内容兜底），没有就清掉
         if (review is null)

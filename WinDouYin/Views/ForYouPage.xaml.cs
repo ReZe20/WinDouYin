@@ -431,6 +431,15 @@ public sealed partial class ForYouPage : Page
     private static bool IsShowing(VideoPage page, VideoItem item) =>
         string.Equals(page.ItemId, item.Id, StringComparison.Ordinal);
 
+    /// <summary>把当前条前后各两条交给 native 后端预计算裁剪；页面不另开 worker。</summary>
+    private void PushPlaybackContext()
+    {
+        IReadOnlyList<Controls.CropWorkCandidate> context =
+            VideoPage.BuildPlaybackContext(2, ViewModel.ItemAt, ToEntry);
+        _front.SetPlaybackContext(context);
+        _back.SetPlaybackContext(context);
+    }
+
     /// <summary>
     /// 离场：松开两页的播放源，并把拖拽/换台动效收干净。
     /// 推荐页是缓存页（NavigationCacheMode=Required），控件不会重建，不清的话两路视频会一直占着内存。
@@ -543,6 +552,7 @@ public sealed partial class ForYouPage : Page
 
             _direction = 1;
             Advance();
+            PushPlaybackContext();
         });
     }
 
@@ -603,6 +613,7 @@ public sealed partial class ForYouPage : Page
             {
                 UpdatePlaylistRail();
                 Advance();
+                PushPlaybackContext();
             });
             return;
         }
@@ -611,6 +622,7 @@ public sealed partial class ForYouPage : Page
         UpdatePlaylistRail();
 
         Advance();
+        PushPlaybackContext();
     }
 
     /// <summary>右缘那列播放列表刻度条的账：这一组共几条、当下在放第几条，杠上的短名取那条的作者，

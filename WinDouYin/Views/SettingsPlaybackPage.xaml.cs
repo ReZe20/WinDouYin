@@ -6,6 +6,7 @@ using Windows.Storage.Pickers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using WinDouYin.Converters;
+using WinDouYin.Controls;
 using WinDouYin.Service;
 using WinDouYin.ViewModels;
 
@@ -64,6 +65,12 @@ public sealed partial class SettingsPlaybackPage : Page, ISettingsLocateTarget
                 return VideoSuperResolutionScaleCard;
             case "auto-crop-blackbars":
                 return AutoCropBlackBarsCard;
+            case "crop-engine":
+                return CropEngineCard;
+            case "crop-gpu":
+                return CropGpuCard;
+            case "clear-crop-cache":
+                return ClearCropCacheCard;
             case "video-cache":
                 return VideoCacheCard;
             default:
@@ -174,6 +181,26 @@ public sealed partial class SettingsPlaybackPage : Page, ISettingsLocateTarget
 
     private void OnClearBackdropImage(object sender, RoutedEventArgs e) =>
         ViewModel.AppSettingsVM.StageBackdropImage = string.Empty;
+
+    /// <summary>
+    /// 清除视频裁剪缓存：删磁盘上的 <c>crop-cache.*</c> 并丢掉当前进程里按 URL
+    /// 记下的自动裁剪结果。按钮做完短暂显示结果，避免连点；不影响视频下载缓存。
+    /// </summary>
+    private async void OnClearCropCacheClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button)
+        {
+            return;
+        }
+
+        object? original = button.Content;
+        button.IsEnabled = false;
+        int removed = CropCacheService.Clear();
+        button.Content = removed > 0 ? $"已清除 {removed} 项" : "没有可清除的缓存";
+        await Task.Delay(1500);
+        button.Content = original;
+        button.IsEnabled = true;
+    }
 
     /// <summary>点四种填充方案里的某一格：写回 VM（预览与四个播放页都绑着同一枚 Tag）。</summary>
     private void OnBackdropFillChecked(object sender, RoutedEventArgs e)

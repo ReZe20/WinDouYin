@@ -111,6 +111,7 @@ public sealed class StagePlayer
     private string _videoSuperResolutionScale = VideoSuperResolutions.CurrentScaleTag;
     private bool _autoCropEnabled = MpvStageBackend.AutoCropPreference;
     private string _b2LiteShadowUrl = string.Empty;
+    private IReadOnlyList<CropWorkCandidate> _playbackContext = Array.Empty<CropWorkCandidate>();
 
     /// <summary>硬解档那枚真正的 WinRT 播放器；MediaPlayerElement 只认它。</summary>
     public MediaPlayer Mf { get; } = new();
@@ -401,6 +402,7 @@ public sealed class StagePlayer
                 backend.SetVolume(_volume);
                 backend.SetAutoCropEnabled(_autoCropEnabled);
                 backend.SetB2LiteShadowUrl(_b2LiteShadowUrl);
+                backend.SetPlaybackContext(_playbackContext);
                 MfLog.Write("stage: native 会话接上 · url=" + Stub(_url));
     }
 
@@ -712,6 +714,13 @@ public sealed class StagePlayer
         {
             _b2LiteShadowUrl = url ?? string.Empty;
             _native?.SetB2LiteShadowUrl(_b2LiteShadowUrl);
+        }
+
+        /// <summary>标准页维护的上下文；由 native 后端筛掉当前条并预计算邻居。</summary>
+        public void SetPlaybackContext(IReadOnlyList<CropWorkCandidate>? context)
+        {
+            _playbackContext = context ?? Array.Empty<CropWorkCandidate>();
+            _native?.SetPlaybackContext(_playbackContext);
         }
 
     /// <summary>设置页改 VSR 倍率：Auto 由舞台按窗口稳定逻辑处理，1.5/2 固定。</summary>

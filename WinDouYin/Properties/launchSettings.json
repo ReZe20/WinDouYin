@@ -1,4 +1,4 @@
-{
+﻿{
   "profiles": {
     "WinDouYin (Unpackaged)": {
       "commandName": "Project",
@@ -13,7 +13,8 @@
       "commandName": "Project",
       "nativeDebugging": true,
       "environmentVariables": {
-        "WDY_PLAYBACK_BACKEND": "native"
+        "WDY_PLAYBACK_BACKEND": "native",
+        "WDY_D3D11MAX_ADAPTER": "1002:15bf"
       }
     },
     "WinDouYin (MPV Trace 800ms)": {
@@ -39,6 +40,14 @@
       "nativeDebugging": true,
       "environmentVariables": {
         "WDY_MPV_DIRECT_SWAPCHAIN": "1"
+      }
+    },
+    "WinDouYin (Native Player, no crop)": {
+      "commandName": "Project",
+      "nativeDebugging": true,
+      "environmentVariables": {
+        "WDY_PLAYBACK_BACKEND": "native",
+        "WDY_CROP_ENGINE": "off"
       }
     }
   }

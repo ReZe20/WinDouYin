@@ -944,6 +944,58 @@ public partial class AppSettingsViewModel : ObservableObject
     }
 
     /// <summary>
+    /// 黑边裁剪方案：d3d11（跨厂商 D3D11 max）或 nvdec（NVIDIA B2）。只影响分析
+    /// worker；两套缓存独立。改它下一条视频的裁剪分析生效。
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedCropEngine))]
+    public partial string CropEngine { get; set; } = CropEngineChoices.DefaultTag;
+
+    public ObservableCollection<CropEngineChoice> CropEngineOptions { get; } =
+        [.. CropEngineChoices.Choices];
+
+    public CropEngineChoice SelectedCropEngine
+    {
+        get => CropEngineChoices.Find(CropEngine);
+        set
+        {
+            if (value is { } choice)
+            {
+                CropEngine = choice.Tag;
+            }
+        }
+    }
+
+    partial void OnCropEngineChanged(string value) =>
+        CropEngineChoices.CurrentTag = value;
+
+    /// <summary>
+    /// 黑边检测用的 GPU：Auto 或 DXGI <c>vendor:device</c>。只影响 D3D11 max worker
+    /// 的计算适配器，不改变主播放解码/渲染 GPU；改它后下一条视频扫描生效。
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedCropGpu))]
+    public partial string CropGpu { get; set; } = CropGpuChoices.AutoTag;
+
+    public ObservableCollection<CropGpuChoice> CropGpuOptions { get; } =
+        [.. CropGpuChoices.Choices];
+
+    public CropGpuChoice SelectedCropGpu
+    {
+        get => CropGpuChoices.Find(CropGpu);
+        set
+        {
+            if (value is { } choice)
+            {
+                CropGpu = choice.Tag;
+            }
+        }
+    }
+
+    partial void OnCropGpuChanged(string value) =>
+        CropGpuChoices.CurrentTag = value;
+
+    /// <summary>
     /// 视频超分档：<c>Off</c> / <c>Auto</c> / <c>Shader</c> / <c>Anime4K-Efficiency</c> /
     /// <c>Anime4K-Quality</c> / <c>Nvidia</c> / <c>Intel</c>，取值见 <see cref="VideoSuperResolutions"/>。
     /// 改它即防抖落盘，并同步给主舞台的 mpv 会话；预览卡/直播不挂超分。
@@ -1758,6 +1810,10 @@ public partial class AppSettingsViewModel : ObservableObject
         VideoSuperResolution = VideoSuperResolutions.Normalize(settings.VideoSuperResolution);
         VideoSuperResolutionScale = VideoSuperResolutions.NormalizeScale(settings.VideoSuperResolutionScale);
         AutoCropBlackBars = settings.AutoCropBlackBars;
+                CropEngine = CropEngineChoices.Normalize(settings.CropEngine);
+                CropEngineChoices.CurrentTag = CropEngine;
+                CropGpu = CropGpuChoices.Normalize(settings.CropGpu);
+                CropGpuChoices.CurrentTag = CropGpu;
         CommentsPaneOpen = settings.CommentsPaneOpen;
         AiEnterSends = settings.AiEnterSends;
         AiPaneOpen = settings.AiPaneOpen;
@@ -1903,7 +1959,9 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.VideoSuperResolution = VideoSuperResolution;
         settings.VideoSuperResolutionScale = VideoSuperResolutionScale;
         settings.AutoCropBlackBars = AutoCropBlackBars;
-        settings.CommentsPaneOpen = CommentsPaneOpen;
+                settings.CropEngine = CropEngineChoices.Normalize(CropEngine);
+                settings.CropGpu = CropGpuChoices.Normalize(CropGpu);
+                settings.CommentsPaneOpen = CommentsPaneOpen;
         settings.AiEnterSends = AiEnterSends;
         settings.AiPaneOpen = AiPaneOpen;
         settings.McpEnabled = McpEnabled;

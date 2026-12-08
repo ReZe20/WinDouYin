@@ -1816,6 +1816,10 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>宿主回场：按当前依赖属性重新装载（顺序是先 Bind/Suspend 期间落属性，再 Resume 只装一次）。</summary>
     public void Resume() => Rearm();
 
+    /// <summary>把标准页维护的前后文交给 native 后端做裁剪预计算；mpv/MF 档忽略。</summary>
+    public void SetPlaybackContext(IReadOnlyList<CropWorkCandidate>? context) =>
+        _player.SetPlaybackContext(context);
+
     private bool _usePooledSlots;
 
     /// <summary>

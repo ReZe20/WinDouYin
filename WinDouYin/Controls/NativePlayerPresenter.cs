@@ -1,4 +1,4 @@
-#if !HAS_UNO
+﻿#if !HAS_UNO
 using System;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
@@ -521,7 +521,8 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
                         _frameCount++;
                         if (_frameCount % 120 == 0)
                         {
-                            MfLog.Write($"native-presenter: tick {_frameCount} · pos {_snapshotPosition:F2}s · frame {_snapshotHasFrame}");
+                            MfLog.Write($"native-presenter: tick {_frameCount} · pos {_snapshotPosition:F2}s · frame {_snapshotHasFrame}"
+                                + $" · paused {player.IsPaused}");
                         }
                         if (!_firstFrameNotified && _snapshotHasFrame)
                         {
@@ -547,8 +548,10 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
                         ReportWorkerError(ex);
                     }
                 }
-                Thread.Sleep(4);
-            }
+                // 不能再叠 Thread.Sleep(4)：Windows 默认 15.6ms 时钟粒度会让
+                                // render 循环变成 30Hz 上下抖动，30fps 片源也会一帧一停。
+                                // TryTake 已经有 5ms 等待，足够让出 CPU；帧同步由时间戳门控。
+                            }
         }
         finally
         {
