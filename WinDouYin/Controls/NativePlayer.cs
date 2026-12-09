@@ -59,6 +59,9 @@ internal static class NativePlayerApi
     internal static extern void wdy_player_set_volume(IntPtr handle, double volume);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_set_super_resolution(IntPtr handle, int mode, float scale);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int wdy_player_get_content_rect(
         IntPtr handle,
         out uint x,
@@ -253,6 +256,15 @@ public sealed partial class NativePlayer : IDisposable
             return false;
         }
         return NativePlayerApi.wdy_player_seek(_handle, seconds) == 0;
+    }
+
+    /// <summary>超分：mode 1 = FSR 1.0；scale &lt;= 0 为 Auto（按显示尺寸）。</summary>
+    public void SetSuperResolution(bool enabled, float scale)
+    {
+        if (_handle != IntPtr.Zero)
+        {
+            NativePlayerApi.wdy_player_set_super_resolution(_handle, enabled ? 1 : 0, scale);
+        }
     }
 
     public void SetVolume(double volume)

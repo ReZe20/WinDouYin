@@ -58,6 +58,8 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     private double _pendingSeekSeconds;
     private bool _pendingPaused;
     private double _volume = 1.0;
+    private bool _superResolutionEnabled;
+    private float _superResolutionScale;
     private uint _width;
     private uint _height;
     private float _scaleX = 1f;
@@ -281,6 +283,31 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     }
 
     /// <summary>Applies a coded-source crop; zero dimensions restore full frame.</summary>
+    /// <summary>超分：enabled 时启用 FSR 1.0；scale &lt;= 0 为 Auto。</summary>
+    public void SetSuperResolution(bool enabled, float scale)
+    {
+        _superResolutionEnabled = enabled;
+        _superResolutionScale = scale;
+        _commands.Add(() =>
+        {
+            NativePlayer? player = _player;
+            if (player is null)
+            {
+                return;
+            }
+            ApplySuperResolution(player);
+        });
+    }
+
+    private void ApplySuperResolution(NativePlayer player)
+    {
+        player.SetSuperResolution(_superResolutionEnabled, _superResolutionScale);
+        string scaleText = _superResolutionScale <= 0f
+            ? "auto"
+            : _superResolutionScale.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+        MfLog.Write($"native-presenter: super resolution · {(_superResolutionEnabled ? "fsr" : "off")} · scale {scaleText}");
+    }
+
     public void SetContentRect(uint x, uint y, uint width, uint height)
     {
         lock (_snapshotGate)
@@ -630,6 +657,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             _preloadedPath = string.Empty;
             var player = new NativePlayer();
             player.SetVolume(_volume * 100.0);
+            ApplySuperResolution(player);
             player.Open(path, width, height, scaleX, scaleY);
             player.SetPaused(true);
             player.Seek(0.0);
@@ -706,6 +734,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
                 _player = null;
             }
             _player = new NativePlayer();
+            ApplySuperResolution(_player);
             _player.Stop();
             MfLog.Write($"native-presenter: open {DescribeUrl(request.Path)} · {request.Width}x{request.Height} scale {request.ScaleX:F2}/{request.ScaleY:F2}");
             _player.SetVolume(request.Volume * 100.0);

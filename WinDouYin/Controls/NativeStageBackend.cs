@@ -16,7 +16,7 @@ namespace WinDouYin.Controls;
 /// </summary>
 public sealed partial class NativeStageBackend : IDisposable
 {
-    private MpvAnglePresenter? _presenter;
+    private StageFrameHost? _presenter;
     private string _loadedUrl = string.Empty;
     private string _pendingPath = string.Empty;
     private double _pendingSeekSeconds;
@@ -30,8 +30,13 @@ public sealed partial class NativeStageBackend : IDisposable
     private readonly D3d11MaxCropService _d3d11Max = new();
     private readonly ICropRegionStore _cropStore = JsonCropRegionStore.Default;
     private readonly ID3d11CropCacheStore _d3d11CropStore = JsonD3d11CropCacheStore.Default;
-    private bool _autoCropEnabled = MpvStageBackend.AutoCropPreference;
+    private bool _autoCropEnabled = AutoCropPreference;
+
+    /// <summary>全局默认值：设置页关闭后，后续懒建/接上的会话也必须继承，不能回到默认 true。</summary>
+    public static bool AutoCropPreference { get; set; } = true;
     private string _b2LiteShadowUrl = string.Empty;
+    private string _videoSuperResolution = VideoSuperResolutions.DefaultTag;
+    private string _videoSuperResolutionScale = VideoSuperResolutions.DefaultScaleTag;
     private IReadOnlyList<CropCandidate> _playbackContext = Array.Empty<CropCandidate>();
     private string _cropCacheKey = string.Empty;
     private CropRegion? _cachedCrop;
@@ -55,8 +60,13 @@ public sealed partial class NativeStageBackend : IDisposable
     public event Action? Ended;
     public event Action? StateChanged;
 
+    /// <summary>
+    /// native 自研核是默认播放核；<c>WDY_PLAYBACK_BACKEND=mf</c> 仅保留作调试回退
+    /// （libmpv 档 2026-12-09 已清退，<c>=mpv</c> 不再被识别）。
+    /// 具体解码显卡由 <see cref="DecodeGpuChoices"/> 通过环境变量交给 Rust 播放核。
+    /// </summary>
     public static bool Enabled =>
-        string.Equals(Environment.GetEnvironmentVariable("WDY_PLAYBACK_BACKEND"), "native",
+        !string.Equals(Environment.GetEnvironmentVariable("WDY_PLAYBACK_BACKEND"), "mf",
             StringComparison.OrdinalIgnoreCase);
 
     public string LoadedUrl => _loadedUrl;
@@ -93,7 +103,7 @@ public sealed partial class NativeStageBackend : IDisposable
 
     public int VideoHeight => Opening ? 0 : _presenter?.NativeVideoHeight ?? 0;
 
-    public void AttachAngleSink(MpvAnglePresenter? presenter)
+    public void AttachAngleSink(StageFrameHost? presenter)
     {
         if (ReferenceEquals(_presenter, presenter))
         {
@@ -111,6 +121,7 @@ public sealed partial class NativeStageBackend : IDisposable
         if (presenter is not null)
         {
             presenter.AttachNative();
+            ApplySuperResolution();
             presenter.NativeSetVolume(_audioOn ? _volume : 0.0);
             presenter.Failed += OnPresenterFailed;
             presenter.NativeEnded += OnPresenterEnded;
@@ -305,9 +316,31 @@ public sealed partial class NativeStageBackend : IDisposable
         }
     }
 
-    public void SetVideoSuperResolution(string tag) { }
+    public void SetVideoSuperResolution(string tag)
+    {
+        _videoSuperResolution = tag ?? VideoSuperResolutions.DefaultTag;
+        ApplySuperResolution();
+    }
 
-    public void SetVideoSuperResolutionScale(string tag) { }
+    public void SetVideoSuperResolutionScale(string tag)
+    {
+        _videoSuperResolutionScale = tag ?? VideoSuperResolutions.DefaultScaleTag;
+        ApplySuperResolution();
+    }
+
+    /// <summary>
+    /// native 出画不经过驱动 VSR（RTX/Intel）也没有 Anime4K 链：除 Off 外
+    /// 一律走自研的 FSR 1.0（EASU + RCAS），倍率交给 Renderer 的 EASU 目标尺寸。
+    /// </summary>
+    private void ApplySuperResolution()
+    {
+        string resolved = VideoSuperResolutions.Resolve(_videoSuperResolution);
+        bool enabled = resolved != VideoSuperResolutions.OffTag;
+        float scale = VideoSuperResolutions.IsAutoScale(_videoSuperResolutionScale)
+            ? 0f
+            : VideoSuperResolutions.ResolveScale(_videoSuperResolutionScale);
+        _presenter?.SetSuperResolution(enabled, scale);
+    }
 
     public void SetB2LiteShadowUrl(string url)
     {
