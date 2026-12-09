@@ -28,12 +28,19 @@ public sealed partial class SettingsGeneralPage : Page, ISettingsLocateTarget
         "theme-accent" => ThemeAccentCard,
         "tray-enabled" => TrayEnabledCard,
         "message-notification" => MessageNotificationCard,
-        "auto-start" => AutoStartCard,
-        "close-action" => CloseActionCard,
+        "auto-start" => ExpandTrayForLocation(AutoStartCard),
+        "close-action" => ExpandTrayForLocation(CloseActionCard),
         "memory-tier" => MemoryTierCard,
         "standby-preload" => StandbyPreloadCard,
         _ => null,
     };
+
+    /// <summary>搜索定位到托盘展开区里的项时先把父卡展开，否则滚过去只看到一张收着的卡。</summary>
+    private FrameworkElement ExpandTrayForLocation(FrameworkElement target)
+    {
+        TrayEnabledCard.IsExpanded = true;
+        return target;
+    }
 
     public SettingsGeneralPage()
     {
@@ -48,6 +55,7 @@ public sealed partial class SettingsGeneralPage : Page, ISettingsLocateTarget
         // 索性不摆（同快捷键页的口径）。主题色的资源覆盖同样只在 Windows 档成立，一并收起。
         TrayEnabledCard.Visibility = Visibility.Collapsed;
         MessageNotificationCard.Visibility = Visibility.Collapsed;
+        NotificationGroupLabel.Visibility = Visibility.Collapsed;
         AutoStartCard.Visibility = Visibility.Collapsed;
         CloseActionCard.Visibility = Visibility.Collapsed;
         ThemeAccentCard.Visibility = Visibility.Collapsed;

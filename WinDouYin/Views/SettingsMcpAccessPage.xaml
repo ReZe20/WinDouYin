@@ -157,9 +157,6 @@
 
                                         <!-- 第一行：这一组的账号（头像 + 名称），右边一枚编辑按钮增删账号。 -->
                                         <controls:SettingsCard x:Uid="Settings_McpGroupAccountsCard">
-                                            <controls:SettingsCard.HeaderIcon>
-                                                <FontIcon Glyph="&#xE77B;" />
-                                            </controls:SettingsCard.HeaderIcon>
 
                                             <StackPanel Spacing="5" VerticalAlignment="Center"
                                                         HorizontalAlignment="Right">
@@ -213,9 +210,6 @@
                                         <controls:SettingsCard x:Uid="Settings_McpGroupCapsCard"
                                                                ContentAlignment="Vertical"
                                                                HorizontalContentAlignment="Stretch">
-                                            <controls:SettingsCard.HeaderIcon>
-                                                <FontIcon Glyph="&#xE8D7;" />
-                                            </controls:SettingsCard.HeaderIcon>
 
                                             <ItemsControl ItemsSource="{x:Bind Sections, Mode=OneWay}">
                                                 <ItemsControl.ItemTemplate>
@@ -275,9 +269,6 @@
                                         <controls:SettingsCard x:Uid="Settings_McpGroupActionsCard"
                                                                ContentAlignment="Vertical"
                                                                HorizontalContentAlignment="Stretch">
-                                            <controls:SettingsCard.HeaderIcon>
-                                                <FontIcon Glyph="&#xE713;" />
-                                            </controls:SettingsCard.HeaderIcon>
 
                                             <Grid ColumnSpacing="8">
                                                 <Grid.ColumnDefinitions>

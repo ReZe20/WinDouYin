@@ -68,8 +68,10 @@ public sealed partial class SettingsPlaybackPage : Page, ISettingsLocateTarget
             case "auto-crop-blackbars":
                 return AutoCropBlackBarsCard;
             case "crop-engine":
+                AutoCropBlackBarsCard.IsExpanded = true;
                 return CropEngineCard;
             case "crop-gpu":
+                AutoCropBlackBarsCard.IsExpanded = true;
                 return CropGpuCard;
             case "clear-crop-cache":
                 return ClearCropCacheCard;

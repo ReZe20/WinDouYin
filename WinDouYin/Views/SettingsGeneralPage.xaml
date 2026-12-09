@@ -25,11 +25,13 @@
          Required 让 Frame 缓存页面实例：切到别的页签再回来，滚动位置与控件状态都保留。 -->
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <!-- 恢复默认设置已经并入右上角的「默认」预设，这一页不再单独摆重置块 -->
-        <StackPanel Margin="25,10,25,24">
+        <StackPanel Margin="25,10,25,24" Spacing="4">
+            <TextBlock x:Uid="Settings_StartupWindowGroup"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="4,8,0,4" />
 
             <controls:SettingsCard x:Name="StartupPageCard"
-                                   x:Uid="Settings_StartupPage"
-                                   Margin="0,0,0,10">
+                                   x:Uid="Settings_StartupPage">
                 <controls:SettingsCard.HeaderIcon>
                     <FontIcon Glyph="&#xE8A1;" />
                 </controls:SettingsCard.HeaderIcon>
@@ -47,6 +49,43 @@
                 </ComboBox>
             </controls:SettingsCard>
 
+            <!-- 常驻托盘：开机自动启动与关闭窗口行为都只在这项开启时有意义，收进展开区。
+                 Skia 档整组由 code-behind 收起（那一档没有通知区与 Run 项）。 -->
+            <controls:SettingsExpander x:Name="TrayEnabledCard"
+                                       x:Uid="Settings_TrayEnabled">
+                <controls:SettingsExpander.HeaderIcon>
+                    <FontIcon Glyph="&#xE8B7;" />
+                </controls:SettingsExpander.HeaderIcon>
+                <controls:SettingsExpander.Content>
+                    <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.TrayEnabled, Mode=TwoWay}" />
+                </controls:SettingsExpander.Content>
+                <controls:SettingsExpander.Items>
+                    <controls:SettingsCard x:Name="AutoStartCard"
+                                           x:Uid="Settings_AutoStart">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.AutoStartEnabled, Mode=TwoWay}" />
+                    </controls:SettingsCard>
+
+                    <!-- 关窗三选里勾过「记住此选项」之后，这里是唯一的回改入口：选「每次询问」就把确认框请回来。
+                         托盘关掉时这枚下拉不起作用（X 照常直接退出），描述里写明。 -->
+                    <controls:SettingsCard x:Name="CloseActionCard"
+                                           x:Uid="Settings_CloseAction">
+                        <ComboBox MinWidth="150"
+                                  ItemsSource="{x:Bind ViewModel.AppSettingsVM.CloseActionOptions}"
+                                  SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedCloseAction, Mode=TwoWay}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="root:CloseActionOption">
+                                    <TextBlock Text="{x:Bind DisplayName}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </controls:SettingsCard>
+                </controls:SettingsExpander.Items>
+            </controls:SettingsExpander>
+
+            <TextBlock x:Uid="Settings_AppearanceGroup"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="4,24,0,4" />
+
             <!-- 应用主题：照 Windows「设置 → 个性化 → 颜色 → 选择模式」的做法——
                  非「自定义」档是一张普通 SettingsCard（没有展开箭头，见截图：浅色/深色档右侧只有下拉）；
                  选到「自定义」才换成 SettingsExpander（右侧多出箭头），展开两项分别选应用默认主题、
@@ -55,7 +94,7 @@
                  所以按档位互斥切两张卡，卡面完全一致，用户看到的就是"箭头只在自定义时出现"。
                  两卡各有一枚下拉，分别绑 SelectedTheme / SelectedThemeExpander（同一个 Theme 的镜像）：
                  合成一个属性时，折叠那枚对不上集合会把选中项清空回写，把刚选的档打掉。 -->
-            <Grid x:Name="ThemeHost" Margin="0,0,0,10">
+            <Grid x:Name="ThemeHost">
                 <!-- 非自定义档：无箭头 -->
                 <controls:SettingsCard x:Name="ThemePlainCard"
                                        x:Uid="Settings_Theme"
@@ -120,8 +159,7 @@
                  收起时卡面只显示当前色块。选色走 AppAccent：覆盖 SystemAccentColor 与 AccentFillColor* 一族资源，
                  按钮、开关、选中态、超链接一起跟着换；「跟随系统」拨回来就撤掉覆盖。 -->
             <controls:SettingsExpander x:Name="ThemeAccentCard"
-                                       x:Uid="Settings_ThemeAccent"
-                                       Margin="0,0,0,10">
+                                       x:Uid="Settings_ThemeAccent">
                 <controls:SettingsExpander.HeaderIcon>
                     <FontIcon Glyph="&#xE790;" />
                 </controls:SettingsExpander.HeaderIcon>
@@ -169,58 +207,27 @@
                 </controls:SettingsExpander.Items>
             </controls:SettingsExpander>
 
-            <!-- 托盘与自启：两张卡在 Skia 档由 code-behind 收起（那一档没有 Win32 通知区与 Run 项）。 -->
-            <controls:SettingsCard x:Name="TrayEnabledCard"
-                                   x:Uid="Settings_TrayEnabled"
-                                   Margin="0,0,0,10">
-                <controls:SettingsCard.HeaderIcon>
-                    <FontIcon Glyph="&#xE8B7;" />
-                </controls:SettingsCard.HeaderIcon>
-                <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.TrayEnabled, Mode=TwoWay}" />
-            </controls:SettingsCard>
+            <TextBlock x:Name="NotificationGroupLabel"
+                       x:Uid="Settings_NotificationGroup"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="4,24,0,4" />
 
             <controls:SettingsCard x:Name="MessageNotificationCard"
-                                   x:Uid="Settings_MessageNotification"
-                                   Margin="0,0,0,10">
+                                   x:Uid="Settings_MessageNotification">
                 <controls:SettingsCard.HeaderIcon>
                     <FontIcon Glyph="&#xE715;" />
                 </controls:SettingsCard.HeaderIcon>
                 <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.MessageNotificationEnabled, Mode=TwoWay}" />
             </controls:SettingsCard>
 
-            <controls:SettingsCard x:Name="AutoStartCard"
-                                   x:Uid="Settings_AutoStart"
-                                   Margin="0,0,0,10">
-                <controls:SettingsCard.HeaderIcon>
-                    <FontIcon Glyph="&#xE713;" />
-                </controls:SettingsCard.HeaderIcon>
-                <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.AutoStartEnabled, Mode=TwoWay}" />
-            </controls:SettingsCard>
-
-            <!-- 关窗三选里勾过「记住此选项」之后，这里是唯一的回改入口：选「每次询问」就把确认框请回来。
-                 托盘关掉时这枚下拉不起作用（X 照常直接退出），描述里写明。 -->
-            <controls:SettingsCard x:Name="CloseActionCard"
-                                   x:Uid="Settings_CloseAction"
-                                   Margin="0,0,0,10">
-                <controls:SettingsCard.HeaderIcon>
-                    <FontIcon Glyph="&#xE711;" />
-                </controls:SettingsCard.HeaderIcon>
-                <ComboBox MinWidth="150"
-                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.CloseActionOptions}"
-                          SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedCloseAction, Mode=TwoWay}">
-                    <ComboBox.ItemTemplate>
-                        <DataTemplate x:DataType="root:CloseActionOption">
-                            <TextBlock Text="{x:Bind DisplayName}" />
-                        </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                </ComboBox>
-            </controls:SettingsCard>
+            <TextBlock x:Uid="Settings_MemoryGroup"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="4,24,0,4" />
 
             <!-- 内存：档位决定治理器总预算与页面池上限；候场预载是"换台快"与"少一条解码管线"之间的取舍。
                  读数与「立即释放内存」放在同一张卡里：先看见再动手，不让人盲按。 -->
             <controls:SettingsCard x:Name="MemoryTierCard"
-                                   x:Uid="Settings_MemoryTier"
-                                   Margin="0,0,0,10">
+                                   x:Uid="Settings_MemoryTier">
                 <controls:SettingsCard.HeaderIcon>
                     <FontIcon Glyph="&#xE950;" />
                 </controls:SettingsCard.HeaderIcon>
@@ -236,8 +243,7 @@
             </controls:SettingsCard>
 
             <controls:SettingsCard x:Name="StandbyPreloadCard"
-                                   x:Uid="Settings_StandbyPreload"
-                                   Margin="0,0,0,10">
+                                   x:Uid="Settings_StandbyPreload">
                 <controls:SettingsCard.HeaderIcon>
                     <FontIcon Glyph="&#xE768;" />
                 </controls:SettingsCard.HeaderIcon>
@@ -245,8 +251,7 @@
             </controls:SettingsCard>
 
             <controls:SettingsCard x:Name="MemoryReadoutCard"
-                                   x:Uid="Settings_MemoryReadout"
-                                   Margin="0,0,0,10">
+                                   x:Uid="Settings_MemoryReadout">
                 <controls:SettingsCard.HeaderIcon>
                     <FontIcon Glyph="&#xE9D9;" />
                 </controls:SettingsCard.HeaderIcon>
@@ -261,7 +266,6 @@
                             Click="OnReleaseMemoryClick" />
                 </StackPanel>
             </controls:SettingsCard>
-
-        </StackPanel>
+                </StackPanel>
     </ScrollViewer>
 </Page>

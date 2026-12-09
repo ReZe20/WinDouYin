@@ -14,7 +14,6 @@
     mc:Ignorable="d"
     NavigationCacheMode="Required">
 
-
     <Page.Resources>
         <conv:InverseBoolConverter x:Key="InverseBool" />
         <!-- 展开区里的一格：缩略图 + 档名，整块可点，语义上就是一枚单选（不画箭头、不套卡片）。
@@ -195,17 +194,11 @@
                     <controls:SettingsCard x:Name="SoundLinkedCard"
                                            x:Uid="Settings_SoundLinked"
                                            IsEnabled="{x:Bind ViewModel.AppSettingsVM.SoundOn, Mode=OneWay}">
-                        <controls:SettingsCard.HeaderIcon>
-                            <FontIcon Glyph="&#xE767;" />
-                        </controls:SettingsCard.HeaderIcon>
                         <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.VolumeLinked, Mode=TwoWay}" />
                     </controls:SettingsCard>
 
                     <controls:SettingsCard x:Name="SoundVideoCard"
                                            x:Uid="Settings_SoundVideo">
-                        <controls:SettingsCard.HeaderIcon>
-                            <FontIcon Glyph="&#xE714;" />
-                        </controls:SettingsCard.HeaderIcon>
                         <Slider Minimum="0"
                                 Maximum="100"
                                 StepFrequency="1"
@@ -217,9 +210,6 @@
 
                     <controls:SettingsCard x:Name="SoundLiveCard"
                                            x:Uid="Settings_SoundLive">
-                        <controls:SettingsCard.HeaderIcon>
-                            <FontIcon Glyph="&#xE720;" />
-                        </controls:SettingsCard.HeaderIcon>
                         <Slider Minimum="0"
                                 Maximum="100"
                                 StepFrequency="1"
@@ -231,9 +221,6 @@
 
                     <controls:SettingsCard x:Name="SoundMusicCard"
                                            x:Uid="Settings_SoundMusic">
-                        <controls:SettingsCard.HeaderIcon>
-                            <FontIcon Glyph="&#xE8D6;" />
-                        </controls:SettingsCard.HeaderIcon>
                         <Slider Minimum="0"
                                 Maximum="100"
                                 StepFrequency="1"
@@ -245,7 +232,7 @@
                 </controls:SettingsExpander.Items>
             </controls:SettingsExpander>
 
-            <TextBlock x:Uid="Settings_PlaybackGroup"
+            <TextBlock x:Uid="Settings_QualityGroup"
                        Style="{StaticResource BodyStrongTextBlockStyle}"
                        Margin="4,24,0,4" />
 
@@ -333,6 +320,57 @@
                     </controls:SettingsCard>
                 </controls:SettingsExpander.Items>
             </controls:SettingsExpander>
+
+            <!-- 视频超分：只挂主舞台。Auto 在 RTX 显卡上走驱动 VSR，其余显卡走随包的 FSR 着色器。
+                 下拉项的显示名来自 VideoSuperResolutions.ChoicesForGpu()，没有 RTX 时不摆 Nvidia 那档。 -->
+            <controls:SettingsExpander x:Name="VideoSuperResolutionCard"
+                                       x:Uid="Settings_VideoSuperResolution">
+                <controls:SettingsExpander.HeaderIcon>
+                    <FontIcon Glyph="&#xE91B;" />
+                </controls:SettingsExpander.HeaderIcon>
+                <controls:SettingsExpander.Items>
+                    <controls:SettingsCard x:Name="VideoSuperResolutionModeCard"
+                                           x:Uid="Settings_VideoSuperResolutionMode">
+                        <StackPanel Orientation="Horizontal"
+                                    Spacing="6"
+                                    VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE7BA;"
+                                      FontSize="16"
+                                      VerticalAlignment="Center"
+                                      Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                      ToolTipService.ToolTip="{x:Bind ViewModel.AppSettingsVM.VideoSuperResolutionWarning, Mode=OneWay}"
+                                      Visibility="{x:Bind ViewModel.AppSettingsVM.VideoSuperResolutionWarningVisibility, Mode=OneWay}" />
+                            <ComboBox x:Name="VideoSuperResolutionComboBox"
+                                      Width="190"
+                                      ItemsSource="{x:Bind ViewModel.AppSettingsVM.VideoSuperResolutionOptions}"
+                                      SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedVideoSuperResolution, Mode=TwoWay}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="root:VideoSuperResolutionMode">
+                                        <TextBlock Text="{x:Bind DisplayName}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+                    </controls:SettingsCard>
+                    <controls:SettingsCard x:Name="VideoSuperResolutionScaleCard"
+                                           x:Uid="Settings_VideoSuperResolutionScale">
+                        <ComboBox x:Name="VideoSuperResolutionScaleComboBox"
+                                  Width="150"
+                                  ItemsSource="{x:Bind ViewModel.AppSettingsVM.VideoSuperResolutionScaleOptions}"
+                                  SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedVideoSuperResolutionScale, Mode=TwoWay}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="root:VideoSuperResolutionScale">
+                                    <TextBlock Text="{x:Bind DisplayName}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </controls:SettingsCard>
+                </controls:SettingsExpander.Items>
+            </controls:SettingsExpander>
+
+            <TextBlock x:Uid="Settings_VisualGroup"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="4,24,0,4" />
 
             <!-- 播放页背景板：视频黑边那圈铺什么底。卡面是"当前档的预览 + 档名"，展开区是网格缩略图。
                  画刷与各档的对应关系见 Controls\StageBackdropLayer.xaml；改它当场生效——推荐 / 关注 / 朋友 / 分享
@@ -1169,6 +1207,47 @@
                 </ComboBox>
             </controls:SettingsCard>
 
+            <controls:SettingsExpander x:Name="AutoCropBlackBarsCard"
+                                       x:Uid="Settings_AutoCropBlackBars">
+                <controls:SettingsExpander.HeaderIcon>
+                    <FontIcon Glyph="&#xE8A3;" />
+                </controls:SettingsExpander.HeaderIcon>
+                <controls:SettingsExpander.Content>
+                    <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.AutoCropBlackBars, Mode=TwoWay}" />
+                </controls:SettingsExpander.Content>
+                <controls:SettingsExpander.Items>
+                    <controls:SettingsCard x:Name="CropEngineCard"
+                                           x:Uid="Settings_CropEngine">
+                        <ComboBox MinWidth="220"
+                                  ItemsSource="{x:Bind ViewModel.AppSettingsVM.CropEngineOptions}"
+                                  SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedCropEngine, Mode=TwoWay}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="root:CropEngineChoice">
+                                    <TextBlock Text="{x:Bind DisplayName}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </controls:SettingsCard>
+
+                    <controls:SettingsCard x:Name="CropGpuCard"
+                                           x:Uid="Settings_CropGpu">
+                        <ComboBox MinWidth="220"
+                                  ItemsSource="{x:Bind ViewModel.AppSettingsVM.CropGpuOptions}"
+                                  SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedCropGpu, Mode=TwoWay}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="root:CropGpuChoice">
+                                    <TextBlock Text="{x:Bind DisplayName}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </controls:SettingsCard>
+                </controls:SettingsExpander.Items>
+            </controls:SettingsExpander>
+
+            <TextBlock x:Uid="Settings_DecodeGroup"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="4,24,0,4" />
+
             <!-- 硬解：一枚开关 + 一行生效提示，Description 由 x:Uid 自动取 resw 里的同名键。 -->
             <controls:SettingsCard x:Name="HardwareDecodingCard"
                                    x:Uid="Settings_HardwareDecoding">
@@ -1195,6 +1274,10 @@
                 </ComboBox>
             </controls:SettingsCard>
 
+            <TextBlock x:Uid="Settings_BehaviorGroup"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="4,24,0,4" />
+
             <!-- 观看历史续播：历史档卡片带着官方 play_progress 进播放页，舞台在装源前把它塞进续播表。 -->
             <controls:SettingsCard x:Name="HistoryResumeCard"
                                    x:Uid="Settings_HistoryResume">
@@ -1204,91 +1287,16 @@
                 <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.HistoryResume, Mode=TwoWay}" />
             </controls:SettingsCard>
 
-            <!-- 视频超分：只挂主舞台。Auto 在 RTX 显卡上走驱动 VSR，其余显卡走随包的 FSR 着色器。
-                 下拉项的显示名来自 VideoSuperResolutions.ChoicesForGpu()，没有 RTX 时不摆 Nvidia 那档。 -->
-            <controls:SettingsExpander x:Name="VideoSuperResolutionCard"
-                                       x:Uid="Settings_VideoSuperResolution">
-                <controls:SettingsExpander.HeaderIcon>
-                    <FontIcon Glyph="&#xE91B;" />
-                </controls:SettingsExpander.HeaderIcon>
-                <controls:SettingsExpander.Items>
-                    <controls:SettingsCard x:Name="VideoSuperResolutionModeCard"
-                                           x:Uid="Settings_VideoSuperResolutionMode">
-                        <StackPanel Orientation="Horizontal"
-                                    Spacing="6"
-                                    VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE7BA;"
-                                      FontSize="16"
-                                      VerticalAlignment="Center"
-                                      Foreground="{ThemeResource SystemFillColorCriticalBrush}"
-                                      ToolTipService.ToolTip="{x:Bind ViewModel.AppSettingsVM.VideoSuperResolutionWarning, Mode=OneWay}"
-                                      Visibility="{x:Bind ViewModel.AppSettingsVM.VideoSuperResolutionWarningVisibility, Mode=OneWay}" />
-                            <ComboBox x:Name="VideoSuperResolutionComboBox"
-                                      Width="190"
-                                      ItemsSource="{x:Bind ViewModel.AppSettingsVM.VideoSuperResolutionOptions}"
-                                      SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedVideoSuperResolution, Mode=TwoWay}">
-                                <ComboBox.ItemTemplate>
-                                    <DataTemplate x:DataType="root:VideoSuperResolutionMode">
-                                        <TextBlock Text="{x:Bind DisplayName}" />
-                                    </DataTemplate>
-                                </ComboBox.ItemTemplate>
-                            </ComboBox>
-                        </StackPanel>
-                    </controls:SettingsCard>
-                    <controls:SettingsCard x:Name="VideoSuperResolutionScaleCard"
-                                           x:Uid="Settings_VideoSuperResolutionScale">
-                        <ComboBox x:Name="VideoSuperResolutionScaleComboBox"
-                                  Width="150"
-                                  ItemsSource="{x:Bind ViewModel.AppSettingsVM.VideoSuperResolutionScaleOptions}"
-                                  SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedVideoSuperResolutionScale, Mode=TwoWay}">
-                            <ComboBox.ItemTemplate>
-                                <DataTemplate x:DataType="root:VideoSuperResolutionScale">
-                                    <TextBlock Text="{x:Bind DisplayName}" />
-                                </DataTemplate>
-                            </ComboBox.ItemTemplate>
-                        </ComboBox>
-                    </controls:SettingsCard>
-                </controls:SettingsExpander.Items>
-            </controls:SettingsExpander>
+            <TextBlock x:Uid="Settings_CacheGroup"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="4,24,0,4" />
 
-            <controls:SettingsCard x:Name="AutoCropBlackBarsCard"
-                                   x:Uid="Settings_AutoCropBlackBars">
+            <controls:SettingsCard x:Name="VideoCacheCard"
+                                   x:Uid="Settings_VideoCache">
                 <controls:SettingsCard.HeaderIcon>
-                    <FontIcon Glyph="&#xE8A3;" />
+                    <FontIcon Glyph="&#xEE94;" />
                 </controls:SettingsCard.HeaderIcon>
-                <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.AutoCropBlackBars, Mode=TwoWay}" />
-            </controls:SettingsCard>
-
-            <controls:SettingsCard x:Name="CropEngineCard"
-                                   x:Uid="Settings_CropEngine">
-                <controls:SettingsCard.HeaderIcon>
-                    <FontIcon Glyph="&#xE8A3;" />
-                </controls:SettingsCard.HeaderIcon>
-                <ComboBox MinWidth="220"
-                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.CropEngineOptions}"
-                          SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedCropEngine, Mode=TwoWay}">
-                    <ComboBox.ItemTemplate>
-                        <DataTemplate x:DataType="root:CropEngineChoice">
-                            <TextBlock Text="{x:Bind DisplayName}" />
-                        </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                </ComboBox>
-            </controls:SettingsCard>
-
-            <controls:SettingsCard x:Name="CropGpuCard"
-                                   x:Uid="Settings_CropGpu">
-                <controls:SettingsCard.HeaderIcon>
-                    <FontIcon Glyph="&#xE7F4;" />
-                </controls:SettingsCard.HeaderIcon>
-                <ComboBox MinWidth="220"
-                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.CropGpuOptions}"
-                          SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedCropGpu, Mode=TwoWay}">
-                    <ComboBox.ItemTemplate>
-                        <DataTemplate x:DataType="root:CropGpuChoice">
-                            <TextBlock Text="{x:Bind DisplayName}" />
-                        </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                </ComboBox>
+                <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.VideoDiskCache, Mode=TwoWay}" />
             </controls:SettingsCard>
 
             <controls:SettingsCard x:Name="ClearCropCacheCard"
@@ -1299,14 +1307,6 @@
                 <Button x:Name="ClearCropCacheButton"
                         x:Uid="Settings_ClearCropCacheButton"
                         Click="OnClearCropCacheClick" />
-            </controls:SettingsCard>
-
-            <controls:SettingsCard x:Name="VideoCacheCard"
-                                   x:Uid="Settings_VideoCache">
-                <controls:SettingsCard.HeaderIcon>
-                    <FontIcon Glyph="&#xEE94;" />
-                </controls:SettingsCard.HeaderIcon>
-                <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.VideoDiskCache, Mode=TwoWay}" />
             </controls:SettingsCard>
 
             <TeachingTip x:Name="VideoSuperResolutionTeachingTip"

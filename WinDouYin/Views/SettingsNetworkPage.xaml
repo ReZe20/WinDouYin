@@ -109,13 +109,10 @@
                 </controls:SettingsExpander.Items>
             </controls:SettingsExpander>
 
-            <!-- 底部说明：Windows 设置页惯例——小字、次级色、贴卡片左边距，两条说明各自一行 -->
+            <!-- 底部说明：Windows 设置页惯例——小字、次级色、贴卡片左边距。
+                 「重启生效」已经写在上面的开关描述里，这里只留一句图片不走代理。 -->
             <StackPanel Margin="5,2,5,10" Spacing="2">
                 <TextBlock x:Uid="Settings_ProxyNoteImages"
-                           Style="{StaticResource CaptionTextBlockStyle}"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                           TextWrapping="Wrap" />
-                <TextBlock x:Uid="Settings_ProxyNoteRestart"
                            Style="{StaticResource CaptionTextBlockStyle}"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                            TextWrapping="Wrap" />

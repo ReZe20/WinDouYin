@@ -165,18 +165,15 @@ internal static class MemoryHost
         return after;
     }
 
-    /// <summary>设置页上那行读数（随设置页的定时器刷新）。</summary>
+    /// <summary>设置页上那行读数（随设置页的定时器刷新）：只报用户看得懂的三个数。
+    /// GC 堆、PSI、水位是治理器的内部量，不进界面；需要它们时按日志口径读。</summary>
     public static string Summary()
     {
         MemorySnapshot snap = MemoryGovernor.Snapshot();
         long process = MemoryGovernor.ProcessBytes;
-        string head = process > 0 ? $"进程 {process / Mb}MB" : $"记账 {snap.TotalBytes / Mb}MB";
-        string gc = snap.GcHeapBytes > 0
-            ? $" · GC堆 {snap.GcHeapBytes / Mb}MB（空闲 {Math.Max(0, snap.GcHeapBytes - snap.ManagedBytes) / Mb}MB）"
-            : string.Empty;
+        string head = process > 0 ? $"占用 {process / Mb}MB" : $"已存 {snap.TotalBytes / Mb}MB";
 
-        return $"{head}{gc} · 缓存 {snap.CacheBytes / Mb}MB · 可回收 {snap.ReclaimableBytes / Mb}MB"
-            + $" · PSI {snap.PressurePercent:F0}% · 水位 {snap.Watermark}";
+        return $"{head} · 缓存 {snap.CacheBytes / Mb}MB · 可回收 {snap.ReclaimableBytes / Mb}MB";
     }
 
     /// <summary>

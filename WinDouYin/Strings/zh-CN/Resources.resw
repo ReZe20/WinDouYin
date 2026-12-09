@@ -137,19 +137,19 @@
     <value>启动页面</value>
   </data>
   <data name="Settings_StartupPage.Description" xml:space="preserve">
-    <value>应用启动时进入的页面，下次启动时生效。</value>
+    <value>程序启动时打开的页面。</value>
   </data>
   <data name="Settings_Theme.Header" xml:space="preserve">
     <value>应用主题</value>
   </data>
   <data name="Settings_Theme.Description" xml:space="preserve">
-    <value>选择界面配色方案，切换后立即生效。</value>
+    <value>浅色、深色、自定义，或跟随 Windows。</value>
   </data>
   <data name="Settings_MemoryTier.Header" xml:space="preserve">
     <value>内存占用</value>
   </data>
   <data name="Settings_MemoryTier.Description" xml:space="preserve">
-    <value>控制内存预算与页面缓存：越省内存，切回详情页时重建得越多。「省内存」还会只留一条播放管线——幕外页不预装、换台当场装载（幕布盖着），换台会多等半秒左右。</value>
+    <value>设置程序可用内存上限。「省内存」更快清理看过的页面，切换下一条视频可能稍慢。</value>
   </data>
   <data name="Settings_MemoryTierLow" xml:space="preserve">
     <value>省内存</value>
@@ -161,16 +161,16 @@
     <value>宽松</value>
   </data>
   <data name="Settings_StandbyPreload.Header" xml:space="preserve">
-    <value>候场预加载</value>
+    <value>预加载下一条视频</value>
   </data>
   <data name="Settings_StandbyPreload.Description" xml:space="preserve">
-    <value>提前架好下一条的播放管线，换台不用等；关掉可省一条解码管线（约 90–200MB），代价是换台多等一秒左右。「省内存」档已强制只留一条管线，这一项在该档下不起作用。</value>
+    <value>提前加载下一条视频，切换更快；关闭可节省内存。在「省内存」档下始终关闭。</value>
   </data>
   <data name="Settings_MemoryReadout.Header" xml:space="preserve">
     <value>当前内存</value>
   </data>
   <data name="Settings_MemoryReadout.Description" xml:space="preserve">
-    <value>进程真实占用 / 可回收缓存 / 内存压力。「立即释放」会清页面池、强制回收一次并修剪工作集，播放中可按，不打断视频。</value>
+    <value>显示程序当前占用的内存。播放中也可点击「立即释放」，不会中断视频。</value>
   </data>
   <data name="Settings_ReleaseMemoryButton.Content" xml:space="preserve">
     <value>立即释放</value>
@@ -188,34 +188,34 @@
     <value>自定义</value>
   </data>
   <data name="Settings_ThemeAccent.Header" xml:space="preserve">
-    <value>主题色</value>
+    <value>强调色</value>
   </data>
   <data name="Settings_ThemeAccent.Description" xml:space="preserve">
-    <value>挑一枚强调色：按钮、开关、选中态与超链接会一起跟着换。默认跟随系统。</value>
+    <value>按钮、开关与选中项的颜色，默认跟随系统。</value>
   </data>
   <data name="Settings_ThemeAccentFollowCard.Header" xml:space="preserve">
     <value>跟随系统</value>
   </data>
   <data name="Settings_ThemeAccentFollowCard.Description" xml:space="preserve">
-    <value>用 Windows 的强调色（设置 → 个性化 → 颜色）。关掉后使用下面调色板里的颜色。</value>
+    <value>使用 Windows 设置中的强调色。关闭后从下方调色板中选择。</value>
   </data>
   <data name="Settings_ThemeAccentPickerCard.Header" xml:space="preserve">
     <value>自定义颜色</value>
   </data>
   <data name="Settings_ThemeAccentPickerCard.Description" xml:space="preserve">
-    <value>拖动色相环或直接输入色值，选完立即生效并记住。</value>
+    <value>拖动色相环，或直接输入色值。</value>
   </data>
   <data name="Settings_ThemeAccentFollow" xml:space="preserve">
     <value>跟随系统</value>
   </data>
   <data name="Settings_AppDefaultTheme.Header" xml:space="preserve">
-    <value>选择应用默认主题</value>
+    <value>默认主题</value>
   </data>
   <data name="Settings_VideoTitleTheme.Header" xml:space="preserve">
-    <value>选择视频播放页标题栏主题</value>
+    <value>播放页标题栏</value>
   </data>
   <data name="Settings_StageBackdropTheme.Header" xml:space="preserve">
-    <value>选择视频播放页背景板主题</value>
+    <value>播放页背景主题</value>
   </data>
   <data name="Settings_VideoTitleThemeFollowApp" xml:space="preserve">
     <value>跟随系统</value>
@@ -227,7 +227,7 @@
     <value>页面切换动画</value>
   </data>
   <data name="Settings_PageTransitions.Description" xml:space="preserve">
-    <value>切换页面时播放系统自带的那套进场动效；关闭后直接落定。只影响整窗这一层，各页内层页签的滑动不受它管。改动即时生效。</value>
+    <value>切换页面时播放 Windows 进场动画；关闭后直接切换。</value>
   </data>
   <data name="Settings_PageTransitionsToggle.Content" xml:space="preserve">
     <value>切换页面时播放动画</value>
@@ -236,7 +236,7 @@
     <value>页面缓存</value>
   </data>
   <data name="Settings_PageCache.Description" xml:space="preserve">
-    <value>切走再回到那一页时，已经取到的分类内容还留着，直接铺开；关闭后每次回去都重新取一遍（精选一个分类约 3MB、三到四秒）。改动从下一次切换分类开始生效。</value>
+    <value>返回看过的分类时直接显示，无需重新加载；关闭后每次返回都需重新获取。</value>
   </data>
   <data name="Settings_PageCacheToggle.Content" xml:space="preserve">
     <value>保留已加载的页面内容</value>
@@ -245,7 +245,7 @@
     <value>页面缓存大小</value>
   </data>
   <data name="Settings_PageCacheSize.Description" xml:space="preserve">
-    <value>最多同时保留几个分类的内容，超出时先挤掉最久没看的那一个。关闭页面缓存时此项不生效。</value>
+    <value>最多保留几个分类的内容，超出时优先清理最久未看的分类；关闭页面缓存后无效。</value>
   </data>
   <data name="Settings_PageCacheSizeSmall" xml:space="preserve">
     <value>较少（3 个分类）</value>
@@ -257,10 +257,10 @@
     <value>全部（不限制）</value>
   </data>
   <data name="Settings_ProfileImageCache.Header" xml:space="preserve">
-    <value>主页封面与头像</value>
+    <value>主页图片缓存</value>
   </data>
   <data name="Settings_ProfileImageCache.Description" xml:space="preserve">
-    <value>进过的个人主页，头像和封面存到本机（上限 256MB，满了先挤掉最久没看的），再进同一个主页不用重新下载；关掉后只走网络，已有图片保留。</value>
+    <value>将头像与封面保存到本机（最多 256MB），再次访问主页时无需下载；关闭后仅保留已有图片。</value>
   </data>
   <data name="Settings_ProfileImageCacheToggle.Content" xml:space="preserve">
     <value>把看过的图存到本机</value>
@@ -269,7 +269,7 @@
     <value>主页内容预读取</value>
   </data>
   <data name="Settings_ProfileTabPrefetch.Description" xml:space="preserve">
-    <value>进主页后顺手把「喜欢」和「收藏」的第一页也取回来（作品那一档进页本来就取），切页签不用再等网络；关掉后只在切过去时才取。</value>
+    <value>打开主页时预取「喜欢」与「收藏」的第一页，切换页签无需等待；关闭后切换时才加载。</value>
   </data>
   <data name="Settings_ProfileTabPrefetchToggle.Content" xml:space="preserve">
     <value>提前取回喜欢与收藏</value>
@@ -278,7 +278,7 @@
     <value>页面预读取</value>
   </data>
   <data name="Settings_PrefetchDescription.Text" xml:space="preserve">
-    <value>在启动、登录或切换账号之后，于后台先把勾选分类的第一页取回来，切换过去直接铺已经存好的内容，不再空等取数。程序启动时显示的那一页不预读——那一页一进场就自己取好了。每一发都排在程序统一的取数节拍之后，勾得越多排队越久。</value>
+    <value>程序启动、登录或切换账号后，后台预取所选分类的第一页，切换后直接显示；所选分类越多，加载越久。</value>
   </data>
   <data name="Settings_PrefetchSelectAll.Content" xml:space="preserve">
     <value>全选</value>
@@ -299,13 +299,13 @@
     <value>震动反馈</value>
   </data>
   <data name="Settings_GamepadRumble.Description" xml:space="preserve">
-    <value>按下手柄上的动作时给一发短震动，力度按动作分档；按住连发只给一下。</value>
+    <value>按下手柄动作键时触发一次短震动；按住连发时仅震动一次。</value>
   </data>
   <data name="Settings_GamepadNavigateGroup.Text" xml:space="preserve">
-    <value>翻条与进度</value>
+    <value>切换与进度</value>
   </data>
   <data name="Settings_GamepadNavigateHint.Text" xml:space="preserve">
-    <value>上下换一条、左右各拨 5 秒，与键盘方向键同一档；按住会连发。</value>
+    <value>上下拨动切换视频，左右拨动分别快退/快进 5 秒；按住可连续触发。</value>
   </data>
   <data name="Settings_GamepadInteractGroup.Text" xml:space="preserve">
     <value>互动</value>
@@ -365,28 +365,28 @@
     <value>「{0}」已经占着这一枚键，先把它改到别的键上。</value>
   </data>
   <data name="Settings_ShortcutInteractionGroup.Text" xml:space="preserve">
-    <value>互动类</value>
+    <value>互动</value>
   </data>
   <data name="Settings_ShortcutInteractionHint.Text" xml:space="preserve">
-    <value>赞、收藏、关注、进入作者主页、评论、复制分享口令、推荐给朋友、不感兴趣。</value>
+    <value>点赞、收藏、关注、进入作者主页、评论、复制分享口令、推荐给朋友、不感兴趣。</value>
   </data>
   <data name="Settings_ShortcutFunctionGroup.Text" xml:space="preserve">
-    <value>功能类</value>
+    <value>功能</value>
   </data>
   <data name="Settings_ShortcutFunctionHint.Text" xml:space="preserve">
     <value>相关推荐。</value>
   </data>
   <data name="Settings_ShortcutPlaybackGroup.Text" xml:space="preserve">
-    <value>播放类</value>
+    <value>播放</value>
   </data>
   <data name="Settings_ShortcutPlaybackHint.Text" xml:space="preserve">
-    <value>弹幕、清屏、自动连播、网页内全屏、全屏、稍后再看、小窗模式；音量调整、上下翻页、快进快退与暂停这四个键官网钉死。</value>
+    <value>弹幕、清屏、自动连播、网页内全屏、全屏、稍后再看、小窗模式；音量、翻页、快进快退与暂停使用固定键位。</value>
   </data>
   <data name="Settings_ShortcutGlobalGroup.Text" xml:space="preserve">
     <value>全局</value>
   </data>
   <data name="Settings_ShortcutGlobalHint.Text" xml:space="preserve">
-    <value>程序不在前台也生效：最小化/还原主窗口、播放/暂停、上一条、下一条。键位是带 Ctrl/Alt 的组合，可改。</value>
+    <value>程序不在前台时同样生效：最小化/还原主窗口、播放/暂停、上一条、下一条。</value>
   </data>
   <data name="Settings_ShortcutToggleWindow.Text" xml:space="preserve">
     <value>最小化/还原主窗口</value>
@@ -410,7 +410,7 @@
     <value>「{0}」与表内另一条快捷键重复，后一条没有生效。</value>
   </data>
   <data name="Settings_ShortcutHotkeyRegisterFailed_Format" xml:space="preserve">
-    <value>「{0}」注册失败（错误码 {1}），这个快捷键暂时用不了。</value>
+    <value>「{0}」已被占用，暂时无法使用。</value>
   </data>
   <data name="Settings_ShortcutDuplicateRepaired_Format" xml:space="preserve">
     <value>「{0}」与另一条动作用了同一个键，这条已退回默认键。</value>
@@ -419,7 +419,7 @@
     <value>系统热键被占用</value>
   </data>
   <data name="Settings_ShortcutConflictDialog.Content" xml:space="preserve">
-    <value>以下系统热键暂时用不了，可能已被系统或其他程序占用。可以换一个组合，或关掉占用它的程序后重启本程序。</value>
+    <value>以下快捷键已被其他程序占用，暂时无法使用。请更换组合，或关闭占用程序后重启本程序。</value>
   </data>
   <data name="Settings_ShortcutConflictDialog.Item_Format" xml:space="preserve">
     <value>· {0}：{1}</value>
@@ -502,26 +502,50 @@
   <data name="Settings_SoundGroup.Text" xml:space="preserve">
     <value>声音</value>
   </data>
-  <data name="Settings_PlaybackGroup.Text" xml:space="preserve">
-    <value>播放</value>
+  <data name="Settings_QualityGroup.Text" xml:space="preserve">
+    <value>画质</value>
+  </data>
+  <data name="Settings_VisualGroup.Text" xml:space="preserve">
+    <value>画面</value>
+  </data>
+  <data name="Settings_DecodeGroup.Text" xml:space="preserve">
+    <value>解码</value>
+  </data>
+  <data name="Settings_BehaviorGroup.Text" xml:space="preserve">
+    <value>播放行为</value>
+  </data>
+  <data name="Settings_CacheGroup.Text" xml:space="preserve">
+    <value>缓存</value>
+  </data>
+  <data name="Settings_StartupWindowGroup.Text" xml:space="preserve">
+    <value>启动与窗口</value>
+  </data>
+  <data name="Settings_AppearanceGroup.Text" xml:space="preserve">
+    <value>外观</value>
+  </data>
+  <data name="Settings_NotificationGroup.Text" xml:space="preserve">
+    <value>通知</value>
+  </data>
+  <data name="Settings_MemoryGroup.Text" xml:space="preserve">
+    <value>内存</value>
   </data>
   <data name="Settings_DefaultQuality.Header" xml:space="preserve">
-    <value>默认播放画质</value>
+    <value>默认画质</value>
   </data>
   <data name="Settings_DefaultQuality.Description" xml:space="preserve">
-    <value>新视频按这一档起播；展开可调档位本身与「没有这一档时」往哪边找。播放中在清晰度菜单里换档，也会记到这里。原画是原始上传文件，流量可能比转码档大一个数量级。</value>
+    <value>新打开的视频以此档位开始播放；在播放页切换的档位也会记录在此。</value>
   </data>
   <data name="Settings_DefaultQualityTier.Header" xml:space="preserve">
     <value>画质档位</value>
   </data>
   <data name="Settings_DefaultQualityTier.Description" xml:space="preserve">
-    <value>540P / 720P / 1080P / 1440P / 2160P / 原画；这条视频没有选中的档时，按下面「没有这一档时」的方向退让。原画是原始上传文件，体积与码率可能远高于 2160P 转码档。</value>
+    <value>「原画」为上传时的原始文件，体积与流量消耗均高于各转码档位。</value>
   </data>
   <data name="Settings_QualityFallback.Header" xml:space="preserve">
-    <value>没有这一档时</value>
+    <value>缺少所选档位时</value>
   </data>
   <data name="Settings_QualityFallback.Description" xml:space="preserve">
-    <value>选中的画质这条视频没有时，直接取这条视频最低或最高的一档。选原画而这条没有原画时，取这条视频最高的一档。</value>
+    <value>视频没有所选档位时，取最低或最高的一档；选「原画」而无原画时，取最高档。</value>
   </data>
   <data name="Settings_QualityFallbackLower.Text" xml:space="preserve">
     <value>优先更低</value>
@@ -530,10 +554,10 @@
     <value>优先更高</value>
   </data>
   <data name="Settings_PlaylistEdgeMode.Header" xml:space="preserve">
-    <value>右侧列表条</value>
+    <value>播放页右侧栏</value>
   </data>
   <data name="Settings_PlaylistEdgeMode.Description" xml:space="preserve">
-    <value>播放页右侧那条带显示什么：视频列表＝刻度条（可点杠跳转、悬停预览），上下按钮＝带子略加宽、只留两枚正方形圆角按钮切上/下一条，关闭＝整条收起、画面铺满。推荐、关注、朋友、分享四页同口径，改完立刻生效。</value>
+    <value>显示视频列表、上下按钮，或收起整栏使画面铺满。</value>
   </data>
   <data name="Settings_PlaylistEdgeModeList.Text" xml:space="preserve">
     <value>视频列表</value>
@@ -584,7 +608,7 @@
     <value>播放页背景板</value>
   </data>
   <data name="Settings_StageBackdrop.Description" xml:space="preserve">
-    <value>视频黑边那一圈铺什么底，推荐、关注、朋友、分享四个播放页同口径；改完立刻生效。「纯色」可点开调色板挑颜色，「图片」可上传图片并选填充方式。</value>
+    <value>设置视频四周背景的填充方式，四个播放页通用。「纯色」可调颜色，「图片」可选填充。</value>
   </data>
   <data name="Settings_StageBackdropWindow.Text" xml:space="preserve">
     <value>跟随窗口</value>
@@ -629,7 +653,7 @@
     <value>亚克力 · 浓</value>
   </data>
   <data name="Settings_StageBackdropAccent.Text" xml:space="preserve">
-    <value>主题色亚克力</value>
+    <value>强调色亚克力</value>
   </data>
   <data name="Settings_StageBackdropImage.Text" xml:space="preserve">
     <value>图片</value>
@@ -665,76 +689,76 @@
     <value>主音量</value>
   </data>
   <data name="Settings_Sound.Description" xml:space="preserve">
-    <value>展开后可分别调视频、直播、音乐三路；统一音量开着时，三路一起变。</value>
+    <value>展开后可分别调节视频、直播与音乐音量；开启「统一音量」时三者同步变化。</value>
   </data>
   <data name="Settings_SoundLinked.Header" xml:space="preserve">
     <value>统一音量</value>
   </data>
   <data name="Settings_SoundLinked.Description" xml:space="preserve">
-    <value>开着时任意一处调音量，三路一起变；关掉后各路用各的。</value>
+    <value>调节任意一处音量，视频、直播与音乐同步变化。</value>
   </data>
   <data name="Settings_SoundVideo.Header" xml:space="preserve">
-    <value>视频</value>
+    <value>视频音量</value>
   </data>
   <data name="Settings_SoundVideo.Description" xml:space="preserve">
-    <value>视频与图文背景音乐的音量，与视频页的音量条是同一个值。</value>
+    <value>视频与图文背景音乐的音量，与播放页音量条一致。</value>
   </data>
   <data name="Settings_SoundLive.Header" xml:space="preserve">
-    <value>直播</value>
+    <value>直播音量</value>
   </data>
   <data name="Settings_SoundLive.Description" xml:space="preserve">
-    <value>直播的音量，与直播间里的音量条是同一个值。</value>
+    <value>直播音量，与播放页音量条一致。</value>
   </data>
   <data name="Settings_SoundMusic.Header" xml:space="preserve">
-    <value>音乐</value>
+    <value>音乐音量</value>
   </data>
   <data name="Settings_SoundMusic.Description" xml:space="preserve">
-    <value>音乐页与收藏里音乐卡试听的音量，这两处没有自己的音量条。</value>
+    <value>音乐页与收藏中试听音乐的音量。</value>
   </data>
   <data name="Settings_VideoCache.Header" xml:space="preserve">
-    <value>视频磁盘缓存</value>
+    <value>视频缓存</value>
   </data>
   <data name="Settings_VideoCache.Description" xml:space="preserve">
-    <value>将未观看的视频和进度条预览图提前缓存，以加快下次加载速度</value>
+    <value>将视频开头、进度条预览与弹幕保存到本机，重新打开时加载更快。</value>
   </data>
   <data name="Settings_HardwareDecoding.Header" xml:space="preserve">
-    <value>用显卡硬解视频</value>
+    <value>硬件解码</value>
   </data>
   <data name="Settings_HardwareDecoding.Description" xml:space="preserve">
-    <value>关掉后 MF 回退链改用软解，兼容性更好、更吃内存和 CPU；native 播放核始终使用显卡硬解，切换会重新加载当前视频</value>
+    <value>关闭后改用软件解码：兼容性更好，但更占内存与 CPU。切换会重新加载当前视频；自研播放器仍用显卡解码。</value>
   </data>
   <data name="Settings_DecodeGpu.Header" xml:space="preserve">
-    <value>解码使用的显卡</value>
+    <value>解码显卡</value>
   </data>
   <data name="Settings_DecodeGpu.Description" xml:space="preserve">
-    <value>选择自研播放器解码/渲染使用的 GPU；自动使用系统默认显卡。修改后重新打开视频生效。</value>
+    <value>选择解码与渲染使用的显卡。「自动」使用系统默认显卡；更改后需重新打开视频生效。</value>
   </data>
   <data name="Settings_DecodeGpuAuto.Text" xml:space="preserve">
     <value>自动（默认）</value>
   </data>
   <data name="Settings_HistoryResume.Header" xml:space="preserve">
-    <value>从观看历史继续播放</value>
+    <value>观看历史续播</value>
   </data>
   <data name="Settings_HistoryResume.Description" xml:space="preserve">
-    <value>从观看历史进入视频时，自动跳到上次看到的位置；关闭后一律从头播放</value>
+    <value>从观看历史打开视频时，从上次观看的位置继续播放；关闭后从头开始。</value>
   </data>
   <data name="Settings_VideoSuperResolution.Header" xml:space="preserve">
     <value>视频超分</value>
   </data>
   <data name="Settings_VideoSuperResolution.Description" xml:space="preserve">
-    <value>提升低分辨率视频的清晰度。自动：NVIDIA RTX 显卡用驱动级超分（需在 NVIDIA 控制面板开启「超分辨率」），Intel Arc 显卡用 Intel 超分，其它显卡用 FSR 1.0；动画内容可单独选 Anime4K。只作用于播放页主画面，预览卡和直播不走。默认关闭。</value>
+    <value>提升低分辨率画面的清晰度，动画内容另有专用档位；仅作用于播放页主画面。</value>
   </data>
   <data name="Settings_VideoSuperResolutionMode.Header" xml:space="preserve">
     <value>超分模式</value>
   </data>
   <data name="Settings_VideoSuperResolutionMode.Description" xml:space="preserve">
-    <value>选择超分引擎；自动会在支持的显卡上优先使用驱动级 VSR。</value>
+    <value>选择超分方式。「自动」在支持的显卡上优先使用驱动自带的超分。</value>
   </data>
   <data name="Settings_VideoSuperResolutionScale.Header" xml:space="preserve">
     <value>缩放倍率</value>
   </data>
   <data name="Settings_VideoSuperResolutionScale.Description" xml:space="preserve">
-    <value>自动会按播放窗口稳定后的画口选择 1.5× 或 2×；固定档不随窗口变化。只对 VSR 超分生效。</value>
+    <value>设置放大倍率。「自动」按窗口大小在 1.5× 与 2× 间选择；仅对驱动超分生效。</value>
   </data>
   <data name="Settings_VideoSuperResolutionScaleAuto.Text" xml:space="preserve">
     <value>自动（推荐）</value>
@@ -746,13 +770,13 @@
     <value>2×</value>
   </data>
   <data name="Settings_VideoSuperResolutionDriverOff" xml:space="preserve">
-    <value>NVIDIA 驱动未开启「超分辨率」，VSR 不会生效；当前已回退到 FSR 1.0。请到 NVIDIA App → 系统 → 视频 → 超分辨率 中开启。</value>
+    <value>NVIDIA 驱动未开启「超分辨率」，已改用 FSR。请在 NVIDIA App → 系统 → 视频 → 超分辨率 中开启后重新选择。</value>
   </data>
   <data name="Settings_VideoSuperResolutionTeachingTitle" xml:space="preserve">
     <value>超分不可用</value>
   </data>
   <data name="Settings_VideoSuperResolutionDriverMissing" xml:space="preserve">
-    <value>未检测到 NVIDIA 驱动超分辨率设置，当前已回退到 FSR 1.0。</value>
+    <value>未检测到 NVIDIA 的超分辨率设置，当前已改用 FSR。</value>
   </data>
   <data name="Settings_VideoSuperResolutionDriverStatus" xml:space="preserve">
     <value>NVIDIA 驱动超分已开启（{0}）</value>
@@ -791,25 +815,25 @@
     <value>自动去除视频黑边</value>
   </data>
   <data name="Settings_AutoCropBlackBars.Description" xml:space="preserve">
-  <value>自动识别编码在画面里的纯黑边并裁掉；只改变显示，不重新编码。黑边检测可能误判，可随时关闭。</value>
+  <value>自动裁去视频自带的黑边，使画面填满。视频文件本身不受影响；如判断有误可关闭。</value>
   </data>
   <data name="Settings_CropEngine.Header" xml:space="preserve">
-  <value>黑边裁剪方案</value>
+  <value>黑边检测方式</value>
   </data>
   <data name="Settings_CropEngine.Description" xml:space="preserve">
-  <value>选择黑边检测的计算方式；两套方案的缓存和版本各自独立。改完后下一条视频生效。</value>
+  <value>选择黑边检测方式。「通用」适用于所有显卡，「NVIDIA 专用」仅限 NVIDIA 显卡；下一条视频生效。</value>
   </data>
   <data name="Settings_CropEngineD3d11.Text" xml:space="preserve">
-  <value>D3D11 max（跨厂商）</value>
+  <value>通用（所有显卡）</value>
   </data>
   <data name="Settings_CropEngineNvdec.Text" xml:space="preserve">
-  <value>NVDEC B2（NVIDIA）</value>
+  <value>NVIDIA 专用</value>
   </data>
   <data name="Settings_CropGpu.Header" xml:space="preserve">
-    <value>裁剪检测使用的 GPU</value>
+    <value>黑边检测显卡</value>
   </data>
   <data name="Settings_CropGpu.Description" xml:space="preserve">
-    <value>选择计算黑边检测的显卡；只影响裁剪分析，不改变视频播放使用的 GPU。</value>
+    <value>选择用于黑边检测的显卡，不影响视频播放使用的显卡。</value>
   </data>
   <data name="Settings_CropGpuAuto.Text" xml:space="preserve">
     <value>自动（默认适配器）</value>
@@ -818,7 +842,7 @@
     <value>清除视频裁剪缓存</value>
   </data>
     <data name="Settings_ClearCropCache.Description" xml:space="preserve">
-      <value>删除已保存的黑边裁剪结果，下次播放重新扫描；不影响视频磁盘缓存。</value>
+      <value>删除已保存的裁剪结果，下次播放时重新检测。视频缓存不受影响。</value>
     </data>
     <data name="Settings_ClearCropCacheButton.Content" xml:space="preserve">
       <value>清除</value>
@@ -893,13 +917,13 @@
     <value>常驻托盘</value>
   </data>
   <data name="Settings_TrayEnabled.Description" xml:space="preserve">
-    <value>通知区常驻一枚图标；点关闭窗口时先问是缩到托盘还是退出。关掉后撤下图标，关闭按钮恢复成直接退出。</value>
+    <value>关闭窗口时询问缩到托盘还是退出。关闭此项后，关闭按钮直接退出程序。</value>
   </data>
   <data name="Settings_MessageNotification.Header" xml:space="preserve">
     <value>桌面消息通知</value>
   </data>
   <data name="Settings_MessageNotification.Description" xml:space="preserve">
-    <value>收到私信或新的赞、评论、粉丝、@ 时，在 Windows 通知中心弹一条提醒；通知上可以直接快速回复或标记已读。正看着那个会话或通知面板时不弹。关闭后应用内的红点与未读数字照常。</value>
+    <value>收到私信、赞、评论、粉丝或 @ 时显示 Windows 通知，可直接回复或标记已读。</value>
   </data>
   <data name="Settings_Messages.Text" xml:space="preserve">
     <value>消息</value>
@@ -908,7 +932,7 @@
     <value>发送键</value>
   </data>
   <data name="Settings_MessageSendKey.Description" xml:space="preserve">
-    <value>聊天输入框里回车那一下是直接发送还是换行。Shift+Enter 在两档下都换行。</value>
+    <value>按回车时发送消息或换行。两种设置下，Shift+Enter 均为换行。</value>
   </data>
   <data name="Settings_MessageSendKeyEnter" xml:space="preserve">
     <value>Enter 发送（Shift+Enter 换行）</value>
@@ -920,7 +944,7 @@
     <value>自动标记已读</value>
   </data>
   <data name="Settings_MessageAutoMarkRead.Description" xml:space="preserve">
-    <value>打开会话时把读指针推给服务端。关闭后只清掉本机的红点，对方看不到「已读」；适合点开看一眼又不想打扰对方的时候。改动即时生效。</value>
+    <value>打开会话后，对方会看到「已读」标记。关闭后仅清除本机红点，对方不可见。</value>
   </data>
   <data name="Settings_MessageAutoMarkReadToggle.Content" xml:space="preserve">
     <value>打开会话时标记已读</value>
@@ -929,7 +953,7 @@
     <value>历史搜索条数</value>
   </data>
   <data name="Settings_MessageHistoryLimit.Description" xml:space="preserve">
-    <value>会话内历史搜索一次最多取多少条。条数越多翻得越全，代价是一次读盘与铺格的时间；只影响本机已缓存的范围。</value>
+    <value>单次搜索的最大条数。条数越多结果越完整，等待时间也越长；仅搜索本机已保存的记录。</value>
   </data>
   <data name="Settings_MessageHistoryLimit50" xml:space="preserve">
     <value>50 条</value>
@@ -944,7 +968,7 @@
     <value>通知显示消息内容</value>
   </data>
   <data name="Settings_MessageNotificationPreview.Description" xml:space="preserve">
-    <value>关闭后系统通知只显示「新私信」与「收到一条新消息」，不显示摘要、头像与图片。总开关仍在「程序」页的「桌面消息通知」。</value>
+    <value>关闭后，通知中不显示摘要、头像与图片，仅提示收到新消息。</value>
   </data>
   <data name="Settings_MessageNotificationPreviewToggle.Content" xml:space="preserve">
     <value>在通知里显示消息摘要</value>
@@ -953,7 +977,7 @@
     <value>本地保存聊天记录</value>
   </data>
   <data name="Settings_MessageLocalHistory.Description" xml:space="preserve">
-    <value>把私信消息存一份到本机，用来做会话内的历史搜索、以及重开程序时先把上一屏铺出来。关掉后不再写入新的消息，历史搜索只能搜到关闭之前的那批；已经存下的内容不会被删除。只停消息正文，会话列表的标题与最后一条摘要仍会缓存（冷启动先铺列表要用）。改动即时生效。</value>
+    <value>消息在本机保存一份，用于搜索历史与恢复上次会话。关闭后不再保存新消息，已有内容保留。</value>
   </data>
   <data name="Settings_MessageLocalHistoryToggle.Content" xml:space="preserve">
     <value>在本机保存聊天记录</value>
@@ -962,7 +986,7 @@
     <value>清理本地聊天数据</value>
   </data>
   <data name="Settings_MessageCleanup.Description" xml:space="preserve">
-    <value>删掉本机已经保存的那几份数据，不碰抖音服务端、也不会删除任何消息。可以只勾其中几类；图片缓存不按账号分，勾选后会连所有账号共用的那一份一起清掉。此操作不可撤销。</value>
+    <value>清除本机聊天数据，抖音上的消息不受影响。图片缓存为所有账号共用，清理时一并删除。不可撤销。</value>
   </data>
   <data name="Settings_MessageCleanupButton.Content" xml:space="preserve">
     <value>清理…</value>
@@ -977,22 +1001,22 @@
     <value>取消</value>
   </data>
   <data name="Settings_MessageCleanupHint.Text" xml:space="preserve">
-    <value>只删本机已保存的数据，抖音服务端不受影响。请勾选要清理的内容：</value>
+    <value>仅清除本机数据，抖音上的消息不受影响。请选择要清理的内容：</value>
   </data>
   <data name="Settings_MessageCleanupMessages.Content" xml:space="preserve">
-    <value>聊天记录与全文索引（历史搜索将搜不到这批消息）</value>
+    <value>聊天记录与搜索索引（清理后无法搜索到这批消息）</value>
   </data>
   <data name="Settings_MessageCleanupConversations.Content" xml:space="preserve">
-    <value>会话列表快照（备注名、原名、头像地址、最后一条摘要）</value>
+    <value>会话列表（备注名、头像、最后一条消息）</value>
   </data>
   <data name="Settings_MessageCleanupRecall.Content" xml:space="preserve">
-    <value>撤回原文留档</value>
+    <value>撤回消息的原文存档</value>
   </data>
   <data name="Settings_MessageCleanupImages.Content" xml:space="preserve">
-    <value>图片缓存（所有账号共用，含主页封面，不默认勾选）</value>
+    <value>图片缓存（所有账号共用，含主页封面）</value>
   </data>
   <data name="Settings_MessageCleanupNote.Text" xml:space="preserve">
-    <value>清理后若「本地保存聊天记录」仍是打开的，之后收发消息会重新写入本地；会话列表快照也会在下次联网后自动重建。此操作不可撤销。</value>
+    <value>若「本地保存聊天记录」仍开启，后续新消息会继续保存；会话列表将在下次联网后恢复。不可撤销。</value>
   </data>
   <data name="Settings_MessageCleanupResult.Title" xml:space="preserve">
     <value>清理完成</value>
@@ -1001,16 +1025,16 @@
     <value>知道了</value>
   </data>
   <data name="Settings_AutoStart.Header" xml:space="preserve">
-    <value>开机自启</value>
+    <value>开机自动启动</value>
   </data>
   <data name="Settings_AutoStart.Description" xml:space="preserve">
-    <value>登录 Windows 后自动启动并只留在托盘；手动打开程序时照常显示窗口。已开启常驻托盘时才生效。</value>
+    <value>登录 Windows 后自动启动并驻留托盘。需先开启「常驻托盘」。</value>
   </data>
   <data name="Settings_CloseAction.Header" xml:space="preserve">
-    <value>关闭窗口时</value>
+    <value>关闭窗口行为</value>
   </data>
   <data name="Settings_CloseAction.Description" xml:space="preserve">
-    <value>点标题栏关闭按钮时的默认动作。关窗确认里勾过「记住此选项」就会落在这里，选「每次询问」可把确认框请回来。仅在常驻托盘开启时生效。</value>
+    <value>关闭窗口时的动作。选择「每次询问」会先显示确认框；仅在开启「常驻托盘」时生效。</value>
   </data>
   <data name="Settings_CloseActionAsk" xml:space="preserve">
     <value>每次询问</value>
@@ -2671,19 +2695,19 @@
     <value>MCP 服务</value>
   </data>
   <data name="Settings_McpEnable.Description" xml:space="preserve">
-    <value>关闭后，由 AI 客户端启动的 MCP 进程将直接退出；客户端中已保存的配置不会被删除。</value>
+    <value>关闭后，AI 客户端将无法通过 MCP 调用本程序；客户端中已保存的配置不会被删除。</value>
   </data>
   <data name="Settings_McpAccessHeader.Text" xml:space="preserve">
     <value>接入配置</value>
   </data>
   <data name="Settings_McpAccessDescription" xml:space="preserve">
-    <value>MCP 不随本应用常驻，由 AI 客户端启动。每条接入先在下方「接入记录」中批准并生成自己的令牌配置，再把那份配置粘贴到客户端的 mcpServers 节点、重启客户端即可使用。</value>
+    <value>MCP 由 AI 客户端启动，不随本程序常驻。请先批准接入并复制配置，粘贴到客户端的 mcpServers 中，重启客户端即可使用。</value>
   </data>
   <data name="Settings_McpMissing" xml:space="preserve">
-    <value>未找到 WinDouYin.Mcp.exe。请先构建或发布 MCP 工程，再回到本页初始化并批准接入。</value>
+    <value>未找到 WinDouYin.Mcp.exe。请先构建或发布 MCP 工程，再返回本页初始化。</value>
   </data>
   <data name="Settings_McpMissingToolTip.Text" xml:space="preserve">
-    <value>未找到 MCP 可执行文件；路径记录的是预期落点，构建或发布后即可使用。</value>
+    <value>未找到 MCP 可执行文件；此处显示的是预期路径，构建或发布后即可使用。</value>
   </data>
   <data name="Settings_McpOpenFolder.Content" xml:space="preserve">
     <value>打开所在文件夹</value>
@@ -2698,19 +2722,19 @@
     <value>接入记录</value>
   </data>
   <data name="Settings_McpAccessListDescription.Text" xml:space="preserve">
-    <value>按客户端名称归并记录，同名客户端共用同一份分组与账号设置。点开一行可以批准接入、复制配置、管理分组与令牌；分组与权限保存后生效，无需重启 MCP。</value>
+    <value>同名客户端共用同一份分组与账号设置。展开一行可批准接入、复制配置、管理分组与令牌；保存后立即生效。</value>
   </data>
   <data name="Settings_McpAccessEmptyTitle.Text" xml:space="preserve">
     <value>尚无客户端接入</value>
   </data>
   <data name="Settings_McpAccessEmpty.Text" xml:space="preserve">
-    <value>还没有接入记录。AI 客户端第一次启动 MCP 时会出现在这里；批准并生成接入配置后，把配置粘贴到客户端即可使用。</value>
+    <value>暂无接入记录。AI 客户端首次启动 MCP 时会显示在这里，批准后即可使用。</value>
   </data>
   <data name="Settings_McpAccessRefreshTip.Text" xml:space="preserve">
     <value>刷新</value>
   </data>
   <data name="Settings_McpAccessRemoveTip.Text" xml:space="preserve">
-    <value>移除该接入（策略行与用量记录一并删除，已配置的客户端会立即失去访问）</value>
+    <value>移除该接入，对应客户端将立即失去访问权限。</value>
   </data>
   <data name="Settings_McpUnknownClient" xml:space="preserve">
     <value>未知客户端</value>
@@ -2733,7 +2757,7 @@
     <value>最后活跃</value>
   </data>
   <data name="Settings_McpColumnCalls.Text" xml:space="preserve">
-    <value>调用</value>
+    <value>调用次数</value>
   </data>
   <data name="Settings_McpColumnPermission.Text" xml:space="preserve">
     <value>能力</value>
@@ -2769,7 +2793,7 @@
     <value>返回接入记录</value>
   </data>
   <data name="Settings_McpCapPageDescription.Text" xml:space="preserve">
-    <value>每个分组是一组账号与一套权限：调用时传入的账号属于哪个分组，就按那个分组的权限放行。修改后点页面底部「保存」，经系统管理员授权后写入策略。</value>
+    <value>每个分组包含一组账号与一套权限：调用时按所用账号所属分组放行。修改后点击「保存」，需管理员授权。</value>
   </data>
   <data name="Settings_McpCapAllButton.Content" xml:space="preserve">
     <value>全选</value>
@@ -2808,7 +2832,7 @@
     <value>选择账号</value>
   </data>
   <data name="Settings_McpGroupNoAccounts.Text" xml:space="preserve">
-    <value>本机没有已登录的账号：请先在账号页登录，再回到这里建立分组。</value>
+    <value>本机暂无已登录账号，请先在账号页登录。</value>
   </data>
   <data name="Settings_McpGroupAccountsCard.Header" xml:space="preserve">
     <value>账号</value>
@@ -2817,7 +2841,7 @@
     <value>权限配置</value>
   </data>
   <data name="Settings_McpGroupCapsCard.Description" xml:space="preserve">
-    <value>按四枚数据边界分组：每组首行是该组的总闸，组内是这一层里允许的具体操作。总闸与组内开关同时开启时，对应工具才可用。</value>
+    <value>每组第一行为总开关，组内再勾选允许的操作；两者均开启时，对应工具方可使用。</value>
   </data>
   <data name="Settings_McpBoundaryEmpty" xml:space="preserve">
     <value>本组目前没有可用工具。</value>
@@ -2835,7 +2859,7 @@
     <value>删除分组</value>
   </data>
   <data name="Settings_McpGroupAccountNone.Text" xml:space="preserve">
-    <value>该分组尚未加入账号，暂时不可用。请点「编辑」加入账号。</value>
+    <value>该分组尚未加入账号，暂不可用。请点击「编辑」添加账号。</value>
   </data>
   <data name="Settings_McpGroupSummary" xml:space="preserve">
     <value>{0} 个账号 · 已开启 {1} / {2} 项</value>
@@ -2847,13 +2871,13 @@
     <value>已开启 {0} 项</value>
   </data>
   <data name="Settings_McpGroupsEmpty.Text" xml:space="preserve">
-    <value>尚未建立分组。点右上角「添加分组」选择账号并开启所需能力，然后点页面底部「保存」。未保存前，客户端仍按上一次保存的分组访问。</value>
+    <value>尚未创建分组。点击右上角「添加分组」选择账号并勾选所需能力，再点击「保存」后生效。</value>
   </data>
   <data name="Settings_McpGroupsEmptyTip" xml:space="preserve">
-    <value>尚未建立分组：该接入暂时无法使用任何工具。</value>
+    <value>尚未创建分组，该接入暂时无法使用任何工具。</value>
   </data>
   <data name="Settings_McpGroupTakenNote" xml:space="preserve">
-    <value>该账号已在「{0}」分组中（一个账号只能属于一个分组）</value>
+    <value>该账号已属于「{0}」分组（一个账号只能属于一个分组）。</value>
   </data>
   <data name="Settings_McpGroupTakenSuffix" xml:space="preserve">
     <value>已在「{0}」分组</value>
@@ -2882,28 +2906,28 @@
 
   <!-- 接入策略：令牌、批准 / 撤销、提权保存 -->
   <data name="Settings_McpPerClientConfig.Text" xml:space="preserve">
-    <value>每个客户端使用自己的接入配置：在下方接入记录中批准后生成，并粘贴到对应客户端；未携带令牌的连接不会获得任何工具。</value>
+    <value>每个客户端使用独立的接入配置；未携带令牌的连接无法获得任何工具。</value>
   </data>
   <data name="Settings_McpPolicyMissingTitle" xml:space="preserve">
     <value>尚未初始化接入策略</value>
   </data>
   <data name="Settings_McpPolicyMissingText" xml:space="preserve">
-    <value>接入策略保存各客户端的令牌、分组与权限，只有管理员可以修改。初始化会迁移旧的接入记录，并为每条接入生成新的令牌配置。</value>
+    <value>接入策略保存各客户端的令牌、分组与权限，仅管理员可修改。初始化会迁移已有的接入记录，并为每条接入生成新的配置。</value>
   </data>
   <data name="Settings_McpPolicyMissingDetail" xml:space="preserve">
-    <value>请先返回接入记录，点「初始化接入策略」并允许系统管理员授权。</value>
+    <value>请先返回接入记录，点击「初始化接入策略」并允许管理员授权。</value>
   </data>
   <data name="Settings_McpPolicyBrokenTitle" xml:space="preserve">
     <value>接入策略不可读</value>
   </data>
   <data name="Settings_McpPolicyBrokenText" xml:space="preserve">
-    <value>策略文件存在但无法读取：{0}。请检查文件权限或内容，修复后刷新本页。</value>
+    <value>无法读取策略文件：{0}。请检查文件权限或内容，修复后刷新本页。</value>
   </data>
   <data name="Settings_McpPolicyInit.Content" xml:space="preserve">
     <value>初始化接入策略</value>
   </data>
   <data name="Settings_McpPolicyInitDone" xml:space="preserve">
-    <value>接入策略已初始化。请逐条打开接入记录，复制接入配置到对应客户端。</value>
+    <value>接入策略已初始化。请逐条打开接入记录，将配置复制到对应客户端。</value>
   </data>
   <data name="Settings_McpAccessKey" xml:space="preserve">
     <value>接入键：{0}</value>
@@ -2924,16 +2948,16 @@
     <value>令牌指纹 {0} · 授权于 {1}</value>
   </data>
   <data name="Settings_McpStatePendingDetail" xml:space="preserve">
-    <value>该客户端正在请求接入，尚未获得令牌；批准之前不会获得任何工具。</value>
+    <value>该客户端正在请求接入，批准前无法获得任何工具。</value>
   </data>
   <data name="Settings_McpStateNoTokenDetail" xml:space="preserve">
-    <value>尚未生成令牌或令牌已撤销，客户端当前无法访问。分组与能力会保留。</value>
+    <value>尚未生成令牌或令牌已撤销，客户端当前无法访问。分组与权限仍会保留。</value>
   </data>
   <data name="Settings_McpPendingHint.Text" xml:space="preserve">
-    <value>批准后才能为这条接入建立分组。批准时会弹出一次系统管理员授权，并生成带令牌的接入配置。</value>
+    <value>批准时会请求一次管理员授权，并生成该接入的配置。</value>
   </data>
   <data name="Settings_McpUacHint" xml:space="preserve">
-    <value>保存分组与权限时会弹出一次系统管理员授权；在此期间不会有任何写入。</value>
+    <value>保存分组与权限时会请求一次管理员授权，期间不会写入任何内容。</value>
   </data>
   <data name="Settings_McpApprove.Content" xml:space="preserve">
     <value>批准接入</value>
@@ -2951,16 +2975,16 @@
     <value>找不到这条接入的配置文件，请重新生成令牌。</value>
   </data>
   <data name="Settings_McpConfigCopied" xml:space="preserve">
-    <value>已复制接入配置，请粘贴到客户端的 MCP 配置中并重启客户端。</value>
+    <value>已复制接入配置。请粘贴到客户端的 MCP 配置中，并重启客户端。</value>
   </data>
   <data name="Settings_McpConfigCopyFailed" xml:space="preserve">
-    <value>复制失败：剪贴板被其他程序占用，请稍后重试。</value>
+    <value>复制失败：剪贴板正被其他程序占用，请稍后重试。</value>
   </data>
   <data name="Settings_McpConfigDialogTitle" xml:space="preserve">
     <value>接入配置</value>
   </data>
   <data name="Settings_McpConfigDialogBody" xml:space="preserve">
-    <value>把下面这段配置粘贴到客户端的 MCP 配置中并重启客户端。令牌只保存在本机文件中，之后仍可从这一页复制。</value>
+    <value>请将下方内容粘贴到客户端的 MCP 配置中，并重启客户端。令牌仅保存在本机，之后仍可从本页复制。</value>
   </data>
   <data name="Settings_McpConfigDialogCopy" xml:space="preserve">
     <value>复制配置</value>
@@ -2969,7 +2993,7 @@
     <value>重新生成令牌？</value>
   </data>
   <data name="Settings_McpRegenerateBody" xml:space="preserve">
-    <value>旧令牌会立即失效，已配置的该客户端需要换成新配置才能继续使用。</value>
+    <value>旧令牌将立即失效，该客户端需更换新配置，方可继续使用。</value>
   </data>
   <data name="Settings_McpRegeneratePrimary" xml:space="preserve">
     <value>重新生成</value>
@@ -2978,19 +3002,19 @@
     <value>撤销令牌？</value>
   </data>
   <data name="Settings_McpRevokeBody" xml:space="preserve">
-    <value>已配置的该客户端会立即失去访问；分组与能力保留，之后可以重新批准。</value>
+    <value>该客户端会立即失去访问权限；分组与权限仍会保留，之后可重新批准。</value>
   </data>
   <data name="Settings_McpRevokePrimary" xml:space="preserve">
     <value>撤销令牌</value>
   </data>
   <data name="Settings_McpRevokeDone" xml:space="preserve">
-    <value>已撤销令牌。分组与能力保留，客户端需要重新生成配置才能访问。</value>
+    <value>令牌已撤销。分组与权限仍会保留，客户端需重新生成配置，方可访问。</value>
   </data>
   <data name="Settings_McpRemoveTitle" xml:space="preserve">
     <value>移除接入？</value>
   </data>
   <data name="Settings_McpRemoveBody" xml:space="preserve">
-    <value>将移除「{0}」：策略行与用量记录一并删除，已配置的客户端会立即失去访问。</value>
+    <value>将移除「{0}」，该客户端会立即失去访问权限。</value>
   </data>
   <data name="Settings_McpRemovePrimary" xml:space="preserve">
     <value>移除</value>
@@ -3011,7 +3035,7 @@
     <value>正在保存…</value>
   </data>
   <data name="Settings_McpUnsaved" xml:space="preserve">
-    <value>有未保存的更改。保存时会弹出一次系统管理员授权。</value>
+    <value>存在未保存的更改。保存时会请求一次管理员授权。</value>
   </data>
   <data name="Settings_McpNoChanges" xml:space="preserve">
     <value>没有未保存的更改。</value>
@@ -3020,7 +3044,7 @@
     <value>已保存。</value>
   </data>
   <data name="Settings_McpSaveConflict" xml:space="preserve">
-    <value>策略已被其他窗口修改，已刷新修订号；请再次点「保存」。</value>
+    <value>策略已被其他窗口修改，已刷新；请再次点击「保存」。</value>
   </data>
   <data name="Settings_McpDiscarded" xml:space="preserve">
     <value>已放弃未保存的更改。</value>
@@ -3029,7 +3053,7 @@
     <value>有未保存的更改</value>
   </data>
   <data name="Settings_McpLeaveBody" xml:space="preserve">
-    <value>离开这一页将丢失刚才对分组与权限的修改。</value>
+    <value>离开本页将丢失对分组与权限的修改。</value>
   </data>
   <data name="Settings_McpLeaveSave" xml:space="preserve">
     <value>保存并返回</value>
@@ -3044,19 +3068,19 @@
     <value>正在等待系统管理员授权…</value>
   </data>
   <data name="Settings_McpAdminCanceled" xml:space="preserve">
-    <value>已取消管理员授权，未做任何更改。</value>
+    <value>已取消管理员授权，未做任何修改。</value>
   </data>
   <data name="Settings_McpAdminDenied" xml:space="preserve">
-    <value>需要管理员权限：请在弹出的系统提示中允许，或从管理员终端运行 MCP 管理命令。</value>
+    <value>需要管理员权限：请在系统提示中允许，或以管理员身份运行 MCP 管理命令。</value>
   </data>
   <data name="Settings_McpAdminUnsupported" xml:space="preserve">
-    <value>当前系统暂不支持在界面中修改接入策略，请使用管理员命令行运行 WinDouYin.Mcp --admin。</value>
+    <value>当前系统不支持在界面中修改接入策略，请以管理员身份运行 WinDouYin.Mcp --admin。</value>
   </data>
   <data name="Settings_McpAdminFailed" xml:space="preserve">
     <value>操作失败（退出码 {0}）：{1}</value>
   </data>
   <data name="Settings_McpAdminFailedNoDetail" xml:space="preserve">
-    <value>操作失败（退出码 {0}），没有可用说明。</value>
+    <value>操作失败（退出码 {0}），无更多说明。</value>
   </data>
   <data name="Settings_PresetLabel.Text" xml:space="preserve">
     <value>预设</value>
@@ -3104,7 +3128,7 @@
     <value>取消</value>
   </data>
   <data name="Settings_PresetToolTip" xml:space="preserve">
-    <value>切换设置配置；在默认或游戏下修改设置会自动生成一份自定义配置</value>
+    <value>切换设置配置。在默认或游戏配置下修改设置时，将自动生成一份自定义配置。</value>
   </data>
   <data name="Settings_PresetNameDialog.Title" xml:space="preserve">
     <value>新建配置</value>
@@ -3143,7 +3167,7 @@
     <value>致谢</value>
   </data>
   <data name="Settings_AboutCreditsHint.Text" xml:space="preserve">
-    <value>本程序建立在下面这些开源项目之上，各自遵循其许可协议。</value>
+    <value>本程序使用以下开源项目，各自遵循其许可协议。</value>
   </data>
   <data name="Settings_AboutCreditDotNet.Content" xml:space="preserve">
     <value>.NET</value>
@@ -3176,7 +3200,7 @@
     <value>数据与诊断</value>
   </data>
   <data name="Settings_AboutVersionHint.Text" xml:space="preserve">
-    <value>复制版本号与运行环境，反馈问题时贴进 Issue。</value>
+    <value>复制版本号与运行环境，反馈问题时请一并附上。</value>
   </data>
   <data name="Settings_AboutCopy.Text" xml:space="preserve">
     <value>复制版本信息</value>
@@ -3188,7 +3212,7 @@
     <value>运行环境</value>
   </data>
   <data name="Settings_AboutEnvironmentHint.Text" xml:space="preserve">
-    <value>反馈问题时附上这几行，能省一轮来回。</value>
+    <value>反馈问题时请附上以下信息，便于排查。</value>
   </data>
   <data name="Settings_AboutAppVersion.Text" xml:space="preserve">
     <value>应用版本</value>
@@ -3203,10 +3227,10 @@
     <value>操作系统</value>
   </data>
   <data name="Settings_AboutArchitecture.Text" xml:space="preserve">
-    <value>进程架构</value>
+    <value>程序架构</value>
   </data>
   <data name="Settings_AboutCompilation.Text" xml:space="preserve">
-    <value>编译形态</value>
+    <value>编译方式</value>
   </data>
   <data name="Settings_AboutDataFolder.Header" xml:space="preserve">
     <value>数据目录</value>
@@ -3248,7 +3272,7 @@
     <value>关闭</value>
   </data>
   <data name="Settings_AboutThirdPartyText" xml:space="preserve">
-    <value>本程序使用了下列第三方组件。许可口径取自各组件随包的 nuspec / LICENSE 文件；版本以工程引用为准。
+    <value>本程序使用以下第三方组件，各自遵循其许可协议：
 
 .NET 运行时
   许可：MIT
@@ -3311,16 +3335,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     <value>使用网络代理</value>
   </data>
   <data name="Settings_ProxyEnabled.Description" xml:space="preserve">
-    <value>只影响本程序，不改系统代理。改动需重启生效。</value>
+    <value>仅本程序使用代理，不修改 Windows 系统代理。修改后需重启程序生效。</value>
   </data>
   <data name="Settings_ProxyAddress.Header" xml:space="preserve">
     <value>代理服务器</value>
   </data>
   <data name="Settings_ProxyAddress.Description" xml:space="preserve">
-    <value>HTTP 代理的地址与端口。SOCKS5 暂不支持。</value>
+    <value>代理服务器的地址与端口，支持 HTTP，暂不支持 SOCKS5。</value>
   </data>
   <data name="Settings_ProxyHost.Header" xml:space="preserve">
-    <value>主机</value>
+    <value>地址</value>
   </data>
   <data name="Settings_ProxyHostBox.PlaceholderText" xml:space="preserve">
     <value>例如 127.0.0.1</value>
@@ -3335,25 +3359,22 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     <value>覆盖范围</value>
   </data>
   <data name="Settings_ProxyScopes.Description" xml:space="preserve">
-    <value>每一类网络请求各自二选一：直连，或走上面配置的代理。</value>
+    <value>各类网络请求分别选择直连或使用上方代理。</value>
   </data>
   <data name="Settings_ProxyScopeApi.Header" xml:space="preserve">
-    <value>信息流、搜索、评论、弹幕、点赞收藏、私信内容读写。</value>
+    <value>信息流、搜索、评论、弹幕、点赞收藏与私信</value>
   </data>
   <data name="Settings_ProxyScopeMedia.Header" xml:space="preserve">
-    <value>视频取流、悬停预览与音乐播放，含播放器自身发出的请求。</value>
+    <value>视频播放、悬停预览与音乐</value>
   </data>
   <data name="Settings_ProxyScopePush.Header" xml:space="preserve">
-    <value>消息到达的实时长连接；代理需支持 CONNECT 隧道。</value>
+    <value>新消息推送（需支持 CONNECT）</value>
   </data>
   <data name="Settings_ProxyScopeWeb.Header" xml:space="preserve">
-    <value>扫码登录与网页验证。出口 IP 变化可能触发风控，默认不勾选。</value>
+    <value>登录与验证页面（换 IP 可能被要求验证）</value>
   </data>
   <data name="Settings_ProxyNoteImages.Text" xml:space="preserve">
-    <value>图片与头像由系统网络栈加载，不受此设置影响。</value>
-  </data>
-  <data name="Settings_ProxyNoteRestart.Text" xml:space="preserve">
-    <value>代理设置的改动在下次启动时生效。</value>
+    <value>头像与图片不受此设置影响。</value>
   </data>
   <data name="Settings_ProxyChoiceDirect.Content" xml:space="preserve">
     <value>直连</value>

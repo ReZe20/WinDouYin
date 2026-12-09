@@ -46,9 +46,9 @@ public sealed partial class SettingsMessagesPage : Page, ISettingsLocateTarget
         }
 
         _dbErrorShown = true;
-        await ShowResult("本地聊天库加密不可用，已暂停本地保存。" + Environment.NewLine
+        await ShowResult("本机聊天记录暂时没法加密，已停止保存。" + Environment.NewLine
             + error + Environment.NewLine + Environment.NewLine
-            + "文件仍保留，下次启动会重试。");
+            + "已存的文件还在，下次启动会再试。");
     }
 
     /// <summary>顶栏搜索框在设置页里命中这一条时来这儿找回那颗控件（键见 <see cref="SettingsSearchIndex"/>）。</summary>
@@ -129,8 +129,8 @@ public sealed partial class SettingsMessagesPage : Page, ISettingsLocateTarget
         }
 
         CleanupSizeText.Text = bytes > 0
-            ? "预计可释放 " + FormatSize(bytes) + "（实际结果以清理后为准）"
-            : "当前没有可清理的本地数据。";
+            ? "预计可释放 " + FormatSize(bytes)
+            : "没有可清理的本地数据。";
     }
 
     private async Task ShowResult(string text)
