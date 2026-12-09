@@ -22,6 +22,9 @@ public sealed partial class NativeStageBackend : IDisposable
     private double _pendingSeekSeconds;
     private double _queuedSeekSeconds = double.NaN;
     private bool _firstFrameSent;
+    // Opening 期间用户按的暂停/播放先记在这里，首帧后再落到 presenter；
+    // 直接 return 会让“加载中按暂停”无效，也会让候场页在 Open 未完成时继续在幕后解码。
+    private bool? _pendingPlayState;
     private long _openGeneration;
     private bool _audioOn = true;
     private double _volume = 1.0;
@@ -48,6 +51,7 @@ public sealed partial class NativeStageBackend : IDisposable
     private string _d3d11CropRequestKey = string.Empty;
     private D3d11CropRegion? _cachedD3d11Crop;
     private bool _cachedD3d11CropApplied;
+    private bool _loop;
 
     public NativeStageBackend()
     {
@@ -144,6 +148,7 @@ public sealed partial class NativeStageBackend : IDisposable
         _pendingPath = path;
         _pendingSeekSeconds = startSeconds;
         _queuedSeekSeconds = double.NaN;
+        _pendingPlayState = null;
         _firstFrameSent = false;
         _cropCacheKey = cacheKey ?? string.Empty;
         _cachedCrop = null;
@@ -217,6 +222,7 @@ public sealed partial class NativeStageBackend : IDisposable
     {
         if (Opening)
         {
+            _pendingPlayState = true;
             return;
         }
         _presenter?.NativePlay();
@@ -227,6 +233,7 @@ public sealed partial class NativeStageBackend : IDisposable
     {
         if (Opening)
         {
+            _pendingPlayState = false;
             return;
         }
         _presenter?.NativePause();
@@ -237,6 +244,7 @@ public sealed partial class NativeStageBackend : IDisposable
     {
         _shadow.Stop();
         _presenter?.NativeStop();
+        _pendingPlayState = null;
         _loadedUrl = string.Empty;
         _pendingPath = string.Empty;
         _firstFrameSent = false;
@@ -272,7 +280,7 @@ public sealed partial class NativeStageBackend : IDisposable
         }
     }
 
-    public void SetLoop(bool loop) { }
+    public void SetLoop(bool loop) => _loop = loop;
 
     public void SetAudioEnabled(bool on)
     {
@@ -786,6 +794,16 @@ public sealed partial class NativeStageBackend : IDisposable
     {
         if (_state == MediaPlaybackState.Playing)
         {
+            if (_loop)
+            {
+                // 候选预览靠 StagePlayer.SetLoop(true) 循环：native 没有 mpv 的 loop-file，
+                // 这里在结束后回零再放，保持 State=Playing 且不向宿主抛 Ended。
+                MfLog.Write("native-backend: loop restart");
+                _presenter?.NativeSeek(0);
+                _presenter?.NativePlay();
+                return;
+            }
+
             MfLog.Write("native-backend: presenter ended");
             SetState(MediaPlaybackState.None);
             Ended?.Invoke();
@@ -820,10 +838,26 @@ public sealed partial class NativeStageBackend : IDisposable
         {
             return;
         }
+
+        if (_pendingPlayState is bool pendingPlay)
+        {
+            _pendingPlayState = null;
+            if (pendingPlay)
+            {
+                _presenter?.NativePlay();
+                SetState(MediaPlaybackState.Playing);
+            }
+            else
+            {
+                _presenter?.NativePause();
+                SetState(MediaPlaybackState.Paused);
+            }
+        }
+
         double duration = _presenter?.NativeDuration ?? 0.0;
         double position = _presenter?.NativePosition ?? 0.0;
         if (_state == MediaPlaybackState.Playing && duration > 0
-            && position >= duration - 0.2)
+            && position >= duration - 0.15)
         {
             MfLog.Write($"native-backend: ended · pos {position:F2}/{duration:F2}s");
             SetState(MediaPlaybackState.None);
@@ -852,6 +886,7 @@ public sealed partial class NativeStageBackend : IDisposable
 
     private void OnPresenterFailed(string detail)
     {
+        _pendingPlayState = null;
         MfLog.Write("native-backend: presenter 报错 · " + detail);
         Failed?.Invoke(detail);
     }

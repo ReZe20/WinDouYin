@@ -1632,8 +1632,19 @@ public sealed partial class MfStageControl : UserControl
                 // 值没变就写不进去（ObservableProperty 相等不触发），所以不会凭空多落一次盘。
                 LoadDanmakuSettings();
 
-                if (_player.Source is not null)
+                // 有 _pendingLoad 时先别 Play 旧源：旧源可能已经在播完后停在尾帧，
+                // 先 Play 会进入假 Playing；让下面的 Load(pending) 按新源起播。
+                bool hasPendingLoad = _pendingLoad.Length > 0;
+                if (!hasPendingLoad && _player.Source is not null)
                 {
+                    if (_ended || _player.PlaybackSession.PlaybackState == MediaPlaybackState.None)
+                    {
+                        _ended = false;
+                        _player.PlaybackSession.Position = TimeSpan.Zero;
+                        ResetEndedProgress();
+                        _transport.Start();
+                    }
+
                     _player.Play();
                 }
 
@@ -1649,7 +1660,7 @@ public sealed partial class MfStageControl : UserControl
                 }
 
                 // 候场期间因为压力没预载的那条，现在补上（这就是"省一条管线"的代价所在）
-                if (_pendingLoad.Length > 0)
+                if (hasPendingLoad)
                 {
                     string pending = _pendingLoad;
                     _pendingLoad = string.Empty;
@@ -4407,7 +4418,7 @@ public sealed partial class MfStageControl : UserControl
         double resume = 0;
         double resumeTotal = 0;
         if (_progress.TryGetValue(url, out double saved) && _duration.TryGetValue(url, out double savedTotal)
-            && savedTotal > 0.5 && saved > ResumeMinSeconds)
+            && savedTotal > 0.5 && saved > ResumeMinSeconds && saved < savedTotal - 0.5)
         {
             resume = saved;
             resumeTotal = savedTotal;
@@ -5049,9 +5060,27 @@ public sealed partial class MfStageControl : UserControl
 
         if (state == MediaPlaybackState.Playing)
         {
+            // 播完归零后，换台/候场轮换会让旧会话迟到一发 Playing，位置还停在末尾。
+            // 实测：20:11:22.966 归零，20:11:25.324 同一条又抛 Playing · 600.7s/600s；
+            // 若在这里解掉 _ended 闸，250ms 刷表会把刚归零的进度条用 session.Position
+            // 再写回末尾——表现就是“连播切换时进度条没归位”。
+            // 真正的新起播在 LoadAsync/LoopBack 里已清 _ended，这里拦的只会是迟到事件。
+            // 只挡“解闸”这一步；候场 Pause 等收尾照常走（迟到的候场流仍必须停住）。
+            var session = _player.PlaybackSession;
+            double tailPos = session.Position.TotalSeconds;
+            double tailTotal = session.NaturalDuration.TotalSeconds;
+            bool staleTail = _ended && tailTotal > 0 && tailPos >= tailTotal - 1.0;
+
             // 真正重新起播了：解除播完时的刷表锁（LoopBack/LoadAsync 也会清，
             // 这里兜住从候场恢复、换清晰度等不经过 LoadAsync 的起播路径）。
-            _ended = false;
+            if (!staleTail)
+            {
+                _ended = false;
+            }
+            else
+            {
+                MfLog.Write($"{PageTag()} 状态 Playing 迟到末尾 {tailPos:F1}/{tailTotal:F1}s · 不解刷表闸");
+            }
 
             // 候场：媒体开出来、首帧解好就停住。这一步必须放在 _opening 判断之前——
             // libVLC 缓冲恢复会重复抛 Playing，那时 _opening 已是 false，下面那条
@@ -5147,7 +5176,7 @@ public sealed partial class MfStageControl : UserControl
 
     private void OnEndReached()
     {
-        if (_tornDown)
+        if (_tornDown || _ended)
         {
             return;
         }
@@ -5158,6 +5187,7 @@ public sealed partial class MfStageControl : UserControl
         _opening = false;
         _transport.Stop();
         SetLoading(false);
+        UpdatePlayPauseGlyph();   // 结束后底栏/中间播放键都回到“可重播”
 
         // 候场那条也可能播到底（短视频），它不是场上的：不推列表，也不循环（停在那儿等上场）
         if (!IsLoaded || _standby)
@@ -5202,6 +5232,7 @@ public sealed partial class MfStageControl : UserControl
         TimeLabel.Text = total > 0
             ? FormatTime(0) + " / " + FormatTime(total)
             : FormatTime(0);
+        MfLog.Write("app: 播完进度归零 " + UrlStub(_playing));
     }
 
     /// <summary>
@@ -5533,7 +5564,11 @@ public sealed partial class MfStageControl : UserControl
 
     private void UpdatePlayPauseGlyph()
     {
-        PlayPauseIcon.Glyph = _player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing ? PauseGlyph : PlayGlyph;
+        // 播完后 native 的 State 会回到 None、旧会话有时还会迟到一发 Playing；
+        // _ended 为 true 时一律按“可播放/可重播”显示，别让脸和实际状态打两套。
+        PlayPauseIcon.Glyph = !_ended && _player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing
+            ? PauseGlyph
+            : PlayGlyph;
         SyncCenterPlay();
     }
 
@@ -5553,7 +5588,7 @@ public sealed partial class MfStageControl : UserControl
             && ImageGallery.Visibility == Visibility.Collapsed
             && ArticleView.Visibility == Visibility.Collapsed
             && StageError.Visibility == Visibility.Collapsed;
-        ShowCenterPlay = video && _player.PlaybackSession.PlaybackState == MediaPlaybackState.Paused;
+        ShowCenterPlay = video && (_ended || _player.PlaybackSession.PlaybackState == MediaPlaybackState.Paused);
     }
 
     private void OnPlayPauseClick(object sender, RoutedEventArgs e) => TogglePlayPause();
@@ -5873,7 +5908,14 @@ public sealed partial class MfStageControl : UserControl
         var session = _player.PlaybackSession;
         double position = positionOverride ?? session.Position.TotalSeconds;
         double total = totalOverride ?? session.NaturalDuration.TotalSeconds;
-        if (position > 0 && total > 0.5)
+        if (_ended || session.PlaybackState == MediaPlaybackState.None)
+        {
+            // 播完后 native 的 Position 是墙钟值，可能已经超过总时长；
+            // 继续按它记续播会让重载/切档直接 seek 回末尾，又立刻 Ended。
+            position = 0;
+        }
+
+        if (position > 0 && total > 0.5 && position < total - 0.5)
         {
             RememberProgress(url, position, total);
         }
@@ -5893,7 +5935,8 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        if (_player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
+        var session = _player.PlaybackSession;
+        if (session.PlaybackState == MediaPlaybackState.Playing && !_ended)
         {
             // 用户主动暂停：趁位置还在，先把进度发出去。
             ReportPlayProgress(ItemId, force: true);
@@ -5903,6 +5946,17 @@ public sealed partial class MfStageControl : UserControl
         {
             // 用户点播放：这一发“保持暂停”的收尾账就此作废，别在 Playing 那一拍又按回去。
             _stayPaused = false;
+
+            // 播完后的恢复入口：清闸、回零、重新起表。否则 _ended 会一直挡着
+            // RefreshTransport，画面就算被 native presenter 重新渲染，进度条也不动。
+            if (_ended || session.PlaybackState == MediaPlaybackState.None)
+            {
+                _ended = false;
+                session.Position = TimeSpan.Zero;
+                ResetEndedProgress();
+                _transport.Start();
+            }
+
             _player.Play();
         }
 
@@ -7259,7 +7313,18 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        bool wasEnded = _ended;
         _player.PlaybackSession.Position = TimeSpan.FromSeconds(ProgressSlider.Value);
+        if (wasEnded)
+        {
+            _ended = false;
+            _transport.Start();
+            if (_player.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)
+            {
+                _player.Play();
+            }
+        }
+
         UpdateTimeLabel();
 
         // 跳转后把在飞的弹幕按新位置摆好（位置 = 视频时间 − 这条的时间）
@@ -7368,7 +7433,8 @@ public sealed partial class MfStageControl : UserControl
             return 0;
         }
 
-        double from = session.Position.TotalSeconds;
+        // 播完后的位置是“尾帧/墙钟”，不是用户想继续看的位置；从 0 起算更符合重播直觉。
+        double from = _ended ? 0 : session.Position.TotalSeconds;
         double target = Math.Clamp(from + seconds, 0, Math.Max(0, total - 0.25));
         if (Math.Abs(target - from) < 0.05)
         {
@@ -7385,6 +7451,16 @@ public sealed partial class MfStageControl : UserControl
         {
             MfLog.Write("app: 键盘跳转失败 " + ex.GetType().Name + " · " + ex.Message);
             return 0;
+        }
+
+        if (_ended)
+        {
+            _ended = false;
+            _transport.Start();
+            if (session.PlaybackState != MediaPlaybackState.Playing)
+            {
+                _player.Play();
+            }
         }
 
         ProgressSlider.Value = target;
@@ -10050,7 +10126,8 @@ public sealed partial class MfStageControl : UserControl
         bool sameVideo = wasId is not null && wasId == VideoIdOf(url);
         double position = session.Position.TotalSeconds;
         double total = session.NaturalDuration.TotalSeconds;
-        if (sameVideo && !double.IsNaN(position) && !double.IsNaN(total) && position > 0 && total > 0.5)
+        if (sameVideo && !_ended && !double.IsNaN(position) && !double.IsNaN(total)
+            && position > 0 && total > 0.5 && position < total - 0.5)
         {
             RememberProgress(url, position, total);
         }

@@ -52,7 +52,9 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     private bool _openPosted;
     private bool _opened;
     private bool _firstFrameNotified;
-    private bool _endNotified;
+    // Open/WorkerOpen 时清零；用户 seek 回开头或播完后再 Play 必须能重新武装，
+    // 否则同一会话第二次播到尾不会再发 Ended（单条循环/实况重播只生效一次）。
+    private volatile bool _endNotified;
     private long _frameCount;
     private string _pendingPath = string.Empty;
     private double _pendingSeekSeconds;
@@ -208,7 +210,17 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         MaybeStartOpen();
     }
 
-    public void Play() => SetPaused(false);
+    public void Play()
+    {
+        // 播完后的 Play：Rust 播放核已经 EOF，单纯 SetPaused(false) 不会出帧也不会再发 Ended。
+        // 这里补一个回零，保证用户点播放 / LoopBack / 实况重播都从开头重新走。
+        if (_endNotified)
+        {
+            Seek(0);
+        }
+
+        SetPaused(false);
+    }
 
     public void Pause() => SetPaused(true);
 
@@ -230,6 +242,20 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     public void Seek(double seconds)
     {
         long generation = Volatile.Read(ref _generation);
+
+        // 用户/业务把播放点拉回正常区间时，重新武装结束事件：同一会话内
+        // LoopBack、ReplayLiveClip、FeaturedPreview.OnEnded 都靠这条才能第二次触发 Ended。
+        double duration;
+        lock (_snapshotGate)
+        {
+            duration = _snapshotDuration;
+        }
+
+        if (_endNotified && (seconds <= 0.05 || (duration > 0.1 && seconds < duration - 0.5)))
+        {
+            _endNotified = false;
+        }
+
         _commands.Add(() =>
         {
             if (generation != Volatile.Read(ref _generation))
@@ -611,6 +637,9 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
                             && _snapshotPosition >= _snapshotDuration - 0.15)
                         {
                             _endNotified = true;
+                            // EOF 后停住渲染循环：Rust 的 position_seconds 在 !paused 时按墙钟走，
+                            // 不置暂停会让结束后的 Position 一直往上涨（日志里 54.5/47.9 就是它）。
+                            _paused = true;
                             MfLog.Write($"native-presenter: ended at {_snapshotPosition:F2}/{_snapshotDuration:F2}s");
                             long generation = Volatile.Read(ref _generation);
                             _ui?.TryEnqueue(() =>
