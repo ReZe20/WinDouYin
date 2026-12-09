@@ -1283,7 +1283,7 @@
                                     VerticalAlignment="Stretch" />
                 <!-- mpv 档（WDY_PLAYBACK_BACKEND=mpv）：libmpv 出 D3D11 纹理，
                      ANGLE/EGL 的 D3D11 interop 直接把纹理喂给 GL，再由 SwapChainPanel 合成。 -->
-                                <controls:MpvAnglePresenter x:Name="MpvAngleFrame"
+                                <controls:StageFrameHost x:Name="StageFrame"
                                                                                             Stretch="Uniform"
                                                                                             HorizontalAlignment="Stretch"
                                                                                             VerticalAlignment="Stretch" />
@@ -1355,7 +1355,7 @@
                                     HorizontalAlignment="Stretch"
                                     VerticalAlignment="Stretch" />
                 <!-- 实况的 mpv 出口：与上面那枚元素同时显隐、同尺寸（x:Bind 不了元素属性，用经典绑定） -->
-                <controls:MpvAnglePresenter x:Name="LiveAngleFrame"
+                <controls:StageFrameHost x:Name="LiveStageFrame"
                                             Visibility="{Binding Visibility, ElementName=LiveVideo}"
                                             IsHitTestVisible="False"
                                             Stretch="Uniform"

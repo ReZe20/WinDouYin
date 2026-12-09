@@ -17,7 +17,7 @@ namespace WinDouYin.Controls;
 /// 再 <see cref="MediaSource.CreateFromStream"/> 交给 MF——和舞台同一个口径。失败就安静停住（网格里不弹错）。
 ///
 /// **播放核与舞台同一个门面**（<see cref="StagePlayer"/>）：设置里「是否用显卡硬解」对卡片预览同样有效。
-/// mpv 档画面从 <c>MpvAngleFrame</c>（ANGLE 零拷贝）出；libmpv 起不来才回退 MediaPlayerElement。
+/// mpv 档画面从 <c>StageFrame</c>（ANGLE 零拷贝）出；libmpv 起不来才回退 MediaPlayerElement。
 /// 之前这里自己 new 一枚 MediaPlayer，与舞台不是同一条链（舞台那次提交里就记着这条"尚未接入"）。
 ///
 /// 收尸必须延后：MF 还在读最后几块时 Dispose 会把 RO_E_CLOSED 裹成 0xC000027B（舞台那边踩过，
@@ -33,7 +33,7 @@ public sealed partial class FeaturedPreviewControl : UserControl
         new PropertyMetadata(string.Empty, OnSourceChanged));
 
     /// <summary>
-    /// 播放核门面：mpv 出画走 <c>MpvAngleFrame</c>，回退档转发 <see cref="StagePlayer.Mf"/>。
+    /// 播放核门面：mpv 出画走 <c>StageFrame</c>，回退档转发 <see cref="StagePlayer.Mf"/>。
     /// 业务侧只读 <see cref="StagePlayer.PlaybackSession"/>。
     /// </summary>
     private readonly StagePlayer _player = new(createBackend: false);
@@ -224,7 +224,7 @@ public sealed partial class FeaturedPreviewControl : UserControl
         WinDouYin.ViewModels.AppSettingsViewModel vm = AppSettings();
         if (_followVideoVolume && vm.VideoPreviewSoundOn)
         {
-            if (_player.Mpv is null)
+            if (_player.Native is null)
             {
                 _player.Mf.IsMuted = false;
             }
@@ -235,7 +235,7 @@ public sealed partial class FeaturedPreviewControl : UserControl
 
         // mpv 档不要动 Mf.IsMuted：WinRT MediaPlayer 的静音会落到应用的音频会话组上，
         // 把前台舞台的 mpv 一起静音。只把这一枚 StagePlayer 的音量写 0 即可。
-        if (_player.Mpv is null)
+        if (_player.Native is null)
         {
             _player.Mf.IsMuted = true;
         }
@@ -290,12 +290,12 @@ public sealed partial class FeaturedPreviewControl : UserControl
     /// </summary>
     private void EnsureBackendForPlayback()
     {
-        if (_player.Mpv is not null)
+        if (_player.Native is not null)
         {
             return;
         }
 
-        if (!_player.EnsureMpv())
+        if (!_player.EnsureBackend())
         {
             return;
         }
@@ -415,7 +415,7 @@ public sealed partial class FeaturedPreviewControl : UserControl
 
         // 收卡即退会话：预览卡不是槽位池的一部分，收起后还留着一条解码
         // 会让「进程内 mpv」永远比池内多两枚（推荐页两张浮卡各一枚）。
-        _player.DetachMpv(disposeOwned: true);
+        _player.DetachNative(disposeOwned: true);
         SyncVideoVisibility();
 
         _progress.Stop();
@@ -579,10 +579,10 @@ public sealed partial class FeaturedPreviewControl : UserControl
         Video.HorizontalAlignment = horizontal;
         Video.VerticalAlignment = vertical;
 
-        MpvAngleFrame.Width = width;
-        MpvAngleFrame.Height = height;
-        MpvAngleFrame.HorizontalAlignment = horizontal;
-        MpvAngleFrame.VerticalAlignment = vertical;
+        StageFrame.Width = width;
+        StageFrame.Height = height;
+        StageFrame.HorizontalAlignment = horizontal;
+        StageFrame.VerticalAlignment = vertical;
     }
 
     /// <summary>
@@ -597,7 +597,7 @@ public sealed partial class FeaturedPreviewControl : UserControl
 #endif
         Stretch stretch = fit ? Stretch.Uniform : Stretch.UniformToFill;
         Video.Stretch = stretch;
-        MpvAngleFrame.Stretch = stretch;   // 与 MediaPlayerElement 同义：UniformToFill 裁切铺满、Uniform 按比例收
+        StageFrame.Stretch = stretch;   // 与 MediaPlayerElement 同义：UniformToFill 裁切铺满、Uniform 按比例收
 
         if (fit)
         {
@@ -699,7 +699,7 @@ public sealed partial class FeaturedPreviewControl : UserControl
 
         // 出画口按后端实际状态挂：mpv 走 ANGLE 零拷贝出口
         bool mpvAngle = _player.Software;
-        _player.AttachAngleSink(mpvAngle ? MpvAngleFrame : null);
+        _player.AttachAngleSink(mpvAngle ? StageFrame : null);
 
         SyncVideoVisibility();
 
@@ -714,7 +714,7 @@ public sealed partial class FeaturedPreviewControl : UserControl
     {
         bool mpvAngle = _player.Software;
         Video.Visibility = _player.Software || mpvAngle ? Visibility.Collapsed : Visibility.Visible;
-        MpvAngleFrame.Visibility = mpvAngle ? Visibility.Visible : Visibility.Collapsed;
+        StageFrame.Visibility = mpvAngle ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private static ViewModels.AppSettingsViewModel AppSettings() =>

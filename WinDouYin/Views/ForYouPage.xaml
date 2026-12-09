@@ -124,14 +124,14 @@
         </SplitView>
 
         <!-- 槽位池的预载面：容量 3 时「上一条」要出首帧才能停在原处，但这条不上屏。
-             2x2、几乎全透明，挂在宿主根层；MpvAnglePresenter 会按父容器缩放，所以外面必须包一个定尺的 Grid，
+             2x2、几乎全透明，挂在宿主根层；StageFrameHost 会按父容器缩放，所以外面必须包一个定尺的 Grid，
              否则它会按整页尺寸铺开成一整块视频。 -->
         <Grid Width="2"
               Height="2"
               HorizontalAlignment="Left"
               VerticalAlignment="Top"
               IsHitTestVisible="False">
-            <controls:MpvAnglePresenter x:Name="PreloadSurface"
+            <controls:StageFrameHost x:Name="PreloadSurface"
                                         Stretch="Fill"
                                         Opacity="0.01" />
         </Grid>

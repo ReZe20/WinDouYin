@@ -1178,6 +1178,23 @@
                 <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.UseHardwareDecoding, Mode=TwoWay}" />
             </controls:SettingsCard>
 
+            <!-- 解码显卡：自研 native 播放核的 D3D11VA 解码/渲染适配器；Auto 用系统默认。 -->
+            <controls:SettingsCard x:Name="DecodeGpuCard"
+                                   x:Uid="Settings_DecodeGpu">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE8A3;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ComboBox MinWidth="240"
+                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.DecodeGpuOptions}"
+                          SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedDecodeGpu, Mode=TwoWay}">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="root:DecodeGpuChoice">
+                            <TextBlock Text="{x:Bind DisplayName}" />
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+            </controls:SettingsCard>
+
             <!-- 观看历史续播：历史档卡片带着官方 play_progress 进播放页，舞台在装源前把它塞进续播表。 -->
             <controls:SettingsCard x:Name="HistoryResumeCard"
                                    x:Uid="Settings_HistoryResume">

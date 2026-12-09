@@ -168,8 +168,8 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
         _player.Mf.IsLoopingEnabled = false;
         _player.SetMode(!Settings.AppSettingsVM.UseHardwareDecoding);
         bool mpv = _player.Software;
-        _player.AttachAngleSink(mpv ? MpvAngleFrame : null);
-        MpvAngleFrame.Visibility = mpv ? Visibility.Visible : Visibility.Collapsed;
+        _player.AttachAngleSink(mpv ? StageFrame : null);
+        StageFrame.Visibility = mpv ? Visibility.Visible : Visibility.Collapsed;
         Player.Visibility = mpv ? Visibility.Collapsed : Visibility.Visible;
 
         // 音量跟全局设置同一枚数（与视频页共享）：进页面先把滑块摆到它那儿，
@@ -574,8 +574,8 @@ public sealed partial class LiveRoomPage : Page, INotifyPropertyChanged
         {
             _playingUrl = url;
             bool mpv = _player.Software;
-            _player.AttachAngleSink(mpv ? MpvAngleFrame : null);
-            MpvAngleFrame.Visibility = mpv ? Visibility.Visible : Visibility.Collapsed;
+            _player.AttachAngleSink(mpv ? StageFrame : null);
+            StageFrame.Visibility = mpv ? Visibility.Visible : Visibility.Collapsed;
             Player.Visibility = mpv ? Visibility.Collapsed : Visibility.Visible;
             _player.Open(mpv ? null : MediaSource.CreateFromUri(new Uri(url)), url);
             _player.Play();

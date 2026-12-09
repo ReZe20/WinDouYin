@@ -12,7 +12,7 @@ namespace WinDouYin.Controls;
 /// 常是 H.265/bytevc1，系统没装 HEVC 解码时只有声音、视频面始终 0x0）。
 ///
 /// 播放核走 <see cref="StagePlayer"/>（2026-11-25 起全应用视频面统一由 mpv 接管）：
-/// mpv 档画面从 <c>MpvAngleFrame</c>（ANGLE 零拷贝）出，MF 回退档才用 MediaPlayerElement。
+/// mpv 档画面从 <c>StageFrame</c>（ANGLE 零拷贝）出，MF 回退档才用 MediaPlayerElement。
 /// 播放器按需创建——占位卡不悬停就不建，避免宫格里每张卡各养一枚解码器。
 /// 首帧到之前只压透明度，不拿 Collapsed 把元素移出布局——视频面不进布局时可能一直不激活。
 ///
@@ -198,9 +198,9 @@ public sealed partial class LivePreviewControl : UserControl
             Fade(0);
 
             bool mpv = core.Software;
-            MpvAngleFrame.Visibility = mpv ? Visibility.Visible : Visibility.Collapsed;
+            StageFrame.Visibility = mpv ? Visibility.Visible : Visibility.Collapsed;
             Video.Visibility = mpv ? Visibility.Collapsed : Visibility.Visible;
-            core.AttachAngleSink(mpv ? MpvAngleFrame : null);
+            core.AttachAngleSink(mpv ? StageFrame : null);
 
             // mpv 自己取流（地址直给）；MF 回退档才要 MediaSource。直播流没有总时长，与候选页那条
             // 「先 Range 预热再当 mp4 播」的路不是一回事。
@@ -269,7 +269,7 @@ public sealed partial class LivePreviewControl : UserControl
     {
         if (_core?.Software == true)
         {
-            MpvAngleFrame.Opacity = opacity;
+            StageFrame.Opacity = opacity;
         }
         else
         {

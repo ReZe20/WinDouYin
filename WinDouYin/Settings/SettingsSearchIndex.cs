@@ -55,6 +55,7 @@ public static class SettingsSearchIndex
         new("playlist-edge-mode", 2, "Settings_PlaylistEdgeMode/Header", "Settings_PlaylistEdgeMode/Description", "Settings_Playback/Text"),
         new("default-quality", 2, "Settings_DefaultQuality/Header", "Settings_DefaultQuality/Description", "Settings_Playback/Text"),
         new("hardware-decoding", 2, "Settings_HardwareDecoding/Header", "Settings_HardwareDecoding/Description", "Settings_Playback/Text"),
+        new("decode-gpu", 2, "Settings_DecodeGpu/Header", "Settings_DecodeGpu/Description", "Settings_Playback/Text"),
         new("history-resume", 2, "Settings_HistoryResume/Header", "Settings_HistoryResume/Description", "Settings_Playback/Text"),
         new("auto-crop-blackbars", 2, "Settings_AutoCropBlackBars/Header", "Settings_AutoCropBlackBars/Description", "Settings_Playback/Text"),
         new("crop-engine", 2, "Settings_CropEngine/Header", "Settings_CropEngine/Description", "Settings_Playback/Text"),

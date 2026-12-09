@@ -23,7 +23,7 @@
                             HorizontalAlignment="Stretch"
                             VerticalAlignment="Stretch" />
         <!-- mpv（ANGLE 零拷贝）：与主舞台共用同一枚 mpv 会话，换手只换出画口 -->
-        <controls:MpvAnglePresenter x:Name="MpvAngleFrame"
+        <controls:StageFrameHost x:Name="StageFrame"
                                     Stretch="Uniform"
                                     HorizontalAlignment="Stretch"
                                     VerticalAlignment="Stretch"

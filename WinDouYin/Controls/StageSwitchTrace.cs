@@ -6,13 +6,14 @@ using System.Text;
 namespace WinDouYin.Controls;
 
 /// <summary>仅诊断档启用。用同一单调时钟关联切页、解码与出画；写盘不占用 UI 或 mpv 事件线程。</summary>
-internal static class MpvSwitchTrace
+internal static class StageSwitchTrace
 {
     internal static readonly bool Enabled =
 #if HAS_UNO
         false;
 #else
-        Environment.GetEnvironmentVariable("WDY_MPV_SWITCH_TRACE") == "1";
+        Environment.GetEnvironmentVariable("WDY_STAGE_SWITCH_TRACE") == "1"
+        || Environment.GetEnvironmentVariable("WDY_MPV_SWITCH_TRACE") == "1";   // 旧名兼容
 #endif
     private static readonly long Origin = Stopwatch.GetTimestamp();
     private static readonly ConditionalWeakTable<object, CoreId> Ids = new();
@@ -120,12 +121,13 @@ internal static class MpvSwitchTrace
             string path = "";
             try
             {
-                string dir = Environment.GetEnvironmentVariable("WDY_MPV_SWITCH_TRACE_DIR")
+                string dir = Environment.GetEnvironmentVariable("WDY_STAGE_SWITCH_TRACE_DIR")
+                    ?? Environment.GetEnvironmentVariable("WDY_MPV_SWITCH_TRACE_DIR")
                     ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin");
                 Directory.CreateDirectory(dir);
                 path = Path.Combine(dir, $"mpv-switch-{DateTime.Now:yyyyMMdd-HHmmss-fff}-{Environment.ProcessId}.tsv");
                 using var writer = new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read), Encoding.UTF8);
-                string assembly = Path.Combine(AppContext.BaseDirectory, typeof(MpvSwitchTrace).Assembly.GetName().Name + ".dll");
+                string assembly = Path.Combine(AppContext.BaseDirectory, typeof(StageSwitchTrace).Assembly.GetName().Name + ".dll");
                 string build = File.GetLastWriteTimeUtc(File.Exists(assembly) ? assembly : Environment.ProcessPath ?? assembly).ToString("O");
                 double anchor = Stopwatch.GetElapsedTime(Origin).TotalMilliseconds;
                 writer.WriteLine(FormattableString.Invariant($"# mpv-switch-trace-v1\tpid={Environment.ProcessId}\texe={Environment.ProcessPath}\tbuild_utc={build}\twall={DateTimeOffset.Now:O}\tanchor_ms={anchor:F3}"));

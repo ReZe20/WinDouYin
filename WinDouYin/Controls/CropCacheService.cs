@@ -5,9 +5,8 @@ namespace WinDouYin.Controls;
 
 /// <summary>
 /// 视频裁剪缓存的唯一清理入口。D3D11 max 与 B2-Lite 各有一份磁盘文件
-/// （<c>crop-cache-d3d11.json</c> / <c>crop-cache.json</c>），mpv 路径另有
-/// 一份按 URL 记在进程内的 <see cref="MpvStageBackend"/> 缓存；三处一起清，
-/// 避免只删磁盘文件、当前进程仍拿旧矩形。
+/// （<c>crop-cache-d3d11.json</c> / <c>crop-cache.json</c>）外加各自的内存表；
+/// 一起清，避免只删磁盘文件、当前进程仍拿旧矩形。
 /// </summary>
 public static class CropCacheService
 {
@@ -44,7 +43,6 @@ public static class CropCacheService
 
         JsonCropRegionStore.Default.Clear();
         JsonD3d11CropCacheStore.Default.Clear();
-        MpvStageBackend.ClearAutoCropCache();
         MfLog.Write($"settings: 清除视频裁剪缓存 · files={removed}");
         return removed;
     }

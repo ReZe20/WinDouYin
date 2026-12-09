@@ -209,7 +209,14 @@
     要恢复：把这条 target 整段删掉即可，元包本身没动。
   -->
   <PropertyGroup>
-    <UnshippedPayloadRegex>^(Microsoft\.Windows\.AI\.|Microsoft\.Windows\.Search\.|Microsoft\.Windows\.Widgets\.|Microsoft\.Asg\.SemanticIndex|Microsoft\.Graphics\.Imaging|Microsoft\.Graphics\.Internal\.Imaging|Microsoft\.Graphics\.ImagingInternal|onnxruntime|onnxprotos|DirectML|PerceptiveStreaming)</UnshippedPayloadRegex>
+    <!--
+      2026-12-09：mpv 播放核退出发布包。win-x64 那套原生闭包里，下面五枚只服务
+      libmpv / libplacebo（Shaderc 与 SPIRV-Cross 是 libplacebo 的 GLSL→SPIR-V 编译器，
+      vulkan-1 是它的 Vulkan 出口）。native 自研核走 D3D11 + FxC，ANGLE 出画口自己建
+      D3D11 设备，零引用；FFmpeg 那套（avcodec/avformat/avutil/swresample 等）必须留——
+      windouyin_player.dll 运行时按名加载它们。合计摘掉约 19 MB。
+    -->
+    <UnshippedPayloadRegex>^(Microsoft\.Windows\.AI\.|Microsoft\.Windows\.Search\.|Microsoft\.Windows\.Widgets\.|Microsoft\.Asg\.SemanticIndex|Microsoft\.Graphics\.Imaging|Microsoft\.Graphics\.Internal\.Imaging|Microsoft\.Graphics\.ImagingInternal|onnxruntime|onnxprotos|DirectML|PerceptiveStreaming|libmpv-2|libshaderc_shared|libspirv-cross-c-shared|libplacebo-|vulkan-1)</UnshippedPayloadRegex>
     <!--
       第四十九轮逐项实测（每删一项启动一次，判据是日志跑到"心跳 4"且无"启动抛异常"）：
       下面这批组件负载摘掉后一切照常，源码里也零引用。

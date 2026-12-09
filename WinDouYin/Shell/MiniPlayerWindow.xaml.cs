@@ -118,8 +118,8 @@ public sealed partial class MiniPlayerWindow : Window
         bool mpvAngle = player.Software;
         if (mpvAngle)
         {
-            player.AttachAngleSink(MpvAngleFrame);
-            MpvAngleFrame.Visibility = Visibility.Visible;
+            player.AttachAngleSink(StageFrame);
+            StageFrame.Visibility = Visibility.Visible;
         }
 
         Video.Visibility = mpvAngle ? Visibility.Collapsed : Visibility.Visible;

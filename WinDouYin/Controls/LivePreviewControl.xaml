@@ -19,7 +19,7 @@
                                         Stretch="UniformToFill"
                                         Opacity="0" />
                     <!-- mpv 默认档：画面走 ANGLE 零拷贝出口（与舞台同一套） -->
-                    <controls:MpvAnglePresenter x:Name="MpvAngleFrame"
+                    <controls:StageFrameHost x:Name="StageFrame"
                                                 Stretch="UniformToFill"
                                                 HorizontalAlignment="Stretch"
                                                 VerticalAlignment="Stretch"

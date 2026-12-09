@@ -16,13 +16,13 @@ namespace WinDouYin.Diagnostics;
 internal sealed class LocalCropProbeWindow : Window
 {
     private readonly NativeStageBackend _backend;
-    private readonly MpvAnglePresenter _presenter;
+    private readonly StageFrameHost _presenter;
 
     public LocalCropProbeWindow(string path)
     {
         MfLog.Open();
         Title = "WinDouYin · 本地裁剪验收（静音）";
-        _presenter = new MpvAnglePresenter
+        _presenter = new StageFrameHost
         {
             Stretch = Stretch.Uniform,
             HorizontalAlignment = HorizontalAlignment.Stretch,

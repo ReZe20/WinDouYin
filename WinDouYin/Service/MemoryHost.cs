@@ -319,35 +319,6 @@ internal static class MemoryHost
         }
     }
 
-    /// <summary>
-    /// 推荐页 mpv 槽位池的容量（同时存活的 mpv 会话数上限）：
-    /// 省内存 1 / 均衡 2 / 宽松 3，<c>WDY_SLOT_CAPACITY</c> 可强制覆盖做对照。
-    ///
-    /// 计的是 <see cref="Controls.MpvStageBackend"/> 实例（一条 mpv 会话 + 其解码/出画资源），
-    /// 不是页面控件数：没领到槽位的页面不建会话。
-    /// </summary>
-    public static int SlotCapacity
-    {
-        get
-        {
-            string? forced = Environment.GetEnvironmentVariable("WDY_SLOT_CAPACITY");
-            if (int.TryParse(forced, out int slots))
-            {
-                return Math.Clamp(slots, 1, 3);
-            }
-
-            if (SinglePipeline)
-            {
-                return 1;
-            }
-
-            // 2026-11-26 真机实测：3 槽的 Behind 在会话搬到预载面时会触发 mpv
-            // end-file error=-15，fileLoaded 变 false，回滑仍旧冷装 0.6~1.0s，
-            // 与 2 槽无差别；按方案「达不到验收线就降为两槽」默认收到 2。
-            // 要复验第三槽时用 WDY_SLOT_CAPACITY=3 单独开。
-            return 2;
-        }
-    }
 
     /// <summary>每 2 秒把进程私有字节送进治理器：这是压力的唯一真实口径，见 MemoryGovernor.ReportProcess。</summary>
     private static void SampleProcess()

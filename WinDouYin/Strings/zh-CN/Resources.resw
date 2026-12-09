@@ -701,7 +701,16 @@
     <value>用显卡硬解视频</value>
   </data>
   <data name="Settings_HardwareDecoding.Description" xml:space="preserve">
-    <value>关闭后改用 libVLC 软解，兼容性更好、更吃内存和 CPU；切换会重新加载当前视频</value>
+    <value>关掉后 MF 回退链改用软解，兼容性更好、更吃内存和 CPU；native 播放核始终使用显卡硬解，切换会重新加载当前视频</value>
+  </data>
+  <data name="Settings_DecodeGpu.Header" xml:space="preserve">
+    <value>解码使用的显卡</value>
+  </data>
+  <data name="Settings_DecodeGpu.Description" xml:space="preserve">
+    <value>选择自研播放器解码/渲染使用的 GPU；自动使用系统默认显卡。修改后重新打开视频生效。</value>
+  </data>
+  <data name="Settings_DecodeGpuAuto.Text" xml:space="preserve">
+    <value>自动（默认）</value>
   </data>
   <data name="Settings_HistoryResume.Header" xml:space="preserve">
     <value>从观看历史继续播放</value>

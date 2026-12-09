@@ -57,6 +57,8 @@ public sealed partial class SettingsPlaybackPage : Page, ISettingsLocateTarget
 
             case "hardware-decoding":
                 return HardwareDecodingCard;
+            case "decode-gpu":
+                return DecodeGpuCard;
             case "video-super-resolution":
                 VideoSuperResolutionCard.IsExpanded = true;
                 return VideoSuperResolutionModeCard;

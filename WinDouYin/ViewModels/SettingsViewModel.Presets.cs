@@ -51,6 +51,7 @@ public partial class SettingsViewModel
         nameof(AppSettingsViewModel.PlaylistEdgeMode),
         nameof(AppSettingsViewModel.QualityKey),
         nameof(AppSettingsViewModel.QualityFallback),
+        nameof(AppSettingsViewModel.DecodeGpu),
         nameof(AppSettingsViewModel.UseHardwareDecoding),
         nameof(AppSettingsViewModel.VideoSuperResolution),
         nameof(AppSettingsViewModel.VideoSuperResolutionScale),
@@ -277,6 +278,8 @@ public partial class SettingsViewModel
         target.MessageNotificationPreview = _settings.MessageNotificationPreview;
         target.MessageLocalHistory = _settings.MessageLocalHistory;
         target.CloseAction = _settings.CloseAction;
+        // 解码显卡依赖本机显卡环境，切预设不该替用户改掉。
+        target.DecodeGpu = _settings.DecodeGpu;
         target.MiniWidth = _settings.MiniWidth;
         target.MiniHeight = _settings.MiniHeight;
         target.DownloadFolder = _settings.DownloadFolder;

@@ -320,9 +320,16 @@ public class AppSettings
     public string QualityFallback { get; set; } = QualityFallbacks.DefaultTag;
 
     /// <summary>
+    /// 解码使用的显卡：<c>Auto</c>（系统默认）或 DXGI 的 <c>vendor:device</c>
+    /// （如 <c>10de:28a0</c>）。只影响自研 native 播放核的 D3D11VA 解码/渲染；
+    /// 取值见 <see cref="DecodeGpuChoices"/>。修改后新打开的视频生效。
+    /// </summary>
+    public string DecodeGpu { get; set; } = DecodeGpuChoices.AutoTag;
+
+    /// <summary>
     /// 要不要用显卡硬解视频（默认开）。
-    /// 2026-11-25 起默认播放核是 libmpv：恒 d3d11va + ANGLE 零拷贝，这一格对它不生效；
-    /// 它只决定 libmpv 起不来时那枚 MF 回退链的渲染方式（系统 DXVA / 软解）。
+    /// 2026-12-08 起默认播放核是自研 native：D3D11VA 解码 + 自定义交换链，这一格对它不生效；
+    /// 它只决定 native 初始化失败时 MF 回退链的渲染方式（系统 DXVA / 软解）。
     /// 启动时按这枚值定一次，运行期改开关会重开当前视频（设置卡已写明）。
     /// 旧键 <c>VideoDecoder</c>（Auto / 显卡 LUID / Software）已废弃，老配置里残留的这一格会被忽略。
     /// </summary>

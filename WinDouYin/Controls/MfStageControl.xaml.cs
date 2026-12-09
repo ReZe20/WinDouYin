@@ -511,6 +511,9 @@ public sealed partial class MfStageControl : UserControl
     private int _loadVersion;
 
     private string _playing = string.Empty;
+
+    /// <summary>当前舞台已应用的解码显卡；设置页改显卡后回台/本页变更时据此重开一次。</summary>
+    private string _appliedDecodeGpu = DecodeGpuChoices.CurrentTag;
     private bool _opening;
 
     /// <summary>
@@ -1180,7 +1183,7 @@ public sealed partial class MfStageControl : UserControl
         Video.Loaded += (_, _) => MfLog.Write($"app: 舞台 Loaded {Video.ActualWidth:F0}x{Video.ActualHeight:F0}");
 
         // mpv 零拷贝档的出画口：只挂不建，尺寸/会话到位时才建 ANGLE 上下文
-        _player.AttachAngleSink(MpvAngleFrame);
+        _player.AttachAngleSink(StageFrame);
         ApplyAutoCropSetting();
 
         // 统一音量的总闸那三枚（总开关/总音量/视频副开关）变了要重算播放器音量；
@@ -1190,6 +1193,8 @@ public sealed partial class MfStageControl : UserControl
             AppSettings().PropertyChanged += OnSoundSettingsChanged;
             // 切页签回来只是把软帧出口接回；模式没变就不必重开正在播的流
             ApplyDecodingMode(reloadOnChange: false);
+            // 设置页里可能改过解码显卡：回台时补一次，换了显卡才重开当前流。
+            ApplyDecodeGpu();
             ApplyAutoCropSetting();
             // 停在别的页面时改过清晰度/退让方向：回来按当下的设置与档位表重认一次
             // （与正在放的是同一档就不动，不会白重装）
@@ -1584,8 +1589,8 @@ public sealed partial class MfStageControl : UserControl
                 ReportPlayProgress(ItemId, force: true);
             }
 
-            var trace = MpvSwitchTrace.Current;
-            int sink = MpvAngleFrame?.TraceSinkId ?? 0;
+            var trace = StageSwitchTrace.Current;
+            int sink = StageFrame?.TraceSinkId ?? 0;
             trace?.SetStageRole(sink, value);
             using var measured = trace?.Measure("stage.handoff", sink, data: value ? "standby=1" : "standby=0") ?? default;
             _standby = value;
@@ -1599,9 +1604,9 @@ public sealed partial class MfStageControl : UserControl
 
             // 候场页不要在后台跑 mpv render：它会在新文件首帧没到时把 UI 线程卡住，
             // 前台那条跟着 1~2 秒不出画。上台那一拍由本 setter 打开并补一次重画。
-            if (MpvAngleFrame is not null)
+            if (StageFrame is not null)
             {
-                MpvAngleFrame.RenderEnabled = !value;
+                StageFrame.RenderEnabled = !value;
             }
             if (_standby)
             {
@@ -1659,7 +1664,7 @@ public sealed partial class MfStageControl : UserControl
                     // 源落地（LoadAsync 里 _player.Open 之后）自己会置真。
                     // 台下盖幕时没启表（防兜底在台下揭幕），上台这一拍补上——
                     // 万一源一直不落地，硬兜底还有机会收场，不会永久黑屏。
-                    // mpv 也走这一条：揭不揭由 MpvRevealReady 统一判，暖槽“已出首帧”
+                    // mpv 也走这一条：揭不揭由 ExternalRevealReady 统一判，暖槽“已出首帧”
                     // 不等于“画面已经开始走”（计划 §3.2）。
                     StartRevealTimer();
                     RequestReveal();
@@ -1795,7 +1800,7 @@ public sealed partial class MfStageControl : UserControl
             _stream = null;
             return;
         }
-        if (keepSource && _player.HasMpv)
+        if (keepSource && _player.HasBackend)
         {
             // 槽位轮转：页面收掉，但会话连着文件一起留着（暂停，位置不动），池子下一拍再接给别的页。
             _player.Pause();
@@ -1870,7 +1875,7 @@ public sealed partial class MfStageControl : UserControl
         MfLog.Write("app: 重新上场 → " + UrlStub(PickUrl()));
         // Unloaded 时摘了 ANGLE 出画口，回场要重新挂上（尺寸由 presenter 自己的
         // Loaded/SizeChanged 补齐，这里只负责"挂回来"）。
-        _player.AttachAngleSink(_player.Software ? MpvAngleFrame : null);
+        _player.AttachAngleSink(_player.Software ? StageFrame : null);
         SyncVideoVisibility();
         LoadEffectiveSource();
         ResetDanmaku(ItemId ?? string.Empty);
@@ -1885,99 +1890,9 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>宿主回场：按当前依赖属性重新装载（顺序是先 Bind/Suspend 期间落属性，再 Resume 只装一次）。</summary>
     public void Resume() => Rearm();
 
-    private bool _usePooledSlots;
-
-    /// <summary>
-    /// 推荐页的槽位池模式：mpv 会话由池子按内存档位分配，舞台自己**不再**懒建会话。
-    /// 不是所有 VideoPage 宿主都开这一档——关注/朋友/分享仍是每页自建。
-    /// </summary>
-    public bool UsePooledSlots
-    {
-        get => _usePooledSlots;
-        set
-        {
-            _usePooledSlots = value && !NativeStageBackend.Enabled;
-            // 池化页在没会话时不用 MF 出画，别让候场静音把 Mf.Volume 写成 0（会压掉前台 mpv 的会话）。
-            // 只往「关」的方向写：非池化页由 Load 在 mpv 建失败时再打开 MF 音量。
-            if (_usePooledSlots)
-            {
-                _player.MfVolumeAllowed = false;
-            }
-        }
-    }
-
     /// <summary>把当前视频上下文交给播放核；预计算/识别由 native backend 决定。</summary>
     public void SetPlaybackContext(IReadOnlyList<CropCandidate>? context) =>
         _player.SetPlaybackContext(context);
-
-    /// <summary>槽位池把一枚已经装好（或待装）的会话接到本页：出画口随之一并换过去。</summary>
-    public void AttachBackend(MpvStageBackend backend, string slotUrl = "")
-    {
-        _player.AttachMpv(backend);
-        ApplyAutoCropSetting();
-        _player.MfVolumeAllowed = false;   // 有 mpv 会话时音量只走 mpv
-        if (_tornDown)
-        {
-            // 停放中的页：Rearm 会补出画口和装载，但可见性这一层不能等——DropBackend 摘会话时
-            // 把 MpvAngleFrame 收起来了（Backend 当时是 MF），不在这里补，回场后就是一块黑。
-            SyncVideoVisibility();
-            return;
-        }
-
-        // 接上 mpv 之后：挂出画口、重算可见性（MediaPlayerElement 让位）。
-        ApplyDecodingMode(reloadOnChange: false);
-
-        // 页面在没槽位的时候被 Bind 过：地址先记着，这一拍补装。
-        if (_pendingLoad.Length > 0)
-        {
-            string pending = _pendingLoad;
-            _pendingLoad = string.Empty;
-            Load(pending);
-            return;
-        }
-
-        // 页上账目还是旧会话的：只有这一页此刻要放的流**就是这枚槽装的那条**时才补装。
-        // 回滑换槽时页还是「下一条」的文案（Bind 还没落），拿它去 Load 会把槽里留着的
-        // 上一条覆盖掉——容量 3 的 Behind 就是这么白留的（实测回滑仍冷装 875ms）。
-        string want = PickUrl();
-        bool pageOnSlot = slotUrl.Length == 0 || string.Equals(want, slotUrl, StringComparison.Ordinal);
-        if (!_tornDown && pageOnSlot && want.Length > 0
-            && !string.Equals(_player.LoadedUrl, want, StringComparison.Ordinal))
-        {
-            _playing = string.Empty;
-            _opening = false;
-            _loadVersion++;
-            Load(want);
-
-            // 原画体积是跟着"这一页真正要放的那条流"的账：换槽后不重探的话，
-            // 按钮脸/详情页会拿上一条的体积（或空串）挂在新的原画流上。
-            if (IsOriginalUrl(want))
-            {
-                ProbeOriginalSize(want);
-            }
-        }
-    }
-
-    /// <summary>把会话从本页摘下（池子托管，舞台不销毁它）。页面应先停放，再摘。</summary>
-    public void DropBackend()
-    {
-        _player.Mpv?.AutoCropEnabled = false;
-        _player.DetachMpv(disposeOwned: false);
-
-        // 会话已经换人了：账上的「正在放」不再成立，下一次 Load 必须真的走装载。
-        // 不清这几笔的话，同一地址回来会命中 Load 的 `url == _playing` 早退，
-        // 新接上来的会话永远拿不到 loadfile（后台页换槽后最典型）。
-        _playing = string.Empty;
-        _opening = false;
-        _loadVersion++;
-        _curtainSourceReady = false;
-        _pendingLoad = string.Empty;   // 这页的旧装载预约属于旧会话，别让新会话先装一条再被覆盖
-
-        if (!_tornDown)
-        {
-            SyncVideoVisibility();
-        }
-    }
 
     /// <summary>这一页的播放器是否被小窗接管：槽位移动绝不能把正在小窗里放的会话抽走。</summary>
     public bool IsPinnedToMini => _miniWindow is not null;
@@ -1986,16 +1901,13 @@ public sealed partial class MfStageControl : UserControl
     public string BackendUrl => _player.LoadedUrl ?? string.Empty;
 
     /// <summary>这一页手上有 mpv 会话吗（池子判断能不能直接滑/要不要先接）。</summary>
-    public bool HasBackend => _player.HasMpv;
+    public bool HasBackend => _player.HasBackend;
 
     /// <summary>揭幕完成（宿主量换台出画用）：参数＝原因、幕布盖了多久。</summary>
     internal event Action<string, long>? Revealed;
 
     /// <summary>页面当前是不是拆台态（停放着；Resume/Rearm 才会装载）。</summary>
     public bool IsTornDown => _tornDown;
-
-    /// <summary>停放：走完整拆台流程，但**不松开播放源**——会话留给池子轮转，位置停在原处。</summary>
-    internal void ParkForSlotMove() => Teardown(keepSource: true);
 
     /// <summary>播放地址（play_addr 里 www.douyin.com/aweme/v1/play/ 那条）；图文帖是 imagepost://url1|url2。</summary>
     public string? Source
@@ -3921,10 +3833,10 @@ public sealed partial class MfStageControl : UserControl
                 return;
             }
 
-            // 实况也走播放核门面：mpv 档从 LiveAngleFrame 出画，MF 回退档才用元素自己那枚。
+            // 实况也走播放核门面：mpv 档从 LiveStageFrame 出画，MF 回退档才用元素自己那枚。
             StagePlayer core = EnsureLiveCore();
             bool mpv = core.Software;
-            core.AttachAngleSink(mpv ? LiveAngleFrame : null);
+            core.AttachAngleSink(mpv ? LiveStageFrame : null);
             core.Open(mpv ? null : Windows.Media.Core.MediaSource.CreateFromUri(new Uri(url)), url);
             core.Play();
         }
@@ -4168,7 +4080,7 @@ public sealed partial class MfStageControl : UserControl
     }
 
     /// <summary>
-    /// 实况播放核按需建一枚：mpv 是默认档，画面从 <c>LiveAngleFrame</c> 出；
+    /// 实况播放核按需建一枚：mpv 是默认档，画面从 <c>LiveStageFrame</c> 出；
     /// MF 只作回退（元素自己的播放器）。
     /// </summary>
     private StagePlayer EnsureLiveCore()
@@ -4240,17 +4152,7 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        // 池化页：会话还没从池里分过来。先把地址记住，槽位接上那一拍补装（见 AttachBackend）。
-        // 图文/文章不需要 mpv，照常往下走。
-        if (UsePooledSlots && !_player.HasMpv
-            && !url.StartsWith(ImageScheme, StringComparison.Ordinal) && !IsArticleSource(url))
-        {
-            _posterAllowed = true;
-            ShowCurtain(true);
-            _pendingLoad = url;
-            MfLog.Write("slot: 页上还没有会话，装载推迟 · " + UrlStub(url));
-            return;
-        }
+        // 图文/文章不需要播放会话，照常往下走。
 
         // 条目一变就先把画面遮住，且必须在下面所有分支之前：
         // 候场不预载、拖拽预览、图文/文章、回退落地这些路不一定走到 LoadAsync，可播放器上
@@ -4283,7 +4185,7 @@ public sealed partial class MfStageControl : UserControl
         if (_standby && NativeStageBackend.Enabled
             && !url.StartsWith(ImageScheme, StringComparison.Ordinal) && !IsArticleSource(url))
         {
-            if (_player.EnsureMpv(owned: true) && _player.Native is not null)
+            if (_player.EnsureBackend(owned: true) && _player.Native is not null)
             {
                 _pendingLoad = url;
                 _player.Native.Preload(url);
@@ -4367,22 +4269,19 @@ public sealed partial class MfStageControl : UserControl
             mini.Close();
         }
 
-        // 没接池的宿主（关注/朋友/分享）：首次真正要放视频时才建 mpv 会话，不再在构造期白占一条。
-        if (!UsePooledSlots)
+        // 首次真正要放视频时才建 native 会话，不在构造期白占一条。
+        if (_player.EnsureBackend(owned: true))
         {
-            if (_player.EnsureMpv(owned: true))
-            {
-                _player.MfVolumeAllowed = false;
-                // 刚接上 mpv：出画口与可见性要重算，否则 MpvAngleFrame 还收着、MF 元素占着位。
-                ApplyDecodingMode(reloadOnChange: false);
-            }
-            else
-            {
-                // libmpv 起不来：这一页真走 MF，音量必须能写到 MF 上。
-                // 之前储存在门面上的「候场=0」这一拍补写一次，否则候场页会按 MF 默认音量出声。
-                _player.MfVolumeAllowed = true;
-                ApplyVolume();
-            }
+            _player.MfVolumeAllowed = false;
+            // 刚接上 native：出画口与可见性要重算，否则 StageFrame 还收着、MF 元素占着位。
+            ApplyDecodingMode(reloadOnChange: false);
+        }
+        else
+        {
+            // native 起不来：这一页真走 MF，音量必须能写到 MF 上。
+            // 之前储存在门面上的「候场=0」这一拍补写一次，否则候场页会按 MF 默认音量出声。
+            _player.MfVolumeAllowed = true;
+            ApplyVolume();
         }
 
         _ = LoadAsync(url);
@@ -4483,14 +4382,6 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private async Task LoadAsync(string url)
     {
-        if (UsePooledSlots && !_player.HasMpv)
-        {
-            MfLog.Write("slot: 装载作废（页上没有会话）· " + UrlStub(url));
-            _opening = false;
-            SetLoading(false);
-            return;
-        }
-
         int version = ++_loadVersion;
         bool stayPaused = _pauseNextLoad;   // 这一发是不是"暂停着换的档"（认领后清掉，别漏给下一发）
         _pauseNextLoad = false;
@@ -4934,7 +4825,7 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        using var measured = MpvSwitchTrace.Current?.Measure("stage.media-opened", MpvAngleFrame.TraceSinkId) ?? default;
+        using var measured = StageSwitchTrace.Current?.Measure("stage.media-opened", StageFrame.TraceSinkId) ?? default;
         var session = _player.PlaybackSession;
         MfLog.Write($"{PageTag()} MediaOpened 总长 {session.NaturalDuration.TotalSeconds:F1}s · 画面 {session.NaturalVideoWidth}x{session.NaturalVideoHeight}");
 
@@ -5146,7 +5037,7 @@ public sealed partial class MfStageControl : UserControl
         }
 
         MediaPlaybackState state = _player.PlaybackSession.PlaybackState;
-        using var measured = MpvSwitchTrace.Current?.Measure("stage.state-ui", MpvAngleFrame.TraceSinkId,
+        using var measured = StageSwitchTrace.Current?.Measure("stage.state-ui", StageFrame.TraceSinkId,
             data: $"state={state} standby={(_standby ? 1 : 0)}") ?? default;
         SyncDanmakuMotion();   // 暂停把在飞的弹幕按住、恢复再放开——弹幕跟视频时间走
 
@@ -5401,8 +5292,8 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        var trace = MpvSwitchTrace.Current;
-        using var measured = trace?.Measure("stage.transport-ui", MpvAngleFrame.TraceSinkId) ?? default;
+        var trace = StageSwitchTrace.Current;
+        using var measured = trace?.Measure("stage.transport-ui", StageFrame.TraceSinkId) ?? default;
         var session = _player.PlaybackSession;
         double total = session.NaturalDuration.TotalSeconds;
         if (total > 0)
@@ -5416,7 +5307,7 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        using (trace?.Measure("stage.danmaku-ui", MpvAngleFrame.TraceSinkId) ?? default)
+        using (trace?.Measure("stage.danmaku-ui", StageFrame.TraceSinkId) ?? default)
         {
             PumpDanmaku(seconds);
         }
@@ -6315,7 +6206,7 @@ public sealed partial class MfStageControl : UserControl
     /// 登记揭幕请求。候场页不揭（台下保持盖着），上台时 Standby setter 会再来一次。
     /// 真机日志里 Playing 紧跟 Opening 只差几十毫秒、位置还是 0.0s——当拍揭开必然露旧帧。
     ///
-    /// mpv 走 <see cref="MpvRevealReady"/> 的统一判据（计划 §3.2）：首帧落地、暖槽升台、
+    /// mpv 走 <see cref="ExternalRevealReady"/> 的统一判据（计划 §3.2）：首帧落地、暖槽升台、
     /// Playing/Paused 状态事件都只算“候选”，谁都不能绕过它直接揭幕。
     /// </summary>
     private void RequestReveal()
@@ -6325,9 +6216,9 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        if (IsMpvVideoSource)
+        if (IsExternalVideoSource)
         {
-            if (!MpvRevealReady())
+            if (!ExternalRevealReady())
             {
                 // 帧到了/状态变了都可能只是“还没开始走”：表继续走，条件一满足就揭。
                 StartRevealTimer();
@@ -6351,7 +6242,7 @@ public sealed partial class MfStageControl : UserControl
     /// 当前这一条是不是 mpv 直出的视频。图文/文章的画面由各自的层负责，
     /// 没有 mpv 帧可等：它们的揭幕必须继续走原来的收灯拍数，不能被 mpv 判据卡住。
     /// </summary>
-    private bool IsMpvVideoSource =>
+    private bool IsExternalVideoSource =>
         _player.Software
         && _playing.Length > 0
         && !_playing.StartsWith(ImageScheme, StringComparison.Ordinal)
@@ -6361,7 +6252,7 @@ public sealed partial class MfStageControl : UserControl
     /// mpv 的揭幕判据（后端统一判定）：当前代、当前画口有效帧、非 seek/缓冲，
     /// 自动起播还要求起播后确有新内容帧且位置真的前进。UI 不自己查原生属性。
     /// </summary>
-    private bool MpvRevealReady() =>
+    private bool ExternalRevealReady() =>
         _player.Software && _player.IsRevealReady;
 
     private void StartRevealTimer()
@@ -6395,11 +6286,11 @@ public sealed partial class MfStageControl : UserControl
 
         _revealTicks++;
 
-        if (IsMpvVideoSource)
+        if (IsExternalVideoSource)
         {
             // 计划 §3.2：mpv 只认这一条判据，条件满足当拍就揭（不再固定等 4 拍）。
             // 超时兜底也不再放旧帧/冻结帧：失败由错误层与看门狗收场。
-            if (_curtainSourceReady && MpvRevealReady())
+            if (_curtainSourceReady && ExternalRevealReady())
             {
                 RevealNow("起播");
             }
@@ -6451,7 +6342,7 @@ public sealed partial class MfStageControl : UserControl
         long held = Environment.TickCount64 - _curtainSinceMs;
         if (!_standby && !_tornDown)
         {
-            MpvSwitchTrace.Current?.Mark("stage.reveal", MpvAngleFrame.TraceSinkId, data: $"reason={why} held_ms={held}");
+            StageSwitchTrace.Current?.Mark("stage.reveal", StageFrame.TraceSinkId, data: $"reason={why} held_ms={held}");
         }
         MfLog.Write($"幕布: 揭 · {why} · 盖了 {held}ms · {_revealTicks} 拍 · 源就绪 {(_curtainSourceReady ? "是" : "否")}"
             + (_player.CacheNote()));
@@ -6463,7 +6354,7 @@ public sealed partial class MfStageControl : UserControl
     /// 否则「首帧已提交但缓存停摆」会变成一枚永远盖着的幕布（计划 §3.2 第 5 条）。
     /// </summary>
     private bool WatchRevealPending =>
-        _curtainOn && !_standby && !_tornDown && IsMpvVideoSource;
+        _curtainOn && !_standby && !_tornDown && IsExternalVideoSource;
 
     /// <summary>
     /// 看门狗一拍：把"播放器状态 + 取流账 + 流位置"写进日志；彻底没动静就自动重开一次。
@@ -6653,7 +6544,7 @@ public sealed partial class MfStageControl : UserControl
         LayoutLiveVideo();   // 实况元素同理：铺满整层时播放器自己补的黑边会把页面底盖掉
 
         // mpv 出画口有自己一套 SyncFit：评论面板开合/窗口拖宽后让它在合拍点按新宿主重摆一次。
-        MpvAngleFrame.Reflow();
+        StageFrame.Reflow();
 
         double vw = VideoWidth;
         double vh = VideoHeight;
@@ -6721,10 +6612,10 @@ public sealed partial class MfStageControl : UserControl
         LiveVideo.VerticalAlignment = vertical;
         LiveVideo.Width = width;
         LiveVideo.Height = height;
-        LiveAngleFrame.HorizontalAlignment = horizontal;
-        LiveAngleFrame.VerticalAlignment = vertical;
-        LiveAngleFrame.Width = width;
-        LiveAngleFrame.Height = height;
+        LiveStageFrame.HorizontalAlignment = horizontal;
+        LiveStageFrame.VerticalAlignment = vertical;
+        LiveStageFrame.Width = width;
+        LiveStageFrame.Height = height;
     }
 
     // ===== 进度条拖拽 =====
@@ -10516,7 +10407,7 @@ public sealed partial class MfStageControl : UserControl
 
         // ANGLE 出画口换手：主舞台那枚在小窗构造里会被摘掉（同一会话只能有一个出画口）
         // mpv 档：主舞台那枚 ANGLE 出口在小窗构造里已被摘掉；这块收起来，免得留一帧冻住
-        MpvAngleFrame.Visibility = Visibility.Collapsed;
+        StageFrame.Visibility = Visibility.Collapsed;
 
         try
         {
@@ -16980,6 +16871,10 @@ public sealed partial class MfStageControl : UserControl
         {
             ApplyDecodingMode();
         }
+        else if (e.PropertyName == nameof(ViewModels.AppSettingsViewModel.DecodeGpu))
+        {
+            ApplyDecodeGpu();
+        }
         else if (e.PropertyName == nameof(ViewModels.AppSettingsViewModel.VideoSuperResolution))
         {
             // 只换主舞台当前这枚会话的过滤链；候场页保持关闭，避免后台槽也跑超分。
@@ -17024,12 +16919,45 @@ public sealed partial class MfStageControl : UserControl
             ? Visibility.Collapsed
             : Visibility.Visible;
 
-        MpvAngleFrame.Visibility = mpv && !image
+        StageFrame.Visibility = mpv && !image
             ? Visibility.Visible
             : Visibility.Collapsed;
-        MfLog.Write($"app: 可见性 backend={_player.Backend} image={image} video={Video.Visibility} mpvAngle={MpvAngleFrame.Visibility}");
+        MfLog.Write($"app: 可见性 backend={_player.Backend} image={image} video={Video.Visibility} mpvAngle={StageFrame.Visibility}");
 
         SyncCenterPlay();
+    }
+
+    /// <summary>
+    /// 切换解码显卡：保存当前 native 播放的位置/播停，重建播放器后重开当前流。
+    /// 非 native 档或当前没有源时只更新账，下一次 native 打开自然读取新环境变量。
+    /// </summary>
+    private void ApplyDecodeGpu()
+    {
+        string want = DecodeGpuChoices.CurrentTag;
+        if (string.Equals(want, _appliedDecodeGpu, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        _appliedDecodeGpu = want;
+        if (_tornDown || _player.Native is null || _playing.Length == 0
+            || _playing.StartsWith(ImageScheme, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        double position = 0;
+        double total = 0;
+        bool paused = false;
+        var before = _player.PlaybackSession;
+        if (_player.Source is not null)
+        {
+            position = before.Position.TotalSeconds;
+            total = before.NaturalDuration.TotalSeconds;
+            paused = before.PlaybackState != MediaPlaybackState.Playing;
+        }
+
+        ReloadCurrent(position, total, paused);
     }
 
     /// <summary>
@@ -17061,7 +16989,7 @@ public sealed partial class MfStageControl : UserControl
 
         _player.SetMode(software);
         // 出画口按后端实际状态挂：mpv 虽恒 d3d11va（零拷贝），画面仍走 ANGLE 出口。
-        _player.AttachAngleSink(_player.Software ? MpvAngleFrame : null);
+        _player.AttachAngleSink(_player.Software ? StageFrame : null);
         ApplyAutoCropSetting();
 
         SyncVideoVisibility();

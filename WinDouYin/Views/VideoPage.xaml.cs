@@ -178,26 +178,6 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
     /// <summary>这一页正在放哪条的 id：宿主靠它避免把同一条重复装一次。</summary>
     public string ItemId => Stage.ItemId ?? string.Empty;
 
-    /// <summary>
-    /// 推荐页的槽位池模式：mpv 会话由池子按内存档位分配，本页不自己建。
-    /// 宿主在建页时设置一次；其它页面（关注/朋友/分享）保持 false，行为与以前一致。
-    /// </summary>
-    public bool UsePooledSlots
-    {
-        get => Stage.UsePooledSlots;
-        set => Stage.UsePooledSlots = value;
-    }
-
-    /// <summary>池子把一枚 mpv 会话接到本页（出画口一并换过去）。</summary>
-    public void AttachBackend(Controls.MpvStageBackend backend, string slotUrl = "") =>
-        Stage.AttachBackend(backend, slotUrl);
-
-    /// <summary>把会话从本页摘下，交给池子轮转（不销毁）。</summary>
-    public void DropBackend() => Stage.DropBackend();
-
-    /// <summary>停放：拆掉页面的计时器/订阅，但把会话与文件留在原处（池子轮转用）。</summary>
-    public void ParkForSlotMove() => Stage.ParkForSlotMove();
-
     /// <summary>本页手上有没有 mpv 会话。</summary>
     public bool HasBackend => Stage.HasBackend;
 

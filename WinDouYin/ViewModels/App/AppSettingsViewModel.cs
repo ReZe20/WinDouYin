@@ -924,7 +924,36 @@ public partial class AppSettingsViewModel : ObservableObject
         set => QualityFallback = value.Tag;
     }
 
-    // ==== 硬解开关（设置 → 播放与缓存）====
+    // ==== 解码显卡与硬解开关（设置 → 播放与缓存）====
+
+    /// <summary>
+    /// 解码使用的显卡：Auto（系统默认）或 DXGI 的 vendor:device。只影响自研
+    /// native 播放核的 D3D11VA 解码/渲染；改它即防抖落盘，新打开的视频生效。
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedDecodeGpu))]
+    public partial string DecodeGpu { get; set; } = DecodeGpuChoices.AutoTag;
+
+    public ObservableCollection<DecodeGpuChoice> DecodeGpuOptions { get; } =
+        [.. DecodeGpuChoices.Choices];
+
+    public DecodeGpuChoice SelectedDecodeGpu
+    {
+        get => DecodeGpuChoices.Find(DecodeGpu);
+        set
+        {
+            if (value is { } choice)
+            {
+                DecodeGpu = choice.Tag;
+            }
+        }
+    }
+
+    partial void OnDecodeGpuChanged(string value)
+    {
+        DecodeGpuChoices.CurrentTag = value;
+        DecodeGpuChoices.ApplyEnvironment(value);
+    }
 
     /// <summary>
     /// 要不要用显卡硬解视频（默认开）：改它即防抖落盘，并触发舞台热切换解码内核
@@ -940,7 +969,7 @@ public partial class AppSettingsViewModel : ObservableObject
     partial void OnAutoCropBlackBarsChanged(bool value)
     {
         // 池位/懒建会话可能在舞台还没接上时创建，先更新后端默认值。
-        MpvStageBackend.AutoCropPreference = value;
+        NativeStageBackend.AutoCropPreference = value;
     }
 
     /// <summary>
@@ -1806,6 +1835,9 @@ public partial class AppSettingsViewModel : ObservableObject
         PlaylistEdgeMode = PlaylistEdgeModes.Find(settings.PlaylistEdgeMode).Tag;
         QualityKey = QualityTiers.Normalize(settings.QualityKey);
         QualityFallback = QualityFallbacks.Find(settings.QualityFallback).Tag;
+        DecodeGpu = DecodeGpuChoices.Normalize(settings.DecodeGpu);
+        DecodeGpuChoices.CurrentTag = DecodeGpu;
+        DecodeGpuChoices.ApplyEnvironment(DecodeGpu);
         UseHardwareDecoding = settings.UseHardwareDecoding;
         VideoSuperResolution = VideoSuperResolutions.Normalize(settings.VideoSuperResolution);
         VideoSuperResolutionScale = VideoSuperResolutions.NormalizeScale(settings.VideoSuperResolutionScale);
@@ -1955,6 +1987,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.PlaylistEdgeMode = PlaylistEdgeMode;
         settings.QualityKey = QualityKey;
         settings.QualityFallback = QualityFallback;
+        settings.DecodeGpu = DecodeGpuChoices.Normalize(DecodeGpu);
         settings.UseHardwareDecoding = UseHardwareDecoding;
         settings.VideoSuperResolution = VideoSuperResolution;
         settings.VideoSuperResolutionScale = VideoSuperResolutionScale;
