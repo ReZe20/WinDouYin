@@ -310,6 +310,8 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             1 => "fsr",
             2 => "nvidia-vsr",
             3 => "intel-vsr",
+            4 => "anime4k-s",
+            5 => "anime4k-vl",
             _ => "off",
         };
         MfLog.Write($"native-presenter: super resolution · {modeText} · scale {scaleText}");

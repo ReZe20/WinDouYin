@@ -340,6 +340,8 @@ public sealed partial class NativeStageBackend : IDisposable
         {
             VideoSuperResolutions.NvidiaTag => 2,
             VideoSuperResolutions.IntelTag => 3,
+            VideoSuperResolutions.Anime4KEfficiencyTag => 4,
+            VideoSuperResolutions.Anime4KQualityTag => 5,
             VideoSuperResolutions.OffTag => 0,
             _ => 1,
         };
