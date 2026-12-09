@@ -175,8 +175,8 @@ public sealed partial class StageFrameHost : Grid
 
     public void NativeSetVolume(double volume) => _nativePresenter?.SetVolume(volume);
 
-    public void SetSuperResolution(bool enabled, float scale) =>
-        _nativePresenter?.SetSuperResolution(enabled, scale);
+    public void SetSuperResolution(int mode, float scale) =>
+        _nativePresenter?.SetSuperResolution(mode, scale);
 
     public void NativeSetContentRect(uint x, uint y, uint width, uint height) =>
         _nativePresenter?.SetContentRect(x, y, width, height);

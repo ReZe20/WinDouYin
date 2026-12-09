@@ -329,17 +329,24 @@ public sealed partial class NativeStageBackend : IDisposable
     }
 
     /// <summary>
-    /// native 出画不经过驱动 VSR（RTX/Intel）也没有 Anime4K 链：除 Off 外
-    /// 一律走自研的 FSR 1.0（EASU + RCAS），倍率交给 Renderer 的 EASU 目标尺寸。
+    /// 档位 → 渲染核：Off=关；Nvidia/Intel 档交给驱动 VSR（VP 出画 + 扩展），
+    /// 其余（Shader/Auto 回退/Anime4K）走自研 FSR 1.0（AMD 固定走 FSR 路径）。
+    /// 显卡不匹配时 Rust 侧会把厂商档降级回 FSR。
     /// </summary>
     private void ApplySuperResolution()
     {
         string resolved = VideoSuperResolutions.Resolve(_videoSuperResolution);
-        bool enabled = resolved != VideoSuperResolutions.OffTag;
+        int mode = resolved switch
+        {
+            VideoSuperResolutions.NvidiaTag => 2,
+            VideoSuperResolutions.IntelTag => 3,
+            VideoSuperResolutions.OffTag => 0,
+            _ => 1,
+        };
         float scale = VideoSuperResolutions.IsAutoScale(_videoSuperResolutionScale)
             ? 0f
             : VideoSuperResolutions.ResolveScale(_videoSuperResolutionScale);
-        _presenter?.SetSuperResolution(enabled, scale);
+        _presenter?.SetSuperResolution(mode, scale);
     }
 
     public void SetB2LiteShadowUrl(string url)

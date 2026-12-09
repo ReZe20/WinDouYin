@@ -58,7 +58,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     private double _pendingSeekSeconds;
     private bool _pendingPaused;
     private double _volume = 1.0;
-    private bool _superResolutionEnabled;
+    private int _superResolutionMode;
     private float _superResolutionScale;
     private uint _width;
     private uint _height;
@@ -283,10 +283,10 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     }
 
     /// <summary>Applies a coded-source crop; zero dimensions restore full frame.</summary>
-    /// <summary>超分：enabled 时启用 FSR 1.0；scale &lt;= 0 为 Auto。</summary>
-    public void SetSuperResolution(bool enabled, float scale)
+    /// <summary>超分档：0=off，1=FSR 1.0，2=NVIDIA VSR，3=Intel VSR；scale &lt;= 0 为 Auto。</summary>
+    public void SetSuperResolution(int mode, float scale)
     {
-        _superResolutionEnabled = enabled;
+        _superResolutionMode = mode;
         _superResolutionScale = scale;
         _commands.Add(() =>
         {
@@ -301,11 +301,18 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
 
     private void ApplySuperResolution(NativePlayer player)
     {
-        player.SetSuperResolution(_superResolutionEnabled, _superResolutionScale);
+        player.SetSuperResolution(_superResolutionMode, _superResolutionScale);
         string scaleText = _superResolutionScale <= 0f
             ? "auto"
             : _superResolutionScale.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
-        MfLog.Write($"native-presenter: super resolution · {(_superResolutionEnabled ? "fsr" : "off")} · scale {scaleText}");
+        string modeText = _superResolutionMode switch
+        {
+            1 => "fsr",
+            2 => "nvidia-vsr",
+            3 => "intel-vsr",
+            _ => "off",
+        };
+        MfLog.Write($"native-presenter: super resolution · {modeText} · scale {scaleText}");
     }
 
     public void SetContentRect(uint x, uint y, uint width, uint height)

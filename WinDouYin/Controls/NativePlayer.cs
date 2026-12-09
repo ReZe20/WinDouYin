@@ -258,12 +258,12 @@ public sealed partial class NativePlayer : IDisposable
         return NativePlayerApi.wdy_player_seek(_handle, seconds) == 0;
     }
 
-    /// <summary>超分：mode 1 = FSR 1.0；scale &lt;= 0 为 Auto（按显示尺寸）。</summary>
-    public void SetSuperResolution(bool enabled, float scale)
+    /// <summary>超分档：0=off，1=FSR 1.0，2=NVIDIA VSR，3=Intel VSR；scale &lt;= 0 为 Auto。</summary>
+    public void SetSuperResolution(int mode, float scale)
     {
         if (_handle != IntPtr.Zero)
         {
-            NativePlayerApi.wdy_player_set_super_resolution(_handle, enabled ? 1 : 0, scale);
+            NativePlayerApi.wdy_player_set_super_resolution(_handle, mode, scale);
         }
     }
 
