@@ -73,32 +73,35 @@ public static class SettingsSearchIndex
         new("message-notification-preview", 3, "Settings_MessageNotificationPreview/Header", "Settings_MessageNotificationPreview/Description", "Settings_Messages/Text"),
         new("message-local-history", 3, "Settings_MessageLocalHistory/Header", "Settings_MessageLocalHistory/Description", "Settings_Messages/Text"),
         new("message-cleanup", 3, "Settings_MessageCleanup/Header", "Settings_MessageCleanup/Description", "Settings_Messages/Text"),
+        // 数据页两条：总览（总量与占磁盘）与分类占比，落点是各自那张卡
+        new("data-usage", 4, "Settings_DataTotalLabel/Text", "Settings_DataNote/Text", "Settings_Data/Text"),
+        new("data-breakdown", 4, "Settings_DataCategoriesHeader/Text", "Settings_DataCategoriesHint/Text", "Settings_Data/Text"),
         // 快捷键四组各占一条：搜索的落点是那一组的行容器，整组都在视野里
-        new("shortcut-interaction", 4, "Settings_ShortcutInteractionGroup/Text", "Settings_ShortcutInteractionHint/Text", "Settings_Shortcuts/Text"),
-        new("shortcut-function", 4, "Settings_ShortcutFunctionGroup/Text", "Settings_ShortcutFunctionHint/Text", "Settings_Shortcuts/Text"),
-        new("shortcut-playback", 4, "Settings_ShortcutPlaybackGroup/Text", "Settings_ShortcutPlaybackHint/Text", "Settings_Shortcuts/Text"),
+        new("shortcut-interaction", 5, "Settings_ShortcutInteractionGroup/Text", "Settings_ShortcutInteractionHint/Text", "Settings_Shortcuts/Text"),
+        new("shortcut-function", 5, "Settings_ShortcutFunctionGroup/Text", "Settings_ShortcutFunctionHint/Text", "Settings_Shortcuts/Text"),
+        new("shortcut-playback", 5, "Settings_ShortcutPlaybackGroup/Text", "Settings_ShortcutPlaybackHint/Text", "Settings_Shortcuts/Text"),
 #if !HAS_UNO
         // 全局组只在 Windows 档摆（Skia 档没有系统热键），搜索项也只在那一档进表
-        new("shortcut-global", 4, "Settings_ShortcutGlobalGroup/Text", "Settings_ShortcutGlobalHint/Text", "Settings_Shortcuts/Text"),
+        new("shortcut-global", 5, "Settings_ShortcutGlobalGroup/Text", "Settings_ShortcutGlobalHint/Text", "Settings_Shortcuts/Text"),
 #endif
         // 控制器三组各占一条：落点是那一组的行容器（Skia 档没有 XInput，整组不进表）
 #if !HAS_UNO
-        new("gamepad-navigate", 5, "Settings_GamepadNavigateGroup/Text", "Settings_GamepadNavigateHint/Text", "Settings_Gamepad/Text"),
-        new("gamepad-interact", 5, "Settings_GamepadInteractGroup/Text", "Settings_GamepadInteractHint/Text", "Settings_Gamepad/Text"),
-        new("gamepad-player", 5, "Settings_GamepadPlayerGroup/Text", "Settings_GamepadPlayerHint/Text", "Settings_Gamepad/Text"),
+        new("gamepad-navigate", 6, "Settings_GamepadNavigateGroup/Text", "Settings_GamepadNavigateHint/Text", "Settings_Gamepad/Text"),
+        new("gamepad-interact", 6, "Settings_GamepadInteractGroup/Text", "Settings_GamepadInteractHint/Text", "Settings_Gamepad/Text"),
+        new("gamepad-player", 6, "Settings_GamepadPlayerGroup/Text", "Settings_GamepadPlayerHint/Text", "Settings_Gamepad/Text"),
 #endif
-        new("mcp-enable", 6, "Settings_McpEnable/Header", "Settings_McpEnable/Description", "Settings_Mcp/Text"),
-        new("mcp-access-config", 6, "Settings_McpAccessHeader/Text", "Settings_McpPerClientConfig/Text", "Settings_Mcp/Text"),
-        new("mcp-access-list", 6, "Settings_McpAccessListHeader/Text", "Settings_McpAccessListDescription/Text", "Settings_Mcp/Text"),
-        // 网络页插在「关于」之前，索引 6；关于那四条同为 7
-        new("proxy-enabled", 6, "Settings_ProxyEnabled/Header", "Settings_ProxyEnabled/Description", "Settings_Network/Text"),
-        new("proxy-address", 6, "Settings_ProxyAddress/Header", "Settings_ProxyAddress/Description", "Settings_Network/Text"),
-        new("proxy-scopes", 6, "Settings_ProxyScopes/Header", "Settings_ProxyScopes/Description", "Settings_Network/Text"),
+        new("mcp-enable", 7, "Settings_McpEnable/Header", "Settings_McpEnable/Description", "Settings_Mcp/Text"),
+        new("mcp-access-config", 7, "Settings_McpAccessHeader/Text", "Settings_McpPerClientConfig/Text", "Settings_Mcp/Text"),
+        new("mcp-access-list", 7, "Settings_McpAccessListHeader/Text", "Settings_McpAccessListDescription/Text", "Settings_Mcp/Text"),
+        // 网络页索引 8、关于那四条 9（数据页 4 插进来后整体后移了一位）
+        new("proxy-enabled", 8, "Settings_ProxyEnabled/Header", "Settings_ProxyEnabled/Description", "Settings_Network/Text"),
+        new("proxy-address", 8, "Settings_ProxyAddress/Header", "Settings_ProxyAddress/Description", "Settings_Network/Text"),
+        new("proxy-scopes", 8, "Settings_ProxyScopes/Header", "Settings_ProxyScopes/Description", "Settings_Network/Text"),
         // 关于页那四块：不是设置项，但「版本」「日志」「数据目录」「致谢/开源组件」都是会被搜的词
-        new("about-version", 7, "Settings_AboutApp/Text", "Settings_AboutVersionHint/Text", "Settings_About/Text"),
-        new("about-environment", 7, "Settings_AboutEnvironment/Text", "Settings_AboutEnvironmentHint/Text", "Settings_About/Text"),
-        new("about-data", 7, "Settings_AboutDataSection/Text", "Settings_AboutDataFolder/Header", "Settings_About/Text"),
-        new("about-components", 7, "Settings_AboutCredits/Text", "Settings_AboutCreditsHint/Text", "Settings_About/Text"),
+        new("about-version", 9, "Settings_AboutApp/Text", "Settings_AboutVersionHint/Text", "Settings_About/Text"),
+        new("about-environment", 9, "Settings_AboutEnvironment/Text", "Settings_AboutEnvironmentHint/Text", "Settings_About/Text"),
+        new("about-data", 9, "Settings_AboutDataSection/Text", "Settings_AboutDataFolder/Header", "Settings_About/Text"),
+        new("about-components", 9, "Settings_AboutCredits/Text", "Settings_AboutCreditsHint/Text", "Settings_About/Text"),
     ];
 
     /// <summary>可搜条目的总数，给段标题那句「设置项（共 N 条）」用。</summary>

@@ -319,6 +319,13 @@ namespace WinDouYin
         protected override async void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
         {
             Log("OnLaunched 进");
+
+            // 铸罐 profile 的启动清扫：上一次会话铸过罐，这一次启动头一件事就把那份网页缓存删掉
+            // （WebView2 还没建，不会被占）；程序在 20 分钟内被关掉也不漏删，下次启动补上。
+            _ = Task.Run(Service.MintJar.SweepProfileOnStartup);
+
+            // 其余落盘缓存的启动维护：预览雪碧图迁目录并按预算裁剪、评论/弹幕清过期文件。
+            _ = Task.Run(Service.CacheMaintenance.RunOnStartup);
             try
             {
                 // 先装载设置， MainWindow 要用它决定起始页面

@@ -46,6 +46,11 @@ internal sealed partial class MintJar
     public void Dispose()
     {
     }
+
+    /// <summary>Skia 档没有铸罐 profile，清扫是空操作。</summary>
+    public static void SweepProfileOnStartup()
+    {
+    }
 #else
     private const string MintUrl = "https://www.douyin.com/user/self?from_tab_name=main&showTab=like";
 
@@ -311,6 +316,58 @@ internal sealed partial class MintJar
         CloseView();
     }
 
+    /// <summary>
+    /// 启动清扫：把上一次会话铸罐留下的 profile 整目录删掉。
+    /// 放在启动时、任何 WebView2 创建之前——那时没有 Chromium 进程占着文件，删得掉；
+    /// 换成「进程内定时器」的话，程序在有效期内被关掉就再也不会删了。
+    /// profile 只是网页缓存：铸完罐（以及登录后的 guard 采集）就不再被需要，
+    /// 删掉只让下一次铸罐多花约 2 秒（实测 9.85 s → 11.73 s）。
+    /// 删不掉（另一实例正在用 / 残留进程没退干净）就留着，下次启动再试。
+    /// </summary>
+    public static void SweepProfileOnStartup()
+    {
+        // 另有实例在跑（含 --webprobe 子进程）就不动：那边可能正用着这份 profile，
+        // 硬删会把它正在用的目录拆掉。留给下一次由它删。
+        try
+        {
+            if (System.Diagnostics.Process.GetProcessesByName("WinDouYin").Length > 1)
+            {
+                Note("启动清扫 · 另有实例在跑，跳过");
+                return;
+            }
+        }
+        catch
+        {
+            // 数不清进程就按"没有别的实例"办，删不掉还有下面两层兜底
+        }
+
+        for (int attempt = 1; attempt <= 2; attempt++)
+        {
+            try
+            {
+                if (!Directory.Exists(ProfileDir))
+                {
+                    return;
+                }
+
+                Directory.Delete(ProfileDir, recursive: true);
+                Note("启动清扫 · 已删除上次的铸罐 profile");
+                return;
+            }
+            catch (Exception ex)
+            {
+                if (attempt == 1)
+                {
+                    // WebView2 进程退出有延迟，等一拍再试
+                    Thread.Sleep(400);
+                }
+                else
+                {
+                    Note("启动清扫 · 铸罐 profile 这次删不掉（占用？），留给下次启动 · " + ex.GetType().Name);
+                }
+            }
+        }
+    }
     private async Task<MintOutcome> MintOnceAsync(int attempt, bool fresh, CancellationToken ct)
     {
         WebView2 view = new();

@@ -716,10 +716,10 @@
     <value>音乐页与收藏中试听音乐的音量。</value>
   </data>
   <data name="Settings_VideoCache.Header" xml:space="preserve">
-    <value>视频缓存</value>
+    <value>媒体磁盘缓存</value>
   </data>
   <data name="Settings_VideoCache.Description" xml:space="preserve">
-    <value>将视频开头、进度条预览与弹幕保存到本机，重新打开时加载更快。</value>
+    <value>把视频起播块、进度条预览图、评论与弹幕缓存到本机，重新打开时加载更快。</value>
   </data>
   <data name="Settings_HardwareDecoding.Header" xml:space="preserve">
     <value>硬件解码</value>
@@ -3393,5 +3393,65 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   </data>
   <data name="Settings_ProxyScopeWebTitle.Text" xml:space="preserve">
     <value>登录与验证页面</value>
+  </data>
+  <data name="Settings_Data.Text" xml:space="preserve">
+    <value>数据</value>
+  </data>
+  <data name="Settings_DataTotalLabel.Text" xml:space="preserve">
+    <value>本机数据总量</value>
+  </data>
+  <data name="Settings_DataRescan.Text" xml:space="preserve">
+    <value>重新统计</value>
+  </data>
+  <data name="Settings_DataOpenFolder.Text" xml:space="preserve">
+    <value>打开数据目录</value>
+  </data>
+  <data name="Settings_DataCategoriesHeader.Text" xml:space="preserve">
+    <value>各分类占比</value>
+  </data>
+  <data name="Settings_DataCategoriesHint.Text" xml:space="preserve">
+    <value>按大小从大到小排列；未归类的文件放在最后。</value>
+  </data>
+  <data name="Settings_DataEmpty.Text" xml:space="preserve">
+    <value>数据目录里还没有文件。</value>
+  </data>
+  <data name="Settings_DataNote.Text" xml:space="preserve">
+    <value>统计只读取文件大小；清理只删除可重建的缓存，不碰账号凭据与聊天记录。</value>
+  </data>
+  <data name="Settings_DataClear" xml:space="preserve">
+    <value>清理</value>
+  </data>
+  <data name="Settings_DataClearTitle" xml:space="preserve">
+    <value>清理缓存</value>
+  </data>
+  <data name="Settings_DataClearConfirm" xml:space="preserve">
+    <value>将清理「{0}」中可重建的缓存（预计释放 {1}）。账号凭据、聊天记录与设置不会被删除，确定继续吗？</value>
+  </data>
+  <data name="Settings_DataClearAction" xml:space="preserve">
+    <value>清理</value>
+  </data>
+  <data name="Settings_DataClearCancel" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="Settings_DataClearing" xml:space="preserve">
+    <value>正在清理…</value>
+  </data>
+  <data name="Settings_DataCleared" xml:space="preserve">
+    <value>已清理</value>
+  </data>
+  <data name="Settings_DataScanning" xml:space="preserve">
+    <value>正在统计…</value>
+  </data>
+  <data name="Settings_DataNotScanned" xml:space="preserve">
+    <value>未统计</value>
+  </data>
+  <data name="Settings_DataScanned" xml:space="preserve">
+    <value>已统计</value>
+  </data>
+  <data name="Settings_DataFailed" xml:space="preserve">
+    <value>没能完成统计。</value>
+  </data>
+  <data name="Settings_DataDriveUnknown" xml:space="preserve">
+    <value>读不到所在磁盘的容量。</value>
   </data>
 </root>

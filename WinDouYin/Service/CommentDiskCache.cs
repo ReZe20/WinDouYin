@@ -23,6 +23,38 @@ internal static class CommentDiskCache
 
     internal sealed record Entry(long StoredAtMs, long Cursor, bool HasMore, int Total, CommentItem[] Items);
 
+    /// <summary>启动清扫：删掉超过 15 分钟 TTL 的落盘文件（缓存按 TTL 失效，但旧文件一直没人删）。</summary>
+    public static void SweepExpired()
+    {
+        try
+        {
+            if (!Directory.Exists(Dir))
+            {
+                return;
+            }
+
+            DateTime cutoff = DateTime.UtcNow.AddMilliseconds(-TtlMs);
+            foreach (string file in Directory.EnumerateFiles(Dir, "*.json"))
+            {
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(file) < cutoff)
+                    {
+                        File.Delete(file);
+                    }
+                }
+                catch
+                {
+                    // 单个删不掉就下次再试
+                }
+            }
+        }
+        catch
+        {
+            // 清扫失败不影响评论/弹幕
+        }
+    }
+
     public static void Save(string id, IReadOnlyList<CommentItem> items, long cursor, bool hasMore, int total)
     {
         // 设置页那枚开关：关掉就不写盘。

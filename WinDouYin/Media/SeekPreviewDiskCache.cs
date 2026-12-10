@@ -23,6 +23,11 @@ internal static class SeekPreviewDiskCache
 
     private static string Root => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "WinDouYin", "preview-cache");
+
+    /// <summary>旧版把雪碧图塞在 video-cache\preview 下；这里只用于一次性迁移。</summary>
+    private static string LegacyRoot => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "WinDouYin", "video-cache", "preview");
 
     /// <summary>
@@ -249,6 +254,47 @@ internal static class SeekPreviewDiskCache
         }
 
         return await Task.WhenAll(info.Sheets.Select(OneAsync)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 启动清扫：把旧版塞在 video-cache\preview 的目录搬到 preview-cache，
+    /// 再不管有没有新写入，按 64MB 预算强制裁一次（Trim 的 10 分钟节流在这里清零）。
+    /// 启动时播放器/WebView2 都还没起来，删目录不会被占用。
+    /// </summary>
+    public static void SweepOnStartup()
+    {
+        try
+        {
+            if (Directory.Exists(LegacyRoot))
+            {
+                Directory.CreateDirectory(Root);
+                foreach (string dir in Directory.EnumerateDirectories(LegacyRoot))
+                {
+                    string target = Path.Combine(Root, Path.GetFileName(dir));
+                    if (!Directory.Exists(target))
+                    {
+                        Directory.Move(dir, target);
+                    }
+                }
+
+                Directory.Delete(LegacyRoot, recursive: true);
+                MfLog.Write("preview-cache: 旧 video-cache/preview 已迁移");
+            }
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("preview-cache: 迁移旧目录失败 " + ex.GetType().Name + " · " + ex.Message);
+        }
+
+        try
+        {
+            Interlocked.Exchange(ref _lastTrimMs, 0);
+            Trim(string.Empty);
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("preview-cache: 启动裁剪失败 " + ex.GetType().Name);
+        }
     }
 
     /// <summary>总大小超预算时挤最旧的目录（当前刚写的那份跳过）；每 10 分钟最多扫一次。</summary>

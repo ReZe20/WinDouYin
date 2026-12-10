@@ -142,6 +142,10 @@ public sealed partial class NativeStageBackend : IDisposable
 
     public void Open(string url, double startSeconds, StagePlayIntent intent, bool forceReload, string? cacheKey)
     {
+        // 起播块缓存：看满 8 秒后，后台把这条视频开头 16MB 存成本地 prefix，下一次打开走本地。
+        // 只是预热，失败/关闭缓存都不影响本次播放。
+        Service.NativePrefixCache.Prefetch(url);
+
         // 主路径直接打开真实 feed URL；FFmpeg 的 http 协议已带 TLS/跳转。
         string path = url;
         _loadedUrl = path;

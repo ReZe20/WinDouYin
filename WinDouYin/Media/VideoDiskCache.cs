@@ -12,7 +12,7 @@ namespace WinDouYin;
 /// 视频字节的磁盘缓存：只服务"重新打开时起播要用的那一小段"，不是整条视频落地。
 ///
 /// 实体是一个块文件（1MB 一块，最多 <see cref="SlotCount"/> 块 = 512MB）+ 一份索引：
-/// 索引记每个视频（按播放地址里稳定的 <c>/video/tos/…</c> 对象后缀分键）落了哪些块、总长多少、
+/// 索引记每个视频（按播放地址里稳定的 <c>/video/tos/…</c> 对象后缀、或 <c>/aweme/v1/play/</c> 的 <c>video_id</c> 分键）落了哪些块、总长多少、
 /// 最后用是什么时候。签名/节点会换，对象后缀不会——两次抓包里同一条 aweme 的整条 URL 变了、
 /// <c>/video/tos/…</c> 一模一样，缓存就是靠这个跨进程认人。
 ///
@@ -96,13 +96,31 @@ internal static class VideoDiskCache
     public static string KeyOf(string url)
     {
         int at = url.IndexOf("/video/tos/", StringComparison.Ordinal);
-        if (at < 0)
+        if (at >= 0)
         {
-            return string.Empty;
+            int cut = url.IndexOf('?', at);
+            return cut > at ? url[at..cut] : url[at..];
         }
 
-        int cut = url.IndexOf('?', at);
-        return cut > at ? url[at..cut] : url[at..];
+        // feed 的 /aweme/v1/play/?video_id=xxx：以 video_id 为稳定键（视频对象的唯一标识）。
+        int play = url.IndexOf("/aweme/v1/play/", StringComparison.Ordinal);
+        if (play >= 0)
+        {
+            int query = url.IndexOf('?', play);
+            if (query > play)
+            {
+                foreach (string pair in url[(query + 1)..].Split('&'))
+                {
+                    if (pair.StartsWith("video_id=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string id = pair["video_id=".Length..];
+                        return id.Length == 0 ? string.Empty : "play/video_id=" + id;
+                    }
+                }
+            }
+        }
+
+        return string.Empty;
     }
 
     /// <summary>读一块：命中就拷进 dest。同步做——调用方是解码线程，这一下替代的是一次 100~300ms 的网络读。</summary>
