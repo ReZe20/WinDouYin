@@ -1,6 +1,7 @@
 #if !HAS_UNO
 using System;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Microsoft.UI.Dispatching;
@@ -38,7 +39,14 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
 
     private NativePlayer? _player;
     private NativePlayer? _preloaded;
+    private NativePlayer? _preloadingPlayer;
+    private readonly object _preloadGate = new();
     private string _preloadedPath = string.Empty;
+    // Preload work has its own generation: an Open for the same URL must not
+    // invalidate the in-flight candidate that the Open is about to adopt.
+    private string _preloadingPath = string.Empty;
+    private long _preloadGeneration;
+    private long _preloadedGeneration;
     private uint _preloadedWidth;
     private uint _preloadedHeight;
     private float _preloadedScaleX = 1f;
@@ -62,10 +70,18 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     private double _volume = 1.0;
     private int _superResolutionMode;
     private float _superResolutionScale;
+    // VSR 的 Applied 账按 player 实例记：adopt 会换实例，只比较 mode/scale 会把旧实例的
+    // 应用误当成新实例已经配好。
+    private NativePlayer? _superResolutionAppliedPlayer;
+    private int _superResolutionAppliedMode;
+    private float _superResolutionAppliedScale;
     private uint _width;
     private uint _height;
     private float _scaleX = 1f;
     private float _scaleY = 1f;
+
+    /// <summary>最近一次交换链 attach 的墙钟时刻，只给首帧 trace 算 attach→首帧。</summary>
+    private long _lastAttachTickMs;
 
     private uint _contentX;
     private uint _contentY;
@@ -187,6 +203,12 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     /// start a B2 scan for the new video.</summary>
     public long OpenGeneration => Volatile.Read(ref _generation);
 
+    /// <summary>诊断追踪用的 presenter 实例 id（仅 trace 开启时非 0）。</summary>
+    internal int TraceId => StageSwitchTrace.IdFor(this);
+
+    /// <summary>宿主舞台的 trace sink id（StageFrameHost 建好 presenter 时注入）。</summary>
+    internal int TraceSink { get; set; }
+
     public void Open(string path)
     {
         Open(path, 0.0, false);
@@ -195,6 +217,18 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     public void Open(string path, double startSeconds, bool paused)
     {
         Interlocked.Increment(ref _generation);
+        StageSwitchTrace.Mark("open.request", sink: TraceSink, gen: Volatile.Read(ref _generation),
+            data: $"target={DescribeUrl(path)} size={_width}x{_height} scale={_scaleX:F2}/{_scaleY:F2} paused={(paused ? 1 : 0)}");
+        // 只有「确实有一发别的预载在飞」才取消它；_preloadingPath 在预载完成后会清空，
+        // 不能把空串当成“目标不同”而递增 preload generation——那会让刚预热好的候选
+        // 被自己的前台 Open 判成过期，adopt 全部退回冷开。
+        string inFlightPreload = Volatile.Read(ref _preloadingPath);
+        if (PreloadGenerationPolicy.ShouldCancelInFlight(inFlightPreload, path))
+        {
+            Volatile.Write(ref _preloadingPath, string.Empty);
+            Interlocked.Increment(ref _preloadGeneration);
+            CancelPreloadingPlayer();
+        }
         _hasPendingContentRect = false;
         _openPosted = false;
         _opening = true;
@@ -283,14 +317,58 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         ApplySize();
         if (path.Length == 0 || _width == 0 || _height == 0)
         {
+            StageSwitchTrace.Mark("preload.skip", sink: TraceSink, data: $"reason=no-size path_len={path.Length} panel={_width}x{_height}");
             return;
         }
-        long generation = Volatile.Read(ref _generation);
+        if (string.Equals(Volatile.Read(ref _preloadingPath), path, StringComparison.Ordinal))
+        {
+            StageSwitchTrace.Mark("preload.skip", sink: TraceSink, gen: Volatile.Read(ref _preloadGeneration),
+                data: $"reason=in-flight target={DescribeUrl(path)}");
+            return;
+        }
+        Volatile.Write(ref _preloadingPath, path);
+        long preloadGeneration = Interlocked.Increment(ref _preloadGeneration);
+        long openGenerationAtPreload = Volatile.Read(ref _generation);
         uint width = _width;
         uint height = _height;
         float scaleX = _scaleX;
         float scaleY = _scaleY;
-        _commands.Add(() => WorkerPreload(generation, path, width, height, scaleX, scaleY));
+        // 旧候场任务还在 Open 就先打断它；新任务在独立线程跑，前台 Open 不再排队等它。
+        lock (_preloadGate)
+        {
+            NativePlayer? previousPreload = _preloadingPlayer;
+            _preloadingPlayer = null;
+            previousPreload?.Cancel();
+        }
+        StageSwitchTrace.Mark("preload.queue", sink: TraceSink, gen: preloadGeneration,
+            data: $"target={DescribeUrl(path)} size={width}x{height} scale={scaleX:F2}/{scaleY:F2} q={_commands.Count}");
+        _ = Task.Factory.StartNew(
+            () => WorkerPreload(preloadGeneration, openGenerationAtPreload, path, width, height, scaleX, scaleY),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
+    }
+
+    /// <summary>取消正在 Open/预热的候场实例；只读引用，不持锁等 native。</summary>
+    private void CancelPreloadingPlayer()
+    {
+        lock (_preloadGate)
+        {
+            _preloadingPlayer?.Cancel();
+        }
+    }
+
+    /// <summary>清掉候场句柄再释放；与 Cancel/新 Preload 用同一把锁，避免对已销毁句柄再发 cancel。</summary>
+    private void ReleasePreloadingPlayer(NativePlayer player)
+    {
+        lock (_preloadGate)
+        {
+            if (ReferenceEquals(_preloadingPlayer, player))
+            {
+                _preloadingPlayer = null;
+            }
+            player.Dispose();
+        }
     }
 
     public void SetVolume(double volume)
@@ -314,20 +392,63 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     {
         _superResolutionMode = mode;
         _superResolutionScale = scale;
+        StageSwitchTrace.Mark("sr.desired", data: $"mode={mode} scale={scale:F2}");
+        long generation = Volatile.Read(ref _generation);
         _commands.Add(() =>
         {
+            if (generation != Volatile.Read(ref _generation))
+            {
+                return;
+            }
             NativePlayer? player = _player;
             if (player is null)
             {
                 return;
             }
-            ApplySuperResolution(player);
+            // 换台/装载途中先记下 desired，等首帧落地后由 NotifyFirstFrameOnUi 补应用；
+            // 不在这里抢在 adopt 前作用到旧实例，避免 VSR 管线重建拖住揭幕。
+            if (_opening || !_ready || !_firstFrameNotified)
+            {
+                StageSwitchTrace.Mark("sr.defer", core: StageSwitchTrace.IdFor(player),
+                    data: $"reason=opening mode={_superResolutionMode} scale={_superResolutionScale:F2}");
+                return;
+            }
+            ApplySuperResolutionIfNeeded(player, "setting");
         });
     }
 
-    private void ApplySuperResolution(NativePlayer player)
+    /// <summary>
+    /// 把当前 desired 配置应用到指定播放器实例；同一实例、同 mode/scale 不重复下发。
+    /// 必须在播放器 worker 线程调用。
+    /// </summary>
+    private void ApplySuperResolutionIfNeeded(NativePlayer player, string reason, int attempt = 0)
     {
-        player.SetSuperResolution(_superResolutionMode, _superResolutionScale);
+        if (ReferenceEquals(_superResolutionAppliedPlayer, player)
+            && _superResolutionAppliedMode == _superResolutionMode
+            && _superResolutionAppliedScale == _superResolutionScale)
+        {
+            StageSwitchTrace.Mark("sr.skip", core: StageSwitchTrace.IdFor(player),
+                data: $"reason={reason} mode={_superResolutionMode} scale={_superResolutionScale:F2}");
+            return;
+        }
+
+        if (!player.SetSuperResolution(_superResolutionMode, _superResolutionScale))
+        {
+            StageSwitchTrace.Mark("sr.fail", core: StageSwitchTrace.IdFor(player),
+                data: $"reason={reason} mode={_superResolutionMode} scale={_superResolutionScale:F2} attempt={attempt}");
+            // GPU/驱动忙时扩展可能暂时挂不上：只重试一次，避免无限重建管线。
+            if (attempt == 0)
+            {
+                RetrySuperResolution(player);
+            }
+            return;
+        }
+
+        _superResolutionAppliedPlayer = player;
+        _superResolutionAppliedMode = _superResolutionMode;
+        _superResolutionAppliedScale = _superResolutionScale;
+        StageSwitchTrace.Mark("sr.apply", core: StageSwitchTrace.IdFor(player),
+            data: $"reason={reason} mode={_superResolutionMode} scale={_superResolutionScale:F2}");
         string scaleText = _superResolutionScale <= 0f
             ? "auto"
             : _superResolutionScale.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
@@ -340,7 +461,48 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             5 => "anime4k-vl",
             _ => "off",
         };
-        MfLog.Write($"native-presenter: super resolution · {modeText} · scale {scaleText}");
+        MfLog.Write($"native-presenter: super resolution · {modeText} · scale {scaleText} · {reason}");
+    }
+
+    private void RetrySuperResolution(NativePlayer player)
+    {
+        long generation = Volatile.Read(ref _generation);
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(300).ConfigureAwait(false);
+            try
+            {
+                _commands.Add(() =>
+                {
+                    if (generation != Volatile.Read(ref _generation) || !ReferenceEquals(_player, player))
+                    {
+                        return;
+                    }
+                    ApplySuperResolutionIfNeeded(player, "retry", attempt: 1);
+                });
+            }
+            catch (InvalidOperationException)
+            {
+                // presenter 已 Dispose，重试作废。
+            }
+        });
+    }
+
+    /// <summary>首帧已在台上出画后，再向实际接管的实例补发最新 desired 配置。</summary>
+    private void QueueSuperResolutionAfterFirstFrame()
+    {
+        long generation = Volatile.Read(ref _generation);
+        _commands.Add(() =>
+        {
+            if (generation != Volatile.Read(ref _generation))
+            {
+                return;
+            }
+            if (_player is { } player)
+            {
+                ApplySuperResolutionIfNeeded(player, "first-frame");
+            }
+        });
     }
 
     public void SetContentRect(uint x, uint y, uint width, uint height)
@@ -509,6 +671,9 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     public void Stop()
     {
         Interlocked.Increment(ref _generation);
+        Volatile.Write(ref _preloadingPath, string.Empty);
+        Interlocked.Increment(ref _preloadGeneration);
+        CancelPreloadingPlayer();
         _opening = false;
         _openPosted = false;
         _opened = false;
@@ -525,6 +690,8 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             _preloaded?.Dispose();
             _preloaded = null;
             _preloadedPath = string.Empty;
+            _preloadedGeneration = 0;
+            _superResolutionAppliedPlayer = null;
             UpdateSnapshot();
         });
     }
@@ -538,6 +705,9 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             return;
         }
         _stopping = true;
+        Volatile.Write(ref _preloadingPath, string.Empty);
+        Interlocked.Increment(ref _preloadGeneration);
+        CancelPreloadingPlayer();
         _commands.Add(() => { });
         _commands.CompleteAdding();
     }
@@ -597,6 +767,8 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             _height,
             _scaleX,
             _scaleY);
+        StageSwitchTrace.Mark("open.queue", sink: TraceSink, gen: generation,
+            data: $"target={DescribeUrl(request.Path)} size={request.Width}x{request.Height} scale={request.ScaleX:F2}/{request.ScaleY:F2} q={_commands.Count}");
         _commands.Add(() => WorkerOpen(generation, request));
     }
 
@@ -678,50 +850,224 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         }
     }
 
-    private void WorkerPreload(long generation, string path, uint width, uint height, float scaleX, float scaleY)
+    private void WorkerPreload(
+        long preloadGeneration,
+        long openGenerationAtPreload,
+        string path,
+        uint width,
+        uint height,
+        float scaleX,
+        float scaleY)
     {
-        if (generation != Volatile.Read(ref _generation) || _stopping)
+        long preloadStarted = Environment.TickCount64;
+        int preloadRenders = 0;
+        int playerId = 0;
+
+        void TracePreloadEnd(string reason, bool hasFrame) =>
+            StageSwitchTrace.Mark("preload.worker.end", sink: TraceSink, core: playerId, gen: preloadGeneration,
+                data: $"target={DescribeUrl(path)} elapsed_ms={Environment.TickCount64 - preloadStarted} " +
+                    $"renders={preloadRenders} has_frame={(hasFrame ? 1 : 0)} reason={reason}");
+
+        if (preloadGeneration != Volatile.Read(ref _preloadGeneration) || _stopping)
         {
+            TracePreloadEnd("stale", false);
             return;
         }
-        if (path == _preloadedPath && _preloaded?.HasFrame == true)
-        {
-            return;
-        }
+
+        NativePlayer? player = null;
         try
         {
-            _preloaded?.Dispose();
-            _preloaded = null;
-            _preloadedPath = string.Empty;
-            var player = new NativePlayer();
-            player.SetVolume(_volume * 100.0);
-            ApplySuperResolution(player);
+            player = new NativePlayer();
+            lock (_preloadGate)
+            {
+                if (preloadGeneration != Volatile.Read(ref _preloadGeneration) || _stopping)
+                {
+                    player.Dispose();
+                    player = null;
+                    TracePreloadEnd("stale", false);
+                    return;
+                }
+                _preloadingPlayer = player;
+            }
+            playerId = StageSwitchTrace.IdFor(player);
+            StageSwitchTrace.Mark("preload.worker.begin", sink: TraceSink, core: playerId, gen: preloadGeneration,
+                data: $"target={DescribeUrl(path)} size={width}x{height} scale={scaleX:F2}/{scaleY:F2}");
+            // 预载 Open 不能无限等 CDN：候场任务已经独立于 presenter worker；
+            // capi 的 cancel 只在 state 已建立时才生效，Open 阻塞期间从别的线程
+            // 调 cancel 既救不了这次 Open，又会和 Open 抢同一句柄。这里只做
+            // 返回后的迟到判定，真正兜住前台的是“预载不再占用 presenter 队列”。
+            int openTimeoutMs = ReadPreloadOpenTimeoutMs();
+            long openDeadline = openTimeoutMs > 0 ? Environment.TickCount64 + openTimeoutMs : 0;
+            // 预载预热会短暂解除暂停以驱动解码；先静音，adopt 时再按前台音量恢复。
+            player.SetVolume(0.0);
+            // 候场候选一律不挂超分：后台多跑一条 VSR/FSR 会多一份 GPU 管线。
+            player.SetSuperResolution(0, _superResolutionScale);
+            StageSwitchTrace.Mark("sr.apply", sink: TraceSink, core: playerId,
+                data: $"reason=preload mode=0 scale={_superResolutionScale:F2}");
             player.Open(path, width, height, scaleX, scaleY);
+
+            if (openDeadline != 0 && Environment.TickCount64 > openDeadline)
+            {
+                ReleasePreloadingPlayer(player);
+                player = null;
+                TracePreloadEnd("timeout", false);
+                MfLog.Write($"native-presenter: preload open 超时 {openTimeoutMs}ms，丢弃候选 · {DescribeUrl(path)}");
+                return;
+            }
+
+            if (preloadGeneration != Volatile.Read(ref _preloadGeneration) || _stopping)
+            {
+                ReleasePreloadingPlayer(player);
+                player = null;
+                TracePreloadEnd("cancelled", false);
+                MfLog.Write("native-presenter: preload cancelled · " + DescribeUrl(path));
+                return;
+            }
+
+            long warmupStarted = Environment.TickCount64;
+            player.SetPaused(false);
+            while (!player.HasFrame
+                && preloadGeneration == Volatile.Read(ref _preloadGeneration)
+                && !_stopping
+                && Environment.TickCount64 - warmupStarted < 1500)
+            {
+                player.Render();
+                preloadRenders++;
+                if (!player.HasFrame)
+                {
+                    Thread.Sleep(1);
+                }
+            }
+
+            if (preloadGeneration != Volatile.Read(ref _preloadGeneration) || _stopping)
+            {
+                ReleasePreloadingPlayer(player);
+                player = null;
+                TracePreloadEnd("cancelled", false);
+                MfLog.Write("native-presenter: preload cancelled · " + DescribeUrl(path));
+                return;
+            }
+
+            // 预载只保留首帧，不让它在幕外继续推进；Seek 后再驱动一次，
+            // 让 Rust 播放核把 pending seek 应用到 0 秒并留下可 adopt 的画面。
             player.SetPaused(true);
             player.Seek(0.0);
-            _preloaded = player;
-            _preloadedPath = path;
-            _preloadedWidth = width;
-            _preloadedHeight = height;
-            _preloadedScaleX = scaleX;
-            _preloadedScaleY = scaleY;
-            MfLog.Write($"native-presenter: preloaded {DescribeUrl(path)} · frame={player.HasFrame}");
+            player.Render();
+            bool hasFrame = player.HasFrame;
+            long warmupElapsed = Environment.TickCount64 - warmupStarted;
+            MfLog.Write($"native-presenter: preloaded {DescribeUrl(path)} · frame={hasFrame}"
+                + $" · warmup={warmupElapsed}ms/{preloadRenders} renders");
+            if (!hasFrame)
+            {
+                ReleasePreloadingPlayer(player);
+                player = null;
+                TracePreloadEnd("no-frame", false);
+                return;
+            }
+
+            player.SetVolume(_volume * 100.0);
+            NativePlayer candidate = player;
+            player = null;
+            // 候选实例只在 preload 线程里碰过；把落槽动作交回 presenter worker，
+            // 保证和前台 Open/Stop 对 _preloaded 的读写仍只有一条线程。
+            try
+            {
+                _commands.Add(() => CommitPreloaded(
+                    candidate, path, width, height, scaleX, scaleY, preloadGeneration, openGenerationAtPreload));
+            }
+            catch (InvalidOperationException)
+            {
+                // presenter 已进入 Dispose，队列不再接收；候选没有交接出去，只能就地释放。
+                candidate.Dispose();
+                lock (_preloadGate)
+                {
+                    if (ReferenceEquals(_preloadingPlayer, candidate))
+                    {
+                        _preloadingPlayer = null;
+                    }
+                }
+                TracePreloadEnd("stale", false);
+                return;
+            }
+            lock (_preloadGate)
+            {
+                if (ReferenceEquals(_preloadingPlayer, candidate))
+                {
+                    _preloadingPlayer = null;
+                }
+            }
+            TracePreloadEnd("ready", true);
         }
         catch (Exception ex)
         {
-            _preloaded?.Dispose();
-            _preloaded = null;
-            _preloadedPath = string.Empty;
+            if (player is not null)
+            {
+                ReleasePreloadingPlayer(player);
+                player = null;
+            }
+            TracePreloadEnd("error", false);
             MfLog.Write("native-presenter: preload 失败 · " + ex.GetType().Name + " · " + ex.Message);
         }
+        finally
+        {
+            if (player is not null)
+            {
+                ReleasePreloadingPlayer(player);
+                player = null;
+            }
+            if (preloadGeneration == Volatile.Read(ref _preloadGeneration))
+            {
+                Volatile.Write(ref _preloadingPath, string.Empty);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 在 presenter worker 上把候场候选落槽。openGeneration 对不上说明预载期间
+    /// 已经发生过前台 Open，候选不再有接管价值，直接释放。
+    /// </summary>
+    private void CommitPreloaded(
+        NativePlayer player,
+        string path,
+        uint width,
+        uint height,
+        float scaleX,
+        float scaleY,
+        long preloadGeneration,
+        long openGenerationAtPreload)
+    {
+        if (_stopping
+            || preloadGeneration != Volatile.Read(ref _preloadGeneration)
+            || openGenerationAtPreload != Volatile.Read(ref _generation))
+        {
+            player.Dispose();
+            return;
+        }
+        _preloaded?.Dispose();
+        _preloaded = player;
+        _preloadedPath = path;
+        _preloadedWidth = width;
+        _preloadedHeight = height;
+        _preloadedScaleX = scaleX;
+        _preloadedScaleY = scaleY;
+        _preloadedGeneration = preloadGeneration;
     }
 
     private void WorkerOpen(long generation, OpenRequest request)
     {
         if (generation != Volatile.Read(ref _generation) || _stopping)
         {
+            StageSwitchTrace.Mark("open.worker.skip", sink: TraceSink, gen: generation,
+                data: $"target={DescribeUrl(request.Path)} reason={(_stopping ? "stopping" : "stale")}");
             return;
         }
+        long workerStarted = Environment.TickCount64;
+        string preloadedShape = _preloaded is null
+            ? "none"
+            : $"{_preloadedWidth}x{_preloadedHeight}/frame={(_preloaded.HasFrame ? 1 : 0)}";
+        StageSwitchTrace.Mark("open.worker.begin", sink: TraceSink, gen: generation,
+            data: $"target={DescribeUrl(request.Path)} size={request.Width}x{request.Height} " +
+                $"scale={request.ScaleX:F2}/{request.ScaleY:F2} preloaded={preloadedShape} q={_commands.Count}");
         try
         {
             _ready = false;
@@ -729,38 +1075,93 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             _opened = false;
             _firstFrameNotified = false;
             _endNotified = false;
-            if (_preloaded is not null
-                && _preloadedPath == request.Path
-                && _preloadedWidth == request.Width
-                && _preloadedHeight == request.Height
-                && _preloadedScaleX == request.ScaleX
-                && _preloadedScaleY == request.ScaleY)
+            PreloadAdoptDecision adoptDecision = PreloadAdoptPolicy.Decide(
+                _preloaded is not null,
+                _preloaded?.HasFrame == true,
+                _preloadedGeneration,
+                Volatile.Read(ref _preloadGeneration),
+                _preloadedPath,
+                request.Path,
+                _preloadedScaleX,
+                request.ScaleX,
+                _preloadedScaleY,
+                request.ScaleY,
+                _preloadedWidth,
+                _preloadedHeight,
+                request.Width,
+                request.Height);
+
+            if (adoptDecision is PreloadAdoptDecision.AdoptNoResize or PreloadAdoptDecision.AdoptWithResize)
             {
-                _player?.Stop();
-                _player?.Dispose();
-                _player = _preloaded;
-                _preloaded = null;
-                _preloadedPath = string.Empty;
-                _player.SetVolume(request.Volume * 100.0);
-                if (request.StartSeconds > 0.0)
+                long adoptedPreloadGeneration = _preloadedGeneration;
+                int adoptedPlayerId = StageSwitchTrace.IdFor(_preloaded!);
+                uint oldWidth = _preloadedWidth;
+                uint oldHeight = _preloadedHeight;
+                bool resizePreloaded = adoptDecision == PreloadAdoptDecision.AdoptWithResize;
+                if (resizePreloaded)
                 {
-                    _player.Seek(request.StartSeconds);
+                    try
+                    {
+                        _preloaded!.Resize(request.Width, request.Height, request.ScaleX, request.ScaleY);
+                        MfLog.Write($"native-presenter: adopt preloaded · resized "
+                            + $"{oldWidth}x{oldHeight}→{request.Width}x{request.Height}");
+                    }
+                    catch (Exception resizeEx)
+                    {
+                        StageSwitchTrace.Mark("open.adopt.resize-fail", sink: TraceSink, core: adoptedPlayerId, gen: generation,
+                            data: $"old={oldWidth}x{oldHeight} new={request.Width}x{request.Height} error={resizeEx.GetType().Name}");
+                        MfLog.Write("native-presenter: adopt preloaded · resize 失败，回退冷开 · " + resizeEx.Message);
+                        _preloaded!.Dispose();
+                        _preloaded = null;
+                        _preloadedPath = string.Empty;
+                        _preloadedGeneration = 0;
+                        adoptDecision = PreloadAdoptDecision.ColdOpenAfterResizeFailure;
+                    }
                 }
-                _player.SetPaused(request.Paused);
-                UpdateSnapshot();
-                ApplyPendingContentRect();
-                _paused = request.Paused;
-                _ready = true;
-                IntPtr adoptedSwapChain = _player.GetSwapChain();
-                MfLog.Write("native-presenter: adopt preloaded");
-                _ui?.TryEnqueue(() => FinishOpen(generation, request, adoptedSwapChain));
-                return;
+
+                if (adoptDecision != PreloadAdoptDecision.ColdOpenAfterResizeFailure)
+                {
+                    NativePlayer adopted = _preloaded!;
+                    _player?.Stop();
+                    _player?.Dispose();
+                    _player = adopted;
+                    _preloaded = null;
+                    _preloadedPath = string.Empty;
+                    _preloadedGeneration = 0;
+                    StageSwitchTrace.Mark("open.adopt", sink: TraceSink, core: adoptedPlayerId, gen: generation,
+                        data: $"preload_gen={adoptedPreloadGeneration} old={oldWidth}x{oldHeight} " +
+                            $"new={request.Width}x{request.Height} resize={(resizePreloaded ? 1 : 0)}");
+                    if (!resizePreloaded)
+                    {
+                        MfLog.Write("native-presenter: adopt preloaded");
+                    }
+                    adopted.SetVolume(request.Volume * 100.0);
+                    if (request.StartSeconds > 0.0)
+                    {
+                        adopted.Seek(request.StartSeconds);
+                    }
+                    adopted.SetPaused(request.Paused);
+                    UpdateSnapshot();
+                    ApplyPendingContentRect();
+                    _paused = request.Paused;
+                    _ready = true;
+                    long swapStarted = Stopwatch.GetTimestamp();
+                    IntPtr adoptedSwapChain = adopted.GetSwapChain();
+                    long swapMs = (long)Stopwatch.GetElapsedTime(swapStarted).TotalMilliseconds;
+                    StageSwitchTrace.Mark("open.worker.end", sink: TraceSink, core: adoptedPlayerId, gen: generation,
+                        data: $"mode=adopt preload_gen={adoptedPreloadGeneration} get_swapchain_ms={swapMs} " +
+                            $"has_frame={(_snapshotHasFrame ? 1 : 0)} worker_ms={Environment.TickCount64 - workerStarted} q={_commands.Count}");
+                    long uiEnqueuedAt = Environment.TickCount64;
+                    _ui?.TryEnqueue(() => FinishOpen(generation, request, adoptedSwapChain, uiEnqueuedAt));
+                    return;
+                }
             }
             if (_preloaded is not null)
             {
                 _preloaded.Dispose();
                 _preloaded = null;
                 _preloadedPath = string.Empty;
+                _preloadedGeneration = 0;
             }
             // Recreate the player object instead of reusing a disposed state;
             // the old D3D11 decoder/swap-chain can otherwise keep GPU
@@ -772,7 +1173,11 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
                 _player = null;
             }
             _player = new NativePlayer();
-            ApplySuperResolution(_player);
+            int coldPlayerId = StageSwitchTrace.IdFor(_player);
+            // 冷开同样先不挂 VSR：先把首帧解出来，NotifyFirstFrameOnUi 后再补最新 desired。
+            _superResolutionAppliedPlayer = null;
+            _superResolutionAppliedMode = 0;
+            _superResolutionAppliedScale = 0f;
             _player.Stop();
             MfLog.Write($"native-presenter: open {DescribeUrl(request.Path)} · {request.Width}x{request.Height} scale {request.ScaleX:F2}/{request.ScaleY:F2}");
             _player.SetVolume(request.Volume * 100.0);
@@ -795,9 +1200,15 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             ApplyPendingContentRect();
             _ready = true;
 
+            long coldSwapStarted = Stopwatch.GetTimestamp();
             IntPtr swapChain = _player.GetSwapChain();
+            long coldSwapMs = (long)Stopwatch.GetElapsedTime(coldSwapStarted).TotalMilliseconds;
             MfLog.Write("native-presenter: player open ok");
-            _ui?.TryEnqueue(() => FinishOpen(generation, request, swapChain));
+            StageSwitchTrace.Mark("open.worker.end", sink: TraceSink, core: coldPlayerId, gen: generation,
+                data: $"mode=cold get_swapchain_ms={coldSwapMs} has_frame={(_snapshotHasFrame ? 1 : 0)} " +
+                    $"worker_ms={Environment.TickCount64 - workerStarted} q={_commands.Count}");
+            long coldUiEnqueuedAt = Environment.TickCount64;
+            _ui?.TryEnqueue(() => FinishOpen(generation, request, swapChain, coldUiEnqueuedAt));
         }
         catch (Exception ex)
         {
@@ -805,24 +1216,39 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         }
     }
 
-    private void FinishOpen(long generation, OpenRequest request, IntPtr swapChain)
+    private void FinishOpen(long generation, OpenRequest request, IntPtr swapChain, long uiEnqueuedAtMs)
     {
         if (generation != Volatile.Read(ref _generation))
         {
             Marshal.Release(swapChain);
             return;
         }
+        var trace = StageSwitchTrace.Current;
+        int playerId = _player is null ? 0 : StageSwitchTrace.IdFor(_player);
+        trace?.Mark("open.ui.dequeue", sink: TraceSink, core: playerId, gen: generation,
+            data: $"wait_ms={Environment.TickCount64 - uiEnqueuedAtMs} target={DescribeUrl(request.Path)}");
         try
         {
             MfLog.Write($"native-presenter: swap chain 0x{swapChain.ToInt64():X}");
+            long attachStarted = Stopwatch.GetTimestamp();
             AttachToPanel(swapChain);
+            long resizeMs = 0;
             if (_width != request.Width || _height != request.Height)
             {
+                long resizeStarted = Stopwatch.GetTimestamp();
                 Resize(_width, _height, _scaleX, _scaleY);
+                resizeMs = (long)Stopwatch.GetElapsedTime(resizeStarted).TotalMilliseconds;
             }
+            long attachTotalMs = (long)Stopwatch.GetElapsedTime(attachStarted).TotalMilliseconds;
             _opened = true;
             _opening = false;
+            _lastAttachTickMs = Environment.TickCount64;
             MfLog.Write("native-presenter: attached to SwapChainPanel");
+            if (trace is not null)
+            {
+                trace.Record("swap.attach", attachStarted, Stopwatch.GetTimestamp(), sink: TraceSink, core: playerId, gen: generation,
+                    data: $"attach_ms={attachTotalMs} resize_enqueue_ms={resizeMs} panel={_width}x{_height} request={request.Width}x{request.Height}");
+            }
             if (HasFrame)
             {
                 NotifyFirstFrameOnUi(generation);
@@ -886,8 +1312,12 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         }
         _firstFrameNotified = true;
         MfLog.Write("native-presenter: first frame");
+        StageSwitchTrace.Mark("first.frame", sink: TraceSink, core: _player is null ? 0 : StageSwitchTrace.IdFor(_player), gen: generation,
+            data: $"after_attach_ms={(_lastAttachTickMs > 0 ? Environment.TickCount64 - _lastAttachTickMs : -1)}");
         Rendered?.Invoke();
         FirstFrame?.Invoke();
+        // 先让候选首帧按已有管线出画；VSR/FSR 的管线重建排在这之后。
+        QueueSuperResolutionAfterFirstFrame();
     }
 
     private void ReportWorkerError(Exception ex)
@@ -964,8 +1394,20 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         {
             return value;
         }
-        return uri.GetLeftPart(UriPartial.Path);
+        string videoId = uri.Query.TrimStart('?')
+            .Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Select(static pair => pair.Split('=', 2))
+            .FirstOrDefault(static pair => pair.Length == 2 && pair[0] == "video_id")?[1] ?? string.Empty;
+        return videoId.Length == 0
+            ? uri.GetLeftPart(UriPartial.Path)
+            : $"{uri.GetLeftPart(UriPartial.Path)} · video_id={Uri.UnescapeDataString(videoId)}";
     }
+
+    /// <summary>预载 Open 的最长等待：超时取消候场候选，别让前台 Open 排在慢 CDN 后面。</summary>
+    private static int ReadPreloadOpenTimeoutMs() =>
+        int.TryParse(Environment.GetEnvironmentVariable("WDY_PRELOAD_OPEN_TIMEOUT_MS"), out int ms) && ms >= 0
+            ? ms
+            : 3000;
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int SetSwapChainFn(IntPtr thisPtr, IntPtr swapChain);

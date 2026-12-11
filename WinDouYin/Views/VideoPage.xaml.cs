@@ -146,6 +146,9 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
     /// <summary>换台还没落地：宿主拿它挡滚轮。</summary>
     public bool IsSwitching => Stage.IsSwitching;
 
+    /// <summary>诊断追踪的舞台 sink id（换台 trace 用，恒定值）。</summary>
+    internal int TraceSinkId => Stage.TraceSinkId;
+
     /// <summary>评论面板是否展开（宿主处理滚轮落点用）。</summary>
     public bool IsCommentsPaneOpen => Stage.IsCommentsPaneOpen;
 

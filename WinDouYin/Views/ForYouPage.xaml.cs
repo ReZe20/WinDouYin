@@ -119,7 +119,9 @@ public sealed partial class ForYouPage : Page
         _prepareBackDelay.Tick += (_, _) =>
         {
             _prepareBackDelay?.Stop();
-            StageSwitchTrace.Current?.Mark("preload.fire", data: $"delay_ms={PrepareBackDelayMs}");
+            string target = ViewModel.ItemAt(_lastDirection)?.Id ?? string.Empty;
+            StageSwitchTrace.Mark("preload.fire",
+                data: $"delay_ms={PrepareBackDelayMs} direction={_lastDirection} target={ShortId(target)}");
             PrepareBack(_lastDirection);
         };
 
@@ -712,9 +714,16 @@ public sealed partial class ForYouPage : Page
 
         // 省内存档下幕外页多半是拆台态：ArmBack 会先 Bind 把条目落定、再 Resume 让它按新条目装载。
         // 默认档下它装着同一条时 IsShowing 为真，Bind 与 Resume 都是空转。
-        ArmBack(item);
+        using (StageSwitchTrace.Current?.Measure("switch.armback", _back.TraceSinkId,
+            data: $"target={ShortId(item.Id)}") ?? default)
+        {
+            ArmBack(item);
+        }
 
-        ParkBack(direction);
+        using (StageSwitchTrace.Current?.Measure("switch.park", data: $"direction={direction}") ?? default)
+        {
+            ParkBack(direction);
+        }
 
         var incoming = _back;
         var outgoing = _front;
@@ -801,7 +810,7 @@ public sealed partial class ForYouPage : Page
 
         // 旧页必须先挪回台下：不先挪走的话它会在 y=0 和前台叠着，屏幕上就是两层画面。
         ParkBack(1);
-        PrepareBack();
+        SchedulePrepareBack(_lastDirection);
 
         // 预载好的那一发在滑页开始前就揭了幕（页当时还是幕外页，OnStageRevealed 不认）。
         // 换到台前之后按它记下的时刻补一行，三档的「首帧已 Present」才有同一把尺子。
@@ -826,7 +835,8 @@ public sealed partial class ForYouPage : Page
 
     private void PrepareBack(int direction)
     {
-        using var measured = StageSwitchTrace.Current?.Measure("preload.prepare", data: $"direction={direction}") ?? default;
+        using var measured = StageSwitchTrace.Current?.Measure("preload.prepare",
+            _back.TraceSinkId, data: $"direction={direction}") ?? default;
         _lastDirection = direction;
 
         // 评论预取和视频预载分开算：每个内存档位（含省内存档的单管线）都先把下一条首页取回来。
@@ -834,12 +844,17 @@ public sealed partial class ForYouPage : Page
         VideoItem? prefetchItem = ViewModel.ItemAt(direction);
         if (prefetchItem is not null)
         {
-            _back.PrefetchComments(prefetchItem.Id);
+            using (StageSwitchTrace.Current?.Measure("preload.prepare.comments", _back.TraceSinkId,
+                data: $"target={ShortId(prefetchItem.Id)}") ?? default)
+            {
+                _back.PrefetchComments(prefetchItem.Id);
+            }
         }
 
         // 省内存档：幕外那页不留管线（实测见 HANDOVER §91——那份内存只能靠"别开第二条"省）
         if (SinglePipeline)
         {
+            StageSwitchTrace.Mark("preload.skip", _back.TraceSinkId, data: "reason=single-pipeline");
             DisarmBack();
             ParkBack(1);
             return;
@@ -848,11 +863,22 @@ public sealed partial class ForYouPage : Page
         VideoItem? next = ViewModel.Next;
         if (next is not null && !IsShowing(_back, next))
         {
-            _back.Standby = true;
-            _back.Bind(ToEntry(next));
+            using (StageSwitchTrace.Current?.Measure("preload.prepare.bind", _back.TraceSinkId,
+                data: $"target={ShortId(next.Id)}") ?? default)
+            {
+                _back.Standby = true;
+                _back.Bind(ToEntry(next));
+            }
+        }
+        else if (next is null)
+        {
+            StageSwitchTrace.Mark("preload.skip", _back.TraceSinkId, data: "reason=no-next");
         }
 
-        ParkBack(1);
+        using (StageSwitchTrace.Current?.Measure("preload.prepare.park", _back.TraceSinkId) ?? default)
+        {
+            ParkBack(1);
+        }
     }
 
     /// <summary>
@@ -870,7 +896,9 @@ public sealed partial class ForYouPage : Page
         }
 
         _prepareBackDelay.Stop();
-        StageSwitchTrace.Current?.Mark("preload.schedule", data: $"delay_ms={PrepareBackDelayMs} direction={direction}");
+        string target = ViewModel.ItemAt(direction)?.Id ?? string.Empty;
+        StageSwitchTrace.Mark("preload.schedule",
+            data: $"delay_ms={PrepareBackDelayMs} direction={direction} target={ShortId(target)}");
         _prepareBackDelay.Start();
     }
 
@@ -959,10 +987,15 @@ public sealed partial class ForYouPage : Page
         }
 
         long total = Math.Max(0, revealTick - _switchStartedMs);
+        StageSwitchTrace.Mark("switch.reveal",
+            data: $"total_ms={total} why={why} held_ms={heldMs} target={ShortId(page.ItemId)}");
         MfLog.Write($"slot: 换台出画 {total}ms · 揭幕={why} · 幕布 {heldMs}ms"
             + $" · 目标={_switchTargetId[^Math.Min(6, _switchTargetId.Length)..]}");
         _switchTargetId = string.Empty;
     }
+
+    private static string ShortId(string? id) =>
+        string.IsNullOrEmpty(id) ? string.Empty : id[^Math.Min(6, id.Length)..];
 
     /// <summary>幕外页收成拆台态，停在场下（没有可预载的条目时）。</summary>
     private void StopBackPage()
@@ -1050,9 +1083,15 @@ public sealed partial class ForYouPage : Page
         }
 #endif
 
-        if (_board is not null || _front.IsSwitching || _isDragging
-            || Environment.TickCount64 - _lastSwitchMs < WheelCooldownMs)
+        bool cooling = Environment.TickCount64 - _lastSwitchMs < WheelCooldownMs;
+        if (_board is not null || _front.IsSwitching || _isDragging || cooling)
         {
+            string reason = _board is not null ? "board"
+                : _front.IsSwitching ? "switching"
+                : _isDragging ? "dragging"
+                : "cooldown";
+            StageSwitchTrace.Mark("switch.input.drop",
+                data: $"delta={delta} reason={reason} item={ShortId(ViewModel.Current?.Id)}");
             _wheelAccumulator = 0;
             return;
         }
@@ -1060,18 +1099,21 @@ public sealed partial class ForYouPage : Page
         _wheelAccumulator += delta;
         if (Math.Abs(_wheelAccumulator) < WheelNotch)
         {
+            StageSwitchTrace.Mark("switch.input.accum", data: $"delta={delta} acc={_wheelAccumulator}");
             return;
         }
 
         _lastSwitchMs = Environment.TickCount64;
-        if (_wheelAccumulator > 0)
+        _direction = _wheelAccumulator > 0 ? -1 : 1;
+        string target = ViewModel.ItemAt(_direction)?.Id ?? string.Empty;
+        StageSwitchTrace.Mark("switch.input.accept",
+            data: $"delta={delta} dir={_direction} target={ShortId(target)}");
+        if (_direction < 0)
         {
-            _direction = -1;
             ViewModel.MovePrevious();
         }
         else
         {
-            _direction = 1;
             _ = ViewModel.MoveNextAsync();
         }
 

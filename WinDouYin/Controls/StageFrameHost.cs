@@ -67,6 +67,9 @@ public sealed partial class StageFrameHost : Grid
     /// <summary>诊断追踪的 sink id（切台压测用，恒定值即可）。</summary>
     internal int TraceSinkId { get; } = StageSwitchTrace.NewId();
 
+    /// <summary>诊断追踪用的 presenter 实例 id。</summary>
+    internal int NativeTraceId => _nativePresenter?.TraceId ?? 0;
+
     /// <summary>
     /// 画幅模式。Uniform —— 尺寸收到画面比例、居中，留出来那圈是透明的；
     /// UniformToFill / Fill —— 铺满（native 侧按内容矩形裁切）。
@@ -111,6 +114,7 @@ public sealed partial class StageFrameHost : Grid
         DetachNative();
         Log("stage-frame: AttachNative");
         _nativePresenter = new NativePlayerPresenter();
+        _nativePresenter.TraceSink = TraceSinkId;
         _nativePresenter.Rendered += () =>
         {
             SyncFit();

@@ -43,7 +43,9 @@ internal static class StageSwitchTrace
     {
         if (!Enabled) return;
         long now = Stopwatch.GetTimestamp();
-        var window = new Window(Interlocked.Increment(ref _nextSwitch), now + 6 * Stopwatch.Frequency);
+        // 12 秒：预载队列 + 首帧预热（上限 1.5s）+ 首帧后的 VSR/裁剪都还在同一次换台窗口里。
+        // 窗口只影响记录，不改变任何播放行为。
+        var window = new Window(Interlocked.Increment(ref _nextSwitch), now + 12 * Stopwatch.Frequency);
         Volatile.Write(ref _current, window);
         window.Record("switch.begin", now, now, data: $"delay_ms={preloadDelayMs} item={itemSuffix} input={input} direction={direction}");
     }
@@ -52,6 +54,10 @@ internal static class StageSwitchTrace
     {
         if (Enabled) Volatile.Write(ref _current, null);
     }
+
+    /// <summary>事件记录的统一入口；未在换台窗口内（含诊断关闭）时为空操作。</summary>
+    internal static void Mark(string name, int sink = 0, int core = 0, long gen = 0, string data = "") =>
+        Current?.Mark(name, sink, core, gen, data);
 
     internal sealed class Window(int number, long deadline)
     {

@@ -221,7 +221,11 @@ public sealed partial class NativePlayer : IDisposable
     {
         if (_handle != IntPtr.Zero)
         {
-            NativePlayerApi.wdy_player_resize(_handle, width, height, scaleX, scaleY);
+            int rc = NativePlayerApi.wdy_player_resize(_handle, width, height, scaleX, scaleY);
+            if (rc != 0)
+            {
+                throw new InvalidOperationException($"native-player resize 失败 {rc}: {LastError()}");
+            }
         }
     }
 
@@ -259,12 +263,20 @@ public sealed partial class NativePlayer : IDisposable
     }
 
     /// <summary>超分档：0=off，1=FSR 1.0，2=NVIDIA VSR，3=Intel VSR；scale &lt;= 0 为 Auto。</summary>
-    public void SetSuperResolution(int mode, float scale)
+    public bool SetSuperResolution(int mode, float scale)
     {
-        if (_handle != IntPtr.Zero)
+        if (_handle == IntPtr.Zero)
         {
-            NativePlayerApi.wdy_player_set_super_resolution(_handle, mode, scale);
+            return false;
         }
+
+        int rc = NativePlayerApi.wdy_player_set_super_resolution(_handle, mode, scale);
+        if (rc != 0)
+        {
+            MfLog.Write($"native-player: set super resolution 失败 rc={rc} · {LastError()}");
+            return false;
+        }
+        return true;
     }
 
     public void SetVolume(double volume)

@@ -45,6 +45,7 @@ public sealed partial class NativeStageBackend : IDisposable
     private CropRegion? _cachedCrop;
     private bool _cachedCropApplied;
     private bool _cropAnalysisStarted;
+    private CancellationTokenSource? _cropAnalysisStartCts;
     private bool _contextQueueReady;
     private D3d11MaxCropService.CropResult? _pendingD3d11Crop;
     private string _d3d11CropKey = string.Empty;
@@ -145,6 +146,7 @@ public sealed partial class NativeStageBackend : IDisposable
         // 起播块缓存：看满 8 秒后，后台把这条视频开头 16MB 存成本地 prefix，下一次打开走本地。
         // 只是预热，失败/关闭缓存都不影响本次播放。
         Service.NativePrefixCache.Prefetch(url);
+        CancelPendingCropStart();
 
         // 主路径直接打开真实 feed URL；FFmpeg 的 http 协议已带 TLS/跳转。
         string path = url;
@@ -246,6 +248,7 @@ public sealed partial class NativeStageBackend : IDisposable
 
     public void Stop()
     {
+        CancelPendingCropStart();
         _shadow.Stop();
         _presenter?.NativeStop();
         _pendingPlayState = null;
@@ -447,7 +450,36 @@ public sealed partial class NativeStageBackend : IDisposable
             return;
         }
         _d3d11CropRequestKey = _d3d11CropKey;
-        _d3d11Max.Start(input);
+
+        // 黑边扫描不要再占 UI 线程：D3d11MaxCropService.Start 会等 D3d11CropWorkGate，
+        // 上一轮全片扫描没退时会把换台/揭幕整段卡住（实测 7.5s）。
+        // 同时延后 350ms：先让 VSR 在首帧后把 video processor 建好，避免 GPU 忙时
+        // 扩展调用失败导致 NVIDIA VSR 标志时有时无。
+        _cropAnalysisStartCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _cropAnalysisStartCts = cts;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(350, cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            if (cts.IsCancellationRequested)
+            {
+                return;
+            }
+            _d3d11Max.Start(input);
+        });
+    }
+
+    private void CancelPendingCropStart()
+    {
+        _cropAnalysisStartCts?.Cancel();
+        _cropAnalysisStartCts = null;
     }
 
     private void TryApplyCachedCrop()
@@ -917,6 +949,7 @@ public sealed partial class NativeStageBackend : IDisposable
 
     public void Dispose()
     {
+        CancelPendingCropStart();
         _shadow.Activity -= OnShadowActivity;
         _shadow.Dispose();
         _d3d11Max.CropReady -= OnD3d11MaxCropReady;

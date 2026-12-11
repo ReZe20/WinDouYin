@@ -1539,6 +1539,9 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>因为内存压力被推迟的装载地址：上台那一拍补装（见 <see cref="Load"/>）。</summary>
     private string _pendingLoad = string.Empty;
 
+    /// <summary>候场阶段已经发过预载的地址：同一 URL 的重复 Load 直接忽略，别重复盖幕/打 loading。</summary>
+    private string _preloadUrl = string.Empty;
+
     /// <summary>
     /// 候场这条能不能开解码管线。默认可以；<c>WDY_MEM_STANDBY=0</c> 强制不预载（做对照用）。
     /// 省内存档（low，<see cref="Service.MemoryHost.SinglePipeline"/>）不预载：换台用黑幕；
@@ -1591,7 +1594,10 @@ public sealed partial class MfStageControl : UserControl
             var trace = StageSwitchTrace.Current;
             int sink = StageFrame?.TraceSinkId ?? 0;
             trace?.SetStageRole(sink, value);
-            using var measured = trace?.Measure("stage.handoff", sink, data: value ? "standby=1" : "standby=0") ?? default;
+            using var measured = trace?.Measure("stage.handoff", sink,
+                data: $"{ (value ? "standby=1" : "standby=0") } player={StageFrame?.NativeTraceId ?? 0}") ?? default;
+            // 候场身份变了：上一轮预载地址不能继续参与幂等，否则上台时真正的 Load 会被误吞。
+            _preloadUrl = string.Empty;
             _standby = value;
             // 超分只给台上那条会话：候场/后台槽不挂，避免多枚 mpv 同时跑 VSR/FSR。
             // 上台那一拍再从设置恢复；设置页在候场期间改动也走同一口径。
@@ -1701,6 +1707,7 @@ public sealed partial class MfStageControl : UserControl
         _tornDown = true;
         SyncCenterPlay();
         _pendingLoad = string.Empty;
+        _preloadUrl = string.Empty;
 
         // 操作中心卡片：这条拆台就收卡（Release 内有"只有当前发布者能收"的闸门）。
         try
@@ -1912,6 +1919,9 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>这一页手上有 mpv 会话吗（池子判断能不能直接滑/要不要先接）。</summary>
     public bool HasBackend => _player.HasBackend;
+
+    /// <summary>诊断追踪的舞台 sink id（换台 trace 用；StageFrame 建好前为 0）。</summary>
+    internal int TraceSinkId => StageFrame?.TraceSinkId ?? 0;
 
     /// <summary>揭幕完成（宿主量换台出画用）：参数＝原因、幕布盖了多久。</summary>
     internal event Action<string, long>? Revealed;
@@ -4333,6 +4343,19 @@ public sealed partial class MfStageControl : UserControl
 
     private void Load(string url)
     {
+        StageSwitchTrace.Mark("stage.load", TraceSinkId,
+            data: $"standby={(_standby ? 1 : 0)} torn={(_tornDown ? 1 : 0)} same={(!string.IsNullOrEmpty(url) && url == _playing ? 1 : 0)} url={UrlStub(url)}");
+
+        // 候场阶段同一 URL 的重复 Load 是舞台层重复盖幕/重复预载的源头：
+        // 判定必须发生在清 _pendingLoad、ShowCurtain、SetLoading 之前。
+        if (StandbyPreloadDedupPolicy.ShouldSkip(_standby, url, _preloadUrl))
+        {
+            StageSwitchTrace.Mark("stage.preload.skip", TraceSinkId,
+                data: $"reason=already-requested url={UrlStub(url)}");
+            return;
+        }
+        _preloadUrl = string.Empty;
+
         // 这次目标取代旧的候场预约：即使回到已装载的地址、空地址或拆台态，
         // 也不能让上台时再补装旧的下一条（快下两条再回退会把第 2 条换成第 4 条）。
         _pendingLoad = string.Empty;
@@ -4351,6 +4374,7 @@ public sealed partial class MfStageControl : UserControl
 
         if (url == _playing)
         {
+            StageSwitchTrace.Mark("stage.load.skip", TraceSinkId, data: "reason=same-playing");
             // 候场曾为别的条目盖幕，回到已装好的这一条时不用重装，
             // 但要恢复它的就绪状态，否则清掉旧预约后只能等硬兜底揭幕。
             if (!_opening && _player.Source is not null)
@@ -4377,6 +4401,7 @@ public sealed partial class MfStageControl : UserControl
         // 上台那一拍 Standby 翻 false 会回来补装，代价是一次约 700ms 的装载。
         if (_standby && !PreloadAllowed())
         {
+            _preloadUrl = url;
             _pendingLoad = url;
             MfLog.Write("app: 候场不预载（内存压力）· " + UrlStub(url));
             // 不开第二条管线，但首块先取进缓存：上台时走缓存命中，别让换台白等 1.5~2.3 秒。
@@ -4397,7 +4422,9 @@ public sealed partial class MfStageControl : UserControl
         {
             if (_player.EnsureBackend(owned: true) && _player.Native is not null)
             {
+                _preloadUrl = url;
                 _pendingLoad = url;
+                StageSwitchTrace.Mark("stage.preload.request", TraceSinkId, data: $"url={UrlStub(url)}");
                 _player.Native.Preload(url);
                 MfLog.Write("native: 候场预载 · " + UrlStub(url));
                 return;
@@ -4593,6 +4620,8 @@ public sealed partial class MfStageControl : UserControl
     private async Task LoadAsync(string url)
     {
         int version = ++_loadVersion;
+        StageSwitchTrace.Mark("stage.load.async", TraceSinkId,
+            data: $"version={version} standby={(_standby ? 1 : 0)} url={UrlStub(url)}");
         bool stayPaused = _pauseNextLoad;   // 这一发是不是"暂停着换的档"（认领后清掉，别漏给下一发）
         _pauseNextLoad = false;
         _playing = url;
@@ -5036,6 +5065,9 @@ public sealed partial class MfStageControl : UserControl
         }
 
         using var measured = StageSwitchTrace.Current?.Measure("stage.media-opened", StageFrame.TraceSinkId) ?? default;
+        _firstFrameTickMs = Environment.TickCount64;
+        StageSwitchTrace.Mark("stage.first-frame", StageFrame.TraceSinkId,
+            data: $"standby={(_standby ? 1 : 0)} url={UrlStub(_playing)}");
         var session = _player.PlaybackSession;
         MfLog.Write($"{PageTag()} MediaOpened 总长 {session.NaturalDuration.TotalSeconds:F1}s · 画面 {session.NaturalVideoWidth}x{session.NaturalVideoHeight}");
 
@@ -6329,6 +6361,9 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>盖幕时刻，只用于日志读数。</summary>
     private long _curtainSinceMs;
 
+    /// <summary>本轮首帧落地时刻（native 的 OnMediaOpened / MF 的 MediaOpened），只给换台 trace 算首帧→揭幕。</summary>
+    private long _firstFrameTickMs;
+
     private DispatcherQueueTimer? _revealTimer;
 
     /// <summary>收灯后再等 4 个 UI 拍（约 128ms）：Playing 到合成器提交首帧还差不止一拍。</summary>
@@ -6423,6 +6458,7 @@ public sealed partial class MfStageControl : UserControl
             // 台下页连着被 Bind 多条时尤其要清——残留的 true 会让旧源的状态事件提前揭幕。
             _revealArmed = false;
             _curtainSourceReady = false;
+            _firstFrameTickMs = 0;
 
             if (!_standby)
             {
@@ -6442,6 +6478,7 @@ public sealed partial class MfStageControl : UserControl
         _revealTicks = 0;
         _revealArmed = false;
         _curtainSourceReady = false;
+        _firstFrameTickMs = 0;
         Video.Opacity = 0;
         SyncLoadingPoster();
 
@@ -6595,7 +6632,9 @@ public sealed partial class MfStageControl : UserControl
         long held = Environment.TickCount64 - _curtainSinceMs;
         if (!_standby && !_tornDown)
         {
-            StageSwitchTrace.Current?.Mark("stage.reveal", StageFrame.TraceSinkId, data: $"reason={why} held_ms={held}");
+            long firstToReveal = _firstFrameTickMs > 0 ? Environment.TickCount64 - _firstFrameTickMs : -1;
+            StageSwitchTrace.Mark("stage.reveal", StageFrame.TraceSinkId,
+                data: $"reason={why} held_ms={held} first_to_reveal_ms={firstToReveal}");
         }
         MfLog.Write($"幕布: 揭 · {why} · 盖了 {held}ms · {_revealTicks} 拍 · 源就绪 {(_curtainSourceReady ? "是" : "否")}"
             + (_player.CacheNote()));
