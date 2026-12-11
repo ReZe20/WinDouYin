@@ -426,6 +426,16 @@ public sealed partial class MfStageControl : UserControl
 
     /// <summary>当前在放的 BGM 地址（换个图文帖要换歌，同一地址不重开）。</summary>
     private string _bgmUrl = string.Empty;
+    private string _bgmOwnerSource = string.Empty;
+    private int _bgmOwnerImagePostVersion = -1;
+    private int _imageBgmGeneration;
+    private bool _imageBgmReady;
+    private bool _imageBgmFailed;
+    private bool _imageBgmEnded;
+    private bool _imagePlaybackTimersReady;
+    private Windows.Foundation.TypedEventHandler<MediaPlayer, object>? _imageBgmOpenedHandler;
+    private Windows.Foundation.TypedEventHandler<MediaPlayer, object>? _imageBgmEndedHandler;
+    private Windows.Foundation.TypedEventHandler<MediaPlayer, MediaPlayerFailedEventArgs>? _imageBgmFailedHandler;
 
     /// <summary>
     /// 详情页「压缩方式 / 音频」两行：视频条解 mp4 的视频轨与音轨，图文/文章条解 BGM 的 mp3 帧头
@@ -1236,18 +1246,6 @@ public sealed partial class MfStageControl : UserControl
         {
             MfLog.Write("app: 关 BGM SMTC 抛了 " + ex.GetType().Name + " · " + ex.Message);
         }
-        _bgm.MediaFailed += (_, e) => MfLog.Write("app: 图文 BGM 播放失败 " + e.Error + " · " + e.ErrorMessage);
-        _bgm.MediaOpened += (s, _) => _ui.TryEnqueue(() =>
-        {
-            MfLog.Write($"app: 图文 BGM 开出来了 · 时长 {s.PlaybackSession.NaturalDuration} · {s.PlaybackSession.PlaybackState}");
-
-            // 与实况同一道兜底：源落地之前下发的那发 Play 偶尔不算数，开出来还没在放就再点一次
-            if (!_standby && _bgm.Source is not null
-                && s.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)
-            {
-                _bgm.Play();
-            }
-        });
         _bgm.PlaybackSession.PlaybackStateChanged += (s, _) => MfLog.Write($"app: 图文 BGM 状态 {s.PlaybackState}");
         _bgm.Volume = Math.Clamp(Volume, 0, 100) / 100.0 * AppSettings().VideoOutFactor;   // 总闸（总开关×总音量×视频副开关）乘在里面，详见 ApplyVolume
 
@@ -1419,6 +1417,7 @@ public sealed partial class MfStageControl : UserControl
         _imageDwell.Interval = TimeSpan.FromMilliseconds(ImageDwellMilliseconds);
         _imageDwell.IsRepeating = false;
         _imageDwell.Tick += (_, _) => OnImageCycleDue();
+        _imagePlaybackTimersReady = true;
 
         // 交回宿主换条之后的观察窗：宿主没有下一条可换（单条的分享页、列表见底）就没人接，
         // 这一帖会永远停在尾帧。窗口一到还是原来这一条、同一页，就按「循环播放」自己续。
@@ -3454,7 +3453,8 @@ public sealed partial class MfStageControl : UserControl
     private void ArmImageDwell(bool asStill = false)
     {
         _imageDwell.Stop();
-        if (!_imageAutoAdvance || !CanAutoAdvance() || (!asStill && LiveUrlOf(_imagePage).Length > 0))
+        if (!_imageAutoAdvance || !CanAutoAdvance() || WaitForSingleImageMusicEnd()
+            || (!asStill && LiveUrlOf(_imagePage).Length > 0))
         {
             return;
         }
@@ -3487,8 +3487,15 @@ public sealed partial class MfStageControl : UserControl
 
         if (count <= 1)
         {
-            if (count == 1 && _autoPlay)
+            if (count == 1 && _autoPlay && _imageAutoAdvance)
             {
+                if (WaitForSingleImageMusicEnd())
+                {
+                    _imageDwell.Stop();
+                    MfLog.Write("app: 单图连播等待 BGM 曲终");
+                    return false;
+                }
+
                 MfLog.Write("app: 图文推进 → 交回宿主换条（单张）");   // 临时探针
                 RaiseImageCycleEnded();
                 return true;
@@ -3568,6 +3575,32 @@ public sealed partial class MfStageControl : UserControl
         }
     }
 
+    private void RestartEndedImageMusic()
+    {
+        if (!_imageBgmEnded || _imageBgmFailed || _bgm.Source is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _imageBgmEnded = false;
+            _imageBgmReady = true;
+            AttachImageMusicEvents(++_imageBgmGeneration);
+            RefreshImageMusicPlaybackPolicy(rearmStatic: false);
+            _bgm.PlaybackSession.Position = TimeSpan.Zero;
+            _bgm.Play();
+            MfLog.Write("app: 宿主无下一条 · 循环重播单图 BGM");
+        }
+        catch (Exception ex)
+        {
+            _imageBgmReady = false;
+            _imageBgmFailed = true;
+            MfLog.Write("app: 单图 BGM 重播失败 " + ex.GetType().Name + " " + ex.Message);
+            RefreshImageMusicPlaybackPolicy(rearmStatic: true);
+        }
+    }
+
     /// <summary>
     /// 这一帖从头再走一遍（循环用）：多张绕回第一张；单张只有实况能原地回零重播，
     /// 静态图没有"再来一遍"这回事，保持停在原处。
@@ -3581,6 +3614,7 @@ public sealed partial class MfStageControl : UserControl
         }
 
         _handoffStalled = false;
+        RestartEndedImageMusic();
 
         if (ImageCount() > 1)
         {
@@ -3647,6 +3681,137 @@ public sealed partial class MfStageControl : UserControl
     private static void OnMusicChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
         ((MfStageControl)d).ApplyImageMusic();
 
+    private bool WaitForSingleImageMusicEnd() =>
+        ImagePostPlaybackPolicy.WaitForMusicEnd(
+            _autoPlay,
+            _imageAutoAdvance,
+            ImageCount(),
+            _bgmUrl.Length > 0 && !_imageBgmFailed && !_imageBgmEnded);
+
+    private void RefreshImageMusicPlaybackPolicy(bool rearmStatic)
+    {
+        bool waitForMusic = WaitForSingleImageMusicEnd();
+        _bgm.IsLoopingEnabled = !waitForMusic;
+        if (waitForMusic)
+        {
+            if (_imagePlaybackTimersReady)
+            {
+                _imageDwell.Stop();
+            }
+        }
+        else if (rearmStatic && _imagePlaybackTimersReady && _imageAutoAdvance
+            && CanAutoAdvance() && CurrentImageFrame() is not null
+            && LiveUrlOf(_imagePage).Length == 0)
+        {
+            ArmImageDwell(asStill: true);
+        }
+    }
+
+    private void AttachImageMusicEvents(int generation)
+    {
+        DetachImageMusicEvents();
+
+        _imageBgmOpenedHandler = (sender, _) =>
+            _ui.TryEnqueue(() => OnImageBgmOpened(generation, sender));
+        _imageBgmEndedHandler = (_, _) =>
+            _ui.TryEnqueue(() => OnImageBgmEnded(generation));
+        _imageBgmFailedHandler = (_, e) =>
+        {
+            string reason = e.Error + " · " + e.ErrorMessage;
+            _ui.TryEnqueue(() => OnImageBgmFailed(generation, reason));
+        };
+
+        _bgm.MediaOpened += _imageBgmOpenedHandler;
+        _bgm.MediaEnded += _imageBgmEndedHandler;
+        _bgm.MediaFailed += _imageBgmFailedHandler;
+    }
+
+    private void DetachImageMusicEvents()
+    {
+        if (_imageBgmOpenedHandler is not null)
+        {
+            _bgm.MediaOpened -= _imageBgmOpenedHandler;
+            _imageBgmOpenedHandler = null;
+        }
+        if (_imageBgmEndedHandler is not null)
+        {
+            _bgm.MediaEnded -= _imageBgmEndedHandler;
+            _imageBgmEndedHandler = null;
+        }
+        if (_imageBgmFailedHandler is not null)
+        {
+            _bgm.MediaFailed -= _imageBgmFailedHandler;
+            _imageBgmFailedHandler = null;
+        }
+    }
+
+    private void OnImageBgmOpened(int generation, MediaPlayer sender)
+    {
+        if (generation != _imageBgmGeneration || sender.Source is null)
+        {
+            return;
+        }
+
+        _imageBgmReady = true;
+        MfLog.Write($"app: 图文 BGM 开出来了 · 时长 {sender.PlaybackSession.NaturalDuration} · {sender.PlaybackSession.PlaybackState}");
+        if (!_standby && sender.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)
+        {
+            sender.Play();
+        }
+    }
+
+    private void OnImageBgmEnded(int generation)
+    {
+        if (generation != _imageBgmGeneration || !_imageBgmReady || _imageBgmEnded
+            || !WaitForSingleImageMusicEnd() || !CanAutoAdvance())
+        {
+            return;
+        }
+
+        _imageBgmEnded = true;
+        _imageBgmReady = false;
+        _imageDwell.Stop();
+        MfLog.Write("app: 单图 BGM 播完，交回宿主连播");
+        RaiseImageCycleEnded();
+    }
+
+    private void ResumeSingleImageAfterMusicUnavailable(bool wasWaitingForMusic)
+    {
+        if (!wasWaitingForMusic || !_imageAutoAdvance || !CanAutoAdvance())
+        {
+            return;
+        }
+
+        if (LiveClipSettled())
+        {
+            if (!AdvanceImageCycle() && _imageLoop)
+            {
+                RestartImageCycle();
+            }
+            return;
+        }
+
+        if (CurrentImageFrame() is not null)
+        {
+            ArmImageDwell(asStill: LiveVideo.Visibility != Visibility.Visible);
+        }
+    }
+
+    private void OnImageBgmFailed(int generation, string reason)
+    {
+        if (generation != _imageBgmGeneration)
+        {
+            return;
+        }
+
+        bool wasWaitingForMusic = WaitForSingleImageMusicEnd();
+        _imageBgmFailed = true;
+        _imageBgmReady = false;
+        MfLog.Write("app: 图文 BGM 播放失败 " + reason);
+        RefreshImageMusicPlaybackPolicy(rearmStatic: false);
+        ResumeSingleImageAfterMusicUnavailable(wasWaitingForMusic);
+    }
+
     /// <summary>
     /// 把这条的 BGM 放起来。同一地址不重开（翻页/换帖都走这里）；不在图文/文章模式、没有地址、
     /// 或已拆台就收摊。候场那条只装不上声——上台那一拍由 <see cref="Standby"/> 接上。
@@ -3659,17 +3824,31 @@ public sealed partial class MfStageControl : UserControl
         bool onStage = ImageGallery.Visibility == Visibility.Visible || _articleMode;
         if (_tornDown || !onStage || url.Length == 0)
         {
+            bool wasWaitingForMusic = url.Length == 0 && WaitForSingleImageMusicEnd();
             MfLog.Write($"app: 图文/文章 BGM 不适用 torn={_tornDown} vis={ImageGallery.Visibility} article={_articleMode} len={url.Length}");
             StopImageMusic();
+            ResumeSingleImageAfterMusicUnavailable(wasWaitingForMusic);
             return;
         }
 
-        if (string.Equals(url, _bgmUrl, StringComparison.Ordinal) && _bgm.Source is not null)
+        if (string.Equals(url, _bgmUrl, StringComparison.Ordinal)
+            && string.Equals(Source ?? string.Empty, _bgmOwnerSource, StringComparison.Ordinal)
+            && _bgmOwnerImagePostVersion == _imagePostVersion
+            && _bgm.Source is not null)
         {
+            RefreshImageMusicPlaybackPolicy(rearmStatic: false);
             return;
         }
 
+        int generation = ++_imageBgmGeneration;
+        _imageBgmReady = false;
+        _imageBgmFailed = false;
+        _imageBgmEnded = false;
         _bgmUrl = url;
+        _bgmOwnerSource = Source ?? string.Empty;
+        _bgmOwnerImagePostVersion = _imagePostVersion;
+        AttachImageMusicEvents(generation);
+        RefreshImageMusicPlaybackPolicy(rearmStatic: false);
         try
         {
             _bgm.Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(url));
@@ -3690,6 +3869,11 @@ public sealed partial class MfStageControl : UserControl
         {
             MfLog.Write("app: 图文 BGM 装载失败 " + ex.GetType().Name + " " + ex.Message);
             _bgmUrl = string.Empty;
+            _imageBgmFailed = true;
+            _imageBgmReady = false;
+            _imageBgmGeneration++;
+            DetachImageMusicEvents();
+            RefreshImageMusicPlaybackPolicy(rearmStatic: true);
         }
     }
 
@@ -3698,6 +3882,14 @@ public sealed partial class MfStageControl : UserControl
     {
         // 这首歌的探测连同结果一起作废：换到视频条由 MediaOpened 另起一发
         CancelMediaProbe();
+        _imageBgmGeneration++;
+        DetachImageMusicEvents();
+        _imageBgmReady = false;
+        _imageBgmFailed = false;
+        _imageBgmEnded = false;
+        _bgmOwnerSource = string.Empty;
+        _bgmOwnerImagePostVersion = -1;
+        _bgm.IsLoopingEnabled = true;
 
         if (_bgmUrl.Length == 0 && _bgm.Source is null)
         {
@@ -3766,6 +3958,7 @@ public sealed partial class MfStageControl : UserControl
         ClearImageFrames();
         _imageUrls = images;
         _imageFrameCount = images.Length;
+        RefreshImageMusicPlaybackPolicy(rearmStatic: false);
         _imageFrames = new DecodedFrame?[images.Length];
         ApplyImagePager(0, _imageFrameCount);
         UpdateLiveVideo();
@@ -3934,6 +4127,12 @@ public sealed partial class MfStageControl : UserControl
                     ReplayLiveClip();
                 }
 
+                return;
+            }
+
+            if (WaitForSingleImageMusicEnd())
+            {
+                MfLog.Write("app: 单张实况结束，等待 BGM 曲终再交接");
                 return;
             }
 
@@ -9660,6 +9859,7 @@ public sealed partial class MfStageControl : UserControl
 
         _imageAutoAdvance = ImageAutoToggle.IsOn;
         AppSettings().ImageAutoPlay = _imageAutoAdvance;
+        RefreshImageMusicPlaybackPolicy(rearmStatic: false);
 
         _imageDwell.Stop();
         if (!_imageAutoAdvance || ImageGallery.Visibility != Visibility.Visible)
@@ -9674,9 +9874,14 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
-        // 实况已经播完停在尾帧：接着往下走（下一张、或交回宿主跟换条；宿主没下一条由观察窗收尾）
+        // 实况已经播完停在尾帧：连播但只有一张图且带 BGM 时，等曲终事件再交接。
         if (LiveClipSettled())
         {
+            if (WaitForSingleImageMusicEnd())
+            {
+                return;
+            }
+
             if (!AdvanceImageCycle())
             {
                 RestartImageCycle();
@@ -9710,7 +9915,7 @@ public sealed partial class MfStageControl : UserControl
         {
             RestartImageCycle();
         }
-        else if (LiveClipSettled())
+        else if (LiveClipSettled() && !WaitForSingleImageMusicEnd())
         {
             ReplayLiveClip();
         }
@@ -9748,6 +9953,7 @@ public sealed partial class MfStageControl : UserControl
         var stage = (MfStageControl)d;
         stage._autoPlay = (bool)e.NewValue;
         stage.SyncAutoPlayToggle();
+        stage.RefreshImageMusicPlaybackPolicy(rearmStatic: true);
     }
 
     /// <summary>
@@ -9763,6 +9969,7 @@ public sealed partial class MfStageControl : UserControl
             AutoPlay = autoPlay;
         }
         SyncAutoPlayToggle();
+        RefreshImageMusicPlaybackPolicy(rearmStatic: true);
     }
 
     /// <summary>
