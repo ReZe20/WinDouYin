@@ -1358,6 +1358,7 @@ public sealed partial class MfStageControl : UserControl
         // 收藏夹面板：和音量条同一套悬停手感（Transient 不抢焦点，收面板交给悬停表）。
         _collectContent = new CollectFlyoutContent();
         _collectContent.RetryRequested += (_, _) => _ = LoadCollectFoldersAsync(force: true);
+        _collectContent.CreateRequested += OnCollectFolderCreateRequested;
         _collectContent.PointerEntered += OnCollectFlyoutPointerEntered;
         _collectContent.PointerExited += OnCollectFlyoutPointerExited;
         _collectFlyout = new Flyout
@@ -16235,6 +16236,63 @@ public sealed partial class MfStageControl : UserControl
         if (_collectWrites.Count > 0)
         {
             _collectFlushTimer.Start();
+        }
+    }
+
+    /// <summary>面板里点"新建收藏夹"：写接口 + 强制刷新列表。写入串行归一，失败只在 Toast 说。</summary>
+    private void OnCollectFolderCreateRequested(object? sender, (string Name, bool Secret) req)
+    {
+        if (NoAccount)
+        {
+            Toast("登录之后才能创建收藏夹");
+            return;
+        }
+
+        if (!_tornDown)
+        {
+            _ = CreateCollectFolderAsync(req.Name, req.Secret);
+        }
+    }
+
+    private async Task CreateCollectFolderAsync(string name, bool secret)
+    {
+        if (_tornDown)
+        {
+            return;
+        }
+
+        try
+        {
+            (bool ok, string note, string newId) =
+                await Douyin.Feed.CollectsMaintainAsync(name, secret, CancellationToken.None);
+            if (_tornDown)
+            {
+                return;
+            }
+
+            Toast(note);
+            if (ok && newId.Length > 0)
+            {
+                // 本地插一行立刻上屏：不重开列表、不丢当前勾选、不另发全量 GET。
+                var folder = new CollectFolder(newId, name, 0);
+                if (!_collectFolderCache.Any(f => string.Equals(f.Id, newId, StringComparison.Ordinal)))
+                {
+                    var updated = new System.Collections.Generic.List<CollectFolder>(_collectFolderCache.Count + 1);
+                    updated.Add(folder);
+                    updated.AddRange(_collectFolderCache);
+                    _collectFolderCache = updated;
+                }
+
+                _collectContent.AppendFolder(folder);
+            }
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 创建收藏夹抛了 " + ex.GetType().Name + " · " + ex.Message);
+            if (!_tornDown)
+            {
+                Toast("创建收藏夹失败");
+            }
         }
     }
 

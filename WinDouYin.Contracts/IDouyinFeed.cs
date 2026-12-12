@@ -120,6 +120,9 @@ public interface IDouyinFeed
 
     Task<(bool Ok, string Note)> CollectsMoveAsync(string awemeId, IReadOnlyList<CollectFolder> folders, CancellationToken ct);
 
+    /// <summary>创建收藏夹（写）。secret：true=非公开、false=公开。成功时 Note 是新夹 id。</summary>
+    Task<(bool Ok, string Note, string NewFolderId)> CollectsMaintainAsync(string name, bool secret, CancellationToken ct);
+
     /// <summary>加入「稍后再看」（写）。官方 watchlater/upsert，status_code==0 即成功。</summary>
     Task<(bool Ok, string Note)> WatchLaterAddAsync(string awemeId, CancellationToken ct);
 

@@ -1249,6 +1249,24 @@
   <data name="Collect_Retry.Content" xml:space="preserve">
     <value>重试</value>
   </data>
+  <data name="Collect_SelectedPrefix.Text" xml:space="preserve">
+    <value>已选</value>
+  </data>
+  <data name="Collect_SelectedUnit.Text" xml:space="preserve">
+    <value>个</value>
+  </data>
+  <data name="Collect_AddFolder.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>新建收藏夹</value>
+  </data>
+  <data name="Collect_NewFolderName.PlaceholderText" xml:space="preserve">
+    <value>收藏夹名称</value>
+  </data>
+  <data name="Collect_NewFolderPrivate.Content" xml:space="preserve">
+    <value>私密（仅自己可见）</value>
+  </data>
+  <data name="Collect_CreateFolder.Content" xml:space="preserve">
+    <value>创建</value>
+  </data>
   <data name="Messages_JumpToReply.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>跳转到被回复的消息</value>
   </data>
