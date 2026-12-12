@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Windows.Media.Playback;
+using WinDouYin.Service;
 
 namespace WinDouYin.Controls;
 
@@ -143,9 +144,9 @@ public sealed partial class NativeStageBackend : IDisposable
 
     public void Open(string url, double startSeconds, StagePlayIntent intent, bool forceReload, string? cacheKey)
     {
-        // 起播块缓存：看满 8 秒后，后台把这条视频开头 16MB 存成本地 prefix，下一次打开走本地。
-        // 只是预热，失败/关闭缓存都不影响本次播放。
-        Service.NativePrefixCache.Prefetch(url);
+        // 读穿范围缓存已经接进 native AVIO：命中块读本地，缺块从网络取整块并回填。
+        // 旧的"开头 16MB prefix 预下载"不再启动，避免第二套下载重复占同一份 256MB 预算。
+        PlaybackCachePrefetch.Foreground();
         CancelPendingCropStart();
 
         // 主路径直接打开真实 feed URL；FFmpeg 的 http 协议已带 TLS/跳转。
@@ -272,6 +273,7 @@ public sealed partial class NativeStageBackend : IDisposable
 
     public void Seek(double seconds)
     {
+        PlaybackCachePrefetch.Foreground();
         MfLog.Write($"native-backend: seek {seconds:F2}s · opening={Opening}");
         if (!Opening)
         {
@@ -384,6 +386,16 @@ public sealed partial class NativeStageBackend : IDisposable
         {
             QueueContextPrecompute();
         }
+    }
+
+    /// <summary>
+    /// Phase 3：舞台解析好的播放流候选。前台一旦换台/拖动就取消在飞预取，
+    /// 新上下文到来再由预取通道按优先级重排。
+    /// </summary>
+    public void SetPlaybackCacheContext(IReadOnlyList<PlaybackCacheSpec> specs)
+    {
+        PlaybackCachePrefetch.Foreground();
+        PlaybackCachePrefetch.Enqueue(specs);
     }
 
     private void QueueContextPrecompute()

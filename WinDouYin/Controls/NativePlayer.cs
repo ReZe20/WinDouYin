@@ -69,6 +69,29 @@ internal static class NativePlayerApi
         out uint width,
         out uint height);
 
+    // Phase 3 上下文预取：把一块写进 native 的共享范围缓存（不是播放句柄，静态入口）。
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_cache_put(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string videoId,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string qualityKey,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string objectId,
+        ulong totalLen,
+        ulong block,
+        [In] byte[] data,
+        nuint dataLen,
+        byte priority,
+        int pinned);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern ulong wdy_player_cache_used_bytes();
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_cache_has(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string videoId,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string qualityKey,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string objectId,
+        ulong block);
+
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int wdy_player_set_content_rect(
         IntPtr handle,

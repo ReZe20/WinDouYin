@@ -1113,11 +1113,44 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         return candidates;
     }
 
+    private IReadOnlyList<PlaybackCacheCandidate> BuildPlaybackCacheContext()
+    {
+        List<PlaybackCacheCandidate> candidates = [];
+        string current = _frontStage.Entry.Id;
+        int currentIndex = -1;
+        for (int i = 0; i < _context.Count; i++)
+        {
+            if (string.Equals(_context[i].VideoId, current, StringComparison.Ordinal))
+            {
+                currentIndex = i;
+                break;
+            }
+        }
+        for (int i = 0; i < _context.Count; i++)
+        {
+            SharedVideoRef reference = _context[i];
+            if (reference.VideoId.Length == 0
+                || !_cache.TryGetValue(reference.VideoId, out VideoEntry? entry)
+                || entry.Id.Length == 0 || entry.Source.Length == 0 || entry.Qualities.Items.Count == 0)
+            {
+                continue;
+            }
+            int offset = currentIndex < 0 ? 1 : i - currentIndex;
+            int direction = offset > 0 ? 1 : offset < 0 ? 3 : 0;
+            candidates.Add(new PlaybackCacheCandidate(
+                entry.Id, entry.Qualities, entry.Source, direction, Math.Abs(offset)));
+        }
+        return candidates;
+    }
+
     private void PushPlaybackContext()
     {
         IReadOnlyList<CropCandidate> context = BuildPlaybackContext();
         _frontStage.SetPlaybackContext(context);
         _backStage.SetPlaybackContext(context);
+        IReadOnlyList<PlaybackCacheCandidate> cacheContext = BuildPlaybackCacheContext();
+        _frontStage.SetPlaybackCacheContext(cacheContext);
+        _backStage.SetPlaybackCacheContext(cacheContext);
     }
 
     /// <summary>换台动效：旧页朝方向反侧滑出，新页从方向侧滑入，中途露 12px 舞台底色。</summary>

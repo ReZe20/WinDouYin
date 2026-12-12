@@ -403,6 +403,10 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
     public void SetPlaybackContext(IReadOnlyList<CropCandidate>? context) =>
             Stage.SetPlaybackContext(context);
 
+    /// <summary>把上下文里的官方清晰度表交给播放器做播放流预取；与黑边分析的 CropCandidate 分开。</summary>
+    public void SetPlaybackCacheContext(IReadOnlyList<PlaybackCacheCandidate>? context) =>
+        Stage.SetPlaybackCacheContext(context);
+
         /// <summary>
         /// Build the standard-page context around the current item. The hosts pass
         /// their own relative ItemAt delegate and VideoEntry conversion; this keeps
@@ -428,6 +432,35 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
                 }
                 candidates.Add(new CropCandidate(
                     entry.Id, entry.CropShadowUrl, entry.Width, entry.Height));
+            }
+            return candidates;
+        }
+
+        /// <summary>
+        /// 播放缓存候选：只用官方档位表，不碰 CropCandidate.ShadowUrl。
+        /// Direction: 0=当前 1=紧邻下一条 2=再下一条 3=反方向；距离用于同级排序。
+        /// </summary>
+        internal static IReadOnlyList<PlaybackCacheCandidate> BuildPlaybackCacheContext(
+            int radius,
+            Func<int, VideoItem?> itemAt,
+            Func<VideoItem, VideoEntry> toEntry)
+        {
+            List<PlaybackCacheCandidate> candidates = [];
+            for (int offset = -radius; offset <= radius; offset++)
+            {
+                VideoItem? item = itemAt(offset);
+                if (item is null)
+                {
+                    continue;
+                }
+                VideoEntry entry = toEntry(item);
+                if (entry.Id.Length == 0 || entry.Source.Length == 0 || entry.Qualities.Items.Count == 0)
+                {
+                    continue;
+                }
+                int direction = offset > 0 ? 1 : offset < 0 ? 3 : 0;
+                candidates.Add(new PlaybackCacheCandidate(
+                    entry.Id, entry.Qualities, entry.Source, direction, Math.Abs(offset)));
             }
             return candidates;
         }

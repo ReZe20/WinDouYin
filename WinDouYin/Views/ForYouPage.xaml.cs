@@ -521,6 +521,10 @@ public sealed partial class ForYouPage : Page
             VideoPage.BuildPlaybackContext(2, ViewModel.ItemAt, ToEntry);
         _front.SetPlaybackContext(context);
         _back.SetPlaybackContext(context);
+        IReadOnlyList<PlaybackCacheCandidate> cacheContext =
+            VideoPage.BuildPlaybackCacheContext(2, ViewModel.ItemAt, ToEntry);
+        _front.SetPlaybackCacheContext(cacheContext);
+        _back.SetPlaybackCacheContext(cacheContext);
     }
 
     /// <summary>右缘那列播放列表刻度条的账：这一组共几条、当下在放第几条，杠上的短名取那条的作者，

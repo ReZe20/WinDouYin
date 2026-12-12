@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 using Microsoft.UI.Dispatching;
+using WinDouYin.Contracts;
+using WinDouYin.Service;
 
 namespace WinDouYin.Controls;
 
@@ -41,11 +43,45 @@ public enum StagePlayIntent
 /// </summary>
 public sealed class StageSession(StagePlayer owner)
 {
+    // 用户亲手给的跳转目标，在播放器真正到位前就是权威位置。
+    // 以前这里直接读后端：native 的 seek 是异步合并的（Player::seek 只记目标、下一拍才应用），
+    // 250ms 刷表会在新位置落地前把旧位置写回滑块，肉眼就是"跳过去→弹回来→再跳过去"。
+    // 把这件事收在门面这一层，所有写入口和读表口自动同一口径，不需要在各处加豁免标记。
+    private const double ArrivalToleranceSeconds = 0.75;
+    private const int PendingSeekTimeoutMs = 5000;
+    private double? _pendingSeconds;
+    private long _pendingSinceMs;
+
     public TimeSpan Position
     {
-        get => owner.GetPosition();
-        set => owner.SetPosition(value);
+        get
+        {
+            TimeSpan actual = owner.GetPosition();
+            if (_pendingSeconds is not double target)
+            {
+                return actual;
+            }
+
+            if (Math.Abs(actual.TotalSeconds - target) <= ArrivalToleranceSeconds
+                || Environment.TickCount64 - _pendingSinceMs > PendingSeekTimeoutMs)
+            {
+                // 已落地（或后端迟迟不认这笔）：把位置权交还播放器。
+                _pendingSeconds = null;
+                return actual;
+            }
+
+            return TimeSpan.FromSeconds(target);
+        }
+        set
+        {
+            owner.SetPosition(value);
+            _pendingSeconds = value.TotalSeconds;
+            _pendingSinceMs = Environment.TickCount64;
+        }
     }
+
+    /// <summary>换源/拆台时作废未落地的目标：旧流的目标不能认到新流上。</summary>
+    internal void ClearPendingSeek() => _pendingSeconds = null;
 
     public TimeSpan NaturalDuration => owner.GetDuration();
 
@@ -362,6 +398,7 @@ public sealed class StagePlayer
         MediaPlaybackItem? item = null, double startSeconds = 0, StagePlayIntent intent = StagePlayIntent.Play,
         bool forceReload = false, string? cacheKey = null)
     {
+        PlaybackSession.ClearPendingSeek();
         _url = url;
         _rangeStream = rangeStream;
         _localFallback = localFallback;
@@ -385,6 +422,7 @@ public sealed class StagePlayer
 
     public void Close()
     {
+        PlaybackSession.ClearPendingSeek();
         _hasSource = false;
         _url = string.Empty;
         _rangeStream = null;   // 只是借用，不 Dispose；装载链自己在换台时收
@@ -563,6 +601,10 @@ public sealed class StagePlayer
         _playbackContext = context ?? Array.Empty<CropCandidate>();
         _native?.SetPlaybackContext(_playbackContext);
     }
+
+    /// <summary>Phase 3：把解析好的播放流候选交给 native 的单后台预取通道。</summary>
+    public void SetPlaybackCacheContext(IReadOnlyList<PlaybackCacheSpec> specs) =>
+        _native?.SetPlaybackCacheContext(specs);
 
     /// <summary>设置页改 VSR 倍率：Auto 由舞台按窗口稳定逻辑处理，1.5/2 固定。native 核暂为空实现。</summary>
     public void SetVideoSuperResolutionScale(string tag)

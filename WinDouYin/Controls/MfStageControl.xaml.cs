@@ -1916,6 +1916,41 @@ public sealed partial class MfStageControl : UserControl
     public void SetPlaybackContext(IReadOnlyList<CropCandidate>? context) =>
         _player.SetPlaybackContext(context);
 
+    /// <summary>
+    /// Phase 3：按当前清晰度设置把上下文解析成真实播放流，交给 native 做下一条优先的块预取。
+    /// 只送正向紧邻与再下一条；当前条由读穿缓存自己回填，反方向不主动下载。
+    /// </summary>
+    public void SetPlaybackCacheContext(IReadOnlyList<PlaybackCacheCandidate>? context)
+    {
+        List<PlaybackCacheSpec> specs = [];
+        if (context is not null)
+        {
+            bool preferHigher = string.Equals(
+                AppSettings().QualityFallback, QualityFallbacks.HigherTag, StringComparison.Ordinal);
+            string key = QualityKey ?? string.Empty;
+            foreach (PlaybackCacheCandidate candidate in context)
+            {
+                if (candidate.Direction < 1 || candidate.Direction > 2 || candidate.Distance < 1)
+                {
+                    continue;
+                }
+                string picked = QualityPicker.Pick(
+                    candidate.Qualities.Items, key, originalUsable: true, preferHigher);
+                string url = picked.Length == 0
+                    ? candidate.DefaultUrl
+                    : candidate.Qualities.Items.FirstOrDefault(q => q.Key == picked)?.Url ?? candidate.DefaultUrl;
+                if (url.Length == 0)
+                {
+                    continue;
+                }
+                byte priority = candidate.Direction == 1 ? (byte)2 : (byte)1;
+                specs.Add(new PlaybackCacheSpec(
+                    candidate.VideoId, picked, url, priority, candidate.Distance));
+            }
+        }
+        _player.SetPlaybackCacheContext(specs);
+    }
+
     /// <summary>这一页的播放器是否被小窗接管：槽位移动绝不能把正在小窗里放的会话抽走。</summary>
     public bool IsPinnedToMini => _miniWindow is not null;
 
@@ -10203,48 +10238,12 @@ public sealed partial class MfStageControl : UserControl
     private string PickKey()
     {
         IReadOnlyList<VideoQuality> items = Qualities?.Items ?? [];
-        if (items.Count == 0)
-        {
-            return string.Empty;   // 没有档位数据（图文帖、老报文）：就用 feed 下发的那条
-        }
-
         string key = QualityKey ?? string.Empty;
-        if (key.Length == 0)
-        {
-            return string.Empty;
-        }
-
-        // 本会话里这条视频的原画已经失败过：把它当"没有原画"处理，别再原地重试。
-        // 空串（没记过失败）或换了一条视频都算可用。
         string itemId = ItemId ?? string.Empty;
         bool originalUsable = _originalBlockedFor.Length == 0 || _originalBlockedFor != itemId;
-        if (items.Any(q => q.Key == key) && (key != VideoQuality.OriginalKey || originalUsable))
-        {
-            return key;
-        }
-
-        // 原画缺失 / 失败：退到最高数字档（表已按高度降序，第一枚数字键就是它）
-        if (key == VideoQuality.OriginalKey)
-        {
-            return items.FirstOrDefault(static q => q.Key != VideoQuality.OriginalKey)?.Key ?? string.Empty;
-        }
-
-        if (!int.TryParse(key, out _))
-        {
-            return string.Empty;
-        }
-
-        // 表是从高到低排好的：优先更高取头、优先更低取尾。原画排在最前但不算数字档，
-        // 端点只在数字档里取——"优先更高"不该替用户把流量抬一个数量级。
-        List<VideoQuality> numeric = [.. items.Where(static q => q.Key != VideoQuality.OriginalKey)];
-        if (numeric.Count == 0)
-        {
-            return string.Empty;
-        }
-
         bool preferHigher = string.Equals(
             AppSettings().QualityFallback, QualityFallbacks.HigherTag, StringComparison.Ordinal);
-        return preferHigher ? numeric[0].Key : numeric[^1].Key;
+        return QualityPicker.Pick(items, key, originalUsable, preferHigher);
     }
 
     /// <summary>这条视频该播哪条流：<see cref="PickKey"/> 挑出来的那一档；挑不出来就 feed 下发的那条。</summary>
@@ -10388,6 +10387,13 @@ public sealed partial class MfStageControl : UserControl
         // 暂停着换的档：新流到货别自己播起来。只认明确的 Paused——Opening/Buffering 是
         // "马上要播还没到 Playing"，缓存条 mpv 直连 0ms 时清晰度第二发常赶在这个窗口，
         // 旧写法 `!= Playing` 把它误判成用户暂停，第二发就暂停着装、画面停首帧要手动点。
+        // Phase 4：切档即换 variant。旧档的在飞预取按代次作废；新档优先补当前播放点附近，
+        // 命不命中仍由读穿 AVIO 按新档身份自己判断，绝不拿旧档的块冒充。
+        double target = sameVideo && !double.IsNaN(position) ? position : 0;
+        double duration = sameVideo && !double.IsNaN(total) ? total : 0;
+        PlaybackCachePrefetch.SwitchTo(new PlaybackCacheSpec(
+            wasId ?? string.Empty, QualityKey ?? string.Empty, url, 3, 0, target, duration));
+
         _pauseNextLoad = sameVideo && session.PlaybackState == MediaPlaybackState.Paused;
         MfLog.Write("app: 切清晰度 " + LabelOf(url));
         Load(url);
