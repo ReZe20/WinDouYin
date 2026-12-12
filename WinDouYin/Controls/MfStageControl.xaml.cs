@@ -11398,6 +11398,9 @@ public sealed partial class MfStageControl : UserControl
             return;
         }
 
+        // 诊断：面板翻转相位标记——与 stage-frame: SizeChanged / native-resize: applied 对齐，
+        // 判视频跳转发生在动画开始(flip 时刻)还是结束(flip+0.2s)。验证完删除。
+        MfLog.Write($"app: 面板相位 flip open={open} 翻前宿主={VideoHost.ActualWidth:F0}x{VideoHost.ActualHeight:F0}");
         CommentSplit.IsPaneOpen = open;
         if (open)
         {

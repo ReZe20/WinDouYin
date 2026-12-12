@@ -80,6 +80,16 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     private float _scaleX = 1f;
     private float _scaleY = 1f;
 
+    // ── 诊断：Resize 骤发聚合（面板开合/拖窗取证；只加日志，不改布局行为）──
+    // XAML 每帧 SizeChanged 会连续入队多条 Resize，逐条刷屏看不出"一次开合请求了几次"。
+    // UI 线程累计，静默 250ms 后打一行聚合，与应用侧逐条 applied 行对照即可区分
+    // "XAML 每帧布局抖"与"原生反复重配导致抽动"。
+    private int _resizeBurstRequests;
+    private long _resizeBurstStartMs;
+    private uint _resizeBurstFinalWidth;
+    private uint _resizeBurstFinalHeight;
+    private DispatcherQueueTimer? _resizeBurstTimer;
+
     /// <summary>最近一次交换链 attach 的墙钟时刻，只给首帧 trace 算 attach→首帧。</summary>
     private long _lastAttachTickMs;
 
@@ -109,6 +119,14 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         Children.Add(_panel);
         SizeChanged += (_, _) => ApplySize();
         _panel.CompositionScaleChanged += (_, _) => ApplySize();
+        // 诊断：Resize 骤发静默 flush（250ms，与舞台合拍窗口同量级）
+        _resizeBurstTimer = _ui?.CreateTimer();
+        if (_resizeBurstTimer is not null)
+        {
+            _resizeBurstTimer.Interval = TimeSpan.FromMilliseconds(250);
+            _resizeBurstTimer.IsRepeating = false;
+            _resizeBurstTimer.Tick += (_, _) => EmitResizeBurst("静默");
+        }
         _worker = new Thread(WorkerLoop)
         {
             IsBackground = true,
@@ -657,15 +675,51 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     public void Resize(uint width, uint height, float scaleX, float scaleY)
     {
         long generation = Volatile.Read(ref _generation);
+        long queuedAt = Environment.TickCount64;
+        // 诊断入队：骤发聚合计数 + 逐条序号（序号随本簇递增，代次看 drop 行）
+        RecordResizeQueued(width, height, queuedAt);
+        int seq = _resizeBurstRequests;
         _commands.Add(() =>
         {
             if (generation != Volatile.Read(ref _generation))
             {
+                MfLog.Write($"native-resize: drop seq={seq} {width}x{height} 代次过期");
                 return;
             }
+            long before = Stopwatch.GetTimestamp();
             _player?.Resize(width, height, scaleX, scaleY);
+            long applyMs = (long)Stopwatch.GetElapsedTime(before).TotalMilliseconds;
+            MfLog.Write($"native-resize: applied seq={seq} {width}x{height} 排队={Environment.TickCount64 - queuedAt}ms 耗时={applyMs}ms");
             UpdateSnapshot();
         });
+    }
+
+    // 诊断：UI 线程累计一簇 Resize；静默 250ms 由 timer flush，间隔超窗由新请求打断结算。
+    private void RecordResizeQueued(uint width, uint height, long nowMs)
+    {
+        if (_resizeBurstRequests > 0 && nowMs - _resizeBurstStartMs > 250)
+        {
+            EmitResizeBurst("打断");
+        }
+        if (_resizeBurstRequests == 0)
+        {
+            _resizeBurstStartMs = nowMs;
+        }
+        _resizeBurstRequests++;
+        _resizeBurstFinalWidth = width;
+        _resizeBurstFinalHeight = height;
+        _resizeBurstTimer?.Stop();
+        _resizeBurstTimer?.Start();
+    }
+
+    private void EmitResizeBurst(string why)
+    {
+        if (_resizeBurstRequests == 0)
+        {
+            return;
+        }
+        MfLog.Write($"native-resize: burst[{why}] 请求={_resizeBurstRequests} 跨度={Environment.TickCount64 - _resizeBurstStartMs}ms 最终={_resizeBurstFinalWidth}x{_resizeBurstFinalHeight}");
+        _resizeBurstRequests = 0;
     }
 
     public void Stop()
@@ -705,6 +759,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             return;
         }
         _stopping = true;
+        _resizeBurstTimer?.Stop();
         Volatile.Write(ref _preloadingPath, string.Empty);
         Interlocked.Increment(ref _preloadGeneration);
         CancelPreloadingPlayer();
