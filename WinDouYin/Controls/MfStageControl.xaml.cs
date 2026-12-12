@@ -704,8 +704,13 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>本会话点"点赞"过的弹幕 id（界面状态，服务端那一发等写接口接线）。</summary>
     private readonly HashSet<string> _likedDanmakuIds = [];
 
-    /// <summary>弹幕被指到时的颜色（抖音红）。</summary>
+    /// <summary>品牌红常量：点赞/收藏点亮、自己弹幕描边仍吃它。</summary>
     private static readonly Windows.UI.Color DanmakuAccent = Windows.UI.Color.FromArgb(0xFF, 0xFE, 0x2C, 0x55);
+
+    /// <summary>程序主题色画刷：跟 XAML 里 ThemeResource AccentFillColorDefaultBrush 是同一枚，每次取当前档，换主题色即时跟上。</summary>
+    private static Brush AppAccentBrush =>
+        Microsoft.UI.Xaml.Application.Current?.Resources["AccentFillColorDefaultBrush"] as Brush
+        ?? new SolidColorBrush(Microsoft.UI.Colors.DodgerBlue);
 
     /// <summary>弹幕开关的勾是我们自己拨的（装载/另一页改的）：那一路别写回设置、也别弹提示。</summary>
     private bool _danmakuSyncing;
@@ -803,9 +808,9 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>
     /// 底栏状态图标取消点亮时用的本地值：直接清掉，让 Foreground 回落到 XAML 里那支 ThemeResource
     /// （TextFillColorSecondaryBrush），主题翻档自动跟随。早先是在这里写死 204 白——浅色档下点一下
-    /// 就变回白图标、落在浅色底栏上看不清。激活态仍写品牌红（常量，不随主题）。
+    /// 就变回白图标、落在浅色底栏上看不清。激活态走程序主题色（<see cref="AppAccentBrush"/>）。
     /// </summary>
-    private static readonly Brush LitBarIconBrush = new SolidColorBrush(DanmakuAccent);
+    private static Brush LitBarIconBrush => AppAccentBrush;
 
     /// <summary>评论面板那几行（点评论按钮时现铺；滚到底续页）。</summary>
     public System.Collections.ObjectModel.ObservableCollection<ViewModels.CommentRowViewModel> CommentRows { get; } = [];
@@ -9136,7 +9141,9 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>点亮/放开一条：颜色与字重在这儿，"动/停"交给 FreezeDanmaku。</summary>
     private void SetDanmakuHover(DanmakuRun run, bool hot)
     {
-        run.Label.Foreground = new SolidColorBrush(hot ? DanmakuAccent : Microsoft.UI.Colors.White);
+        run.Label.Foreground = hot
+            ? AppAccentBrush
+            : new SolidColorBrush(Microsoft.UI.Colors.White);
         run.Label.FontWeight = hot ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.SemiBold;
 
         if (hot)
