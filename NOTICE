@@ -1,0 +1,63 @@
+WinDouYin
+Copyright 2026 ReZe20
+
+This product includes software developed by the WinDouYin contributors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this product except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+--------------------------------------------------------------------------------
+Third-party components
+--------------------------------------------------------------------------------
+
+This product links to or bundles components under other licenses. Their
+notices are reproduced here for informational purposes; they do not modify
+the Apache License above.
+
+FFmpeg 8.1.2 (LGPL-2.1-or-later)
+  Bundled DLLs: avcodec-62.dll, avformat-62.dll, avfilter-11.dll,
+  avutil-60.dll, swresample-6.dll, swscale-9.dll, avdevice-62.dll.
+  Loaded dynamically at runtime by the in-house player.
+  Source: ffmpeg_8.1.2.orig.tar.xz
+    https://mirrors.tuna.tsinghua.edu.cn/debian/pool/main/f/ffmpeg/ffmpeg_8.1.2.orig.tar.xz
+    SHA-256: 464beb5e7bf0c311e68b45ae2f04e9cc2af88851abb4082231742a74d97b524c
+  Built with --disable-gpl --disable-nonfree --disable-autodetect.
+  When distributing an installer, the corresponding source tarball is also
+  attached to the same GitHub Release page as the installer.
+
+ANGLE libEGL.dll / libGLESv2.dll (BSD-3-Clause)
+  From the Chromium ANGLE build shipped with Microsoft VS Code 261c84cb1e.
+
+Windows App SDK 2.5.1 / WinUI 3 (Microsoft Software License Terms)
+  https://github.com/microsoft/WindowsAppSDK
+
+Microsoft.Web.WebView2 1.0.4258.31 (BSD-style license, Microsoft Corporation)
+  https://developer.microsoft.com/microsoft-edge/webview2/
+
+CommunityToolkit.Mvvm 8.4.2, CommunityToolkit.WinUI.Controls.* 8.2.251219 (MIT)
+  https://github.com/CommunityToolkit
+
+Vortice.Direct3D11 3.8.2 (MIT)
+  https://github.com/amerkoleci/Vortice.Windows
+
+SkiaSharp 4.151.1 and SkiaSharp.Views.WinUI 4.151.1 (MIT)
+  https://github.com/mono/SkiaSharp
+
+QRCoder 1.6.0 (MIT)
+  https://github.com/codebude/QRCoder/
+
+Uno Platform (Apache-2.0, Linux/macOS head only)
+  https://github.com/unoplatform/uno
+
+libass, libbluray, libharfbuzz, libglib and other bundled native libraries
+retain their own licenses; see the WinDouYin.Mpv package manifest for the
+per-file version, origin and SHA-256 list.

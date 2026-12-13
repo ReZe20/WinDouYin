@@ -63,4 +63,4 @@ dotnet build WinDouYin.slnx -p:Platform=x64
 
 ## 许可
 
-MIT，见 [LICENSE](LICENSE)。
+Apache-2.0，见 [LICENSE](LICENSE)；第三方组件声明见 [NOTICE](NOTICE)。
