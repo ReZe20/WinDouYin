@@ -3182,37 +3182,40 @@
     <value>反馈</value>
   </data>
   <data name="Settings_AboutCredits.Text" xml:space="preserve">
-    <value>致谢</value>
+    <value>技术栈</value>
   </data>
   <data name="Settings_AboutCreditsHint.Text" xml:space="preserve">
-    <value>本程序使用以下开源项目，各自遵循其许可协议。</value>
+    <value>本程序基于以下开源项目构建，各自遵循其许可协议；版本号取自工程引用，运行时取的那两项以实际为准。</value>
   </data>
-  <data name="Settings_AboutCreditDotNet.Content" xml:space="preserve">
-    <value>.NET</value>
+  <data name="Settings_AboutContributors.Text" xml:space="preserve">
+    <value>贡献者</value>
   </data>
   <data name="Settings_AboutCreditWindowsSdk.Content" xml:space="preserve">
-    <value>Windows App SDK</value>
+    <value>Windows App SDK 2.5.1</value>
   </data>
   <data name="Settings_AboutCreditUno.Content" xml:space="preserve">
-    <value>Uno Platform</value>
+    <value>Uno Platform（运行时取，仅 Linux/macOS 档）</value>
   </data>
   <data name="Settings_AboutCreditToolkit.Content" xml:space="preserve">
-    <value>Windows Community Toolkit</value>
+    <value>Windows Community Toolkit 8.2.251219</value>
   </data>
   <data name="Settings_AboutCreditMvvm.Content" xml:space="preserve">
-    <value>CommunityToolkit.Mvvm</value>
-  </data>
-  <data name="Settings_AboutCreditVlc.Content" xml:space="preserve">
-    <value>libmpv (mpv)</value>
+    <value>CommunityToolkit.Mvvm 8.4.2</value>
   </data>
   <data name="Settings_AboutCreditVortice.Content" xml:space="preserve">
-    <value>Vortice</value>
+    <value>Vortice.Direct3D11 3.8.2</value>
   </data>
   <data name="Settings_AboutCreditWebView.Content" xml:space="preserve">
-    <value>WebView2</value>
+    <value>WebView2 1.0.4258.31</value>
+  </data>
+  <data name="Settings_AboutCreditSkiaSharp.Content" xml:space="preserve">
+    <value>SkiaSharp 4.151.1</value>
+  </data>
+  <data name="Settings_AboutCreditQRCoder.Content" xml:space="preserve">
+    <value>QRCoder 1.6.0</value>
   </data>
   <data name="Settings_AboutCreditWebKit.Content" xml:space="preserve">
-    <value>WebKitGTK</value>
+    <value>WebKitGTK（见项目仓库，仅 Linux 档）</value>
   </data>
   <data name="Settings_AboutDataSection.Text" xml:space="preserve">
     <value>数据与诊断</value>
@@ -3273,6 +3276,30 @@
   </data>
   <data name="Settings_AboutIssuesLink.Content" xml:space="preserve">
     <value>提交 Issue</value>
+  </data>
+  <data name="Settings_AboutIssueTemplateHint.Text" xml:space="preserve">
+    <value>下面是 Issue 模板：环境、关键设置与最近日志已自动填好，日志里的用户目录/账号/计算机名已脱敏。复制前请扫一眼，确认没有遗漏的敏感信息，再粘贴到 GitHub Issue 正文。</value>
+  </data>
+  <data name="Settings_AboutSubmitIssue.Text" xml:space="preserve">
+    <value>在 GitHub 提交</value>
+  </data>
+  <data name="Settings_AboutCopyIssueTemplate.Text" xml:space="preserve">
+    <value>复制 Issue 模板</value>
+  </data>
+  <data name="Settings_AboutScrubCheck.Content" xml:space="preserve">
+    <value>隐藏个人信息</value>
+  </data>
+  <data name="Settings_AboutIncludeLogCheck.Content" xml:space="preserve">
+    <value>附带最近日志</value>
+  </data>
+  <data name="Settings_AboutSaveIssueTemplate.Text" xml:space="preserve">
+    <value>保存到下载</value>
+  </data>
+  <data name="Settings_AboutOpenLogFolder.Text" xml:space="preserve">
+    <value>打开日志目录</value>
+  </data>
+  <data name="Settings_AboutRefreshIssueTemplate.Text" xml:space="preserve">
+    <value>刷新</value>
   </data>
   <data name="Settings_AboutLicenseShow.Content" xml:space="preserve">
     <value>许可协议</value>

@@ -97,11 +97,12 @@ public static class SettingsSearchIndex
         new("proxy-enabled", 8, "Settings_ProxyEnabled/Header", "Settings_ProxyEnabled/Description", "Settings_Network/Text"),
         new("proxy-address", 8, "Settings_ProxyAddress/Header", "Settings_ProxyAddress/Description", "Settings_Network/Text"),
         new("proxy-scopes", 8, "Settings_ProxyScopes/Header", "Settings_ProxyScopes/Description", "Settings_Network/Text"),
-        // 关于页那四块：不是设置项，但「版本」「日志」「数据目录」「致谢/开源组件」都是会被搜的词
+        // 关于页那五块：不是设置项，但「版本」「日志」「数据目录」「致谢/开源组件」「贡献者」都是会被搜的词
         new("about-version", 9, "Settings_AboutApp/Text", "Settings_AboutVersionHint/Text", "Settings_About/Text"),
         new("about-environment", 9, "Settings_AboutEnvironment/Text", "Settings_AboutEnvironmentHint/Text", "Settings_About/Text"),
         new("about-data", 9, "Settings_AboutDataSection/Text", "Settings_AboutDataFolder/Header", "Settings_About/Text"),
         new("about-components", 9, "Settings_AboutCredits/Text", "Settings_AboutCreditsHint/Text", "Settings_About/Text"),
+        new("about-contributors", 9, "Settings_AboutContributors/Text", "Settings_About/Text", "Settings_About/Text"),
     ];
 
     /// <summary>可搜条目的总数，给段标题那句「设置项（共 N 条）」用。</summary>
