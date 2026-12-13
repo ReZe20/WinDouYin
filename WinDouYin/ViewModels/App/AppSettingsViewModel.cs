@@ -1853,6 +1853,7 @@ public partial class AppSettingsViewModel : ObservableObject
         ApplyShortcutKeys(settings.ShortcutKeys);
         ApplyGamepadButtons(settings.GamepadButtons);
         GamepadRumble = settings.GamepadRumble;
+        DisableIPv6 = settings.DisableIPv6;
         // 代理四枚：旧档缺 ProxyScopes 时按出厂三项走（登录验证页依旧不勾）
         ProxyEnabled = settings.ProxyEnabled;
         ProxyHost = settings.ProxyHost ?? string.Empty;
@@ -1876,6 +1877,10 @@ public partial class AppSettingsViewModel : ObservableObject
             ? Math.Clamp(settings.CommentPickerHeight, AppSettings.PickerMinHeight, AppSettings.PickerMaxHeight)
             : 300;
     }
+
+    /// <summary>禁用 IPv6：接口/媒体缓存/推送只走 IPv4。重启生效，见 App.ApplyStartupIPv6。</summary>
+    [ObservableProperty]
+    public partial bool DisableIPv6 { get; set; }
 
     // ── 网络代理 ────────────────────────────────────────────────────────────
     // 四个范畴各自一组「直连/走代理」RadioButton（x:Bind 一物映一物），落盘时收成 List<string>，
@@ -2001,6 +2006,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.ShortcutKeys = OrderedShortcutKeys();
         settings.GamepadButtons = OrderedGamepadButtons();
         settings.GamepadRumble = GamepadRumble;
+        settings.DisableIPv6 = DisableIPv6;
         settings.ProxyEnabled = ProxyEnabled;
         settings.ProxyHost = ProxyHost;
         settings.ProxyPort = ProxyPort;

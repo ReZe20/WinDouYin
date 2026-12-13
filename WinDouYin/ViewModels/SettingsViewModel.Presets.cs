@@ -290,7 +290,8 @@ public partial class SettingsViewModel
         target.CommentPickerTab = _settings.CommentPickerTab;
         target.CommentPickerHeight = _settings.CommentPickerHeight;
         target.StickerPane = _settings.StickerPane;
-        // 代理是本机行为：切预设不该把用户配好的代理端点与范畴悄悄抹掉
+        // 代理与 IPv6 开关都是本机行为：切预设不该把用户配好的网络出口悄悄抹掉
+        target.DisableIPv6 = _settings.DisableIPv6;
         target.ProxyEnabled = _settings.ProxyEnabled;
         target.ProxyHost = _settings.ProxyHost;
         target.ProxyPort = _settings.ProxyPort;

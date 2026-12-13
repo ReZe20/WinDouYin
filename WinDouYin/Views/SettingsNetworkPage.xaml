@@ -21,6 +21,15 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="25,10,25,110">
 
+            <controls:SettingsCard x:Name="DisableIPv6Card"
+                                   x:Uid="Settings_DisableIPv6"
+                                   Margin="0,0,0,10">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE839;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.DisableIPv6, Mode=TwoWay}" />
+            </controls:SettingsCard>
+
             <controls:SettingsCard x:Name="ProxyEnabledCard"
                                    x:Uid="Settings_ProxyEnabled"
                                    Margin="0,0,0,10">

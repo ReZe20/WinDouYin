@@ -3573,6 +3573,12 @@
   <data name="Settings_Network.Text" xml:space="preserve">
     <value>网络</value>
   </data>
+  <data name="Settings_DisableIPv6.Header" xml:space="preserve">
+    <value>禁用 IPv6</value>
+  </data>
+  <data name="Settings_DisableIPv6.Description" xml:space="preserve">
+    <value>关闭后，信息流、视频缓存及消息推送仅使用 IPv4，可避免 IPv6 不可用时产生的长时间等待。</value>
+  </data>
   <data name="Settings_ProxyEnabled.Header" xml:space="preserve">
     <value>使用网络代理</value>
   </data>

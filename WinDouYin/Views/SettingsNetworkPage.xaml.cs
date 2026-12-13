@@ -17,6 +17,7 @@ public sealed partial class SettingsNetworkPage : Page, ISettingsLocateTarget
     /// <summary>顶栏搜索命中这一条时来这儿找回那颗控件（键见 <see cref="SettingsSearchIndex"/>）。</summary>
     FrameworkElement? ISettingsLocateTarget.FindLocateTarget(string key) => key switch
     {
+        "disable-ipv6" => DisableIPv6Card,
         "proxy-enabled" => ProxyEnabledCard,
         "proxy-address" => ProxyAddressCard,
         "proxy-scopes" => ProxyScopesCard,

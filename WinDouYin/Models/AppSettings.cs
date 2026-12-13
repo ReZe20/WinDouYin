@@ -474,4 +474,11 @@ public class AppSettings
     /// 本机行为，切预设时保留。
     /// </summary>
     public List<string> ProxyScopes { get; set; } = ["api", "media", "push"];
+
+    /// <summary>
+    /// 关闭本程序的 IPv6：.NET 侧的 socket 只解析/连接 IPv4 地址，避开 IPv6 不通时的长时间等待。
+    /// 只作用于进程内的接口请求、媒体缓存与消息推送；登录验证页（WebView2）与播放器内核取流不受影响。
+    /// 本机行为，切预设时保留；必须重启生效（Socket 在首次创建时只读一次这个开关）。
+    /// </summary>
+    public bool DisableIPv6 { get; set; }
 }

@@ -94,6 +94,7 @@ public static class SettingsSearchIndex
         new("mcp-access-config", 7, "Settings_McpAccessHeader/Text", "Settings_McpPerClientConfig/Text", "Settings_Mcp/Text"),
         new("mcp-access-list", 7, "Settings_McpAccessListHeader/Text", "Settings_McpAccessListDescription/Text", "Settings_Mcp/Text"),
         // 网络页索引 8、关于那四条 9（数据页 4 插进来后整体后移了一位）
+        new("disable-ipv6", 8, "Settings_DisableIPv6/Header", "Settings_DisableIPv6/Description", "Settings_Network/Text"),
         new("proxy-enabled", 8, "Settings_ProxyEnabled/Header", "Settings_ProxyEnabled/Description", "Settings_Network/Text"),
         new("proxy-address", 8, "Settings_ProxyAddress/Header", "Settings_ProxyAddress/Description", "Settings_Network/Text"),
         new("proxy-scopes", 8, "Settings_ProxyScopes/Header", "Settings_ProxyScopes/Description", "Settings_Network/Text"),

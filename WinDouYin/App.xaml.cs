@@ -135,6 +135,7 @@ namespace WinDouYin
             }
 #endif
             ApplyStartupTheme();
+            ApplyStartupIPv6();
             ViewModel = new SettingsViewModel(new ConfigService());
             Settings = ViewModel.AppSettingsVM;
             _instance = this;
@@ -157,6 +158,22 @@ namespace WinDouYin
                 Current.RequestedTheme = appTheme;
                 Log("应用级主题(启动) " + appTheme);
             }
+        }
+
+        /// <summary>
+        /// IPv6 开关要在第一条 .NET Socket 之前落下：AppContext 开关只在 Socket 静态构造时读一次，
+        /// 晚于任何网络出口（代理配置、会话自举、推送）就作废，所以放在构造函数里、与启动主题同一时机。
+        /// 关着时不碰开关，保留系统默认与用户可能设过的 DOTNET_SYSTEM_NET_DISABLEIPV6。
+        /// </summary>
+        private static void ApplyStartupIPv6()
+        {
+            if (!ConfigService.ReadStartupDisableIPv6())
+            {
+                return;
+            }
+
+            AppContext.SetSwitch("System.Net.DisableIPv6", true);
+            Log("启动 IPv6：已关闭（只走 IPv4）");
         }
 
         /// <summary>按设置里的当前值给根元素刷一次（建窗与重置设置之后都走这里）。

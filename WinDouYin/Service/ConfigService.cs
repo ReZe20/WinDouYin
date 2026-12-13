@@ -61,6 +61,30 @@ public sealed class ConfigService : IConfigService
         }
     }
 
+    /// <summary>
+    /// 启动前那一读：IPv6 开关必须在任何 .NET Socket 创建之前落下（Socket 静态构造只读一次）。
+    /// 同步读单个键；读不出来/旧档缺这一格一律回 false（保持系统默认双栈）。
+    /// </summary>
+    public static bool ReadStartupDisableIPv6()
+    {
+        try
+        {
+            if (!File.Exists(FilePath))
+            {
+                return false;
+            }
+
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(FilePath));
+            return doc.RootElement.TryGetProperty("DisableIPv6", out JsonElement element)
+                && element.ValueKind == JsonValueKind.True;
+        }
+        catch
+        {
+            // 读不到就按系统默认双栈起，绝不因为这一格把启动带走
+            return false;
+        }
+    }
+
     public async Task<AppSettings> LoadAsync()
     {
         try
