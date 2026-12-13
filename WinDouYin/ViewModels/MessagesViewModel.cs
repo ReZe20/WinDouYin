@@ -2976,6 +2976,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     private void NotifyHistorySearch()
     {
         Notify(nameof(HistorySearchVisibility));
+        Notify(nameof(ChatPageVisibility));   // 单列下历史页盖住聊天窗，聊天本体要让位
         Notify(nameof(HistorySearchStatus));
         Notify(nameof(HistorySearchStatusVisibility));
         Notify(nameof(HistorySearchText));
@@ -3003,11 +3004,11 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     public Visibility ChatVisibility => _chatOpen ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>
-    /// 聊天窗本体的可见性。群信息/群成员二级页打开时先收起聊天窗，
+    /// 聊天窗本体的可见性。群信息/群成员二级页、会话内历史搜索页打开时都先收起聊天窗，
     /// 让透明二级页只透出面板根部的亚克力底，而不是把下面的消息文字一起透上来。
     /// </summary>
     public Visibility ChatPageVisibility =>
-        _chatOpen && !_groupPageOpen ? Visibility.Visible : Visibility.Collapsed;
+        _chatOpen && !_groupPageOpen && !_historySearchActive ? Visibility.Visible : Visibility.Collapsed;
 
     public void SetGroupPageOpen(bool open)
     {

@@ -2433,8 +2433,6 @@
                                Padding="14,6,14,10" />
                 </Grid>
 
-                <!-- 会话内历史搜索：整面盖住聊天窗（含输入栏），与合并转发查看器同一层级。
-                     范围只到本机已缓存的消息，空态里那句「更早的历史还没下载」就是这么来的。 -->
             </Grid>
                 <!-- 聊天列表右缘分隔线：两栏模式列表与聊天区之间那道 1px，不抢指针。 -->
                 <Border Grid.Column="1"
@@ -2903,6 +2901,12 @@
                 </Grid>
     
                 <!-- 聊天列表右缘分隔线：两栏模式列表与聊天区之间那道 1px，不抢指针。 -->
+                <!-- 会话内历史搜索页：与群信息/群成员同在这一扇 Pane，用 Frame 切页；
+                     Page 声明 NavigationCacheMode=Required，实例常驻不重建。 -->
+                <Frame x:Name="RightPaneFrame"
+                       Visibility="Collapsed"
+                       Background="Transparent" />
+
                 <Border Grid.Column="1"
                         Width="1"
                         HorizontalAlignment="Left"
@@ -2910,205 +2914,6 @@
                         IsHitTestVisible="False"
                         Visibility="{x:Bind IsDetached, Mode=OneWay, Converter={StaticResource InverseVisibility}}" />
     
-                <Grid x:Name="HistorySearchPanel"
-                          Visibility="{x:Bind Messages.HistorySearchVisibility, Mode=OneWay}"
-                      Background="Transparent">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-    
-                    <Border BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                            BorderThickness="0,0,0,1">
-                        <Grid Height="48"
-                              Padding="12,0"
-                              ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Button Style="{StaticResource SubtleButtonStyle}"
-                                    Width="32"
-                                    Height="32"
-                                    Padding="0"
-                                    VerticalAlignment="Center"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    x:Uid="Messages_HistorySearchClose"
-                                    Click="OnHistorySearchCloseClick">
-                                <FontIcon FontSize="14"
-                                          Glyph="&#xE72B;" />
-                            </Button>
-                            <TextBlock Grid.Column="1"
-                                       x:Uid="Messages_HistorySearchTitle"
-                                       Style="{StaticResource BodyStrongTextBlockStyle}"
-                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                       VerticalAlignment="Center"
-                                       TextTrimming="CharacterEllipsis"
-                                       MaxLines="1" />
-                        </Grid>
-                    </Border>
-    
-                    <TextBox Grid.Row="1"
-                             x:Name="HistorySearchBox"
-                             x:Uid="Messages_HistorySearchBox"
-                             Margin="12,8,12,8"
-                             Text="{x:Bind Messages.HistorySearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                             TextChanged="OnHistorySearchTextChanged"
-                             KeyDown="OnHistorySearchKeyDown" />
-    
-                    <!-- 消息类型分类：整排在面板里居中，五枚都是系统 ToggleButton（选中态、悬停、焦点框全自带）。
-                         再点同一枚＝取消筛选，回「不限类型」；有关键词时两者一起卡。
-                         文案与 ChatMessageRow.Kind 那五档一一对应，宽度按面板 380 估过，一行放得下。 -->
-                    <StackPanel Grid.Row="2"
-                                Orientation="Horizontal"
-                                HorizontalAlignment="Center"
-                                Spacing="6"
-                                Margin="12,0,12,8">
-                        <ToggleButton Content="文字"
-                                      Tag="Text"
-                                      Style="{StaticResource HistoryFilterToggleStyle}"
-                                      IsChecked="{x:Bind Messages.HistoryFilterText, Mode=OneWay}"
-                                      Click="OnHistoryFilterClick" />
-                        <ToggleButton Content="表情"
-                                      Tag="Sticker"
-                                      Style="{StaticResource HistoryFilterToggleStyle}"
-                                      IsChecked="{x:Bind Messages.HistoryFilterSticker, Mode=OneWay}"
-                                      Click="OnHistoryFilterClick" />
-                        <ToggleButton Content="图片"
-                                      Tag="Photo"
-                                      Style="{StaticResource HistoryFilterToggleStyle}"
-                                      IsChecked="{x:Bind Messages.HistoryFilterPhoto, Mode=OneWay}"
-                                      Click="OnHistoryFilterClick" />
-                        <ToggleButton Content="分享内容"
-                                      Tag="Share"
-                                      Style="{StaticResource HistoryFilterToggleStyle}"
-                                      IsChecked="{x:Bind Messages.HistoryFilterShare, Mode=OneWay}"
-                                      Click="OnHistoryFilterClick" />
-                        <ToggleButton Content="聊天记录分享"
-                                      Tag="Merge"
-                                      Style="{StaticResource HistoryFilterToggleStyle}"
-                                      IsChecked="{x:Bind Messages.HistoryFilterMerge, Mode=OneWay}"
-                                      Click="OnHistoryFilterClick" />
-                    </StackPanel>
-    
-                    <!-- 表情 / 图片 / 分享内容：这三类本身就是一张图，铺成缩略图网格（3 列）。
-                         虚拟化面板只解看得见的那几格——每格在 Image.Loaded 时才去取图，
-                         图片消息那一路还要下回来解 AES（ImImageCache），一次全铺开会把内存与网络打满。 -->
-                    <ScrollViewer Grid.Row="3"
-                                  Visibility="{x:Bind Messages.HistoryMediaVisibility, Mode=OneWay}"
-                                  Padding="12,0,12,8"
-                                  VerticalScrollBarVisibility="Auto"
-                                  VerticalScrollMode="Auto">
-                        <ItemsRepeater ItemsSource="{x:Bind Messages.HistoryMedia}"
-                                       ElementPrepared="OnHistoryMediaPrepared">
-                            <ItemsRepeater.Layout>
-                                <UniformGridLayout MinItemWidth="104"
-                                                   MinItemHeight="128"
-                                                   MinColumnSpacing="6"
-                                                   MinRowSpacing="6"
-                                                   MaximumRowsOrColumns="3"
-                                                   ItemsStretch="Fill" />
-                            </ItemsRepeater.Layout>
-                            <ItemsRepeater.ItemTemplate>
-                                <DataTemplate x:DataType="vm:HistoryMediaItem">
-                                    <Button Padding="0"
-                                            Tag="{x:Bind}"
-                                            HorizontalAlignment="Stretch"
-                                            VerticalAlignment="Stretch"
-                                            HorizontalContentAlignment="Stretch"
-                                            VerticalContentAlignment="Stretch"
-                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="{ThemeResource ControlCornerRadius}"
-                                            ToolTipService.ToolTip="{x:Bind Caption}"
-                                            Loaded="OnHistoryMediaLoaded"
-                                            Click="OnHistoryMediaClick">
-                                        <Grid>
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="*" />
-                                                <RowDefinition Height="Auto" />
-                                            </Grid.RowDefinitions>
-                                            <Grid>
-                                                <Image Source="{x:Bind Thumbnail, Mode=OneWay}"
-                                                       Stretch="Uniform"
-                                                       Visibility="{x:Bind ThumbnailVisibility, Mode=OneWay}" />
-                                                <!-- 还没图时那一格：类型标签摆中间，点进去照样能定位到那条。 -->
-                                                <TextBlock Text="{x:Bind Label}"
-                                                           Visibility="{x:Bind LabelVisibility, Mode=OneWay}"
-                                                           HorizontalAlignment="Center"
-                                                           VerticalAlignment="Center"
-                                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                            </Grid>
-                                            <TextBlock Grid.Row="1"
-                                                       Text="{x:Bind Caption}"
-                                                       Margin="6,4,6,5"
-                                                       FontSize="11"
-                                                       TextWrapping="NoWrap"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                        </Grid>
-                                    </Button>
-                                </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
-                    </ScrollViewer>
-    
-                    <ListView Grid.Row="3"
-                              Visibility="{x:Bind Messages.HistoryListVisibility, Mode=OneWay}"
-                              ItemsSource="{x:Bind Messages.HistoryResults}"
-                              SelectionMode="None"
-                              IsItemClickEnabled="True"
-                              ItemClick="OnHistoryResultClick"
-                              Padding="4,0,8,8">
-                        <ListView.ItemContainerStyle>
-                            <Style TargetType="ListViewItem">
-                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                <Setter Property="Padding" Value="0" />
-                                <Setter Property="MinHeight" Value="0" />
-                            </Style>
-                        </ListView.ItemContainerStyle>
-                        <ListView.ItemTemplate>
-                            <DataTemplate x:DataType="vm:MessageSearchHit">
-                                <Grid MinHeight="52"
-                                      Padding="12,8"
-                                      RowSpacing="2">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-                                    <!-- 摘要里带官方表情码：与会话列表、聊天正文同一口径走 EmojiText 换成行内图。
-                                         正文字号 14 对应 InlineSize 18 / BaselineOffset 4（见 EmojiText 的说明）。 -->
-                                    <RichTextBlock controls:EmojiText.Text="{x:Bind Preview}"
-                                                   controls:EmojiText.InlineSize="18"
-                                                   controls:EmojiText.BaselineOffset="4"
-                                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                                   TextWrapping="Wrap"
-                                                   MaxLines="2"
-                                                   TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Grid.Row="1"
-                                               Text="{x:Bind TimeText}"
-                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                </Grid>
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
-                    </ListView>
-    
-                    <TextBlock Grid.Row="3"
-                               Text="{x:Bind Messages.HistorySearchStatus, Mode=OneWay}"
-                               Visibility="{x:Bind Messages.HistorySearchStatusVisibility, Mode=OneWay}"
-                               HorizontalAlignment="Center"
-                               VerticalAlignment="Center"
-                               MaxWidth="280"
-                               TextAlignment="Center"
-                               TextWrapping="Wrap"
-                               Style="{StaticResource CaptionTextBlockStyle}"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                </Grid>
               </Grid>
             </SplitView.Pane>
         </SplitView>

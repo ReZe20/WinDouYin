@@ -184,14 +184,24 @@ public sealed partial class MessagesPanel : UserControl
                 or nameof(MessagesViewModel.ChatVisibility))
             {
                 ApplyDetachedMode();
-        ApplyHistorySearchMode();
             }
             if (e.PropertyName == nameof(MessagesViewModel.HistorySearchVisibility))
             {
-                ApplyHistorySearchMode();
+                ApplyHistorySearchMode();   // 历史页在 Pane 的 Frame 里，开合走那一扇
             }
         };
         ApplyDetachedMode();
+
+        // 返回时让当前页跟着 Pane 一起滑出去（系统关闭动画），播完再收内容；
+        // 若在 ShowRightPane(None) 里当场 Collapse，内容瞬间消失，看起来就是"没有动画"。
+        RightSplit.PaneClosed += (_, _) =>
+        {
+            // 关闭动画那几百毫秒里又点开了某一页：别把刚打开的内容收掉。
+            if (_rightPane != RightPanePage.None) return;
+            GroupInfoPage.Visibility = Visibility.Collapsed;
+            GroupMemberListPage.Visibility = Visibility.Collapsed;
+            RightPaneFrame.Visibility = Visibility.Collapsed;
+        };
 
         // 会话资料（备注名/昵称/头像）在后台补齐后会抬一发：切回 UI 线程静默刷新一次列表。
         // 首屏用的是 init 包里那份（标题与头像大多本来就有），这一发只把"备注名/新头像"换上去。
@@ -262,6 +272,8 @@ public sealed partial class MessagesPanel : UserControl
     {
         // 两栏：列表常驻左列、聊天页常驻右列；单列（主窗）交回 VM 的互斥可见性。
         Visibility listVis = IsDetached ? Visibility.Visible : Messages.ListVisibility;
+        // 历史页现在在 Pane 的 Frame 里，与群信息/群成员共用那一扇；
+        // 主窗单列下它盖住聊天窗，聊天窗是否让位由 VM 的 ChatPageVisibility 说了算。
         Visibility chatVis = IsDetached ? Visibility.Visible : Messages.ChatPageVisibility;
         if (ConversationPane is not null)
         {
@@ -326,6 +338,7 @@ public sealed partial class MessagesPanel : UserControl
 
     /// <summary>
     /// 右侧面板只有一扇：群信息 / 群成员列表 / 历史记录三页互斥，共用第三列。
+    /// 前两页是 XAML 里的 Grid，历史页是 Frame 里的 HistorySearchPage（Required 缓存）。
     /// 独立窗展开该列做分栏，主窗三页仍回 col0 整面覆盖（列宽恒 0）。
     /// </summary>
     private enum RightPanePage { None, GroupInfo, GroupMembers, History }
@@ -338,24 +351,39 @@ public sealed partial class MessagesPanel : UserControl
         _rightPaneSyncing = true;
         try
         {
-        GroupInfoPage.Visibility = page == RightPanePage.GroupInfo ? Visibility.Visible : Visibility.Collapsed;
-        GroupMemberListPage.Visibility = page == RightPanePage.GroupMembers ? Visibility.Visible : Visibility.Collapsed;
-        // 历史面板的 Visibility 由 VM 的 HistorySearchVisibility 绑着，这里同步开合 VM 那份账。
-        if (syncVm)
-        {
-            if (page == RightPanePage.History)
+            bool history = page == RightPanePage.History;
+            if (page != RightPanePage.None)
             {
-                Messages.OpenHistorySearch();
-            }
-            else if (Messages.HistorySearchVisibility == Visibility.Visible)
-            {
-                Messages.CloseHistorySearch();
-            }
-        }
+                GroupInfoPage.Visibility = page == RightPanePage.GroupInfo ? Visibility.Visible : Visibility.Collapsed;
+                GroupMemberListPage.Visibility = page == RightPanePage.GroupMembers ? Visibility.Visible : Visibility.Collapsed;
+                RightPaneFrame.Visibility = history ? Visibility.Visible : Visibility.Collapsed;
 
-        // 历史记录与群详情共用同一扇 Pane、同一宽度（380，XAML 默认值），
-        // 切页时只换 Pane 内容，不重新定宽——避免切一下面板宽窄跳变。
-        RightSplit.IsPaneOpen = page != RightPanePage.None;
+                if (history && RightPaneFrame.Content is null)
+                {
+                    // Page 声明 NavigationCacheMode=Required：Navigate 一次，之后切走切回都用缓存实例。
+                    RightPaneFrame.Navigate(typeof(ChatHistoryPanePage));
+                    if (RightPaneFrame.Content is ChatHistoryPanePage searchPage)
+                    {
+                        searchPage.TextHitRequested += OnHistoryTextHit;
+                        searchPage.MediaHitRequested += OnHistoryMediaHit;
+                        searchPage.ThumbRequested += OnHistoryThumb;
+                    }
+                }
+            }
+
+            if (syncVm)
+            {
+                if (history)
+                {
+                    Messages.OpenHistorySearch();
+                }
+                else if (Messages.HistorySearchVisibility == Visibility.Visible)
+                {
+                    Messages.CloseHistorySearch();
+                }
+            }
+
+            RightSplit.IsPaneOpen = page != RightPanePage.None;
         }
         finally
         {
@@ -363,10 +391,10 @@ public sealed partial class MessagesPanel : UserControl
         }
     }
 
-    /// <summary>VM 那侧的历史搜索开关变化（点放大镜 / 关闭）也回流到统一面板。</summary>
+    /// <summary>VM 那侧的历史开关（点放大镜 / Esc / 换会话自动收）也回流到统一面板。</summary>
     private void ApplyHistorySearchMode()
     {
-        if (_rightPaneSyncing || HistorySearchPanel is null) return;
+        if (_rightPaneSyncing) return;
         bool open = Messages.HistorySearchVisibility == Visibility.Visible;
         var target = open ? RightPanePage.History
                           : (_rightPane == RightPanePage.History ? RightPanePage.None : _rightPane);
@@ -707,8 +735,14 @@ public sealed partial class MessagesPanel : UserControl
     /// <summary>点头部那颗放大镜：翻出搜索面板并夺焦点。面板刚变可见时布局还没走完，夺焦点排下一拍。</summary>
     private void OnHistorySearchClick(object sender, RoutedEventArgs e)
     {
-        Messages.OpenHistorySearch();
-        DispatcherQueue.TryEnqueue(() => HistorySearchBox.Focus(FocusState.Programmatic));
+        ShowRightPane(RightPanePage.History);
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (RightPaneFrame.Content is ChatHistoryPanePage searchPage)
+            {
+                searchPage.FocusSearch();
+            }
+        });
     }
 
     /// <summary>群聊「更多」：进入整面群信息页，不再弹 Flyout。</summary>
@@ -832,6 +866,8 @@ public sealed partial class MessagesPanel : UserControl
     private void CloseGroupPages()
     {
         _pendingGroupMemberUid = string.Empty;
+        // 历史搜索与群页都是聊天区的替代视图：换会话/返回/收面板时一并让位回聊天窗。
+        Messages.CloseHistorySearch();
         ShowRightPane(RightPanePage.None);
         Messages.SetGroupPageOpen(false);
     }
@@ -970,65 +1006,15 @@ public sealed partial class MessagesPanel : UserControl
         await dialog.ShowAsync();
     }
 
-    private void OnHistorySearchCloseClick(object sender, RoutedEventArgs e) =>
-        Messages.CloseHistorySearch();
+    /// <summary>Page 抛上来的三条历史事件：落点仍是这一份 OpenHitAsync，缩略图账也留在宿主。</summary>
+    private void OnHistoryTextHit(MessageSearchHit hit) =>
+        _ = OpenHitAsync(hit.ServerId, () => Messages.OpenHistoryHitAsync(hit));
 
-    /// <summary>
-    /// 面板上那几枚类型按钮：控件自己会把 IsChecked 翻一下，状态一律以 ViewModel 那份账为准——
-    /// 这里只把「点的是哪一枚」告诉它，回头它用 OneWay 把五枚一起对齐（再点同一枚＝取消）。
-    /// Tag 直接写死对照，不走 <c>Enum.TryParse</c>（发布档是 Native AOT，少一处反射入口）。
-    /// </summary>
-    private void OnHistoryFilterClick(object sender, RoutedEventArgs e)
+    private void OnHistoryMediaHit(HistoryMediaItem item) =>
+        _ = OpenHitAsync(item.ServerId, () => Messages.OpenHistoryMediaHitAsync(item));
+
+    private void OnHistoryThumb(string path, HistoryMediaItem item)
     {
-        if (sender is not ToggleButton { Tag: string tag })
-        {
-            return;
-        }
-
-        Messages.ToggleHistoryFilter(tag switch
-        {
-            "Text" => MessageKindFilter.Text,
-            "Sticker" => MessageKindFilter.Sticker,
-            "Photo" => MessageKindFilter.Photo,
-            "Share" => MessageKindFilter.Share,
-            "Merge" => MessageKindFilter.Merge,
-            _ => MessageKindFilter.All,
-        });
-    }
-
-    /// <summary>
-    /// 缩略图那一格真上屏了才去取图（虚拟化回收后滚回来还会再来一次，Item 侧幂等）。
-    /// 图片消息是密文，这一下背后要走下载 + AES 解密，所以不能在建行时就全铺开。
-    /// </summary>
-    private void OnHistoryMediaLoaded(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement element)
-        {
-            PrimeHistoryThumb("loaded", MediaItemOf(element));
-        }
-    }
-
-    /// <summary>
-    /// ItemsRepeater 把一格准备好时按**数据索引**回集合取项——这条路不碰元素上的 Tag / DataContext
-    /// （那两样在复用/新建元素上未必及时，之前就是栽在这儿：格子在、`Loaded` 也来了，但 DataContext
-    /// 还是空，图一张都没取）。Item 侧幂等，和 `Loaded` 谁先到都行。
-    /// </summary>
-    private void OnHistoryMediaPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
-    {
-        if (Messages.HistoryMedia is { } items && args.Index >= 0 && args.Index < items.Count)
-        {
-            PrimeHistoryThumb("prepared", items[args.Index]);
-        }
-    }
-
-    /// <summary>两条上屏事件都只是"该给这一格取图了"：记一条前几格的诊断，再交给幂等的 Item 侧。</summary>
-    private void PrimeHistoryThumb(string path, HistoryMediaItem? item)
-    {
-        if (item is null)
-        {
-            return;
-        }
-
         if (_mediaPathLogged < MediaPathLogCap)
         {
             _mediaPathLogged++;
@@ -1040,61 +1026,6 @@ public sealed partial class MessagesPanel : UserControl
 
     private const int MediaPathLogCap = 6;
     private int _mediaPathLogged;
-
-    /// <summary>
-    /// 元素 → 那一行数据。`Tag`（模板里 x:Bind 到数据本身）比 DataContext 可靠：
-    /// ItemsRepeater 不保证在 Loaded/Click 之前把 DataContext 摆好，Tag 是编译期绑的。
-    /// </summary>
-    private static HistoryMediaItem? MediaItemOf(FrameworkElement element) =>
-        element.Tag as HistoryMediaItem ?? element.DataContext as HistoryMediaItem;
-
-    /// <summary>点一格缩略图：与点一条文字命中同一条路——收起面板、按锚点重开这一屏、定位高亮。</summary>
-    private async void OnHistoryMediaClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement element && MediaItemOf(element) is { } item)
-        {
-            await OpenHitAsync(item.ServerId, () => Messages.OpenHistoryMediaHitAsync(item));
-        }
-    }
-
-    private void OnHistorySearchTextChanged(object sender, TextChangedEventArgs args)
-    {
-        if (sender is TextBox box)
-        {
-            _ = Messages.SearchHistoryAsync(box.Text);
-        }
-    }
-
-    /// <summary>回车立刻查；Esc 收起面板（与点返回同一手）。</summary>
-    private void OnHistorySearchKeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key == VirtualKey.Escape)
-        {
-            Messages.CloseHistorySearch();
-            e.Handled = true;
-            return;
-        }
-
-        if (e.Key == VirtualKey.Enter && sender is TextBox box)
-        {
-            _ = Messages.SearchHistoryAsync(box.Text, immediate: true);
-            e.Handled = true;
-        }
-    }
-
-    /// <summary>
-    /// 点命中：收起面板 → 把这一会话按锚点重开（Around 拼出命中那条所在的一屏）→ 滚过去并高亮。
-    /// 定位这一步与列表页搜索、点引用同一条路：OpenChatAsync 只负责铺行，落点是调用方的事。
-    /// </summary>
-    private async void OnHistoryResultClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is not MessageSearchHit hit)
-        {
-            return;
-        }
-
-        await OpenHitAsync(hit.ServerId, () => Messages.OpenHistoryHitAsync(hit));
-    }
 
     /// <summary>
     /// 文字命中与缩略图格的共同收尾：收起面板、按锚点重开这一屏，再滚到那一行并点高亮。
