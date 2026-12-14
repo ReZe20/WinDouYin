@@ -72,6 +72,13 @@
         <!-- 恢复默认已并入右上角的「默认」预设，这一页不再单独摆重置按钮 -->
         <StackPanel Margin="25,10,25,24">
 
+            <!-- 占用检测总闸：只管启动那轮冲突提示与行内警告，热键本身始终照常注册 -->
+            <controls:SettingsCard x:Name="HotkeyConflictDetectionCard"
+                                   x:Uid="Settings_HotkeyConflictDetection"
+                                   Margin="0,0,0,10">
+                <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.HotkeyConflictDetection, Mode=TwoWay}" />
+            </controls:SettingsCard>
+
             <TextBlock x:Uid="Settings_ShortcutInteractionGroup"
                        Style="{StaticResource BodyStrongTextBlockStyle}"
                        Margin="5,10,0,10" />

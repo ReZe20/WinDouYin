@@ -33,6 +33,8 @@ public sealed partial class SettingsShortcutsPage : Page, ISettingsLocateTarget
 #if HAS_UNO
         // Skia 档没有系统级热键（Win32 RegisterHotKey），整组收起来比摆一排按不动的键诚实
         GlobalSection.Visibility = Visibility.Collapsed;
+        // Skia 档没有系统热键，自然也没有占用检测
+        HotkeyConflictDetectionCard.Visibility = Visibility.Collapsed;
 #endif
 
         // Preview 一路从根往焦点元素走，本页先拿到按键：捕获态下要抢在页面/系统之前把这枚键吃掉。
@@ -53,6 +55,7 @@ public sealed partial class SettingsShortcutsPage : Page, ISettingsLocateTarget
         "shortcut-function" => FunctionRows,
         "shortcut-playback" => PlaybackRows,
         "shortcut-global" => GlobalRows,
+        "shortcut-conflict-detection" => HotkeyConflictDetectionCard,
         _ => null,
     };
 

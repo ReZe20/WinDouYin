@@ -488,6 +488,13 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // 占用检测开关当场生效：开→重新检测并挂行内警告，关→清掉警告（热键仍照常注册）
+        if (e.PropertyName == nameof(AppSettingsViewModel.HotkeyConflictDetection))
+        {
+            ApplyGlobalHotkeys();
+            return;
+        }
+
         // 手柄改键账一变就整盘换表：改完当场生效，不用重启
         if (e.PropertyName == nameof(AppSettingsViewModel.GamepadButtons))
         {
@@ -505,7 +512,20 @@ public sealed partial class MainWindow : Window
     /// <summary>把当前这 4 条组合整盘交给系统重注册；失败的类型/错误码挂回设置页那几行。</summary>
     private void ApplyGlobalHotkeys(bool initial = false)
     {
+        // 注册照常做——关掉检测只是不提示，热键本身还得能用
         IReadOnlyList<HotkeyFailure> failures = GlobalHotkeys.Apply(App.Settings.EffectiveGlobalShortcuts());
+
+        if (!App.Settings.HotkeyConflictDetection)
+        {
+            App.Settings.MarkGlobalHotkeyFailures([]);
+            _startupHotkeyFailures = [];
+            if (failures.Count > 0)
+            {
+                App.Log("MW: 已关闭占用检测，忽略 " + failures.Count + " 条注册失败");
+            }
+            return;
+        }
+
         App.Settings.MarkGlobalHotkeyFailures(failures);
 
         if (initial)
@@ -558,14 +578,25 @@ public sealed partial class MainWindow : Window
                 failure.Combo));
         }
 
+        // 「不再检测」勾上就把总闸关掉：热键照常注册，只是以后不再检测占用、不再弹这张框
+        var noMoreDetect = new CheckBox
+        {
+            Content = Strings.Get("Settings_ShortcutConflictDialog/NoMoreDetect"),
+            IsChecked = false,
+            Margin = new Thickness(0, 14, 0, 0),
+        };
+        var content = new StackPanel();
+        content.Children.Add(new TextBlock
+        {
+            Text = string.Join("\n", lines),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        content.Children.Add(noMoreDetect);
+
         var dialog = new ContentDialog
         {
             Title = Strings.Get("Settings_ShortcutConflictDialog/Title"),
-            Content = new TextBlock
-            {
-                Text = string.Join("\n", lines),
-                TextWrapping = TextWrapping.Wrap,
-            },
+            Content = content,
             PrimaryButtonText = Strings.Get("Settings_ShortcutConflictDialog/PrimaryButtonText"),
             CloseButtonText = Strings.Get("Settings_ShortcutConflictDialog/CloseButtonText"),
             DefaultButton = ContentDialogButton.Primary,
@@ -575,7 +606,15 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            ContentDialogResult result = await dialog.ShowAsync();
+
+            if (noMoreDetect.IsChecked == true)
+            {
+                App.Settings.HotkeyConflictDetection = false;
+                App.Log("MW: 勾选「不再检测快捷键占用情况」");
+            }
+
+            if (result == ContentDialogResult.Primary)
             {
                 OpenShortcutSettings();
             }

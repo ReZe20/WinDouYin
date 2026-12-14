@@ -430,6 +430,15 @@
   <data name="Settings_ShortcutConflictDialog.CloseButtonText" xml:space="preserve">
     <value>知道了</value>
   </data>
+  <data name="Settings_ShortcutConflictDialog.NoMoreDetect" xml:space="preserve">
+    <value>不再检测快捷键占用情况</value>
+  </data>
+  <data name="Settings_HotkeyConflictDetection.Header" xml:space="preserve">
+    <value>检测快捷键占用</value>
+  </data>
+  <data name="Settings_HotkeyConflictDetection.Description" xml:space="preserve">
+    <value>开启后，启动时若全局快捷键被其他程序占用会提示一次，并在设置页标出对应的键；关闭后不再检测，快捷键仍照常生效。</value>
+  </data>
   <data name="Settings_ShortcutLike.Text" xml:space="preserve">
     <value>赞/取消赞</value>
   </data>

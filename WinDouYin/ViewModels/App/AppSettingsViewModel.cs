@@ -1229,6 +1229,10 @@ public partial class AppSettingsViewModel : ObservableObject
     /// <summary>改过的键（动作 Tag → 新键）。改回默认的那条会从账里摘掉，所以空账＝整张表照默认。</summary>
     public IReadOnlyDictionary<string, string> ShortcutKeys => _shortcutKeys;
 
+    /// <summary>占用检测总闸：关掉后不检测、不弹冲突框、行内也不挂占用警告；热键照常注册。</summary>
+    [ObservableProperty]
+    public partial bool HotkeyConflictDetection { get; set; } = true;
+
     /// <summary>
     /// 互动类那 8 条。第一次被绑定问到才搭——搭行要解 resw，不能发生在主窗之前
     /// （与 <see cref="FeaturedPrefetch"/> 同一条懒搭口径）。
@@ -1853,6 +1857,7 @@ public partial class AppSettingsViewModel : ObservableObject
         ApplyShortcutKeys(settings.ShortcutKeys);
         ApplyGamepadButtons(settings.GamepadButtons);
         GamepadRumble = settings.GamepadRumble;
+        HotkeyConflictDetection = settings.HotkeyConflictDetection;
         DisableIPv6 = settings.DisableIPv6;
         // 代理四枚：旧档缺 ProxyScopes 时按出厂三项走（登录验证页依旧不勾）
         ProxyEnabled = settings.ProxyEnabled;
@@ -2006,6 +2011,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.ShortcutKeys = OrderedShortcutKeys();
         settings.GamepadButtons = OrderedGamepadButtons();
         settings.GamepadRumble = GamepadRumble;
+        settings.HotkeyConflictDetection = HotkeyConflictDetection;
         settings.DisableIPv6 = DisableIPv6;
         settings.ProxyEnabled = ProxyEnabled;
         settings.ProxyHost = ProxyHost;

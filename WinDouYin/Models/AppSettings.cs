@@ -447,6 +447,12 @@ public class AppSettings
     public Dictionary<string, string> ShortcutKeys { get; set; } = [];
 
     /// <summary>
+    /// 是否检测系统级全局快捷键被别的程序占用：启动时注册失败就弹一次冲突提示，并把原因挂到设置页那几行。
+    /// 关掉后不再检测占用情况（热键照常注册，只是不提示）；启动弹窗上的「不再检测」勾的就是这一枚。
+    /// </summary>
+    public bool HotkeyConflictDetection { get; set; } = true;
+
+    /// <summary>
     /// 手柄改键账：动作 Tag（见 <see cref="GamepadActions"/>）→ <see cref="GamepadButton"/> 的名字
     /// （<c>"A"</c>、<c>"DPadUp"</c>…），<b>只存与默认表不同的那几条</b>。
     /// 空字典＝整张表照默认走，以后默认映射调整了老配置不会被钉在旧值上。

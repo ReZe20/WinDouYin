@@ -278,6 +278,8 @@ public partial class SettingsViewModel
         target.MessageNotificationPreview = _settings.MessageNotificationPreview;
         target.MessageLocalHistory = _settings.MessageLocalHistory;
         target.CloseAction = _settings.CloseAction;
+        // 启动弹窗那枚「不再检测」是本机的选择，切预设不该把占用提示重新打开
+        target.HotkeyConflictDetection = _settings.HotkeyConflictDetection;
         // 解码显卡依赖本机显卡环境，切预设不该替用户改掉。
         target.DecodeGpu = _settings.DecodeGpu;
         target.MiniWidth = _settings.MiniWidth;

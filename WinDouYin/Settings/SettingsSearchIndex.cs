@@ -83,6 +83,7 @@ public static class SettingsSearchIndex
 #if !HAS_UNO
         // 全局组只在 Windows 档摆（Skia 档没有系统热键），搜索项也只在那一档进表
         new("shortcut-global", 5, "Settings_ShortcutGlobalGroup/Text", "Settings_ShortcutGlobalHint/Text", "Settings_Shortcuts/Text"),
+        new("shortcut-conflict-detection", 5, "Settings_HotkeyConflictDetection/Header", "Settings_HotkeyConflictDetection/Description", "Settings_Shortcuts/Text"),
 #endif
         // 控制器三组各占一条：落点是那一组的行容器（Skia 档没有 XInput，整组不进表）
 #if !HAS_UNO
