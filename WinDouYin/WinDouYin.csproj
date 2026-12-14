@@ -15,6 +15,7 @@
     <Company>ReZe20</Company>
     <Copyright>Copyright (c) 2026 Reze20</Copyright>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\WinDouYin.ico</ApplicationIcon>
     <Platforms>x86;x64;ARM64</Platforms>
     <RuntimeIdentifiers>win-x86;win-x64;win-arm64</RuntimeIdentifiers>
     <!--
@@ -98,6 +99,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Content Include="Assets\WinDouYin.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\NoteHead.png" />
+    <Content Include="Assets\NoteStem.png" />
+    <Content Include="Assets\NoteTail.png" />
     <Content Include="Assets\SplashScreen.scale-200.png" />
     <Content Include="Assets\LockScreenLogo.scale-200.png" />
     <Content Include="Assets\Square150x150Logo.scale-200.png" />

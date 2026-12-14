@@ -264,13 +264,21 @@
                             </ResourceDictionary>
                         </Button.Resources>
 
-                        <TextBlock x:Uid="Main_AppTitle"
-                                   Style="{StaticResource BodyStrongTextBlockStyle}"
-                                   Foreground="{ThemeResource TitleBarForegroundBrush}"
-                                   TextWrapping="NoWrap"
-                                   TextTrimming="CharacterEllipsis"
-                                   MaxLines="1"
-                                   AutomationProperties.AccessibilityView="Raw" />
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <controls:AnimatedAppIcon Width="24" Height="24" />
+                            <TextBlock x:Uid="Main_AppTitle" Grid.Column="1"
+                                       VerticalAlignment="Center"
+                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                       Foreground="{ThemeResource TitleBarForegroundBrush}"
+                                       TextWrapping="NoWrap"
+                                       TextTrimming="CharacterEllipsis"
+                                       MaxLines="1"
+                                       AutomationProperties.AccessibilityView="Raw" />
+                        </Grid>
                     </Button>
 
                     <AutoSuggestBox x:Name="TitleBarSearchBox"

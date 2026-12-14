@@ -33,6 +33,20 @@ namespace WinDouYin
         /// </summary>
         public static Window? Shell => _instance?._window;
 
+#if !HAS_UNO
+        private static void SetWindowIcon(Window window)
+        {
+            try
+            {
+                window.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "WinDouYin.ico"));
+            }
+            catch (Exception ex)
+            {
+                Log("窗口图标加载失败：" + ex.Message);
+            }
+        }
+#endif
+
         /// <summary>
         /// 共享设置账的静态入口（<see cref="ViewModel"/> 那条快捷路）：给没有 ViewModel 字段的调用点用，
         /// 与各页头自己取的那份是同一个实例——设置依旧只有一本账，这里不多存任何东西。
@@ -386,6 +400,7 @@ namespace WinDouYin
                     Current.Resources["ChatQuoteMaxWidth"] = 520.0;
                     Current.Resources["ChatShareMaxWidth"] = 380.0;
                     _window = new ChatWindow();
+                    SetWindowIcon(_window);
                     ApplyTheme();
                     _window.Activate();
                     Log("chat 独立窗已开（复用 MessagesPanel 两栏，气泡上限放宽）");
@@ -419,8 +434,18 @@ namespace WinDouYin
                                     return;
                                 }
 
-                                _window = new MainWindow();
-                                Log("MainWindow 已构造");
+                var mainWindow = new MainWindow();
+                _window = mainWindow;
+#if !HAS_UNO
+                SetWindowIcon(_window);
+                bool startInTray = argv.Contains(StartupRegistration.TrayArgument, StringComparer.Ordinal)
+                    && ViewModel.AppSettingsVM.TrayEnabled;
+                if (!startInTray && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
+#endif
+                {
+                    mainWindow.ShowStartupAnimation();
+                }
+                Log("MainWindow 已构造");
 
                 // 内存治理器要赶在第一次装载播放源之前就位：预算与回收者都在这条线上，
                 // 晚一步，前几拍的占用就没人记账（水位会偏低，等于一开始就没管理）
@@ -438,11 +463,9 @@ namespace WinDouYin
 
                 // 开机自启（Run 项带 --tray）拉起来的这一程：主窗不露脸，只留托盘图标。
                 // 托盘开关关掉时忽略这个参数，免得开了自启却找不到窗口；手动启动不带参数，照常开窗。
-                if (_window is MainWindow shell
-                    && argv.Contains(StartupRegistration.TrayArgument, StringComparer.Ordinal)
-                    && ViewModel.AppSettingsVM.TrayEnabled)
+                if (startInTray)
                 {
-                    shell.HideToTray();
+                    mainWindow.HideToTray();
                     Log("自启：主窗已隐藏，托盘常驻");
                 }
 #endif

@@ -136,16 +136,16 @@
         <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="25,10,25,24">
 
-                <!-- 身份区：居中放大。图标用 150% 那张（源 300px），96 DIP 下不糊；
-                     44 那张只有 88px，放大会虚。 -->
                 <StackPanel x:Name="HeroPanel"
                             HorizontalAlignment="Center"
                             Spacing="10"
                             Margin="0,20,0,10">
-                    <Image Width="96" Height="96"
-                           Stretch="Uniform"
-                           HorizontalAlignment="Center"
-                           Source="ms-appx:///Assets/Square150x150Logo.scale-200.png" />
+                    <Button x:Uid="Settings_AboutReplayIcon"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Padding="0" BorderThickness="0" HorizontalAlignment="Center"
+                            Click="OnReplayIconClick">
+                        <uc:AnimatedAppIcon x:Name="AboutIcon" Width="96" Height="96" />
+                    </Button>
                     <TextBlock x:Uid="Settings_AboutApp"
                                Style="{StaticResource TitleTextBlockStyle}"
                                HorizontalAlignment="Center" />

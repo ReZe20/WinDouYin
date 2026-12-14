@@ -24,6 +24,13 @@ namespace WinDouYin;
 
 public sealed partial class MainWindow : Window
 {
+    internal void ShowStartupAnimation()
+    {
+        var splash = new StartupSplash();
+        Grid.SetRowSpan(splash, 2);
+        RootLayout.Children.Add(splash);
+    }
+
     /// <summary>标题栏区域重算的合拍器：拖拽缩放时每个 SizeChanged 都重算会带上一次 TransformToVisual（强制布局），
     /// 连续改动会把 resize 循环拖慢；等缩放停下来 120ms 再算一次就够——期间按钮短暂不可点无碍。</summary>
     private readonly DispatcherQueueTimer _titlebarSettle;

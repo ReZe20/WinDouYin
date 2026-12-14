@@ -101,6 +101,8 @@ public sealed partial class SettingsAboutPage : Page, ISettingsLocateTarget, INo
         _ => null,
     };
 
+    private void OnReplayIconClick(object sender, RoutedEventArgs e) => AboutIcon.Play();
+
     public SettingsAboutPage()
     {
         // 读数必须在 InitializeComponent 之前算完：x:Bind 在 Connect 那一拍取值，晚一步就绑到 null

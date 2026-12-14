@@ -3172,6 +3172,12 @@
   <data name="Settings_AboutApp.Text" xml:space="preserve">
     <value>WinDouYin</value>
   </data>
+  <data name="Settings_AboutReplayIcon.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>重播图标动画</value>
+  </data>
+  <data name="Settings_AboutReplayIcon.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>重播图标动画</value>
+  </data>
   <data name="Settings_AboutReleasesLink.Content" xml:space="preserve">
     <value>更新日志</value>
   </data>
