@@ -21,7 +21,8 @@ public sealed record VideoCard(
     VideoQualitySet Qualities, string Music = "", bool Pinned = false, int DurationMs = 0, string FriendRecommender = "",
     string MusicId = "", string MusicCover = "", bool Liked = false, string Article = "",
     string MixId = "", string MixName = "", int MixEpisode = 0, int MixTotal = 0,
-    IReadOnlyList<CommentMentionItem>? Mentions = null, SeekPreview? PreviewSprite = null);
+    IReadOnlyList<CommentMentionItem>? Mentions = null, SeekPreview? PreviewSprite = null,
+    bool IsAd = false);
 
 /// <summary>一条音乐的详情（音乐页头部与播放器用）；时长单位线上不稳，界面以播放器实测为准。</summary>
 public sealed record MusicTrack(string Id, string Title, string Author, string Cover, string Audio, int DurationMs);

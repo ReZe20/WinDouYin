@@ -200,6 +200,8 @@ internal sealed class WebProbeWindow : Window
         CoreWebView2 core = _view.CoreWebView2;
         core.Settings.AreDevToolsEnabled = true;
         core.Settings.IsStatusBarEnabled = false;
+        // 探针窗只看请求/页面，别外放：视频详情页会自动起播
+        core.IsMuted = true;
 
         core.GetDevToolsProtocolEventReceiver("Network.requestWillBeSent").DevToolsProtocolEventReceived +=
             (_, e) => OnRequestSent(e.ParameterObjectAsJson);

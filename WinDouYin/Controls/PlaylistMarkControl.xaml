@@ -31,5 +31,10 @@
                 CornerRadius="1.5"
                 Visibility="Collapsed"
                 Background="{ThemeResource SystemFillColorCautionBrush}" />
+        <!-- 广告条目：整根绿（优先于赞/藏两档；数据来自 feed 的 is_ads / raw_ad_data） -->
+        <Border x:Name="Ad"
+                CornerRadius="1.5"
+                Visibility="Collapsed"
+                Background="{ThemeResource SystemFillColorSuccessBrush}" />
     </Grid>
 </UserControl>

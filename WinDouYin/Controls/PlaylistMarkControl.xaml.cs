@@ -18,11 +18,13 @@ public sealed partial class PlaylistMarkControl : UserControl
     public UIElement LitLayer => Lit;
 
     /// <summary>
-    /// 上动作档：藏（黄）优先于赞（红）——既赞又藏走黄（11-01 拍板 5c），都没就两枚一起收着、只留底槽。
+    /// 上动作档：广告（绿）最高优先；其次藏（黄）优先于赞（红）——既赞又藏走黄（11-01 拍板 5c），
+    /// 都没就各枚一起收着、只留底槽。
     /// </summary>
-    public void SetTint(bool liked, bool collected)
+    public void SetTint(bool liked, bool collected, bool ad = false)
     {
-        Collected.Visibility = collected ? Visibility.Visible : Visibility.Collapsed;
-        Liked.Visibility = !collected && liked ? Visibility.Visible : Visibility.Collapsed;
+        Ad.Visibility = ad ? Visibility.Visible : Visibility.Collapsed;
+        Collected.Visibility = !ad && collected ? Visibility.Visible : Visibility.Collapsed;
+        Liked.Visibility = !ad && !collected && liked ? Visibility.Visible : Visibility.Collapsed;
     }
 }

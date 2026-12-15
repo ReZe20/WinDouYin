@@ -551,7 +551,10 @@ public sealed partial class ForYouPage : Page
             ? null
             : new Controls.PlaylistCardInfo(v.Desc, v.Author, v.CoverUrl, v.PlayUrl, v.DurationMs);
 
-        Playlist.SetPlaylist(ViewModel.Count, ViewModel.CurrentIndex, Label, Liked, Collected, Card);
+        // 广告：feed 条目的 is_ads / raw_ad_data 认出来的（详情回包没有这枚标记）；刻度条上标绿
+        bool Ad(int index) => At(index) is VideoItem v && v.IsAd;
+
+        Playlist.SetPlaylist(ViewModel.Count, ViewModel.CurrentIndex, Label, Liked, Collected, Card, Ad);
     }
 
     /// <summary>点了一杠：把账面索引挪过去，换台照旧走 Current 通知 → <see cref="Advance"/> 那套滑页

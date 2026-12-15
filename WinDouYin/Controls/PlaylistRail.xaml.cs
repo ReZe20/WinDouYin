@@ -81,6 +81,7 @@ public sealed partial class PlaylistRail : UserControl
     /// 不给就不上动作档——分享上下文那种只带 id 的列表问得到会话账，照样给。</summary>
     private Func<int, bool>? _liked;
     private Func<int, bool>? _collected;
+    private Func<int, bool>? _ad;
 
     /// <summary>按绝对序号问"悬停要弹的那张卡"：给不出（返回 null）就不弹。由 <see cref="SetPlaylist"/> 递进来。</summary>
     public Func<int, PlaylistCardInfo?>? CardOf { get; private set; }
@@ -139,7 +140,8 @@ public sealed partial class PlaylistRail : UserControl
         Func<int, string>? label = null,
         Func<int, bool>? liked = null,
         Func<int, bool>? collected = null,
-        Func<int, PlaylistCardInfo?>? card = null)
+        Func<int, PlaylistCardInfo?>? card = null,
+        Func<int, bool>? ad = null)
     {
         _count = count;
         _current = current;
@@ -147,6 +149,7 @@ public sealed partial class PlaylistRail : UserControl
         _liked = liked;
         _collected = collected;
         CardOf = card;
+        _ad = ad;
         Rebuild();
     }
 
@@ -335,10 +338,11 @@ public sealed partial class PlaylistRail : UserControl
         return 1 - ((1 - FadeFloor) * Math.Min(1, t));
     }
 
-    /// <summary>问宿主"这一条做过什么"，上那一根杠的动作档：赞=红、藏=黄（既赞又藏走黄），都没就只留底槽。</summary>
+    /// <summary>问宿主"这一条做过什么"，上那一根杠的动作档：广告=绿、赞=红、藏=黄（既赞又藏走黄），都没就只留底槽。</summary>
     private void Paint(Bar bar, int index) => bar.Glyph.SetTint(
         _liked?.Invoke(index) ?? false,
-        _collected?.Invoke(index) ?? false);
+        _collected?.Invoke(index) ?? false,
+        _ad?.Invoke(index) ?? false);
 
     /// <summary>取这一序号那枚杠；没有就现建一枚插进正确位置（按序号升序）。新建的透明度记 0，
     /// 所以下面那一发淡到该有那一档，就是"加进来"的动画。

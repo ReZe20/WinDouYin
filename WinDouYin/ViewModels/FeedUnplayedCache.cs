@@ -60,7 +60,7 @@ internal static class FeedUnplayedCache
                     s.SecUid, s.AuthorId, s.Avatar, s.Digg, s.Comment, s.Collect, s.Share, s.Width, s.Height,
                     new VideoQualitySet(s.Qualities, s.DefaultQualityKey),
                     s.Music, s.FriendRecommender, s.MusicId, s.MusicCover, s.DurationMs, s.Liked,
-                    s.MixId, s.MixName, s.MixEpisode, s.MixTotal, PreviewSprite: preview));
+                    s.MixId, s.MixName, s.MixEpisode, s.MixTotal, PreviewSprite: preview, IsAd: s.IsAd));
             }
 
             return items;
@@ -97,7 +97,8 @@ internal static class FeedUnplayedCache
                     v.PreviewSprite is { } p
                         ? new StoredSeekPreview([.. p.Sheets], p.Frames, p.DurationMs, p.Cols, p.Rows,
                             p.CellWidth, p.CellHeight, p.IntervalMs)
-                        : null));
+                        : null,
+                    v.IsAd));
             }
 
             Directory.CreateDirectory(Path.GetDirectoryName(CachePath)!);
@@ -115,7 +116,7 @@ internal static class FeedUnplayedCache
         string SecUid, string AuthorId, string Avatar, int Digg, int Comment, int Collect, int Share, int Width, int Height,
         VideoQuality[] Qualities, string DefaultQualityKey,
         string Music, string FriendRecommender, string MusicId, string MusicCover, int DurationMs, bool Liked,
-        string MixId, string MixName, int MixEpisode, int MixTotal, StoredSeekPreview? Preview = null);
+        string MixId, string MixName, int MixEpisode, int MixTotal, StoredSeekPreview? Preview = null, bool IsAd = false);
 
     /// <summary>雪碧图形状：URL 只作记录（多半已过期），真正能用的是 video-cache/preview 里的字节。</summary>
     internal sealed record StoredSeekPreview(

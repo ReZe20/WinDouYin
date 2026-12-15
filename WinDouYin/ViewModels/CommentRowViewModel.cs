@@ -30,7 +30,8 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
         IReadOnlyList<CommentImageItem>? images = null, CommentStickerItem? sticker = null, int digg = 0, bool liked = false,
         bool buried = false, int status = 1, bool mine = false, string authorSecUid = "",
         string authorUid = "", IReadOnlyList<CommentMentionItem>? mentions = null,
-        IReadOnlyList<string>? replyPreviewIds = null)
+        IReadOnlyList<string>? replyPreviewIds = null, CommentBadge? badge = null,
+        bool authorReplied = false)
     {
         Id = id;
         Author = author;
@@ -51,9 +52,29 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
         _buried = buried;
         _status = status;
         _mine = mine;
+        Badge = badge;
+        AuthorReplied = authorReplied;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>身份标识（作者 / 作者赞过 / 互相关注）；服务端没给就是 null。</summary>
+    public CommentBadge? Badge { get; }
+
+    /// <summary>作者是否回复过这条一级评论（sort_tags.author_reply=1，官网据此把作者回复顶上来）。</summary>
+    public bool AuthorReplied { get; }
+
+    /// <summary>
+    /// 徽章文案：服务端给了身份标识就用它；否则若作者回复过这条一级评论（sort_tags.author_reply=1），
+    /// 显示程序自定的「作者回复」——官网不画这枚，但数据在，产品自己补（用户 2026-12-15 拍板）。
+    /// </summary>
+    public string BadgeText => Badge?.Text ?? (AuthorReplied ? "作者回复" : string.Empty);
+
+    public Visibility BadgeVisibility =>
+        Badge is null && !AuthorReplied ? Visibility.Collapsed : Visibility.Visible;
+
+    /// <summary>徽章配色档：服务端类型号；自定的「作者回复」用 2（次级色，与作者赞过同档）。</summary>
+    public int BadgeType => Badge?.Type ?? (AuthorReplied ? 2 : -1);
 
     /// <summary>一级评论 cid（展开二级评论要用）。</summary>
     public string Id { get; }
@@ -301,6 +322,28 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// 官网在 <c>reply_comment</c> 非空时直接铺预览、不点「展开」（2026-12-14 探针实测）。
+    /// 舞台铺行后调这枚，把预览灌进 <see cref="ReplyItems"/> 并置展开态；后续点开只补拉剩余页。
+    /// </summary>
+    internal void SeedPreview(IReadOnlyList<ReplyItem> preview)
+    {
+        if (preview.Count == 0 || ReplyItems.Count > 0)
+        {
+            return;
+        }
+
+        foreach (ReplyItem r in preview)
+        {
+            ReplyItems.Add(r);
+        }
+
+        _expanded = true;
+        _expandLabel = "收起回复";
+        Notify(nameof(ExpandLabel));
+        Notify(nameof(RepliesVisibility));
+    }
+
     /// <summary>展开后取回来的直接回复；更深的回复挂在各自的 <see cref="CommentReplyRowViewModel.Children"/> 里。</summary>
     public ObservableCollection<CommentReplyRowViewModel> Replies { get; } = [];
 
@@ -468,7 +511,7 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
         bool buried = false, Action<CommentReplyRowViewModel>? reply = null, Action<CommentReplyRowViewModel>? share = null,
         Action<CommentReplyRowViewModel>? bury = null, int status = 1,
         bool mine = false, Action<CommentReplyRowViewModel>? delete = null, string authorSecUid = "",
-        string authorUid = "", IReadOnlyList<CommentMentionItem>? mentions = null)
+        string authorUid = "", IReadOnlyList<CommentMentionItem>? mentions = null, CommentBadge? badge = null)
     {
         Id = id;
         Owner = owner;
@@ -497,9 +540,20 @@ public sealed partial class CommentReplyRowViewModel : INotifyPropertyChanged
         _buried = buried;
         _status = status;
         _mine = mine;
+        Badge = badge;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>身份标识（作者 / 互相关注）；服务端没给就是 null。</summary>
+    public CommentBadge? Badge { get; }
+
+    public string BadgeText => Badge?.Text ?? string.Empty;
+
+    public Visibility BadgeVisibility => Badge is null ? Visibility.Collapsed : Visibility.Visible;
+
+    /// <summary>徽章配色档（服务端类型号；没有徽章 -1）。</summary>
+    public int BadgeType => Badge?.Type ?? -1;
 
     /// <summary>这条回复的 cid（逐层展开时记状态用）。</summary>
     internal string Id { get; }

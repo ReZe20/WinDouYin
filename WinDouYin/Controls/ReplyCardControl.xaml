@@ -12,6 +12,7 @@
         <conv:CommentLikeGlyphConverter x:Key="CommentLikeGlyphConverter" />
         <conv:CommentLikeBrushConverter x:Key="CommentLikeBrushConverter" />
         <conv:CommentDislikeGlyphConverter x:Key="CommentDislikeGlyphConverter" />
+        <conv:CommentBadgeBrushConverter x:Key="CommentBadgeBrush" />
     </UserControl.Resources>
 
     <!-- 回复卡：自己的内容 + 展开后嵌在卡内的子回复卡；父卡天然把子卡包在里面。
@@ -60,15 +61,30 @@
                                    Initials="{x:Bind Row.Initials}" />
                 </controls:PressScaleButton>
                 <StackPanel Grid.Column="1" Spacing="2">
-                    <controls:HandCursorButton Style="{StaticResource CommentAuthorButtonStyle}"
-                                               HorizontalAlignment="Left"
-                                               Click="OnAuthorClick"
-                                               PointerEntered="OnAuthorPointerEntered"
-                                               PointerExited="OnAuthorPointerExited">
-                        <TextBlock Text="{x:Bind Row.Author}"
-                                   Style="{StaticResource BodyStrongTextBlockStyle}"
-                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                    </controls:HandCursorButton>
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <controls:HandCursorButton Style="{StaticResource CommentAuthorButtonStyle}"
+                                                   HorizontalAlignment="Left"
+                                                   Click="OnAuthorClick"
+                                                   PointerEntered="OnAuthorPointerEntered"
+                                                   PointerExited="OnAuthorPointerExited">
+                            <TextBlock Text="{x:Bind Row.Author}"
+                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        </controls:HandCursorButton>
+                        <Border Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                CornerRadius="4"
+                                Padding="6,2"
+                                VerticalAlignment="Center"
+                                Visibility="{x:Bind Row.BadgeVisibility, Mode=OneWay}">
+                            <TextBlock Text="{x:Bind Row.BadgeText, Mode=OneWay}"
+                                       FontSize="11"
+                                       Foreground="{x:Bind Row.BadgeType, Mode=OneWay, Converter={StaticResource CommentBadgeBrush}}"
+                                       VerticalAlignment="Center"
+                                       TextAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"
+                                       Margin="0,0,2,0"/>
+                        </Border>
+                    </StackPanel>
                     <!-- "回复 @父昵称"小胶囊 -->
                     <Border Background="{ThemeResource ControlFillColorSecondaryBrush}"
                             CornerRadius="4"
@@ -150,16 +166,13 @@
                                Stretch="Uniform" />
                     </Button>
                     <!-- 尾注：时间（含 IP 属地）在左；回复 / 赞 / 踩 / 分享 一簇在右（与一级评论同一套） -->
-                    <Grid ColumnSpacing="6">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
+                    <!-- 尾注拆两行：时间/IP 独占一行，操作按钮另起一行，窄窗口下不互相挤压 -->
+                    <StackPanel Spacing="2">
                         <TextBlock Text="{x:Bind Row.Meta}"
                                    Style="{StaticResource CaptionTextBlockStyle}"
                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                    VerticalAlignment="Center" />
-                        <StackPanel Grid.Column="1"
+                        <StackPanel
                                     Orientation="Horizontal"
                                     Spacing="2">
                             <Button Padding="4,1"
@@ -235,7 +248,7 @@
                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                             </Button>
                         </StackPanel>
-                    </Grid>
+                        </StackPanel>
                     <!-- 链接字用系统强调色（HyperlinkButton 默认就是 AccentTextFillColorPrimaryBrush） -->
                     <HyperlinkButton Content="{x:Bind Row.ExpandLabel, Mode=OneWay}"
                                      Visibility="{x:Bind Row.ExpandVisibility}"

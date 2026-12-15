@@ -69,6 +69,13 @@ public static class CommentVoteLevel
 }
 
 /// <summary>
+/// 评论/回复旁边那枚身份标识（作者 / 作者赞过 / 互相关注）。服务端给两套字段：
+/// <c>label_text</c>+<c>label_type</c>（作者=1、互相关注=8）与 <c>label_list[]</c>（作者赞过 type=20）。
+/// <see cref="Text"/> 是官网文案，<see cref="Type"/> 是原始类型号（决定配色/语气）。
+/// </summary>
+public sealed record CommentBadge(string Text, int Type);
+
+/// <summary>
 /// 一条一级评论。<see cref="CreateTime"/> 是 unix 秒，相对时间由界面自己格式化（别在这儿拼字）。
 /// <see cref="IpLabel"/> 是回包顶层的裸地区（如“黑龙江”），由界面拼在时间后面。
 /// 带图或带表情包的评论正文可能**是空串**，所以判"这条有没有内容"不能只看 <see cref="Text"/>。
@@ -81,7 +88,8 @@ public sealed record CommentItem(
     IReadOnlyList<CommentImageItem>? Images = null, CommentStickerItem? Sticker = null,
     bool Liked = false, bool Buried = false, int Status = 1, string AuthorUid = "", string AuthorSecUid = "",
     IReadOnlyList<CommentMentionItem>? Mentions = null,
-    IReadOnlyList<ReplyItem>? ReplyPreview = null, string IpLabel = "");
+    IReadOnlyList<ReplyItem>? ReplyPreview = null, string IpLabel = "",
+    CommentBadge? Badge = null, bool AuthorReplied = false);
 
 /// <summary>
 /// 一页评论。<see cref="Cursor"/> 是下一页要传回的游标；
@@ -99,7 +107,7 @@ public sealed record ReplyItem(
     string Avatar = "", string ReplyToId = "", int Level = 0,
     IReadOnlyList<CommentImageItem>? Images = null, CommentStickerItem? Sticker = null,
     bool Liked = false, bool Buried = false, int Status = 1, string AuthorUid = "", string AuthorSecUid = "",
-    IReadOnlyList<CommentMentionItem>? Mentions = null, string IpLabel = "");
+    IReadOnlyList<CommentMentionItem>? Mentions = null, string IpLabel = "", CommentBadge? Badge = null);
 
 /// <summary>
 /// 评论要带的那张图——不是文件，是**直传完换回来的资源号**。

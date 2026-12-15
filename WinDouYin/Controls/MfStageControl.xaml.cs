@@ -12662,7 +12662,7 @@ public sealed partial class MfStageControl : UserControl
                 (liked, buried, digg) = (local.Liked, local.Buried, local.Digg);
             }
 
-            rows.Add(new ViewModels.CommentRowViewModel(
+            var row = new ViewModels.CommentRowViewModel(
                 c.Author.Length > 0 ? c.Author : "抖音用户",
                 c.Text,
                 CommentMeta(c.CreateTime, c.IpLabel),
@@ -12679,7 +12679,16 @@ public sealed partial class MfStageControl : UserControl
                 c.AuthorSecUid,
                 c.AuthorUid,
                 c.Mentions,
-                c.ReplyPreview is { Count: > 0 } preview ? [.. preview.Select(static r => r.Id)] : null));
+                c.ReplyPreview is { Count: > 0 } preview ? [.. preview.Select(static r => r.Id)] : null,
+                badge: c.Badge is null ? null : new CommentBadge(c.Badge.Text, c.Badge.Type),
+                authorReplied: c.AuthorReplied);
+            // 官网在 reply_comment 带预览时直接铺出来（不点展开，2026-12-14 探针实测）
+            if (c.ReplyPreview is { Count: > 0 } seeded)
+            {
+                row.SeedPreview(seeded);
+                FillReplyRows(row);
+            }
+            rows.Add(row);
         }
 
         return rows;
@@ -13457,6 +13466,7 @@ public sealed partial class MfStageControl : UserControl
             BuryReplyRow,
             r.Status,
             mine: CommentIsMine(r.AuthorUid),
+            badge: r.Badge is null ? null : new CommentBadge(r.Badge.Text, r.Badge.Type),
             delete: DeleteReplyRow,
             authorSecUid: r.AuthorSecUid,
             authorUid: r.AuthorUid,

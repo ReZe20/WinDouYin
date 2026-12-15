@@ -19,7 +19,9 @@ public sealed record VideoItem(
     // 合集归属（卡片自带 mix_info）：非空即这条在某个合集里，视频页信息区那行与合集二级页吃这四项
     string MixId = "", string MixName = "", int MixEpisode = 0, int MixTotal = 0,
     // 进度条帧预览（video.big_thumbs）：随卡片一起带进来，标准页绑定后预取整组雪碧图
-    SeekPreview? PreviewSprite = null)
+    SeekPreview? PreviewSprite = null,
+    // 广告条目（feed 的 is_ads / raw_ad_data 认出来的；右侧刻度条标绿）
+    bool IsAd = false)
 {
     public string DiggText => CountText.Format(Digg);
 
@@ -290,7 +292,7 @@ public sealed partial class ForYouViewModel : ObservableObject
         card.Qualities, card.Music, card.FriendRecommender, MusicId: card.MusicId, MusicCover: card.MusicCover,
         DurationMs: card.DurationMs, Liked: card.Liked,
         MixId: card.MixId, MixName: card.MixName, MixEpisode: card.MixEpisode, MixTotal: card.MixTotal,
-        PreviewSprite: card.PreviewSprite);
+        PreviewSprite: card.PreviewSprite, IsAd: card.IsAd);
 
     private async Task FetchPageAsync()
     {

@@ -28,6 +28,7 @@
         <conv:CommentLikeBrushConverter x:Key="CommentLikeBrushConverter" />
         <conv:CommentDislikeGlyphConverter x:Key="CommentDislikeGlyphConverter" />
         <conv:BoolToVisibilityConverter x:Key="BoolToVisibility" />
+        <conv:CommentBadgeBrushConverter x:Key="CommentBadgeBrush" />
 
         <!-- 清晰度下拉框那五行：亮/灰由"这条视频有没有这一档"转出来（选中的是哪一行走绑定，不经转换器） -->
         <conv:QualityEnabledConverter x:Key="QualityEnabledConverter" />
@@ -264,15 +265,30 @@
                                                                        Initials="{x:Bind Initials}" />
                                                     </controls:PressScaleButton>
                                                     <StackPanel Grid.Column="1" Spacing="4">
-                                                        <controls:HandCursorButton Style="{StaticResource CommentAuthorButtonStyle}"
-                                                                                   HorizontalAlignment="Left"
-                                                                                   Click="OnCommentAuthorClick"
-                                                                                   PointerEntered="OnCommentAuthorPointerEntered"
-                                                                                   PointerExited="OnCommentAuthorPointerExited">
-                                                            <TextBlock Text="{x:Bind Author}"
-                                                                       Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                                        </controls:HandCursorButton>
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <controls:HandCursorButton Style="{StaticResource CommentAuthorButtonStyle}"
+                                                                                       HorizontalAlignment="Left"
+                                                                                       Click="OnCommentAuthorClick"
+                                                                                       PointerEntered="OnCommentAuthorPointerEntered"
+                                                                                       PointerExited="OnCommentAuthorPointerExited">
+                                                                <TextBlock Text="{x:Bind Author}"
+                                                                           Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                            </controls:HandCursorButton>
+                                                            <Border Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                                    CornerRadius="4"
+                                                                    Padding="6,2"
+                                                                    VerticalAlignment="Center"
+                                                                    Visibility="{x:Bind BadgeVisibility, Mode=OneWay}">
+                                                                <TextBlock Text="{x:Bind BadgeText, Mode=OneWay}"
+                                                                           FontSize="11"
+                                                                           Foreground="{x:Bind BadgeType, Mode=OneWay, Converter={StaticResource CommentBadgeBrush}}"
+                                                                           VerticalAlignment="Center"
+                                                                           TextAlignment="Center"
+                                                                           Margin="0,0,2,0"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                            </Border>
+                                                        </StackPanel>
                                                         <!-- 正文：官方表情码换成图、@提及画成可点的链接（见 EmojiText） -->
                                                         <RichTextBlock controls:EmojiText.Text="{x:Bind Text}"
                                                                        controls:EmojiText.Mentions="{x:Bind Mentions}"
@@ -336,16 +352,13 @@
                                                         <!-- 尾注：时间（含 IP 属地）在左；回复 / 赞 / 踩 / 分享 一簇在右。
                                                              赞照官方是心+数，踩照官方不显数；分享照官方只给"发给好友"。
                                                              赞踩的本地镜像在 VM（互斥翻状态、计数只跟赞走），写失败由宿主翻回去。 -->
-                                                        <Grid ColumnSpacing="8">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="*" />
-                                                                <ColumnDefinition Width="Auto" />
-                                                            </Grid.ColumnDefinitions>
+                                                        <!-- 尾注拆两行：时间/IP 独占一行，操作按钮另起一行，窄窗口下不互相挤压 -->
+                                                        <StackPanel Spacing="2">
                                                             <TextBlock Text="{x:Bind Meta}"
                                                                        Style="{StaticResource CaptionTextBlockStyle}"
                                                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                                        VerticalAlignment="Center" />
-                                                            <StackPanel Grid.Column="1"
+                                                            <StackPanel
                                                                         Orientation="Horizontal"
                                                                         Spacing="2">
                                                                 <Button Padding="4,1"
@@ -422,7 +435,7 @@
                                                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                                                                 </Button>
                                                             </StackPanel>
-                                                        </Grid>
+                                                            </StackPanel>
                                                     </StackPanel>
                                                 </Grid>
 
