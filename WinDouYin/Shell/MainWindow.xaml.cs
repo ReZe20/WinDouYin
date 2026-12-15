@@ -35,6 +35,11 @@ public sealed partial class MainWindow : Window
     /// 连续改动会把 resize 循环拖慢；等缩放停下来 120ms 再算一次就够——期间按钮短暂不可点无碍。</summary>
     private readonly DispatcherQueueTimer _titlebarSettle;
 
+    /// <summary>接口忙碌提示的延迟启动器：短请求在 400ms 内结束就不亮图标，避免一闪一闪。</summary>
+    private readonly DispatcherQueueTimer _networkBusyDelay;
+    private readonly DispatcherQueueTimer _networkIdleDelay;
+    private bool _networkBusy;
+
     // 缩放骤发取证：事件数 / 合成帧数 / 我们处理器自占耗时，爆完记一行到 startup.log
     private readonly DispatcherQueueTimer _resizeReport;
     private readonly Stopwatch _resizeClock = new();
@@ -94,6 +99,21 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         App.Log("MW: XAML 已加载 · " + PackageStamp());
+
+        // 应用级忙碌提示只挂在标题栏图标上：接口持续 400ms 以上才起播，页面里的 ProgressRing 各管各的。
+        _networkBusyDelay = DispatcherQueue.CreateTimer();
+        _networkBusyDelay.Interval = TimeSpan.FromMilliseconds(400);
+        _networkBusyDelay.IsRepeating = false;
+        _networkBusyDelay.Tick += OnNetworkBusyDelayTick;
+        _networkIdleDelay = DispatcherQueue.CreateTimer();
+        _networkIdleDelay.Interval = TimeSpan.FromMilliseconds(250);
+        _networkIdleDelay.IsRepeating = false;
+        _networkIdleDelay.Tick += OnNetworkIdleDelayTick;
+        NetworkActivity.BusyChanged += OnNetworkActivityChanged;
+        if (NetworkActivity.IsBusy)
+        {
+            OnNetworkActivityChanged(true);
+        }
 
         // 页面池上限要在第一次导航之前设好：CacheSize 只对 Enabled 的详情页生效
         // （含关系列表），一级导航页（Required）不受它管，也不会因此丢播放/滚动位置。
@@ -353,6 +373,10 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             App.Log("MW: Closed 收尾开始");
+            NetworkActivity.BusyChanged -= OnNetworkActivityChanged;
+            _networkBusyDelay.Stop();
+            _networkIdleDelay.Stop();
+            TitleBarIcon.SetBusy(false);
 #if !HAS_UNO
             GlobalHotkeys.Pressed -= OnGlobalHotkeyPressed;
             GamepadInput.Pressed -= OnGamepadAction;
@@ -372,6 +396,63 @@ public sealed partial class MainWindow : Window
             FinishProcessExit();
 #endif
         };
+    }
+
+    private void OnNetworkActivityChanged(bool _)
+    {
+        if (!DispatcherQueue.TryEnqueue(SyncNetworkBusy))
+        {
+            return;
+        }
+    }
+
+    /// <summary>回到 UI 线程后再读一次总账，回调排队先后不会把已经结束的请求误判成还在忙。</summary>
+    private void SyncNetworkBusy()
+    {
+        if (NetworkActivity.IsBusy)
+        {
+            _networkIdleDelay.Stop();
+            if (!_networkBusy)
+            {
+                _networkBusy = true;
+                _networkBusyDelay.Start();
+            }
+
+            return;
+        }
+
+        _networkBusyDelay.Stop();
+        if (!_networkBusy)
+        {
+            return;
+        }
+
+        _networkIdleDelay.Stop();
+        _networkIdleDelay.Start();
+    }
+
+    private void OnNetworkBusyDelayTick(object? sender, object e)
+    {
+        if (_networkBusy && NetworkActivity.IsBusy)
+        {
+            TitleBarIcon.SetBusy(true);
+            return;
+        }
+
+        _networkBusy = false;
+        TitleBarIcon.SetBusy(false);
+    }
+
+    private void OnNetworkIdleDelayTick(object? sender, object e)
+    {
+        if (NetworkActivity.IsBusy)
+        {
+            _networkIdleDelay.Stop();
+            return;
+        }
+
+        _networkBusy = false;
+        TitleBarIcon.SetBusy(false);
     }
 
     /// <summary>

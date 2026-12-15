@@ -269,7 +269,7 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <controls:AnimatedAppIcon Width="24" Height="24" />
+                            <controls:AnimatedAppIcon x:Name="TitleBarIcon" Width="24" Height="24" />
                             <TextBlock x:Uid="Main_AppTitle" Grid.Column="1"
                                        VerticalAlignment="Center"
                                        Style="{StaticResource BodyStrongTextBlockStyle}"

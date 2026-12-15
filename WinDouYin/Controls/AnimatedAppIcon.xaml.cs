@@ -12,29 +12,169 @@ public sealed partial class AnimatedAppIcon : UserControl
 
     [ThreadStatic] private static Task<Palette>? _light;
     [ThreadStatic] private static Task<Palette>? _dark;
+    private readonly DispatcherTimer _busyTimer;
+    private bool _busy;
+    private bool _busyCycleRunning;
+    private bool _revealRunning;
 
     public AnimatedAppIcon()
     {
         InitializeComponent();
+        _busyTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(250),
+        };
+        _busyTimer.Tick += OnBusyTimerTick;
+        Reveal.Completed += OnRevealCompleted;
+        BusyCycle.Completed += OnBusyCycleCompleted;
         Loaded += (_, _) =>
         {
             _ = ApplyThemeAsync();
-            Play();
+            if (_busy)
+            {
+                BeginBusyCycle();
+            }
+            else
+            {
+                Play();
+            }
         };
         ActualThemeChanged += (_, _) => _ = ApplyThemeAsync();
-        Unloaded += (_, _) => Reveal.Stop();
+        Unloaded += (_, _) =>
+        {
+            _busyTimer.Stop();
+            _busyCycleRunning = false;
+            _revealRunning = false;
+            Reveal.Stop();
+            BusyCycle.Stop();
+        };
     }
 
     public void Play()
     {
+        if (_busy)
+        {
+            if (IsLoaded && !_revealRunning)
+            {
+                BeginBusyCycle();
+            }
+
+            return;
+        }
+
         Reveal.Stop();
-#if !HAS_UNO
-        if (!new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
+        BusyCycle.Stop();
+        _revealRunning = false;
+        Still.Opacity = 1;
+        Motion.Opacity = 0;
+        if (!AnimationsEnabled())
         {
             return;
         }
-#endif
+
+        _revealRunning = true;
         Reveal.Begin();
+    }
+
+    /// <summary>
+    /// 忙碌时先收掉当前图标，再从空白画回来；请求结束后让当前一轮自然画完。
+    /// </summary>
+    public void SetBusy(bool busy)
+    {
+        if (_busy == busy)
+        {
+            return;
+        }
+
+        _busy = busy;
+        if (!busy)
+        {
+            _busyTimer.Stop();
+            if (IsLoaded && !_busyCycleRunning && !_revealRunning)
+            {
+                ShowIdle();
+            }
+
+            return;
+        }
+
+        if (IsLoaded)
+        {
+            if (!_revealRunning)
+            {
+                BeginBusyCycle();
+            }
+        }
+    }
+
+    private void BeginBusyCycle()
+    {
+        _busyTimer.Stop();
+        if (!AnimationsEnabled())
+        {
+            ShowIdle();
+            return;
+        }
+
+        Reveal.Stop();
+        BusyCycle.Stop();
+        _revealRunning = false;
+        Still.Opacity = 0;
+        Motion.Opacity = 1;
+        _busyCycleRunning = true;
+        BusyCycle.Begin();
+    }
+
+    private void OnRevealCompleted(object? sender, object e)
+    {
+        _revealRunning = false;
+        if (_busy && IsLoaded)
+        {
+            BeginBusyCycle();
+        }
+    }
+
+    private void OnBusyCycleCompleted(object? sender, object e)
+    {
+        _busyCycleRunning = false;
+        if (!_busy)
+        {
+            ShowIdle();
+            return;
+        }
+
+        _busyTimer.Start();
+    }
+
+    private void OnBusyTimerTick(object? sender, object e)
+    {
+        if (!_busy || !IsLoaded)
+        {
+            _busyTimer.Stop();
+            return;
+        }
+
+        BeginBusyCycle();
+    }
+
+    private void ShowIdle()
+    {
+        _busyTimer.Stop();
+        _busyCycleRunning = false;
+        _revealRunning = false;
+        BusyCycle.Stop();
+        Reveal.Stop();
+        Still.Opacity = 1;
+        Motion.Opacity = 0;
+    }
+
+    private static bool AnimationsEnabled()
+    {
+#if HAS_UNO
+        return true;
+#else
+        return new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
+#endif
     }
 
     private async Task ApplyThemeAsync()

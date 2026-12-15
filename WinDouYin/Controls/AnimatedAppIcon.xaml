@@ -50,6 +50,98 @@
                 </EasingDoubleKeyFrame>
             </DoubleAnimationUsingKeyFrames>
         </Storyboard>
+        <Storyboard x:Name="BusyCycle" FillBehavior="Stop">
+            <DoubleAnimationUsingKeyFrames Storyboard.TargetName="HeadOrbit"
+                                           Storyboard.TargetProperty="StrokeDashOffset"
+                                           EnableDependentAnimation="True">
+                <LinearDoubleKeyFrame KeyTime="0:0:0" Value="0" />
+                <EasingDoubleKeyFrame KeyTime="0:0:0.32" Value="-3.1415927">
+                    <EasingDoubleKeyFrame.EasingFunction>
+                        <CubicEase EasingMode="EaseInOut" />
+                    </EasingDoubleKeyFrame.EasingFunction>
+                </EasingDoubleKeyFrame>
+                <DiscreteDoubleKeyFrame KeyTime="0:0:1.10" Value="3.1415927" />
+                <EasingDoubleKeyFrame KeyTime="0:0:1.66" Value="0">
+                    <EasingDoubleKeyFrame.EasingFunction>
+                        <CubicEase EasingMode="EaseInOut" />
+                    </EasingDoubleKeyFrame.EasingFunction>
+                </EasingDoubleKeyFrame>
+                <DiscreteDoubleKeyFrame KeyTime="0:0:2.56" Value="0" />
+            </DoubleAnimationUsingKeyFrames>
+            <DoubleAnimationUsingKeyFrames Storyboard.TargetName="HeadOrbit"
+                                           Storyboard.TargetProperty="Opacity">
+                <DiscreteDoubleKeyFrame KeyTime="0:0:0" Value="1" />
+                <DiscreteDoubleKeyFrame KeyTime="0:0:0.32" Value="0" />
+                <DiscreteDoubleKeyFrame KeyTime="0:0:1.10" Value="1" />
+                <DiscreteDoubleKeyFrame KeyTime="0:0:2.56" Value="1" />
+            </DoubleAnimationUsingKeyFrames>
+            <DoubleAnimationUsingKeyFrames Storyboard.TargetName="HeadInk"
+                                           Storyboard.TargetProperty="X"
+                                           EnableDependentAnimation="True">
+                <LinearDoubleKeyFrame KeyTime="0:0:0" Value="0" />
+                <DiscreteDoubleKeyFrame KeyTime="0:0:0.33" Value="-36" />
+                <DiscreteDoubleKeyFrame KeyTime="0:0:1.38" Value="-36" />
+                <EasingDoubleKeyFrame KeyTime="0:0:1.52" Value="0">
+                    <EasingDoubleKeyFrame.EasingFunction>
+                        <SineEase EasingMode="EaseOut" />
+                    </EasingDoubleKeyFrame.EasingFunction>
+                </EasingDoubleKeyFrame>
+                <DiscreteDoubleKeyFrame KeyTime="0:0:2.56" Value="0" />
+            </DoubleAnimationUsingKeyFrames>
+            <DoubleAnimationUsingKeyFrames Storyboard.TargetName="StemStroke"
+                                           Storyboard.TargetProperty="StrokeDashOffset"
+                                           EnableDependentAnimation="True">
+                <LinearDoubleKeyFrame KeyTime="0:0:0" Value="0" />
+                <EasingDoubleKeyFrame KeyTime="0:0:0.72" Value="-3.3410536">
+                    <EasingDoubleKeyFrame.EasingFunction>
+                        <CubicEase EasingMode="EaseInOut" />
+                    </EasingDoubleKeyFrame.EasingFunction>
+                </EasingDoubleKeyFrame>
+                <DiscreteDoubleKeyFrame KeyTime="0:0:1.66" Value="3.3410536" />
+                <EasingDoubleKeyFrame KeyTime="0:0:2.06" Value="0">
+                    <EasingDoubleKeyFrame.EasingFunction>
+                        <CubicEase EasingMode="EaseInOut" />
+                    </EasingDoubleKeyFrame.EasingFunction>
+                </EasingDoubleKeyFrame>
+                <DiscreteDoubleKeyFrame KeyTime="0:0:2.56" Value="0" />
+            </DoubleAnimationUsingKeyFrames>
+            <DoubleAnimationUsingKeyFrames Storyboard.TargetName="StemStroke"
+                                           Storyboard.TargetProperty="Opacity">
+                <LinearDoubleKeyFrame KeyTime="0:0:0" Value="1" />
+                <DiscreteDoubleKeyFrame KeyTime="0:0:0.70" Value="1" />
+                <LinearDoubleKeyFrame KeyTime="0:0:0.74" Value="0" />
+                <DiscreteDoubleKeyFrame KeyTime="0:0:1.68" Value="0" />
+                <LinearDoubleKeyFrame KeyTime="0:0:1.72" Value="1" />
+                <DiscreteDoubleKeyFrame KeyTime="0:0:2.56" Value="1" />
+            </DoubleAnimationUsingKeyFrames>
+            <DoubleAnimationUsingKeyFrames Storyboard.TargetName="TailSlide"
+                                           Storyboard.TargetProperty="X"
+                                           EnableDependentAnimation="True">
+                <LinearDoubleKeyFrame KeyTime="0:0:0" Value="0" />
+                <DiscreteDoubleKeyFrame KeyTime="0:0:0.72" Value="0" />
+                <EasingDoubleKeyFrame KeyTime="0:0:0.88" Value="98">
+                    <EasingDoubleKeyFrame.EasingFunction>
+                        <CubicEase EasingMode="EaseIn" />
+                    </EasingDoubleKeyFrame.EasingFunction>
+                </EasingDoubleKeyFrame>
+                <DiscreteDoubleKeyFrame KeyTime="0:0:2.06" Value="-98" />
+                <EasingDoubleKeyFrame KeyTime="0:0:2.36" Value="0">
+                    <EasingDoubleKeyFrame.EasingFunction>
+                        <CubicEase EasingMode="EaseOut" />
+                    </EasingDoubleKeyFrame.EasingFunction>
+                </EasingDoubleKeyFrame>
+                <DiscreteDoubleKeyFrame KeyTime="0:0:2.56" Value="0" />
+            </DoubleAnimationUsingKeyFrames>
+            <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Tail"
+                                           Storyboard.TargetProperty="Opacity">
+                <LinearDoubleKeyFrame KeyTime="0:0:0" Value="1" />
+                <DiscreteDoubleKeyFrame KeyTime="0:0:0.88" Value="1" />
+                <LinearDoubleKeyFrame KeyTime="0:0:0.92" Value="0" />
+                <DiscreteDoubleKeyFrame KeyTime="0:0:2.06" Value="0" />
+                <LinearDoubleKeyFrame KeyTime="0:0:2.10" Value="1" />
+                <DiscreteDoubleKeyFrame KeyTime="0:0:2.56" Value="1" />
+            </DoubleAnimationUsingKeyFrames>
+        </Storyboard>
     </UserControl.Resources>
 
     <Grid>
@@ -57,7 +149,7 @@
         <Viewbox x:Name="Motion" Opacity="0">
             <Canvas Width="256" Height="256">
                 <Path x:Name="HeadOrbit" Style="{StaticResource RoundStroke}" StrokeThickness="72"
-                      StrokeDashArray="3.1415927,3.1415927" StrokeDashOffset="3.1415927"
+                      StrokeDashArray="3.1415927,3.1415927" StrokeDashOffset="0"
                       Data="M 88,208 A 36,36 0 0,0 124,172 A 36,36 0 0,0 88,136 A 36,36 0 0,0 52,172 A 36,36 0 0,0 88,208">
                     <Path.Stroke>
                         <ImageBrush x:Name="HeadBrush" ImageSource="ms-appx:///Assets/NoteHead.png" Stretch="None"
@@ -66,7 +158,7 @@
                                 <ScaleTransform ScaleX="0.5" ScaleY="0.5" CenterY="1" />
                             </ImageBrush.RelativeTransform>
                             <ImageBrush.Transform>
-                                <TranslateTransform x:Name="HeadInk" X="-36" />
+                                <TranslateTransform x:Name="HeadInk" X="0" />
                             </ImageBrush.Transform>
                         </ImageBrush>
                     </Path.Stroke>
@@ -75,14 +167,14 @@
                     <Grid.Clip>
                         <RectangleGeometry Rect="0,0,98,56" />
                     </Grid.Clip>
-                    <Image x:Name="Tail" Source="ms-appx:///Assets/NoteTail.png" Opacity="0">
+                    <Image x:Name="Tail" Source="ms-appx:///Assets/NoteTail.png" Opacity="1">
                         <Image.RenderTransform>
-                            <TranslateTransform x:Name="TailSlide" X="-98" />
+                            <TranslateTransform x:Name="TailSlide" X="0" />
                         </Image.RenderTransform>
                     </Image>
                 </Grid>
-                <Path x:Name="StemStroke" Style="{StaticResource RoundStroke}" Opacity="0"
-                      StrokeThickness="64" StrokeDashArray="3.3410536,4" StrokeDashOffset="3.3410536"
+                <Path x:Name="StemStroke" Style="{StaticResource RoundStroke}" Opacity="1"
+                      StrokeThickness="64" StrokeDashArray="3.3410536,4" StrokeDashOffset="0"
                       Data="M 88,219 A 47,47 0 0,0 135,172 V 32">
                     <Path.Clip>
                         <RectangleGeometry Rect="32,12,128,232" />
