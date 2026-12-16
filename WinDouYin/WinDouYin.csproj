@@ -412,7 +412,7 @@
           stale windouyin_player.dll just because the C# project was up to date.
         -->
         <Target Name="BuildRustPlayer" BeforeTargets="Build"
-                Condition="'$(Configuration)' == 'Debug' and '$(WDYRustAutoBuild)' != 'false' and Exists('$(MSBuildProjectDirectory)/../rust/Cargo.toml')">
+                Condition="'$(Configuration)' == 'Debug' and '$(WDYRustAutoBuild)' != 'false' and Exists('$(MSBuildProjectDirectory)/../rust/Cargo.toml') and !Exists('$(MSBuildProjectDirectory)/../cpp/build/windouyin_player.dll')">
           <Exec Command="&quot;$(USERPROFILE)/.cargo/bin/cargo.exe&quot; build"
                 WorkingDirectory="$(MSBuildProjectDirectory)/../rust"
                 StandardOutputImportance="Low"
@@ -420,7 +420,7 @@
         </Target>
 
         <Target Name="CopyRustPlayer" AfterTargets="Build"
-                Condition="Exists('$(MSBuildProjectDirectory)/../rust/target/debug/windouyin_player.dll')">
+                Condition="Exists('$(MSBuildProjectDirectory)/../rust/target/debug/windouyin_player.dll') and !Exists('$(MSBuildProjectDirectory)/../cpp/build/windouyin_player.dll')">
           <Copy SourceFiles="$(MSBuildProjectDirectory)/../rust/target/debug/windouyin_player.dll"
                 DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
           <Copy SourceFiles="$(MSBuildProjectDirectory)/../rust/target/debug/windouyin_player.pdb"
@@ -428,6 +428,13 @@
                 Condition="Exists('$(MSBuildProjectDirectory)/../rust/target/debug/windouyin_player.pdb')" />
         </Target>
 
+        <!-- C++ player port: when cpp/build/windouyin_player.dll exists it takes
+             precedence over the Rust cdylib (skips cargo build + Rust copy). -->
+        <Target Name="CopyCppPlayer" AfterTargets="Build"
+                Condition="Exists('$(MSBuildProjectDirectory)/../cpp/build/windouyin_player.dll')">
+          <Copy SourceFiles="$(MSBuildProjectDirectory)/../cpp/build/windouyin_player.dll"
+                DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+        </Target>
         <!-- P4.5b: 有已构建的 C++ NVDEC worker 时随应用输出；源文件由 tools/nvdec-worker/build.bat 生成。 -->
         <Target Name="CopyB2LiteNvdecWorker" AfterTargets="Build"
                 Condition="Exists('$(MSBuildProjectDirectory)/../tools/nvdec-worker/b2_lite_nvdec_worker.exe')">
