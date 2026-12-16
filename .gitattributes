@@ -64,3 +64,9 @@
 
 # bash 脚本在 Windows 上必须保持 LF（CRLF 会让 shebang 变成 "bash"）
 *.sh text eol=lf
+
+# 原生运行库：显式声明 binary，避免行尾归一化/文本 diff 进入
+WinDouYin.Mpv/native/win-x64/*.dll binary
+WinDouYin.Mpv/native/win-x64/*.lib binary
+WinDouYin.Mpv/native/linux-x64/*.so* binary
+native/ffmpeg/win-x64/*.dll binary

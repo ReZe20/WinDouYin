@@ -297,6 +297,12 @@ public sealed partial class D3d11MaxCropService : IDisposable
         {
             return env;
         }
+        // 随包副本：WinDouYin.csproj 把 native/ffmpeg/win-x64 拷到输出根下的 ffmpeg/
+        string bundled = Path.Combine(AppContext.BaseDirectory, "ffmpeg");
+        if (File.Exists(Path.Combine(bundled, "avformat-62.dll")))
+        {
+            return bundled;
+        }
         string native = Path.Combine(AppContext.BaseDirectory, "runtimes", "win-x64", "native");
         if (File.Exists(Path.Combine(native, "avformat-62.dll")))
         {
@@ -305,10 +311,16 @@ public sealed partial class D3d11MaxCropService : IDisposable
         DirectoryInfo? dir = new(AppContext.BaseDirectory);
         for (int i = 0; i < 8 && dir is not null; i++, dir = dir.Parent)
         {
-            string candidate = Path.Combine(dir.FullName, "WinDouYin.Mpv", "native", "win-x64");
-            if (File.Exists(Path.Combine(candidate, "avformat-62.dll")))
+            // 开发树：<repo>/native/ffmpeg/win-x64；旧的 WinDouYin.Mpv 位置留作回退
+            string repoTree = Path.Combine(dir.FullName, "native", "ffmpeg", "win-x64");
+            if (File.Exists(Path.Combine(repoTree, "avformat-62.dll")))
             {
-                return candidate;
+                return repoTree;
+            }
+            string legacy = Path.Combine(dir.FullName, "WinDouYin.Mpv", "native", "win-x64");
+            if (File.Exists(Path.Combine(legacy, "avformat-62.dll")))
+            {
+                return legacy;
             }
         }
         return null;

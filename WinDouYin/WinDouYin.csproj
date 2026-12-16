@@ -179,16 +179,11 @@
     <!-- 手机刷脸验证的二维码：纯托管 QR 编码，不引原生负载；只把 aweme:// 深链画成 PNG 给 Image。 -->
     <PackageReference Include="QRCoder" Version="1.6.0" />
     <!--
-      M3 迁移档：libmpv 播放核（WDY_PLAYBACK_BACKEND=mpv）。多 RID 包，内含托管封装与
-      runtimes/win-x64|linux-x64 原生库；原生二进制不进 git，哈希见包里 build/manifest.json。
-      包版本与 mpv 版本解耦：改绑定/native 构建就发新包，不覆盖旧版本。
+      2026-12-16：mpv 后端于 12-09 清退后应用对 WinDouYin.Mpv 零引用，FFmpeg 运行时也已挪到
+      native/ffmpeg（见下面 ItemGroup），这枚 PackageReference 随之摘掉——不再把 libmpv 与
+      旧 FFmpeg 副本拖进输出目录。WinDouYin.Mpv 工程与清单仍留作 mpv 侧存档。
     -->
-    <PackageReference Include="WinDouYin.Mpv" Version="0.1.0-preview.22" />
-    <!--
-      mpv 的 ANGLE 出口要自己建 D3D11 设备、纹理与交换链（MpvAnglePresenter）：
-      libmpv 把 D3D11 纹理交给 ANGLE/EGL，托管侧必须能拿到 ID3D11Device/IDXGISwapChain。
-      Vortice 是纯托管 COM 绑定（无原生负载），只服务这一条链。
-    -->
+    <!-- Vortice：GpuCropEngine 的 D3D11 设备/映射读回用（纯托管 COM 绑定，无原生负载）。 -->
     <PackageReference Include="Vortice.Direct3D11" Version="3.8.2" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" />
     <!-- 动图（GIF / 动画 WebP）用 SkiaSharp 的 SKCodec 流式解码，避免 WIC 每帧
@@ -205,6 +200,19 @@
       瘦身不走依赖图这条路，改由下面的 TrimUnshippedPayload 在发布阶段摘文件。
     -->
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.5.1" />
+  </ItemGroup>
+
+  <!--
+    FFmpeg 运行时（2026-12-16 起）：从 <repo>/native/ffmpeg/win-x64 拷到输出根的 ffmpeg/，
+    不再跟随 WinDouYin.Mpv 包。B2 黑边检测 / D3D11 最大裁剪（C#）与 windouyin_player.dll（C++）
+    都按这个目录找 avformat/avcodec/avutil/swresample/swscale，搜索顺序见
+    FindFfmpegDir（B2LiteShadowService / D3d11MaxCropService）与 Ffmpeg::discover_directory。
+  -->
+  <ItemGroup>
+    <Content Include="..\native\ffmpeg\win-x64\*.dll"
+             Link="ffmpeg\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!--
