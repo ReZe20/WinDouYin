@@ -79,7 +79,7 @@
             HorizontalAlignment="Center"
             Spacing="10"
             Visibility="{x:Bind Passport.ShowNativeForm, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
-            <TextBlock x:Uid="LoginPanel_Title"
+            <TextBlock x:Name="PanelTitle" x:Uid="LoginPanel_Title"
                        HorizontalAlignment="Center" />
 
             <!-- 验证码被退回：顶部只留一句书面提示，六格内容保留并由控件标红 -->
@@ -93,6 +93,7 @@
 
             <!-- 二维码/转圈：码只在这块画，尺寸固定，换码时布局不跳 -->
             <Grid
+                x:Name="QrBlock"
                 Width="260"
                 Height="260"
                 HorizontalAlignment="Center"
@@ -465,25 +466,28 @@
                     IsEnabled="{x:Bind Passport.CanResend, Mode=OneWay}" />
             </StackPanel>
 
-            <StackPanel
-                Orientation="Horizontal"
-                Spacing="8"
-                HorizontalAlignment="Center"
-                Visibility="{x:Bind Passport.ShowFooterActions, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
-                <Button
-                    Content="{x:Bind Passport.ReloadLabel, Mode=OneWay}"
-                    Click="OnReload"
-                    IsEnabled="{x:Bind Passport.CanRetry, Mode=OneWay}" />
-                <Button
-                    x:Uid="LoginPanel_Close"
-                    Click="OnClose" />
-            </StackPanel>
+            <StackPanel x:Name="FooterActions" Spacing="10" HorizontalAlignment="Center">
+                <StackPanel
+                    Orientation="Horizontal"
+                    Spacing="8"
+                    HorizontalAlignment="Center"
+                    Visibility="{x:Bind Passport.ShowFooterActions, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                    <Button
+                        Content="{x:Bind Passport.ReloadLabel, Mode=OneWay}"
+                        Click="OnReload"
+                        IsEnabled="{x:Bind Passport.CanRetry, Mode=OneWay}" />
+                    <Button
+                        x:Name="CloseButton"
+                        x:Uid="LoginPanel_Close"
+                        Click="OnClose" />
+                </StackPanel>
 
-            <!-- 常驻入口：随时可以改用官方 WebView2 登录，不再等协议失败才亮 -->
-            <HyperlinkButton
-                x:Uid="LoginPanel_WebFallback"
-                HorizontalAlignment="Center"
-                Click="OnWebFallback" />
+                <HyperlinkButton
+                    x:Name="WebFallbackButton"
+                    x:Uid="LoginPanel_WebFallback"
+                    HorizontalAlignment="Center"
+                    Click="OnWebFallback" />
+            </StackPanel>
         </StackPanel>
 
         <!-- 验证码已通过、会话正在交割：整张登录卡只留这一圈加载指示 -->

@@ -101,7 +101,7 @@ public sealed partial class SettingsAboutPage : Page, ISettingsLocateTarget, INo
         _ => null,
     };
 
-    private void OnReplayIconClick(object sender, RoutedEventArgs e) => AboutIcon.Play();
+    private void OnReplayIconClick(object sender, RoutedEventArgs e) => AboutIcon.Replay();
 
     public SettingsAboutPage()
     {

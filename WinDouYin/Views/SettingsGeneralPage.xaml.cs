@@ -24,6 +24,7 @@ public sealed partial class SettingsGeneralPage : Page, ISettingsLocateTarget
     FrameworkElement? ISettingsLocateTarget.FindLocateTarget(string key) => key switch
     {
         "startup-page" => StartupPageCard,
+        "onboarding" => OnboardingCard,
         "theme" => ThemeHost,
         "theme-accent" => ThemeAccentCard,
         "tray-enabled" => TrayEnabledCard,
@@ -53,6 +54,7 @@ public sealed partial class SettingsGeneralPage : Page, ISettingsLocateTarget
 #if HAS_UNO
         // Skia 档没有 Win32 通知区、HKCU Run 项与 Windows 通知中心：这几张卡按下也不会有反应，
         // 索性不摆（同快捷键页的口径）。主题色的资源覆盖同样只在 Windows 档成立，一并收起。
+        OnboardingCard.Visibility = Visibility.Collapsed;
         TrayEnabledCard.Visibility = Visibility.Collapsed;
         MessageNotificationCard.Visibility = Visibility.Collapsed;
         NotificationGroupLabel.Visibility = Visibility.Collapsed;
@@ -75,6 +77,28 @@ public sealed partial class SettingsGeneralPage : Page, ISettingsLocateTarget
         ReleaseMemoryButton.IsEnabled = false;
         MemoryReadout.Text = MemoryHost.ReleaseNow();
         _ = RestoreReleaseButtonAsync();
+    }
+
+    private async void OnRunOnboardingClick(object sender, RoutedEventArgs e)
+    {
+        if (Application.Current is not App app)
+        {
+            return;
+        }
+
+        RunOnboardingButton.IsEnabled = false;
+        try
+        {
+            await app.ShowOnboardingAsync();
+        }
+        catch (Exception ex)
+        {
+            App.Log("打开初始化向导失败：" + ex.Message);
+        }
+        finally
+        {
+            RunOnboardingButton.IsEnabled = true;
+        }
     }
 
     /// <summary>

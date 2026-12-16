@@ -50,6 +50,10 @@ public static class AppThemes
         _ => ElementTheme.Default,
     };
 
+    public static ElementTheme Resolve(string tag) => tag == "Default"
+        ? Service.SystemThemeService.Current ?? ElementTheme.Default
+        : ToElementTheme(tag);
+
     /// <summary>应用级主题：「跟随系统」回 <see langword="null"/>＝不覆写。这一枚只在窗口建起来之前写一次。</summary>
     public static ApplicationTheme? ToApplicationTheme(string? tag) => tag switch
     {

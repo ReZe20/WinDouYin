@@ -17,6 +17,9 @@ namespace WinDouYin
     public partial class App : Application
     {
         private Window? _window;
+#if !HAS_UNO
+        private OnboardingWindow? _onboardingWindow;
+#endif
 
         /// <summary>
         /// 当前 App 实例，托管侧自己留的一枚。
@@ -202,10 +205,22 @@ namespace WinDouYin
         {
             if (Shell?.Content is FrameworkElement root)
             {
-                root.RequestedTheme = AppThemes.ToElementTheme(tag);
+                ElementTheme theme = AppThemes.Resolve(tag);
+                root.RequestedTheme = theme;
+#if !HAS_UNO
+                if (SecondaryOnboardingRoot is { } wizardRoot)
+                {
+                    wizardRoot.RequestedTheme = theme;
+                }
+#endif
                 Log("主题已应用 " + tag);
             }
         }
+
+#if !HAS_UNO
+        internal static FrameworkElement? SecondaryOnboardingRoot =>
+            _instance?._onboardingWindow is { } wizard && wizard != Shell ? wizard.Content as FrameworkElement : null;
+#endif
 
         /// <summary>当下该给弹层哪一档：读主窗根元素那枚（用户可能刚在设置里换过，应用级只管启动那一刻）。</summary>
         public static ElementTheme GetPopupTheme() =>
@@ -327,8 +342,7 @@ namespace WinDouYin
             {
                 Exception ex = e.Exception;
                 // 「不支持此接口 / 未实现」(E_NOINTERFACE / E_NOTIMPL) 在 WinUI 3 里多半是 XAML 框架
-                // 对托管控件做 QI 失败，原先这钩子只记三种托管异常，日志里连一行都留不下，只能靠
-                // 用户在 VS 异常窗口手抄 Message。只放行这两个 HRESULT，其余 COM 异常太杂不放，免得刷屏。
+                // 对托管控件做 QI 失败；只放行这两个 HRESULT，其余 COM 异常太杂不放，免得刷屏。
                 bool qiFailure = ex is System.Runtime.InteropServices.COMException com
                     && unchecked((uint)com.HResult) is 0x80004001 or 0x80004002;
                 if (ex is ObjectDisposedException or NullReferenceException or InvalidOperationException
@@ -434,11 +448,31 @@ namespace WinDouYin
                                     return;
                                 }
 
+#if !HAS_UNO
+                OnboardingWindow? onboardingWindow = null;
+                if (ViewModel.RequiresOnboarding)
+                {
+                    onboardingWindow = new OnboardingWindow(ViewModel, rerun: false);
+                    _onboardingWindow = onboardingWindow;
+                    _window = onboardingWindow;
+                    SetWindowIcon(onboardingWindow);
+                    onboardingWindow.Activate();
+                    Log("OnboardingWindow 已打开");
+                    if (!await onboardingWindow.WaitForResultAsync())
+                    {
+                        _onboardingWindow = null;
+                        Log("OnboardingWindow 被关闭，本次不进入主窗");
+                        Application.Current.Exit();
+                        return;
+                    }
+                }
+#endif
+
                 var mainWindow = new MainWindow();
                 _window = mainWindow;
 #if !HAS_UNO
                 SetWindowIcon(_window);
-                bool startInTray = argv.Contains(StartupRegistration.TrayArgument, StringComparer.Ordinal)
+                bool startInTray = onboardingWindow is null && argv.Contains(StartupRegistration.TrayArgument, StringComparer.Ordinal)
                     && ViewModel.AppSettingsVM.TrayEnabled;
                 if (!startInTray && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
 #endif
@@ -456,6 +490,14 @@ namespace WinDouYin
                 Log("Activate 已调");
 
 #if !HAS_UNO
+                if (onboardingWindow is not null)
+                {
+                    onboardingWindow.CloseAfterHandoff();
+                    _onboardingWindow = null;
+                    onboardingWindow = null;
+                    Log("OnboardingWindow 已交接");
+                }
+
                 // 系统通知要在 UI 线程上注册（激活回调要借这条 DispatcherQueue 切回来），
                 // 也得等主窗构造完，通知被点时才有窗口可唤醒。webprobe 那一支提前 return，不注册。
                 DesktopNotificationService.Initialize();
@@ -477,6 +519,10 @@ namespace WinDouYin
                 // 标题区「跟随系统」要独立读 Windows 真实明暗（不受应用钉死的那档影响），
                 // 变化走主窗 WM_SETTINGCHANGE；subclass 必须在窗口建好后挂。Uno 档这里是空实现。
                 SystemThemeService.Attach(_window);
+                SystemThemeService.Changed += () =>
+                {
+                    if (Settings.EffectiveTheme == "Default") ApplyTheme();
+                };
 
                 // 收藏夹在登录态就绪后立刻预取，悬停面板直接用缓存（读失败不影响首屏）
                 if (ViewModel.LoginVM.IsLoggedIn)
@@ -507,6 +553,36 @@ namespace WinDouYin
             {
                 Log("启动抛异常：" + ex);
             }
+        }
+
+        /// <summary>设置页「重新运行初始化向导」入口：不重置任何现有设置，改完或取消后回到原窗口。</summary>
+        public async Task ShowOnboardingAsync()
+        {
+#if !HAS_UNO
+            if (_onboardingWindow is not null)
+            {
+                _onboardingWindow.Activate();
+                return;
+            }
+
+            if (_window is null)
+            {
+                return;
+            }
+
+            var window = new OnboardingWindow(ViewModel, rerun: true);
+            _onboardingWindow = window;
+            SetWindowIcon(window);
+            window.Activate();
+            Log("OnboardingWindow 重新打开");
+            if (await window.WaitForResultAsync())
+            {
+                window.CloseAfterHandoff();
+            }
+            _onboardingWindow = null;
+#else
+            await Task.CompletedTask;
+#endif
         }
 
         private static int _layoutLogged;

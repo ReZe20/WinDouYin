@@ -10,6 +10,14 @@ public class AppSettings
     /// <summary>配置结构版本号，破坏性变更时递增并在迁移里补步骤。</summary>
     public int Version { get; set; } = 1;
 
+    /// <summary>
+    /// 首次使用向导已完成的版本；null 只表示旧版配置文件缺这一格，读取时按老用户迁移为当前版本。
+    /// 向导完成或跳过后写入 <see cref="CurrentOnboardingVersion"/>；用户直接关闭向导窗口不写。
+    /// </summary>
+    public const int CurrentOnboardingVersion = 1;
+
+    public int? OnboardingVersion { get; set; }
+
     /// <summary>启动页面 Tag，取值见 <see cref="AppPages.StartupChoices"/>。默认进推荐流。</summary>
     public string StartupPage { get; set; } = "ForYou";
 

@@ -38,6 +38,12 @@ public partial class SettingsViewModel : ObservableObject
     /// 面板没开也要有数；面板那一头只是用同一份。</summary>
     public MessagesViewModel MessagesVM { get; } = new();
 
+    /// <summary>这个安装已完成的首次向导版本；由 settings.json 单独保存，不混进 AppSettingsVM/预设。</summary>
+    public int OnboardingVersion { get; private set; }
+
+    /// <summary>是否需要自动进入首次向导：只认版本标记，不认 settings.json 是否存在（本类会先写默认文件）。</summary>
+    public bool RequiresOnboarding => OnboardingVersion < AppSettings.CurrentOnboardingVersion;
+
     /// <summary>
     /// 设置页里那枚"添加账号"喊宿主开登录面板（MCP 接入记录的账号菜单用）。
     /// 页面只报事件、不认识窗口：与标题栏头像格 <c>AddAccountRequested</c> 同一扇门、同一个处理器。
@@ -107,6 +113,7 @@ public partial class SettingsViewModel : ObservableObject
 
         _isBatchUpdating = true;
         _settings = await _configService.LoadAsync();
+        OnboardingVersion = _settings.OnboardingVersion ?? 0;
         await LoadPresetsAsync();
         ApplySettingsToViewModels();
         _isBatchUpdating = false;
@@ -147,19 +154,7 @@ public partial class SettingsViewModel : ObservableObject
                 return;
             }
 
-            await _saveSemaphore.WaitAsync();
-            try
-            {
-                AppSettingsVM.SaveTo(_settings);
-                await _configService.SaveAsync(_settings);
-            }
-            finally
-            {
-                _saveSemaphore.Release();
-            }
-
-            // 当前选中的是自定义配置时，同一拍把它的快照也刷掉
-            await PersistActiveCustomPresetAsync();
+            await PersistSettingsAsync(completeOnboarding: false);
         }
         finally
         {
@@ -172,19 +167,35 @@ public partial class SettingsViewModel : ObservableObject
     /// 等不到 <see cref="SaveAsync"/> 的 500ms 防抖。这里取消待写、跳过延时，把当前 VM 值
     /// 直接写回模型并落盘；与防抖那笔共用同一把信号量，不会两笔对着同一个文件写。
     /// </summary>
-    public async Task FlushAsync()
+    public Task<bool> FlushAsync(bool completeOnboarding = false)
     {
         if (_isBatchUpdating)
         {
-            return;
+            return Task.FromResult(false);
         }
 
         _saveCts?.Cancel();
+        return PersistSettingsAsync(completeOnboarding);
+    }
+
+    private async Task<bool> PersistSettingsAsync(bool completeOnboarding)
+    {
         await _saveSemaphore.WaitAsync();
         try
         {
-            AppSettingsVM.SaveTo(_settings);
-            await _configService.SaveAsync(_settings);
+            var snapshot = _settings;
+            AppSettingsVM.SaveTo(snapshot);
+            int version = completeOnboarding ? AppSettings.CurrentOnboardingVersion : OnboardingVersion;
+            snapshot.OnboardingVersion = version;
+            if (!await _configService.SaveAsync(snapshot))
+            {
+                snapshot.OnboardingVersion = OnboardingVersion;
+                return false;
+            }
+
+            OnboardingVersion = version;
+            await PersistActiveCustomPresetAsync();
+            return true;
         }
         finally
         {
