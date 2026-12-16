@@ -1185,6 +1185,11 @@ public sealed partial class MfStageControl : UserControl
 
         MfLog.Open();
 
+        // 设置页改超分/解码显卡要立即生效：不能等本页 Loaded——缓存页切到设置页
+        // 期间是 Unloaded 的，原先 Loaded 订阅会被解掉，改动就落不下来（实测：
+        // settings.json 已变但运行中的播放器从没收到 SetSuperResolution / 重开）。
+        AppSettings().PropertyChanged += OnSoundSettingsChanged;
+
         // 启动时先按设置定一次模式（XAML 装载期间就要有正确状态）；
         // 运行期改开关由 ApplyDecodingMode 负责热切换。
         _player.SetMode(!AppSettings().UseHardwareDecoding);
@@ -1205,7 +1210,6 @@ public sealed partial class MfStageControl : UserControl
         // 挂/解随本控件 Loaded/Unloaded 成对走——页面实例不常驻，别给设置 VM 拉常驻引用
         Loaded += (_, _) =>
         {
-            AppSettings().PropertyChanged += OnSoundSettingsChanged;
             // 切页签回来只是把软帧出口接回；模式没变就不必重开正在播的流
             ApplyDecodingMode(reloadOnChange: false);
             // 设置页里可能改过解码显卡：回台时补一次，换了显卡才重开当前流。
@@ -1222,7 +1226,7 @@ public sealed partial class MfStageControl : UserControl
         };
         Unloaded += (_, _) =>
         {
-            AppSettings().PropertyChanged -= OnSoundSettingsChanged;
+            // 订阅保留（构造时挂上）：设置页改动要能实时落到后台的舞台上。
             _player.AttachAngleSink(null);
         };
 
@@ -1711,6 +1715,7 @@ public sealed partial class MfStageControl : UserControl
         ReportPlayProgress(ItemId, force: true);
 
         _tornDown = true;
+        AppSettings().PropertyChanged -= OnSoundSettingsChanged;
         SyncCenterPlay();
         _pendingLoad = string.Empty;
         _preloadUrl = string.Empty;

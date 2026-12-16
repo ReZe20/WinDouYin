@@ -418,7 +418,10 @@ public sealed partial class NativePlayer : IDisposable
         IntPtr buffer = Marshal.AllocHGlobal(needed + 1);
         try
         {
-            NativePlayerApi.wdy_player_last_error(_handle, buffer, (UIntPtr)(uint)needed);
+            // last_error's `length` is the buffer capacity (including room for
+            // the NUL). Pass needed+1, not needed, or the native side copies
+            // only needed-1 bytes and drops the last character.
+            NativePlayerApi.wdy_player_last_error(_handle, buffer, (UIntPtr)(uint)(needed + 1));
             return Marshal.PtrToStringUTF8(buffer) ?? string.Empty;
         }
         finally
