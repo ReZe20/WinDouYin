@@ -139,6 +139,21 @@
   <data name="Settings_StartupPage.Description" xml:space="preserve">
     <value>程序启动时打开的页面。</value>
   </data>
+  <data name="Settings_Onboarding.Header" xml:space="preserve">
+    <value>初始化向导</value>
+  </data>
+  <data name="Settings_Onboarding.Description" xml:space="preserve">
+    <value>重新选择主题、播放体验、隐私与登录方式；不会重置其他设置。</value>
+  </data>
+  <data name="Settings_OnboardingRun.Content" xml:space="preserve">
+    <value>重新运行</value>
+  </data>
+  <data name="Onboarding_WebLogin" xml:space="preserve">
+    <value>使用网页登录</value>
+  </data>
+  <data name="Onboarding_SaveError.Message" xml:space="preserve">
+    <value>无法保存设置。请检查磁盘空间和配置文件的读写权限，然后重试。</value>
+  </data>
   <data name="Settings_Theme.Header" xml:space="preserve">
     <value>应用主题</value>
   </data>

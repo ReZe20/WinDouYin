@@ -56,6 +56,15 @@ public sealed partial class LoginPanel : UserControl
         Loaded += OnLoaded;
     }
 
+    internal void UseInlineLayout()
+    {
+        PanelTitle.Visibility = Visibility.Collapsed;
+        CloseButton.Visibility = Visibility.Collapsed;
+        FooterActions.Orientation = Orientation.Horizontal;
+        QrBlock.Width = QrBlock.Height = 224;
+        WebFallbackButton.Content = Strings.Get("Onboarding_WebLogin");
+    }
+
     /// <summary>
     /// 登录面板的 Restart 早于 ContentDialog.ShowAsync；此时 WebView2 还没有 XamlRoot，
     /// 起内核会直接失败。把"第一趟"押到 Loaded 之后，后续开合时面板已在树上，立即开始。

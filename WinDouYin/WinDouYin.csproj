@@ -194,7 +194,9 @@
     <!-- 动图（GIF / 动画 WebP）用 SkiaSharp 的 SKCodec 流式解码，避免 WIC 每帧
          BitmapFrame/SoftwareBitmap 的 RCW 与 GC；SKXamlCanvas 负责 CPU 光栅上屏。
          版本与 WE Tool 已实测的那条链保持一致。 -->
+    <EmbeddedResource Include="Shell\Welcome.wdanim" LogicalName="Welcome.wdanim" />
     <PackageReference Include="SkiaSharp" Version="4.151.1" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.151.1" />
     <PackageReference Include="SkiaSharp.Views.WinUI" Version="4.151.1" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2705" />
     <!--

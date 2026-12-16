@@ -8,7 +8,7 @@ namespace WinDouYin.Service;
 public interface IConfigService
 {
     Task<AppSettings> LoadAsync();
-    Task SaveAsync(AppSettings settings);
+    Task<bool> SaveAsync(AppSettings settings);
 }
 
 /// <summary>
@@ -21,6 +21,7 @@ public sealed class ConfigService : IConfigService
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin");
 
     private static readonly string FilePath = Path.Combine(FolderPath, "settings.json");
+    private bool _loadFailed;
 
     /// <summary>
     /// 启动前那一读：只为把主题赶在窗口建起来之前定下来——应用级主题运行期写会抛
@@ -85,36 +86,51 @@ public sealed class ConfigService : IConfigService
         }
     }
 
-    public async Task<AppSettings> LoadAsync()
+    public Task<AppSettings> LoadAsync() => Task.Run(() =>
     {
+        _loadFailed = false;
         try
         {
-            if (File.Exists(FilePath))
-            {
-                var text = await File.ReadAllTextAsync(FilePath);
-                return JsonSerializer.Deserialize(text, SettingsJsonContext.Default.AppSettings) ?? new AppSettings();
-            }
+            using var stream = File.OpenRead(FilePath);
+            var settings = JsonSerializer.Deserialize(stream, SettingsJsonContext.Default.AppSettings)
+                ?? throw new JsonException();
+            settings.OnboardingVersion ??= AppSettings.CurrentOnboardingVersion;
+            return settings;
         }
-        catch
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
-            // 读不出就用默认值，不阻断启动
+            return new AppSettings { OnboardingVersion = 0 };
         }
-        return new AppSettings();
-    }
+        catch (Exception error)
+        {
+            _loadFailed = true;
+            App.Log("配置读取失败，本次运行保留原文件：" + error.GetType().Name);
+            return new AppSettings { OnboardingVersion = AppSettings.CurrentOnboardingVersion };
+        }
+    });
 
-    public async Task SaveAsync(AppSettings settings)
+    public Task<bool> SaveAsync(AppSettings settings) => Task.Run(() =>
     {
+        if (_loadFailed) return false;
+
+        string temporaryPath = Path.Combine(FolderPath, Path.GetRandomFileName());
         try
         {
             Directory.CreateDirectory(FolderPath);
-            await File.WriteAllTextAsync(FilePath,
-                JsonSerializer.Serialize(settings, SettingsJsonContext.Default.AppSettings));
+            using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, settings, SettingsJsonContext.Default.AppSettings);
+            }
+            File.Move(temporaryPath, FilePath, overwrite: true);
+            return true;
         }
-        catch
+        catch (Exception error)
         {
-            // 写盘失败不打断交互：改动在本次会话内照旧生效
+            try { File.Delete(temporaryPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            App.Log("配置写入失败：" + error.GetType().Name);
+            return false;
         }
-    }
+    });
 }
 
 [JsonSerializable(typeof(AppSettings))]

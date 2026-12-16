@@ -269,7 +269,7 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <controls:AnimatedAppIcon x:Name="TitleBarIcon" Width="24" Height="24" />
+                            <controls:VectorAppIcon x:Name="TitleBarIcon" Width="24" Height="24" />
                             <TextBlock x:Uid="Main_AppTitle" Grid.Column="1"
                                        VerticalAlignment="Center"
                                        Style="{StaticResource BodyStrongTextBlockStyle}"
@@ -679,21 +679,21 @@
             </NavigationView.MenuItemTemplate>
 
             <NavigationView.MenuItems>
-                <local:NavItem TextKey="Nav_Featured" Glyph="&#xE8E1;" Tag="Featured" />
-                <local:NavItem TextKey="Nav_ForYou" Glyph="&#xE735;" Tag="ForYou" />
-                <local:NavItem TextKey="Nav_Ai" Glyph="&#xE99A;" Tag="Ai" />
-                <local:NavItem TextKey="Nav_Following" Glyph="&#xE8FA;" Tag="Following" />
-                <local:NavItem TextKey="Nav_Friends" Glyph="&#xE716;" Tag="Friends" />
-                <local:NavItem TextKey="Nav_Live" Glyph="&#xE7F4;" Tag="Live" />
-                <local:NavItem TextKey="Nav_Series" Glyph="&#xE955;" Tag="Series" />
+                <local:NavItem TextKey="Nav_Featured" Tag="Featured" />
+                <local:NavItem TextKey="Nav_ForYou" Tag="ForYou" />
+                <local:NavItem TextKey="Nav_Ai" Tag="Ai" />
+                <local:NavItem TextKey="Nav_Following" Tag="Following" />
+                <local:NavItem TextKey="Nav_Friends" Tag="Friends" />
+                <local:NavItem TextKey="Nav_Live" Tag="Live" />
+                <local:NavItem TextKey="Nav_Series" Tag="Series" />
             </NavigationView.MenuItems>
 
             <NavigationView.FooterMenuItems>
                 <!-- 页脚只放本人入口：账号 = 登录用户的用户主页（顶部那颗头像菜单仍管登录/消息/退出）；
                      设置走这里自己摆的一枚（NavigationView 内置那枚已由 IsSettingsVisible=False 关掉，
                      省掉先前替它换模板、抠图标的 Nav.Loaded 补丁，跟其他项一样吃 NavItemTemplate）。 -->
-                <local:NavItem TextKey="Nav_Account" Glyph="&#xE8D4;" Tag="Account" />
-                <local:NavItem TextKey="Nav_Settings" Glyph="&#xE713;" Tag="Settings" />
+                <local:NavItem TextKey="Nav_Account" Tag="Account" />
+                <local:NavItem TextKey="Nav_Settings" Tag="Settings" />
             </NavigationView.FooterMenuItems>
 
             <!-- 消息面板和评论区同一套“右侧内联面板”：包住 ContentFrame，打开时整页让位，

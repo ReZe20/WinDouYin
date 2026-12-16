@@ -144,7 +144,7 @@
                             Style="{StaticResource SubtleButtonStyle}"
                             Padding="0" BorderThickness="0" HorizontalAlignment="Center"
                             Click="OnReplayIconClick">
-                        <uc:AnimatedAppIcon x:Name="AboutIcon" Width="96" Height="96" />
+                        <uc:VectorAppIcon x:Name="AboutIcon" Width="96" Height="96" />
                     </Button>
                     <TextBlock x:Uid="Settings_AboutApp"
                                Style="{StaticResource TitleTextBlockStyle}"

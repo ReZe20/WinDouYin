@@ -30,6 +30,9 @@ public static class SettingsSearchIndex
     public static readonly IReadOnlyList<SettingsSearchEntry> Entries =
     [
         new("startup-page", 0, "Settings_StartupPage/Header", "Settings_StartupPage/Description", "Settings_Program/Text"),
+#if !HAS_UNO
+        new("onboarding", 0, "Settings_Onboarding/Header", "Settings_Onboarding/Description", "Settings_Program/Text"),
+#endif
         new("theme", 0, "Settings_Theme/Header", "Settings_Theme/Description", "Settings_Program/Text"),
         new("theme-accent", 0, "Settings_ThemeAccent/Header", "Settings_ThemeAccent/Description", "Settings_Program/Text"),
         new("tray-enabled", 0, "Settings_TrayEnabled/Header", "Settings_TrayEnabled/Description", "Settings_Program/Text"),

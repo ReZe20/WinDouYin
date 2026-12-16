@@ -73,6 +73,12 @@ Windows 桌面端界面与播放：`net10.0-windows10.0.19041.0`、Windows App S
 
 设置外壳的页签顺序＝`SettingsPage.Pages` 数组下标：程序 0 / 页面 1 / 播放与缓存 2 / 快捷键 3 / MCP 4 / **关于 5**。加页签要同时动四处：`SettingsPage.xaml` 的 `SelectorBarItem`、`Pages` 数组、resw 的 `Settings_XXX.Text`、（若要可搜）`SettingsSearchIndex.Entries` 里那个 Tab 号 + 该页 `FindLocateTarget` 的 case。
 
+### 初始化向导（Windows）
+
+- 首次启动时，`App` 在创建主窗前打开 `Shell/OnboardingWindow`。向导依次展示欢迎、个性化、播放体验、隐私与本地存储、使用习惯、可选登录和摘要。点击「开始设置」立即切页，返回欢迎页时重播图标入场动画。Uno 沿用原启动流程。
+- `settings.json` 不存在时，`OnboardingVersion` 从 `0` 开始。完成或跳过并成功保存后记为 `1`。直接关闭会保存当前选项，下次启动再次显示向导。旧配置缺少此字段时视为已完成。读取失败时保留原文件，本次运行不自动打开向导或覆盖配置。
+- 「设置 → 程序 → 初始化向导 → 重新运行」沿用主窗的设置与登录状态。主题、主题色和启动页会同步更新。选择播放预设会开启视频磁盘缓存，下一步可单独关闭。自定义播放配置保留原值，除非用户选择预设。
+
 ### 关于页（`Views/SettingsAboutPage`）
 
 **单产品版式：顶部居中放大身份区 + 一叠 `SettingsCard`，不摆 `SettingsExpander`**（展开器是 WE Tool 双产品形态的骨架，这里没有第二个产品可折叠）。身份区＝96px 图标（用 `Square150x150Logo.scale-200.png`，源 300px；44 那张只有 88px，放大会虚）＋ `TitleTextBlockStyle` 程序名＋版本号；卡片内部排版照 WE Tool 的 `Views/Info.xaml`：链接芯片 `WrapPanel` + 分组小标题（`BodyStrongTextBlockStyle`）+ 致谢芯片 + 读数小卡。这类内容卡**不摆 HeaderIcon**（摆了会把整块内容往右挤），与参照一致。
@@ -90,7 +96,9 @@ Windows 桌面端界面与播放：`net10.0-windows10.0.19041.0`、Windows App S
 - 技术栈芯片（原「致谢」）：文案带版本号，取自 csproj 的 `PackageReference`（WASDK 2.5.1、Toolkit 8.2.251219、Mvvm 8.4.2、Vortice 3.8.2、WebView2 1.0.4258.31、SkiaSharp 4.151.1、QRCoder 1.6.0）；.NET 与 Uno 版本运行时取。libmpv 那枚已删——发布档 `TrimUnshippedPayload` 摘掉 libmpv-2.dll、代码走自研播放器，列着是假账；WebKitGTK 版本未锁定，写「见项目仓库」。芯片按档收起不适用项仍在 code-behind。
 - 反馈区：「提交 Issue」裸链到仓库 Issues 页；致谢与贡献者之间单独一张 `IssueTemplateCard`（照 Arke 的反馈卡布局）：两个 CheckBox（隐藏个人信息 / 附带日志，默认都勾）+ 一块只读 `TextBox`（`HorizontalAlignment=Stretch`、160–320 高，Text 走 x:Bind OneWay，勾选变化时由属性 setter 重算 + `INotifyPropertyChanged` 通知刷新）+ 下方四个按钮（复制 / 保存到下载 / 打开日志目录 / 刷新）。模板含复现步骤/预期/实际/频率四个空栏 + 环境六行 + settings.json 里十枚排障键（只读）+ 三个日志各自末尾 20 行（exception/mf/startup；`Scrub` 把用户目录/账号/计算机名换成 `%USERPROFILE%`/`<user>`/`<pc>`，口径照 Arke 的 `arke_core::scrub`），勾选「隐藏个人信息」关掉就不脱敏、勾掉「附带日志」就不读日志。贴日志内容而不是路径——别人打不开你机器上的文件，路径只暴露用户名。不做 URL 预填。仓库侧模板在 `.public/.github/ISSUE_TEMPLATE/bug-report.md`，由 `split/Publish-Open.ps1` 放行到公开仓。
 - 许可（Apache-2.0 全文）与第三方声明嵌在 resw 的 `Settings_AboutLicenseText` / `Settings_AboutThirdPartyText`，离线弹 `ContentDialog`（Consolas 12、可选中、`MaxHeight=400`，照 WE Tool 的 `ShowTextFileDialogAsync`）。**第三方声明的许可口径取自本机 NuGet 缓存里各包自己的 nuspec / LICENSE**，不凭记忆写：Toolkit 三枚、Vortice、SkiaSharp、QRCoder 是 MIT，FFmpeg 是 LGPL-2.1-or-later、ANGLE 是 BSD-3-Clause、Uno 是 Apache-2.0、WASDK 是 Microsoft 软件许可条款、WebView2 是 BSD 风格；LibVLC 两枚已随播放核退役删除，WebKitGTK 未取证只写"见项目仓库"。改依赖版本时这段要跟着改。
-- 程序图标源稿是 `Assets/WinDouYin.svg`，Windows 可执行文件、窗口和安装程序共用 `Assets/WinDouYin.ico`。标题栏和关于页使用 `Controls/AnimatedAppIcon`，点击关于页图标可重播。标题栏那枚还兼任应用级 API 忙碌提示：`DouyinClient` 的请求持续 400 ms 以上才起播；忙碌时每轮先按笔画方向收掉完整图标，再从空白画回，轮间停留 250 ms，约 2.8 秒一轮；请求结束并空闲 250 ms 后不再续播；图片、视频分片和 WebView 请求不计入。XAML `Storyboard` 通过 `StrokeDashOffset` 逐步画出两条圆头 `Path`，没有单独的笔尖图层。音头从 6 点方向逆时针走完一周（80–640 ms，轨道半径 36、笔宽 72）；竖钩从 `(88,219)` 沿半径 47 的圆弧转到 `(135,172)`，再沿切线向上写到 `(135,32)`（640–1040 ms）。虚线长度以笔宽为单位，分别为 `π` 和 `(47π/2 + 140) / 64`。两张 2× 贴图按原比例锚定左下角；音头从 12 点走到 9 点时补偿笔画左边界的移动，保证已画出的渐变不动。水平符尾最后向右展开（1040–1340 ms）。忙碌循环先收圆（0–320 ms）、再收竖钩（320–720 ms）、最后收符尾（720–880 ms），空白停留后重新画入。结束时回到静态图，Windows 关闭动画效果时直接显示静态图。
+- 程序图标源稿是 `Assets/WinDouYin.svg`，Windows 可执行文件、窗口和安装程序共用 `Assets/WinDouYin.ico`。启动遮罩仍使用 `Controls/AnimatedAppIcon`。遮罩消失后，主窗口左上角的图标开始入场。标题栏、关于页和 Windows 初始化向导共用 `Controls/VectorAppIcon`，各自独立播放。点击关于页图标可先收笔再重画。Windows 关闭动画效果时直接显示完整图标。
+- 矢量动画的原稿在 `tools/IconBake/stroke-relay.html`。修改原稿后，在仓库根目录运行 `node tools/IconBake/bake.mjs` 重新生成 `WinDouYin/Shell/Welcome.wdanim`。运行时用 SkiaSharp 绘制嵌入的路径、渐变和逐帧遮罩。
+- 标题栏图标兼任 API 忙碌提示。`DouyinClient` 的请求持续 400 ms 以上才触发，图片、视频分片和 WebView 请求不计入。忙碌时每轮先收笔再重画，画完停留 250 ms。请求结束并空闲 250 ms 后停止续播，当前轮播完后保留完整图标。
 
 - 应用内音符跟随所在窗口的 `ActualTheme`：浅色压低青色高光，深色提亮蓝色暗部。静态图和三张动画贴图在后台按同一规则调色，每个界面线程按主题缓存；切换只换贴图，不重播、不改变笔画和透明度。任务栏、托盘与安装包仍使用原色图标。
 

@@ -49,6 +49,17 @@
                 </ComboBox>
             </controls:SettingsCard>
 
+            <!-- 重新运行首次向导：只打开独立向导窗，现有设置作为起点，不重置其他选项。 -->
+            <controls:SettingsCard x:Name="OnboardingCard"
+                                   x:Uid="Settings_Onboarding">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE8A1;" />
+                </controls:SettingsCard.HeaderIcon>
+                <Button x:Name="RunOnboardingButton"
+                        x:Uid="Settings_OnboardingRun"
+                        Click="OnRunOnboardingClick" />
+            </controls:SettingsCard>
+
             <!-- 常驻托盘：开机自动启动与关闭窗口行为都只在这项开启时有意义，收进展开区。
                  Skia 档整组由 code-behind 收起（那一档没有通知区与 Run 项）。 -->
             <controls:SettingsExpander x:Name="TrayEnabledCard"
@@ -86,73 +97,96 @@
                        Style="{StaticResource BodyStrongTextBlockStyle}"
                        Margin="4,24,0,4" />
 
-            <!-- 应用主题：照 Windows「设置 → 个性化 → 颜色 → 选择模式」的做法——
-                 非「自定义」档是一张普通 SettingsCard（没有展开箭头，见截图：浅色/深色档右侧只有下拉）；
-                 选到「自定义」才换成 SettingsExpander（右侧多出箭头），展开两项分别选应用默认主题、
-                 视频播放页标题栏主题。CommunityToolkit 的 SettingsExpander 没有隐藏箭头的公开属性
-                 （官方 API 确认只有 IsExpanded / Expanded / Collapsed，定制走 ControlTemplate），
-                 所以按档位互斥切两张卡，卡面完全一致，用户看到的就是"箭头只在自定义时出现"。
-                 两卡各有一枚下拉，分别绑 SelectedTheme / SelectedThemeExpander（同一个 Theme 的镜像）：
-                 合成一个属性时，折叠那枚对不上集合会把选中项清空回写，把刚选的档打掉。 -->
-            <Grid x:Name="ThemeHost">
-                <!-- 非自定义档：无箭头 -->
-                <controls:SettingsCard x:Name="ThemePlainCard"
+            <!-- 应用主题：与初始化向导的「应用主题」保持同一套 Expander + 预览卡结构。
+                 单选 GridView 直接绑定 ThemeOptions；切到「自定义」后，下面三张细分卡才出现。 -->
+            <controls:SettingsExpander x:Name="ThemeHost"
                                        x:Uid="Settings_Theme"
-                                       Visibility="{x:Bind ViewModel.AppSettingsVM.IsCustomTheme, Mode=OneWay, Converter={StaticResource BoolToVisibility}, ConverterParameter=Inverse}">
-                    <controls:SettingsCard.HeaderIcon>
-                        <FontIcon Glyph="&#xE790;" />
-                    </controls:SettingsCard.HeaderIcon>
-                    <ComboBox MinWidth="150"
-                              ItemsSource="{x:Bind ViewModel.AppSettingsVM.ThemeOptions}"
-                              SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedTheme, Mode=TwoWay}"
-                              ItemTemplate="{StaticResource ThemeItemTemplate}" />
-                </controls:SettingsCard>
-
-                <!-- 自定义档：有箭头、展开细分项。
-                     IsExpanded 跟 IsCustomTheme 走同一枚 OneWay 绑定：切档时经历 false→true 的变化，
-                     内部 Expander 才可靠展开（静态 True 在折叠态就应用了，变 Visible 时不会再触发）。 -->
-                <controls:SettingsExpander x:Name="ThemeCard"
-                                           x:Uid="Settings_Theme"
-                                           IsExpanded="{x:Bind ViewModel.AppSettingsVM.IsCustomTheme, Mode=OneWay}"
-                                           Visibility="{x:Bind ViewModel.AppSettingsVM.IsCustomTheme, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
-                    <controls:SettingsExpander.HeaderIcon>
-                        <FontIcon Glyph="&#xE790;" />
-                    </controls:SettingsExpander.HeaderIcon>
-                    <controls:SettingsExpander.Content>
-                        <ComboBox MinWidth="150"
+                                       IsExpanded="True">
+                <controls:SettingsExpander.HeaderIcon>
+                    <FontIcon Glyph="&#xE771;" />
+                </controls:SettingsExpander.HeaderIcon>
+                <controls:SettingsExpander.Content>
+                    <TextBlock Text="{x:Bind ViewModel.AppSettingsVM.SelectedTheme.DisplayName, Mode=OneWay}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </controls:SettingsExpander.Content>
+                <controls:SettingsExpander.Items>
+                    <controls:SettingsCard ContentAlignment="Vertical" HorizontalContentAlignment="Stretch">
+                        <GridView AutomationProperties.Name="应用主题"
+                                  SelectionMode="Single"
+                                  HorizontalAlignment="Center"
+                                  ScrollViewer.VerticalScrollMode="Disabled"
+                                  ScrollViewer.VerticalScrollBarVisibility="Disabled"
                                   ItemsSource="{x:Bind ViewModel.AppSettingsVM.ThemeOptions}"
-                                  SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedThemeExpander, Mode=TwoWay}"
+                                  SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedTheme, Mode=TwoWay}">
+                            <GridView.ItemContainerStyle>
+                                <Style TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">
+                                    <Setter Property="Padding" Value="8,8,8,6" />
+                                    <Setter Property="Margin" Value="4,2" />
+                                </Style>
+                            </GridView.ItemContainerStyle>
+                            <GridView.ItemTemplate>
+                                <DataTemplate x:DataType="root:AppTheme">
+                                    <StackPanel Spacing="6">
+                                        <Grid Width="108" Height="70" Padding="6" CornerRadius="6"
+                                              RequestedTheme="{x:Bind root:AppThemes.Resolve(Tag)}"
+                                              BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                              BorderThickness="1"
+                                              Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="22" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Spacing="6" VerticalAlignment="Center" HorizontalAlignment="Left">
+                                                <Ellipse Width="11" Height="11" Fill="{x:Bind root:App.Settings.AccentPreviewBrush}" />
+                                                <Rectangle Width="14" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                <Rectangle Width="14" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                <Rectangle Width="14" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource TextFillColorTertiaryBrush}" />
+                                            </StackPanel>
+                                            <Grid Grid.Column="1" Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                                  CornerRadius="4" Padding="6" RowSpacing="5">
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="*" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <Border CornerRadius="3" Background="{ThemeResource ControlFillColorInputActiveBrush}">
+                                                    <FontIcon Glyph="&#xE768;" FontSize="14" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                </Border>
+                                                <ProgressBar Grid.Row="1" Value="60" Foreground="{x:Bind root:App.Settings.AccentPreviewBrush}" />
+                                            </Grid>
+                                        </Grid>
+                                        <TextBlock Text="{x:Bind DisplayName}" HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </GridView.ItemTemplate>
+                        </GridView>
+                    </controls:SettingsCard>
+
+                    <!-- 自定义档才显示的三项细分设置；非自定义档保持折叠隐藏，避免出现改了也不生效的控件。 -->
+                    <controls:SettingsCard x:Uid="Settings_AppDefaultTheme"
+                                           Visibility="{x:Bind ViewModel.AppSettingsVM.IsCustomTheme, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                        <ComboBox MinWidth="150"
+                                  ItemsSource="{x:Bind ViewModel.AppSettingsVM.AppDefaultThemeOptions}"
+                                  SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedAppDefaultTheme, Mode=TwoWay}"
                                   ItemTemplate="{StaticResource ThemeItemTemplate}" />
-                    </controls:SettingsExpander.Content>
-                    <controls:SettingsExpander.Items>
-                        <!-- 两项分别选主题，各绑各自的选中对象（Tag 落盘），共用 ThemeItemTemplate。
-                             展开区只留标题与下拉：不摆图标、不写 Description（x:Uid 只留 Header）。 -->
-                        <controls:SettingsCard x:Uid="Settings_AppDefaultTheme">
-                            <ComboBox MinWidth="150"
-                                      ItemsSource="{x:Bind ViewModel.AppSettingsVM.AppDefaultThemeOptions}"
-                                      SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedAppDefaultTheme, Mode=TwoWay}"
-                                      ItemTemplate="{StaticResource ThemeItemTemplate}" />
-                        </controls:SettingsCard>
+                    </controls:SettingsCard>
 
-                        <controls:SettingsCard x:Uid="Settings_VideoTitleTheme">
-                            <ComboBox MinWidth="150"
-                                      ItemsSource="{x:Bind ViewModel.AppSettingsVM.VideoTitleThemeOptions}"
-                                      SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedVideoTitleTheme, Mode=TwoWay}"
-                                      ItemTemplate="{StaticResource ThemeItemTemplate}" />
-                        </controls:SettingsCard>
+                    <controls:SettingsCard x:Uid="Settings_VideoTitleTheme"
+                                           Visibility="{x:Bind ViewModel.AppSettingsVM.IsCustomTheme, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                        <ComboBox MinWidth="150"
+                                  ItemsSource="{x:Bind ViewModel.AppSettingsVM.VideoTitleThemeOptions}"
+                                  SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedVideoTitleTheme, Mode=TwoWay}"
+                                  ItemTemplate="{StaticResource ThemeItemTemplate}" />
+                    </controls:SettingsCard>
 
-                        <!-- 视频背景板主题：跟随系统 / 浅色 / 深色，与上面两项同款下拉。
-                             浅色主题下背景板透出亮底、白字弹幕看不清时选「深色」即切纯黑。
-                             与「播放与缓存 → 播放页背景板」是同一份设置，两处联动。 -->
-                        <controls:SettingsCard x:Uid="Settings_StageBackdropTheme">
-                            <ComboBox MinWidth="150"
-                                      ItemsSource="{x:Bind ViewModel.AppSettingsVM.StageBackdropThemeOptions}"
-                                      SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedStageBackdropTheme, Mode=TwoWay}"
-                                      ItemTemplate="{StaticResource ThemeItemTemplate}" />
-                        </controls:SettingsCard>
-                    </controls:SettingsExpander.Items>
-                </controls:SettingsExpander>
-            </Grid>
+                    <controls:SettingsCard x:Uid="Settings_StageBackdropTheme"
+                                           Visibility="{x:Bind ViewModel.AppSettingsVM.IsCustomTheme, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                        <ComboBox MinWidth="150"
+                                  ItemsSource="{x:Bind ViewModel.AppSettingsVM.StageBackdropThemeOptions}"
+                                  SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedStageBackdropTheme, Mode=TwoWay}"
+                                  ItemTemplate="{StaticResource ThemeItemTemplate}" />
+                    </controls:SettingsCard>
+                </controls:SettingsExpander.Items>
+            </controls:SettingsExpander>
 
             <!-- 主题色（强调色）：SettingsExpander 里一张 SettingsCard，卡里是一颗带 20×20 色块 + 色值的按钮，
                  按下由 Button.Flyout 换出官方 ColorPicker（调色板不常驻页面，300×380 会把这一页撑长）；

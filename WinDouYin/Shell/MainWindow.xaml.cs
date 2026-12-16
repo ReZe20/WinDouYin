@@ -27,6 +27,12 @@ public sealed partial class MainWindow : Window
     internal void ShowStartupAnimation()
     {
         var splash = new StartupSplash();
+        TitleBarIcon.AutoPlay = false;
+        splash.Unloaded += (_, _) =>
+        {
+            TitleBarIcon.AutoPlay = true;
+            TitleBarIcon.Play();
+        };
         Grid.SetRowSpan(splash, 2);
         RootLayout.Children.Add(splash);
     }
@@ -3016,7 +3022,7 @@ public sealed partial class NavItem : INotifyPropertyChanged
 
     public string TextKey { get; set; } = "";
     public string Text => Strings.Get(TextKey);
-    public string Glyph { get; set; } = "";
+    public string Glyph => Tag == "Settings" ? "\uE713" : AppPages.Find(Tag)?.Glyph ?? string.Empty;
     public string Tag { get; set; } = "";
 
     /// <summary>有头像时模板换成圆头像（页脚「账号」），没有就继续画 <see cref="Glyph"/>。</summary>

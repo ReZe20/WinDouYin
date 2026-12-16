@@ -198,20 +198,23 @@ public static class AppAccent
         }
 
         _appliedTag = _pending;
-        RefreshResources();
+        if (ShellContent() is { } root)
+        {
+            RefreshResources(root);
+        }
+
+        if (App.SecondaryOnboardingRoot is { } wizardRoot)
+        {
+            RefreshResources(wizardRoot);
+        }
     }
 
     /// <summary>
     /// 已经落到界面上的 ThemeResource 不会因为字典内容换了就重认：把根元素的 RequestedTheme
     /// 拨到另一边再拨回来，逼框架按当前明暗重解析一遍（两次写在同一拍里，只会有一次重排）。
     /// </summary>
-    private static void RefreshResources()
+    private static void RefreshResources(FrameworkElement root)
     {
-        if (ShellContent() is not { } root)
-        {
-            return;
-        }
-
         ElementTheme theme = root.RequestedTheme;
         root.RequestedTheme = theme == ElementTheme.Light ? ElementTheme.Dark : ElementTheme.Light;
         root.RequestedTheme = theme;
@@ -261,6 +264,9 @@ public static class AppAccent
         Brush(theme, "TextOnAccentFillColorSelectedTextBrush", onAccent);
         Brush(theme, "TextOnAccentFillColorSecondaryBrush", WithAlpha(onAccent, 0x80));
         Brush(theme, "TextOnAccentFillColorDisabledBrush", WithAlpha(onAccent, 0x5D));
+        Brush(theme, "ToggleButtonForegroundChecked", onAccent);
+        Brush(theme, "ToggleButtonForegroundCheckedPointerOver", onAccent);
+        Brush(theme, "ToggleButtonForegroundCheckedPressed", WithAlpha(onAccent, 0x80));
 
         // 其余全部按官方样式里那张表铺一遍：控件模板引用的既有 AccentFillColor*，
         // 也有 AccentButtonBackground / ToggleSwitchFillOn / SliderTrackValueFill 这类别名键
