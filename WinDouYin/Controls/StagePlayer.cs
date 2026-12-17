@@ -159,6 +159,9 @@ public sealed class StagePlayer
     /// <summary>当前是否有一枚外部播放核（native）。</summary>
     public bool HasBackend => _native is not null;
 
+    /// <summary>候场挂起/恢复标记（native 档）：幕外页释放解码管线，只留末帧表面。</summary>
+    public void SetStageStandby(bool standby) => _native?.SetStandby(standby);
+
     /// <summary>当前外部后端装载的地址。</summary>
     public string LoadedUrl => _native?.LoadedUrl ?? string.Empty;
 

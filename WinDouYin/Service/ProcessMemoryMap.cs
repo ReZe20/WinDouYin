@@ -25,6 +25,8 @@ internal static class ProcessMemoryMap
     private const uint MemMapped = 0x40000;
 
     private const long LargeRegionBytes = 8L * 1024 * 1024;
+    /// <summary>中块明细下限：1~8MB 桶里逐次 open 累积的那批块（探针要能看见它们的尺寸）。</summary>
+    private const long MidRegionBytes = 1L * 1024 * 1024;
     private const long MaxUserAddress64 = 0x7FFF_FFFF_FFFF;
     private const long MaxUserAddress32 = 0x7FFE_FFFF;
     private const int MaxRegions = 200_000;
@@ -62,6 +64,7 @@ internal static class ProcessMemoryMap
         int RegionCount,
         int CommitRegions,
         IReadOnlyList<long> TopLargeBytes,
+        IReadOnlyList<long> TopMidBytes,
         RegionBucket[] PrivateBuckets);
 
     /// <summary>
@@ -76,6 +79,7 @@ internal static class ProcessMemoryMap
 
     /// <summary>明细里最多列几块：再多一行日志就不好读了。</summary>
     private const int TopLargeCount = 8;
+    private const int TopMidCount = 12;
 
     // 分桶边界：小块看堆碎块，中块看缓冲/位图，大块已经是解码面那一档（另有明细）
     private static readonly (string Label, long Upper)[] BucketEdges =
@@ -91,6 +95,7 @@ internal static class ProcessMemoryMap
         long priv = 0, image = 0, mapped = 0, executable = 0, large = 0;
         int largeCount = 0, regions = 0, committed = 0;
         List<long> largeSizes = new(64);
+        List<long> midSizes = new(128);
         long[] bucketBytes = new long[BucketEdges.Length];
         int[] bucketCounts = new int[BucketEdges.Length];
 
@@ -131,6 +136,10 @@ internal static class ProcessMemoryMap
                                 largeCount++;
                                 largeSizes.Add(size);
                             }
+                            else if (size >= MidRegionBytes)
+                            {
+                                midSizes.Add(size);
+                            }
 
                             break;
                         case MemImage:
@@ -163,7 +172,7 @@ internal static class ProcessMemoryMap
         }
 
         return new Map(priv, image, mapped, executable, large, largeCount, regions, committed,
-            TopLarge(largeSizes), BuildBuckets(bucketBytes, bucketCounts));
+            TopLarge(largeSizes), TopMid(midSizes), BuildBuckets(bucketBytes, bucketCounts));
     }
 
     private static void Bucket(long size, long[] bytes, int[] counts)
@@ -200,6 +209,19 @@ internal static class ProcessMemoryMap
 
         sizes.Sort(static (a, b) => b.CompareTo(a));
         int take = Math.Min(TopLargeCount, sizes.Count);
+        return sizes.GetRange(0, take).ToArray();
+    }
+
+    /// <summary>中块（1~8MB）里最大的几块，降序：看「每换台多出来的那块」到底多大。</summary>
+    private static long[] TopMid(List<long> sizes)
+    {
+        if (sizes.Count == 0)
+        {
+            return [];
+        }
+
+        sizes.Sort(static (a, b) => b.CompareTo(a));
+        int take = Math.Min(TopMidCount, sizes.Count);
         return sizes.GetRange(0, take).ToArray();
     }
 
@@ -240,6 +262,7 @@ internal static class ProcessMemoryMap
             + $" · 映像 {map.ImageBytes / Mb}MB · 映射 {map.MappedBytes / Mb}MB（共享，不计入私有）"
             + $" · 可执行 {map.ExecutableBytes / Mb}MB · 私有大块(≥8MB) {map.LargePrivateBytes / Mb}MB/{map.LargeRegionCount} 块"
             + $" · 大块明细 {FormatTop(map.TopLargeBytes)}"
+            + $" · 中块明细(1~8M) {FormatTop(map.TopMidBytes)}"
             + $" · 分布 {FormatBuckets(map.PrivateBuckets)}"
             + $" · 原生私有≈ {nativePrivate / Mb}MB（私有 − GC堆 {gcHeapBytes / Mb}MB）"
             + $" · 区域 {map.CommitRegions}/{map.RegionCount}";

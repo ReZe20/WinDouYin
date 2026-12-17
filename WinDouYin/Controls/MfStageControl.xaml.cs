@@ -1640,9 +1640,13 @@ public sealed partial class MfStageControl : UserControl
                 {
                     _player.Pause();
                 }
+                // native 档：幕外页释放解码管线（D3D11VA 池 + 线程 + 音频），只留
+                // swapchain 上的末帧——滑走那一瞬仍有画面，稳态只剩台上一份 full 池。
+                _player.SetStageStandby(true);
             }
             else
             {
+                _player.SetStageStandby(false);
                 // 上台这条可能是提前建好的（那期间用户改过设置）：四项弹幕设置按当下的共享设置再对齐一次。
                 // 值没变就写不进去（ObservableProperty 相等不触发），所以不会凭空多落一次盘。
                 LoadDanmakuSettings();

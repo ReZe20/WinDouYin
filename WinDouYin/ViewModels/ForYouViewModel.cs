@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using System.IO;
 using WinDouYin.Contracts;
+using WinDouYin.Service;
 
 namespace WinDouYin;
 
@@ -59,6 +60,8 @@ public sealed partial class ForYouViewModel : ObservableObject
     private readonly List<string> _history = new();
     // 取回但还没真正播放的可播卡片——启动空当垫底用，播过一条就划掉一条。
     private readonly List<VideoItem> _unplayed = new();
+    // 探针：列表里所有条目字符串的估算占用（UTF-16，含记录头），和 feed.items 一起报给 MemoryProbe。
+    private long _itemBytes;
     private int _index = -1;
     private Task? _fetching;
 
@@ -103,7 +106,10 @@ public sealed partial class ForYouViewModel : ObservableObject
 
             _items.Add(v);
             _unplayed.Add(v);
+            _itemBytes += ItemBytesOf(v);
         }
+
+        UpdateProbe();
 
         // 上次写盘时没来得及补图的条目，启动后接着补（已命中磁盘的会被 Prefetch 直接跳过）。
         if (_unplayed.Count > 0)
@@ -220,6 +226,7 @@ public sealed partial class ForYouViewModel : ObservableObject
         var item = ItemOf(card);
         int at = _index < 0 ? 0 : _index + 1;
         _items.Insert(at, item);
+        _itemBytes += ItemBytesOf(item);
         _seenIds.Add(card.Id);
         _history.Add(card.Id);
         _index = at;
@@ -244,6 +251,7 @@ public sealed partial class ForYouViewModel : ObservableObject
         }
 
         UpdateNext();
+        UpdateProbe();
     }
 
     /// <summary>
@@ -312,6 +320,7 @@ public sealed partial class ForYouViewModel : ObservableObject
             {
                 VideoItem item = ItemOf(card);
                 _items.Add(item);
+                _itemBytes += ItemBytesOf(item);
                 _history.Add(card.Id);
                 // 取回但还没播：进"没看过"缓存，供下次启动垫底。
                 _unplayed.Add(item);
@@ -329,6 +338,22 @@ public sealed partial class ForYouViewModel : ObservableObject
         // 列表长了，原先"没有下一条"的可能就有了：预载跟着补上
         UpdateNext();
         Status = Douyin.Feed.Session;
+        UpdateProbe();
+    }
+
+    private static long ItemBytesOf(VideoItem item) =>
+        (long)(item.Id.Length + item.Desc.Length + item.Author.Length + item.PlayUrl.Length
+            + item.CoverUrl.Length + item.SecUid.Length + item.AuthorId.Length + item.Avatar.Length
+            + item.Music.Length + item.MusicCover.Length + item.MixId.Length + item.MixName.Length + 256) * 2;
+
+    /// <summary>给组成探针报列表规模：长跑看托管侧是不是单纯把越来越长的流堆在内存里。</summary>
+    private void UpdateProbe()
+    {
+        MemoryProbe.Set("feed.items", _items.Count);
+        MemoryProbe.Set("feed.unplayed", _unplayed.Count);
+        MemoryProbe.Set("feed.history", _history.Count);
+        MemoryProbe.Set("feed.seen", _seenIds.Count);
+        MemoryProbe.Set("feed.item_kb", _itemBytes / 1024);
     }
 
     /// <summary>启动时读回历史：填 _seenIds（去重）和 _history（presented_ids 的种子）。</summary>

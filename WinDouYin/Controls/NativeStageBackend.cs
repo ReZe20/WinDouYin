@@ -225,6 +225,9 @@ public sealed partial class NativeStageBackend : IDisposable
         _presenter?.PreloadNative(url);
     }
 
+    /// <summary>候场（幕外页）：挂起当前管线，只留 swapchain 末帧，等上台时 Open/Play 重建。</summary>
+    public void SetStandby(bool standby) => _presenter?.NativeSetStandby(standby);
+
     public void Play()
     {
         if (Opening)

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Controls;
 using WinDouYin.Controls;
@@ -66,6 +67,16 @@ internal static class MemoryHost
     private const int ExtIntervalMs = 30_000;
     private static long _lastExtMs;
 
+    /// <summary>组成探针的采样间隔（默认 30 秒，<c>WDY_MEM_PROBE_MS</c> 可调短）。</summary>
+    private static readonly int ProbeIntervalMs = ParseProbeInterval();
+    private static long _lastProbeMs;
+
+    private static int ParseProbeInterval()
+    {
+        string? raw = Environment.GetEnvironmentVariable("WDY_MEM_PROBE_MS");
+        return int.TryParse(raw, out int ms) && ms >= 2000 ? ms : 30_000;
+    }
+
     private static int ParseVqInterval()
     {
         const int fallback = 60_000;
@@ -83,6 +94,17 @@ internal static class MemoryHost
     {
         get
         {
+            // 对照实验用：WDY_STANDBY_PRELOAD=0|1 直接钉死，不看设置页。
+            switch (Environment.GetEnvironmentVariable("WDY_STANDBY_PRELOAD")?.Trim().ToLowerInvariant())
+            {
+                case "0":
+                case "false":
+                    return false;
+                case "1":
+                case "true":
+                    return true;
+            }
+
             try
             {
                 return App.Settings?.StandbyPreload ?? true;
@@ -461,6 +483,13 @@ internal static class MemoryHost
                 SampleExt(snap.ProcessBytes);
             }
 
+            // 组成探针：托管/原生活对象/显存/喂给列表并排列出，长跑对斜率用
+            if (now - _lastProbeMs >= ProbeIntervalMs)
+            {
+                _lastProbeMs = now;
+                LogProbe(null);
+            }
+
             bool worthLogging = Verbose
                 || snap.Severe
                 || snap.PressurePercent >= 5
@@ -519,10 +548,60 @@ internal static class MemoryHost
             MemorySnapshot snap = MemoryGovernor.Snapshot();
             _lastVqMs = Environment.TickCount64;
             SampleVq(snap.GcHeapBytes, snap.ProcessBytes, tag);
+            LogProbe(tag);
         }
         catch (Exception e)
         {
             MfLog.Write("vq: 即时采样失败 " + e.GetType().Name + " · " + e.Message);
+        }
+    }
+
+    /// <summary>
+    /// 组成探针：一行把「进程私有 / GC 堆 / 自记账缓存 / 显存 / 托管句柄 / 各层计数 / 原生活对象」摊开。
+    /// <c>tag</c> 为空＝周期拍；换台时由 <see cref="SampleVqNow"/> 带 <c>换台N</c> 标签各拍一次。
+    /// 长跑看斜率：哪一项与私有字节同斜率，泄漏就在哪一层（托管列表/包装句柄/原生播放核/显存）。
+    /// </summary>
+    private static void LogProbe(string? tag)
+    {
+        try
+        {
+            MemorySnapshot snap = MemoryGovernor.Snapshot();
+            var sb = new StringBuilder(256);
+            sb.Append(tag is null ? "probe:" : $"probe[{tag}]:");
+            sb.Append(" 私有 ").Append(snap.ProcessBytes / Mb).Append("MB");
+            sb.Append(" · GC堆 ").Append(snap.GcHeapBytes / Mb).Append("MB(活 ")
+              .Append(snap.ManagedBytes / Mb).Append("MB)");
+            sb.Append(" · 缓存 ").Append(snap.CacheBytes / Mb).Append("MB");
+#if !HAS_UNO
+            sb.Append(" · 显存 ");
+            if (GpuMemory.UsageMb() is { } gpu)
+            {
+                sb.Append("专用").Append(gpu.DedicatedMb).Append("MB/共享").Append(gpu.SharedMb).Append("MB");
+            }
+            else
+            {
+                sb.Append("n/a");
+            }
+            sb.Append(" · 托管句柄 ").Append(NativePlayer.LiveHandles);
+            sb.Append(" · img缓存 ").Append(ImageDiskCache.MemoryBytes / 1024).Append("KB");
+#endif
+            string managed = MemoryProbe.Snapshot();
+            if (managed.Length != 0)
+            {
+                sb.Append(" · ").Append(managed);
+            }
+#if !HAS_UNO
+            string native = NativePlayer.NativeStats();
+            if (native.Length != 0)
+            {
+                sb.Append(" · native[").Append(native).Append(']');
+            }
+#endif
+            MfLog.Write(sb.ToString());
+        }
+        catch (Exception e)
+        {
+            MfLog.Write("probe: 采样失败 " + e.GetType().Name + " · " + e.Message);
         }
     }
 

@@ -129,6 +129,18 @@ internal static class ImageDiskCache
 #endif
     }
 
+    /// <summary>内存位图缓存当前占用字节数（诊断探针读）。</summary>
+    public static long MemoryBytes
+    {
+        get
+        {
+            lock (MemGate)
+            {
+                return _memBytes;
+            }
+        }
+    }
+
     /// <summary>清空内存里已解码的位图（清理本地缓存后调，免得刚删完还拿旧的顶着）。</summary>
     public static void ClearMemory()
     {

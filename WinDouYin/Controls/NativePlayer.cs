@@ -2,6 +2,7 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 namespace WinDouYin.Controls;
 
@@ -28,6 +29,33 @@ internal static class NativePlayerApi
         uint height,
         float scaleX,
         float scaleY);
+
+    /// <summary>候场预载：小池解首帧并上屏，保留已打开的 demux + 包窗口；不建音频与解码线程。</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_open_preload(
+        IntPtr handle,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        uint width,
+        uint height,
+        float scaleX,
+        float scaleY);
+
+    /// <summary>把预载票据升级成完整播放管线（沿用已打开的 demux + 包窗口，不重开网络）。</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_promote(IntPtr handle, double volume);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_can_promote(IntPtr handle);
+
+    /// <summary>候场挂起：释放解码/解复用/音频，保留 swapchain 末帧。</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void wdy_player_suspend(IntPtr handle);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_resume(IntPtr handle);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_is_suspended(IntPtr handle);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int wdy_player_get_swap_chain(IntPtr handle, out IntPtr swapChain);
@@ -164,11 +192,48 @@ internal static class NativePlayerApi
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int wdy_player_last_error(IntPtr handle, IntPtr buffer, UIntPtr length);
+
+    /// <summary>原生侧全局活对象计数（一行文本）；只读诊断，任何线程可调。</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_stats(IntPtr buffer, int capacity);
 }
 
 public sealed partial class NativePlayer : IDisposable
 {
     private IntPtr _handle;
+
+    private static int _liveHandles;
+
+    /// <summary>C# 侧还没 Dispose 的播放句柄数：与 native players 计数对上才说明包装层没漏释放。</summary>
+    public static int LiveHandles => Volatile.Read(ref _liveHandles);
+
+    /// <summary>读原生全局活对象计数（players/sources/decoders/devices/surf…）。</summary>
+    internal static string NativeStats()
+    {
+        try
+        {
+            int needed = NativePlayerApi.wdy_player_stats(IntPtr.Zero, 0);
+            if (needed <= 0)
+            {
+                return string.Empty;
+            }
+
+            IntPtr buffer = Marshal.AllocHGlobal(needed + 1);
+            try
+            {
+                NativePlayerApi.wdy_player_stats(buffer, needed + 1);
+                return Marshal.PtrToStringUTF8(buffer) ?? string.Empty;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+        catch
+        {
+            return "unavailable";
+        }
+    }
 
     public NativePlayer()
     {
@@ -177,6 +242,8 @@ public sealed partial class NativePlayer : IDisposable
         {
             throw new InvalidOperationException("windouyin_player.dll: wdy_player_create 返回空");
         }
+
+        Interlocked.Increment(ref _liveHandles);
     }
 
     public bool IsOpen => _handle != IntPtr.Zero && NativePlayerApi.wdy_player_has_frame(_handle) != 0;
@@ -202,6 +269,45 @@ public sealed partial class NativePlayer : IDisposable
             throw new InvalidOperationException($"native-player open 失败 {rc}: {LastError()}");
         }
     }
+
+    /// <summary>候场预载（迷你池 + 首帧上屏 + 保留 demux/包窗口）。</summary>
+    public void OpenPreload(string path, uint width, uint height, float scaleX, float scaleY)
+    {
+        ThrowIfDisposed();
+        int rc = NativePlayerApi.wdy_player_open_preload(_handle, path, width, height, scaleX, scaleY);
+        if (rc != 0)
+        {
+            throw new InvalidOperationException($"native-player open_preload 失败 {rc}: {LastError()}");
+        }
+    }
+
+    public bool CanPromote => _handle != IntPtr.Zero && NativePlayerApi.wdy_player_can_promote(_handle) != 0;
+
+    /// <summary>预载票据升级为完整播放管线；失败时调用方应回退冷开。</summary>
+    public bool Promote(double volume)
+    {
+        ThrowIfDisposed();
+        return NativePlayerApi.wdy_player_promote(_handle, volume) == 0;
+    }
+
+    public void Suspend()
+    {
+        if (_handle != IntPtr.Zero)
+        {
+            NativePlayerApi.wdy_player_suspend(_handle);
+        }
+    }
+
+    public bool Resume()
+    {
+        if (_handle == IntPtr.Zero)
+        {
+            return false;
+        }
+        return NativePlayerApi.wdy_player_resume(_handle) == 0;
+    }
+
+    public bool IsSuspended => _handle != IntPtr.Zero && NativePlayerApi.wdy_player_is_suspended(_handle) != 0;
 
     public IntPtr GetSwapChain()
     {
@@ -444,6 +550,7 @@ public sealed partial class NativePlayer : IDisposable
         {
             NativePlayerApi.wdy_player_destroy(_handle);
             _handle = IntPtr.Zero;
+            Interlocked.Decrement(ref _liveHandles);
         }
     }
 }
