@@ -895,7 +895,11 @@ public sealed partial class MusicDetailPage : Page
     /// <summary>图文帖那串 Play 是 <c>imagepost://</c> 方案（不是空串），喂给播放器只会白装载一次；
     /// 没有播放地址的行同样不注。这两种都让封面照旧摆着。</summary>
     private static bool HasPreview(MusicWorkRow row) =>
-        row.ImageBadgeVisibility != Visibility.Visible && row.Play.Length > 0;
+        row.ImageBadgeVisibility != Visibility.Visible
+        && row.Play.Length > 0
+        // 图文/文章的伪协议没有可播地址：浮卡只出封面（预览核也会拒绝，这里是第二道）
+        && !row.Play.StartsWith(MfStageControl.ImageScheme, StringComparison.Ordinal)
+        && !row.Play.StartsWith(MfStageControl.ArticleScheme, StringComparison.Ordinal);
 
     /// <summary>
     /// 浮详情卡：框就压在被悬停那枚卡的格子上（等大、同位，第一帧与固态卡逐像素重合），画在 GrowHost 这一层——

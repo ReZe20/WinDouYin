@@ -272,7 +272,12 @@ public sealed partial class FeaturedPreviewControl : UserControl
         }
 
         string url = e.NewValue as string ?? string.Empty;
-        if (url.Length == 0)
+        // 图文 / 文章是伪协议，不是可播地址：预览只出封面，绝不进播放器。
+        // 放进去的话原生 open 拿到 imagepost://，FFmpeg 报 Protocol not found，
+        // 随后就是那串 abort（0xc000027b / E_ABORT）。
+        if (url.Length == 0
+            || url.StartsWith(MfStageControl.ImageScheme, StringComparison.Ordinal)
+            || url.StartsWith(MfStageControl.ArticleScheme, StringComparison.Ordinal))
         {
             control.Stop();
             return;

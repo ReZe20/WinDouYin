@@ -3974,6 +3974,20 @@ public sealed partial class MfStageControl : UserControl
     /// URL 形如 img~live~mp4 的是实况图（live_photo_type=1），解码后把实拍叠上，播一遍停一秒静态图再循环。</summary>
     private async void ShowImagePost(string[] entries)
     {
+        // async void 里逃出来的异常会直接打到调度器上（abort、无托管栈可看）。
+        // 这里兜住并记账，先让问题可见，再决定怎么修。
+        try
+        {
+            await ShowImagePostCore(entries);
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 图文帖装载异常 " + ex.GetType().Name + " · " + ex.Message + " · h=0x" + ex.HResult.ToString("X8"));
+        }
+    }
+
+    private async Task ShowImagePostCore(string[] entries)
+    {
         if (entries.Length == 0 || entries[0].Length == 0)
         {
             OnError("图文帖没有可用的图片地址");
@@ -4340,6 +4354,19 @@ public sealed partial class MfStageControl : UserControl
         // 下一条实况再出现时 EnsureLiveCore 会按需重开。
         try
         {
+            // MediaPlayerElement 上还挂着 core.Mf（EnsureLiveCore 里 SetMediaPlayer 挂的）。
+            // 官方口径：SetMediaPlayer 挂上去的 MediaPlayer 由调用方负责关，但必须先
+            // SetMediaPlayer(null) 从元素上摘下来；元素还拿着已 Dispose 的 MediaPlayer 时，
+            // XAML 下一拍访问它就会抛 E_ABORT（0xC000027B 存根异常把进程带走）。
+            try
+            {
+                LiveVideo.SetMediaPlayer(null!);
+            }
+            catch (Exception ex)
+            {
+                MfLog.Write("app: 图文实况摘挂播放器失败 " + ex.GetType().Name + " " + ex.Message);
+            }
+
             core.Dispose();
             _liveCore = null;
         }

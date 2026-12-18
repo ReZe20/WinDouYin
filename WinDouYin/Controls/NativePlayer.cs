@@ -202,6 +202,14 @@ public sealed partial class NativePlayer : IDisposable
 {
     private IntPtr _handle;
 
+    /// <summary>
+    /// 句柄的生死门：<see cref="Cancel"/> 在 UI 线程调用、<see cref="Dispose"/> 在 presenter worker
+    /// 线程调用，两者不互斥就是 use-after-free（Cancel 刚判完非空、Destroy 已经把对象放掉，
+    /// 原生侧随后就 abort，表现为 0xc000027b / E_ABORT、无错误文本）。持锁做原生调用，
+    /// Destroy 必须等这一发 Cancel 返回。
+    /// </summary>
+    private readonly object _handleGate = new();
+
     private static int _liveHandles;
 
     /// <summary>C# 侧还没 Dispose 的播放句柄数：与 native players 计数对上才说明包装层没漏释放。</summary>
@@ -368,9 +376,12 @@ public sealed partial class NativePlayer : IDisposable
 
     public void Cancel()
     {
-        if (_handle != IntPtr.Zero)
+        lock (_handleGate)
         {
-            NativePlayerApi.wdy_player_cancel(_handle);
+            if (_handle != IntPtr.Zero)
+            {
+                NativePlayerApi.wdy_player_cancel(_handle);
+            }
         }
     }
 
@@ -546,10 +557,18 @@ public sealed partial class NativePlayer : IDisposable
 
     public void Dispose()
     {
-        if (_handle != IntPtr.Zero)
+        // 持锁做 destroy：任何还在 gate 里的 Cancel/属性读取要么已经返回，要么等它做完；
+        // 反过来 destroy 也不会在两枚原生调用中间把对象抽走。
+        lock (_handleGate)
         {
-            NativePlayerApi.wdy_player_destroy(_handle);
+            if (_handle == IntPtr.Zero)
+            {
+                return;
+            }
+
+            IntPtr handle = _handle;
             _handle = IntPtr.Zero;
+            NativePlayerApi.wdy_player_destroy(handle);
             Interlocked.Decrement(ref _liveHandles);
         }
     }

@@ -830,7 +830,9 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         _pendingSeekSeconds = 0.0;
         // If the worker is currently blocked in avio_open2/av_read_frame, let
         // FFmpeg's interrupt callback abort it before the queued Stop runs.
-        _player?.Cancel();
+        // 读 _player 走 Volatile：它由 worker 线程在 WorkerOpen 里换掉（旧实例 Stop+Dispose 后置空再 new），
+        // 裸读可能拿到正在被释放的那一枚；NativePlayer 自己再用句柄门兜一层。
+        Volatile.Read(ref _player)?.Cancel();
         _commands.Add(() =>
         {
             _ready = false;
@@ -1374,6 +1376,8 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         }
         catch (Exception ex)
         {
+            // 把失败的 URL 带上（Protocol not found 这类错误光看异常文本不知道是哪条地址）
+            MfLog.Write($"native-presenter: open 异常 url={DescribeUrl(request.Path)} gen={generation} · {ex.GetType().Name} · {ex.Message}");
             _ui?.TryEnqueue(() => FailOpen(generation, ex));
         }
     }
