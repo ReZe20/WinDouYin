@@ -113,7 +113,7 @@
   </ItemGroup>
 
   <!-- P1 自研播放核：Rust cdylib；开发树按 Debug 产物复制，正式打包另行走 NuGet/发布配方。 -->
-  <ItemGroup Condition="Exists('../rust/target/debug/windouyin_player.dll')">
+  <ItemGroup Condition="Exists('../rust/target/debug/windouyin_player.dll') and !Exists('../cpp/build/windouyin_player.dll') and !Exists('../native/windouyin_player/win-x64/windouyin_player.dll')">
       <None Include="../rust/target/debug/windouyin_player.dll"
             Link="windouyin_player.dll"
             CopyToOutputDirectory="PreserveNewest" />
@@ -122,6 +122,17 @@
             CopyToOutputDirectory="PreserveNewest"
             Condition="Exists('../rust/target/debug/windouyin_player.pdb')" />
     </ItemGroup>
+
+  <!-- C++ 播放核：native/windouyin_player/win-x64 入库一份稳定产物，干净 clone 无
+       cpp/build 时直接用它；本机有 cpp/build 时优先本地产物（见 BuildCppPlayer）。 -->
+  <ItemGroup Condition="!Exists('$(MSBuildProjectDirectory)/../cpp/build/windouyin_player.dll') and Exists('$(MSBuildProjectDirectory)/../native/windouyin_player/win-x64/windouyin_player.dll')">
+    <None Include="..\native\windouyin_player\win-x64\windouyin_player.dll"
+          Link="windouyin_player.dll"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <CppPlayerSource Include="$(MSBuildProjectDirectory)/../cpp/src/**/*.cpp;$(MSBuildProjectDirectory)/../cpp/src/**/*.h;$(MSBuildProjectDirectory)/../cpp/CMakeLists.txt" />
+  </ItemGroup>
 
     <!--
       Tell VS's fast up-to-date check that Rust sources are project inputs. A
@@ -135,6 +146,9 @@
       <UpToDateCheckInput Include="$(MSBuildProjectDirectory)/../rust/Cargo.lock"
                           Condition="Exists('$(MSBuildProjectDirectory)/../rust/Cargo.lock')" />
       <UpToDateCheckInput Include="$(MSBuildProjectDirectory)/../rust/crates/**/*.rs" />
+      <UpToDateCheckInput Include="$(MSBuildProjectDirectory)/../cpp/src/**/*.cpp" />
+      <UpToDateCheckInput Include="$(MSBuildProjectDirectory)/../cpp/src/**/*.h" />
+      <UpToDateCheckInput Include="$(MSBuildProjectDirectory)/../cpp/CMakeLists.txt" />
     </ItemGroup>
 
   <!-- 抓取规则放磁盘：抖音换接口路径时只改 patterns.json，不必改 C# 代码、不必重编译 -->
@@ -422,7 +436,7 @@
           stale windouyin_player.dll just because the C# project was up to date.
         -->
         <Target Name="BuildRustPlayer" BeforeTargets="Build"
-                Condition="'$(Configuration)' == 'Debug' and '$(WDYRustAutoBuild)' != 'false' and Exists('$(MSBuildProjectDirectory)/../rust/Cargo.toml') and !Exists('$(MSBuildProjectDirectory)/../cpp/build/windouyin_player.dll')">
+                Condition="'$(Configuration)' == 'Debug' and '$(WDYRustAutoBuild)' != 'false' and Exists('$(MSBuildProjectDirectory)/../rust/Cargo.toml') and !Exists('$(MSBuildProjectDirectory)/../cpp/build/windouyin_player.dll') and !Exists('$(MSBuildProjectDirectory)/../native/windouyin_player/win-x64/windouyin_player.dll')">
           <Exec Command="&quot;$(USERPROFILE)/.cargo/bin/cargo.exe&quot; build"
                 WorkingDirectory="$(MSBuildProjectDirectory)/../rust"
                 StandardOutputImportance="Low"
@@ -430,12 +444,31 @@
         </Target>
 
         <Target Name="CopyRustPlayer" AfterTargets="Build"
-                Condition="Exists('$(MSBuildProjectDirectory)/../rust/target/debug/windouyin_player.dll') and !Exists('$(MSBuildProjectDirectory)/../cpp/build/windouyin_player.dll')">
+                Condition="Exists('$(MSBuildProjectDirectory)/../rust/target/debug/windouyin_player.dll') and !Exists('$(MSBuildProjectDirectory)/../cpp/build/windouyin_player.dll') and !Exists('$(MSBuildProjectDirectory)/../native/windouyin_player/win-x64/windouyin_player.dll')">
           <Copy SourceFiles="$(MSBuildProjectDirectory)/../rust/target/debug/windouyin_player.dll"
                 DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
           <Copy SourceFiles="$(MSBuildProjectDirectory)/../rust/target/debug/windouyin_player.pdb"
                 DestinationFolder="$(OutDir)" SkipUnchangedFiles="true"
                 Condition="Exists('$(MSBuildProjectDirectory)/../rust/target/debug/windouyin_player.pdb')" />
+        </Target>
+
+        <!-- 改了 cpp/src 而 cpp/build/windouyin_player.dll 没重编时，VS F5 以前会
+             把旧 DLL 原样拷走。这里在本地已有 cpp/build 的情况下，用 Inputs/Outputs
+             检测 cpp 源比入库 DLL 新就重编 windouyin_player，并把结果同步回
+             native/windouyin_player/win-x64 这份入库产物；干净 clone 没有 cpp/build
+             时由上面的 None 兜底拷入库 DLL。 -->
+        <Target Name="BuildCppPlayer" BeforeTargets="Build"
+                Condition="'$(Configuration)' == 'Debug' and '$(WDYCppAutoBuild)' != 'false' and Exists('$(MSBuildProjectDirectory)/../cpp/build/windouyin_player.dll') and Exists('$(MSBuildProjectDirectory)/../cpp/build.bat')"
+                Inputs="@(CppPlayerSource)"
+                Outputs="$(MSBuildProjectDirectory)/../native/windouyin_player/win-x64/windouyin_player.dll">
+          <Exec Command="cmd /c &quot;$(MSBuildProjectDirectory)\..\cpp\build.bat&quot; windouyin_player"
+                WorkingDirectory="$(MSBuildProjectDirectory)/../cpp"
+                StandardOutputImportance="Low"
+                StandardErrorImportance="High" />
+          <MakeDir Directories="$(MSBuildProjectDirectory)/../native/windouyin_player/win-x64" />
+          <Copy SourceFiles="$(MSBuildProjectDirectory)/../cpp/build/windouyin_player.dll"
+                DestinationFiles="$(MSBuildProjectDirectory)/../native/windouyin_player/win-x64/windouyin_player.dll"
+                SkipUnchangedFiles="true" />
         </Target>
 
         <!-- C++ player port: when cpp/build/windouyin_player.dll exists it takes
