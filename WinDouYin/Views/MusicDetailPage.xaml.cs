@@ -11,6 +11,7 @@ using Microsoft.UI.Xaml.Navigation;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using WinDouYin.Controls;
+using WinDouYin.Service;
 using WinDouYin.ViewModels;
 
 namespace WinDouYin.Views;
@@ -312,6 +313,20 @@ public sealed partial class MusicDetailPage : Page
 
         ViewModel.SetPreviewCover(args.Cover);
         ViewModel.SetPreviewAudio(args.Audio);
+
+        // 旁路状态：页面实例被页面池淘汰过、这一趟是重建时，先照快照把作品列表铺上；详情仍会重取一发
+        // （RestoreState 不接音频直链，它会过期）。实例还在缓存里时数据是活的，命中只为把那份快照丢掉，别双份。
+        string stateKey = "music|" + args.MusicId;
+        if (PageStateStore.TryTake(stateKey, out MusicDetailState saved))
+        {
+            bool live = string.Equals(ViewModel.Track.Id, args.MusicId, StringComparison.Ordinal)
+                && ViewModel.Works.Count > 0;
+            if (!live && ViewModel.RestoreState(saved))
+            {
+                MfLog.Write($"mem: 页状态接上 {stateKey} · 作品 {saved.Cards.Count} 条");
+            }
+        }
+
         _ = StartAsync(args.MusicId);
 
         // 二次进页是同一个实例：列表还停在走开时的那个偏移上，ViewChanged 不会自己补一发，
@@ -326,6 +341,13 @@ public sealed partial class MusicDetailPage : Page
         _tick.Stop();
         _player.Pause();
         _hoverGrowTimer.Stop();
+
+        // 旁路状态：把这一趟的作品列表/游标收起来。页面若只是进缓存，回来时会把它丢掉（不双份）；
+        // 真被页面池淘汰了，重建那一趟才用得上。
+        if (ViewModel.ExportState() is { } state)
+        {
+            PageStateStore.Put("music|" + state.MusicId, state, state.ApproxBytes);
+        }
 
         // 缓存页离开时页面树还在内存里：浮卡是"会自己跑"的那几样之一，等待、浮层、替身与预览源一起收干净。
         CollapseGrowOverlays();

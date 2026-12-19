@@ -24,6 +24,12 @@ public sealed partial class MusicDetailViewModel : INotifyPropertyChanged
     private bool _worksLoading;
     private string _worksStatus = string.Empty;
 
+    /// <summary>
+    /// 旁路缓存刚把作品列表接回来：下一发 <see cref="LoadAsync"/> 只补详情，别清空这份列表。
+    /// 用完即还原（见 <see cref="RestoreState"/>）。
+    /// </summary>
+    private bool _worksKept;
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     /// <summary>详情本体；Audio 为空 = 没取到，播放与复制都不该动手。</summary>
@@ -92,7 +98,7 @@ public sealed partial class MusicDetailViewModel : INotifyPropertyChanged
         }
 
         _musicId = musicId;
-        if (isNew)
+        if (isNew && !_worksKept)
         {
             Works.Clear();
             _worksCursor = 0;
@@ -100,6 +106,8 @@ public sealed partial class MusicDetailViewModel : INotifyPropertyChanged
             _worksStatus = string.Empty;
             Raise(nameof(WorksStatusText));
         }
+
+        _worksKept = false;
 
         _status = "载入中…";
         Raise(nameof(StatusText));
@@ -228,6 +236,53 @@ public sealed partial class MusicDetailViewModel : INotifyPropertyChanged
         Raise(nameof(WorksStatusVisibility));
     }
 
+    /// <summary>
+    /// 把这一趟收成快照（离场时交给 <see cref="Service.PageStateStore"/>）。列表没取过就不收——
+    /// 空列表接回来毫无意义，还占一份预算。
+    /// </summary>
+    public MusicDetailState? ExportState() =>
+        _musicId.Length == 0 || Works.Count == 0
+            ? null
+            : new MusicDetailState(_musicId, _track, _worksCursor, _worksHasMore, Works.Select(row => row.Card).ToArray());
+
+    /// <summary>
+    /// 接上旁路快照（页面实例被页面池淘汰之后回来）：作品列表与游标原样搬回，
+    /// 曲目只接标题/作者/封面、**不接音频直链**（会过期），所以详情还会重取一发；
+    /// <see cref="_worksKept"/> 让那一发只补详情、不清掉刚接回来的列表。
+    /// </summary>
+    public bool RestoreState(MusicDetailState state)
+    {
+        if (state.MusicId.Length == 0 || state.Cards.Count == 0)
+        {
+            return false;
+        }
+
+        _musicId = state.MusicId;
+        _track = state.Track with { Audio = string.Empty };
+        _worksCursor = state.Cursor;
+        _worksHasMore = state.HasMore;
+        _worksStatus = string.Empty;
+        _worksKept = true;
+
+        Works.Clear();
+        foreach (VideoCard card in state.Cards)
+        {
+            Works.Add(new MusicWorkRow(card));
+        }
+
+        Raise(nameof(Track));
+        Raise(nameof(HasAudio));
+        Raise(nameof(CoverImage));
+        Raise(nameof(TitleText));
+        Raise(nameof(AuthorText));
+        Raise(nameof(AuthorVisibility));
+        Raise(nameof(WorksHasMore));
+        Raise(nameof(WorksStatusText));
+        Raise(nameof(WorksStatusVisibility));
+        Raise(nameof(WorksEmptyVisibility));
+        return true;
+    }
+
     private void Raise(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
@@ -301,5 +356,33 @@ public sealed class MusicWorkRow
             : seconds >= 3600
                 ? $"{seconds / 3600:00}:{seconds % 3600 / 60:00}:{seconds % 60:00}"
                 : $"{seconds / 60}:{seconds % 60:00}";
+    }
+}
+
+/// <summary>
+/// 音乐页的旁路快照（<see cref="Service.PageStateStore"/>）：页面实例被 Frame 的页面池淘汰后，
+/// 回退回来先照这份把作品列表铺上，只补一发详情。**只收纯数据**（原始卡片 + 游标 + 曲目），
+/// 行 VM 与 ImageSource 不进——那类对象只能在 UI 线程释放。
+/// </summary>
+public sealed record MusicDetailState(
+    string MusicId, MusicTrack Track, int Cursor, bool HasMore, IReadOnlyList<VideoCard> Cards)
+{
+    /// <summary>粗估占用（只数字符串）：估的是上限用的那一档，宁多勿少。</summary>
+    public long ApproxBytes
+    {
+        get
+        {
+            long bytes = 512 + (MusicId.Length + Track.Title.Length + Track.Author.Length + Track.Cover.Length) * 2L;
+            foreach (VideoCard card in Cards)
+            {
+                bytes += 512
+                    + (card.Id.Length + card.Kind.Length + card.Desc.Length + card.Author.Length
+                        + card.Cover.Length + card.Play.Length + card.Stats.Length + card.SecUid.Length
+                        + card.AuthorId.Length + card.Avatar.Length + card.Music.Length + card.MusicId.Length
+                        + card.MusicCover.Length) * 2L;
+            }
+
+            return bytes;
+        }
     }
 }
