@@ -1,5 +1,6 @@
 ﻿
 using WinDouYin.Contracts;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -53,6 +54,7 @@ public sealed partial class VideoInfoControl : UserControl
 
     private bool _descExpanded;
     private bool _descOverflows;
+    private bool _descTrimQueued;
     private bool _infoHovered;
     private string _descSeen = string.Empty;
 
@@ -148,7 +150,7 @@ public sealed partial class VideoInfoControl : UserControl
         DescScroller.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(OnDescWheel), true);
 
         // 预载的舞台可能先设数据、后进树：进树那一拍再确认一次（事件在那条路上不一定翻值）
-        Loaded += (_, _) => SyncDescTrim();
+        Loaded += (_, _) => QueueDescTrim();
         ApplyDescMode();
     }
 
@@ -342,6 +344,32 @@ public sealed partial class VideoInfoControl : UserControl
     }
 
     /// <summary>
+    /// 把「量一次裁没裁」推迟到当前绑定/属性回调之后。x:Bind 更新 Desc 时同步
+    /// <see cref="SyncDescTrim"/> 会在回调里调 <c>UpdateLayout</c>，页面正在回退/卸载时
+    /// XAML 会抛 E_BOUNDS / E_INVALIDARG 的存根异常（0xC000027B，2026-12-19 实测）。
+    /// </summary>
+    private void QueueDescTrim()
+    {
+        if (_descTrimQueued || !IsLoaded || XamlRoot is null)
+        {
+            return;
+        }
+
+        _descTrimQueued = true;
+        if (!DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+            {
+                _descTrimQueued = false;
+                if (IsLoaded && XamlRoot is not null)
+                {
+                    SyncDescTrim();
+                }
+            }))
+        {
+            _descTrimQueued = false;
+        }
+    }
+
+    /// <summary>
     /// 收起态先按原行宽排一次：不裁就一行宽都不让（标题折行与没有这枚键时一模一样）；
     /// 真裁了才把右边 <see cref="DescKeyGutter"/> 让出来，省略号跟着挪到键的前面。
     /// 新标题/换台走这里；尺寸晚到的那一拍由 <see cref="OnDescTextTrimmedChanged"/> 补。
@@ -353,12 +381,28 @@ public sealed partial class VideoInfoControl : UserControl
             return;
         }
 
+        // 页面已经离开可视树（回退/拆台）时别再驱一次布局：此时 UpdateLayout 正是
+        // 0xC000027B（E_BOUNDS / E_INVALIDARG）的来源。
+        if (!IsLoaded || XamlRoot is null)
+        {
+            return;
+        }
+
         if (DescBlock.Margin.Right > 0)
         {
             DescBlock.Margin = new Thickness(0, DescTopMargin, 0, 0);
         }
 
-        DescBlock.UpdateLayout();
+        try
+        {
+            DescBlock.UpdateLayout();
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("app: 标题裁剪量宽失败 " + ex.GetType().Name + " · " + ex.Message);
+            return;
+        }
+
         ApplyDescTrim(DescBlock.IsTextTrimmed);
     }
 
@@ -502,7 +546,7 @@ public sealed partial class VideoInfoControl : UserControl
 
         if (descChanged && desc.Length > 0)
         {
-            SyncDescTrim();
+            QueueDescTrim();
         }
     }
 

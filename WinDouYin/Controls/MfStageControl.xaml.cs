@@ -10286,6 +10286,14 @@ public sealed partial class MfStageControl : UserControl
     /// <summary>这条视频该播哪条流：<see cref="PickKey"/> 挑出来的那一档；挑不出来就 feed 下发的那条。</summary>
     private string PickUrl()
         {
+            // 图文/长文的 Source 是伪协议，不是视频流。档位表就算被脏报文塞进一条
+            // “原画”（图文帖的 video.play_addr.uri 可能是 BGM 的 mp3），也不能拿它
+            // 替换 Source；否则舞台会把 mp3 当视频交给原生 open。
+            if (IsImagePostSource(Source) || IsArticleSource(Source))
+            {
+                return Source ?? string.Empty;
+            }
+
             IReadOnlyList<VideoQuality> items = Qualities?.Items ?? [];
             string key = PickKey();
             return key.Length > 0
