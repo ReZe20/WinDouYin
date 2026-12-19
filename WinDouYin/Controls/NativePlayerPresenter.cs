@@ -33,6 +33,10 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         VerticalAlignment = VerticalAlignment.Stretch,
     };
 
+    /// <summary>交换链是否还挂在 <see cref="_panel"/> 上：Dispose 前必须 SetSwapChain(null) 摘掉，
+    /// 否则面板/合成层继续攥着已关播放器的那张交换链（实测退页后私有内存越攒越高）。</summary>
+    private bool _swapChainAttached;
+
     private readonly DispatcherQueue? _ui;
     private readonly BlockingCollection<Action> _commands = new();
     private readonly Thread _worker;
@@ -818,6 +822,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     public void Stop()
     {
         MemoryProbe.Add("presenter.stop", 1);
+        DetachSwapChain();
         Interlocked.Increment(ref _generation);
         Volatile.Write(ref _preloadingPath, string.Empty);
         Interlocked.Increment(ref _preloadGeneration);
@@ -855,12 +860,32 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             return;
         }
         _stopping = true;
+        DetachSwapChain();
         _resizeBurstTimer?.Stop();
         Volatile.Write(ref _preloadingPath, string.Empty);
         Interlocked.Increment(ref _preloadGeneration);
         CancelPreloadingPlayer();
         _commands.Add(() => { });
         _commands.CompleteAdding();
+    }
+
+    /// <summary>把交换链从 SwapChainPanel 上摘下来；必须在 UI 线程。防面板攥着旧
+    /// 交换链/合成资源，换条与回场时由 Stop() 统一走这里。</summary>
+    private void DetachSwapChain()
+    {
+        if (!_swapChainAttached)
+        {
+            return;
+        }
+        _swapChainAttached = false;
+        try
+        {
+            AttachToPanel(IntPtr.Zero);
+        }
+        catch (Exception ex)
+        {
+            MfLog.Write("native-presenter: 摘交换链失败 " + ex.GetType().Name + " · " + ex.Message);
+        }
     }
 
     private readonly record struct OpenRequest(
@@ -1408,6 +1433,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             long attachTotalMs = (long)Stopwatch.GetElapsedTime(attachStarted).TotalMilliseconds;
             _opened = true;
             _opening = false;
+            _swapChainAttached = true;
             _lastAttachTickMs = Environment.TickCount64;
             MfLog.Write("native-presenter: attached to SwapChainPanel");
             if (trace is not null)

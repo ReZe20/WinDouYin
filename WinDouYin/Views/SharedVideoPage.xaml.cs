@@ -153,6 +153,12 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
     /// <summary>预热代次：换台/离开时 +1，作废还在取详情的幕外装载。</summary>
     private int _prepareVersion;
 
+    /// <summary>幕外那页是不是已拆台（无源、无管线）。省内存档下常驻拆台，换台时才架回来。</summary>
+    private bool _backTornDown;
+
+    /// <summary>省内存档：只留一条播放管线。口径与推荐页换台同一枚（见 <see cref="MemoryHost.SinglePipeline"/>）。</summary>
+    private static bool SinglePipeline => MemoryHost.SinglePipeline;
+
     /// <summary>历史链上的上一条：pre_item_id 照本次来访的浏览顺序串。</summary>
     private string _historyPrevId = "";
 
@@ -389,7 +395,18 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         ReportHistory(args.Video);
 
         _frontStage.Resume();
-        _backStage.Resume();
+
+        // 省内存档：幕外页保持拆台，真要换过去时 ArmBack 再架（多开一条就是多一份解码面，
+        // 口径与推荐页 ResumePlayback 一致）。
+        if (SinglePipeline)
+        {
+            _backTornDown = true;
+        }
+        else
+        {
+            _backStage.Resume();
+            _backTornDown = false;
+        }
 
         // 用户记忆/入口默认要求收起时，把缓存页上一次留下的展开状态也收掉；
         // 要展开的那一路交给 TryOpenComments（等 DPs 落位后再开）。
@@ -461,6 +478,7 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         // 页面留在 Frame 缓存里：两页的播放源与订阅当场松掉，回来再按新条目重装
         _frontStage.Suspend();
         _backStage.Suspend();
+        _backTornDown = true;
 
         base.OnNavigatedFrom(e);
     }
@@ -975,6 +993,10 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
                 _backVideo = video;
             }
 
+            // 省内存档：幕外页平时是拆台的，真要上场时先架回来（Bind 在 Suspend 期间只落属性，
+            // 架回来之后 Resume 才按新属性装源）。
+            ArmBack();
+
             _index = target;
             UpdatePlaylistRail();
             Args = new SharedVideoArgs(video, reference.ReviewArgs, _context)
@@ -1047,6 +1069,14 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
             return;
         }
 
+        // 省内存档：幕外那页不留管线（实测见 HANDOVER §91：那份内存只能靠“别开第二条”省）。
+        // 换台时 SwitchAsync 会 Bind + ArmBack 现架。
+        if (SinglePipeline)
+        {
+            DisarmBack();
+            ParkBack(1);
+            return;
+        }
         int version = ++_prepareVersion;
         SharedVideoRef reference = _context[target];
 
@@ -1256,6 +1286,31 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
     {
         double offset = Offset();
         ((TranslateTransform)_backStage.RenderTransform).Y = direction >= 0 ? offset : -offset;
+    }
+
+    /// <summary>幕外页要真上场了：拆台状态先架回来。省内存档专用，幂等。</summary>
+    private void ArmBack()
+    {
+        if (!_backTornDown)
+        {
+            return;
+        }
+
+        _backTornDown = false;
+        _backStage.Resume();
+    }
+
+    /// <summary>幕外页拆台：松源、停管线，停在场下。省内存档专用，幂等（照推荐页那套）。</summary>
+    private void DisarmBack()
+    {
+        if (!SinglePipeline || _backTornDown)
+        {
+            return;
+        }
+
+        _backStage.Standby = true;
+        _backStage.Suspend();
+        _backTornDown = true;
     }
 
     private double Offset() => (Host.ActualHeight > 0 ? Host.ActualHeight : 640) + CardGap;

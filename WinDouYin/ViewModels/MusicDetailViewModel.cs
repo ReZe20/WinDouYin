@@ -293,7 +293,7 @@ public sealed partial class MusicDetailViewModel : INotifyPropertyChanged
 public sealed class MusicWorkRow
 {
     /// <summary>卡宽按 218 画，2 倍封顶解码，别把整张竖封面解进内存。</summary>
-    private const int CoverDecodeWidth = 480;
+    private const int CoverDecodeWidth = 320;
 
     public MusicWorkRow(VideoCard card)
     {

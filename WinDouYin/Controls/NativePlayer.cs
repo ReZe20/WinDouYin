@@ -22,6 +22,9 @@ internal static class NativePlayerApi
     internal static extern void wdy_player_destroy(IntPtr handle);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void wdy_device_trim();
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int wdy_player_open(
         IntPtr handle,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
@@ -214,6 +217,19 @@ public sealed partial class NativePlayer : IDisposable
 
     /// <summary>C# 侧还没 Dispose 的播放句柄数：与 native players 计数对上才说明包装层没漏释放。</summary>
     public static int LiveHandles => Volatile.Read(ref _liveHandles);
+
+    /// <summary>让共享 D3D11 设备做一次 IDXGIDevice3::Trim（native 里与 open/拆台互斥）。</summary>
+    public static void TrimSharedDevice()
+    {
+        try
+        {
+            NativePlayerApi.wdy_device_trim();
+        }
+        catch
+        {
+            /* 回收失败不影响功能 */
+        }
+    }
 
     /// <summary>读原生全局活对象计数（players/sources/decoders/devices/surf…）。</summary>
     internal static string NativeStats()

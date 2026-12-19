@@ -111,6 +111,24 @@ public sealed partial class StageFrameHost : Grid
 
     public bool AttachNative()
     {
+        // 同一个 StageFrameHost 反复换条/回场时复用同一个 presenter：以前每
+        // Attach 都 new 一个 SwapChainPanel，压力循环里攒出上百个死面板，
+        // 它们攥着的 XAML/合成内存 GC 看不见、收不掉（实测 147 个）。
+        if (_nativePresenter is not null)
+        {
+            if (!ReferenceEquals(_nativePresenter.Parent, this))
+            {
+                if (_nativePresenter.Parent is Panel oldPanel)
+                {
+                    oldPanel.Children.Remove(_nativePresenter);
+                }
+                Children.Add(_nativePresenter);
+            }
+            RenderContextReady?.Invoke();
+            SyncFit();
+            return true;
+        }
+
         DetachNative();
         Log("stage-frame: AttachNative");
         _nativePresenter = new NativePlayerPresenter();
@@ -141,6 +159,21 @@ public sealed partial class StageFrameHost : Grid
     }
 
     public void DetachNative()
+    {
+        if (_nativePresenter is not null)
+        {
+            Children.Remove(_nativePresenter);
+            // 只停不 Dispose：同一个 StageFrameHost 回场/换条要复用它。
+            // 真 Dispose 会在下一次 Attach 时再造一枚 SwapChainPanel，压力
+            // 循环里就是上百个死面板占着合成内存（2026-12-19 实测）。
+            _nativePresenter.Stop();
+        }
+        _fitVideoWidth = 0;
+        _fitVideoHeight = 0;
+    }
+
+    /// <summary>空闲收尾用：真正释放 presenter/交换链；下一次 AttachNative 会重建。</summary>
+    public void DisposeNative()
     {
         if (_nativePresenter is not null)
         {

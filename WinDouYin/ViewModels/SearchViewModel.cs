@@ -14,7 +14,7 @@ namespace WinDouYin.ViewModels;
 public sealed class SearchResultRow
 {
     /// <summary>卡片在 220 宽的格子里画，按 1.8 倍封顶解码，别把整张大封面解进内存。</summary>
-    private const int CoverDecodeWidth = 360;
+    private const int CoverDecodeWidth = 280;
 
     /// <summary>单列行的头像画 42，按 2 倍封顶解码。</summary>
     private const int AvatarDecodeWidth = 84;

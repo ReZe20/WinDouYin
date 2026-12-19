@@ -1163,6 +1163,11 @@ public sealed partial class MfStageControl : UserControl
     {
         InitializeComponent();
 
+        lock (LiveStages)
+        {
+            LiveStages.Add(new WeakReference<MfStageControl>(this));
+        }
+
         // XAML 里滑杆那发初值 ValueChanged 到此为止：之后的值一律由 ApplyRate 摆
         _speedSyncing = false;
         _ui = DispatcherQueue;
@@ -1977,7 +1982,39 @@ public sealed partial class MfStageControl : UserControl
     internal event Action<string, long>? Revealed;
 
     /// <summary>页面当前是不是拆台态（停放着；Resume/Rearm 才会装载）。</summary>
-    public bool IsTornDown => _tornDown;
+    internal bool IsTornDown => _tornDown;
+
+    private static readonly List<WeakReference<MfStageControl>> LiveStages = [];
+
+    /// <summary>
+    /// 空闲收尾：把已经拆台、也不在可视树上的舞台的 presenter/交换链彻底 Dispose。
+    /// 这些舞台所属的页面可能还被 Frame 缓存（Required），只丢舞台出画口就能把
+    /// 面板和合成资源还掉；回场时 AttachNative 会按需重建。只动 _tornDown 且
+    /// !IsLoaded 的实例，正在看/正在装的舞台不碰。必须在 UI 线程调用。
+    /// </summary>
+    public static void ReleaseIdlePresenters()
+    {
+        lock (LiveStages)
+        {
+            for (int i = LiveStages.Count - 1; i >= 0; i--)
+            {
+                if (!LiveStages[i].TryGetTarget(out MfStageControl? stage))
+                {
+                    LiveStages.RemoveAt(i);
+                    continue;
+                }
+
+                if (stage._tornDown && !stage.IsLoaded)
+                {
+                    // 先把 backend 对旧 StageFrameHost 的引用摘掉，回场时
+                    // AttachAngleSink(StageFrame) 才会重新 AttachNative。
+                    stage._player.AttachAngleSink(null);
+                    stage.StageFrame.DisposeNative();
+                    stage.LiveStageFrame.DisposeNative();
+                }
+            }
+        }
+    }
 
     /// <summary>播放地址（play_addr 里 www.douyin.com/aweme/v1/play/ 那条）；图文帖是 imagepost://url1|url2。</summary>
     public string? Source
@@ -2413,7 +2450,7 @@ public sealed partial class MfStageControl : UserControl
         bool hasCover = cover.Length > 0;
         stage.MusicTileImageFace.Visibility = hasCover ? Visibility.Visible : Visibility.Collapsed;
         stage.MusicTileGlyphFace.Visibility = hasCover ? Visibility.Collapsed : Visibility.Visible;
-        stage.MusicTileBrush.ImageSource = hasCover ? new BitmapImage(new Uri(cover)) : null;
+        stage.MusicTileBrush.ImageSource = hasCover ? new BitmapImage(new Uri(cover)) { DecodePixelWidth = 128 } : null;
     }
 
     private static void OnVolumeSettingChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) => ((MfStageControl)d).ApplyVolume();
@@ -6734,7 +6771,7 @@ public sealed partial class MfStageControl : UserControl
     /// </summary>
     private void OnLoadWatchTick()
     {
-        if (_tornDown || (!_loading && !WatchRevealPending))
+        if (_tornDown || !IsLoaded || _standby || (!_loading && !WatchRevealPending))
         {
             _loadWatch?.Stop();
             return;
@@ -6777,6 +6814,18 @@ public sealed partial class MfStageControl : UserControl
             string stream = _stream is null ? "无分段流（后端自取）" : _stream.Describe();
             MfLog.Write($"load: 已 {elapsed / 1000}s · 状态 {state} · 位置 {pos:F1}s{(moved ? " 在走" : " 不动")} · {NetTrace.Snapshot()} · {stream}"
                 + (_player.CacheNote()));
+        }
+
+        // 用户/舞台自己按了暂停：位置当然不动、网络也安静，但这不是“装载停摆”。
+        // 以前看门狗会每 30s 把同一条视频自动重开一次，退到别的页面后仍在后台
+        // 重开、重建 native 管线，内存一直不落（2026-12-19 实测日志）。
+        if (state == MediaPlaybackState.Paused)
+        {
+            if (_loadTicks % 15 == 0)
+            {
+                MfLog.Write("load: 暂停中，跳过停摆判定");
+            }
+            return;
         }
 
         if (elapsed < LoadStallMs || moved || !fetchStalled)

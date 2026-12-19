@@ -303,5 +303,5 @@ public sealed partial class AuthorWorkGrowCard : UserControl
 
     /// <summary>封面地址解不动就什么都不摆（留封面块那枚占位底色）。</summary>
     private static BitmapImage? PictureOf(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out Uri? image) ? new BitmapImage(image) : null;
+        Uri.TryCreate(url, UriKind.Absolute, out Uri? image) ? new BitmapImage(image) { DecodePixelWidth = 240 } : null;
 }

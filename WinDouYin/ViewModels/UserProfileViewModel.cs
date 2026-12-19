@@ -68,7 +68,7 @@ public enum UserFavoriteSection
 public sealed class UserProfilePostRow
 {
     /// <summary>卡宽按 240 画，2 倍封顶解码，别把整张竖封面解进内存。</summary>
-    private const int CoverDecodeWidth = 480;
+    private const int CoverDecodeWidth = 320;
 
     /// <summary>卡面作者头像画 20，2 倍多一点就够（40 封顶）。</summary>
     private const int AvatarDecodeWidth = 48;
@@ -277,7 +277,7 @@ public sealed class UserProfilePostRow
 /// </summary>
 public sealed class UserProfileMixRow
 {
-    private const int CoverDecodeWidth = 480;
+    private const int CoverDecodeWidth = 320;
 
     public UserProfileMixRow(MixCard mix)
     {
@@ -341,7 +341,7 @@ public sealed class UserProfileMixRow
 /// </summary>
 public sealed class UserProfileMusicRow
 {
-    private const int CoverDecodeWidth = 360;
+    private const int CoverDecodeWidth = 280;
 
     public UserProfileMusicRow(MusicCard music)
     {
@@ -456,7 +456,7 @@ public sealed partial class UserProfileFolderPreview : INotifyPropertyChanged
 /// </summary>
 public sealed partial class UserProfileCollectFolderRow : INotifyPropertyChanged
 {
-    private const int CoverDecodeWidth = 480;
+    private const int CoverDecodeWidth = 320;
 
     /// <summary>同一把夹的预取链串行：悬停拉第一页、展卡浮起后续拉，两发不许交叉写 Previews。</summary>
     private readonly SemaphoreSlim _previewGate = new(1, 1);

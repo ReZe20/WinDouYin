@@ -816,7 +816,7 @@ public sealed partial class AuthorWorksPane : UserControl
 
         try
         {
-            return new BitmapImage(new Uri(url));
+            return new BitmapImage(new Uri(url)) { DecodePixelWidth = 96 };
         }
         catch (UriFormatException)
         {

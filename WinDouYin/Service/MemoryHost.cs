@@ -234,6 +234,7 @@ internal static class MemoryHost
         }
 
         MemorySnapshot snap = MemoryGovernor.Snapshot();
+
         if (snap.Severe)
         {
             return 0;
@@ -436,6 +437,69 @@ internal static class MemoryHost
         });
     }
 
+    private static long _lastSettleTrimMs;
+    private static int _settleTrimInFlight;
+
+    /// <summary>
+    /// 空闲后让共享 D3D11 设备做一次 IDXGIDevice3::Trim（NVIDIA 驱动不会自动
+    /// 把已释放的分配还给系统）。只在没有活播放器、私有仍 >320MB 且距上次 ≥20s
+    /// 时后台做；native 里与 open/拆台用 lifecycle_mutex 串行，避免和新建
+    /// renderer/decoder 撞驱动。不做 HeapCompact：实测会动到正在用的进程堆。
+    /// </summary>
+    private static void TrySettleTrim(MemorySnapshot snap)
+    {
+#if !HAS_UNO
+        long now = Environment.TickCount64;
+        if (snap.ProcessBytes < 320 * Mb)
+        {
+            return;
+        }
+        if (now - Interlocked.Read(ref _lastSettleTrimMs) < 20_000)
+        {
+            return;
+        }
+        if (Interlocked.Exchange(ref _settleTrimInFlight, 1) != 0)
+        {
+            return;
+        }
+
+        Interlocked.Exchange(ref _lastSettleTrimMs, now);
+        // 先把已经拆台、不在可视树上的舞台 presenter/交换链真正释放掉；
+        // 这些页面可能还被 Frame 缓存，只靠 GC 收不掉它们的合成资源。
+        Post(() => MfStageControl.ReleaseIdlePresenters());
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(150);
+                using Process self = Process.GetCurrentProcess();
+                long before = self.PrivateMemorySize64;
+                // 大量 NativePlayerPresenter / SwapChainPanel / BitmapImage 包装是
+                // 可达性为 0 的 WinRT RCW（gcroot 0 条根），但 GC 只看 40MB 托管堆、不看
+                // 它们攥着的原生 XAML/合成内存，所以永远不会主动收；空闲时强制一轮
+                // GC + 等终结器，再 Trim 共享设备。
+                GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+                GC.WaitForPendingFinalizers();
+                GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+                NativePlayer.TrimSharedDevice();
+                self.Refresh();
+                long after = self.PrivateMemorySize64;
+                MfLog.Write($"mem: 空闲收尾 {before / Mb}→{after / Mb}MB · gc+finalize+device-trim");
+            }
+            catch (Exception e)
+            {
+                MfLog.Write("mem: 共享设备 trim 失败 " + e.GetType().Name + " · " + e.Message);
+            }
+            finally
+            {
+                Volatile.Write(ref _settleTrimInFlight, 0);
+            }
+        });
+#else
+        _ = snap;
+#endif
+    }
+
     private static void TrimWorkingSet()
     {
 #if !HAS_UNO
@@ -471,6 +535,8 @@ internal static class MemoryHost
 
             MemorySnapshot snap = MemoryGovernor.Snapshot();
             long now = Environment.TickCount64;
+
+            TrySettleTrim(snap);
 
             // 60 秒一次把「非GC≈」按页类型拆开。放在 worthLogging 之前，
             // 免得心跳之外那些安静的拍把这一项一起跳过。
