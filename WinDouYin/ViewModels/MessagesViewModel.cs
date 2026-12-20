@@ -544,14 +544,11 @@ public sealed class StreakBadge
 
     public Visibility LabelVisibility { get; } = Visibility.Collapsed;
 
-    /// <summary>「重燃中」+ label：字按等级上色，但仍套那层淡胶囊底。</summary>
+    /// <summary>「重燃中」+ label：只按等级给图标与字上色，不套胶囊底。</summary>
     public Visibility ColoredLabelVisibility { get; } = Visibility.Collapsed;
 
-    /// <summary>胶囊底：普通 label 与重燃中的彩色 label 都要，其余不占位。</summary>
-    public Visibility CapsuleVisibility =>
-        LabelVisibility == Visibility.Visible || ColoredLabelVisibility == Visibility.Visible
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+    /// <summary>胶囊底只给普通 label；重燃中的彩色 label 不画框。</summary>
+    public Visibility CapsuleVisibility => LabelVisibility;
 
     public Visibility IconVisibility => IconBrush is null ? Visibility.Collapsed : Visibility.Visible;
 
@@ -2227,7 +2224,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     private string _dormantChatId = string.Empty;
     private int _chatRowsVersion;
     private readonly SemaphoreSlim _chatRenderGate = new(1, 1);
-    private readonly ChatContactDirectory _chatContacts = new();
+    private ChatContactDirectory _chatContacts = new();
     private readonly Dictionary<string, ImContact> _chatUsers = new(StringComparer.Ordinal);
 
     /// <summary>
@@ -2235,7 +2232,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// 不依赖原 JsonDocument 的生命周期，可以跨线程 Read；换会话/关窗时整表丢掉。
     /// 键里同时记正文与类型，消息被撤回后正文一变就自然失效。
     /// </summary>
-    private readonly ConcurrentDictionary<long, ParsedChatJson> _chatJsonCache = new();
+    private ConcurrentDictionary<long, ParsedChatJson> _chatJsonCache = new();
 
     private sealed record ParsedChatJson(string Content, int MessageType, JsonElement Root);
 
@@ -2261,6 +2258,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     private CancellationToken ChatToken => _chatSession?.Token ?? CancellationToken.None;
 
     private int ChatSessionVersion => _chatSession?.Version ?? 0;
+
+    internal int CurrentChatSessionVersion => ChatSessionVersion;
 
     private ChatSessionScope BeginChatSession(ImConversation conversation)
     {
@@ -2298,6 +2297,16 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _chatSession is { } session
         && session.Version == version
         && session.IsCurrent(conversationId);
+
+    /// <summary>一次发送的归属：面板关闭或换会话会抬发送代，旧请求回来只作废、不落账。</summary>
+    private bool SendSessionCurrent(int sendGeneration, int sessionVersion, string conversationId) =>
+        sendGeneration == _sendGeneration && ChatSessionCurrent(sessionVersion, conversationId);
+
+    private void CancelPendingSend()
+    {
+        _sendGeneration++;
+        _sending = false;
+    }
 
     /// <summary>当前群聊成员资料这一代；换会话/关面板就抬一代，在飞的那发回来不许动新会话的集合。</summary>
     private int _groupMembersGen;
@@ -2364,6 +2373,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     private bool _chatRenderFromOlderPage;
 
     private bool _sending;
+    private int _sendGeneration;
     private string _chatStatus = string.Empty;
     private string _sendStatus = string.Empty;
     private long _olderCursor;
@@ -3321,6 +3331,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
         _selecting = false;
         _selectedIds.Clear();
+        _selectedIds.TrimExcess();
         ApplySelectStateToRows();
         NotifySelectState();
     }
@@ -3699,6 +3710,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             && _chatMessages.Count > 0
             && ChatRows.Count > 0;
         _dormantChatId = string.Empty;
+        CancelPendingSend();
         ChatSessionScope session = BeginChatSession(row.Conversation);
         int sessionVersion = session.Version;
         // 后台线程的桌面通知服务靠这枚字段判断「正看着这个会话就别弹」
@@ -3737,12 +3749,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
         else
         {
-            _chatMessages.Clear();
-            _chatJsonCache.Clear();
-            _chatUsers.Clear();
-            ChatRows.Clear();
-            _chatRenderStart = 0;
-            _chatRenderFromOlderPage = false;
+            ClearChatData();
         }
 
         ResetGroupMembers(row.Conversation);
@@ -4162,11 +4169,14 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             return sec;
         }
 
+        int sessionVersion = ChatSessionVersion;
+        string conversationId = chat.Id;
         try
         {
             IReadOnlyDictionary<string, ImContact> map =
                 await _chatContacts.EnsureAsync([sec], Douyin.Feed, ChatToken);
-            if (map.TryGetValue(sec, out ImContact? user))
+            if (ChatSessionCurrent(sessionVersion, conversationId)
+                && map.TryGetValue(sec, out ImContact? user))
             {
                 _chatUsers[sec] = user;
             }
@@ -4621,6 +4631,15 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// </summary>
     private async Task RefreshReadStateAsync(ImConversation chat)
     {
+        if (_chat is null
+            || _chatSession is not { } session
+            || !session.IsCurrent(chat.Id))
+        {
+            return;
+        }
+
+        int sessionVersion = session.Version;
+        string conversationId = chat.Id;
         long now = Environment.TickCount64;
         if (now - _readAskAt < PeerReadGapMs)
         {
@@ -4631,7 +4650,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         IReadOnlyList<ImReadIndex> items;
         try
         {
-            items = await Task.Run(() => Douyin.Feed.ImReadIndicesAsync(chat, CancellationToken.None));
+            items = await Task.Run(() => Douyin.Feed.ImReadIndicesAsync(chat, session.Token));
         }
         catch (Exception ex)
         {
@@ -4639,18 +4658,21 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             return;
         }
 
-        if (_chat is null || _chat.Id != chat.Id)
+        if (!ChatSessionCurrent(sessionVersion, conversationId))
         {
             return;   // 这一发在飞的时候换了会话：作废
         }
 
+        long readUs;
+        List<ImageSource?> readAvatars;
+        List<(ImageSource? Avatar, string Name)> readAccounts;
         long lastMineSort = LastMineSortUs();
         if (chat.Type == 1)
         {
-            _readUs = items.FirstOrDefault(static i => i.Uid != Douyin.Feed.MyUid)?.ReadIndexUs ?? 0;
+            readUs = items.FirstOrDefault(static i => i.Uid != Douyin.Feed.MyUid)?.ReadIndexUs ?? 0;
             ImageSource? avatar = MessageRow.ImageOf(chat.AvatarUrl);
-            _readAvatars = [avatar];
-            _readAccounts = [(avatar, chat.Title)];
+            readAvatars = [avatar];
+            readAccounts = [(avatar, chat.Title)];
         }
         else
         {
@@ -4658,10 +4680,19 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 .Where(i => i.Uid != Douyin.Feed.MyUid && lastMineSort > 0 && i.ReadIndexUs >= lastMineSort)
                 .DistinctBy(static i => i.Uid)
                 .ToList();
-            _readUs = readers.Count > 0 ? readers.Min(static r => r.ReadIndexUs) : 0;
-            (_readAvatars, _readAccounts) = await BuildReadStampAsync(chat, readers);
+            readUs = readers.Count > 0 ? readers.Min(static r => r.ReadIndexUs) : 0;
+            (readAvatars, readAccounts) = await BuildReadStampAsync(
+                chat, readers, sessionVersion, conversationId);
         }
 
+        if (!ChatSessionCurrent(sessionVersion, conversationId))
+        {
+            return;
+        }
+
+        _readUs = readUs;
+        _readAvatars = readAvatars;
+        _readAccounts = readAccounts;
         ApplyPeerRead();
     }
 
@@ -4705,7 +4736,10 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <c>im/user/info</c>。头像最多取 3 枚上章；账号最多收 20 个进 Flyout，资料认不出的跳过（缺项比假项好）。
     /// </summary>
     private async Task<(List<ImageSource?> Avatars, List<(ImageSource? Avatar, string Name)> Accounts)> BuildReadStampAsync(
-        ImConversation chat, List<ImReadIndex> readers)
+        ImConversation chat,
+        List<ImReadIndex> readers,
+        int sessionVersion,
+        string conversationId)
     {
         var accounts = new List<(ImageSource? Avatar, string Name)>();
         if (readers.Count == 0 || chat.Members is null)
@@ -4747,6 +4781,11 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             {
                 IReadOnlyDictionary<string, ImContact> map =
                     await _chatContacts.EnsureAsync(missing, Douyin.Feed, ChatToken);
+                if (!ChatSessionCurrent(sessionVersion, conversationId))
+                {
+                    return ([], accounts);
+                }
+
                 foreach ((string sec, ImContact user) in map)
                 {
                     _chatUsers[sec] = user;
@@ -4797,7 +4836,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// 在历史中间退出还复用旧集合，重进时 ItemsRepeater 会把旧 VerticalOffset
     /// 一起带回来，和“进会话贴底”互相抢，表现就是频闪。
     /// </param>
-    public void CloseChat(bool allowDormant = true)
+    public void CloseChat(bool allowDormant = false, bool deferDataRelease = false)
     {
         string closedChatId = _chat?.Id ?? string.Empty;
         bool keepDormant = allowDormant
@@ -4809,6 +4848,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             && !_atHistoryAnchor
             && _chatMessages.Count > 0
             && ChatRows.Count > 0;
+        CancelPendingSend();
         EndChatSession();
         NotificationState.OpenConversationId = null;
         ExitSelect();
@@ -4825,19 +4865,50 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _chatRefreshing = false;
         _chatStatus = string.Empty;
         _dormantChatId = keepDormant ? closedChatId : string.Empty;
-        if (!keepDormant)
+        if (!keepDormant && !deferDataRelease)
         {
-            _chatMessages.Clear();
-            _chatJsonCache.Clear();
-            _chatUsers.Clear();
-            ChatRows.Clear();
-            _chatRenderStart = 0;
-            _chatRenderFromOlderPage = false;
+            ClearChatData();
         }
 
         ClearGroupMembers();
         _sendStatus = string.Empty;
         NotifyChatState();
+    }
+
+    /// <summary>
+    /// 返回列表的 Slide 转场结束后再由界面调用：聊天页已经拆掉，这里把当前会话留在
+    /// ViewModel 里的消息、解析缓存、联系人、图片和行对象一并清掉，不再保留休眠会话。
+    /// </summary>
+    public void ReleaseChatData()
+    {
+        if (_chatOpen)
+        {
+            return;
+        }
+
+        ClearChatData();
+    }
+
+    private void ClearChatData()
+    {
+        _chatTimeline.Release();
+        _chatJsonCache = new ConcurrentDictionary<long, ParsedChatJson>();
+        _chatUsers.Clear();
+        _chatUsers.TrimExcess();
+        _chatContacts = new ChatContactDirectory();
+        _localPhotos.Clear();
+        _localPhotos.TrimExcess();
+        _pendingMessage = null;
+        _expandedRecalls.Clear();
+        _expandedRecalls.TrimExcess();
+        _readAvatars = [];
+        _readAccounts = [];
+        ChatRows.Clear();
+        ChatRows.TrimExcess();
+        _chatStateCache.Clear();
+        _chatStateCache.TrimExcess();
+        _chatRenderStart = 0;
+        _chatRenderFromOlderPage = false;
     }
 
     /// <summary>退出登录 / 面板重开：整块清掉，别把上一个号的消息留在内存里。</summary>
@@ -4857,7 +4928,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _loadingOlder = false;
         _chatRefreshing = false;
         _chatRefreshGen++;   // 作废在飞的后台补洞
-        _sending = false;
+        CancelPendingSend();
         _chatStatus = string.Empty;
         _sendStatus = string.Empty;
         _hasMore = false;
@@ -4867,21 +4938,10 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _readReportAt = 0;   // 换会话/重置：第一报别被上一轮的节流压住
         _readUs = 0;
         _readAskAt = 0;      // 同上：新会话的第一问别压着
-        _readAvatars = [];
-        _readAccounts = [];
-        _pendingMessage = null;
-        _expandedRecalls.Clear();
         _seenMessages.Clear();
         _seenOrder.Clear();
-        _chatMessages.Clear();
-        _chatJsonCache.Clear();
-        _chatUsers.Clear();
-        _chatContacts.Clear();
+        ClearChatData();
         ClearGroupMembers();
-        _chatStateCache.Clear();
-        ChatRows.Clear();
-        _chatRenderStart = 0;
-        _chatRenderFromOlderPage = false;
         Rows.Clear();
         _snapshotApplied = false;
         _dataGen++;   // 在飞的角标预取作废
@@ -5056,11 +5116,13 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// </summary>
     public async Task<bool> SendTextAsync(string text)
     {
-        if (_chat is null || _sending || text.Length == 0)
+        if (_chat is not { } chat || _chatSession is not { } session || _sending || text.Length == 0)
         {
             return false;
         }
 
+        int sendGeneration = ++_sendGeneration;
+        int sessionVersion = session.Version;
         _sending = true;
         _sendStatus = string.Empty;
         ChatMessageRow? replyTo = _replyTo;
@@ -5070,8 +5132,13 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         try
         {
             (bool ok, long serverId, string note) = replyTo is null
-                ? await Douyin.Feed.ImSendTextAsync(_chat, text, CancellationToken.None)
-                : await Douyin.Feed.ImReplyAsync(_chat, text, ReferOf(replyTo), CancellationToken.None);
+                ? await Douyin.Feed.ImSendTextAsync(chat, text, CancellationToken.None)
+                : await Douyin.Feed.ImReplyAsync(chat, text, ReferOf(replyTo), CancellationToken.None);
+            if (!SendSessionCurrent(sendGeneration, sessionVersion, chat.Id))
+            {
+                return false;
+            }
+
             if (!ok)
             {
                 SetSendNote(note);
@@ -5092,25 +5159,35 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
         catch (Exception ex)
         {
+            if (!SendSessionCurrent(sendGeneration, sessionVersion, chat.Id))
+            {
+                return false;
+            }
+
             SetSendNote("发送失败：" + ex.Message);
             DropPending();
             return false;
         }
         finally
         {
-            _sending = false;
-            NotifyChatState();
+            if (sendGeneration == _sendGeneration)
+            {
+                _sending = false;
+                NotifyChatState();
+            }
         }
     }
 
     /// <summary>发一张表情包（网页版点一下直接发，message_type=5）。同样是先上屏、回执到了再落定。</summary>
     public async Task<bool> SendStickerAsync(ImSticker sticker)
     {
-        if (_chat is null || _sending)
+        if (_chat is not { } chat || _chatSession is not { } session || _sending)
         {
             return false;
         }
 
+        int sendGeneration = ++_sendGeneration;
+        int sessionVersion = session.Version;
         _sending = true;
         _sendStatus = string.Empty;
         string content = Douyin.Feed.ImStickerContent(sticker);
@@ -5133,7 +5210,12 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         try
         {
             (bool ok, long serverId, string note) =
-                await Douyin.Feed.ImSendStickerAsync(_chat, sticker, CancellationToken.None);
+                await Douyin.Feed.ImSendStickerAsync(chat, sticker, CancellationToken.None);
+            if (!SendSessionCurrent(sendGeneration, sessionVersion, chat.Id))
+            {
+                return false;
+            }
+
             if (!ok)
             {
                 SetSendNote(note);
@@ -5148,14 +5230,22 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
         catch (Exception ex)
         {
+            if (!SendSessionCurrent(sendGeneration, sessionVersion, chat.Id))
+            {
+                return false;
+            }
+
             SetSendNote("表情发不出去：" + ex.Message);
             DropPending();
             return false;
         }
         finally
         {
-            _sending = false;
-            NotifyChatState();
+            if (sendGeneration == _sendGeneration)
+            {
+                _sending = false;
+                NotifyChatState();
+            }
         }
     }
 
@@ -5165,38 +5255,59 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// </summary>
     public async Task<bool> SendImageAsync(byte[] data, string fileName)
     {
-        if (_chat is null || _sending || data.Length == 0)
+        if (_chat is not { } chat || _chatSession is not { } session || _sending || data.Length == 0)
         {
             return false;
         }
 
+        int sendGeneration = ++_sendGeneration;
+        int sessionVersion = session.Version;
         _sending = true;
         _sendStatus = string.Empty;
         NotifyChatState();
         try
         {
             (bool ok, long serverId, string note, string content) =
-                await Douyin.Feed.ImSendImageAsync(_chat, data, fileName, CancellationToken.None);
+                await Douyin.Feed.ImSendImageAsync(chat, data, fileName, CancellationToken.None);
+            if (!SendSessionCurrent(sendGeneration, sessionVersion, chat.Id))
+            {
+                return false;
+            }
+
             if (!ok)
             {
                 _sendStatus = note;
                 return false;
             }
 
-            AppendOwn(content, 27, serverId, await DecodeLocalPhotoAsync(data));
+            ImageSource? localPhoto = await DecodeLocalPhotoAsync(data);
+            if (!SendSessionCurrent(sendGeneration, sessionVersion, chat.Id))
+            {
+                return false;
+            }
+
+            AppendOwn(content, 27, serverId, localPhoto);
             TouchPreview("[图片]");
             ScheduleStreakRefresh();
             return true;
         }
         catch (Exception ex)
         {
+            if (!SendSessionCurrent(sendGeneration, sessionVersion, chat.Id))
+            {
+                return false;
+            }
+
             _sendStatus = "图片发不出去：" + ex.Message;
             return false;
         }
         finally
         {
-            _sending = false;
-            NotifyChatState();
+            if (sendGeneration == _sendGeneration)
+            {
+                _sending = false;
+                NotifyChatState();
+            }
         }
     }
 
@@ -5803,6 +5914,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     {
         _mergeGen++;   // 手里那一发如果还在路上，回来时看到代数变了就自己丢掉
         _mergeStack.Clear();
+        _mergeStack.TrimExcess();
         _mergeOpen = false;
         _mergeLoading = false;
         _mergeCardId = 0;
@@ -7626,6 +7738,13 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// </summary>
     private async Task PrepareChatJsonAsync(IReadOnlyList<ImMessage> messages)
     {
+        if (_chat is not { } chat || _chatSession is not { } session)
+        {
+            return;
+        }
+
+        int sessionVersion = session.Version;
+        string conversationId = chat.Id;
         List<ImMessage> pending = [];
         foreach (ImMessage message in messages)
         {
@@ -7651,6 +7770,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
         ImMessage[] batch = [.. pending];
         long startedAt = Environment.TickCount64;
+        var parsed = new List<(ImMessage Message, JsonElement Root)>(batch.Length);
         await Task.Run(() =>
         {
             foreach (ImMessage message in batch)
@@ -7658,8 +7778,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 try
                 {
                     using JsonDocument doc = JsonDocument.Parse(message.Content);
-                    JsonElement root = doc.RootElement.Clone();
-                    _chatJsonCache[message.ServerId] = new ParsedChatJson(message.Content, message.MessageType, root);
+                    parsed.Add((message, doc.RootElement.Clone()));
                 }
                 catch (JsonException)
                 {
@@ -7667,6 +7786,15 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 }
             }
         });
+        if (!ChatSessionCurrent(sessionVersion, conversationId))
+        {
+            return;
+        }
+
+        foreach ((ImMessage message, JsonElement root) in parsed)
+        {
+            _chatJsonCache[message.ServerId] = new ParsedChatJson(message.Content, message.MessageType, root);
+        }
 
         long elapsed = Environment.TickCount64 - startedAt;
         if (batch.Length >= 10 || elapsed >= 20)

@@ -21,6 +21,13 @@ internal sealed class ChatTimeline
         Items.Sort(ImMessageOrder.Compare);
     }
 
+    /// <summary>关闭会话后释放消息账本，并把 List 的内部容量一并缩回，避免大历史清空后仍占着数组。</summary>
+    public void Release()
+    {
+        Items.Clear();
+        Items.TrimExcess();
+    }
+
     public void Append(IEnumerable<ImMessage> messages)
     {
         foreach (ImMessage message in messages)

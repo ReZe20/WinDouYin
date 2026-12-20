@@ -37,6 +37,7 @@ public sealed partial class MessagesPanel : UserControl
 
     private bool _emojiBuilt;
     private bool _sending;
+    private int _sendGeneration;
 
     /// <summary>搜索框的防抖：整枚框一个节奏（不分页签），停手这么久才算提交一次。</summary>
     private const int PickerSearchDebounceMs = 150;
@@ -156,29 +157,46 @@ public sealed partial class MessagesPanel : UserControl
     /// <summary>当前正放着落点高亮的那一个列表项容器（换会话、关面板、重铺列表时都要掐回 Normal，免得留着半截动画）。</summary>
     private ChatRowContainer? _flashedItem;
 
+    private bool _panelLoaded;
+    private bool _chatFrameReady;
+    private bool _chatFrameUnavailable;
+    private bool _chatFrameShowingChat;
+    private bool _chatViewPresented;
+    private ChatDetailView? _chatView;
+    private DispatcherQueueTimer? _chatReleaseTimer;
+    private int _chatReleaseGeneration;
+
+    /// <summary>
+    /// 正常路径由退场页的 Unloaded 释放；这枚只兜导航异常时页面不卸载的底，
+    /// 不能压到 Slide 转场尾帧上，否则聊天页会在滑出去前先被拆空。
+    /// </summary>
+    private static readonly TimeSpan ChatReturnReleaseDelay = TimeSpan.FromMilliseconds(1200);
+
     public MessagesPanel()
     {
         InitializeComponent();
 
-        PickerContentHost.SizeChanged += (_, _) => UpdatePickerClip();
-
-        // 会话行的右键菜单注册在列表一层（挂在这而不是每份模板上的理由见 OnChatRowContextRequested）。
-        // 委托类型是投影后的 TypedEventHandler<UIElement, ContextRequestedEventArgs>：WinUI 3 没有
-        // ContextRequestedEventHandler 这个名字（那枚是 UWP 的），照 XAML 挂法的签名写会编译不过。
-        ChatList.AddHandler(
-            UIElement.ContextRequestedEvent,
-            new Windows.Foundation.TypedEventHandler<UIElement, ContextRequestedEventArgs>(OnChatRowContextRequested),
-            handledEventsToo: false);
-
-        ChatList.Loaded += OnChatListLoaded;
-
         // 面板收起时标题栏头像角标也要有数：登录/换号后在后台把会话未读预取进账，并挂上私信推送。
-        Loaded += (_, _) => _ = PrepareBadgeAsync();
+        // 首帧挂上后再把两块内容托进 Frame，避免构造期 IsDetached 尚未由宿主定档时先搬一遍。
+        Loaded += (_, _) =>
+        {
+            _panelLoaded = true;
+            EnsureChatFrame();
+            ApplyDetachedMode();
+            _ = PrepareBadgeAsync();
+        };
 
         // 会话列表/聊天页的可见性：单列模式跟 VM 的互斥切换，两栏模式强制两块常显。
         // XAML 不再绑 VM 的可见性，统一在这里应用——避免点会话时 OneWay 绑定把两栏模式的列表压掉。
         Messages.PropertyChanged += (_, e) =>
         {
+            if (e.PropertyName == nameof(MessagesViewModel.ChatVisibility)
+                && Messages.ChatVisibility != Visibility.Visible)
+            {
+                CancelPendingSend();
+                ClearPendingChatState();
+            }
+
             if (e.PropertyName is nameof(MessagesViewModel.ListVisibility)
                 or nameof(MessagesViewModel.ChatPageVisibility)
                 or nameof(MessagesViewModel.ChatVisibility))
@@ -198,8 +216,7 @@ public sealed partial class MessagesPanel : UserControl
         {
             // 关闭动画那几百毫秒里又点开了某一页：别把刚打开的内容收掉。
             if (_rightPane != RightPanePage.None) return;
-            GroupInfoPage.Visibility = Visibility.Collapsed;
-            GroupMemberListPage.Visibility = Visibility.Collapsed;
+            GroupPaneFrame.Visibility = Visibility.Collapsed;
             RightPaneFrame.Visibility = Visibility.Collapsed;
         };
 
@@ -210,33 +227,6 @@ public sealed partial class MessagesPanel : UserControl
         // 设置页清完本地聊天数据后抬一发：屏上那些消息已经从盘上删了，别继续留着。
         // 面板是常驻单例，跟 ImProfilesRefreshed 一样只挂一次、不退订。
         ImDataCleanup.Cleared += OnLocalDataCleared;
-
-#if !HAS_UNO
-        // 表情面板不许跑出窗口外。与原来 XAML 上那枚 ShouldConstrainToRootBounds="True" 同值，
-        // 只是换了位置：Uno 没实现这枚属性（Uno0001），而 XAML 不能条件编译，所以只有 Windows 侧设它。
-        PickerFlyout.ShouldConstrainToRootBounds = true;
-
-        // 同一条道理：TextBox.IsTextPredictionEnabled 在 Uno 也是 Uno0001，只有 Windows 侧需要关掉输入预测。
-        ChatInput.IsTextPredictionEnabled = false;
-
-        // 气泡正文可选中之后，系统复制会把行内表情图丢掉（或写成 U+FFFC 占位符）。
-        // 官方给的正规口子是替换文本控件默认的命令栏（SelectionFlyout / ContextFlyout，
-        // 见 Command bar flyout 文档），在 OnChatBodyLoaded 里挂；Ctrl+C 没有「复制前」事件
-        // （RichTextBlock 不像 TextBox 有 CopyingToClipboard），只能在键盘这一层直达。
-        // AddHandler 的 handler 是 object，CsWinRT 会拿它去 QueryInterface 事件登记表里那枚委托的 IID：
-        // KeyDown 登记的是 KeyEventHandler（sender 为 object），不是 TypedEventHandler<UIElement, …>。
-        // 传错泛型委托编译期不报，运行时才抛 InvalidCastException 0x80004002（E_NOINTERFACE）。
-        ChatList.AddHandler(
-            UIElement.KeyDownEvent,
-            new KeyEventHandler(OnChatCopyKeyDown),
-            handledEventsToo: true);
-
-        // 粘贴纯文字进输入框：官方给文本控件的接管口子是 Paste 事件，在 OnChatInputPaste 里
-        // 把 [码] 换成表情图。挂在这里而不是 XAML 上：Uno 档的输入框是纯文本影子控件，
-        // 那档没有 Paste、也画不出图，贴进来保持字面码即可。
-        ChatInput.Paste += OnChatInputPaste;
-#endif
-
     }
 
     public SettingsViewModel ViewModel { get; } = ((App)Application.Current).ViewModel;
@@ -270,75 +260,594 @@ public sealed partial class MessagesPanel : UserControl
 
     private void ApplyDetachedMode()
     {
-        // 两栏：列表常驻左列、聊天页常驻右列；单列（主窗）交回 VM 的互斥可见性。
-        Visibility listVis = IsDetached ? Visibility.Visible : Messages.ListVisibility;
-        // 历史页现在在 Pane 的 Frame 里，与群信息/群成员共用那一扇；
-        // 主窗单列下它盖住聊天窗，聊天窗是否让位由 VM 的 ChatPageVisibility 说了算。
-        Visibility chatVis = IsDetached ? Visibility.Visible : Messages.ChatPageVisibility;
-        if (ConversationPane is not null)
-        {
-            ConversationPane.Visibility = listVis;
-            Grid.SetColumn(ConversationPane, 0);
-        }
-
-        if (ChatPane is not null)
-        {
-            ChatPane.Visibility = chatVis;
-            // 单列模式两块同在 col0 互斥；两栏模式聊天页挪到 col1 并排。
-            Grid.SetColumn(ChatPane, IsDetached ? 1 : 0);
-        }
+        bool showChat = Messages.ChatVisibility == Visibility.Visible;
 
         if (IsDetached)
         {
+            // 独立窗保持双栏直排：列表常驻左列；聊天页按需挂到右列，关闭后整棵释放。
+            ReleaseChatFrame();
+            if (ConversationPane is not null)
+            {
+                ConversationPane.Visibility = Visibility.Visible;
+                Grid.SetColumn(ConversationPane, 0);
+                Grid.SetRow(ConversationPane, 0);
+            }
+
+            if (showChat)
+            {
+                ChatDetailView view = EnsureChatView();
+                if (!_chatViewPresented)
+                {
+                    PrepareChatViewForOpen(view);
+                    _chatViewPresented = true;
+                }
+                AttachChatView(ChatHostGrid, view, column: 1);
+                view.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                _chatViewPresented = false;
+                ReleaseChatViewNow();
+            }
+
+            if (ChatFrame is not null)
+            {
+                ChatFrame.Visibility = Visibility.Collapsed;
+            }
+
             ListColumn.Width = new GridLength(360);
             ChatColumn.Width = new GridLength(1, GridUnitType.Star);
             RightSplit.DisplayMode = SplitViewDisplayMode.Inline;
             RightSplit.OpenPaneLength = 380;   // 构造先跑过一次主窗分支设成 2000，这里必须重置回 380
+            return;
+        }
+
+        if (_panelLoaded && !_chatFrameReady && !_chatFrameUnavailable)
+        {
+            EnsureChatFrame();
+        }
+
+        if (_chatFrameReady)
+        {
+            // 列表页始终缓存；聊天页不缓存，进出由 Frame 的 Slide 转场决定。
+            if (ConversationPane is not null)
+            {
+                ConversationPane.Visibility = Visibility.Visible;
+                Grid.SetColumn(ConversationPane, 0);
+                Grid.SetRow(ConversationPane, 0);
+            }
+
+            if (ChatFrame is not null)
+            {
+                ChatFrame.Visibility = Visibility.Visible;
+            }
+
+            SyncChatFrame(animate: !_suspended);
+            if (_chatView is { } view)
+            {
+                view.Visibility = _rightPane == RightPanePage.None
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            }
+
+            if (!showChat)
+            {
+                ScheduleChatViewRelease(_suspended ? TimeSpan.Zero : ChatReturnReleaseDelay);
+            }
+        }
+        else if (_chatFrameUnavailable)
+        {
+            // 极端情况下 Frame.Navigate 失败：退回原来的单列直排，不能把聊天页塞进宽度为 0 的第二列。
+            if (ConversationPane is not null)
+            {
+                ConversationPane.Visibility = Messages.ListVisibility;
+                Grid.SetColumn(ConversationPane, 0);
+                Grid.SetRow(ConversationPane, 0);
+            }
+
+            if (showChat)
+            {
+                ChatDetailView view = EnsureChatView();
+                if (!_chatViewPresented)
+                {
+                    PrepareChatViewForOpen(view);
+                    _chatViewPresented = true;
+                }
+                AttachChatView(ChatHostGrid, view, column: 0);
+                view.Visibility = Messages.ChatPageVisibility;
+            }
+            else
+            {
+                _chatViewPresented = false;
+                ScheduleChatViewRelease(TimeSpan.Zero);
+            }
+
+            if (ChatFrame is not null)
+            {
+                ChatFrame.Visibility = Visibility.Collapsed;
+            }
         }
         else
         {
-            ListColumn.Width = new GridLength(1, GridUnitType.Star);
-            ChatColumn.Width = new GridLength(0);
-            // 主窗：Pane 用 Overlay 盖住整个聊天面板，保持原来的整面行为。
-            // 长度取面板宽度 380 即可——写成 2000 会让 SplitView 的 DesiredSize 撑宽外层 Pane，
-            // 实测把主窗消息面板从 380 撑到 454。
-            RightSplit.DisplayMode = SplitViewDisplayMode.Overlay;
-            RightSplit.OpenPaneLength = 380;
+            // Loaded 之前仍按 VM 的互斥可见性摆，避免首帧先露错误的一面。
+            if (ConversationPane is not null)
+            {
+                ConversationPane.Visibility = Messages.ListVisibility;
+                Grid.SetColumn(ConversationPane, 0);
+                Grid.SetRow(ConversationPane, 0);
+            }
+
+            if (ChatFrame is not null)
+            {
+                ChatFrame.Visibility = Visibility.Collapsed;
+            }
         }
+
+        ListColumn.Width = new GridLength(1, GridUnitType.Star);
+        ChatColumn.Width = new GridLength(0);
+        // 主窗：这扇 Pane 是 380 宽消息区内的页面切换，不是模态弹层。Inline 在面板宽
+        // 380 时会把内容列压到 0、Pane 正好占满；Overlay 则带 light-dismiss 遮罩，
+        // 会拦截主页面点击，即使取消 PaneClosing 也挡不住遮罩吃指针。
+        // 长度取面板宽度 380 即可——写成 2000 会让 SplitView 的 DesiredSize 撑宽外层 Pane，
+        // 实测把主窗消息面板从 380 撑到 454。
+        RightSplit.DisplayMode = SplitViewDisplayMode.Inline;
+        RightSplit.OpenPaneLength = 380;
     }
 
     /// <summary>
-    /// 独立窗点返回后把聊天栏内的组件全隐藏、保留那一栏空位；再点会话时还原。
-    /// 只动 ChatPane 的直接子元素（页头/消息区/输入区/合并查看器），逐个记原 Visibility 再还原，
-    /// 不误伤本来就 Collapsed 的那些（如合并查看器）。
+    /// 单列模式首次装载后，把现成的会话列表/聊天页交给两枚缓存 Frame 页承载。
+    /// 独立窗保持两块直接并排，不搬。
     /// </summary>
-    private readonly Dictionary<UIElement, Visibility> _chatPaneChildVisibility = new();
-
-    private void SetChatPaneEmpty(bool empty)
+    private void EnsureChatFrame()
     {
-        if (ChatPane is null) return;
-        if (empty)
+        if (!_panelLoaded || IsDetached || _chatFrameReady || _chatFrameUnavailable
+            || ChatFrame is null || ChatHostGrid is null)
         {
-            if (_chatPaneChildVisibility.Count > 0) return;   // 已经空着
-            foreach (UIElement child in ChatPane.Children)
+            return;
+        }
+
+        ChatHostGrid.Children.Remove(ConversationPane);
+        if (_chatView is not null)
+        {
+            DetachFromPanelParent(_chatView);
+        }
+        ChatFrame.Visibility = Visibility.Visible;
+
+        bool showChat = Messages.ChatVisibility == Visibility.Visible;
+        ChatDetailView? view = null;
+        if (showChat)
+        {
+            view = EnsureChatView();
+            if (!_chatViewPresented)
             {
-                _chatPaneChildVisibility[child] = child.Visibility;
-                child.Visibility = Visibility.Collapsed;
+                PrepareChatViewForOpen(view);
+                _chatViewPresented = true;
+            }
+        }
+
+        object parameter = view is not null
+            ? new ChatDetailNavigationArgs(this, view)
+            : this;
+        bool navigated = ChatFrame.Navigate(
+            showChat ? typeof(ChatDetailFramePage) : typeof(ChatListFramePage),
+            parameter,
+            new SuppressNavigationTransitionInfo());
+        if (!navigated)
+        {
+            _chatFrameUnavailable = true;
+            ChatFrame.Visibility = Visibility.Collapsed;
+            RestorePaneToChatHost(ConversationPane, 0);
+            ConversationPane.Visibility = Messages.ListVisibility;
+            if (showChat && view is not null)
+            {
+                AttachChatView(ChatHostGrid, view, column: 0);
+                view.Visibility = Messages.ChatPageVisibility;
+            }
+            else
+            {
+                _chatViewPresented = false;
+            }
+            return;
+        }
+
+        _chatFrameReady = true;
+        _chatFrameShowingChat = showChat;
+        ChatFrame.BackStack.Clear();
+    }
+
+    /// <summary>
+    /// 单列模式进出聊天页：进用 FromRight、返回用 FromLeft，与历史/设置二级页同一套
+    /// SlideNavigationTransition；冷启动首屏不播动画。
+    /// </summary>
+    private void SyncChatFrame(bool animate)
+    {
+        if (!_chatFrameReady || IsDetached || ChatFrame is null)
+        {
+            return;
+        }
+
+        bool showChat = Messages.ChatVisibility == Visibility.Visible;
+        if (showChat == _chatFrameShowingChat)
+        {
+            return;
+        }
+
+        Type target = showChat ? typeof(ChatDetailFramePage) : typeof(ChatListFramePage);
+        ChatDetailView? view = null;
+        object parameter;
+        bool wasPresented = _chatViewPresented;
+        if (showChat)
+        {
+            view = CreateChatViewForEntry();
+            if (!_chatViewPresented)
+            {
+                PrepareChatViewForOpen(view);
+                _chatViewPresented = true;
+            }
+            ChatFrame.BackStack.Clear();
+            parameter = new ChatDetailNavigationArgs(this, view);
+        }
+        else
+        {
+            CancelChatViewRelease();
+            _chatViewPresented = false;
+            parameter = this;
+        }
+
+        NavigationTransitionInfo transition = animate
+            ? new SlideNavigationTransitionInfo
+            {
+                Effect = showChat
+                    ? SlideNavigationTransitionEffect.FromRight
+                    : SlideNavigationTransitionEffect.FromLeft,
+            }
+            : new SuppressNavigationTransitionInfo();
+        _chatFrameShowingChat = showChat;
+        if (!ChatFrame.Navigate(target, parameter, transition))
+        {
+            _chatFrameShowingChat = !showChat;
+            _chatViewPresented = wasPresented;
+            return;
+        }
+
+        if (showChat)
+        {
+            CancelChatViewRelease();
+            if (view is not null)
+            {
+                view.Visibility = _rightPane == RightPanePage.None
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
             }
         }
         else
         {
-            foreach (var pair in _chatPaneChildVisibility)
-            {
-                pair.Key.Visibility = pair.Value;
-            }
-            _chatPaneChildVisibility.Clear();
+            ScheduleChatViewRelease(animate ? ChatReturnReleaseDelay : TimeSpan.Zero);
         }
+    }
+
+    internal void AttachConversationPane(Grid host) =>
+        AttachPaneToFrameHost(host, ConversationPane);
+
+    internal void AttachGroupInfoPane(Grid host)
+    {
+        GroupInfoPage.Visibility = Visibility.Visible;
+        AttachPaneToFrameHost(host, GroupInfoPage);
+    }
+
+    internal void AttachGroupMemberListPane(Grid host)
+    {
+        GroupMemberListPage.Visibility = Visibility.Visible;
+        AttachPaneToFrameHost(host, GroupMemberListPage);
+    }
+
+    internal void AttachChatView(Grid host, ChatDetailView view, int column = 0)
+    {
+        if (!IsCurrentChatView(view) || view.IsReleased)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(view.Parent, host))
+        {
+            Grid.SetColumn(view, column);
+            Grid.SetRow(view, 0);
+            return;
+        }
+
+        DetachFromPanelParent(view);
+        for (int i = host.Children.Count - 1; i >= 0; i--)
+        {
+            if (host.Children[i] is ChatDetailView old && !ReferenceEquals(old, view))
+            {
+                old.DetachForRelease();
+                host.Children.RemoveAt(i);
+            }
+        }
+        Grid.SetColumn(view, column);
+        Grid.SetRow(view, 0);
+        host.Children.Add(view);
+    }
+
+    private static void AttachPaneToFrameHost(Grid host, FrameworkElement pane)
+    {
+        if (ReferenceEquals(pane.Parent, host))
+        {
+            return;
+        }
+
+        if (pane.Parent is Panel oldParent)
+        {
+            oldParent.Children.Remove(pane);
+        }
+
+        host.Children.Clear();
+        Grid.SetColumn(pane, 0);
+        Grid.SetRow(pane, 0);
+        host.Children.Add(pane);
+    }
+
+    private static void DetachFromPanelParent(FrameworkElement element)
+    {
+        if (element.Parent is Panel parent)
+        {
+            parent.Children.Remove(element);
+        }
+    }
+
+    /// <summary>从 Frame 页切回独立双栏时，把列表搬回主网格；聊天页改由右列按需承接。</summary>
+    private void ReleaseChatFrame()
+    {
+        if (!_chatFrameReady)
+        {
+            return;
+        }
+
+        if (_chatView is not null)
+        {
+            DetachFromPanelParent(_chatView);
+        }
+        RestorePaneToChatHost(ConversationPane, 0);
+        if (ChatFrame is not null)
+        {
+            ChatFrame.Visibility = Visibility.Collapsed;
+            ChatFrame.BackStack.Clear();
+            ChatFrame.Content = null;
+        }
+
+        _chatFrameReady = false;
+        _chatFrameShowingChat = false;
+    }
+
+    private void RestorePaneToChatHost(FrameworkElement pane, int index)
+    {
+        if (!ReferenceEquals(pane.Parent, ChatHostGrid))
+        {
+            if (pane.Parent is Panel oldParent)
+            {
+                oldParent.Children.Remove(pane);
+            }
+
+            ChatHostGrid.Children.Insert(Math.Min(index, ChatHostGrid.Children.Count), pane);
+        }
+
+        Grid.SetColumn(pane, 0);
+        Grid.SetRow(pane, 0);
+    }
+
+    private void RetireChatView()
+    {
+        CancelChatViewRelease();
+        if (_chatView is { } previous)
+        {
+            if (!previous.IsReleased)
+            {
+                StopChatViewRuntime(previous);
+                previous.DetachForRelease();
+            }
+            _chatView = null;
+            _chatViewPresented = false;
+        }
+    }
+
+    private ChatDetailView CreateChatViewForEntry()
+    {
+        RetireChatView();
+        var view = new ChatDetailView(this);
+        view.WireEvents();
+        _chatView = view;
+        return view;
+    }
+
+    private ChatDetailView EnsureChatView()
+    {
+        CancelChatViewRelease();
+        if (_chatView is { IsReleased: false } existing)
+        {
+            return existing;
+        }
+
+        if (_chatView is { } stale)
+        {
+            stale.DetachForRelease();
+            DetachFromPanelParent(stale);
+        }
+
+        var view = new ChatDetailView(this);
+        view.WireEvents();
+        _chatView = view;
+        return view;
+    }
+
+    internal bool IsCurrentChatView(ChatDetailView view) =>
+        ReferenceEquals(_chatView, view) && !view.IsReleased;
+
+    private void CancelPendingSend()
+    {
+        _sendGeneration++;
+        _sending = false;
+    }
+
+    private bool IsCurrentSend(int sendGeneration, int sessionVersion, ChatDetailView view) =>
+        sendGeneration == _sendGeneration
+        && sessionVersion == Messages.CurrentChatSessionVersion
+        && IsCurrentChatView(view);
+
+    /// <summary>每次从列表重新进会话时清掉输入侧的临时状态，避免上一轮待发图/正文串进新视图。</summary>
+    private void PrepareChatViewForOpen(ChatDetailView view)
+    {
+        CancelPendingSend();
+        ClearPendingImage(view);
+        ClearInput(view);
+        UpdateSendState();
+    }
+
+    internal void UpdatePickerClip(ChatDetailView view)
+    {
+        if (!IsCurrentChatView(view)
+            || view.PickerContent.ActualWidth <= 0
+            || view.PickerContent.ActualHeight <= 0)
+        {
+            return;
+        }
+
+        view.PickerContent.Clip = new RectangleGeometry
+        {
+            Rect = new Rect(0, 0, view.PickerContent.ActualWidth, view.PickerContent.ActualHeight),
+        };
+    }
+
+    private void CancelChatViewRelease()
+    {
+        _chatReleaseGeneration++;
+        _chatReleaseTimer?.Stop();
+        _chatReleaseTimer = null;
+    }
+
+    private void ScheduleChatViewRelease(TimeSpan delay)
+    {
+        if (_chatView is null || Messages.ChatVisibility == Visibility.Visible)
+        {
+            return;
+        }
+
+        if (_chatReleaseTimer is not null)
+        {
+            return;
+        }
+
+        if (delay <= TimeSpan.Zero)
+        {
+            ReleaseChatViewNow();
+            return;
+        }
+
+        int generation = ++_chatReleaseGeneration;
+        DispatcherQueueTimer timer = DispatcherQueue.CreateTimer();
+        _chatReleaseTimer = timer;
+        timer.Interval = delay;
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (generation != _chatReleaseGeneration || !ReferenceEquals(_chatReleaseTimer, timer))
+            {
+                return;
+            }
+
+            _chatReleaseTimer = null;
+            if (_chatView is { } view && Messages.ChatVisibility != Visibility.Visible)
+            {
+                ReleaseChatView(view);
+            }
+        };
+        timer.Start();
+    }
+
+    private void ReleaseChatViewNow()
+    {
+        CancelChatViewRelease();
+        if (_chatView is { } view)
+        {
+            ReleaseChatView(view);
+        }
+    }
+
+    private void ReleaseChatView(ChatDetailView view)
+    {
+        if (!ReferenceEquals(_chatView, view) || view.IsReleased)
+        {
+            return;
+        }
+
+        StopChatViewRuntime(view);
+        view.DetachForRelease();
+        DetachFromPanelParent(view);
+        _chatView = null;
+        _chatViewPresented = false;
+
+        Messages.ReleaseChatData();
+        if (_chatFrameReady && !_chatFrameShowingChat && ChatFrame is not null)
+        {
+            ChatFrame.BackStack.Clear();
+        }
+    }
+
+    private void StopChatViewRuntime(ChatDetailView view)
+    {
+        CancelChatViewRelease();
+        StopFlash();
+        StopJump();
+        StopChatViewport();
+        StopChatOlder();
+        StopFollow();
+        StopChatFill();
+        _chatAutoLoadArmed = false;
+
+        if (_chatScrollHookWatching)
+        {
+            view.MessageList.LayoutUpdated -= OnChatListLayoutUpdated;
+            _chatScrollHookWatching = false;
+        }
+
+        if (_chatScroll is not null)
+        {
+            _chatScroll.ViewChanged -= OnChatScrollChanged;
+            _chatScroll = null;
+        }
+
+        _searchDebounceTimer?.Stop();
+        _pickerMotion?.Stop();
+        _pickerMotion = null;
+        _pickerBarDragging = false;
+        _renderedTab = null;
+        _emojiBuilt = false;
+        _renaming = null;
+        _renameAnchor = null;
+        ClearPendingChatState();
+        AnimatedSticker.SetHostSuspended("messages-picker", true);
+        view.HidePicker();
+    }
+
+    internal void OnChatDetailViewUnloaded(ChatDetailView view)
+    {
+        if (!ReferenceEquals(_chatView, view))
+        {
+            view.DetachForRelease();
+            return;
+        }
+
+        if (Messages.ChatVisibility == Visibility.Visible)
+        {
+            return;
+        }
+
+        ReleaseChatView(view);
     }
 
     /// <summary>
     /// 右侧面板只有一扇：群信息 / 群成员列表 / 历史记录三页互斥，共用第三列。
-    /// 前两页是 XAML 里的 Grid，历史页是 Frame 里的 HistorySearchPage（Required 缓存）。
+    /// 群信息/群成员由独立 Frame 的 Required 宿主页承接，历史页仍走 RightPaneFrame。
     /// 独立窗展开该列做分栏，主窗三页仍回 col0 整面覆盖（列宽恒 0）。
     /// </summary>
     private enum RightPanePage { None, GroupInfo, GroupMembers, History }
@@ -352,13 +861,18 @@ public sealed partial class MessagesPanel : UserControl
         try
         {
             bool history = page == RightPanePage.History;
-            if (page != RightPanePage.None)
+            if (page is RightPanePage.GroupInfo or RightPanePage.GroupMembers)
             {
-                GroupInfoPage.Visibility = page == RightPanePage.GroupInfo ? Visibility.Visible : Visibility.Collapsed;
-                GroupMemberListPage.Visibility = page == RightPanePage.GroupMembers ? Visibility.Visible : Visibility.Collapsed;
-                RightPaneFrame.Visibility = history ? Visibility.Visible : Visibility.Collapsed;
+                ShowGroupPanePage(page, animate: page == RightPanePage.GroupMembers);
+                GroupPaneFrame.Visibility = Visibility.Visible;
+                RightPaneFrame.Visibility = Visibility.Collapsed;
+            }
+            else if (history)
+            {
+                GroupPaneFrame.Visibility = Visibility.Collapsed;
+                RightPaneFrame.Visibility = Visibility.Visible;
 
-                if (history && RightPaneFrame.Content is null)
+                if (RightPaneFrame.Content is null)
                 {
                     // Page 声明 NavigationCacheMode=Required：Navigate 一次，之后切走切回都用缓存实例。
                     RightPaneFrame.Navigate(typeof(ChatHistoryPanePage));
@@ -370,6 +884,10 @@ public sealed partial class MessagesPanel : UserControl
                     }
                 }
             }
+
+            // 单列 Frame 模式下，二级页开合不经过 VM 的 List/Chat 可见性通知：
+            // 这里主动同步，打开时先收起聊天页，关闭时先把它放回滑出页的后面。
+            ApplyDetachedMode();
 
             if (syncVm)
             {
@@ -389,6 +907,47 @@ public sealed partial class MessagesPanel : UserControl
         {
             _rightPaneSyncing = false;
         }
+    }
+
+    /// <summary>
+    /// 群信息与成员列表共用一扇独立 Frame：进入成员页压栈后从右滑入，返回时 GoBack
+    /// 从左滑出。关闭整个右侧 Pane 后重开群信息，则无动画复位到第一页并清空返回栈。
+    /// </summary>
+    private void ShowGroupPanePage(RightPanePage page, bool animate)
+    {
+        bool toMembers = page == RightPanePage.GroupMembers;
+        if (!toMembers)
+        {
+            if (GroupPaneFrame.CurrentSourcePageType == typeof(GroupInfoFramePage))
+            {
+                GroupPaneFrame.BackStack.Clear();
+                return;
+            }
+
+            GroupPaneFrame.Navigate(
+                typeof(GroupInfoFramePage),
+                this,
+                new SuppressNavigationTransitionInfo());
+            GroupPaneFrame.BackStack.Clear();
+            return;
+        }
+
+        if (GroupPaneFrame.CurrentSourcePageType != typeof(GroupInfoFramePage))
+        {
+            GroupPaneFrame.Navigate(
+                typeof(GroupInfoFramePage),
+                this,
+                new SuppressNavigationTransitionInfo());
+            GroupPaneFrame.BackStack.Clear();
+        }
+
+        NavigationTransitionInfo transition = animate
+            ? new SlideNavigationTransitionInfo
+            {
+                Effect = SlideNavigationTransitionEffect.FromRight,
+            }
+            : new SuppressNavigationTransitionInfo();
+        GroupPaneFrame.Navigate(typeof(GroupMemberListFramePage), this, transition);
     }
 
     /// <summary>VM 那侧的历史开关（点放大镜 / Esc / 换会话自动收）也回流到统一面板。</summary>
@@ -419,7 +978,7 @@ public sealed partial class MessagesPanel : UserControl
     {
         _suspended = false;
         Messages.SetPanelOpen(true);
-        PickerFlyout.Hide();
+        _chatView?.HidePicker();
         AnimatedSticker.SetSuspended(false);
         WirePush();
         await Messages.LoadAsync();
@@ -533,7 +1092,7 @@ public sealed partial class MessagesPanel : UserControl
         StopChatOlder();
         _chatAutoLoadArmed = false;
         StopJump();   // 落点定时器也别留到下一屏：它每拍都在碰 ChatList
-        PickerFlyout.Hide();
+        _chatView?.HidePicker();
         AnimatedSticker.SetHostSuspended("messages-picker", true);
         StopFlash();
         AnimatedSticker.SetSuspended(true);
@@ -543,9 +1102,8 @@ public sealed partial class MessagesPanel : UserControl
     /// <summary>收起面板：聊天窗也一并收掉，下次打开回到会话列表。</summary>
     public void Close()
     {
-        bool atBottom = IsChatAtBottom();
         Suspend();
-        Messages.CloseChat(atBottom);
+        Messages.CloseChat(deferDataRelease: true);
         ClearInput();
     }
 
@@ -554,8 +1112,11 @@ public sealed partial class MessagesPanel : UserControl
     public void Reset()
     {
         Suspend();
+        CancelPendingSend();
+        ClearPendingChatState();
         Messages.StopPush();
         ClearInput();
+        ReleaseChatViewNow();
         Messages.Reset();
     }
 
@@ -575,35 +1136,32 @@ public sealed partial class MessagesPanel : UserControl
     /// </summary>
     public async Task OpenConversationAsync(MessageRow row)
     {
-        SetChatPaneEmpty(false);
-        PickerFlyout.Hide();
+        _chatView?.HidePicker();
         CloseGroupPages();
         StopFlash();
         StopJump();   // 上一屏的落点定时器先作废，别追着旧行滚
         StopChatViewport();
         StopChatOlder();
         _chatAutoLoadArmed = false;
+        if (Messages.ChatVisibility != Visibility.Visible)
+        {
+            RetireChatView();
+        }
         await Messages.OpenChatAsync(row);
         EnsureChatScrollHook();
         FollowChatBottom();   // 进会话一律从最新一条开始
         StartChatFill();
     }
 
-    private void OnChatBackClick(object sender, RoutedEventArgs e)
+    internal void OnChatBackClick(object sender, RoutedEventArgs e)
     {
-        bool atBottom = IsChatAtBottom();
-        PickerFlyout.Hide();
+        _chatView?.HidePicker();
         CloseGroupPages();
         StopFlash();
         StopChatViewport();
         StopChatOlder();
         _chatAutoLoadArmed = false;
-        Messages.CloseChat(atBottom);
-        if (IsDetached)
-        {
-            // 独立窗：不回"抖音用户"空会话——聊天栏空位保留，里面的组件全隐藏。
-            SetChatPaneEmpty(true);
-        }
+        Messages.CloseChat(deferDataRelease: true);
     }
 
     private void OnShareClick(object sender, RoutedEventArgs e)
@@ -646,10 +1204,10 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>查看器里又点开一张卡时的「返回上一层」。</summary>
-    private void OnMergeBackClick(object sender, RoutedEventArgs e) => Messages.MergeBack();
+    internal void OnMergeBackClick(object sender, RoutedEventArgs e) => Messages.MergeBack();
 
     /// <summary>收起查看器：栈与已取回的行一起清掉，下一次点卡重新取。</summary>
-    private void OnMergeCloseClick(object sender, RoutedEventArgs e) => Messages.ExitMerge();
+    internal void OnMergeCloseClick(object sender, RoutedEventArgs e) => Messages.ExitMerge();
 
     /// <summary>
     /// 会话列表右上角「在独立窗口中打开」：用同一个 exe 带 --chat 拉起第二个进程——
@@ -677,7 +1235,7 @@ public sealed partial class MessagesPanel : UserControl
         }
     }
 
-    private void OnPanelCloseClick(object sender, RoutedEventArgs e)
+    internal void OnPanelCloseClick(object sender, RoutedEventArgs e)
     {
         // 只报给宿主，收面板由宿主那一条路（CloseMessagesPane）统一做。
         // 这里以前还顺手调了一次 Close()：于是每点一次 × 走两遍收尾，而且 Close() 里的
@@ -733,7 +1291,7 @@ public sealed partial class MessagesPanel : UserControl
     // 与上面那套列表页跨会话搜索是两回事：这里整面盖住聊天区，只搜当前会话。
 
     /// <summary>点头部那颗放大镜：翻出搜索面板并夺焦点。面板刚变可见时布局还没走完，夺焦点排下一拍。</summary>
-    private void OnHistorySearchClick(object sender, RoutedEventArgs e)
+    internal void OnHistorySearchClick(object sender, RoutedEventArgs e)
     {
         ShowRightPane(RightPanePage.History);
         DispatcherQueue.TryEnqueue(() =>
@@ -746,7 +1304,7 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>群聊「更多」：进入整面群信息页，不再弹 Flyout。</summary>
-    private async void OnGroupMoreClick(object sender, RoutedEventArgs e)
+    internal async void OnGroupMoreClick(object sender, RoutedEventArgs e)
     {
         Messages.RefreshGroupInfo();
         RebindGroupMemberSource();
@@ -830,8 +1388,21 @@ public sealed partial class MessagesPanel : UserControl
         }
     }
 
-    private void OnGroupMemberListBackClick(object sender, RoutedEventArgs e) =>
+    private void OnGroupMemberListBackClick(object sender, RoutedEventArgs e)
+    {
+        if (GroupPaneFrame.CanGoBack
+            && GroupPaneFrame.BackStack[^1].SourcePageType == typeof(GroupInfoFramePage))
+        {
+            _rightPane = RightPanePage.GroupInfo;
+            GroupPaneFrame.GoBack(new SlideNavigationTransitionInfo
+            {
+                Effect = SlideNavigationTransitionEffect.FromLeft,
+            });
+            return;
+        }
+
         ShowRightPane(RightPanePage.GroupInfo);
+    }
 
     /// <summary>
     /// 二级成员页整行可点：点谁进谁的主页。sec_uid 缺着就先补一发资料映射（群里第一眼
@@ -1104,7 +1675,7 @@ public sealed partial class MessagesPanel : UserControl
 
     private Task OpenConversationAtAsync(MessageSearchHit hit)
     {
-        PickerFlyout.Hide();
+        _chatView?.HidePicker();
         if (hit.Row is not { } row)
         {
             // 调用方已经拦过这一档；留一道保险，别把 null 带进 OpenChatAsync。
@@ -1235,16 +1806,21 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>表情面板挂在输入框上（以整条输入框为锚点，弹层水平居中）；按钮只负责开合。</summary>
-    private void OnEmojiClick(object sender, RoutedEventArgs e)
+    internal void OnEmojiClick(object sender, RoutedEventArgs e)
     {
-        if (PickerFlyout.IsOpen)
+        if (_chatView is not { } view)
         {
-            PickerFlyout.Hide();
             return;
         }
 
-        ApplyPickerHeight();
-        FlyoutBase.ShowAttachedFlyout(ChatInput);
+        if (view.PickerMenu.IsOpen)
+        {
+            view.PickerMenu.Hide();
+            return;
+        }
+
+        ApplyPickerHeight(view);
+        FlyoutBase.ShowAttachedFlyout(view.Input);
     }
 
     // ── 弹层高度：按住顶部那条白条上下拖 ────────────────────────────────────────────
@@ -1271,58 +1847,73 @@ public sealed partial class MessagesPanel : UserControl
     private double _pickerDragStartHeight;
 
     /// <summary>开面板之前把记着的高度落上去。别等 <c>Opened</c> 再设：那时弹层已经量过一遍，会看见它跳一下。</summary>
-    private void ApplyPickerHeight() => SetPickerContentHeight(AppSettings().PickerHeight);
+    private void ApplyPickerHeight(ChatDetailView view) =>
+        SetPickerContentHeight(view, AppSettings().PickerHeight);
 
-    private double PickerContentHeight() => PickerHost.Height - PickerChrome;
+    private static double PickerContentHeight(ChatDetailView view) =>
+        view.PickerPanel.Height - PickerChrome;
 
-    private void SetPickerContentHeight(double want) => PickerHost.Height = ClampedPickerHeight(want) + PickerChrome;
+    private void SetPickerContentHeight(ChatDetailView view, double want) =>
+        view.PickerPanel.Height = ClampedPickerHeight(want) + PickerChrome;
 
     // 这里必须写全 Models.AppSettings：本文件有一枚同名方法 AppSettings()，裸写 AppSettings.X 会撞成 CS0119
     private double ClampedPickerHeight(double want) =>
         Math.Clamp(want, Models.AppSettings.PickerMinHeight, Models.AppSettings.PickerMaxHeight);
 
-    private void OnPickerBarPressed(object sender, PointerRoutedEventArgs e)
+    internal void OnPickerBarPressed(object sender, PointerRoutedEventArgs e)
     {
+        if (_chatView is not { } view)
+        {
+            _pickerBarDragging = false;
+            return;
+        }
+
         _pickerDragStartY = e.GetCurrentPoint(null).Position.Y;
-        _pickerDragStartHeight = PickerContentHeight();
-        _pickerBarDragging = PickerResizeBar.CapturePointer(e.Pointer);
+        _pickerDragStartHeight = PickerContentHeight(view);
+        _pickerBarDragging = view.PickerBar.CapturePointer(e.Pointer);
     }
 
-    private void OnPickerBarMoved(object sender, PointerRoutedEventArgs e)
+    internal void OnPickerBarMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (!_pickerBarDragging)
+        if (!_pickerBarDragging || _chatView is not { } view)
         {
             return;
         }
 
         // 面板挂在输入框上方，长高是往上顶，所以指针往上走（Y 变小）＝高度变大
         double y = e.GetCurrentPoint(null).Position.Y;
-        SetPickerContentHeight(_pickerDragStartHeight + (_pickerDragStartY - y));
+        SetPickerContentHeight(view, _pickerDragStartHeight + (_pickerDragStartY - y));
     }
 
-    private void OnPickerBarReleased(object sender, PointerRoutedEventArgs e)
+    internal void OnPickerBarReleased(object sender, PointerRoutedEventArgs e)
     {
-        if (!_pickerBarDragging)
+        if (!_pickerBarDragging || _chatView is not { } view)
         {
+            _pickerBarDragging = false;
             return;
         }
 
         _pickerBarDragging = false;
-        PickerResizeBar.ReleasePointerCapture(e.Pointer);
-        AppSettings().PickerHeight = PickerContentHeight();   // 只由真拖过这一下写（与页签记忆同口径）
+        view.PickerBar.ReleasePointerCapture(e.Pointer);
+        AppSettings().PickerHeight = PickerContentHeight(view);   // 只由真拖过这一下写（与页签记忆同口径）
     }
 
     /// <summary>指针被别处抢走（切窗口、被系统打断）：只断手感，不改已落定的高度。这枚事件是老式 PointerEventHandler，参数就是 PointerRoutedEventArgs。</summary>
-    private void OnPickerBarCaptureLost(object sender, PointerRoutedEventArgs e) => _pickerBarDragging = false;
+    internal void OnPickerBarCaptureLost(object sender, PointerRoutedEventArgs e) => _pickerBarDragging = false;
 
     /// <summary>Flyout 打开：把页签摆回上一次停的那一格，并按那一格取数据。
     /// 摆位与取数都走 <see cref="SelectTabAsync"/> 这一双手，不另开第二条刷新路。</summary>
-    private async void OnPickerFlyoutOpened(object? sender, object e)
+    internal async void OnPickerFlyoutOpened(object? sender, object e)
     {
+        if (_chatView is not { } view || !ReferenceEquals(sender, view.PickerMenu))
+        {
+            return;
+        }
+
         // 这枚弹层的 Opened 已被本处理器占住，主题补色写在最前面
         App.ApplyFlyoutTheme(sender!, e);
         AnimatedSticker.SetHostSuspended("messages-picker", false);
-        await SelectTabAsync(TabFromSettings(AppSettings()), remember: false);
+        await SelectTabAsync(view, TabFromSettings(view, AppSettings()), remember: false);
     }
 
     /// <summary>弹层挂在独立顶层、不跟着主窗根元素的运行期主题翻，开一次补一次（算法在 App.ApplyFlyoutTheme）。</summary>
@@ -1332,35 +1923,38 @@ public sealed partial class MessagesPanel : UserControl
         ((App)Application.Current).ViewModel.AppSettingsVM;
 
     /// <summary>设置里那一枚键对应屏上哪一格；认不出的一律回表情格（设置那头也有一道同样的白名单）。</summary>
-    private SelectorBarItem TabFromSettings(ViewModels.AppSettingsViewModel settings) => settings.PickerTab switch
+    private static SelectorBarItem TabFromSettings(ChatDetailView view, ViewModels.AppSettingsViewModel settings) =>
+        settings.PickerTab switch
     {
-        "Recent" => RecentStickerTab,
-        "Favorite" => FavoriteStickerTab,
-        "Trending" => TrendingStickerTab,
-        "Search" => SearchStickerTab,
-        _ => EmojiTab,
+        "Recent" => view.RecentStickerTabItem,
+        "Favorite" => view.FavoriteStickerTabItem,
+        "Trending" => view.TrendingStickerTabItem,
+        "Search" => view.SearchStickerTabItem,
+        _ => view.EmojiTabItem,
     };
 
     /// <summary>只有用户亲手点页签这一下才写记忆（与评论面板开合同一条口径：程序摆位不写）。
     /// 盘上的键就是贴纸来源那枚枚举的名字（Recent / Favorite / Trending / Search）再加表情格的 "Emoji"——
     /// <b>改 <see cref="StickerSource"/> 的成员名等于改盘上的键</b>，要配套迁移。</summary>
-    private void RememberTab(SelectorBarItem item) =>
-        AppSettings().PickerTab = ReferenceEquals(item, EmojiTab) ? "Emoji" : StickerSourceOf(item).ToString();
+    private void RememberTab(ChatDetailView view, SelectorBarItem item) =>
+        AppSettings().PickerTab = ReferenceEquals(item, view.EmojiTabItem)
+            ? "Emoji"
+            : StickerSourceOf(view, item).ToString();
 
     /// <summary>这一格对应表情包哪一个来源；认不出的都按热门（表情格不走这条路，见 <see cref="RenderTabAsync"/>）。</summary>
-    private StickerSource StickerSourceOf(SelectorBarItem item)
+    private static StickerSource StickerSourceOf(ChatDetailView view, SelectorBarItem item)
     {
-        if (ReferenceEquals(item, RecentStickerTab))
+        if (ReferenceEquals(item, view.RecentStickerTabItem))
         {
             return StickerSource.Recent;
         }
 
-        if (ReferenceEquals(item, FavoriteStickerTab))
+        if (ReferenceEquals(item, view.FavoriteStickerTabItem))
         {
             return StickerSource.Favorite;
         }
 
-        if (ReferenceEquals(item, SearchStickerTab))
+        if (ReferenceEquals(item, view.SearchStickerTabItem))
         {
             return StickerSource.Search;
         }
@@ -1376,9 +1970,12 @@ public sealed partial class MessagesPanel : UserControl
     private bool _pickerSetting;
     private Storyboard? _pickerMotion;
 
-    private void OnPickerTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    internal void OnPickerTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        if (PickerFlyout is null || !PickerFlyout.IsOpen || _pickerSetting)
+        if (_chatView is not { } view
+            || !ReferenceEquals(sender, view.PickerTabsBar)
+            || !view.PickerMenu.IsOpen
+            || _pickerSetting)
         {
             return;
         }
@@ -1390,25 +1987,25 @@ public sealed partial class MessagesPanel : UserControl
         // （10-29 实测早 131ms），带的是 XAML 里钉死的那格＝表情。那一发不是用户点的：屏上本来就已经
         // 是表情，所以按"同值早退"挡掉。没上过屏时把 _renderedTab 当表情看，少了这一层它就会冒充手点
         // 把记忆顶成 Emoji——重启后第一页掉回表情正是这条（数字：存=Favorite → 那一发之后 存=Emoji）。
-        if (tab is null || ReferenceEquals(tab, _renderedTab ?? EmojiTab))
+        if (tab is null || ReferenceEquals(tab, _renderedTab ?? view.EmojiTabItem))
         {
             return;
         }
 
-        _ = SelectTabAsync(tab, remember: true);
+        _ = SelectTabAsync(view, tab, remember: true);
     }
 
     /// <summary>兜底：个别情况下第一次点击只落到焦点、没提交选择。这一发是用户真点的，所以照写记忆。</summary>
-    private void OnPickerTabItemTapped(object sender, TappedRoutedEventArgs e)
+    internal void OnPickerTabItemTapped(object sender, TappedRoutedEventArgs e)
     {
-        if (PickerFlyout is null || !PickerFlyout.IsOpen || _pickerSetting)
+        if (_chatView is not { } view || !view.PickerMenu.IsOpen || _pickerSetting)
         {
             return;
         }
 
-        if (sender is SelectorBarItem item && !ReferenceEquals(PickerTabs.SelectedItem, item))
+        if (sender is SelectorBarItem item && !ReferenceEquals(view.PickerTabsBar.SelectedItem, item))
         {
-            _ = SelectTabAsync(item, remember: true);
+            _ = SelectTabAsync(view, item, remember: true);
         }
     }
 
@@ -1417,16 +2014,21 @@ public sealed partial class MessagesPanel : UserControl
     /// 读回来就掉进默认那一格（10-29 探针实测）。这一路自己抬起的那发 SelectionChanged 由
     /// <see cref="_pickerSetting"/> 挡回去，所以同一拍只刷一遍；<see cref="_renderedTab"/> 是第二道夹，
     /// 管事件晚一拍才抬的情况。</summary>
-    private async Task SelectTabAsync(SelectorBarItem tab, bool remember)
+    private async Task SelectTabAsync(ChatDetailView view, SelectorBarItem tab, bool remember)
     {
+        if (!IsCurrentChatView(view))
+        {
+            return;
+        }
+
         SelectorBarItem? previous = _renderedTab;
         bool animate = previous is not null;
-        bool forward = PickerTabIndex(tab) >= PickerTabIndex(previous ?? EmojiTab);
+        bool forward = PickerTabIndex(view, tab) >= PickerTabIndex(view, previous ?? view.EmojiTabItem);
 
         _pickerSetting = true;
         try
         {
-            PickerTabs.SelectedItem = tab;
+            view.PickerTabsBar.SelectedItem = tab;
         }
         finally
         {
@@ -1436,78 +2038,70 @@ public sealed partial class MessagesPanel : UserControl
         _renderedTab = tab;
         if (remember)
         {
-            RememberTab(tab);
+            RememberTab(view, tab);
         }
 
-        await RenderTabAsync(tab, animate, forward);
+        await RenderTabAsync(view, tab, animate, forward);
     }
 
-    private int PickerTabIndex(SelectorBarItem tab)
+    private static int PickerTabIndex(ChatDetailView view, SelectorBarItem tab)
     {
-        if (ReferenceEquals(tab, EmojiTab))
+        if (ReferenceEquals(tab, view.EmojiTabItem))
         {
             return 0;
         }
 
-        if (ReferenceEquals(tab, RecentStickerTab))
+        if (ReferenceEquals(tab, view.RecentStickerTabItem))
         {
             return 1;
         }
 
-        if (ReferenceEquals(tab, FavoriteStickerTab))
+        if (ReferenceEquals(tab, view.FavoriteStickerTabItem))
         {
             return 2;
         }
 
-        if (ReferenceEquals(tab, TrendingStickerTab))
+        if (ReferenceEquals(tab, view.TrendingStickerTabItem))
         {
             return 3;
         }
 
-        return ReferenceEquals(tab, SearchStickerTab) ? 4 : 0;
+        return ReferenceEquals(tab, view.SearchStickerTabItem) ? 4 : 0;
     }
 
-    private void ResetPickerMotion()
+    private void ResetPickerMotion(ChatDetailView view)
     {
         _pickerMotion?.Stop();
         _pickerMotion = null;
-        EmojiPane.Opacity = 1;
-        StickerPane.Opacity = 1;
-        EmojiPaneShift.X = 0;
-        StickerPaneShift.X = 0;
+        view.EmojiScroll.Opacity = 1;
+        view.StickerPanel.Opacity = 1;
+        view.EmojiShift.X = 0;
+        view.StickerShift.X = 0;
     }
 
-    private void UpdatePickerClip()
+    private async Task RenderTabAsync(ChatDetailView view, SelectorBarItem tab, bool animate, bool forward)
     {
-        if (PickerContentHost.ActualWidth <= 0 || PickerContentHost.ActualHeight <= 0)
+        if (!IsCurrentChatView(view))
         {
             return;
         }
 
-        PickerContentHost.Clip = new RectangleGeometry
-        {
-            Rect = new Rect(0, 0, PickerContentHost.ActualWidth, PickerContentHost.ActualHeight),
-        };
-    }
-
-    private async Task RenderTabAsync(SelectorBarItem tab, bool animate, bool forward)
-    {
-        bool emoji = ReferenceEquals(tab, EmojiTab);
-        FrameworkElement incoming = emoji ? EmojiPane : StickerPane;
-        FrameworkElement outgoing = emoji ? StickerPane : EmojiPane;
+        bool emoji = ReferenceEquals(tab, view.EmojiTabItem);
+        FrameworkElement incoming = emoji ? view.EmojiScroll : view.StickerPanel;
+        FrameworkElement outgoing = emoji ? view.StickerPanel : view.EmojiScroll;
         bool crossFade = animate && outgoing.Visibility == Visibility.Visible;
 
-        ResetPickerMotion();
+        ResetPickerMotion(view);
         incoming.Visibility = Visibility.Visible;
         if (crossFade)
         {
-            UpdatePickerClip();
+            UpdatePickerClip(view);
             _pickerMotion = TabPaneMotion.Slide(
                 incoming,
                 TabPaneMotion.ShiftOf(incoming),
                 outgoing,
                 TabPaneMotion.ShiftOf(outgoing),
-                PickerContentHost.ActualWidth,
+                view.PickerContent.ActualWidth,
                 forward);
             _pickerMotion.Begin();
         }
@@ -1529,15 +2123,15 @@ public sealed partial class MessagesPanel : UserControl
         AnimatedSticker.SetHostSuspended("messages-picker", emoji);
         if (emoji)
         {
-            await ShowEmojiAsync();
+            await ShowEmojiAsync(view);
         }
         else
         {
-            await Messages.ShowStickerPaneAsync(StickerSourceOf(tab));
+            await Messages.ShowStickerPaneAsync(StickerSourceOf(view, tab));
         }
     }
 
-    private async void OnStickerMoreClick(object sender, RoutedEventArgs e) =>
+    internal async void OnStickerMoreClick(object sender, RoutedEventArgs e) =>
         await Messages.LoadMoreStickersAsync();
 
     /// <summary>搜索框提交＝按<b>当前那一格</b>分流，防抖到期与回车走同一双手（回车只是不等防抖）：
@@ -1545,14 +2139,19 @@ public sealed partial class MessagesPanel : UserControl
     /// 其余四格里有词＝切到「搜索」那一格发官方那一发，外加按自己起的名字搜本机那本账。
     /// 最近/收藏/热门那三格不吃这个词，照旧各自显示自己的列表——571/596 枚收藏连名字都没有，
     /// 拿关键词去滤它们基本滤不出东西，反而看着像坏了。</summary>
-    private async Task SubmitPickerSearchAsync()
+    private async Task SubmitPickerSearchAsync(ChatDetailView view)
     {
-        string word = PickerSearchBox.Text.Trim();
+        if (!IsCurrentChatView(view))
+        {
+            return;
+        }
 
-        if (ReferenceEquals(_renderedTab, EmojiTab))
+        string word = view.PickerSearch.Text.Trim();
+
+        if (ReferenceEquals(_renderedTab, view.EmojiTabItem))
         {
             // 空词也要理：那意味着"把整张表铺回来"
-            await ShowEmojiAsync();
+            await ShowEmojiAsync(view);
             return;
         }
 
@@ -1564,10 +2163,10 @@ public sealed partial class MessagesPanel : UserControl
         Messages.SetSearchKeyword(word);
 
         // 是搜索框把人送到搜索那一格的，不是他手点页签 → 按口径不写进"上次那一格"。
-        await SelectTabAsync(SearchStickerTab, remember: false);
+        await SelectTabAsync(view, view.SearchStickerTabItem, remember: false);
     }
 
-    private async void OnPickerSearchKeyDown(object sender, KeyRoutedEventArgs e)
+    internal async void OnPickerSearchKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key != VirtualKey.Enter)
         {
@@ -1576,20 +2175,31 @@ public sealed partial class MessagesPanel : UserControl
 
         e.Handled = true;
         _searchDebounceTimer?.Stop();   // 立刻提交，顺手掐掉还在排队的那一发
-        await SubmitPickerSearchAsync();
+        if (_chatView is { } view)
+        {
+            await SubmitPickerSearchAsync(view);
+        }
     }
 
     /// <summary>弹层开着 AllowFocusOnInteraction（不然搜索框打不进字），点里面就会把焦点从主输入框拿走；
     /// 关掉时把焦点还回去，"选完表情接着打字"才不断。还在排队的防抖也一起掐掉：面板都关了，那一发没有读者。</summary>
-    private void OnPickerFlyoutClosed(object? sender, object e)
+    internal void OnPickerFlyoutClosed(object? sender, object e)
     {
         AnimatedSticker.SetHostSuspended("messages-picker", true);
         _searchDebounceTimer?.Stop();
-        ChatInput.Focus(FocusState.Programmatic);
+        if (_chatView is { } view && ReferenceEquals(sender, view.PickerMenu))
+        {
+            view.Input.Focus(FocusState.Programmatic);
+        }
     }
 
-    private async void OnStickerClick(object sender, RoutedEventArgs e)
+    internal async void OnStickerClick(object sender, RoutedEventArgs e)
     {
+        if (_chatView is null)
+        {
+            return;
+        }
+
         if (sender is Button { Tag: string id }
             && Messages.StickerItems.FirstOrDefault(s => s.Id == id) is { } item)
         {
@@ -1597,7 +2207,7 @@ public sealed partial class MessagesPanel : UserControl
         }
     }
 
-    private async void OnStickerFavoriteClick(object sender, RoutedEventArgs e)
+    internal async void OnStickerFavoriteClick(object sender, RoutedEventArgs e)
     {
         if (sender is MenuFlyoutItem { Tag: string id })
         {
@@ -1619,9 +2229,9 @@ public sealed partial class MessagesPanel : UserControl
     /// Windows 与 Skia 两份副本，改动必须同步）。弹层同样在代码里造：<see cref="ChatKind"/> 决定摆哪些项，
     /// 两边同源一份实现，比两份 XAML 各写一遍更不容易漂。贴纸那枚原先自挂在 Border 上的弹层已并进来。
     /// </summary>
-    private void OnChatRowContextRequested(UIElement sender, ContextRequestedEventArgs args)
+    internal void OnChatRowContextRequested(UIElement sender, ContextRequestedEventArgs args)
     {
-        if (_suspended || args.OriginalSource is not DependencyObject origin)
+        if (_suspended || _chatView is not { } view || args.OriginalSource is not DependencyObject origin)
         {
             return;
         }
@@ -1640,7 +2250,7 @@ public sealed partial class MessagesPanel : UserControl
             return;
         }
 
-        FrameworkElement anchor = ChatRowContainerOf(origin) ?? ChatList;
+        FrameworkElement anchor = ChatRowContainerOf(origin) ?? view.MessageList;
         // WinUI 3 的 ContextRequestedEventArgs 只有 TryGetPosition（UWP 那枚 GetPosition 没投影过来），
         // 拿不到指针位置就退回贴着整行左边出。ShowMode 走 Transient：点别处即收，与音量/收藏夹那两枚同口径。
         var options = new FlyoutShowOptions { ShowMode = FlyoutShowMode.Transient, Placement = FlyoutPlacementMode.Bottom };
@@ -2005,12 +2615,12 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>命令条上的「转发」：弹会话清单（与单条分享同一份来源），点谁就把勾上的那些条逐条发给谁。</summary>
-    private void OnForwardSelectedClick(object sender, RoutedEventArgs e) => ShowForwardTargetPicker(
+    internal void OnForwardSelectedClick(object sender, RoutedEventArgs e) => ShowForwardTargetPicker(
         sender, static (m, conv, name) => m.ForwardSelectedAsync(conv, name), "转不了");
 
     /// <summary>命令条上的「合并转发」：目标清单与逐条转发同一份来源，但走 136 那一发——
     /// 一张「聊天记录」卡，不是 N 条散消息，所以是另一颗按钮而不是转发的一项。</summary>
-    private void OnMergeForwardSelectedClick(object sender, RoutedEventArgs e) => ShowForwardTargetPicker(
+    internal void OnMergeForwardSelectedClick(object sender, RoutedEventArgs e) => ShowForwardTargetPicker(
         sender, static (m, conv, name) => m.MergeForwardSelectedAsync(conv, name), "合并转发发不出去");
 
     /// <summary>把"挑一个会话，然后把选中的那批发过去"这一手抽出来：两发只差最后调哪个方法。</summary>
@@ -2041,18 +2651,24 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>引用条上那颗 X：撤掉这一发的引用，输入框回到普通发送。</summary>
-    private void OnReplyCancelClick(object sender, RoutedEventArgs e) => Messages.CancelReply();
+    internal void OnReplyCancelClick(object sender, RoutedEventArgs e) => Messages.CancelReply();
 
     /// <summary>命令条上的「删除」：把勾上的那几条从自己这一侧删掉（一条一发，服务端没有批量口）。</summary>
-    private async void OnDeleteSelectedClick(object sender, RoutedEventArgs e) => await Messages.DeleteSelectedAsync();
+    internal async void OnDeleteSelectedClick(object sender, RoutedEventArgs e) => await Messages.DeleteSelectedAsync();
 
     /// <summary>命令条上的「取消」：退出多选模式，勾选账本清空。</summary>
-    private void OnSelectCancelClick(object sender, RoutedEventArgs e) => Messages.ExitSelect();
+    internal void OnSelectCancelClick(object sender, RoutedEventArgs e) => Messages.ExitSelect();
 
     /// <summary>从命中元素往上找这一行的 <see cref="ChatMessageRow"/>：列表项容器里的元素 DataContext
     /// 就是那一行；走到 ChatList 还没找到就当没命中（不拿面板级的 DataContext 凑）。</summary>
     private ChatMessageRow? ChatRowOf(DependencyObject origin)
     {
+        ItemsRepeater? list = _chatView?.MessageList;
+        if (list is null)
+        {
+            return null;
+        }
+
         for (DependencyObject? o = origin; o is not null; o = VisualTreeHelper.GetParent(o))
         {
             if (o is FrameworkElement { DataContext: ChatMessageRow row })
@@ -2060,7 +2676,7 @@ public sealed partial class MessagesPanel : UserControl
                 return row;
             }
 
-            if (ReferenceEquals(o, ChatList))
+            if (ReferenceEquals(o, list))
             {
                 return null;
             }
@@ -2072,6 +2688,12 @@ public sealed partial class MessagesPanel : UserControl
     /// <summary>菜单的锚点用整行的容器（贴着那一行出，而不是贴着指针命中的那颗字）；摸不到容器退回列表。</summary>
     private FrameworkElement? ChatRowContainerOf(DependencyObject origin)
     {
+        ItemsRepeater? list = _chatView?.MessageList;
+        if (list is null)
+        {
+            return null;
+        }
+
         for (DependencyObject? o = origin; o is not null; o = VisualTreeHelper.GetParent(o))
         {
             if (o is ChatRowContainer)
@@ -2079,7 +2701,7 @@ public sealed partial class MessagesPanel : UserControl
                 return (FrameworkElement)o;
             }
 
-            if (ReferenceEquals(o, ChatList))
+            if (ReferenceEquals(o, list))
             {
                 return null;
             }
@@ -2103,21 +2725,31 @@ public sealed partial class MessagesPanel : UserControl
 
     private ChatRowContainer? ContainerForChatRow(ChatMessageRow row)
     {
+        if (_chatView is not { } view)
+        {
+            return null;
+        }
+
         int index = ChatRowIndex(row);
-        return index >= 0 && ChatList.TryGetElement(index) is ChatRowContainer container
+        return index >= 0 && view.MessageList.TryGetElement(index) is ChatRowContainer container
             ? container
             : null;
     }
 
     private void ScrollChatRowIntoView(ChatMessageRow row, bool leading)
     {
+        if (_chatView is not { } view)
+        {
+            return;
+        }
+
         int index = ChatRowIndex(row);
         if (index < 0)
         {
             return;
         }
 
-        UIElement element = ChatList.GetOrCreateElement(index);
+        UIElement element = view.MessageList.GetOrCreateElement(index);
         element.StartBringIntoView(new BringIntoViewOptions
         {
             AnimationDesired = false,
@@ -2125,7 +2757,7 @@ public sealed partial class MessagesPanel : UserControl
         });
     }
 
-    private void OnChatRowElementClearing(ItemsRepeater sender, ItemsRepeaterElementClearingEventArgs args)
+    internal void OnChatRowElementClearing(ItemsRepeater sender, ItemsRepeaterElementClearingEventArgs args)
     {
         if (args.Element is not ChatRowContainer container)
         {
@@ -2194,7 +2826,7 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>Ctrl+C 直达：RichTextBlock 没有 TextBox 那种 CopyingToClipboard 事件，只能在键盘这一层拦。</summary>
-    private void OnChatCopyKeyDown(object sender, KeyRoutedEventArgs args)
+    internal void OnChatCopyKeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (args.Key != VirtualKey.C
             || !InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down))
@@ -2272,7 +2904,7 @@ public sealed partial class MessagesPanel : UserControl
         }
     }
 
-    private void OnChatRowElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    internal void OnChatRowElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
     {
         if (args.Index >= 0
             && args.Index < Messages.ChatRows.Count)
@@ -2406,7 +3038,7 @@ public sealed partial class MessagesPanel : UserControl
     /// 压根轮不到——10-28 那枚探针一行都没落进日志就是这个原因，白误判一轮"右键没命中"。
     /// <c>AddHandler(..., handledEventsToo:true)</c> 才是这一族的正解（Uno 的 XAML 里连
     /// <c>PreviewPointerPressed</c> 都不给挂，闸门验过）。虚拟化会反复 Loaded，先 Remove 再 Add，别叠。</summary>
-    private void OnStickerTileLoaded(object sender, RoutedEventArgs e)
+    internal void OnStickerTileLoaded(object sender, RoutedEventArgs e)
     {
         if (sender is not Button tile)
         {
@@ -2435,35 +3067,46 @@ public sealed partial class MessagesPanel : UserControl
 
     /// <summary>右键「自定义名称」→ 弹层贴着这枚卡。框里只预填"自己起过的"那个名字，官方原名不填——
     /// 否则一保存就把原名钉成了一枚清不掉的覆写；留空＝撤掉覆写（服务端没有改名这个口，见 <see cref="ImStickerNameStore"/>）。</summary>
-    private void OnStickerRenameClick(object sender, RoutedEventArgs e)
+    internal void OnStickerRenameClick(object sender, RoutedEventArgs e)
     {
-        if (sender is not MenuFlyoutItem { Tag: string id }
+        if (_chatView is not { } view
+            || sender is not MenuFlyoutItem { Tag: string id }
             || Messages.StickerItems.FirstOrDefault(s => s.Id == id) is not { } item)
         {
             return;
         }
 
         _renaming = item;
-        RenamePreview.Source = item.Image;
-        RenameBox.Text = item.CustomName;
-        RenameBox.MaxLength = ImStickerNameStore.MaxNameLength;   // 上限只认账本那一枚常量，XAML 里不抄第二份
+        view.RenameImage.Source = item.Image;
+        view.RenameInput.Text = item.CustomName;
+        view.RenameInput.MaxLength = ImStickerNameStore.MaxNameLength;   // 上限只认账本那一枚常量，XAML 里不抄第二份
 
         // 整块面板只有那一份改名弹层（挂在 PickerHost 上，见 XAML 注释），显示时按当下这枚卡定位。
         // 填内容放在 ShowAt 之前、不挂 Opening：弹层里那几枚控件是面板加载时就建好的对象树，
         // 提前写一样能显示；而 <c>Opening</c> 那枚事件的 sender 两边声明不一致（WinUI 是 FlyoutBase、
         // Uno 是 object），共享文件里挂它必倒一边。
-        FlyoutBase.GetAttachedFlyout(PickerHost)?.ShowAt(_renameAnchor ?? PickerHost);
+        FlyoutBase.GetAttachedFlyout(view.PickerPanel)?.ShowAt(_renameAnchor ?? view.PickerPanel);
 
         // 刚 ShowAt 那一下焦点还进不去弹层里的框；挪下一拍，顺手全选——改名就是要在原名上盖一层。
         DispatcherQueue.TryEnqueue(() =>
         {
-            RenameBox.Focus(FocusState.Programmatic);
-            RenameBox.SelectAll();
+            if (!IsCurrentChatView(view))
+            {
+                return;
+            }
+
+            view.RenameInput.Focus(FocusState.Programmatic);
+            view.RenameInput.SelectAll();
         });
     }
 
-    private void OnRenameBoxKeyDown(object sender, KeyRoutedEventArgs e)
+    internal void OnRenameBoxKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (_chatView is not { } view)
+        {
+            return;
+        }
+
         if (e.Key == VirtualKey.Enter)
         {
             e.Handled = true;
@@ -2472,49 +3115,69 @@ public sealed partial class MessagesPanel : UserControl
         else if (e.Key == VirtualKey.Escape)
         {
             e.Handled = true;
-            RenameFlyout.Hide();
+            view.RenamePopup.Hide();
         }
     }
 
-    private void OnRenameSaveClick(object sender, RoutedEventArgs e) => CommitRename();
+    internal void OnRenameSaveClick(object sender, RoutedEventArgs e) => CommitRename();
 
-    private void OnRenameCancelClick(object sender, RoutedEventArgs e) => RenameFlyout.Hide();
+    internal void OnRenameCancelClick(object sender, RoutedEventArgs e) =>
+        _chatView?.RenamePopup.Hide();
 
     /// <summary>落名收弹层。留空＝撤掉自定义、回到官方原名（与 <see cref="ImStickerNameStore.SetName"/> 同口径）。</summary>
     private void CommitRename()
     {
-        if (_renaming is { } item)
+        if (_chatView is not { } view)
         {
-            Messages.SetStickerName(item.Sticker, RenameBox.Text);
-        }
-
-        RenameFlyout.Hide();
-    }
-
-    private async Task ShowEmojiAsync()
-    {
-        if (_emojiBuilt)
-        {
-            // 表早就在内存里了，但词可能在「表情包」那一格期间改过：回到这一格按当下的词重铺一遍
-            ApplyEmojiFilter();
             return;
         }
 
-        SetPickerStatus("正在读取官方表情…");
+        if (_renaming is { } item)
+        {
+            Messages.SetStickerName(item.Sticker, view.RenameInput.Text);
+        }
+
+        view.RenamePopup.Hide();
+    }
+
+    private async Task ShowEmojiAsync(ChatDetailView view)
+    {
+        if (!IsCurrentChatView(view))
+        {
+            return;
+        }
+
+        if (_emojiBuilt)
+        {
+            // 表早就在内存里了，但词可能在「表情包」那一格期间改过：回到这一格按当下的词重铺一遍
+            ApplyEmojiFilter(view);
+            return;
+        }
+
+        SetPickerStatus(view, "正在读取官方表情…");
         try
         {
-            if (await Messages.EnsureEmojisAsync() is not { Count: > 0 })
+            IReadOnlyList<EmojiItem> emojis = await Messages.EnsureEmojisAsync();
+            if (!IsCurrentChatView(view))
             {
-                SetPickerStatus("表情表是空的");
+                return;
+            }
+
+            if (emojis is not { Count: > 0 })
+            {
+                SetPickerStatus(view, "表情表是空的");
                 return;
             }
 
             _emojiBuilt = true;
-            ApplyEmojiFilter();
+            ApplyEmojiFilter(view);
         }
         catch (Exception ex)
         {
-            SetPickerStatus("表情读取失败：" + ex.Message);
+            if (IsCurrentChatView(view))
+            {
+                SetPickerStatus(view, "表情读取失败：" + ex.Message);
+            }
         }
     }
 
@@ -2523,15 +3186,20 @@ public sealed partial class MessagesPanel : UserControl
     /// 根本没有关键词端点，所以表一装好就地按码里的中文滤（<c>[微笑]</c>），不走网络。
     /// 认的是<b>框里当下那串</b>；空词＝铺回整张表。
     /// </summary>
-    private void ApplyEmojiFilter()
+    private void ApplyEmojiFilter(ChatDetailView view)
     {
-        string word = PickerSearchBox.Text.Trim();
+        if (!IsCurrentChatView(view))
+        {
+            return;
+        }
+
+        string word = view.PickerSearch.Text.Trim();
         IReadOnlyList<EmojiItem> hits = word.Length == 0
             ? EmojiCatalog.List
             : [.. EmojiCatalog.List.Where(e => e.Code.Contains(word, StringComparison.OrdinalIgnoreCase))];
 
-        ShowEmojiTiles(hits);
-        SetPickerStatus(word.Length > 0 && hits.Count == 0 ? $"没有名字里有「{word}」的表情" : string.Empty);
+        ShowEmojiTiles(view, hits);
+        SetPickerStatus(view, word.Length > 0 && hits.Count == 0 ? $"没有名字里有「{word}」的表情" : string.Empty);
     }
 
     /// <summary>
@@ -2539,8 +3207,13 @@ public sealed partial class MessagesPanel : UserControl
     /// 才算提交一次，到期走 <see cref="SubmitPickerSearchAsync"/>（按当下那一格分流）。
     /// 回车是同一条路，只是不等防抖。
     /// </summary>
-    private void OnPickerSearchTextChanged(object sender, TextChangedEventArgs args)
+    internal void OnPickerSearchTextChanged(object sender, TextChangedEventArgs args)
     {
+        if (_chatView is not { } view)
+        {
+            return;
+        }
+
         if (_searchDebounceTimer is null)
         {
             _searchDebounceTimer = DispatcherQueue.CreateTimer();
@@ -2549,7 +3222,10 @@ public sealed partial class MessagesPanel : UserControl
             _searchDebounceTimer.Tick += async (_, _) =>
             {
                 _searchDebounceTimer!.Stop();
-                await SubmitPickerSearchAsync();
+                if (_chatView is { } current)
+                {
+                    await SubmitPickerSearchAsync(current);
+                }
             };
         }
 
@@ -2557,7 +3233,7 @@ public sealed partial class MessagesPanel : UserControl
         _searchDebounceTimer.Start();
     }
 
-    private void ShowEmojiTiles(IReadOnlyList<EmojiItem> list)
+    private static void ShowEmojiTiles(ChatDetailView view, IReadOnlyList<EmojiItem> list)
     {
         var tiles = new List<EmojiTile>(list.Count);
         foreach (EmojiItem emoji in list)
@@ -2565,29 +3241,34 @@ public sealed partial class MessagesPanel : UserControl
             tiles.Add(new EmojiTile(emoji));
         }
 
-        EmojiRepeater.ItemsSource = tiles;
+        view.EmojiList.ItemsSource = tiles;
     }
 
-    private void OnEmojiTileClick(object sender, RoutedEventArgs e)
+    internal void OnEmojiTileClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: EmojiItem emoji })
+        if (_chatView is { } view && sender is Button { Tag: EmojiItem emoji })
         {
-            _ = InsertEmojiAsync(emoji);
+            _ = InsertEmojiAsync(view, emoji);
         }
     }
 
-    private void SetPickerStatus(string text)
+    private static void SetPickerStatus(ChatDetailView view, string text)
     {
-        PickerStatus.Text = text;
-        PickerStatus.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        view.PickerStatusText.Text = text;
+        view.PickerStatusText.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>
     /// 插一个官方表情（真图片 + 透明标签）。图先转 PNG——RichEditBox.InsertImage 不认图床给的 webp
     /// （见 <see cref="EmojiImage"/>）。Skia 档的输入框是纯文本，只能把官方码原样插进去。
     /// </summary>
-    private async Task InsertEmojiAsync(EmojiItem emoji, byte[]? preparedPng = null)
+    private async Task InsertEmojiAsync(ChatDetailView view, EmojiItem emoji, byte[]? preparedPng = null)
     {
+        if (!IsCurrentChatView(view))
+        {
+            return;
+        }
+
         int index = EmojiCatalog.IndexOf(emoji);
         if (index < 0 || index > char.MaxValue - EmojiTagBase)
         {
@@ -2597,25 +3278,30 @@ public sealed partial class MessagesPanel : UserControl
 #if HAS_UNO
         _ = index;
         _ = preparedPng;
-        int caret = ChatInput.SelectionStart;
-        ChatInput.Text = ChatInput.Text.Insert(caret, emoji.Code);
-        ChatInput.SelectionStart = caret + emoji.Code.Length;
-        ChatInput.Focus(FocusState.Programmatic);
+        int caret = view.Input.SelectionStart;
+        view.Input.Text = view.Input.Text.Insert(caret, emoji.Code);
+        view.Input.SelectionStart = caret + emoji.Code.Length;
+        view.Input.Focus(FocusState.Programmatic);
         UpdateSendState();
         return;
 #else
         // 粘贴那一路已经并行预热过所有图：直接复用字节，别再查一次缓存
         // （缓存按预算淘汰，预热到插入之间可能刚被挤掉，那时静默取不到就会把码吞掉）。
         byte[]? png = preparedPng ?? await EmojiImage.LoadPngAsync(emoji.ImageUrl);
+        if (!IsCurrentChatView(view))
+        {
+            return;
+        }
+
         if (png is null)
         {
-            SetPickerStatus("这个表情的图取不到");
+            SetPickerStatus(view, "这个表情的图取不到");
             return;
         }
 
         try
         {
-            ITextSelection selection = ChatInput.Document.Selection;
+            ITextSelection selection = view.Input.Document.Selection;
             // SetText 插完文字后，范围仍盖着刚插入的那段文字（TOM: ITextRange::SetText 不收起选区，
             // 只有 TypeText 才把选区收成插入点）。粘贴路径刚用 SetText 插过一段文字，这里若不先收起，
             // InsertImage 会把那段文字整个替换掉 —— 症状就是「粘 666[色] 只剩一枚表情」。
@@ -2634,6 +3320,11 @@ public sealed partial class MessagesPanel : UserControl
             int caretBefore = selection.StartPosition;   // 图落在这一位，占一枚 U+FFFC
             using var stream = new InMemoryRandomAccessStream();
             await stream.WriteAsync(png.AsBuffer());
+            if (!IsCurrentChatView(view))
+            {
+                return;
+            }
+
             stream.Seek(0);
             selection.InsertImage(EmojiSize, EmojiSize, EmojiAscent, VerticalCharacterAlignment.Baseline, emoji.Code, stream);
 
@@ -2655,10 +3346,10 @@ public sealed partial class MessagesPanel : UserControl
             {
                 // 空框第一次插表情时光标处可能压根没字号：退回控件自己的 FontSize。
                 // CharacterFormat.Size 的单位是「点」，XAML 的 FontSize 是 px（1px = 0.75pt）。
-                typingSize = (float)ChatInput.FontSize * 72f / 96f;
+                typingSize = (float)view.Input.FontSize * 72f / 96f;
             }
 
-            if (typingColor.A == 0 && ChatInput.Foreground is SolidColorBrush typingBrush)
+            if (typingColor.A == 0 && view.Input.Foreground is SolidColorBrush typingBrush)
             {
                 // 同一条地雷的另一半：空框里读回来的前景是全透明（A=0，跟 Size 回 0 是一族），
                 // 照它还回去＝标签后面打的字全透明，输入框看着是空的、字其实都在。
@@ -2668,12 +3359,15 @@ public sealed partial class MessagesPanel : UserControl
             selection.CharacterFormat.Size = typingSize;
             selection.CharacterFormat.ForegroundColor = typingColor;
 
-            ChatInput.Focus(FocusState.Programmatic);
+            view.Input.Focus(FocusState.Programmatic);
             UpdateSendState();
         }
         catch (Exception ex)
         {
-            SetPickerStatus("这个表情插不进去：" + ex.Message);
+            if (IsCurrentChatView(view))
+            {
+                SetPickerStatus(view, "这个表情插不进去：" + ex.Message);
+            }
         }
 #endif
     }
@@ -2689,8 +3383,13 @@ public sealed partial class MessagesPanel : UserControl
     /// 之后再设来不及。带图剪贴板不进门，仍走 <see cref="OnChatInputPreviewKeyDown"/>
     /// 那套「取图到待发条 + 粘完贴回正文」。</para>
     /// </summary>
-    private async void OnChatInputPaste(object sender, TextControlPasteEventArgs e)
+    internal async void OnChatInputPaste(object sender, TextControlPasteEventArgs e)
     {
+        if (_chatView is not { } view)
+        {
+            return;
+        }
+
         if (ClipboardCarriesImage())
         {
             return;
@@ -2699,15 +3398,15 @@ public sealed partial class MessagesPanel : UserControl
         e.Handled = true;
         try
         {
-            ITextSelection caret = ChatInput.Document.Selection;
+            ITextSelection caret = view.Input.Document.Selection;
             int start = caret.StartPosition;      // 粘贴会替换这一段选区，先记下落点
             int replaced = caret.EndPosition - start;
-            ChatInput.Document.GetText(TextGetOptions.None, out string baseline);
+            view.Input.Document.GetText(TextGetOptions.None, out string baseline);
 
             string text = await ClipboardTextAsync();
-            if (text.Length > 0)
+            if (text.Length > 0 && IsCurrentChatView(view))
             {
-                await PasteChatTextAsync(text, baseline, start, replaced);
+                await PasteChatTextAsync(view, text, baseline, start, replaced);
             }
         }
         catch (Exception ex)
@@ -2722,16 +3421,16 @@ public sealed partial class MessagesPanel : UserControl
     /// 绝不误删用户原有文字（单看长度差会碰上「选中 N 字、粘贴 N 字」这种巧合）。
     /// 放在图片预热之后、插入之前最后一刻检查：控件的默认粘贴有可能到这一步才落地。
     /// </summary>
-    private void UndoDefaultPaste(string text, string baseline, int start, int replaced)
+    private static void UndoDefaultPaste(ChatDetailView view, string text, string baseline, int start, int replaced)
     {
         string normalized = text.Replace("\r\n", "\r").Replace('\n', '\r');
-        ChatInput.Document.GetText(TextGetOptions.None, out string now);
+        view.Input.Document.GetText(TextGetOptions.None, out string now);
         if (now == baseline)   // Handled 生效时文档没动，整段跳过
         {
             return;
         }
 
-        ITextSelection caret = ChatInput.Document.Selection;
+        ITextSelection caret = view.Input.Document.Selection;
         if (start + text.Length <= now.Length
             && now.Length - baseline.Length == text.Length - replaced
             && string.CompareOrdinal(now, start, text, 0, text.Length) == 0)
@@ -2749,8 +3448,14 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>按 <see cref="EmojiText"/> 那一份判据切段：码换成图，其余文字整段插入，不吞字。</summary>
-    private async Task PasteChatTextAsync(string text, string baseline, int start, int replaced)
+    private async Task PasteChatTextAsync(
+        ChatDetailView view, string text, string baseline, int start, int replaced)
     {
+        if (!IsCurrentChatView(view))
+        {
+            return;
+        }
+
         // 先扫一遍，把这一发要用的表情图并行热好：首次粘贴不必逐枚等网络，
         // 也免得 InsertEmojiAsync 在"图取不到"时静默 return、把那个码整枚吞掉。
         var hits = new List<(int Start, int End, EmojiItem Item)>();
@@ -2775,8 +3480,12 @@ public sealed partial class MessagesPanel : UserControl
         }
 
         byte[]?[] pngs = await Task.WhenAll(loads);
+        if (!IsCurrentChatView(view))
+        {
+            return;
+        }
 
-        UndoDefaultPaste(text, baseline, start, replaced);
+        UndoDefaultPaste(view, text, baseline, start, replaced);
 
         int plain = 0;
         for (int k = 0; k < hits.Count; k++)
@@ -2784,16 +3493,20 @@ public sealed partial class MessagesPanel : UserControl
             (int hitStart, int hitEnd, EmojiItem item) = hits[k];
             if (hitStart > plain)
             {
-                InsertPastedRun(text[plain..hitStart]);
+                InsertPastedRun(view, text[plain..hitStart]);
             }
 
             if (pngs[k] is not null)
             {
-                await InsertEmojiAsync(item, pngs[k]);   // 直接复用预热好的字节
+                await InsertEmojiAsync(view, item, pngs[k]);   // 直接复用预热好的字节
+                if (!IsCurrentChatView(view))
+                {
+                    return;
+                }
             }
             else
             {
-                InsertPastedRun(item.Code);     // 图取不到就留字面码，绝不吞字
+                InsertPastedRun(view, item.Code);     // 图取不到就留字面码，绝不吞字
             }
 
             plain = hitEnd;
@@ -2801,7 +3514,7 @@ public sealed partial class MessagesPanel : UserControl
 
         if (plain < text.Length)
         {
-            InsertPastedRun(text[plain..]);
+            InsertPastedRun(view, text[plain..]);
         }
 
         UpdateSendState();
@@ -2810,9 +3523,9 @@ public sealed partial class MessagesPanel : UserControl
     /// <summary>文字段原样插入选区。剪贴板的 \r\n / \n 在文档里都是段落符 \r，别把 \n 单独塞进去。
     /// 插完必须把选区收起到文字末尾：ITextRange::SetText 之后范围仍盖着刚插入的文字，
     /// 不收起的话下一枚表情的 InsertImage 会把它整个替换掉（11-14 实测「粘 666[色] 只剩表情」）。</summary>
-    private void InsertPastedRun(string text)
+    private static void InsertPastedRun(ChatDetailView view, string text)
     {
-        ITextSelection selection = ChatInput.Document.Selection;
+        ITextSelection selection = view.Input.Document.Selection;
         int start = selection.StartPosition;
         string run = text.Replace("\r\n", "\r").Replace('\n', '\r');
         selection.SetText(TextSetOptions.None, run);
@@ -2833,17 +3546,22 @@ public sealed partial class MessagesPanel : UserControl
     /// 那张嵌进来的图（在正文里表现为一串段落符，实测 420×260 的截图占 550 个 \r）跟着一起没了。
     /// Skia 档两样都不掺和：那边的输入框是纯文本影子控件，图嵌不进去、标签也插不进去。
     /// </summary>
-    private void OnChatInputPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    internal void OnChatInputPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (_chatView is not { } view)
+        {
+            return;
+        }
+
 #if !HAS_UNO
         if (e.Key == VirtualKey.V
             && InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down)
             && ClipboardCarriesImage())
         {
             // 纯文字那一路不进门，照旧交给控件自己粘
-            ChatInput.Document.GetText(TextGetOptions.None, out _docBeforePaste);
+            view.Input.Document.GetText(TextGetOptions.None, out _docBeforePaste);
             _pasteUndoPending = true;
-            _ = TakeClipboardAsync();
+            _ = TakeClipboardAsync(view);
             return;
         }
 
@@ -2852,7 +3570,7 @@ public sealed partial class MessagesPanel : UserControl
             return;
         }
 
-        var doc = ChatInput.Document;   // ITextDocument 在投影里是受限访问，别写类型名
+        var doc = view.Input.Document;   // ITextDocument 在投影里是受限访问，别写类型名
         var selection = doc.Selection;
         int caret = selection.StartPosition;
         if (caret != selection.EndPosition || caret < 2)
@@ -2904,10 +3622,13 @@ public sealed partial class MessagesPanel : UserControl
 #endif
     }
 
-    private void OnChatInputTextChanged(object sender, RoutedEventArgs e)
+    internal void OnChatInputTextChanged(object sender, RoutedEventArgs e)
     {
 #if !HAS_UNO
-        RepairTypingFormat();
+        if (_chatView is { } view)
+        {
+            RepairTypingFormat(view);
+        }
 #endif
         UpdateSendState();
     }
@@ -2920,9 +3641,9 @@ public sealed partial class MessagesPanel : UserControl
     /// 只认这两枚签名：光标收起、待输入格式小于 2 个点或前景全透明 → 按控件自己的字号/前景纠正回来。
     /// 收着判定是为了绝不误伤：正常打字（14px＝10.5 点、不透明）一次都不会进这个分支。
     /// </summary>
-    private void RepairTypingFormat()
+    private static void RepairTypingFormat(ChatDetailView view)
     {
-        ITextSelection caret = ChatInput.Document.Selection;
+        ITextSelection caret = view.Input.Document.Selection;
         if (caret.StartPosition != caret.EndPosition)
         {
             return;   // 有选区：那是用户在选字，别改他的格式
@@ -2938,10 +3659,10 @@ public sealed partial class MessagesPanel : UserControl
 
         if (sizeCollapsed)
         {
-            format.Size = (float)ChatInput.FontSize * 72f / 96f;   // Size 单位是「点」，XAML FontSize 是 px
+            format.Size = (float)view.Input.FontSize * 72f / 96f;   // Size 单位是「点」，XAML FontSize 是 px
         }
 
-        if (colorInvisible && ChatInput.Foreground is SolidColorBrush brush)
+        if (colorInvisible && view.Input.Foreground is SolidColorBrush brush)
         {
             format.ForegroundColor = brush.Color;
         }
@@ -2952,7 +3673,7 @@ public sealed partial class MessagesPanel : UserControl
         // 仍是"第一个字不见了"。但标签自己不能碰：它就是该藏着的那一枚（发送时靠它把 [码] 还回来）。
         if (caret.StartPosition > 0)
         {
-            var previous = ChatInput.Document.GetRange(caret.StartPosition - 1, caret.StartPosition);
+            var previous = view.Input.Document.GetRange(caret.StartPosition - 1, caret.StartPosition);
             previous.GetText(TextGetOptions.None, out string last);
             if (last.Length > 0 && !IsEmojiTag(last[0]))
             {
@@ -2980,14 +3701,22 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>把剪贴板那张图取到待发条上；控件自己粘进文档的那一份由 UndoPastedImage 贴回去。</summary>
-    private async Task TakeClipboardAsync()
+    private async Task TakeClipboardAsync(ChatDetailView view)
     {
         string pasted = await ClipboardTextAsync();
-        await TryStageFromClipboardAsync();
-        for (int tick = 0; tick < 12 && _pasteUndoPending; tick++)
+        if (!IsCurrentChatView(view))
+        {
+            return;
+        }
+
+        await TryStageFromClipboardAsync(view);
+        for (int tick = 0; tick < 12 && _pasteUndoPending && IsCurrentChatView(view); tick++)
         {
             await Task.Delay(120);
-            UndoPastedImage(pasted);
+            if (IsCurrentChatView(view))
+            {
+                UndoPastedImage(view, pasted);
+            }
         }
 
         _pasteUndoPending = false;
@@ -3010,22 +3739,22 @@ public sealed partial class MessagesPanel : UserControl
     /// 没落地（正文还和记下的一样）就什么都不做，等下一轮；代价是框里已插的官方表情图会退成
     /// 看不见的标签字符——发送正文照旧带 [码]，只是这一轮里看不见图。
     /// </summary>
-    private void UndoPastedImage(string pastedText)
+    private void UndoPastedImage(ChatDetailView view, string pastedText)
     {
-        if (!_pasteUndoPending)
+        if (!_pasteUndoPending || !IsCurrentChatView(view))
         {
             return;
         }
 
         try
         {
-            ChatInput.Document.GetText(TextGetOptions.None, out string now);
+            view.Input.Document.GetText(TextGetOptions.None, out string now);
             if (now == _docBeforePaste || now == _docBeforePaste + pastedText)
             {
                 return;
             }
 
-            ChatInput.Document.SetText(TextSetOptions.None, _docBeforePaste + pastedText);
+            view.Input.Document.SetText(TextSetOptions.None, _docBeforePaste + pastedText);
             _pasteUndoPending = false;
             UpdateSendState();
         }
@@ -3037,7 +3766,7 @@ public sealed partial class MessagesPanel : UserControl
     }
 #endif
 
-    private async void OnChatInputKeyDown(object sender, KeyRoutedEventArgs e)
+    internal async void OnChatInputKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key != VirtualKey.Enter)
         {
@@ -3061,129 +3790,175 @@ public sealed partial class MessagesPanel : UserControl
         await SendAsync();
     }
 
-    private async void OnSendClick(object sender, RoutedEventArgs e) => await SendAsync();
+    internal async void OnSendClick(object sender, RoutedEventArgs e) => await SendAsync();
 
     private async Task SendAsync()
     {
-        if (_sending)
+        if (_sending || _chatView is not { } view || Messages.CurrentChatSessionVersion == 0)
         {
             return;
         }
 
-        string text = ChatBoxText(ChatInput).Trim();
-        bool hasImage = _pendingBytes is not null;
+        string text = ChatBoxText(view.Input).Trim();
+        byte[]? pendingBytes = _pendingBytes;
+        string pendingName = _pendingName;
+        bool hasImage = pendingBytes is not null;
         if (text.Length == 0 && !hasImage)
         {
             return;
         }
 
+        int sendGeneration = ++_sendGeneration;
+        int sessionVersion = Messages.CurrentChatSessionVersion;
         _sending = true;
         UpdateSendState();
-        // 贴底与否必须在集合改动**之前**读：VM 一进去就加了「发送中」占位行，改完再读
-        // 就是「offset 没变、extent 变长」的假象，会把本来贴底判成用户翻上去了。
-        bool atBottom = IsChatAtBottom();
-        bool ok = true;
-        if (text.Length > 0)
+        try
         {
-            // VM 在第一个 await 之前就把"发送中"这条推到了列表：输入框立刻清，回执是之后的事
-            //（回来换成正式条目；发不出去把字还给用户）。
-            Task<bool> sendingText = Messages.SendTextAsync(text);
-            ClearInput();
-            PickerFlyout.Hide();
+            // 贴底与否必须在集合改动**之前**读：VM 一进去就加了「发送中」占位行，改完再读
+            // 就是「offset 没变、extent 变长」的假象，会把本来贴底判成用户翻上去了。
+            bool atBottom = IsChatAtBottom();
+            bool ok = true;
+            if (text.Length > 0)
+            {
+                // VM 在第一个 await 之前就把"发送中"这条推到了列表：输入框立刻清，回执是之后的事
+                //（回来换成正式条目；发不出去把字还给用户）。
+                Task<bool> sendingText = Messages.SendTextAsync(text);
+                ClearInput(view);
+                UpdateSendState();
+                view.PickerMenu.Hide();
+                PlaySentRowMotion();
+                if (atBottom)
+                {
+                    PinChatToBottomOnce();
+                }
+
+                ok = await sendingText;
+                if (!IsCurrentSend(sendGeneration, sessionVersion, view))
+                {
+                    return;
+                }
+
+                if (!ok && ChatBoxText(view.Input).Trim().Length == 0)
+                {
+                    RestoreInput(view, text);
+                }
+            }
+
+            // 图片是单独一条消息：文本先发、发成功了才接着发图，免得一次失败把两条都糊在屏上。
+            if (ok && pendingBytes is { } bytes && ReferenceEquals(_pendingBytes, bytes))
+            {
+                ok = await Messages.SendImageAsync(bytes, pendingName);
+                if (!IsCurrentSend(sendGeneration, sessionVersion, view))
+                {
+                    return;
+                }
+
+                if (ok && ReferenceEquals(_pendingBytes, bytes))
+                {
+                    ClearPendingImage(view);
+                }
+            }
+
+            if (ok && atBottom && IsCurrentSend(sendGeneration, sessionVersion, view))
+            {
+                FollowChatBottom();   // 回执落定换了行对象，还贴着底就补一发
+            }
+        }
+        finally
+        {
+            if (sendGeneration == _sendGeneration)
+            {
+                _sending = false;
+                UpdateSendState();
+            }
+        }
+    }
+
+    private async Task SendStickerAsync(ImSticker sticker)
+    {
+        if (_sending || _chatView is not { } view || Messages.CurrentChatSessionVersion == 0)
+        {
+            return;
+        }
+
+        int sendGeneration = ++_sendGeneration;
+        int sessionVersion = Messages.CurrentChatSessionVersion;
+        _sending = true;
+        UpdateSendState();
+        try
+        {
+            bool atBottom = IsChatAtBottom();
+            Task<bool> sending = Messages.SendStickerAsync(sticker);
+            view.PickerMenu.Hide();
             PlaySentRowMotion();
             if (atBottom)
             {
                 PinChatToBottomOnce();
             }
 
-            ok = await sendingText;
-            if (!ok && ChatBoxText(ChatInput).Trim().Length == 0)
+            bool ok = await sending;
+            if (ok && atBottom && IsCurrentSend(sendGeneration, sessionVersion, view))
             {
-                RestoreInput(text);
+                FollowChatBottom();
             }
         }
-
-        // 图片是单独一条消息：文本先发、发成功了才接着发图，免得一次失败把两条都糊在屏上。
-        if (ok && _pendingBytes is { } bytes)
+        finally
         {
-            string name = _pendingName;
-            ok = await Messages.SendImageAsync(bytes, name);
-            if (ok)
+            if (sendGeneration == _sendGeneration)
             {
-                ClearPendingImage();
+                _sending = false;
+                UpdateSendState();
             }
         }
-
-        if (ok && atBottom)
-        {
-            FollowChatBottom();   // 回执落定换了行对象，还贴着底就补一发
-        }
-
-        _sending = false;
-        UpdateSendState();
     }
 
-    private async Task SendStickerAsync(ImSticker sticker)
+    private void ClearInput() => ClearInput(_chatView);
+
+    private static void ClearInput(ChatDetailView? view)
     {
-        if (_sending)
+        if (view is null || view.IsReleased)
         {
             return;
         }
 
-        _sending = true;
-        UpdateSendState();
-        bool atBottom = IsChatAtBottom();
-
-        Task<bool> sending = Messages.SendStickerAsync(sticker);
-        PickerFlyout.Hide();
-        PlaySentRowMotion();
-        if (atBottom)
-        {
-            PinChatToBottomOnce();
-        }
-
-        bool ok = await sending;
-        if (ok && atBottom)
-        {
-            FollowChatBottom();
-        }
-
-        _sending = false;
-        UpdateSendState();
-    }
-
-    private void ClearInput()
-    {
 #if HAS_UNO
-        ChatInput.Text = string.Empty;
+        view.Input.Text = string.Empty;
 #else
-        ChatInput.Document.SetText(TextSetOptions.None, string.Empty);
+        view.Input.Document.SetText(TextSetOptions.None, string.Empty);
 #endif
-        UpdateSendState();
     }
 
     /// <summary>发送失败：把刚清掉的正文放回输入框（用户已经又打了字就不动，别覆盖他新写的）。</summary>
-    private void RestoreInput(string text)
+    private static void RestoreInput(ChatDetailView view, string text)
     {
+        if (view.IsReleased)
+        {
+            return;
+        }
+
 #if HAS_UNO
-        ChatInput.Text = text;
-        ChatInput.SelectionStart = text.Length;
+        view.Input.Text = text;
+        view.Input.SelectionStart = text.Length;
 #else
-        ChatInput.Document.SetText(TextSetOptions.None, text);
-        ChatInput.Document.Selection.SetRange(text.Length, text.Length);
+        view.Input.Document.SetText(TextSetOptions.None, text);
+        view.Input.Document.Selection.SetRange(text.Length, text.Length);
 #endif
-        UpdateSendState();
     }
 
     private void UpdateSendState()
     {
+        if (_chatView is not { IsReleased: false } view)
+        {
+            return;
+        }
+
 #if HAS_UNO
-        string raw = ChatInput.Text;
+        string raw = view.Input.Text;
 #else
-        ChatInput.Document.GetText(TextGetOptions.None, out string raw);
+        view.Input.Document.GetText(TextGetOptions.None, out string raw);
 #endif
         bool hasContent = raw.Replace("\r", string.Empty).Replace("\n", string.Empty).Length > 0;
-        SendButton.IsEnabled = !_sending && (hasContent || _pendingBytes is not null);
+        view.SendActionButton.IsEnabled = !_sending && (hasContent || _pendingBytes is not null);
     }
 
     // ── 发图：选 / 粘 / 拖三条入口都汇到待发条上，发送时单独走一条图片消息 ──────
@@ -3206,8 +3981,13 @@ public sealed partial class MessagesPanel : UserControl
         || name.EndsWith(".webp", StringComparison.OrdinalIgnoreCase)
         || name.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase);
 
-    private async void OnImageClick(object sender, RoutedEventArgs e)
+    internal async void OnImageClick(object sender, RoutedEventArgs e)
     {
+        if (_chatView is not { } view)
+        {
+            return;
+        }
+
         if (_pendingBytes is not null)
         {
             Messages.NoteSendStatus("已经有一张图在等发送，先发出去或点掉再选。");
@@ -3235,17 +4015,36 @@ public sealed partial class MessagesPanel : UserControl
                 return;
             }
 
-            await StageImageAsync(await ReadFileBytesAsync(file), file.Name);
+            byte[] bytes = await ReadFileBytesAsync(file);
+            if (!IsCurrentChatView(view))
+            {
+                return;
+            }
+
+            await StageImageAsync(view, bytes, file.Name);
         }
         catch (Exception ex)
         {
-            Messages.NoteSendStatus("选图失败：" + ex.Message);
+            if (IsCurrentChatView(view))
+            {
+                Messages.NoteSendStatus("选图失败：" + ex.Message);
+            }
         }
     }
 
-    private void OnRemoveImageClick(object sender, RoutedEventArgs e) => ClearPendingImage();
+    internal void OnRemoveImageClick(object sender, RoutedEventArgs e)
+    {
+        if (_chatView is { } view)
+        {
+            ClearPendingImage(view);
+        }
+        else
+        {
+            ClearPendingChatState();
+        }
+    }
 
-    private void OnComposerDragOver(object sender, DragEventArgs e)
+    internal void OnComposerDragOver(object sender, DragEventArgs e)
     {
         Windows.ApplicationModel.DataTransfer.DataPackageOperation ok = _pendingBytes is null
             && e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems)
@@ -3254,16 +4053,32 @@ public sealed partial class MessagesPanel : UserControl
         e.AcceptedOperation = ok;
     }
 
-    private async void OnComposerDrop(object sender, DragEventArgs e)
+    internal async void OnComposerDrop(object sender, DragEventArgs e)
     {
+        if (_chatView is not { } view)
+        {
+            return;
+        }
+
         try
         {
             IReadOnlyList<Windows.Storage.IStorageItem> items = await e.DataView.GetStorageItemsAsync();
+            if (!IsCurrentChatView(view))
+            {
+                return;
+            }
+
             foreach (Windows.Storage.IStorageItem item in items)
             {
                 if (item is Windows.Storage.StorageFile file && IsImageName(file.Name))
                 {
-                    await StageImageAsync(await ReadFileBytesAsync(file), file.Name);
+                    byte[] bytes = await ReadFileBytesAsync(file);
+                    if (!IsCurrentChatView(view))
+                    {
+                        return;
+                    }
+
+                    await StageImageAsync(view, bytes, file.Name);
                     return;
                 }
             }
@@ -3272,43 +4087,75 @@ public sealed partial class MessagesPanel : UserControl
         }
         catch (Exception ex)
         {
-            Messages.NoteSendStatus("拖放失败：" + ex.Message);
+            if (IsCurrentChatView(view))
+            {
+                Messages.NoteSendStatus("拖放失败：" + ex.Message);
+            }
         }
     }
 
     /// <summary>Ctrl+V：剪贴板里是图片文件就先取文件，是位图（截图）就转成 png 再上待发条。</summary>
-    private async Task<bool> TryStageFromClipboardAsync()
+    private async Task<bool> TryStageFromClipboardAsync(ChatDetailView view)
     {
+        if (!IsCurrentChatView(view))
+        {
+            return false;
+        }
+
         try
         {
-            Windows.ApplicationModel.DataTransfer.DataPackageView view = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
-            if (view.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+            Windows.ApplicationModel.DataTransfer.DataPackageView package = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
+            if (package.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
             {
-                IReadOnlyList<Windows.Storage.IStorageItem> items = await view.GetStorageItemsAsync();
+                IReadOnlyList<Windows.Storage.IStorageItem> items = await package.GetStorageItemsAsync();
+                if (!IsCurrentChatView(view))
+                {
+                    return false;
+                }
+
                 foreach (Windows.Storage.IStorageItem item in items)
                 {
                     if (item is Windows.Storage.StorageFile file && IsImageName(file.Name))
                     {
-                        await StageImageAsync(await ReadFileBytesAsync(file), file.Name);
+                        byte[] bytes = await ReadFileBytesAsync(file);
+                        if (!IsCurrentChatView(view))
+                        {
+                            return false;
+                        }
+
+                        await StageImageAsync(view, bytes, file.Name);
                         return true;
                     }
                 }
             }
 
-            if (view.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap))
+            if (package.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap))
             {
-                Windows.Storage.Streams.RandomAccessStreamReference reference = await view.GetBitmapAsync();
+                Windows.Storage.Streams.RandomAccessStreamReference reference = await package.GetBitmapAsync();
+                if (!IsCurrentChatView(view))
+                {
+                    return false;
+                }
+
                 using Windows.Storage.Streams.IRandomAccessStream raw = await reference.OpenReadAsync();
                 byte[] png = await ToPngBytesAsync(await ReadStreamBytesAsync(raw));
+                if (!IsCurrentChatView(view))
+                {
+                    return false;
+                }
+
                 string stamp = DateTimeOffset.Now.ToString("HHmmss");
-                await StageImageAsync(png, $"剪贴板图片 {stamp}.png");
+                await StageImageAsync(view, png, $"剪贴板图片 {stamp}.png");
                 return true;
             }
         }
         catch (Exception ex)
         {
             // Skia 档没有 WIC（BitmapDecoder 整族是抛桩），粘图在那一档只能明说。
-            Messages.NoteSendStatus("粘图没成功：" + ex.Message);
+            if (IsCurrentChatView(view))
+            {
+                Messages.NoteSendStatus("粘图没成功：" + ex.Message);
+            }
             return true;
         }
 
@@ -3348,8 +4195,13 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>把一张图挂到待发条上：不合规直接说，转码在这一步一并做完。</summary>
-    private async Task StageImageAsync(byte[] data, string name)
+    private async Task StageImageAsync(ChatDetailView view, byte[] data, string name)
     {
+        if (!IsCurrentChatView(view))
+        {
+            return;
+        }
+
         if (data.Length == 0)
         {
             Messages.NoteSendStatus("这张图是空的。");
@@ -3367,73 +4219,133 @@ public sealed partial class MessagesPanel : UserControl
             try
             {
                 data = await ToPngBytesAsync(data);
+                if (!IsCurrentChatView(view))
+                {
+                    return;
+                }
+
                 name = Path.GetFileNameWithoutExtension(name) + ".png";
             }
             catch (Exception ex)
             {
-                Messages.NoteSendStatus("这种格式转不成 png，换 jpg / png / gif 再发：" + ex.Message);
+                if (IsCurrentChatView(view))
+                {
+                    Messages.NoteSendStatus("这种格式转不成 png，换 jpg / png / gif 再发：" + ex.Message);
+                }
                 return;
             }
         }
 
         _pendingBytes = data;
         _pendingName = name;
-        PendingImageName.Text = name;
-        PendingImageSize.Text = $"{data.Length / 1024:N0} KB · 点发送发出";
+        view.PendingName.Text = name;
+        view.PendingSize.Text = $"{data.Length / 1024:N0} KB · 点发送发出";
         try
         {
             var thumb = new BitmapImage();
             using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
             await stream.WriteAsync(data.AsBuffer());
+            if (!IsCurrentChatView(view))
+            {
+                return;
+            }
+
             stream.Seek(0);
             await thumb.SetSourceAsync(stream);
-            PendingImageThumb.Source = thumb;
+            if (!IsCurrentChatView(view))
+            {
+                return;
+            }
+
+            view.PendingThumb.Source = thumb;
         }
         catch
         {
-            PendingImageThumb.Source = null;   // 缩略图解不了也不拦着发，名字与大小照样列全
+            if (IsCurrentChatView(view))
+            {
+                view.PendingThumb.Source = null;   // 缩略图解不了也不拦着发，名字与大小照样列全
+            }
         }
 
-        PendingImageCard.Visibility = Visibility.Visible;
+        if (!IsCurrentChatView(view))
+        {
+            return;
+        }
+
+        view.PendingCard.Visibility = Visibility.Visible;
         UpdateSendState();
     }
 
-    private void ClearPendingImage()
+    private void ClearPendingImage(ChatDetailView view)
+    {
+        ClearPendingChatState();
+        if (!view.IsReleased)
+        {
+            view.PendingThumb.Source = null;
+            view.PendingCard.Visibility = Visibility.Collapsed;
+        }
+
+        UpdateSendState();
+    }
+
+    private void ClearPendingChatState()
     {
         _pendingBytes = null;
         _pendingName = string.Empty;
-        PendingImageThumb.Source = null;
-        PendingImageCard.Visibility = Visibility.Collapsed;
-        UpdateSendState();
+#if !HAS_UNO
+        _pasteUndoPending = false;
+        _docBeforePaste = string.Empty;
+#endif
     }
 
-    private void OnChatListLoaded(object sender, RoutedEventArgs e) => EnsureChatScrollHook();
+    internal void OnChatListLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_chatView is { } view && ReferenceEquals(sender, view.MessageList))
+        {
+            EnsureChatScrollHook();
+        }
+    }
 
     private void EnsureChatScrollHook()
     {
+        if (_chatView is not { } view || view.IsReleased)
+        {
+            return;
+        }
+
         if (TryAttachChatScroll() || _chatScrollHookWatching)
         {
             return;
         }
 
         _chatScrollHookWatching = true;
-        ChatList.LayoutUpdated += OnChatListLayoutUpdated;
+        view.MessageList.LayoutUpdated += OnChatListLayoutUpdated;
     }
 
     private void OnChatListLayoutUpdated(object? sender, object e)
     {
-        if (!TryAttachChatScroll())
+        if (_chatView is not { } view)
         {
+            _chatScrollHookWatching = false;
             return;
         }
 
-        ChatList.LayoutUpdated -= OnChatListLayoutUpdated;
+        if (!TryAttachChatScroll())
+        {
+            if (!ReferenceEquals(sender, view.MessageList))
+            {
+                _chatScrollHookWatching = false;
+            }
+            return;
+        }
+
+        view.MessageList.LayoutUpdated -= OnChatListLayoutUpdated;
         _chatScrollHookWatching = false;
     }
 
     private bool TryAttachChatScroll()
     {
-        if (FindChatScrollViewer(ChatList) is not { } viewer)
+        if (_chatView is not { } view || FindChatScrollViewer(view.MessageList) is not { } viewer)
         {
             return false;
         }
@@ -3460,6 +4372,7 @@ public sealed partial class MessagesPanel : UserControl
     private void OnChatScrollChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
         if (_suspended
+            || _chatView is null
             || !_chatAutoLoadArmed
             || _jumpRow is not null
             || _chatOlderLoading
@@ -3691,7 +4604,12 @@ public sealed partial class MessagesPanel : UserControl
 
     private bool IsChatNearTop()
     {
-        ScrollViewer? viewer = _chatScroll ?? FindChatScrollViewer(ChatList);
+        if (_chatView is not { } view)
+        {
+            return true;
+        }
+
+        ScrollViewer? viewer = _chatScroll ?? FindChatScrollViewer(view.MessageList);
         return viewer is null || viewer.VerticalOffset <= ChatOlderTriggerThreshold;
     }
 
@@ -3752,7 +4670,7 @@ public sealed partial class MessagesPanel : UserControl
     /// </summary>
     private bool IsChatAtBottom()
     {
-        if (FindChatScrollViewer(ChatList) is not { } viewer)
+        if (_chatView is not { } view || FindChatScrollViewer(view.MessageList) is not { } viewer)
         {
             return true;
         }
@@ -3770,7 +4688,7 @@ public sealed partial class MessagesPanel : UserControl
     {
         // 正在跳落点：谁也别在这 600ms 里把视图往底部拽（发送回执、轮询都会来这一发）。
         // 停在历史锚点那一屏时同理：那一屏的落点是用户点出来的，跟底会把它一脚踢回最新。
-        if (_suspended || _jumpRow is not null || Messages.ChatAtHistoryAnchor
+        if (_suspended || _chatView is not { } view || _jumpRow is not null || Messages.ChatAtHistoryAnchor
             || Messages.ChatVisibility != Visibility.Visible
             || Messages.ChatRows.Count == 0)
         {
@@ -3784,7 +4702,7 @@ public sealed partial class MessagesPanel : UserControl
         long startedAt = Environment.TickCount64;
         PinChatToBottomOnce();
         App.Log($"MSG 跟底 · {Messages.ChatRows.Count} 行 · {Environment.TickCount64 - startedAt}ms");
-        if (FindChatScrollViewer(ChatList) is { } viewer)
+        if (FindChatScrollViewer(view.MessageList) is { } viewer)
         {
             App.Log($"MSG 跟底视口 · 内容 {viewer.ScrollableHeight:F0} · 偏移 {viewer.VerticalOffset:F0}" +
                 $" · 视口 {viewer.ViewportHeight:F0}");
@@ -3995,7 +4913,7 @@ public sealed partial class MessagesPanel : UserControl
 
     private bool IsChatNearBottom()
     {
-        if (FindChatScrollViewer(ChatList) is not { } viewer)
+        if (_chatView is not { } view || FindChatScrollViewer(view.MessageList) is not { } viewer)
         {
             return true;
         }
@@ -4022,7 +4940,9 @@ public sealed partial class MessagesPanel : UserControl
             return true;
         }
 
-        if (FindChatScrollViewer(ChatList) is not { } viewer || viewer.ViewportHeight <= 0)
+        if (_chatView is not { } view
+            || FindChatScrollViewer(view.MessageList) is not { } viewer
+            || viewer.ViewportHeight <= 0)
         {
             _chatBottomPinPending = true;
             return false;
@@ -4120,7 +5040,7 @@ public sealed partial class MessagesPanel : UserControl
     /// </summary>
     private void JumpOnce()
     {
-        if (_jumpRow is not { } row || !Messages.ChatRows.Contains(row))
+        if (_chatView is not { } view || _jumpRow is not { } row || !Messages.ChatRows.Contains(row))
         {
             StopJump();
             return;
@@ -4134,7 +5054,7 @@ public sealed partial class MessagesPanel : UserControl
             return;   // 容器还没量出来，下一拍再看
         }
 
-        if (FindChatScrollViewer(ChatList) is not { } viewer || viewer.ViewportHeight <= 0)
+        if (FindChatScrollViewer(view.MessageList) is not { } viewer || viewer.ViewportHeight <= 0)
         {
             // 量不到视口（还没布局）：退回贴顶，至少让人看见
             ScrollChatRowIntoView(row, leading: true);
@@ -4174,7 +5094,7 @@ public sealed partial class MessagesPanel : UserControl
     {
         Action? after = _jumpAfter;
         int ticks = _jumpTicks;
-        string where = FindChatScrollViewer(ChatList) is { } viewer
+        string where = _chatView is { } view && FindChatScrollViewer(view.MessageList) is { } viewer
             ? $"偏移 {viewer.VerticalOffset:F0}/{viewer.ScrollableHeight:F0} · 期望 {_jumpTarget:F0}"
             : "视口量不到";
         StopJump();
@@ -4190,14 +5110,14 @@ public sealed partial class MessagesPanel : UserControl
     /// </summary>
     private double CenterChatRow(ChatRowContainer item, ChatMessageRow row, ScrollViewer viewer)
     {
-        if (item.ActualHeight <= 0)
+        if (_chatView is not { } view || item.ActualHeight <= 0)
         {
             ScrollChatRowIntoView(row, leading: false);
             return double.NaN;
         }
 
         // y 是"已经应用当前 VerticalOffset 之后"的位置，所以差值直接加在 VerticalOffset 上。
-        double y = item.TransformToVisual(ChatList).TransformPoint(new Point(0, 0)).Y;
+        double y = item.TransformToVisual(view.MessageList).TransformPoint(new Point(0, 0)).Y;
         double delta = y - ((viewer.ViewportHeight - item.ActualHeight) / 2);
         if (Math.Abs(delta) < 1)
         {
@@ -4232,12 +5152,14 @@ public sealed partial class MessagesPanel : UserControl
     /// </summary>
     private void PlaySentRowMotion()
     {
-        if (Messages.ChatRows.Count == 0 || Messages.ChatVisibility != Visibility.Visible)
+        if (_chatView is not { } view
+            || Messages.ChatRows.Count == 0
+            || Messages.ChatVisibility != Visibility.Visible)
         {
             return;
         }
 
-        ChatList.UpdateLayout();
+        view.MessageList.UpdateLayout();
 
         if (ContainerForChatRow(Messages.ChatRows[^1]) is not { } item)
         {
@@ -4389,9 +5311,14 @@ public sealed partial class MessagesPanel : UserControl
     /// <summary>聊天列表的滚动宿主：ItemsRepeater 不自带 ScrollViewer，统一认 ChatScroll。</summary>
     private ScrollViewer? FindChatScrollViewer(DependencyObject root)
     {
-        if (ReferenceEquals(root, ChatList))
+        if (_chatView is not { } view)
         {
-            return ChatScroll;
+            return null;
+        }
+
+        if (ReferenceEquals(root, view.MessageList))
+        {
+            return view.MessageScroll;
         }
 
         int count = VisualTreeHelper.GetChildrenCount(root);
@@ -4437,10 +5364,13 @@ public sealed partial class ChatTemplateSelector : DataTemplateSelector
         SelectTemplateCore(item);
 }
 
-/// <summary>ItemsRepeater 的元素工厂：沿用现有 ChatTemplateSelector 的普通行/系统行分流。</summary>
+/// <summary>ItemsRepeater 的元素工厂：沿用 ChatTemplateSelector 分流，元素池只归当前 ChatDetailView。</summary>
 public sealed partial class ChatMessageElementFactory : IElementFactory
 {
+    private const int MaxRecycledPerTemplate = 64;
+
     private readonly Dictionary<UIElement, DataTemplate> _templates = [];
+    private readonly Dictionary<DataTemplate, Stack<UIElement>> _recycled = [];
 
     public ChatTemplateSelector? Selector { get; set; }
 
@@ -4449,7 +5379,14 @@ public sealed partial class ChatMessageElementFactory : IElementFactory
         DataTemplate template = args.Data is ChatMessageRow row
             ? Selector?.SelectTemplateForRow(row) ?? throw new InvalidOperationException("聊天行模板未配置")
             : throw new InvalidOperationException("聊天行数据源类型不正确");
-        UIElement element = template.GetElement(args);
+        UIElement element = TakeRecycled(template)
+            ?? template.LoadContent() as UIElement
+            ?? throw new InvalidOperationException("聊天行模板没有生成 UIElement");
+        if (element is FrameworkElement root)
+        {
+            root.DataContext = args.Data;
+        }
+
         _templates[element] = template;
         return element;
     }
@@ -4461,7 +5398,91 @@ public sealed partial class ChatMessageElementFactory : IElementFactory
             return;
         }
 
-        template.RecycleElement(args);
+        if (element is FrameworkElement root)
+        {
+            RecycleTemplateBindings(root);
+            root.DataContext = null;
+        }
+
+        // 转场时旧 ItemsRepeater 可能还没把元素从自己的子级摘掉；这类元素宁可丢掉，
+        // 也不能放进池里再交给布局。模板本身跨 ChatDetailView 共用，不能把回收权交回
+        // DataTemplate，否则新页会从它的共享池拿到仍挂在旧页下面的元素。
+        if (HasParent(element))
+        {
+            return;
+        }
+
+        if (!_recycled.TryGetValue(template, out Stack<UIElement>? pool))
+        {
+            pool = [];
+            _recycled[template] = pool;
+        }
+        if (pool.Count < MaxRecycledPerTemplate)
+        {
+            pool.Push(element);
+        }
+    }
+
+    /// <summary>聊天页整棵释放时清掉模板对行控件的反向引用，别让已离开页面的元素被工厂留住。</summary>
+    public void Reset()
+    {
+        foreach (UIElement element in _templates.Keys.ToArray())
+        {
+            if (element is FrameworkElement root)
+            {
+                RecycleTemplateBindings(root);
+            }
+            ClearDataContext(element);
+        }
+        foreach (Stack<UIElement> pool in _recycled.Values)
+        {
+            foreach (UIElement element in pool)
+            {
+                ClearDataContext(element);
+            }
+        }
+
+        _templates.Clear();
+        _recycled.Clear();
+    }
+
+    private UIElement? TakeRecycled(DataTemplate template)
+    {
+        if (!_recycled.TryGetValue(template, out Stack<UIElement>? pool))
+        {
+            return null;
+        }
+
+        while (pool.Count > 0)
+        {
+            UIElement element = pool.Pop();
+            if (!HasParent(element))
+            {
+                return element;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool HasParent(UIElement element) =>
+        element is FrameworkElement { Parent: not null }
+        || VisualTreeHelper.GetParent(element) is not null;
+
+    private static void ClearDataContext(UIElement element)
+    {
+        if (element is FrameworkElement root)
+        {
+            root.DataContext = null;
+        }
+    }
+
+    private static void RecycleTemplateBindings(FrameworkElement root)
+    {
+        if (DataTemplate.GetExtensionInstance(root) is Microsoft.UI.Xaml.Markup.IDataTemplateComponent bindings)
+        {
+            bindings.Recycle();
+        }
     }
 }
 

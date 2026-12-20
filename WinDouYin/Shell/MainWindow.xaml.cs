@@ -2513,7 +2513,7 @@ public sealed partial class MainWindow : Window
     private void OnNoticeUserRequested(string secUid, string nickname) =>
         UserProfilePage.Open(ContentFrame, secUid, nickname);
 
-    /// <summary>群成员点进主页：与通知点人同一条路；先收面板再导航，别让面板盖在主页上。</summary>
+    /// <summary>群成员点进主页：只负责主内容导航，不在这里联动消息面板的开关。</summary>
     private void OnGroupMemberOpenRequested(object? sender, MessagesPanel.GroupMemberOpenEventArgs e) =>
         UserProfilePage.Open(ContentFrame, e.SecUid, e.Nickname);
 

@@ -72,4 +72,13 @@ public sealed class ObservableRangeCollection<T> : ObservableCollection<T>
             items.ToList(),
             index));
     }
+
+    /// <summary>整表清空后由聊天页释放路径调用，把 List 的底层数组容量缩回，别让大历史长期占着容量。</summary>
+    public void TrimExcess()
+    {
+        if (Items is List<T> list)
+        {
+            list.TrimExcess();
+        }
+    }
 }
