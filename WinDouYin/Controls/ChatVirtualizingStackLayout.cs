@@ -159,6 +159,30 @@ public sealed partial class ChatVirtualizingStackLayout : VirtualizingLayout
             PrefixDirty = false;
         }
 
+        public bool TryGetItemBounds(int index, out double top, out double height)
+        {
+            if (index < 0 || index >= Heights.Count)
+            {
+                top = 0;
+                height = 0;
+                return false;
+            }
+
+            if (PrefixDirty)
+            {
+                RebuildPrefix();
+            }
+
+            top = Prefix[index];
+            height = Heights[index];
+            if (!double.IsFinite(height) || height <= 0)
+            {
+                height = Estimates[index];
+            }
+
+            return double.IsFinite(top) && double.IsFinite(height) && height > 0;
+        }
+
         public int IndexAt(double offset)
         {
             int count = Heights.Count;
@@ -196,11 +220,36 @@ public sealed partial class ChatVirtualizingStackLayout : VirtualizingLayout
         }
     }
 
-    protected override void InitializeForContextCore(VirtualizingLayoutContext context) =>
-        context.LayoutState = new LayoutState();
+    private LayoutState? _state;
 
-    protected override void UninitializeForContextCore(VirtualizingLayoutContext context) =>
+    protected override void InitializeForContextCore(VirtualizingLayoutContext context)
+    {
+        var state = new LayoutState();
+        context.LayoutState = state;
+        _state = state;
+    }
+
+    protected override void UninitializeForContextCore(VirtualizingLayoutContext context)
+    {
+        if (ReferenceEquals(_state, context.LayoutState))
+        {
+            _state = null;
+        }
+
         context.LayoutState = null;
+    }
+
+    internal bool TryGetItemBounds(int index, out double top, out double height)
+    {
+        if (_state is { } state)
+        {
+            return state.TryGetItemBounds(index, out top, out height);
+        }
+
+        top = 0;
+        height = 0;
+        return false;
+    }
 
     protected override Size MeasureOverride(VirtualizingLayoutContext context, Size availableSize)
     {

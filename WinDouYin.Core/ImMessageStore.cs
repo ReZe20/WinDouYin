@@ -602,6 +602,82 @@ public static class ImMessageStore
         return rows;
     }
 
+    /// <summary>按消息 ID 定位历史窗口，排序键相同时仍能准确包含命中行。</summary>
+    public static IReadOnlyList<ImMessage> AroundServerId(
+        string conversationId, long anchorServerId, int before = 25, int after = 25)
+    {
+        var rows = new List<ImMessage>(before + after);
+        try
+        {
+            lock (Gate)
+            {
+                if (!EnsureReadable(MainPath))
+                {
+                    return rows;
+                }
+
+                using SqliteConnection conn = Open(MainPath);
+                ImMessage? anchor = null;
+                using (SqliteCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = "SELECT " + Columns +
+                        " FROM im_message WHERE conversation_id = $cid AND server_id = $id LIMIT 1;";
+                    cmd.Parameters.AddWithValue("$cid", conversationId);
+                    cmd.Parameters.AddWithValue("$id", anchorServerId);
+                    using SqliteDataReader reader = cmd.ExecuteReader();
+                    if (reader.Read())
+                    {
+                        anchor = Read(reader);
+                    }
+                }
+
+                if (anchor is null)
+                {
+                    return rows;
+                }
+
+                ReadWindow(conn, conversationId, anchor, before, descending: true, rows);
+                ReadWindow(conn, conversationId, anchor, after, descending: false, rows);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log("im-db 按 ID 定位读取失败 · " + ex.GetType().Name + " · " + ex.Message);
+        }
+
+        rows.Sort(ImMessageOrder.Comparer);
+        return rows;
+    }
+
+    private static void ReadWindow(
+        SqliteConnection conn, string conversationId, ImMessage anchor, int count, bool descending,
+        List<ImMessage> into)
+    {
+        if (count <= 0)
+        {
+            return;
+        }
+
+        string comparison = descending
+            ? "(sort_us < $sort OR (sort_us = $sort AND (seq < $seq OR (seq = $seq AND server_id <= $id))))" +
+              " ORDER BY sort_us DESC, seq DESC, server_id DESC"
+            : "(sort_us > $sort OR (sort_us = $sort AND (seq > $seq OR (seq = $seq AND server_id > $id))))" +
+              " ORDER BY sort_us ASC, seq ASC, server_id ASC";
+        using SqliteCommand cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT " + Columns +
+            " FROM im_message WHERE conversation_id = $cid AND " + comparison + " LIMIT $n;";
+        cmd.Parameters.AddWithValue("$cid", conversationId);
+        cmd.Parameters.AddWithValue("$sort", anchor.SortUs);
+        cmd.Parameters.AddWithValue("$seq", anchor.Seq);
+        cmd.Parameters.AddWithValue("$id", anchor.ServerId);
+        cmd.Parameters.AddWithValue("$n", count);
+        using SqliteDataReader reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            into.Add(Read(reader));
+        }
+    }
+
     private static void ReadWindow(
         SqliteConnection conn, string conversationId, long anchor, int count, bool descending, List<ImMessage> into)
     {

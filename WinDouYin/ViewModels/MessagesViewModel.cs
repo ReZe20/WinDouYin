@@ -2285,6 +2285,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
     internal int CurrentChatSessionVersion => ChatSessionVersion;
 
+    internal string CurrentChatConversationId => _chat?.Id ?? string.Empty;
+
     private ChatSessionScope BeginChatSession(ImConversation conversation)
     {
         EndChatSession();
@@ -2973,25 +2975,27 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         hit.TimeMs > 0 ? RelativeTime.Format(hit.TimeMs / 1000) : string.Empty;
 
     /// <summary>点命中：收起面板，把这个会话重开到命中那条所在的一屏（定位与高亮由调用方接）。</summary>
-    public Task OpenHistoryHitAsync(MessageSearchHit hit) => ReopenChatAtAsync(hit.SortUs);
+    public Task OpenHistoryHitAsync(MessageSearchHit hit) =>
+        ReopenChatAtAsync(hit.ConversationId, hit.ServerId, hit.SortUs);
 
     /// <summary>点一格缩略图：与点一条文字命中同一件事，只是入口不同。</summary>
-    public Task OpenHistoryMediaHitAsync(HistoryMediaItem item) => ReopenChatAtAsync(item.SortUs);
+    public Task OpenHistoryMediaHitAsync(HistoryMediaItem item) =>
+        ReopenChatAtAsync(item.ConversationId, item.ServerId, item.SortUs);
 
     /// <summary>
     /// 会话内搜索的范围就是这个会话，所以重开只需要"哪一条"——会话行只为把标题与火花带进聊天页头，
     /// 列表里找不到（会话已被移出列表）就拿当前会话现造一个。
     /// </summary>
-    private async Task ReopenChatAtAsync(long sortUs)
+    private async Task ReopenChatAtAsync(string conversationId, long serverId, long sortUs)
     {
-        if (_chat is not { } chat)
+        if (_chat is not { } chat || !string.Equals(chat.Id, conversationId, StringComparison.Ordinal))
         {
             return;
         }
 
         MessageRow row = Rows.FirstOrDefault(r => r.Conversation.Id == chat.Id) ?? new MessageRow(chat);
         CloseHistorySearch();
-        await OpenChatAsync(row, sortUs);
+        await OpenChatAsync(row, sortUs, serverId);
     }
 
     /// <summary>五枚分类按钮的选中态（OneWay 喂 IsChecked）。</summary>
@@ -3760,10 +3764,9 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     }
 
     /// <summary>点会话 → 进聊天窗，先拉最新一页（50 条）。</summary>
-    /// <param name="anchorSortUs">
-    /// 非 0 表示「从搜索结果跳进来」：本地先显改成以这条为中心拼一屏，并且不做后台补洞。
-    /// </param>
-    public async Task OpenChatAsync(MessageRow row, long anchorSortUs = 0)
+    /// <param name="anchorSortUs">非 0 表示按历史搜索命中的排序序号读取周边窗口。</param>
+    /// <param name="anchorServerId">非 0 时按服务端消息 ID 锁定命中行，并以该行的实际排序键拼窗口。</param>
+    public async Task OpenChatAsync(MessageRow row, long anchorSortUs = 0, long anchorServerId = 0)
     {
         App.Log($"MSG 打开会话 · 锚点 {anchorSortUs} · 会话 " +
             row.Conversation.Id[..Math.Min(12, row.Conversation.Id.Length)] + "…");
@@ -3789,11 +3792,12 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _chatStreak = row.Streak;
         _chatOpen = true;
         _chatLoading = true;
+        _chatRefreshing = false;
         _chatStatus = string.Empty;
         _sendStatus = string.Empty;
         _hasMore = false;
         _olderCursor = 0;
-        _atHistoryAnchor = false;   // 换会话/退出：一律先按"最新一页"算
+        _atHistoryAnchor = anchorSortUs > 0;
         _readReportUs = 0;
         _readReportAt = 0;   // 换会话/重置：第一报别被上一轮的节流压住
         _readUs = 0;
@@ -3847,8 +3851,12 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         if (anchorSortUs > 0)
         {
             // 搜索落点：以命中那条为中心前后各拼半屏，别拿最新 50 条把落点冲掉。
-            local = await Task.Run(() => ImMessageStore.Around(conversationId, anchorSortUs, 25, 25));
-            anchored = local.Any(m => m.SortUs == anchorSortUs);
+            local = await Task.Run(() => anchorServerId > 0
+                ? ImMessageStore.AroundServerId(conversationId, anchorServerId, 25, 25)
+                : ImMessageStore.Around(conversationId, anchorSortUs, 25, 25));
+            anchored = anchorServerId > 0
+                ? local.Any(m => m.ServerId == anchorServerId)
+                : local.Any(m => m.SortUs == anchorSortUs);
             range = null;
         }
         else
@@ -3862,8 +3870,11 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         }
         if (WorkStale(gen, "本地聊天首屏", startedAt))
         {
-            _chatLoading = false;
-            NotifyChatState();
+            if (ChatSessionCurrent(sessionVersion, conversationId))
+            {
+                _chatLoading = false;
+                NotifyChatState();
+            }
             return;
         }
 
@@ -3874,11 +3885,17 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
         if (local.Count == 0 || (anchorSortUs > 0 && !anchored))
         {
-            // 命中那条落在从没下载过的历史里：本地 Around 只能给出「锚点附近还剩的那些」，
-            // 直接铺会跳错位置。这里拿命中的 sort 当游标向服务端要一屏（见 LoadAnchorPageAsync），
-            // 不必从最新一页一页往前翻（那要几十发，每发还过 900ms 取数闸）。
-            if (anchorSortUs > 0 && await LoadAnchorPageAsync(conversationId, anchorSortUs, gen, refreshGen))
+            // 命中那条落在从没下载过的历史里：用搜索结果排序序号向服务端定位一屏，
+            // 并核对返回页确实包含同一条消息 ID。
+            if (anchorSortUs > 0)
             {
+                bool located = await LoadAnchorPageAsync(
+                    conversationId, anchorSortUs, anchorServerId, gen, refreshGen);
+                if (!located && ChatSessionCurrent(sessionVersion, conversationId))
+                {
+                    ReportChatNavigationFailure("无法定位到这条聊天记录，请稍后重试");
+                }
+
                 return;
             }
 
@@ -4517,11 +4534,11 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// <para>
     /// 铺完就停在这儿：**不启动后台补洞**，那一发拿的是最新一页，会把刚跳到的落点冲掉。
     /// 想看最新，返回列表再点一次会话即可（那条路走首屏 + 补洞）。
-    /// 返回 false 表示这一发没拿到东西（命中那条已被删/被撤回），调用方退回「打开最新一页」。
+    /// 返回 false 表示定位页没有命中目标，调用方显示明确状态并保留当前落点。
     /// </para>
     /// </summary>
     private async Task<bool> LoadAnchorPageAsync(
-        string conversationId, long anchorSortUs, int gen, int refreshGen)
+        string conversationId, long anchorSortUs, long anchorServerId, int gen, int refreshGen)
     {
         if (_chat is not { } chat
             || _chatSession is not { } session
@@ -4549,7 +4566,13 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
             if (page.Items.Count == 0)
             {
-                return false;   // 服务端也翻不到这一屏：退回普通首屏
+                return false;
+            }
+
+            if (anchorServerId > 0 && !page.Items.Any(message => message.ServerId == anchorServerId))
+            {
+                App.Log($"MSG 服务端定位页未包含命中 · server={anchorServerId} · sort={anchorSortUs}");
+                return false;
             }
 
             SeedChatContacts(page.Items);
@@ -4610,8 +4633,11 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         finally
         {
             // 与 LoadChatPageAsync 同一收尾口径：不管走哪条返回，转圈都得停（含 WorkStale 那几条）。
-            _chatLoading = false;
-            NotifyChatState();
+            if (ChatSessionCurrent(session.Version, conversationId))
+            {
+                _chatLoading = false;
+                NotifyChatState();
+            }
         }
     }
 
@@ -7779,6 +7805,13 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
     /// <summary>给发送行留一句话（选图/粘图这类界面侧失败也用同一处显示，不另起提示）。</summary>
     public void NoteSendStatus(string note) => SetSendNote(note);
+
+    internal void ReportChatNavigationFailure(string note)
+    {
+        _chatStatus = note;
+        _chatLoading = false;
+        NotifyChatState();
+    }
 
     /// <summary>
     /// 合并重复时间：连续几条显示的时间文本一样就只留一枚，放在这一组最底下那条下面。
