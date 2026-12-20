@@ -86,8 +86,7 @@
                         VerticalAlignment="Center"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         x:Uid="Messages_GroupMoreButton"
-                        Click="OnGroupMoreClick"
-                        Visibility="{x:Bind Messages.ChatMoreVisibility, Mode=OneWay}">
+                        Click="OnGroupMoreClick">
                     <FontIcon FontSize="14"
                               Glyph="&#xE712;" />
                 </Button>

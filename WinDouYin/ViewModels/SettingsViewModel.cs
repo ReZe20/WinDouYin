@@ -36,7 +36,7 @@ public partial class SettingsViewModel : ObservableObject
 
     /// <summary>右侧消息面板的账（会话列表 + 聊天窗）。放全局是因为标题栏头像角标要读它的总未读，
     /// 面板没开也要有数；面板那一头只是用同一份。</summary>
-    public MessagesViewModel MessagesVM { get; } = new();
+    public MessagesViewModel MessagesVM { get; }
 
     /// <summary>这个安装已完成的首次向导版本；由 settings.json 单独保存，不混进 AppSettingsVM/预设。</summary>
     public int OnboardingVersion { get; private set; }
@@ -64,6 +64,7 @@ public partial class SettingsViewModel : ObservableObject
     public SettingsViewModel(IConfigService configService)
     {
         _configService = configService;
+        MessagesVM = new MessagesViewModel(AppSettingsVM);
 
         // 任意子 VM 的属性变化都触发保存
         AppSettingsVM.PropertyChanged += OnSubViewModelPropertyChanged;

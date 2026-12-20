@@ -257,6 +257,24 @@ public class AppSettings
     /// </summary>
     public string DownloadFolder { get; set; } = string.Empty;
 
+    /// <summary>
+    /// 开启「保存收到的分享」的聊天清单（按会话）。开关在各聊天的「更多」面板里，
+    /// 设置页的聊天选择列表维护这份清单；默认空，即所有聊天都不保存。
+    /// </summary>
+    public List<ShareAutoSaveChat> ShareAutoSaveIncomingChats { get; set; } = [];
+
+    /// <summary>开启「保存发出的分享」的聊天清单（按会话）。默认空。</summary>
+    public List<ShareAutoSaveChat> ShareAutoSaveOutgoingChats { get; set; } = [];
+
+    /// <summary>自动保存用的画质档键（取值见 QualityTiers，默认 540P，省空间）。</summary>
+    public string ShareAutoSaveQuality { get; set; } = "540";
+
+    /// <summary>
+    /// 自动保存根目录（绝对路径）。空串＝使用程序数据目录下的「分享」目录；
+    /// 实际文件再按聊天名称与保存日期分入子目录。
+    /// </summary>
+    public string ShareAutoSaveFolder { get; set; } = string.Empty;
+
     /// <summary>弹幕开关：关掉就整层收起并清空。跨启动记住（用户 2026-10-13 点名要持久化）。</summary>
     public bool DanmakuOn { get; set; } = true;
 
@@ -497,4 +515,18 @@ public class AppSettings
     /// 本机行为，切预设时保留；必须重启生效（Socket 在首次创建时只读一次这个开关）。
     /// </summary>
     public bool DisableIPv6 { get; set; }
+}
+
+/// <summary>
+/// 分享自动保存清单里的一项：只记会话身份与显示名快照。显示时优先用当前会话列表里的
+/// 名称与头像，取不到再退回这里的标题快照，离线或会话不在列表里也能认出是哪位聊天。
+/// </summary>
+public sealed class ShareAutoSaveChat
+{
+    public string Id { get; set; } = string.Empty;
+
+    public string Title { get; set; } = string.Empty;
+
+    /// <summary>会话类型（1 单聊、2 群聊），与 <c>ImConversation.Type</c> 同口径。</summary>
+    public int Type { get; set; }
 }

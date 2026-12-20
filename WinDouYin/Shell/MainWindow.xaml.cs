@@ -200,7 +200,6 @@ public sealed partial class MainWindow : Window
         GamepadInput.Apply(App.Settings.EffectiveGamepadBindings());
         GamepadInput.HapticsEnabled = App.Settings.GamepadRumble;
         App.Settings.PropertyChanged += OnShortcutKeysChanged;
-        ContentFrame.Navigated += OnContentFrameNavigatedForShortcutSettings;
         ApplyGlobalHotkeys(initial: true);
 
         // 操作中心媒体卡片的上一首/下一首：接到与系统热键同一条换条路（SkipGlobalVideo，
@@ -238,6 +237,8 @@ public sealed partial class MainWindow : Window
         AccountBadgeHost.NoticesRequested += OnNoticesRequested;
         MessagesLayer.ShareOpenRequested += OnShareOpenRequested;
         MessagesLayer.GroupMemberOpenRequested += OnGroupMemberOpenRequested;
+        MessagesLayer.ShareAutoSaveSettingsRequested += OnShareAutoSaveSettingsRequested;
+        ContentFrame.Navigated += OnContentFrameNavigatedForSettingsLocate;
         LoginOverlayPanel.DismissRequested += CloseLoginDialog;
 
         // 顶栏那颗下载格：谁发起一次下载就往 DownloadTracker 挂一行，这里只负责画它、决定图标露不露，
@@ -384,12 +385,12 @@ public sealed partial class MainWindow : Window
             _networkBusyDelay.Stop();
             _networkIdleDelay.Stop();
             TitleBarIcon.SetBusy(false);
+            ContentFrame.Navigated -= OnContentFrameNavigatedForSettingsLocate;
 #if !HAS_UNO
             GlobalHotkeys.Pressed -= OnGlobalHotkeyPressed;
             GamepadInput.Pressed -= OnGamepadAction;
             GamepadInput.Detach();
             App.Settings.PropertyChanged -= OnShortcutKeysChanged;
-            ContentFrame.Navigated -= OnContentFrameNavigatedForShortcutSettings;
             RootLayout.Loaded -= OnRootLayoutLoadedForHotkeyPrompt;
             GlobalHotkeys.Dispose();
             TrayIcon.Dispose();   // 通知区图标先于窗口消失，别留一枚点了没反应的死图标
@@ -499,6 +500,10 @@ public sealed partial class MainWindow : Window
             {
                 OnShareOpenRequested(null, new WinDouYin.Views.ShareOpenEventArgs(req.VideoId, req.ReviewArgs, req.Context));
             }
+            else if (NavRelayService.IsSettings(req))
+            {
+                OnShareAutoSaveSettingsRequested(null, EventArgs.Empty);
+            }
             else
             {
                 UserProfilePage.Open(ContentFrame, req.SecUid, req.Nickname);
@@ -560,7 +565,6 @@ public sealed partial class MainWindow : Window
 
     private IReadOnlyList<HotkeyFailure> _startupHotkeyFailures = [];
     private bool _hotkeyConflictPromptShown;
-    private bool _pendingShortcutSettings;
 
     /// <summary>手柄连拨进度的一段：累计拨了多少、朝向哪边、上次什么时候拨的（停手超时重开一段）。</summary>
     private const int SeekBurstResetMs = 600;
@@ -715,62 +719,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>「去重设」：换到设置页并落到快捷键页签的「全局」组。</summary>
-    private void OpenShortcutSettings()
-    {
-        if (ContentFrame.Content is SettingsPage current)
-        {
-            ShowShortcutTabWhenLoaded(current);
-            return;
-        }
-
-        _pendingShortcutSettings = true;
-        if (ContentFrame.CurrentSourcePageType != typeof(SettingsPage)
-            && !ContentFrame.Navigate(typeof(SettingsPage)))
-        {
-            _pendingShortcutSettings = false;
-            return;
-        }
-
-        Nav.SelectedItem = FindNavItem("Settings");
-        ContentFrame.BackStack.Clear();
-        SyncTitleBarBack();
-    }
-
-    private void OnContentFrameNavigatedForShortcutSettings(object sender, NavigationEventArgs e)
-    {
-        if (_pendingShortcutSettings && e.Content is SettingsPage settings)
-        {
-            _pendingShortcutSettings = false;
-            ShowShortcutTabWhenLoaded(settings);
-        }
-    }
-
-    /// <summary>
-    /// 设置页刚导航出来时 Tabs/PageHost 还没在 Loaded 里摆好：等它 Loaded 再切页签；
-    /// 缓存页已经 Loaded 的直接下一拍切。落点圈交给既有那套补拍表，量不到也不会歪。
-    /// </summary>
-    private void ShowShortcutTabWhenLoaded(SettingsPage settings)
-    {
-        void Locate()
-        {
-            FrameworkElement? target = settings.LocateSetting("shortcut-global");
-            FlashLocateTarget(target, Strings.Get("Settings_ShortcutGlobalGroup/Text"));
-        }
-
-        if (settings.IsLoaded)
-        {
-            DispatcherQueue.TryEnqueue(Locate);
-            return;
-        }
-
-        void OnLoaded(object sender, RoutedEventArgs e)
-        {
-            settings.Loaded -= OnLoaded;
-            DispatcherQueue.TryEnqueue(Locate);
-        }
-
-        settings.Loaded += OnLoaded;
-    }
+    private void OpenShortcutSettings() => OpenSettingsAt("shortcut-global");
 
     /// <summary>
     /// 系统热键按下：这几条只碰"窗口"与"当前播放位"，不经过焦点，也不管程序在不在前台。
@@ -1574,6 +1523,77 @@ public sealed partial class MainWindow : Window
 
         MessagesSplit.IsPaneOpen = false;
         MessagesLayer.Suspend();
+    }
+
+    /// <summary>设置页还没加载出来时先记下落点键，导航落定后再消费（见 OnContentFrameNavigatedForSettingsLocate）。</summary>
+    private string? _pendingSettingsLocateKey;
+
+    /// <summary>聊天「更多」里的「分享自动保存设置」：收起消息面板，落到 设置 → 消息 页的分享自动保存卡片。</summary>
+    private void OnShareAutoSaveSettingsRequested(object? sender, EventArgs e)
+    {
+        CloseMessagesPane();
+        OpenSettingsAt("share-autosave-incoming");
+    }
+
+    /// <summary>换到设置页并把二级页翻到 <paramref name="locateKey"/> 登记的那一项，落到那一格并闪一下。</summary>
+    private void OpenSettingsAt(string locateKey)
+    {
+        if (ContentFrame.Content is SettingsPage current)
+        {
+            ShowSettingsLocateWhenLoaded(current, locateKey);
+            return;
+        }
+
+        _pendingSettingsLocateKey = locateKey;
+        if (ContentFrame.CurrentSourcePageType != typeof(SettingsPage)
+            && !ContentFrame.Navigate(typeof(SettingsPage)))
+        {
+            _pendingSettingsLocateKey = null;
+            return;
+        }
+
+        Nav.SelectedItem = FindNavItem("Settings");
+        ContentFrame.BackStack.Clear();
+        SyncTitleBarBack();
+    }
+
+    private void OnContentFrameNavigatedForSettingsLocate(object sender, NavigationEventArgs e)
+    {
+        if (_pendingSettingsLocateKey is { } key && e.Content is SettingsPage settings)
+        {
+            _pendingSettingsLocateKey = null;
+            ShowSettingsLocateWhenLoaded(settings, key);
+        }
+    }
+
+    /// <summary>
+    /// 设置页刚导航出来时 Tabs/PageHost 还没在 Loaded 里摆好：等它 Loaded 再切页签；
+    /// 缓存页已经 Loaded 的直接下一拍切。落点圈交给既有那套补拍表，量不到也不会歪。
+    /// </summary>
+    private void ShowSettingsLocateWhenLoaded(SettingsPage settings, string locateKey)
+    {
+        void Locate()
+        {
+            FrameworkElement? target = settings.LocateSetting(locateKey);
+            string label = SettingsSearchIndex.Find(locateKey) is { } entry
+                ? Strings.Get(entry.TitleKey)
+                : locateKey;
+            FlashLocateTarget(target, label);
+        }
+
+        if (settings.IsLoaded)
+        {
+            DispatcherQueue.TryEnqueue(Locate);
+            return;
+        }
+
+        void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            settings.Loaded -= OnLoaded;
+            DispatcherQueue.TryEnqueue(Locate);
+        }
+
+        settings.Loaded += OnLoaded;
     }
 
 

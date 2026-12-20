@@ -285,6 +285,13 @@ public partial class SettingsViewModel
         target.MiniWidth = _settings.MiniWidth;
         target.MiniHeight = _settings.MiniHeight;
         target.DownloadFolder = _settings.DownloadFolder;
+        // 分享自动保存整套都是聊天面板里选的本机行为：切预设不替用户改两份聊天清单/画质/目录
+        target.ShareAutoSaveIncomingChats = [.. _settings.ShareAutoSaveIncomingChats.Select(static chat =>
+            new ShareAutoSaveChat { Id = chat.Id, Title = chat.Title, Type = chat.Type })];
+        target.ShareAutoSaveOutgoingChats = [.. _settings.ShareAutoSaveOutgoingChats.Select(static chat =>
+            new ShareAutoSaveChat { Id = chat.Id, Title = chat.Title, Type = chat.Type })];
+        target.ShareAutoSaveQuality = _settings.ShareAutoSaveQuality;
+        target.ShareAutoSaveFolder = _settings.ShareAutoSaveFolder;
         target.CommentsPaneOpen = _settings.CommentsPaneOpen;
         target.AiPaneOpen = _settings.AiPaneOpen;
         target.PickerTab = _settings.PickerTab;

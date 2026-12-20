@@ -23,6 +23,7 @@ public sealed record SettingsSearchEntry(string Key, int Tab, string TitleKey, s
 /// 在它的 <see cref="ISettingsLocateTarget.FindLocateTarget"/> 里认这个键——三处少一处，
 /// 表现就是"搜得到但跳不过去"或"根本没进候选"。
 /// 标题与描述不在这里抄一份文案，直接指设置页自己那两条 resw 键，改设置文案时不会两头对不上；
+/// 展开卡子项按规范不显示 Description 的，描述指同组的 <c>*Search.Description</c> 检索说明。
 /// 代码取带点的资源名要写成斜杠（MRT 口径，见 <see cref="Strings"/> 与 SettingsGeneralPage 里重置确认框那几行）。
 /// </summary>
 public static class SettingsSearchIndex
@@ -78,6 +79,10 @@ public static class SettingsSearchIndex
         new("message-history-limit", 3, "Settings_MessageHistoryLimit/Header", "Settings_MessageHistoryLimit/Description", "Settings_Messages/Text"),
         new("message-notification-preview", 3, "Settings_MessageNotificationPreview/Header", "Settings_MessageNotificationPreview/Description", "Settings_Messages/Text"),
         new("message-local-history", 3, "Settings_MessageLocalHistory/Header", "Settings_MessageLocalHistory/Description", "Settings_Messages/Text"),
+        new("share-autosave-incoming", 3, "Settings_ShareAutoSaveIncoming/Header", "Settings_ShareAutoSaveIncomingSearch/Description", "Settings_Messages/Text"),
+        new("share-autosave-outgoing", 3, "Settings_ShareAutoSaveOutgoing/Header", "Settings_ShareAutoSaveOutgoingSearch/Description", "Settings_Messages/Text"),
+        new("share-autosave-quality", 3, "Settings_ShareAutoSaveQuality/Header", "Settings_ShareAutoSaveQualitySearch/Description", "Settings_Messages/Text"),
+        new("share-autosave-folder", 3, "Settings_ShareAutoSaveFolder/Header", "Settings_ShareAutoSaveFolderSearch/Description", "Settings_Messages/Text"),
         new("message-cleanup", 3, "Settings_MessageCleanup/Header", "Settings_MessageCleanup/Description", "Settings_Messages/Text"),
         // 数据页两条：总览（总量与占磁盘）与分类占比，落点是各自那张卡
         new("data-usage", 4, "Settings_DataTotalLabel/Text", "Settings_DataNote/Text", "Settings_Data/Text"),

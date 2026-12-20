@@ -44,6 +44,7 @@
                                 Grid.Row="1"
                                 CloseRequested="OnMessagesCloseRequested"
                                 ShareOpenRequested="OnShareOpenRequested"
-                                GroupMemberOpenRequested="OnGroupMemberOpenRequested" />
+                                GroupMemberOpenRequested="OnGroupMemberOpenRequested"
+                                ShareAutoSaveSettingsRequested="OnShareAutoSaveSettingsRequested" />
     </Grid>
 </Window>

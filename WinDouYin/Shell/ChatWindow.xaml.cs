@@ -57,6 +57,10 @@ internal sealed partial class ChatWindow : Window
     private void OnGroupMemberOpenRequested(object? sender, MessagesPanel.GroupMemberOpenEventArgs e) =>
         NavRelayService.RequestUser(e.SecUid, e.Nickname);
 
+    /// <summary>分享自动保存设置：经导航信箱请主程序切到 设置 → 消息 页并定位分享自动保存卡片。</summary>
+    private void OnShareAutoSaveSettingsRequested(object? sender, System.EventArgs e) =>
+        NavRelayService.RequestSettings();
+
     /// <summary>摆到主显示器工作区正中；拿不到显示区就交给系统默认位置。</summary>
     private void CenterOnPrimaryDisplay()
     {

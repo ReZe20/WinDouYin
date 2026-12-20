@@ -693,6 +693,177 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial string DownloadFolder { get; set; } = string.Empty;
 
+    /// <summary>
+    /// 开启「保存收到的分享」的聊天清单：聊天头「更多」里的开关和设置页的聊天选择页
+    /// 共用这份清单，写它即防抖落盘。
+    /// </summary>
+    public ObservableCollection<ShareAutoSaveChat> ShareAutoSaveIncomingChats { get; } = [];
+
+    /// <summary>开启「保存发出的分享」的聊天清单：口径同 <see cref="ShareAutoSaveIncomingChats"/>。</summary>
+    public ObservableCollection<ShareAutoSaveChat> ShareAutoSaveOutgoingChats { get; } = [];
+
+    public bool IsShareAutoSaveIncomingEnabled(string conversationId) =>
+        ContainsShareAutoSaveChat(ShareAutoSaveIncomingChats, conversationId);
+
+    public bool IsShareAutoSaveOutgoingEnabled(string conversationId) =>
+        ContainsShareAutoSaveChat(ShareAutoSaveOutgoingChats, conversationId);
+
+    public void SetShareAutoSaveIncoming(ImConversation chat, bool enabled) =>
+        SetShareAutoSaveChat(
+            ShareAutoSaveIncomingChats, nameof(ShareAutoSaveIncomingChats), chat.Id,
+            ShareAutoSaveTitleOf(chat), chat.Type, enabled);
+
+    public void SetShareAutoSaveOutgoing(ImConversation chat, bool enabled) =>
+        SetShareAutoSaveChat(
+            ShareAutoSaveOutgoingChats, nameof(ShareAutoSaveOutgoingChats), chat.Id,
+            ShareAutoSaveTitleOf(chat), chat.Type, enabled);
+
+    /// <summary>设置页聊天选择列表按快照增删清单项。</summary>
+    public void SetShareAutoSaveIncoming(ShareAutoSaveChat chat, bool enabled) =>
+        SetShareAutoSaveChat(
+            ShareAutoSaveIncomingChats, nameof(ShareAutoSaveIncomingChats),
+            chat.Id, chat.Title, chat.Type, enabled);
+
+    public void SetShareAutoSaveOutgoing(ShareAutoSaveChat chat, bool enabled) =>
+        SetShareAutoSaveChat(
+            ShareAutoSaveOutgoingChats, nameof(ShareAutoSaveOutgoingChats),
+            chat.Id, chat.Title, chat.Type, enabled);
+
+    private static string ShareAutoSaveTitleOf(ImConversation chat) =>
+        !string.IsNullOrWhiteSpace(chat.Title)
+            ? chat.Title.Trim()
+            : chat.Nickname?.Trim() ?? string.Empty;
+
+    private static bool ContainsShareAutoSaveChat(
+        ObservableCollection<ShareAutoSaveChat> chats, string conversationId)
+    {
+        if (conversationId.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (ShareAutoSaveChat chat in chats)
+        {
+            if (string.Equals(chat.Id, conversationId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void SetShareAutoSaveChat(
+        ObservableCollection<ShareAutoSaveChat> chats, string propertyName,
+        string conversationId, string title, int type, bool enabled)
+    {
+        if (string.IsNullOrWhiteSpace(conversationId))
+        {
+            return;
+        }
+
+        int index = -1;
+        for (int i = 0; i < chats.Count; i++)
+        {
+            if (string.Equals(chats[i].Id, conversationId, StringComparison.Ordinal))
+            {
+                index = i;
+                break;
+            }
+        }
+
+        if (enabled)
+        {
+            title = title?.Trim() ?? string.Empty;
+            if (index >= 0)
+            {
+                ShareAutoSaveChat existing = chats[index];
+                if (existing.Type == type
+                    && string.Equals(existing.Title, title, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                chats[index] = new ShareAutoSaveChat { Id = conversationId, Title = title, Type = type };
+            }
+            else
+            {
+                chats.Add(new ShareAutoSaveChat { Id = conversationId, Title = title, Type = type });
+            }
+        }
+        else if (index >= 0)
+        {
+            chats.RemoveAt(index);
+        }
+        else
+        {
+            return;
+        }
+
+        OnPropertyChanged(propertyName);
+    }
+
+    private static List<ShareAutoSaveChat> CloneShareAutoSaveChats(IEnumerable<ShareAutoSaveChat> source) =>
+        [.. source.Select(static chat => new ShareAutoSaveChat
+        {
+            Id = chat.Id,
+            Title = chat.Title,
+            Type = chat.Type,
+        })];
+
+    /// <summary>分享自动保存画质下拉数据源。</summary>
+    public ObservableCollection<ShareAutoSaveQualityOption> ShareAutoSaveQualityOptions { get; } = [.. ShareAutoSaveQualities.Choices];
+
+    /// <summary>自动保存画质档键（见 <see cref="QualityTiers"/>），换档即时落盘。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedShareAutoSaveQuality))]
+    public partial string ShareAutoSaveQuality { get; set; } = "540";
+
+    /// <summary>画质下拉实际选中的对象。</summary>
+    public ShareAutoSaveQualityOption SelectedShareAutoSaveQuality
+    {
+        get => ShareAutoSaveQualities.Find(ShareAutoSaveQuality);
+        set => ShareAutoSaveQuality = value.Tag;
+    }
+
+    /// <summary>自动保存目录：空串＝程序数据目录下的「分享」子目录。</summary>
+    [ObservableProperty]
+    public partial string ShareAutoSaveFolder { get; set; } = string.Empty;
+
+    private bool _suppressShareAutoSaveFolderTextChanged;
+
+    /// <summary>保存位置输入框显示值：未自定义时直接展示当前实际生效的默认目录。</summary>
+    public string ShareAutoSaveFolderText
+    {
+        get => ShareAutoSaveService.ResolveFolder(ShareAutoSaveFolder);
+        set
+        {
+            string folder = value?.Trim() ?? string.Empty;
+            if (string.Equals(ShareAutoSaveFolder, folder, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _suppressShareAutoSaveFolderTextChanged = true;
+            try
+            {
+                ShareAutoSaveFolder = folder;
+            }
+            finally
+            {
+                _suppressShareAutoSaveFolderTextChanged = false;
+            }
+        }
+    }
+
+    partial void OnShareAutoSaveFolderChanged(string value)
+    {
+        if (!_suppressShareAutoSaveFolderTextChanged)
+        {
+            OnPropertyChanged(nameof(ShareAutoSaveFolderText));
+        }
+    }
+
     /// <summary>弹幕开关（面板上那枚「弹」）：写它即防抖落盘，换台时新上场那页从这儿读。</summary>
     [ObservableProperty]
     public partial bool DanmakuOn { get; set; } = true;
@@ -1833,6 +2004,42 @@ public partial class AppSettingsViewModel : ObservableObject
         MiniWidth = Math.Clamp(settings.MiniWidth, 240, 3840);
         MiniHeight = Math.Clamp(settings.MiniHeight, 135, 2160);
         DownloadFolder = settings.DownloadFolder ?? string.Empty;
+        ShareAutoSaveIncomingChats.Clear();
+        foreach (ShareAutoSaveChat chat in settings.ShareAutoSaveIncomingChats ?? [])
+        {
+            if (chat is null || string.IsNullOrWhiteSpace(chat.Id)
+                || ContainsShareAutoSaveChat(ShareAutoSaveIncomingChats, chat.Id))
+            {
+                continue;
+            }
+
+            ShareAutoSaveIncomingChats.Add(new ShareAutoSaveChat
+            {
+                Id = chat.Id,
+                Title = chat.Title ?? string.Empty,
+                Type = chat.Type,
+            });
+        }
+        ShareAutoSaveOutgoingChats.Clear();
+        foreach (ShareAutoSaveChat chat in settings.ShareAutoSaveOutgoingChats ?? [])
+        {
+            if (chat is null || string.IsNullOrWhiteSpace(chat.Id)
+                || ContainsShareAutoSaveChat(ShareAutoSaveOutgoingChats, chat.Id))
+            {
+                continue;
+            }
+
+            ShareAutoSaveOutgoingChats.Add(new ShareAutoSaveChat
+            {
+                Id = chat.Id,
+                Title = chat.Title ?? string.Empty,
+                Type = chat.Type,
+            });
+        }
+        OnPropertyChanged(nameof(ShareAutoSaveIncomingChats));
+        OnPropertyChanged(nameof(ShareAutoSaveOutgoingChats));
+        ShareAutoSaveQuality = QualityTiers.Normalize(settings.ShareAutoSaveQuality);
+        ShareAutoSaveFolder = settings.ShareAutoSaveFolder ?? string.Empty;
         DanmakuOn = settings.DanmakuOn;
         DanmakuOpacity = Math.Clamp(settings.DanmakuOpacity, 0, 100);
         DanmakuRows = Math.Clamp(settings.DanmakuRows, 0, 2);
@@ -1996,6 +2203,10 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.MiniWidth = MiniWidth;
         settings.MiniHeight = MiniHeight;
         settings.DownloadFolder = DownloadFolder;
+        settings.ShareAutoSaveIncomingChats = CloneShareAutoSaveChats(ShareAutoSaveIncomingChats);
+        settings.ShareAutoSaveOutgoingChats = CloneShareAutoSaveChats(ShareAutoSaveOutgoingChats);
+        settings.ShareAutoSaveQuality = QualityTiers.Normalize(ShareAutoSaveQuality);
+        settings.ShareAutoSaveFolder = ShareAutoSaveFolder;
         settings.DanmakuOn = DanmakuOn;
         settings.DanmakuOpacity = DanmakuOpacity;
         settings.DanmakuRows = DanmakuRows;

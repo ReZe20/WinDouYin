@@ -38,6 +38,10 @@ public static class NavRelayService
         Write(new Request("user", "", secUid, nickname, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
     }
 
+    /// <summary>独立窗侧：点「分享自动保存设置」→ 请主窗切到 设置 → 消息 页并定位分享自动保存卡片。</summary>
+    public static void RequestSettings() =>
+        Write(new Request("settings", "", "", "", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+
     private static void Write(Request request)
     {
         try
@@ -138,4 +142,6 @@ public static class NavRelayService
     }
 
     public static bool IsVideo(Request req) => req.Kind == "video";
+
+    public static bool IsSettings(Request req) => req.Kind == "settings";
 }

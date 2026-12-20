@@ -1012,6 +1012,120 @@
   <data name="Settings_MessageLocalHistoryToggle.Content" xml:space="preserve">
     <value>在本机保存聊天记录</value>
   </data>
+  <data name="Settings_ShareAutoSaveGroup.Header" xml:space="preserve">
+    <value>分享自动保存</value>
+  </data>
+  <data name="Settings_ShareAutoSaveGroup.Description" xml:space="preserve">
+    <value>自动保存收到的或发出的视频分享，图文与文章不包含在内。点击对应按钮可按聊天选择启用范围，选择结果与各聊天「更多」面板中的开关保持一致；保存画质与保存位置对所有聊天生效。保存位置留空时使用默认目录；保存文件按聊天名称与保存日期归档；所选画质不可用时，按播放设置中的回退方向选择。</value>
+  </data>
+  <data name="Settings_ShareAutoSaveIncoming.Header" xml:space="preserve">
+    <value>保存收到的分享</value>
+  </data>
+  <data name="Settings_ShareAutoSaveIncomingSearch.Description" xml:space="preserve">
+    <value>收到他人发送的视频分享时，按所选画质自动保存至本机。可在设置中选择需要启用此功能的聊天，也可在各聊天的「更多」面板中切换；图文与文章不包含在内。</value>
+  </data>
+  <data name="Settings_ShareAutoSaveOutgoing.Header" xml:space="preserve">
+    <value>保存发出的分享</value>
+  </data>
+  <data name="Settings_ShareAutoSaveOutgoingSearch.Description" xml:space="preserve">
+    <value>发出视频分享成功后，按所选画质自动保存至本机。可在设置中选择需要启用此功能的聊天，也可在各聊天的「更多」面板中切换。</value>
+  </data>
+  <data name="Settings_ShareAutoSaveIncomingButton.Content" xml:space="preserve">
+    <value>选择聊天…</value>
+  </data>
+  <data name="Settings_ShareAutoSaveIncomingButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>选择保存收到的分享的聊天</value>
+  </data>
+  <data name="Settings_ShareAutoSaveOutgoingButton.Content" xml:space="preserve">
+    <value>选择聊天…</value>
+  </data>
+  <data name="Settings_ShareAutoSaveOutgoingButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>选择保存发出的分享的聊天</value>
+  </data>
+  <data name="Settings_ShareAutoSaveIncomingChatsTitle.Text" xml:space="preserve">
+    <value>选择保存收到的分享的聊天</value>
+  </data>
+  <data name="Settings_ShareAutoSaveIncomingChatsDescription.Text" xml:space="preserve">
+    <value>勾选后，所选聊天收到的视频分享将自动保存到本机。此处的选择与聊天「更多」面板中的开关保持同步；图文与文章不包含在内。</value>
+  </data>
+  <data name="Settings_ShareAutoSaveOutgoingChatsTitle.Text" xml:space="preserve">
+    <value>选择保存发出的分享的聊天</value>
+  </data>
+  <data name="Settings_ShareAutoSaveOutgoingChatsDescription.Text" xml:space="preserve">
+    <value>勾选后，向所选聊天发出的视频分享将自动保存到本机。此处的选择与聊天「更多」面板中的开关保持同步。</value>
+  </data>
+  <data name="Settings_ShareAutoSaveChatCount_Format" xml:space="preserve">
+    <value>已选择 {0} 个聊天</value>
+  </data>
+  <data name="Settings_ShareAutoSaveNoChats.Text" xml:space="preserve">
+    <value>当前没有可选择的聊天。请先在消息面板中加载会话列表。</value>
+  </data>
+  <data name="Settings_ShareAutoSaveNoMatches.Text" xml:space="preserve">
+    <value>未找到符合当前搜索条件的聊天。</value>
+  </data>
+  <data name="Settings_ShareAutoSaveChatSearch.PlaceholderText" xml:space="preserve">
+    <value>搜索聊天名称或昵称</value>
+  </data>
+  <data name="Settings_ShareAutoSaveChatSearch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>搜索聊天</value>
+  </data>
+  <data name="Settings_ShareAutoSaveSortButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>排序方式</value>
+  </data>
+  <data name="Settings_ShareAutoSaveSortButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>排序方式</value>
+  </data>
+  <data name="Settings_ShareAutoSaveSortText.Text" xml:space="preserve">
+    <value>排序</value>
+  </data>
+  <data name="Settings_ShareAutoSaveSortDefaultItem.Text" xml:space="preserve">
+    <value>默认顺序</value>
+  </data>
+  <data name="Settings_ShareAutoSaveSortRecentItem.Text" xml:space="preserve">
+    <value>最近活跃优先</value>
+  </data>
+  <data name="Settings_ShareAutoSaveSortNameItem.Text" xml:space="preserve">
+    <value>名称升序</value>
+  </data>
+  <data name="Settings_ShareAutoSaveChatsBackText.Text" xml:space="preserve">
+    <value>返回消息设置</value>
+  </data>
+  <data name="Settings_ShareAutoSaveChatsBackButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>返回消息设置</value>
+  </data>
+  <data name="Settings_ShareAutoSaveChatsBackButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>返回消息设置</value>
+  </data>
+  <data name="Settings_ShareAutoSaveChatKindDirect" xml:space="preserve">
+    <value>单聊</value>
+  </data>
+  <data name="Settings_ShareAutoSaveChatKindGroup" xml:space="preserve">
+    <value>群聊</value>
+  </data>
+  <data name="Settings_ShareAutoSaveUnknownChat" xml:space="preserve">
+    <value>未知会话</value>
+  </data>
+  <data name="Settings_ShareAutoSaveQuality.Header" xml:space="preserve">
+    <value>保存画质</value>
+  </data>
+  <data name="Settings_ShareAutoSaveQualitySearch.Description" xml:space="preserve">
+    <value>自动保存分享视频时所使用的清晰度。所选档位不可用时，将按播放设置中的画质回退方向选择。</value>
+  </data>
+  <data name="Settings_ShareAutoSaveFolder.Header" xml:space="preserve">
+    <value>保存位置</value>
+  </data>
+  <data name="Settings_ShareAutoSaveFolderSearch.Description" xml:space="preserve">
+    <value>自动保存的视频将按聊天名称和保存日期存放于该目录的子文件夹中。留空时保存至程序数据目录下的「分享」文件夹。</value>
+  </data>
+  <data name="Settings_ShareAutoSaveFolderBox.PlaceholderText" xml:space="preserve">
+    <value>留空则使用默认位置</value>
+  </data>
+  <data name="Settings_ShareAutoSaveFolderButton.Content" xml:space="preserve">
+    <value>选择</value>
+  </data>
+  <data name="Settings_ShareAutoSaveFolderOpenButton.Content" xml:space="preserve">
+    <value>打开</value>
+  </data>
   <data name="Settings_MessageCleanup.Header" xml:space="preserve">
     <value>清理本地聊天数据</value>
   </data>
@@ -1345,11 +1459,35 @@
   <data name="Messages_HistorySearchButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>搜索聊天记录</value>
   </data>
+  <data name="Messages_ChatSettingsTitle.Text" xml:space="preserve">
+    <value>聊天设置</value>
+  </data>
+  <data name="Messages_AutoSaveIncoming.Text" xml:space="preserve">
+    <value>保存收到的分享</value>
+  </data>
+  <data name="Messages_AutoSaveOutgoing.Text" xml:space="preserve">
+    <value>保存发出的分享</value>
+  </data>
+  <data name="Messages_AutoSaveSettingsEntry.Text" xml:space="preserve">
+    <value>分享自动保存设置</value>
+  </data>
+  <data name="Messages_AutoSaveSettingsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>在设置中查看已开启的聊天并调整保存画质与保存位置</value>
+  </data>
+  <data name="Messages_AutoSaveSettingsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>分享自动保存设置</value>
+  </data>
+  <data name="Messages_AutoSaveBackButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>返回聊天</value>
+  </data>
+  <data name="Messages_AutoSaveBackButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>返回聊天</value>
+  </data>
   <data name="Messages_GroupMoreButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
-    <value>群聊信息</value>
+    <value>更多</value>
   </data>
   <data name="Messages_GroupMoreButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
-    <value>群聊信息</value>
+    <value>更多</value>
   </data>
   <data name="Messages_GroupInfoTitle.Text" xml:space="preserve">
     <value>群聊信息</value>

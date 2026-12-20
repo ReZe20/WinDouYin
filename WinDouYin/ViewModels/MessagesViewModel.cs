@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -1084,6 +1085,27 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     internal bool TimeEligible => TimeText.Length > 0 && SendingVisibility != Visibility.Visible;
 
     internal void SetTimeVisible(bool visible) => TimeVisibility = visible ? Visibility.Visible : Visibility.Collapsed;
+
+    private bool _shareAutoSaved;
+
+    /// <summary>自动保存成功后在时间旁显示勾；仅分享行会被置真。</summary>
+    public bool HasShareAutoSaveMark => _shareAutoSaved;
+
+    public Visibility ShareAutoSaveVisibility =>
+        _shareAutoSaved ? Visibility.Visible : Visibility.Collapsed;
+
+    internal bool SetShareAutoSaved(bool saved)
+    {
+        if (_shareAutoSaved == saved)
+        {
+            return false;
+        }
+
+        _shareAutoSaved = saved;
+        Notify(nameof(HasShareAutoSaveMark));
+        Notify(nameof(ShareAutoSaveVisibility));
+        return true;
+    }
 
     /// <summary>还在等发送回执：时间那行换成 ProgressRing。</summary>
     public Visibility SendingVisibility { get; }
@@ -2217,6 +2239,8 @@ public sealed class GroupInviteCandidate
 /// </summary>
 public sealed partial class MessagesViewModel : INotifyPropertyChanged
 {
+    private readonly AppSettingsViewModel _settings;
+    private readonly DispatcherQueue? _uiQueue;
     private readonly ChatTimeline _chatTimeline = new();
     private List<ImMessage> _chatMessages => _chatTimeline.Items;
     private ChatSessionScope? _chatSession;
@@ -2473,9 +2497,22 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
     public ObservableRangeCollection<ChatMessageRow> ChatRows { get; } = [];
 
-    public MessagesViewModel()
+    public MessagesViewModel(AppSettingsViewModel settings)
     {
+        _settings = settings;
+        _uiQueue = DispatcherQueue.GetForCurrentThread();
+        ShareAutoSaveService.SavedCompleted += OnShareAutoSaved;
+        _ = ShareAutoSaveService.EnsureSavedIndexReadyAsync();
         ChatRows.CollectionChanged += (_, _) => _chatRowsVersion++;
+        _settings.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(AppSettingsViewModel.ShareAutoSaveIncomingChats)
+                or nameof(AppSettingsViewModel.ShareAutoSaveOutgoingChats))
+            {
+                Notify(nameof(ChatShareAutoSaveIncoming));
+                Notify(nameof(ChatShareAutoSaveOutgoing));
+            }
+        };
     }
 
     /// <summary>群聊信息面板第一层成员卡：所有成员与「邀请成员」同级，按服务端顺序排。</summary>
@@ -3193,9 +3230,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
     public ImageSource? ChatAvatar => _chat is null ? null : MessageRow.ImageOf(_chat.AvatarUrl);
 
-    /// <summary>只有群聊出右上角「更多」；单聊保持原来的两颗图标钮。</summary>
-    public Visibility ChatMoreVisibility =>
-        _chat?.Type == 2 ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>当前会话是不是群聊：聊天头「更多」据此分流到群信息页或单聊的通用设置页。</summary>
+    public bool ChatIsGroup => _chat?.Type == 2;
 
     public string ChatGroupMemberCountText
     {
@@ -3227,6 +3263,34 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     public bool ChatGroupMuted => _chat?.IsMuted ?? false;
 
     public bool ChatGroupPinned => _chat?.IsPinned ?? false;
+
+    /// <summary>
+    /// 当前聊天「更多」面板里的两枚分享自动保存开关：按会话记在设置的两份清单里，
+    /// 设置 → 消息页只读展示这两份清单，不直接改开关。
+    /// </summary>
+    public bool ChatShareAutoSaveIncoming
+    {
+        get => _chat is { } chat && _settings.IsShareAutoSaveIncomingEnabled(chat.Id);
+        set
+        {
+            if (_chat is { } chat)
+            {
+                _settings.SetShareAutoSaveIncoming(chat, value);
+            }
+        }
+    }
+
+    public bool ChatShareAutoSaveOutgoing
+    {
+        get => _chat is { } chat && _settings.IsShareAutoSaveOutgoingEnabled(chat.Id);
+        set
+        {
+            if (_chat is { } chat)
+            {
+                _settings.SetShareAutoSaveOutgoing(chat, value);
+            }
+        }
+    }
 
     public Visibility GroupMemberListEmptyVisibility =>
         _chat?.Type == 2 && _groupMembersLoaded && !_groupMembersLoading
@@ -3883,6 +3947,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         Notify(nameof(ChatGroupRecentVisibility));
         Notify(nameof(ChatGroupMuted));
         Notify(nameof(ChatGroupPinned));
+        Notify(nameof(ChatShareAutoSaveIncoming));
+        Notify(nameof(ChatShareAutoSaveOutgoing));
     }
 
     /// <summary>
@@ -4310,7 +4376,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
 
     private async Task SetGroupSettingAsync(bool? mute, bool? pin)
     {
-        if (_chat is not { Type: 2 } chat || _groupSettingsBusy)
+        if (_chat is not { } chat || _groupSettingsBusy)
         {
             return;
         }
@@ -4350,7 +4416,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         {
             _chat = previous;
             _groupSettingsStatus = "设置没保存：" + ex.Message;
-            App.Log("MSG 群设置失败 · " + ex.Message);
+            App.Log("MSG 会话设置失败 · " + ex.Message);
         }
         finally
         {
@@ -6415,11 +6481,13 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 }
             }
 
+            var added = new List<ImMessage>();
             foreach (ImMessage m in page.Items)
             {
                 if (m.SortUs > localMaxSortUs && m.ServerId > 0 && knownServers.Add(m.ServerId))
                 {
                     merged.Add(m);
+                    added.Add(m);
                 }
             }
 
@@ -6472,6 +6540,11 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 || !ChatSessionCurrent(session.Version, chat.Id))
             {
                 return;
+            }
+
+            foreach (ImMessage m in added)
+            {
+                ShareAutoSaveService.OnMessage(m);   // 断线补洞新增的那几条也别漏；去重账挡重复
             }
 
             string how;
@@ -7272,6 +7345,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// </summary>
     public void OnPushedMessage(ImMessage message)
     {
+        ShareAutoSaveService.OnMessage(message);   // 新消息到达即考虑自动保存（开关/范围/类型在 service 里判）
         Remember(message);
         UpdateRowFromPush(message);
         ScheduleStreakRefresh();   // 收/发一条都可能让火花换档：统一排一发重认（连拍会合并）
@@ -7717,6 +7791,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     /// </summary>
     private void MergeChatTimes()
     {
+        ApplyShareAutoSavedMarks();
         string laterTime = string.Empty;
         for (int i = ChatRows.Count - 1; i >= 0; i--)
         {
@@ -7726,8 +7801,62 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 continue;
             }
 
-            row.SetTimeVisible(row.TimeText != laterTime);
+            row.SetTimeVisible(row.TimeText != laterTime || row.HasShareAutoSaveMark);
             laterTime = row.TimeText;
+        }
+    }
+
+    /// <summary>把已确认落盘的分享标记补到当前聊天行；已保存行保留时间，以便时间旁能显示勾。</summary>
+    private void ApplyShareAutoSavedMarks()
+    {
+        if (_chat is not { } chat)
+        {
+            return;
+        }
+
+        foreach (ChatMessageRow row in ChatRows)
+        {
+            if (row.Kind == ChatKind.Share
+                && row.ShareVideoId.Length > 0
+                && ShareAutoSaveService.IsVideoSaved(chat.Id, row.ShareVideoId))
+            {
+                row.SetShareAutoSaved(true);
+            }
+        }
+    }
+
+    private void OnShareAutoSaved(string conversationId, string videoId)
+    {
+        if (_uiQueue is { HasThreadAccess: false } queue)
+        {
+            queue.TryEnqueue(() => OnShareAutoSavedCore(conversationId, videoId));
+            return;
+        }
+
+        OnShareAutoSavedCore(conversationId, videoId);
+    }
+
+    private void OnShareAutoSavedCore(string conversationId, string videoId)
+    {
+        if (_chat is null || !string.Equals(_chat.Id, conversationId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        bool changed = false;
+        foreach (ChatMessageRow row in ChatRows)
+        {
+            if (row.Kind == ChatKind.Share
+                && string.Equals(row.ShareVideoId, videoId, StringComparison.Ordinal)
+                && row.SetShareAutoSaved(true))
+            {
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            MergeChatTimes();
         }
     }
 
@@ -7827,6 +7956,12 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         {
             ChatRows.Clear();
             return true;
+        }
+
+        await ShareAutoSaveService.EnsureSavedIndexReadyAsync();
+        if (!ChatSessionCurrent(session.Version, chat.Id))
+        {
+            return false;
         }
 
         bool gateHeld = false;
@@ -8562,12 +8697,13 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             NotifyIfChanged(nameof(ChatTitleMaxWidth), ChatTitleMaxWidth);
             NotifyIfChanged(nameof(ChatInitials), ChatInitials);
             NotifyIfChanged(nameof(ChatAvatar), ChatAvatar);
-            NotifyIfChanged(nameof(ChatMoreVisibility), ChatMoreVisibility);
             NotifyIfChanged(nameof(ChatGroupMemberCountText), ChatGroupMemberCountText);
             NotifyIfChanged(nameof(ChatGroupIdText), ChatGroupIdText);
             NotifyIfChanged(nameof(ChatGroupIdVisibility), ChatGroupIdVisibility);
             NotifyIfChanged(nameof(ChatGroupRecentText), ChatGroupRecentText);
             NotifyIfChanged(nameof(ChatGroupRecentVisibility), ChatGroupRecentVisibility);
+            Notify(nameof(ChatShareAutoSaveIncoming));
+            Notify(nameof(ChatShareAutoSaveOutgoing));
             NotifyGroupMemberState();
         }
 

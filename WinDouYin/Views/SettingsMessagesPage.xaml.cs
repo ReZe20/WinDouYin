@@ -1,17 +1,21 @@
+using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Animation;
 using WinDouYin.Service;
 using WinDouYin.ViewModels;
 
 namespace WinDouYin.Views;
 
 /// <summary>
-/// 设置二级页：消息。五件事都是"打开会话之后怎么用"，改完当场生效，落盘走外层防抖：
+/// 设置二级页：消息。下面这些事都是"打开会话之后怎么用"，改完当场生效，落盘走外层防抖：
 /// · 发送键——<c>MessagesPanel.OnChatInputKeyDown</c> 读它决定 Enter 是发还是换行；
 /// · 自动标已读——<c>MessagesViewModel.MarkChatReadAsync</c> 读它决定推不推服务端读指针（本地红点照抹）；
 /// · 历史搜索条数——<c>SearchHistoryAsync</c> 读它决定一次取多少条；
 /// · 通知内容——<c>DesktopNotificationService</c> 读它决定摘要、头像、图片露不露；
 /// · 本地保存——<c>ImMessageStore.StoreEnabled</c> 决定新消息写不写影子库；
+/// · 分享自动保存——<c>ShareAutoSaveService</c> 按聊天的两份开关清单、画质与保存目录落盘；
+///   本页维护画质与目录，并提供进入两份聊天选择列表的入口，开关也在各聊天的「更多」面板里。
 ///   最后一枚「清理」是动作而非开关，走 <see cref="ImDataCleanup"/>，带二次确认。
 /// 页名与页签由 <see cref="SettingsPage"/> 外壳负责；页面实例由 Frame 按
 /// <c>NavigationCacheMode="Required"</c> 缓存。
@@ -59,9 +63,96 @@ public sealed partial class SettingsMessagesPage : Page, ISettingsLocateTarget
         "message-history-limit" => MessageHistoryLimitCard,
         "message-notification-preview" => MessageNotificationPreviewCard,
         "message-local-history" => MessageLocalHistoryCard,
+        "share-autosave-incoming" => LocateShareAutoSave(ShareAutoSaveIncomingCard),
+        "share-autosave-outgoing" => LocateShareAutoSave(ShareAutoSaveOutgoingCard),
+        "share-autosave-quality" => LocateShareAutoSave(ShareAutoSaveQualityCard),
+        "share-autosave-folder" => LocateShareAutoSave(ShareAutoSaveFolderCard),
         "message-cleanup" => MessageCleanupCard,
         _ => null,
     };
+
+    /// <summary>落到分享自动保存的某项前先把分组展开，避免子卡不在可视树里而量不到位置。</summary>
+    private FrameworkElement LocateShareAutoSave(FrameworkElement target)
+    {
+        ShareAutoSaveExpander.IsExpanded = true;
+        return target;
+    }
+
+    /// <summary>「选择聊天…」：进入当前 SettingsPage 内层 Frame 的聊天选择页。</summary>
+    private void OnOpenShareAutoSaveChatListClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string tag })
+        {
+            return;
+        }
+
+        ShareAutoSaveDirection direction = string.Equals(tag, "Outgoing", StringComparison.Ordinal)
+            ? ShareAutoSaveDirection.Outgoing
+            : ShareAutoSaveDirection.Incoming;
+        Frame?.Navigate(typeof(SettingsShareAutoSaveChatsPage), direction, new SlideNavigationTransitionInfo
+        {
+            Effect = SlideNavigationTransitionEffect.FromRight,
+        });
+    }
+
+    /// <summary>
+    /// 分享自动保存目录：只记录绝对路径，不复制文件；取消选择时保留原值。
+    /// Skia 档没有文件夹选择器，那一段用 HAS_UNO 摘掉。
+    /// </summary>
+    private async void OnPickShareAutoSaveFolderClick(object sender, RoutedEventArgs e)
+    {
+#if !HAS_UNO
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FolderPicker
+            {
+                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.Downloads,
+            };
+            WinRT.Interop.InitializeWithWindow.Initialize(picker,
+                Microsoft.UI.Win32Interop.GetWindowFromWindowId(XamlRoot.ContentIslandEnvironment.AppWindowId));
+            Windows.Storage.StorageFolder? folder = await picker.PickSingleFolderAsync();
+            if (folder is not null)
+            {
+                ViewModel.AppSettingsVM.ShareAutoSaveFolder = folder.Path;
+            }
+        }
+        catch (Exception ex)
+        {
+            App.Log("MSG 自动保存目录选择失败 · " + ex.Message);
+        }
+#endif
+    }
+
+    /// <summary>用系统文件管理器打开当前生效的保存位置；目录尚未建立时退到最近的已存在上级目录。</summary>
+    private void OnOpenShareAutoSaveFolderClick(object sender, RoutedEventArgs e)
+    {
+        string target = ViewModel.AppSettingsVM.ShareAutoSaveFolderText;
+        try
+        {
+            while (!string.IsNullOrWhiteSpace(target) && !Directory.Exists(target))
+            {
+                target = Path.GetDirectoryName(target) ?? string.Empty;
+            }
+
+            if (string.IsNullOrWhiteSpace(target))
+            {
+                return;
+            }
+
+            if (OperatingSystem.IsWindows())
+            {
+                Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+            }
+            else
+            {
+                Process.Start(new ProcessStartInfo("xdg-open", "\"" + target + "\"") { UseShellExecute = false });
+            }
+        }
+        catch (Exception ex)
+        {
+            App.Log("MSG 打开自动保存目录失败 · " + ex.Message);
+        }
+    }
 
     // ── 清理本地聊天数据 ──────────────────────────────────────────
 

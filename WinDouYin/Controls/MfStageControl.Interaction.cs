@@ -2283,6 +2283,7 @@ public sealed partial class MfStageControl
                 {
                     okCount++;
                     UsageStore.AddShare();
+                    ShareAutoSaveService.OnShared(conversation.Id, card.Id, card.Title, row.Name);   // 该会话开着「保存发出的分享」才存
                 }
                 else
                 {

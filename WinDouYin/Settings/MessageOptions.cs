@@ -52,3 +52,19 @@ public static class MessageHistoryLimits
     public static MessageHistoryLimitOption Find(string? tag) =>
         Choices.FirstOrDefault(l => string.Equals(l.Tag, tag, StringComparison.Ordinal)) ?? Choices[1];
 }
+
+/// <summary>
+/// 分享自动保存画质下拉的一项：Tag 即 <see cref="QualityTiers"/> 的档位键，
+/// 显示名与播放设置同一口径（540P … 2160P / 原画）。
+/// </summary>
+public sealed record ShareAutoSaveQualityOption(string Tag, string DisplayName);
+
+public static class ShareAutoSaveQualities
+{
+    public static readonly IReadOnlyList<ShareAutoSaveQualityOption> Choices =
+        QualityTiers.Keys.Select(static key => new ShareAutoSaveQualityOption(key, QualityTiers.LabelOf(key))).ToArray();
+
+    /// <summary>盘上的值认不出来一律回 540P（默认档，省空间）。</summary>
+    public static ShareAutoSaveQualityOption Find(string? tag) =>
+        Choices.FirstOrDefault(o => string.Equals(o.Tag, tag, StringComparison.Ordinal)) ?? Choices[0];
+}

@@ -1158,11 +1158,20 @@
                     <ContentControl Content="{x:Bind BindingSource}"
                                     ContentTemplateSelector="{StaticResource ChatBodyTemplateSelector}"
                                     HorizontalContentAlignment="Stretch" />
-                    <TextBlock Text="{x:Bind TimeText}"
-                               Visibility="{x:Bind TimeVisibility, Mode=OneWay}"
-                               HorizontalAlignment="{x:Bind AttachmentAlign}"
-                               Style="{StaticResource CaptionTextBlockStyle}"
-                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    <StackPanel Orientation="Horizontal"
+                                Spacing="4"
+                                Visibility="{x:Bind TimeVisibility, Mode=OneWay}"
+                                HorizontalAlignment="{x:Bind AttachmentAlign}">
+                        <TextBlock Text="{x:Bind TimeText}"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                        <FontIcon Glyph="&#xE73E;"
+                                  FontSize="12"
+                                  VerticalAlignment="Center"
+                                  Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                  ToolTipService.ToolTip="此分享内容已成功保存至本机"
+                                  Visibility="{x:Bind ShareAutoSaveVisibility, Mode=OneWay}" />
+                    </StackPanel>
                     <Button x:Name="ReadStamp"
                             x:Load="{x:Bind ShowRead, Mode=OneWay}"
                             Style="{StaticResource ChatQuoteStyle}"
@@ -1984,6 +1993,100 @@
                                     </StackPanel>
                                 </Border>
     
+                                <!-- 分享自动保存：按当前会话记在两份清单里，与单聊「更多」页同源；
+                                     设置 → 消息页的聊天选择列表维护清单，并统一维护画质与保存位置。 -->
+                                <Border Style="{StaticResource GroupSettingsCardStyle}"
+                                        Padding="0,4">
+                                    <StackPanel>
+                                        <Grid MinHeight="48"
+                                              Padding="16,0"
+                                              ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="20" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon Glyph="&#xE896;"
+                                                      FontSize="16"
+                                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                      HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1"
+                                                       x:Uid="Messages_AutoSaveIncoming"
+                                                       Style="{StaticResource BodyTextBlockStyle}"
+                                                       VerticalAlignment="Center"
+                                                       TextWrapping="NoWrap"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       MaxLines="1" />
+                                            <ToggleSwitch Grid.Column="2"
+                                                          MinWidth="0"
+                                                          OnContent=""
+                                                          OffContent=""
+                                                          AutomationProperties.Name="保存收到的分享"
+                                                          VerticalAlignment="Center"
+                                                          IsOn="{x:Bind Messages.ChatShareAutoSaveIncoming, Mode=TwoWay}" />
+                                        </Grid>
+                                        <Border Style="{StaticResource GroupSettingsSeparatorStyle}" />
+                                        <Grid MinHeight="48"
+                                              Padding="16,0"
+                                              ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="20" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon Glyph="&#xE898;"
+                                                      FontSize="16"
+                                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                      HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1"
+                                                       x:Uid="Messages_AutoSaveOutgoing"
+                                                       Style="{StaticResource BodyTextBlockStyle}"
+                                                       VerticalAlignment="Center"
+                                                       TextWrapping="NoWrap"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       MaxLines="1" />
+                                            <ToggleSwitch Grid.Column="2"
+                                                          MinWidth="0"
+                                                          OnContent=""
+                                                          OffContent=""
+                                                          AutomationProperties.Name="保存发出的分享"
+                                                          VerticalAlignment="Center"
+                                                          IsOn="{x:Bind Messages.ChatShareAutoSaveOutgoing, Mode=TwoWay}" />
+                                        </Grid>
+                                        <Border Style="{StaticResource GroupSettingsSeparatorStyle}" />
+                                        <Button Style="{StaticResource GroupSettingsRowButtonStyle}"
+                                                x:Uid="Messages_AutoSaveSettingsButton"
+                                                Click="OnGroupAutoSaveSettingsClick">
+                                            <Grid ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="20" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <FontIcon Glyph="&#xE713;"
+                                                          FontSize="16"
+                                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                          HorizontalAlignment="Center"
+                                                          VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1"
+                                                           x:Uid="Messages_AutoSaveSettingsEntry"
+                                                           Style="{StaticResource BodyTextBlockStyle}"
+                                                           VerticalAlignment="Center"
+                                                           TextWrapping="NoWrap"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           MaxLines="1" />
+                                                <FontIcon Grid.Column="2"
+                                                          Glyph="&#xE76C;"
+                                                          FontSize="12"
+                                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                          VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
+
                                 <!-- 群管理：动作行也是同一套图标/标题/箭头网格，整行可点。 -->
                                 <Border Style="{StaticResource GroupSettingsCardStyle}"
                                     Padding="0,4">

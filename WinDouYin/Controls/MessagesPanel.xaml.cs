@@ -846,11 +846,11 @@ public sealed partial class MessagesPanel : UserControl
     }
 
     /// <summary>
-    /// 右侧面板只有一扇：群信息 / 群成员列表 / 历史记录三页互斥，共用第三列。
-    /// 群信息/群成员由独立 Frame 的 Required 宿主页承接，历史页仍走 RightPaneFrame。
+    /// 右侧面板只有一扇：群信息 / 群成员列表 / 历史记录 / 单聊自动保存设置页互斥，共用第三列。
+    /// 群信息/群成员由独立 Frame 的 Required 宿主页承接，历史页与自动保存设置页仍走 RightPaneFrame。
     /// 独立窗展开该列做分栏，主窗三页仍回 col0 整面覆盖（列宽恒 0）。
     /// </summary>
-    private enum RightPanePage { None, GroupInfo, GroupMembers, History }
+    private enum RightPanePage { None, GroupInfo, GroupMembers, History, AutoSave }
     private RightPanePage _rightPane = RightPanePage.None;
     private bool _rightPaneSyncing;
 
@@ -861,27 +861,46 @@ public sealed partial class MessagesPanel : UserControl
         try
         {
             bool history = page == RightPanePage.History;
+            bool autoSave = page == RightPanePage.AutoSave;
             if (page is RightPanePage.GroupInfo or RightPanePage.GroupMembers)
             {
                 ShowGroupPanePage(page, animate: page == RightPanePage.GroupMembers);
                 GroupPaneFrame.Visibility = Visibility.Visible;
                 RightPaneFrame.Visibility = Visibility.Collapsed;
             }
-            else if (history)
+            else if (history || autoSave)
             {
                 GroupPaneFrame.Visibility = Visibility.Collapsed;
                 RightPaneFrame.Visibility = Visibility.Visible;
 
-                if (RightPaneFrame.Content is null)
+                if (history && RightPaneFrame.Content is not ChatHistoryPanePage)
                 {
                     // Page 声明 NavigationCacheMode=Required：Navigate 一次，之后切走切回都用缓存实例。
                     RightPaneFrame.Navigate(typeof(ChatHistoryPanePage));
-                    if (RightPaneFrame.Content is ChatHistoryPanePage searchPage)
-                    {
-                        searchPage.TextHitRequested += OnHistoryTextHit;
-                        searchPage.MediaHitRequested += OnHistoryMediaHit;
-                        searchPage.ThumbRequested += OnHistoryThumb;
-                    }
+                }
+
+                if (history && RightPaneFrame.Content is ChatHistoryPanePage searchPage)
+                {
+                    // Required 缓存跨页存活：与自动保存设置页互切回来时别把事件挂两遍。
+                    searchPage.TextHitRequested -= OnHistoryTextHit;
+                    searchPage.MediaHitRequested -= OnHistoryMediaHit;
+                    searchPage.ThumbRequested -= OnHistoryThumb;
+                    searchPage.TextHitRequested += OnHistoryTextHit;
+                    searchPage.MediaHitRequested += OnHistoryMediaHit;
+                    searchPage.ThumbRequested += OnHistoryThumb;
+                }
+                else if (autoSave && RightPaneFrame.Content is not ChatAutoSaveSettingsPage)
+                {
+                    RightPaneFrame.Navigate(typeof(ChatAutoSaveSettingsPage));
+                }
+
+                if (autoSave && RightPaneFrame.Content is ChatAutoSaveSettingsPage settingsPage)
+                {
+                    // Page 是 Required 缓存，Navigate 只做一次；事件订阅一次，切走切回不重挂。
+                    settingsPage.CloseRequested -= OnAutoSavePageClose;
+                    settingsPage.CloseRequested += OnAutoSavePageClose;
+                    settingsPage.SettingsRequested -= OnAutoSaveSettingsRequested;
+                    settingsPage.SettingsRequested += OnAutoSaveSettingsRequested;
                 }
             }
 
@@ -970,6 +989,9 @@ public sealed partial class MessagesPanel : UserControl
 
     /// <summary>点群成员进主页：宿主拿着 ContentFrame 导航，控件手里没有 Frame。</summary>
     public event EventHandler<GroupMemberOpenEventArgs>? GroupMemberOpenRequested;
+
+    /// <summary>「分享自动保存设置」入口：宿主把主窗切到 设置 → 消息 页，并定位到分享自动保存卡片。</summary>
+    public event EventHandler? ShareAutoSaveSettingsRequested;
 
     /// <summary>群成员主页请求要带的是 sec_uid 与占位昵称，形状与评论区点人那一路一致。</summary>
     public sealed record GroupMemberOpenEventArgs(string SecUid, string Nickname);
@@ -1303,9 +1325,21 @@ public sealed partial class MessagesPanel : UserControl
         });
     }
 
-    /// <summary>群聊「更多」：进入整面群信息页，不再弹 Flyout。</summary>
+    /// <summary>
+    /// 聊天头「更多」：群聊进整面群信息页；单聊进通用设置页（消息免打扰、置顶聊天与分享自动保存）。
+    /// 两页都是二级页，开时把聊天窗让位，避免透明面板透出底下的消息文字。
+    /// </summary>
     internal async void OnGroupMoreClick(object sender, RoutedEventArgs e)
     {
+        if (!Messages.ChatIsGroup)
+        {
+            // 页实例常驻复用，进页前把当前会话的免打扰/置顶通知一发，绑定才会读到新会话的值。
+            Messages.RefreshGroupInfo();
+            Messages.SetGroupPageOpen(true);
+            ShowRightPane(RightPanePage.AutoSave);
+            return;
+        }
+
         Messages.RefreshGroupInfo();
         RebindGroupMemberSource();
         Messages.SetGroupPageOpen(true);
@@ -1320,6 +1354,19 @@ public sealed partial class MessagesPanel : UserControl
             App.Log("MSG 群成员页打开失败 · " + ex.Message);
         }
     }
+
+    /// <summary>单聊「更多」那扇设置页的返回：与群信息页同一套让位收尾。</summary>
+    private void OnAutoSavePageClose()
+    {
+        ShowRightPane(RightPanePage.None);
+        Messages.SetGroupPageOpen(false);
+    }
+
+    private void OnAutoSaveSettingsRequested() =>
+        ShareAutoSaveSettingsRequested?.Invoke(this, EventArgs.Empty);
+
+    private void OnGroupAutoSaveSettingsClick(object sender, RoutedEventArgs e) =>
+        ShareAutoSaveSettingsRequested?.Invoke(this, EventArgs.Empty);
 
     private void OnGroupInfoBackClick(object sender, RoutedEventArgs e)
     {
