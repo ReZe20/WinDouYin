@@ -21,6 +21,39 @@ internal sealed class ShareAutoSaveLedgerEntry
     public string Title { get; set; } = string.Empty;
 
     public long At { get; set; }
+
+    /// <summary>落盘全路径；旧版（v2）账没有这一格，加载时会按 id 扫一次自动保存根目录补回来。</summary>
+    public string FilePath { get; set; } = string.Empty;
+
+    public string Desc { get; set; } = string.Empty;
+
+    public string Author { get; set; } = string.Empty;
+
+    public string AuthorId { get; set; } = string.Empty;
+
+    public string SecUid { get; set; } = string.Empty;
+
+    public string Avatar { get; set; } = string.Empty;
+
+    public string Cover { get; set; } = string.Empty;
+
+    public string Kind { get; set; } = string.Empty;
+
+    public int Width { get; set; }
+
+    public int Height { get; set; }
+
+    public int DurationMs { get; set; }
+
+    public int Digg { get; set; }
+
+    public int Comment { get; set; }
+
+    public int Collect { get; set; }
+
+    public int Share { get; set; }
+
+    public long CreateTime { get; set; }
 }
 
 internal sealed class ShareAutoSaveChatFolder
@@ -66,7 +99,7 @@ internal sealed partial class ShareAutoSaveJsonContext : JsonSerializerContext
 /// </summary>
 public static class ShareAutoSaveService
 {
-    private const int CurrentLedgerVersion = 2;
+    private const int CurrentLedgerVersion = 3;
     private const int MaxChatFolderLength = 40;
     private const string UnknownChatName = "未知会话";
 
@@ -81,9 +114,12 @@ public static class ShareAutoSaveService
     }, StringComparer.OrdinalIgnoreCase);
 
     private static readonly object LedgerLoadGate = new();
+    private static readonly object IndexRefreshGate = new();
     private static readonly SemaphoreSlim Gate = new(1, 1);
+    private static long _indexStampTicks;
+    private static long _indexStampLength;
     private static readonly ConcurrentDictionary<string, byte> Attempted = new(StringComparer.Ordinal);
-    private static readonly ConcurrentDictionary<string, byte> Confirmed = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, SavedShareVideo> SavedVideos = new(StringComparer.Ordinal);
     private static readonly Lazy<Task> SavedIndexWarmup = new(
         static () => Task.Run(EnsureSavedIndexLoaded),
         LazyThreadSafetyMode.ExecutionAndPublication);
@@ -102,7 +138,43 @@ public static class ShareAutoSaveService
     public static bool IsVideoSaved(string conversationId, string videoId) =>
         conversationId.Length > 0
         && videoId.Length > 0
-        && Confirmed.ContainsKey(SavedKey(conversationId, videoId));
+        && SavedVideos.ContainsKey(SavedKey(conversationId, videoId));
+
+    /// <summary>
+    /// 查一条分享视频在本机自动保存的那份文件。优先本会话的那份；没有时退而用任意会话
+    /// 存过的同一视频（旧版账里 conversationId 缺失/同一视频在不同会话各存一份都走这条）。
+    /// 文件不在盘上（用户删了/移走了）返回 false，让调用方回落到官网详情。
+    /// </summary>
+    public static bool TryGetSavedVideo(string conversationId, string videoId, out SavedShareVideo saved)
+    {
+        saved = null!;
+        if (videoId.Length == 0)
+        {
+            return false;
+        }
+
+        EnsureSavedIndexLoaded();
+        RefreshSavedIndexIfChanged();
+        if (conversationId.Length > 0
+            && SavedVideos.TryGetValue(SavedKey(conversationId, videoId), out SavedShareVideo? exact)
+            && exact is not null
+            && exact.HasFile)
+        {
+            saved = exact;
+            return true;
+        }
+
+        foreach (SavedShareVideo candidate in SavedVideos.Values)
+        {
+            if (string.Equals(candidate.VideoId, videoId, StringComparison.Ordinal) && candidate.HasFile)
+            {
+                saved = candidate;
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>这些 message_type 是带 itemId 的视频分享卡（评论卡 105 也带 video id）。</summary>
     private static bool IsVideoShare(int messageType) => messageType is 8 or 77 or 105 or 110;
@@ -221,7 +293,7 @@ public static class ShareAutoSaveService
             {
                 await HttpRangeStream.DownloadToFileAsync(choice.Url, path, progress, job.Token);
                 job.Finish(path);
-                await Task.Run(() => MarkSaved(ledger, conversationId, id, title));
+                await Task.Run(() => MarkSaved(ledger, conversationId, id, title, path, card));
                 NotifySavedCompleted(conversationId, id);
                 App.Log("AUTOSAVE 已存 " + id + " · " + choice.Label + " · " + path);
             }
@@ -629,6 +701,11 @@ public static class ShareAutoSaveService
         {
             Version = CurrentLedgerVersion,
         };
+        if (BackfillLegacyPaths(ledger))
+        {
+            SaveLedger(ledger);
+        }
+
         PublishLedgerEntries(ledger);
         return ledger;
     }
@@ -644,6 +721,11 @@ public static class ShareAutoSaveService
         {
             Version = CurrentLedgerVersion,
         };
+        if (BackfillLegacyPaths(ledger))
+        {
+            SaveLedger(ledger);
+        }
+
         PublishLedgerEntries(ledger);
     }
 
@@ -663,37 +745,245 @@ public static class ShareAutoSaveService
 
             foreach (ShareAutoSaveLedgerEntry entry in ledger.Items)
             {
-                if (string.IsNullOrWhiteSpace(entry.Id)
-                    || string.IsNullOrWhiteSpace(entry.ConversationId))
+                if (string.IsNullOrWhiteSpace(entry.Id))
                 {
                     continue;
                 }
 
                 string key = SavedKey(entry.ConversationId, entry.Id);
                 Attempted.TryAdd(key, 0);
-                Confirmed.TryAdd(key, 0);
+                SavedVideos.TryAdd(key, ToSaved(entry));
             }
 
+            RecordLedgerStamp();
             Volatile.Write(ref _loaded, 1);
         }
     }
 
-    private static void MarkSaved(
-        ShareAutoSaveLedger file, string conversationId, string id, string title)
+    /// <summary>
+    /// 另一个进程（独立聊天窗）保存了新视频会改 share-autosave.json；主窗点击分享卡前按文件
+    /// 时间戳/长度对一下，变了就重读一遍索引，不然这边一直拿启动时那份旧账。
+    /// </summary>
+    private static void RefreshSavedIndexIfChanged()
     {
-        if (!LedgerHas(file, conversationId, id))
+        (long ticks, long length) = LedgerStamp();
+        if (ticks == Volatile.Read(ref _indexStampTicks)
+            && length == Volatile.Read(ref _indexStampLength))
         {
-            file.Items.Add(new ShareAutoSaveLedgerEntry
+            return;
+        }
+
+        lock (IndexRefreshGate)
+        {
+            (ticks, length) = LedgerStamp();
+            if (ticks == Volatile.Read(ref _indexStampTicks)
+                && length == Volatile.Read(ref _indexStampLength))
+            {
+                return;
+            }
+
+            ShareAutoSaveLedger? ledger = ReadLedger();
+            if (ledger is null)
+            {
+                return;
+            }
+
+            if (BackfillLegacyPaths(ledger))
+            {
+                SaveLedger(ledger);
+            }
+
+            foreach (ShareAutoSaveLedgerEntry entry in ledger.Items)
+            {
+                if (string.IsNullOrWhiteSpace(entry.Id))
+                {
+                    continue;
+                }
+
+                string key = SavedKey(entry.ConversationId, entry.Id);
+                Attempted.TryAdd(key, 0);
+                SavedVideos[key] = ToSaved(entry);
+            }
+
+            _indexStampTicks = ticks;
+            _indexStampLength = length;
+        }
+    }
+
+    private static (long Ticks, long Length) LedgerStamp()
+    {
+        try
+        {
+            var info = new FileInfo(LedgerPath);
+            return info.Exists ? (info.LastWriteTimeUtc.Ticks, info.Length) : (0, 0);
+        }
+        catch (IOException)
+        {
+            return (0, 0);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return (0, 0);
+        }
+    }
+
+    private static void RecordLedgerStamp()
+    {
+        (long ticks, long length) = LedgerStamp();
+        _indexStampTicks = ticks;
+        _indexStampLength = length;
+    }
+
+    private static void MarkSaved(
+        ShareAutoSaveLedger file, string conversationId, string id, string title,
+        string path, Contracts.VideoCard card)
+    {
+        ShareAutoSaveLedgerEntry? entry = file.Items.FirstOrDefault(e =>
+            string.Equals(e.Id, id, StringComparison.Ordinal)
+            && string.Equals(e.ConversationId, conversationId, StringComparison.Ordinal));
+        if (entry is null)
+        {
+            entry = new ShareAutoSaveLedgerEntry
             {
                 Id = id,
                 ConversationId = conversationId,
-                Title = title,
                 At = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-            });
+            };
+            file.Items.Add(entry);
         }
 
-        Confirmed.TryAdd(SavedKey(conversationId, id), 0);
+        entry.Title = title.Length > 0 ? title : card.Desc;
+        entry.FilePath = path;
+        entry.Desc = card.Desc;
+        entry.Author = card.Author;
+        entry.AuthorId = card.AuthorId;
+        entry.SecUid = card.SecUid;
+        entry.Avatar = card.Avatar;
+        entry.Cover = card.Cover;
+        entry.Kind = card.Kind;
+        entry.Width = card.Width;
+        entry.Height = card.Height;
+        entry.DurationMs = card.DurationMs;
+        entry.Digg = card.Digg;
+        entry.Comment = card.Comment;
+        entry.Collect = card.Collect;
+        entry.Share = card.Share;
+        entry.CreateTime = card.CreateTime;
+
+        SavedVideos[SavedKey(conversationId, id)] = ToSaved(entry);
         SaveLedger(file);
+    }
+
+    private static SavedShareVideo ToSaved(ShareAutoSaveLedgerEntry entry) => new(
+        entry.ConversationId, entry.Id, entry.FilePath, entry.Title, entry.Desc,
+        entry.Author, entry.AuthorId, entry.SecUid, entry.Avatar, entry.Cover, entry.Kind,
+        entry.Width, entry.Height, entry.DurationMs, entry.Digg, entry.Comment, entry.Collect,
+        entry.Share, entry.CreateTime, entry.At);
+
+    /// <summary>
+    /// v2 账只记了「会话 + id + 标题」没记路径：按 id 在自动保存根目录里把旧文件认回来，
+    /// 认到一次就写回 v3 账，之后查询都走 FilePath 不再扫盘。
+    /// </summary>
+    private static bool BackfillLegacyPaths(ShareAutoSaveLedger ledger)
+    {
+        bool changed = false;
+        string root = string.Empty;
+        foreach (ShareAutoSaveLedgerEntry entry in ledger.Items)
+        {
+            if (!string.IsNullOrWhiteSpace(entry.FilePath) || string.IsNullOrWhiteSpace(entry.Id))
+            {
+                continue;
+            }
+
+            if (root.Length == 0)
+            {
+                root = LegacyRoot();
+            }
+
+            string found = FindLegacyFile(root, entry.Id);
+            if (found.Length > 0)
+            {
+                entry.FilePath = found;
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
+
+    /// <summary>旧账没记根目录：从 settings.json 取用户配置的自动保存目录，缺省用默认「分享」。</summary>
+    private static string LegacyRoot()
+    {
+        string configured = string.Empty;
+        try
+        {
+            string settingsPath = Path.Combine(AppDataUsage.Root, "settings.json");
+            if (File.Exists(settingsPath))
+            {
+                using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(settingsPath));
+                if (doc.RootElement.TryGetProperty("ShareAutoSaveFolder", out JsonElement folder)
+                    && folder.ValueKind == JsonValueKind.String)
+                {
+                    configured = folder.GetString() ?? string.Empty;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            App.Log("AUTOSAVE 读旧保存目录失败 · " + ex.GetType().Name);
+        }
+
+        return ResolveFolder(configured);
+    }
+
+    private static string FindLegacyFile(string root, string id)
+    {
+        if (root.Length == 0 || !Directory.Exists(root))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(root, "* - " + id + "*.mp4", SearchOption.AllDirectories))
+            {
+                if (MatchesLegacyFileName(Path.GetFileName(file), id))
+                {
+                    return file;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            App.Log("AUTOSAVE 扫旧文件失败 · " + ex.GetType().Name);
+        }
+
+        return string.Empty;
+    }
+
+    private static bool MatchesLegacyFileName(string name, string id)
+    {
+        if (!name.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string stem = name[..^4];
+        string suffix = " - " + id;
+        if (stem.EndsWith(suffix, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        int paren = stem.LastIndexOf(" (", StringComparison.Ordinal);
+        if (paren < 0 || !stem.EndsWith(")", StringComparison.Ordinal)
+            || !stem[..paren].EndsWith(suffix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string inner = stem[(paren + 2)..^1];
+        return inner.Length > 0 && inner.All(char.IsDigit);
     }
 
     private static void SaveLedger(ShareAutoSaveLedger file)
@@ -706,6 +996,7 @@ public static class ShareAutoSaveService
             string json = JsonSerializer.Serialize(file, ShareAutoSaveJsonContext.Default.ShareAutoSaveLedger);
             File.WriteAllText(temporaryPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             File.Move(temporaryPath, LedgerPath, overwrite: true);
+            RecordLedgerStamp();
         }
         catch (Exception ex)
         {

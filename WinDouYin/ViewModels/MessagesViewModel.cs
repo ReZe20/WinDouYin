@@ -757,7 +757,8 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
 
     public bool CanDownload => Kind == ChatKind.Photo
         ? PhotoSourceUrl.Length > 0
-        : Kind == ChatKind.Share && ShareVideoId.Length > 0;
+        : Kind == ChatKind.Share && ShareVideoId.Length > 0
+            && !_shareBlocked && !(IsCommentShare && _shareVideoInvalid);
 
     public bool CanRecall => IsMine && ServerId > 0 && !IsSystem && !IsRecallNotice;
 
@@ -791,6 +792,19 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
         && ShareCoverUrl == other.ShareCoverUrl
         && PhotoVisibility == other.PhotoVisibility
         && ReviewImageUrl == other.ReviewImageUrl
+        && ReviewVisibility == other.ReviewVisibility
+        && ReviewInvalidVisibility == other.ReviewInvalidVisibility
+        && ReviewTextVisibility == other.ReviewTextVisibility
+        && ShareSubtitle == other.ShareSubtitle
+        && ShareBlockedVisibility == other.ShareBlockedVisibility
+        && ShareBlockedTitle == other.ShareBlockedTitle
+        && ShareBlockedReason == other.ShareBlockedReason
+        && ShareBlockedReasonVisibility == other.ShareBlockedReasonVisibility
+        && ShareTextVisibility == other.ShareTextVisibility
+        && ShareCoverVisibility == other.ShareCoverVisibility
+        && ShareVideoInvalidVisibility == other.ShareVideoInvalidVisibility
+        && ShareClickable == other.ShareClickable
+        && ShareRevealPending == other.ShareRevealPending
         && MergeVisibility == other.MergeVisibility;
 
     /// <summary>「名称 已撤销」那行小字的可见性；展开原文时收起。</summary>
@@ -1134,7 +1148,8 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
 
     public void EnsureShareCoverLoaded()
     {
-        if (_shareCoverStarted || ShareCoverUrl.Length == 0)
+        if (_shareCoverStarted || ShareCoverUrl.Length == 0
+            || (_shareVideoInvalid && !_shareRevealed) || (_shareBlocked && !_shareRevealed))
         {
             return;
         }
@@ -1149,7 +1164,7 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
 
     public void EnsureReviewImageLoaded()
     {
-        if (_reviewImageStarted || ReviewImageUrl.Length == 0)
+        if (_reviewImageStarted || ReviewImageUrl.Length == 0 || (_reviewInvalid && !_shareRevealed))
         {
             return;
         }
@@ -1274,6 +1289,14 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     /// <summary>分享卡对应的视频 id（点开详情/评论用）；没有就空，卡片点了不动作。</summary>
     public string ShareVideoId { get; private set; } = string.Empty;
 
+    /// <summary>105 评论分享卡里的评论 id（查评论是否还在用）；非评论卡为空。</summary>
+    internal string ShareCommentId { get; private set; } = string.Empty;
+
+    /// <summary>消息正文里的分享作者名（本地播放旧账缺元数据时兜底用）。</summary>
+    public string ShareAuthorName => _shareAuthorName;
+
+    internal bool IsCommentShare => MessageType == 105;
+
     public ImageSource? ShareCover { get; private set; }
 
     internal string ShareCoverUrl { get; private set; } = string.Empty;
@@ -1281,6 +1304,48 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     private bool _shareCoverStarted;
 
     public Visibility ShareVisibility { get; private set; } = Visibility.Collapsed;
+
+    /// <summary>分享卡被下架/不可见时整卡换成两行提示（照官网 FilteredMessage：视频无法查看 + 原因）。</summary>
+    public Visibility ShareBlockedVisibility { get; private set; } = Visibility.Collapsed;
+
+    public string ShareBlockedTitle { get; private set; } = string.Empty;
+
+    public string ShareBlockedReason { get; private set; } = string.Empty;
+
+    public Visibility ShareBlockedReasonVisibility { get; private set; } = Visibility.Collapsed;
+
+    /// <summary>105 评论分享卡：评论/视频某一侧不可见时换成官方那两句提示；点开后先放回消息里的元数据。</summary>
+    public Visibility ReviewInvalidVisibility =>
+        _reviewInvalid && !_shareRevealed ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility ReviewTextVisibility =>
+        (!_reviewInvalid || _shareRevealed) && ReviewText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility ShareTextVisibility => !_shareVideoInvalid || _shareRevealed ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility ShareCoverVisibility => !_shareVideoInvalid || _shareRevealed ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility ShareVideoInvalidVisibility =>
+        _shareVideoInvalid && !_shareRevealed ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>点过「不可用提示」但还没放回元数据：首次点击先恢复卡片元数据，再点才进详情。</summary>
+    public bool ShareRevealPending => Kind == ChatKind.Share && !_shareRevealed
+        && (_shareBlocked || (IsCommentShare && _shareVideoInvalid));
+
+    /// <summary>分享卡能不能点开详情：失效卡点开过恢复元数据后照旧能进（进去照旧是下架占位页）。</summary>
+    public bool ShareClickable => Kind == ChatKind.Share
+        && ShareVideoId.Length > 0
+        && (!_shareBlocked || _shareRevealed)
+        && (!IsCommentShare || !_shareVideoInvalid || _shareRevealed);
+
+    private bool _reviewInvalid;
+    private bool _shareVideoInvalid;
+    private bool _shareBlocked;
+    private bool _shareRevealed;
+    private ImShareCardState? _shareState;
+    private bool? _shareCommentFound;
+    private string _shareAuthorName = string.Empty;
+    private bool _shareIsArticle;
 
     /// <summary>聊天记录卡（136）第一行：卡片标题，正文没带 <c>title</c> 时是「聊天记录」。</summary>
     public string MergeTitle { get; private set; } = "聊天记录";
@@ -1322,12 +1387,15 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
     private bool _reviewImageStarted;
 
     public Visibility ReviewImageVisibility =>
-        ReviewImage is not null || ReviewImageUrl.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        (!_reviewInvalid || _shareRevealed) && (ReviewImage is not null || ReviewImageUrl.Length > 0)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
 
     /// <summary>105 评论分享卡：评论原文与图址（传给 SharedVideoPage 把评论钉在视频上方）。</summary>
     public SharedReviewArgs? ReviewArgs { get; private set; }
 
-    public Visibility ReviewVisibility => ReviewArgs is not null ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ReviewVisibility =>
+        ReviewArgs is not null || _reviewInvalid ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>
     /// 显示与分组只认 TimeMs（Unix 毫秒）。SortUs 是服务端以 2023-01-01 为原点的相对排序序号，
@@ -1447,6 +1515,8 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
                     ShareSubtitle = "分享视频";
                     ShareCoverUrl = UrlOf(root, "cover_url");
                     ShareVideoId = ShareVideoIdOf(root);
+                    _shareAuthorName = Str(root, "content_name");
+                    _shareIsArticle = IsArticleShare(root);
                     break;
 
                 case 105:
@@ -1454,6 +1524,14 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
                     ShareSubtitle = "分享视频";
                     ShareCoverUrl = UrlOf(root, "cover_url");
                     ShareVideoId = ShareVideoIdOf(root);
+                    ShareCommentId = Str(root, "comment_id");
+                    if (ShareCommentId.Length == 0)
+                    {
+                        ShareCommentId = Str(root, "commentId");
+                    }
+
+                    _shareAuthorName = Str(root, "content_name");
+                    _shareIsArticle = IsArticleShare(root);
                     TryParseReview(root);
                     break;
 
@@ -1469,6 +1547,14 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
                         ShareSubtitle = "分享作品";
                         ShareCoverUrl = UrlOf(info, "cover_url");
                         ShareVideoId = ShareVideoIdOf(info);
+                        _shareIsArticle = IsArticleShare(info) || IsArticleShare(root);
+                        _shareAuthorName = Str(root, "content_name");
+                        if (_shareAuthorName.Length == 0
+                            && info.TryGetProperty("author", out JsonElement author)
+                            && author.ValueKind == JsonValueKind.Object)
+                        {
+                            _shareAuthorName = Str(author, "nickname");
+                        }
                     }
 
                     break;
@@ -1485,6 +1571,8 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
                     ShareSubtitle = "分享文章";
                     ShareCoverUrl = UrlOf(root, "cover_url");
                     ShareVideoId = ShareVideoIdOf(root);
+                    _shareAuthorName = Str(root, "content_name");
+                    _shareIsArticle = true;
                     break;
 
                 case 68:
@@ -2016,6 +2104,181 @@ public sealed partial class ChatMessageRow : INotifyPropertyChanged
             Str(root, "comment_secuid"));
     }
 
+    /// <summary>就地放回元数据（UI 线程）：不替换行对象，直接抬 OneWay 绑定，点击立刻可见。</summary>
+    internal void RevealShare()
+    {
+        if (!ShareRevealPending)
+        {
+            return;
+        }
+
+        ApplyShareAvailability(_shareState, _shareCommentFound, revealed: true, notify: false);
+        if (IsCommentShare)
+        {
+            EnsureShareCoverLoaded();
+            EnsureReviewImageLoaded();
+        }
+        else if (_shareBlocked)
+        {
+            EnsureShareCoverLoaded();
+        }
+
+        NotifyShareAvailability();
+    }
+
+    /// <summary>
+    /// 应用取数层回来的分享卡可用性（官网 openIM 对同一批卡片的处理）：
+    /// 8/77/110/168 被 filter_list 命中或 detail 判无效时整卡换成提示；
+    /// 105 评论卡保留卡片外壳——评论侧与视频侧各自按条件换成「当前评论不可见」「当前视频不可见」。
+    /// 建行时传 notify=false；取数回来在 UI 线程对已上屏的行调用时传 notify=true，就地刷新绑定。
+    /// </summary>
+    internal void ApplyShareAvailability(
+        ImShareCardState? state, bool? commentFound, bool revealed, bool notify = false)
+    {
+        if (Kind != ChatKind.Share)
+        {
+            return;
+        }
+
+        bool changed = _shareState != state
+            || _shareCommentFound != commentFound
+            || _shareRevealed != revealed;
+        _shareState = state;
+        _shareCommentFound = commentFound;
+        _shareRevealed = revealed;
+        if (IsCommentShare)
+        {
+            bool videoValid = state is null || state.Valid;
+            bool commentOk = commentFound != false;
+            bool videoInvalid = !videoValid;
+            bool reviewInvalid = !videoValid || !commentOk;
+            changed |= _shareVideoInvalid != videoInvalid || _reviewInvalid != reviewInvalid;
+            _shareVideoInvalid = videoInvalid;
+            _reviewInvalid = reviewInvalid;
+        }
+        else
+        {
+            bool blocked = state is { Valid: false };
+            changed |= _shareBlocked != blocked;
+            _shareBlocked = blocked;
+            string title = string.Empty;
+            string reason = string.Empty;
+            if (blocked)
+            {
+                _shareIsArticle |= state!.Article;
+                string typeWord = _shareIsArticle ? "作品" : "视频";
+                if (state.Filtered)
+                {
+                    title = typeWord + "无法查看";
+                    reason = FilteredShareReason(typeWord, _shareAuthorName, state.FilterReason);
+                }
+                else
+                {
+                    title = typeWord + DetailShareTip(state.DetailCode);
+                }
+            }
+
+            Visibility reasonVisibility =
+                reason.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            Visibility blockedVisibility =
+                blocked && !revealed ? Visibility.Visible : Visibility.Collapsed;
+            Visibility normalVisibility =
+                !blocked || revealed ? Visibility.Visible : Visibility.Collapsed;
+            changed |= ShareBlockedTitle != title
+                || ShareBlockedReason != reason
+                || ShareBlockedReasonVisibility != reasonVisibility
+                || ShareBlockedVisibility != blockedVisibility
+                || ShareVisibility != normalVisibility;
+            ShareBlockedTitle = title;
+            ShareBlockedReason = reason;
+            ShareBlockedReasonVisibility = reasonVisibility;
+            ShareBlockedVisibility = blockedVisibility;
+            ShareVisibility = normalVisibility;
+        }
+
+        if (notify && changed)
+        {
+            NotifyShareAvailability();
+        }
+    }
+
+    private void NotifyShareAvailability()
+    {
+        Notify(nameof(ShareRevealPending));
+        Notify(nameof(ShareClickable));
+        Notify(nameof(CanDownload));
+        Notify(nameof(ShareBlockedVisibility));
+        Notify(nameof(ShareBlockedTitle));
+        Notify(nameof(ShareBlockedReason));
+        Notify(nameof(ShareBlockedReasonVisibility));
+        Notify(nameof(ShareVisibility));
+        Notify(nameof(ReviewVisibility));
+        Notify(nameof(ReviewInvalidVisibility));
+        Notify(nameof(ReviewTextVisibility));
+        Notify(nameof(ReviewImageVisibility));
+        Notify(nameof(ShareTextVisibility));
+        Notify(nameof(ShareCoverVisibility));
+        Notify(nameof(ShareVideoInvalidVisibility));
+    }
+
+    /// <summary>官网 aQ 的 filter_list 原因文案（作者名取自消息正文的 content_name）。</summary>
+    private static string FilteredShareReason(string typeWord, string authorName, int reason)
+    {
+        string at = authorName.Length > 0 ? "@" + authorName : string.Empty;
+        return reason switch
+        {
+            1 or 2 => $"{typeWord}无法查看，请浏览其他精彩内容吧",
+            3 => $"{typeWord}暂时无法查看，请稍后重试",
+            4 => $"{typeWord}仅支持作者{at}的互关朋友可见，你暂时无法查看",
+            5 => $"作者{at}暂未公开{typeWord}，请浏览其他精彩{typeWord}吧",
+            6 => $"{typeWord}仅支持作者{at}的粉丝可见，你可以关注对方以查看{typeWord}",
+            7 => $"{typeWord}已被作者{at}删除，无法查看",
+            9 => $"{at}的日常作品已过期，去浏览其他{typeWord}吧",
+            10 => $"{typeWord}仅支持作者{at}指定的用户可见，你暂时无法查看",
+            _ => string.Empty,
+        };
+    }
+
+    /// <summary>官网 iT.M 对 detail.status 折算出的原因码对应的那半句提示。</summary>
+    private static string DetailShareTip(int code) => code switch
+    {
+        80 => "已删除，无法查看",
+        20 => "暂时无法查看，请稍后重试",
+        70 => "仅粉丝可见，你可以关注对方以查看",
+        50 => "仅互关朋友可见，你暂时无法查看",
+        60 => "暂未公开",
+        90 => "日常已过期",
+        100 => "仅指定用户可见，你暂时无法查看",
+        _ => "无法查看",
+    };
+
+    private static bool IsArticleShare(JsonElement root) =>
+        IntOf(root, "awemeType") == 163 || IntOf(root, "aweme_type") == 163;
+
+    private static int IntOf(JsonElement e, string name)
+    {
+        if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(name, out JsonElement v))
+        {
+            return 0;
+        }
+
+        if (v.ValueKind == JsonValueKind.Number)
+        {
+            if (v.TryGetInt32(out int i))
+            {
+                return i;
+            }
+
+            return v.TryGetInt64(out long l) ? (int)Math.Clamp(l, int.MinValue, int.MaxValue) : 0;
+        }
+
+        return v.ValueKind == JsonValueKind.String
+            && int.TryParse(v.GetString(), System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out int parsed)
+            ? parsed
+            : 0;
+    }
+
     private static string Str(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.String
             ? v.GetString() ?? string.Empty
@@ -2250,6 +2513,25 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     private readonly SemaphoreSlim _chatRenderGate = new(1, 1);
     private ChatContactDirectory _chatContacts = new();
     private readonly Dictionary<string, ImContact> _chatUsers = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 聊天分享卡可用性缓存（awemeId → 状态；60 秒内不重复查，与官网 openIM 的 60s 缓存同口径）。
+    /// 评论分享卡（105）另按「awemeId|commentId」记评论在不在。缓存跨会话保留，只在本号退出/重开时清。
+    /// </summary>
+    private readonly Dictionary<string, ShareCardStateCache> _shareCardStateCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CommentAvailabilityCache> _shareCommentCache = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _shareCardStateInFlight = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _shareCommentInFlight = new(StringComparer.Ordinal);
+    private bool _shareCardLookupRunning;
+    private bool _shareCardLookupDirty;
+    private const long ShareCardCacheTtlMs = 60_000;
+
+    /// <summary>点开过「不可用提示」、已放回消息元数据的分享卡（按消息 ServerId）。跨重铺/切会话保留，Reset 清空。</summary>
+    private readonly HashSet<long> _revealedBlockedShares = new();
+
+    private readonly record struct ShareCardStateCache(ImShareCardState? State, long AtMs);
+
+    private readonly record struct CommentAvailabilityCache(bool? Found, long AtMs);
 
     /// <summary>
     /// 正文 JSON 的后台解析缓存（server id → 已 Clone 的根元素）。Clone 出来的 JsonElement
@@ -3155,6 +3437,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             }
 
             MergeChatTimes();
+            KickShareCardLookups();
             // 这里不再抬 NotifyChatState：这一发只改了 _chatRenderStart，界面上没有一条绑定读它
             // （CanLoadOlder 只在代码里用）。整组 25 条 PropertyChanged 里有 ChatVisibility /
             // ChatPageVisibility 两条，MessagesPanel 收到会跑 ApplyDetachedMode 重摆一次
@@ -3838,6 +4121,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
                 _ = LoadChatUsersAsync(_chatMessages);
             }
 
+            KickShareCardLookups();
             App.Log($"MSG 休眠会话复用 · {ChatRows.Count} 行 · 剩余 {_chatRenderStart}");
             return;
         }
@@ -5016,6 +5300,13 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         _chatStreak = null;
         _chatOpen = false;
         _dormantChatId = string.Empty;
+        _shareCardStateCache.Clear();
+        _shareCommentCache.Clear();
+        _shareCardStateInFlight.Clear();
+        _shareCommentInFlight.Clear();
+        _revealedBlockedShares.Clear();
+        _shareCardLookupRunning = false;
+        _shareCardLookupDirty = false;
         _chatLoading = false;
         _loadingOlder = false;
         _chatRefreshing = false;
@@ -6857,6 +7148,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             }
 
             MergeChatTimes();   // 这一批新消息直接 Add，没走 AppendChatRow，自己补一次合并
+            KickShareCardLookups();
 
             // 空会话第一次来消息：把"还没有消息"那层空态收掉
             if (_chatStatus.Length > 0)
@@ -7531,6 +7823,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         string previousSender = index > 0 ? _chatMessages[index - 1].SenderUid : string.Empty;
         ChatRows.Add(CreateRow(message, group, previous, previousSender));
         MergeChatTimes();
+        KickShareCardLookups();
         return true;
     }
 
@@ -8259,6 +8552,8 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
     {
         ApplyPeerRead();   // 整表重铺会把「已读」章一起冲掉，按手上那个已读位补盖一次
         MergeChatTimes();
+        ApplyShareAvailabilityToRows();
+        KickShareCardLookups();
     }
 
     /// <summary>
@@ -8272,6 +8567,7 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         ChatRows.Add(CreateRow(message, group, previous, previousSender));
         MergeChatTimes();   // 新贴一条若与上一条同分钟，上一条那枚时间要让给这条
         ApplyPeerRead();   // 新贴一条，「已读」章要跟着挪到最后一条自己发的上面
+        KickShareCardLookups();
     }
 
     /// <summary>只重做第 at 格（占位换回执、撤回点开/收回）。续排照它上面那一格算，其余行一个都不碰。</summary>
@@ -8283,6 +8579,303 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         ChatRows[at] = CreateRow(message, group, previous, previousSender);
         MergeChatTimes();
         ApplyPeerRead();
+        KickShareCardLookups();
+    }
+
+    /// <summary>
+    /// 状态/评论查询回来后把结果就地刷到已经上屏的行（只抬 OneWay 绑定，不重建 ChatRows）。
+    /// 首屏历史还在 50ms 分批放行时网络结果才回来——走重建会被版本/起点校验丢弃，
+    /// 表现就是第一次进会话提示不出现、退出去重进才看到。
+    /// </summary>
+    private void ApplyShareAvailabilityToRows()
+    {
+        if (_chat is null)
+        {
+            return;
+        }
+
+        foreach (ChatMessageRow row in ChatRows)
+        {
+            if (row.Kind != ChatKind.Share || row.ShareVideoId.Length == 0)
+            {
+                continue;
+            }
+
+            bool hasInfo = false;
+            ImShareCardState? state = null;
+            if (_shareCardStateCache.TryGetValue(row.ShareVideoId, out ShareCardStateCache stateEntry))
+            {
+                state = stateEntry.State;
+                hasInfo = true;
+            }
+
+            bool? commentFound = null;
+            if (row.IsCommentShare && row.ShareCommentId.Length > 0)
+            {
+                string key = row.ShareVideoId + "|" + row.ShareCommentId;
+                if (_shareCommentCache.TryGetValue(key, out CommentAvailabilityCache commentEntry))
+                {
+                    commentFound = commentEntry.Found;
+                    hasInfo = true;
+                }
+            }
+
+            if (!hasInfo)
+            {
+                continue;
+            }
+
+            row.ApplyShareAvailability(
+                state, commentFound, _revealedBlockedShares.Contains(row.ServerId), notify: true);
+        }
+    }
+
+    /// <summary>点一下失效分享卡的提示/卡片：先把正文自带的元数据放出来，再点一次才进详情（进去照旧）。</summary>
+    public void RevealShareMetadata(ChatMessageRow row)
+    {
+        if (row.ServerId <= 0 || !row.ShareRevealPending)
+        {
+            return;
+        }
+
+        if (_revealedBlockedShares.Add(row.ServerId))
+        {
+            App.Log($"MSG 分享卡恢复元数据 · {row.ServerId}");
+            row.RevealShare();   // 就地改行对象并抬 OneWay 绑定，不靠 ChatRows Replace 刷 UI
+        }
+    }
+
+    private static bool ShareCacheFresh(long atMs) =>
+        atMs > 0 && Environment.TickCount64 - atMs < ShareCardCacheTtlMs;
+
+    /// <summary>
+    /// 行集合变化后叫一声：扫一遍当前 ChatRows 里的分享卡，缺状态的丢给取数层批量查
+    /// （官网 openIM 打开会话时也是按会话 short id 批量查 multi/aweme/detail + 逐条查评论）。
+    /// 同一会话同一 id 在飞/60 秒内不重复发；状态回来会重建行对象（RenderEquals 只换变化的行）。
+    /// </summary>
+    private void KickShareCardLookups()
+    {
+        if (_chat is not { } chat || _chatSession is not { } session)
+        {
+            return;
+        }
+
+        if (_shareCardLookupRunning)
+        {
+            _shareCardLookupDirty = true;
+            return;
+        }
+
+        var stateIds = new List<string>();
+        var commentChecks = new List<(string AwemeId, string CommentId)>();
+        var seenStates = new HashSet<string>(StringComparer.Ordinal);
+        var seenComments = new HashSet<string>(StringComparer.Ordinal);
+        foreach (ChatMessageRow row in ChatRows)
+        {
+            if (row.Kind != ChatKind.Share || row.ShareVideoId.Length == 0)
+            {
+                continue;
+            }
+
+            string awemeId = row.ShareVideoId;
+            if (seenStates.Add(awemeId))
+            {
+                bool fresh = _shareCardStateCache.TryGetValue(awemeId, out ShareCardStateCache entry)
+                    && ShareCacheFresh(entry.AtMs);
+                if (!fresh && _shareCardStateInFlight.Add(chat.Id + "|" + awemeId))
+                {
+                    stateIds.Add(awemeId);
+                }
+            }
+
+            if (row.IsCommentShare && row.ShareCommentId.Length > 0)
+            {
+                string commentKey = awemeId + "|" + row.ShareCommentId;
+                if (seenComments.Add(commentKey))
+                {
+                    bool fresh = _shareCommentCache.TryGetValue(commentKey, out CommentAvailabilityCache entry)
+                        && ShareCacheFresh(entry.AtMs);
+                    if (!fresh && _shareCommentInFlight.Add(chat.Id + "|" + commentKey))
+                    {
+                        commentChecks.Add((awemeId, row.ShareCommentId));
+                    }
+                }
+            }
+        }
+
+        if (stateIds.Count == 0 && commentChecks.Count == 0)
+        {
+            return;
+        }
+
+        _shareCardLookupRunning = true;
+        _ = RunShareCardLookupsAsync(chat, session, stateIds, commentChecks);
+    }
+
+    private async Task RunShareCardLookupsAsync(
+        ImConversation chat, ChatSessionScope session,
+        List<string> stateIds, List<(string AwemeId, string CommentId)> commentChecks)
+    {
+        int version = session.Version;
+        string shortId = chat.ShortId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        try
+        {
+            Task<IReadOnlyList<ImShareCardState>> statesTask = stateIds.Count > 0
+                ? Task.Run(() => Douyin.Feed.ImShareCardStatesAsync(shortId, stateIds, session.Token), session.Token)
+                : Task.FromResult<IReadOnlyList<ImShareCardState>>([]);
+
+            // 先吃视频详情状态并立刻刷屏，不等评论核对——评论一发发排队很慢（尤其 105 多的会话），
+            // 等它会把整批「视频无法查看」拖到几秒后甚至换会话后才出现。
+            IReadOnlyList<ImShareCardState> states = await statesTask;
+            if (!ChatSessionCurrent(version, chat.Id))
+            {
+                return;
+            }
+
+            long now = Environment.TickCount64;
+            var byId = new Dictionary<string, ImShareCardState>(StringComparer.Ordinal);
+            foreach (ImShareCardState state in states)
+            {
+                byId[state.AwemeId] = state;
+            }
+
+            bool changed = false;
+            foreach (string id in stateIds)
+            {
+                if (!byId.TryGetValue(id, out ImShareCardState? state))
+                {
+                    // 这一条没回/这一批失败：保留旧状态，只刷新尝试时间，别把卡片打回原样
+                    ImShareCardState? old = _shareCardStateCache.TryGetValue(id, out ShareCardStateCache prev) ? prev.State : null;
+                    _shareCardStateCache[id] = new ShareCardStateCache(old, now);
+                    continue;
+                }
+
+                if (!_shareCardStateCache.TryGetValue(id, out ShareCardStateCache oldEntry)
+                    || !Equals(oldEntry.State, state))
+                {
+                    changed = true;
+                }
+
+                _shareCardStateCache[id] = new ShareCardStateCache(state, now);
+            }
+
+            if (stateIds.Count > 0)
+            {
+                App.Log($"MSG 分享卡状态到账 · {chat.Title} · {states.Count}/{stateIds.Count} 条"
+                    + (changed ? " · 就地刷新" : string.Empty));
+            }
+
+            if (changed)
+            {
+                ApplyShareAvailabilityToRows();
+            }
+
+            if (commentChecks.Count == 0 || !ChatSessionCurrent(version, chat.Id))
+            {
+                return;
+            }
+
+            var commentTasks = new List<Task<(string AwemeId, string CommentId, bool? Found)>>(commentChecks.Count);
+            foreach ((string awemeId, string commentId) in commentChecks)
+            {
+                string aweme = awemeId;
+                string cid = commentId;
+                commentTasks.Add(Task.Run(async () =>
+                {
+                    try
+                    {
+                        bool? found = await Douyin.Feed.ImCommentShareAvailableAsync(aweme, cid, session.Token);
+                        return (aweme, cid, found);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch
+                    {
+                        return (aweme, cid, (bool?)null);
+                    }
+                }, session.Token));
+            }
+
+            // 评论核对谁先回来先刷谁，别让最慢的一条卡住整批。
+            var pending = new List<Task<(string AwemeId, string CommentId, bool? Found)>>(commentTasks);
+            while (pending.Count > 0)
+            {
+                Task<(string AwemeId, string CommentId, bool? Found)> done = await Task.WhenAny(pending);
+                pending.Remove(done);
+                (string awemeId, string commentId, bool? found) = await done;
+                if (!ChatSessionCurrent(version, chat.Id))
+                {
+                    return;
+                }
+
+                long stamp = Environment.TickCount64;
+                string key = awemeId + "|" + commentId;
+                bool commentChanged = false;
+                if (found is bool ok)
+                {
+                    if (!_shareCommentCache.TryGetValue(key, out CommentAvailabilityCache oldEntry)
+                        || oldEntry.Found != ok)
+                    {
+                        commentChanged = true;
+                    }
+
+                    _shareCommentCache[key] = new CommentAvailabilityCache(ok, stamp);
+                }
+                else
+                {
+                    bool? keep = _shareCommentCache.TryGetValue(key, out CommentAvailabilityCache oldEntry)
+                        ? oldEntry.Found
+                        : null;
+                    _shareCommentCache[key] = new CommentAvailabilityCache(keep, stamp);
+                }
+
+                if (commentChanged)
+                {
+                    ApplyShareAvailabilityToRows();
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            App.Log("MSG 分享卡状态查询失败 · " + ex.Message);
+            long now = Environment.TickCount64;
+            foreach (string id in stateIds)
+            {
+                ImShareCardState? old = _shareCardStateCache.TryGetValue(id, out ShareCardStateCache prev) ? prev.State : null;
+                _shareCardStateCache[id] = new ShareCardStateCache(old, now);
+            }
+
+            foreach ((string awemeId, string commentId) in commentChecks)
+            {
+                string key = awemeId + "|" + commentId;
+                bool? keep = _shareCommentCache.TryGetValue(key, out CommentAvailabilityCache old) ? old.Found : null;
+                _shareCommentCache[key] = new CommentAvailabilityCache(keep, now);
+            }
+        }
+        finally
+        {
+            foreach (string id in stateIds)
+            {
+                _shareCardStateInFlight.Remove(chat.Id + "|" + id);
+            }
+
+            foreach ((string awemeId, string commentId) in commentChecks)
+            {
+                _shareCommentInFlight.Remove(chat.Id + "|" + awemeId + "|" + commentId);
+            }
+
+            _shareCardLookupRunning = false;
+            if (_shareCardLookupDirty)
+            {
+                _shareCardLookupDirty = false;
+                KickShareCardLookups();
+            }
+        }
     }
 
     /// <summary>按条件找第几格（ObservableCollection 没有 List.FindIndex，自己走一遍）。</summary>
@@ -8356,6 +8949,24 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             }
         }
 
+        var shareStates = new Dictionary<string, ImShareCardState>(StringComparer.Ordinal);
+        foreach ((string id, ShareCardStateCache entry) in _shareCardStateCache)
+        {
+            if (entry.State is { } state)
+            {
+                shareStates[id] = state;
+            }
+        }
+
+        var shareComments = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach ((string key, CommentAvailabilityCache entry) in _shareCommentCache)
+        {
+            if (entry.Found is bool found)
+            {
+                shareComments[key] = found;
+            }
+        }
+
         return new ChatRowBuildContext(
             chat,
             new Dictionary<string, ImContact>(_chatUsers, StringComparer.Ordinal),
@@ -8366,7 +8977,10 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
             new HashSet<long>(_selectedIds),
             new Dictionary<long, ImageSource>(_localPhotos),
             FindStickerByAddress,
-            _chatSession?.Images ?? ChatImageQueue.Shared);
+            _chatSession?.Images ?? ChatImageQueue.Shared,
+            shareStates,
+            shareComments,
+            new HashSet<long>(_revealedBlockedShares));
     }
 
     private sealed record ChatRowBuildContext(
@@ -8379,7 +8993,10 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         IReadOnlySet<long> SelectedIds,
         IReadOnlyDictionary<long, ImageSource> LocalPhotos,
         Func<string, string, ImSticker?> FindSticker,
-        ChatImageQueue ImageQueue);
+        ChatImageQueue ImageQueue,
+        IReadOnlyDictionary<string, ImShareCardState> ShareStates,
+        IReadOnlyDictionary<string, bool> ShareComments,
+        IReadOnlySet<long> RevealedShares);
 
     private ChatMessageRow CreateRow(
         ChatRowBuildContext context,
@@ -8431,6 +9048,21 @@ public sealed partial class MessagesViewModel : INotifyPropertyChanged
         // 增量补一行（AppendChatRow / ReplaceChatRow）也走这里——只在重建末尾刷一遍会漏掉刚进来的那条。
         created.SetSelectMode(context.Selecting);
         created.SetSelected(context.Selecting && context.SelectedIds.Contains(created.ServerId));
+
+        ImShareCardState? shareState = null;
+        if (created.ShareVideoId.Length > 0)
+        {
+            context.ShareStates.TryGetValue(created.ShareVideoId, out shareState);
+        }
+
+        bool? commentFound = null;
+        if (created.IsCommentShare && created.ShareVideoId.Length > 0 && created.ShareCommentId.Length > 0
+            && context.ShareComments.TryGetValue(created.ShareVideoId + "|" + created.ShareCommentId, out bool cf))
+        {
+            commentFound = cf;
+        }
+
+        created.ApplyShareAvailability(shareState, commentFound, context.RevealedShares.Contains(created.ServerId));
         return created;
     }
 

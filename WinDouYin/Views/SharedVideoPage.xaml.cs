@@ -14,8 +14,13 @@ namespace WinDouYin.Views;
 
 public sealed record SharedReviewArgs(string Text, string Author, string CommentId, string ImageUrl = "", string AuthorSecUid = "");
 
-/// <summary>消息上下文里的一条分享视频：详情页的上一/下一列表按它走（ReviewArgs 只对 105 评论分享卡非空）。</summary>
-public sealed record SharedVideoRef(string VideoId, SharedReviewArgs? ReviewArgs);
+/// <summary>
+/// 消息上下文里的一条分享视频：详情页的上一/下一列表按它走（ReviewArgs 只对 105 评论分享卡非空）。
+/// Title/Cover/Author 是消息正文自带的元数据兜底，本地已保存的旧账缺字段时拼 VideoEntry 用。
+/// </summary>
+public sealed record SharedVideoRef(
+    string VideoId, SharedReviewArgs? ReviewArgs,
+    string Title = "", string Cover = "", string Author = "");
 
 public sealed record SharedVideoArgs(
     VideoEntry Video, SharedReviewArgs? Review = null, IReadOnlyList<SharedVideoRef>? Context = null)
@@ -71,11 +76,15 @@ public sealed record SharedVideoArgs(
     /// 见 <c>TryOpenMixPanel</c>）。普通入口 false，评论那套开合逻辑照旧。
     /// </summary>
     public bool AutoOpenMix { get; init; }
+
+    /// <summary>来源会话 ID（消息分享卡入口带进来）；上下文上一/下一靠它查本地自动保存的副本。</summary>
+    public string ConversationId { get; init; } = string.Empty;
 }
 
 /// <summary>面板向宿主请求打开分享卡时携带的数据；Context 是当前会话里已加载的分享视频顺序。</summary>
 public sealed record ShareOpenEventArgs(
-    string VideoId, SharedReviewArgs? ReviewArgs = null, IReadOnlyList<SharedVideoRef>? Context = null);
+    string VideoId, SharedReviewArgs? ReviewArgs = null, IReadOnlyList<SharedVideoRef>? Context = null,
+    string ConversationId = "");
 
 /// <summary>
 /// 聊天分享卡的视频详情页：双页轮换直接用标准 <see cref="VideoPage"/>（和推荐页同一种舞台），
@@ -120,6 +129,7 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
     private readonly List<SharedVideoRef> _context = [];
     private readonly Dictionary<string, VideoEntry> _cache = new(StringComparer.Ordinal);
+    private string _conversationId = string.Empty;
 
     private SharedVideoArgs _args = new(VideoEntry.Empty);
     private int _index;
@@ -341,6 +351,7 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
         _switching = false;
         _openCommentsAttempts = 0;
+        _conversationId = args.ConversationId;
         Args = args;
 
         // 作者作品二级页：这一趟的播放列表按该作者的作品走（普通入口是空串，后面一切照旧）
@@ -368,13 +379,15 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
         }
         else
         {
-            _context.Add(new SharedVideoRef(args.Video.Id, args.Review));
+            _context.Add(new SharedVideoRef(
+                args.Video.Id, args.Review, args.Video.Desc, args.Video.Cover, args.Video.Author));
         }
 
         _index = _context.FindIndex(r => string.Equals(r.VideoId, args.Video.Id, StringComparison.Ordinal));
         if (_index < 0)
         {
-            _context.Insert(0, new SharedVideoRef(args.Video.Id, args.Review));
+            _context.Insert(0, new SharedVideoRef(
+                args.Video.Id, args.Review, args.Video.Desc, args.Video.Cover, args.Video.Author));
             _index = 0;
         }
 
@@ -1005,6 +1018,7 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
                 // 作者身份要跟着走：作者作品二级页里换条只是换视频，播放列表还是这个人的
                 AuthorSecUid = _authorSecUid,
+                ConversationId = _conversationId,
             };
             ReportHistory(video);
             sliding = StartSwitch(direction);
@@ -1037,11 +1051,22 @@ public sealed partial class SharedVideoPage : Page, INotifyPropertyChanged
 
         try
         {
-            (VideoCard? card, bool takenDown) =
-                await Task.Run(() => Douyin.Feed.VideoDetailProbeAsync(id, CancellationToken.None));
-            VideoEntry video = takenDown || card is null
-                ? VideoEntry.TakenDown(id)
-                : VideoEntry.From(card);
+            SharedVideoRef? reference = null;
+            foreach (SharedVideoRef item in _context)
+            {
+                if (string.Equals(item.VideoId, id, StringComparison.Ordinal))
+                {
+                    reference = item;
+                    break;
+                }
+            }
+
+            VideoEntry video = await ShareVideoResolver.ResolveAsync(
+                _conversationId, id,
+                reference?.Title ?? string.Empty,
+                reference?.Cover ?? string.Empty,
+                reference?.Author ?? string.Empty,
+                CancellationToken.None);
             _cache[id] = video;
             return video;
         }

@@ -1228,7 +1228,32 @@ public sealed partial class MessagesPanel : UserControl
 
     private void OnShareClick(object sender, RoutedEventArgs e)
     {
-        if (sender is not FrameworkElement { Tag: string id } || id.Length == 0)
+        string id;
+        if (sender is FrameworkElement { Tag: ChatMessageRow shareRow })
+        {
+            if (shareRow.ShareRevealPending)
+            {
+                Messages.RevealShareMetadata(shareRow);
+                return;
+            }
+
+            if (!shareRow.ShareClickable)
+            {
+                return;
+            }
+
+            id = shareRow.ShareVideoId;
+        }
+        else if (sender is FrameworkElement { Tag: string text })
+        {
+            id = text;
+        }
+        else
+        {
+            return;
+        }
+
+        if (id.Length == 0)
         {
             return;
         }
@@ -1245,14 +1270,16 @@ public sealed partial class MessagesPanel : UserControl
                 continue;
             }
 
-            context.Add(new SharedVideoRef(row.ShareVideoId, row.ReviewArgs));
+            context.Add(new SharedVideoRef(
+                row.ShareVideoId, row.ReviewArgs, row.ShareTitle, row.ShareCoverUrl, row.ShareAuthorName));
             if (row.ShareVideoId == id)
             {
                 review = row.ReviewArgs;
             }
         }
 
-        ShareOpenRequested?.Invoke(this, new ShareOpenEventArgs(id, review, context));
+        ShareOpenRequested?.Invoke(this, new ShareOpenEventArgs(
+            id, review, context, Messages.CurrentChatConversationId));
     }
 
     /// <summary>点聊天记录卡（136）：把这张卡交回 ViewModel 换那一串分片、解密、拼回那一批消息，

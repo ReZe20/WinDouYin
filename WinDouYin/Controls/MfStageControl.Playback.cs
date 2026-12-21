@@ -225,6 +225,25 @@ public sealed partial class MfStageControl
         _ = LoadAsync(url);
     }
 
+    /// <summary>本地已保存文件（绝对路径或 file: URL）返回可读的本地路径；网络地址/图文伪协议返回 null。</summary>
+    private static string? LocalMediaPathOf(string url)
+    {
+        if (url.Length == 0)
+        {
+            return null;
+        }
+
+        if (url.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+        {
+            return Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
+                && uri.IsFile && File.Exists(uri.LocalPath)
+                    ? uri.LocalPath
+                    : null;
+        }
+
+        return Path.IsPathRooted(url) && File.Exists(url) ? url : null;
+    }
+
     /// <summary>
     /// 日志里的地址标识：query 里只挑 video_id 出来，别把带签名的整条地址落盘。
     /// 一条视频一个页面，每页都以 host+path 开头，没有这个 id 日志里就分不出是哪一条。
@@ -329,9 +348,29 @@ public sealed partial class MfStageControl
         // StagePlayer.Open 的 mpv 分支只用 url，产出的 media/stream 全被丢弃——等于每条
         // 视频下两份，做完的缓冲只能等收尸，换台时内存大幅来回晃（586~704MB）。
         bool ownFetch = _player.Software;
+        string? localFile = LocalMediaPathOf(url);
+        string loadKind = "分段流";
         if (ownFetch)
         {
-            MfLog.Write("load: mpv 直通 · 跳过 MF 装载链");
+            loadKind = localFile is not null ? "本地文件 · native 直读" : "mpv 直连";
+            MfLog.Write("load: " + loadKind + " · 跳过 MF 装载链");
+        }
+        else if (localFile is not null)
+        {
+            loadKind = "本地文件";
+            try
+            {
+                media = MediaSource.CreateFromUri(new Uri(localFile));
+            }
+            catch (Exception ex)
+            {
+                if (version == _loadVersion)
+                {
+                    OnError("本地文件装载失败：" + ex.Message);
+                }
+
+                return;
+            }
         }
         else
         {
@@ -373,6 +412,7 @@ public sealed partial class MfStageControl
 
                     tempPath = await HttpRangeStream.DownloadToTempFileAsync(url);
                     media = MediaSource.CreateFromUri(new Uri(tempPath));
+                    loadKind = "整段落地";
                 }
                 catch (Exception fileFailure)
                 {
@@ -437,7 +477,7 @@ public sealed partial class MfStageControl
         _stream = stream;
         _tempPath = tempPath;
         _stayPaused = stayPaused;   // 暂停着换的档：交给 Playing 那一档收尾（位置跳完再停画面）
-        MfLog.Write($"{RoleTag()} load: 源就绪 {Environment.TickCount64 - loadStarted}ms · {(ownFetch ? "mpv 直连" : tempPath is null ? "分段流" : "整段落地")} · {UrlStub(url)}");
+        MfLog.Write($"{RoleTag()} load: 源就绪 {Environment.TickCount64 - loadStarted}ms · {loadKind} · {UrlStub(url)}");
         MfLog.Write($"{RoleTag()} app: Play " + UrlStub(url));
         // 软解档：MF 实验后端要复用这条已 PrimeAsync 的 Range 流（自己发 http 会 403），
         // Range 失败时的整段落地文件则作为本地兜底地址；libVLC 两条都不用，仍吃原 url。

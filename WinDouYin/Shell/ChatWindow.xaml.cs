@@ -51,7 +51,7 @@ internal sealed partial class ChatWindow : Window
 
     /// <summary>分享卡：经导航信箱转给主程序，在它的 ContentFrame 里开视频页。</summary>
     private void OnShareOpenRequested(object? sender, ShareOpenEventArgs e) =>
-        NavRelayService.RequestVideo(e.VideoId, e.ReviewArgs, e.Context);
+        NavRelayService.RequestVideo(e.VideoId, e.ReviewArgs, e.Context, e.ConversationId);
 
     /// <summary>群成员主页：经导航信箱转给主程序，在它的 ContentFrame 里开用户页。</summary>
     private void OnGroupMemberOpenRequested(object? sender, MessagesPanel.GroupMemberOpenEventArgs e) =>

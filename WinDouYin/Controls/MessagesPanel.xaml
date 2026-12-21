@@ -60,6 +60,16 @@
             <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
         </Style>
 
+        <!-- 失效分享卡的提示文字：可点，第一下先把正文自带的元数据放出来。 -->
+        <Style x:Key="ChatBlockedShareStyle"
+               TargetType="Button"
+               BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+        </Style>
+
         <!-- 引用块：就一颗 Subtle 按钮（悬停/按下/焦点框都交系统），不加自造底色与内边距。 -->
         <Style x:Key="ChatQuoteStyle"
                TargetType="Button"
@@ -895,24 +905,29 @@
 
         <DataTemplate x:Key="ChatShareBodyTemplate" x:DataType="vm:ChatMessageRow">
             <StackPanel Spacing="4">
-                <Button Visibility="{x:Bind ShareVisibility}"
+                <Button Visibility="{x:Bind ShareVisibility, Mode=OneWay}"
                         Style="{StaticResource ChatCardStyle}"
                         HorizontalAlignment="{x:Bind AttachmentAlign}"
                         MaxWidth="240"
-                        Tag="{x:Bind ShareVideoId}"
+                        Tag="{x:Bind}"
                         Click="OnShareClick">
                     <StackPanel Spacing="8">
-                        <StackPanel Visibility="{x:Bind ReviewVisibility}"
+                        <StackPanel Visibility="{x:Bind ReviewVisibility, Mode=OneWay}"
                                     Spacing="6">
                             <TextBlock Text="{x:Bind ReviewAuthor}"
                                        Style="{StaticResource CaptionTextBlockStyle}"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <RichTextBlock controls:EmojiText.Text="{x:Bind ReviewText}"
+                            <TextBlock Text="当前评论不可见"
+                                       Visibility="{x:Bind ReviewInvalidVisibility, Mode=OneWay}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <RichTextBlock Visibility="{x:Bind ReviewTextVisibility, Mode=OneWay}"
+                                           controls:EmojiText.Text="{x:Bind ReviewText}"
                                            controls:EmojiText.BaselineOffset="4"
                                            TextWrapping="Wrap"
                                            IsTextSelectionEnabled="False"
                                            Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                            <Border Visibility="{x:Bind ReviewImageVisibility}"
+                            <Border Visibility="{x:Bind ReviewImageVisibility, Mode=OneWay}"
                                     CornerRadius="{ThemeResource ControlCornerRadius}"
                                     HorizontalAlignment="Left">
                                 <Image Source="{x:Bind ReviewImage, Mode=OneWay}"
@@ -926,13 +941,20 @@
                         </StackPanel>
                         <Border Height="1"
                                 Background="{ThemeResource DividerStrokeColorDefaultBrush}"
-                                Visibility="{x:Bind ReviewVisibility}" />
+                                Visibility="{x:Bind ReviewVisibility, Mode=OneWay}" />
                         <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="2"
+                            <TextBlock Grid.ColumnSpan="2"
+                                       Text="当前视频不可见"
+                                       Visibility="{x:Bind ShareVideoInvalidVisibility, Mode=OneWay}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       VerticalAlignment="Center"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <StackPanel Visibility="{x:Bind ShareTextVisibility, Mode=OneWay}"
+                                        Spacing="2"
                                         VerticalAlignment="Center">
                                 <RichTextBlock controls:EmojiText.Text="{x:Bind ShareTitle}"
                                                controls:EmojiText.BaselineOffset="4"
@@ -945,6 +967,7 @@
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                             <Border Grid.Column="1"
+                                    Visibility="{x:Bind ShareCoverVisibility, Mode=OneWay}"
                                     Width="56"
                                     Height="56"
                                     VerticalAlignment="Center"
@@ -956,6 +979,23 @@
                                        Stretch="UniformToFill" />
                             </Border>
                         </Grid>
+                    </StackPanel>
+                </Button>
+                <Button Visibility="{x:Bind ShareBlockedVisibility, Mode=OneWay}"
+                        Style="{StaticResource ChatBlockedShareStyle}"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}"
+                        MaxWidth="240"
+                        Tag="{x:Bind}"
+                        Click="OnShareClick">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="{x:Bind ShareBlockedTitle, Mode=OneWay}"
+                                   TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        <TextBlock Text="{x:Bind ShareBlockedReason, Mode=OneWay}"
+                                   Visibility="{x:Bind ShareBlockedReasonVisibility, Mode=OneWay}"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                 </Button>
                 <Border Style="{StaticResource ChatBodyCardStyle}"

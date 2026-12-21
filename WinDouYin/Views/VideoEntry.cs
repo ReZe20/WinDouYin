@@ -1,4 +1,5 @@
 using WinDouYin.Contracts;
+using WinDouYin.Models;
 
 namespace WinDouYin.Views;
 
@@ -136,4 +137,27 @@ public sealed record VideoEntry(
     public static VideoEntry TakenDown(string id) => new(
         id, string.Empty, string.Empty, 0, 0, string.Empty, "这条视频已下架或不存在，无法播放",
         string.Empty, string.Empty, 0, 0, 0, 0, VideoQualitySet.Empty);
+
+    /// <summary>
+    /// 自动保存到本机的那一份：Source 直接指向本地文件，Qualities 留空让舞台直接播 Source；
+    /// 元数据优先用保存时落账的详情快照，旧账缺字段时用消息正文里的标题/封面/作者兜底。
+    /// </summary>
+    public static VideoEntry FromSaved(
+        SavedShareVideo saved, string fallbackTitle = "", string fallbackCover = "", string fallbackAuthor = "")
+    {
+        string title = saved.Title.Length > 0 ? saved.Title : fallbackTitle;
+        string desc = saved.Desc.Length > 0 ? saved.Desc : title;
+        string cover = saved.Cover.Length > 0 ? saved.Cover : fallbackCover;
+        string author = saved.Author.Length > 0 ? saved.Author : fallbackAuthor;
+        return new VideoEntry(
+            saved.VideoId, saved.FilePath, cover, saved.Width, saved.Height,
+            author, desc, saved.Avatar,
+            saved.CreateTime > 0 ? RelativeTime.Format(saved.CreateTime) : string.Empty,
+            saved.Digg, saved.Comment, saved.Collect, saved.Share,
+            VideoQualitySet.Empty,
+            AuthorId: saved.AuthorId,
+            AuthorSecUid: saved.SecUid,
+            Kind: saved.Kind,
+            DurationMs: saved.DurationMs);
+    }
 }

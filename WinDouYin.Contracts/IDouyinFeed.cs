@@ -345,6 +345,21 @@ public interface IDouyinFeed
 
         Task<ImMessagePage> ImMessagesAsync(ImConversation conversation, long beforeSortUs, CancellationToken ct);
 
+        /// <summary>
+        /// 聊天分享卡可用性（读）：按会话 short id 批量查 <c>multi/aweme/detail</c>
+        /// （<c>origin_type=chat&amp;request_source=3</c>），filter_list / detail.status 折成同一套原因码。
+        /// 失败回空表（调用方按“还没判出来”处理，卡片照旧画）。
+        /// </summary>
+        Task<IReadOnlyList<ImShareCardState>> ImShareCardStatesAsync(
+            string conversationShortId, IReadOnlyList<string> awemeIds, CancellationToken ct);
+
+        /// <summary>
+        /// 聊天 105 评论分享卡：这条评论在我这一侧还看得见吗（读）。走官方
+        /// <c>comment/list?count=1&amp;insert_ids=&lt;cid&gt;</c>，回包 comments 里有 cid
+        /// 或 reply_comment[] 里有 cid 就算在；请求失败/报文异常回 null（别误判成不可见）。
+        /// </summary>
+        Task<bool?> ImCommentShareAvailableAsync(string awemeId, string commentId, CancellationToken ct);
+
     /// <summary>
     /// 本进程已经见过的该会话最近消息（init、推送、最近网络页）。只用于打开会话时先把首屏拼对，
     /// 不作为翻页事实源；返回按服务端排序升序的快照。

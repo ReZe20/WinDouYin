@@ -498,7 +498,7 @@ public sealed partial class MainWindow : Window
             if (req is null) return;
             if (NavRelayService.IsVideo(req))
             {
-                OnShareOpenRequested(null, new WinDouYin.Views.ShareOpenEventArgs(req.VideoId, req.ReviewArgs, req.Context));
+                OnShareOpenRequested(null, new WinDouYin.Views.ShareOpenEventArgs(req.VideoId, req.ReviewArgs, req.Context, req.ConversationId));
             }
             else if (NavRelayService.IsSettings(req))
             {
@@ -2437,37 +2437,23 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            (WinDouYin.Contracts.VideoCard? card, bool takenDown) = await Task.Run(() => Douyin.Feed.VideoDetailProbeAsync(e.VideoId, CancellationToken.None));
-            if (takenDown)
-            {
-                // 下架/不存在：multi/aweme/detail 只回一个空数组。进详情页照样能看来源评论，视频位置放占位。
-                CloseMessagesPane();
-                if (!ContentFrame.Navigate(
-                        typeof(SharedVideoPage),
-                        new SharedVideoArgs(VideoEntry.TakenDown(e.VideoId), e.ReviewArgs, e.Context)
-                        {
-                            // 消息分享卡进门默认展开评论；用户手动关过一次后，这个默认会被记忆覆盖。
-                            OpenComments = true,
-                        }))
-                {
-                    await ShowShareErrorAsync("主窗口没能导航到视频页");
-                }
-
-                return;
-            }
-
-            if (card is null)
-            {
-                await ShowShareErrorAsync("详情接口没取到这条视频（id=" + e.VideoId + ")");
-                return;
-            }
-
+            // 消息正文自带的那份元数据：本地旧账缺封面/作者时兜底拼 VideoEntry。
+            SharedVideoRef? clicked = e.Context?.FirstOrDefault(
+                r => string.Equals(r.VideoId, e.VideoId, StringComparison.Ordinal));
+            VideoEntry video = await ShareVideoResolver.ResolveAsync(
+                e.ConversationId, e.VideoId,
+                clicked?.Title ?? string.Empty,
+                clicked?.Cover ?? string.Empty,
+                clicked?.Author ?? string.Empty,
+                CancellationToken.None);
             CloseMessagesPane();
             if (!ContentFrame.Navigate(
                     typeof(SharedVideoPage),
-                    new SharedVideoArgs(VideoEntry.From(card!), e.ReviewArgs, e.Context)
+                    new SharedVideoArgs(video, e.ReviewArgs, e.Context)
                     {
-                        // 同上：分享卡默认展开，手动选择优先。
+                        ConversationId = e.ConversationId,
+
+                        // 消息分享卡进门默认展开评论；用户手动关过一次后，这个默认会被记忆覆盖。
                         OpenComments = true,
                     }))
             {
