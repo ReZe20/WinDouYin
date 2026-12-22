@@ -164,6 +164,8 @@ public class AppSettings
     /// </summary>
     public bool StandbyPreload { get; set; } = true;
 
+    public bool HighPerformancePlayback { get; set; }
+
     /// <summary>
     /// 页面预读取：启动、登录、切号之后，在后台把哪几类的第一页先取回来（消费方 <c>PagePrefetch</c>）。
     /// <see cref="StartupPage"/> 那一页整页跳过——它一进场自己就会取。存的是一串"页/分类"组合键
@@ -308,7 +310,7 @@ public class AppSettings
     public string PlaylistEdgeMode { get; set; } = PlaylistEdgeModes.DefaultTag;
 
     /// <summary>
-    /// 磁盘缓存总开关：① 看过的视频分块落到本机（上限 512MB、低 IO 优先级、写限速）；
+    /// 磁盘缓存总开关：① 看过的视频分块落到本机（原生 256 MiB，MF 512 MiB）；
     /// ② 取回但没看过的新视频与评论首页落盘，供冷启动垫底/秒开评论。
     /// 关掉后这两类都不再读写磁盘，已有缓存留着不删。
     /// </summary>

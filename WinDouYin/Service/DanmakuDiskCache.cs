@@ -64,7 +64,7 @@ internal static class DanmakuDiskCache
         try
         {
             Directory.CreateDirectory(Dir);
-            var entry = new Entry(Environment.TickCount64, page.NextStartMs, [.. page.Items]);
+            var entry = new Entry(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), page.NextStartMs, [.. page.Items]);
             File.WriteAllText(PathFor(id), JsonSerializer.Serialize(entry, DanmakuDiskJsonContext.Default.Entry));
         }
         catch (Exception)
@@ -90,7 +90,8 @@ internal static class DanmakuDiskCache
             }
 
             Entry? e = JsonSerializer.Deserialize(File.ReadAllText(path), DanmakuDiskJsonContext.Default.Entry);
-            if (e is null || e.Items.Length == 0 || Environment.TickCount64 - e.StoredAtMs > TtlMs)
+            if (e is null || e.Items.Length == 0 ||
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - e.StoredAtMs is < 0 or > TtlMs)
             {
                 return null;
             }

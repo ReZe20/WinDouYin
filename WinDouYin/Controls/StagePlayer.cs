@@ -6,6 +6,10 @@ using Microsoft.UI.Dispatching;
 using WinDouYin.Contracts;
 using WinDouYin.Service;
 
+#if HAS_UNO
+using NativeStageBackend = WinDouYin.Controls.MpvStageBackend;
+#endif
+
 namespace WinDouYin.Controls;
 
 /// <summary>播放后端。libmpv 档已于 2026-12-09 清退（发布包不再带 libmpv 及独占件）。</summary>
@@ -14,7 +18,7 @@ public enum PlaybackBackend
     /// <summary>WinRT MediaPlayer + MediaPlayerElement，系统可以走 DXVA。native 起不来时的回退档。</summary>
     MfHardware,
 
-    /// <summary>自研 Rust 播放核（P1）：D3D11VA + composition swap chain，默认档。</summary>
+    /// <summary>自研 C++ 播放核（P1）：D3D11VA + composition swap chain，默认档。</summary>
     Native,
 }
 
@@ -102,7 +106,7 @@ public sealed class StageSession(StagePlayer owner)
 
 /// <summary>
 /// 双后端播放核：
-/// · native 自研核在手上 → Rust <c>windouyin_player.dll</c>（D3D11VA + composition swap chain，见 NativeStageBackend）；
+/// · native 自研核在手上 → C++ <c>windouyin_player.dll</c>（D3D11VA + composition swap chain，见 NativeStageBackend）；
 /// · 否则 → WinRT MediaPlayer + MediaPlayerElement（系统可以走 DXVA）。
 ///
 /// native 是默认播放核；<c>WDY_PLAYBACK_BACKEND=mf</c> 仅保留作调试回退，
@@ -136,6 +140,7 @@ public sealed class StagePlayer
     private bool _software;
     private bool _audioOn = true;
     private double _volume = 1;
+#if !HAS_UNO
     private bool _stageVideoSuperResolution;
     private string _videoSuperResolution = VideoSuperResolutions.OffTag;
     private string _videoSuperResolutionScale = VideoSuperResolutions.CurrentScaleTag;
@@ -143,6 +148,7 @@ public sealed class StagePlayer
     private string _b2LiteShadowUrl = string.Empty;
     private IReadOnlyList<CropCandidate> _playbackContext = Array.Empty<CropCandidate>();
 
+#endif
     /// <summary>硬解档那枚真正的 WinRT 播放器；MediaPlayerElement 只认它。</summary>
     public MediaPlayer Mf { get; } = new();
 
@@ -309,6 +315,7 @@ public sealed class StagePlayer
         backend.AttachAngleSink(_angleSink);
         backend.SetAudioEnabled(_audioOn);
         backend.SetVolume(_volume);
+#if !HAS_UNO
         backend.SetAutoCropEnabled(_autoCropEnabled);
         backend.SetB2LiteShadowUrl(_b2LiteShadowUrl);
         backend.SetPlaybackContext(_playbackContext);
@@ -317,6 +324,7 @@ public sealed class StagePlayer
             backend.SetVideoSuperResolution(_videoSuperResolution);
             backend.SetVideoSuperResolutionScale(_videoSuperResolutionScale);
         }
+#endif
         MfLog.Write("stage: native 会话接上 · url=" + Stub(_url));
     }
 
@@ -389,7 +397,7 @@ public sealed class StagePlayer
     }
 
     /// <summary>
-    /// 装一条源。native 档只认地址（Rust 核自己取流），<paramref name="media"/> 给 null 即可；
+    /// 装一条源。native 档只认地址（C++ 核自己取流），<paramref name="media"/> 给 null 即可；
     /// 硬解档必须给源。<paramref name="localFallback"/> 是 Range 失败时整段落地的临时文件路径（MF 档用）。
     ///
     /// <paramref name="startSeconds"/> 是续播落点：native 档随装载一次带下去（不再先起播再从 0 跳），
@@ -539,7 +547,7 @@ public sealed class StagePlayer
     {
         _software = software;
 
-        // native 档的解码档由 DecodeGpuChoices 通过环境变量交给 Rust 核；这里只负责
+        // native 档的解码档由 DecodeGpuChoices 通过环境变量交给 C++ 核；这里只负责
         // 把 MF 那条源在外部核接管时清掉。
         if (Backend == PlaybackBackend.Native)
         {
@@ -560,6 +568,7 @@ public sealed class StagePlayer
         _native?.AttachAngleSink(presenter);
     }
 
+#if !HAS_UNO
     /// <summary>
     /// 主舞台专用：标记这枚门面要接管视频超分。预览卡/直播/小窗的门面不调，
     /// 避免多个会话同时跑 VSR/着色器把 GPU 拉满。
@@ -619,6 +628,7 @@ public sealed class StagePlayer
         }
     }
 
+#endif
     /// <summary>音轨开关（候场预载时关掉，上台再开）。MF 档沿用音量静音，不走这条。</summary>
     public void SetAudioEnabled(bool on)
     {

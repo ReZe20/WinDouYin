@@ -379,6 +379,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             App.Log("MW: Closed 收尾开始");
+            MemoryHost.Shutdown();
             NetworkActivity.BusyChanged -= OnNetworkActivityChanged;
             _networkBusyDelay.Stop();
             _networkIdleDelay.Stop();

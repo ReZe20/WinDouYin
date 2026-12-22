@@ -175,6 +175,12 @@
   <data name="Settings_MemoryTierHigh" xml:space="preserve">
     <value>宽松</value>
   </data>
+  <data name="Settings_HighPerformancePlayback.Header" xml:space="preserve">
+    <value>高性能播放模式</value>
+  </data>
+  <data name="Settings_HighPerformancePlayback.Description" xml:space="preserve">
+    <value>复用前后视频数据来加快跳转，每路最多额外保留 24 MiB 压缩包。启用磁盘缓存时还会保留最多 3 MiB 的近期分块，并在拖动进度条时预读目标附近的数据。</value>
+  </data>
   <data name="Settings_StandbyPreload.Header" xml:space="preserve">
     <value>预加载下一条视频</value>
   </data>
@@ -743,7 +749,7 @@
     <value>媒体磁盘缓存</value>
   </data>
   <data name="Settings_VideoCache.Description" xml:space="preserve">
-    <value>把视频起播块、进度条预览图、评论与弹幕缓存到本机，重新打开时加载更快。</value>
+    <value>原生视频分块总上限 256 MiB，每条视频的每个画质最多 64 MiB，超出后自动淘汰。预览图、评论和弹幕另计。可在「数据」中手动清理。</value>
   </data>
   <data name="Settings_HardwareDecoding.Header" xml:space="preserve">
     <value>硬件解码</value>

@@ -11,7 +11,7 @@ namespace WinDouYin.Service;
 /// 只存**纯数据**（CommentItem[] + 游标/总数），不存行 VM——行里有 Action 委托与已解码位图，
 /// 跨进程没法还原。还原时走舞台的 BuildCommentRows 重建行，头像/图片交给各自的全局 LRU 现取。
 /// </para>
-/// 一份文件存最近若干条，按 aweme_id 索引；评论会变（新评论/删除），TTL 到了就当没有、重发网络。
+/// 一份文件存最近若干条，按账号及 aweme_id 索引；评论会变（新评论/删除），TTL 到了就当没有、重发网络。
 /// </summary>
 internal static class CommentDiskCache
 {
@@ -55,33 +55,48 @@ internal static class CommentDiskCache
         }
     }
 
-    public static void Save(string id, IReadOnlyList<CommentItem> items, long cursor, bool hasMore, int total)
+    private static readonly SemaphoreSlim Writer = new(1, 1);
+
+    public static async Task SaveAsync(string uid, string id, CommentPage page, int epoch)
     {
-        // 设置页那枚开关：关掉就不写盘。
-        if (!VideoDiskCache.Enabled)
-        {
-            return;
-        }
+        if (!VideoDiskCache.Enabled || id.Length == 0 || page.Items.Count == 0) return;
 
-        if (id.Length == 0 || items.Count == 0)
+        var entry = new Entry(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            page.Cursor, page.HasMore, page.Total, [.. page.Items]);
+        await Writer.WaitAsync().ConfigureAwait(false);
+        try
         {
-            return;
+            await Task.Run(() => Save(uid, id, entry, epoch)).ConfigureAwait(false);
         }
+        finally
+        {
+            Writer.Release();
+        }
+    }
 
+    private static void Save(string uid, string id, Entry entry, int epoch)
+    {
+        bool Active() => VideoDiskCache.Enabled && epoch == CommentSnapshotCacheHub.Epoch;
+        if (!Active()) return;
+        string temporary = Path.Combine(Dir, Path.GetRandomFileName());
         try
         {
             Directory.CreateDirectory(Dir);
-            var entry = new Entry(Environment.TickCount64, cursor, hasMore, total, [.. items]);
-            File.WriteAllText(PathFor(id), JsonSerializer.Serialize(entry, CommentDiskJsonContext.Default.Entry));
+            File.WriteAllBytes(temporary, JsonSerializer.SerializeToUtf8Bytes(entry, CommentDiskJsonContext.Default.Entry));
+            if (Active()) File.Move(temporary, PathFor(uid, id), overwrite: true);
         }
         catch (Exception)
         {
-            // 进度记录而已，写失败不影响评论。
+            // 缓存写入失败不影响评论展示。
+        }
+        finally
+        {
+            try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 
     /// <summary>命中且未过期就返回第一页数据；否则 null，调用方照旧走网络。</summary>
-    public static CommentPage? Load(string id)
+    public static CommentPage? Load(string uid, string id)
     {
         // 设置页那枚开关：关掉就不读盘。
         if (!VideoDiskCache.Enabled)
@@ -96,14 +111,15 @@ internal static class CommentDiskCache
 
         try
         {
-            string path = PathFor(id);
+            string path = PathFor(uid, id);
             if (!File.Exists(path))
             {
                 return null;
             }
 
             Entry? e = JsonSerializer.Deserialize(File.ReadAllText(path), CommentDiskJsonContext.Default.Entry);
-            if (e is null || e.Items.Length == 0 || Environment.TickCount64 - e.StoredAtMs > TtlMs)
+            if (e is null || e.Items.Length == 0 ||
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - e.StoredAtMs is < 0 or > TtlMs)
             {
                 return null;
             }
@@ -116,7 +132,11 @@ internal static class CommentDiskCache
         }
     }
 
-    private static string PathFor(string id) => Path.Combine(Dir, id + ".json");
+    private static string PathFor(string uid, string id)
+    {
+        byte[] key = System.Text.Encoding.UTF8.GetBytes($"{uid.Length}:{uid}{id}");
+        return Path.Combine(Dir, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(key)) + ".json");
+    }
 }
 
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Default)]

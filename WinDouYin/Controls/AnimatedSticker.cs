@@ -55,6 +55,7 @@ public sealed partial class AnimatedSticker : Grid
     private int _frameIndex;
     private long _nextTickMs;
     private int _loadToken;
+    private CancellationTokenSource? _download;
 
     private string _url = string.Empty;
     private string _playingUrl = string.Empty;
@@ -109,6 +110,7 @@ public sealed partial class AnimatedSticker : Grid
             _loaded = false;
             GateChanged -= OnGateChanged;
             StopPlayer();
+            _fallback.Source = null;
         };
     }
 
@@ -193,6 +195,7 @@ public sealed partial class AnimatedSticker : Grid
     {
         _playingUrl = string.Empty;
         _loadToken++;
+        _download?.Cancel();
         Unregister(this);
         _codec?.Dispose();
         _codec = null;
@@ -230,7 +233,7 @@ public sealed partial class AnimatedSticker : Grid
 
         try
         {
-            var image = new BitmapImage { DecodePixelWidth = 160 };
+            var image = new BitmapImage { DecodePixelWidth = DecodePixelSize > 0 ? DecodePixelSize : 160 };
             image.UriSource = new Uri(url);
             _fallback.Source = image;
         }
@@ -244,9 +247,11 @@ public sealed partial class AnimatedSticker : Grid
 
     private async Task PlayAsync(string url, int token)
     {
+        using var download = new CancellationTokenSource();
+        _download = download;
         try
         {
-            byte[] bytes = await DownloadAsync(url);
+            byte[] bytes = await DownloadAsync(url, download.Token);
             if (token != _loadToken)
             {
                 return;
@@ -274,6 +279,7 @@ public sealed partial class AnimatedSticker : Grid
             catch
             {
                 data?.Dispose();
+                if (token != _loadToken) return;
                 ApplyFallback(url);
                 StopPlayer();
                 return;
@@ -330,9 +336,14 @@ public sealed partial class AnimatedSticker : Grid
         }
         catch (Exception ex)
         {
+            if (token != _loadToken) return;
             App.Log("动图加载失败 · " + ex.GetType().Name + " · " + ex.Message);
             ApplyFallback(url);
             StopPlayer();
+        }
+        finally
+        {
+            if (ReferenceEquals(_download, download)) _download = null;
         }
     }
 
@@ -521,7 +532,7 @@ public sealed partial class AnimatedSticker : Grid
         return released;
     }
 
-    private static async Task<byte[]> DownloadAsync(string url)
+    private static async Task<byte[]> DownloadAsync(string url, CancellationToken cancellation)
     {
         string cacheKey = CacheKeyOf(url);
         lock (CacheGate)
@@ -535,18 +546,19 @@ public sealed partial class AnimatedSticker : Grid
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         Douyin.Feed.ApplyMediaHeaders(request);
         using HttpResponseMessage response = await Http.SendAsync(
-            request, HttpCompletionOption.ResponseHeadersRead);
+            request, HttpCompletionOption.ResponseHeadersRead, cancellation).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
-        byte[] bytes = await response.Content.ReadAsByteArrayAsync();
+        byte[] bytes = await response.Content.ReadAsByteArrayAsync(cancellation).ConfigureAwait(false);
+        cancellation.ThrowIfCancellationRequested();
         if (bytes.Length > MaxEntryBytes)
         {
             return bytes;
         }
 
         long released = 0;
-        bool added = false;
         lock (CacheGate)
         {
+            if (Cache.TryGetValue(cacheKey, out byte[]? existing)) return existing;
             while (_cacheBytes + bytes.Length > CacheBudget && CacheOrder.Count > 0)
             {
                 string oldest = CacheOrder.Dequeue();
@@ -557,20 +569,12 @@ public sealed partial class AnimatedSticker : Grid
                 }
             }
 
-            if (!Cache.ContainsKey(cacheKey))
-            {
-                Cache[cacheKey] = bytes;
-                CacheOrder.Enqueue(cacheKey);
-                _cacheBytes += bytes.Length;
-                added = true;
-            }
+            Cache[cacheKey] = bytes;
+            CacheOrder.Enqueue(cacheKey);
+            _cacheBytes += bytes.Length;
         }
 
-        if (added)
-        {
-            MemoryGovernor.Charge(MemoryZone.Encoded, bytes.Length);
-        }
-
+        MemoryGovernor.Charge(MemoryZone.Encoded, bytes.Length);
         if (released > 0)
         {
             MemoryGovernor.Release(MemoryZone.Encoded, released);

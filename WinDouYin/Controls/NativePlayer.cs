@@ -7,7 +7,7 @@ using System.Threading;
 namespace WinDouYin.Controls;
 
 /// <summary>
-/// P/Invoke wrapper around rust/crates/windouyin-player's C ABI
+/// P/Invoke wrapper around the C++ player's C ABI
 /// (`windouyin_player.dll`). The DLL is built from the same player core as the
 /// probes and only exposes composition-swap-chain playback.
 /// </summary>
@@ -87,6 +87,9 @@ internal static class NativePlayerApi
     internal static extern int wdy_player_seek(IntPtr handle, double seconds);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_is_seeking(IntPtr handle);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void wdy_player_set_volume(IntPtr handle, double volume);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
@@ -115,6 +118,15 @@ internal static class NativePlayerApi
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern ulong wdy_player_cache_used_bytes();
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void wdy_player_set_high_performance(int enabled);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void wdy_player_cache_set_enabled(int enabled);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wdy_player_cache_clear();
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int wdy_player_cache_has(
@@ -271,6 +283,8 @@ public sealed partial class NativePlayer : IDisposable
     }
 
     public bool IsOpen => _handle != IntPtr.Zero && NativePlayerApi.wdy_player_has_frame(_handle) != 0;
+
+    public bool IsSeeking => _handle != IntPtr.Zero && NativePlayerApi.wdy_player_is_seeking(_handle) != 0;
 
     public bool HasFrame => _handle != IntPtr.Zero && NativePlayerApi.wdy_player_has_frame(_handle) != 0;
 

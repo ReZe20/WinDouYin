@@ -474,7 +474,7 @@ public sealed partial class CommentRowViewModel : INotifyPropertyChanged
                 return cached;
             }
 
-            var bitmap = new BitmapImage(new Uri(url));
+            var bitmap = CommentImageViewModel.Decode(url, 36, 0);
             AvatarCache[url] = bitmap;
             AvatarLru.AddFirst(url);
             if (AvatarLru.Count > AvatarCacheLimit)

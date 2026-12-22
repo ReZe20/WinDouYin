@@ -23,66 +23,25 @@ public sealed class ConfigService : IConfigService
     private static readonly string FilePath = Path.Combine(FolderPath, "settings.json");
     private bool _loadFailed;
 
-    /// <summary>
-    /// 启动前那一读：只为把主题赶在窗口建起来之前定下来——应用级主题运行期写会抛
-    /// （官方 Remarks 明写 "The theme can only be set when the app is started"）。
-    /// 就取一个键，同步读 + <see cref="JsonDocument"/> 现查，不整套反序列化，也不在这儿建模型。
-    /// 读不出来（首启、文件损坏、旧档缺这一格）回 <see cref="AppSettings.DefaultTheme"/>，
-    /// 与设置模型自己的默认值同一口径，第一帧不会是别的档。
-    /// </summary>
-    public static string? ReadStartupTheme()
+    // Both switches must be applied before window creation and networking.
+    public static (string? Theme, bool DisableIPv6) ReadStartupOptions()
     {
         try
         {
-            if (!File.Exists(FilePath))
-            {
-                return AppSettings.DefaultTheme;
-            }
-
+            if (!File.Exists(FilePath)) return (AppSettings.DefaultTheme, false);
             using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(FilePath));
-            string theme = doc.RootElement.TryGetProperty("Theme", out JsonElement themeElement) &&
-                           themeElement.ValueKind == JsonValueKind.String
-                ? themeElement.GetString() ?? AppSettings.DefaultTheme
-                : AppSettings.DefaultTheme;
-
-            // 「自定义」档第一帧该用展开区选的那一档，否则会先按系统闪一下、建窗后才翻回来
-            if (theme == AppThemes.CustomTag &&
-                doc.RootElement.TryGetProperty("AppDefaultTheme", out JsonElement sub) &&
+            JsonElement root = doc.RootElement;
+            string? theme = root.TryGetProperty("Theme", out var value) && value.ValueKind == JsonValueKind.String
+                ? value.GetString() : AppSettings.DefaultTheme;
+            if (theme == AppThemes.CustomTag && root.TryGetProperty("AppDefaultTheme", out var sub) &&
                 sub.ValueKind == JsonValueKind.String)
-            {
-                return sub.GetString();
-            }
+                theme = sub.GetString();
 
-            return theme;
+            return (theme, root.TryGetProperty("DisableIPv6", out var ipv6) && ipv6.ValueKind == JsonValueKind.True);
         }
         catch
         {
-            // 读不到就按默认档起，绝不因为主题把启动带走
-            return AppSettings.DefaultTheme;
-        }
-    }
-
-    /// <summary>
-    /// 启动前那一读：IPv6 开关必须在任何 .NET Socket 创建之前落下（Socket 静态构造只读一次）。
-    /// 同步读单个键；读不出来/旧档缺这一格一律回 false（保持系统默认双栈）。
-    /// </summary>
-    public static bool ReadStartupDisableIPv6()
-    {
-        try
-        {
-            if (!File.Exists(FilePath))
-            {
-                return false;
-            }
-
-            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(FilePath));
-            return doc.RootElement.TryGetProperty("DisableIPv6", out JsonElement element)
-                && element.ValueKind == JsonValueKind.True;
-        }
-        catch
-        {
-            // 读不到就按系统默认双栈起，绝不因为这一格把启动带走
-            return false;
+            return (AppSettings.DefaultTheme, false);
         }
     }
 

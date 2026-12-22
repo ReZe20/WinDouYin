@@ -78,7 +78,7 @@ public static class AppDataUsage
     {
         RecurseSubdirectories = true,
         IgnoreInaccessible = true,
-        AttributesToSkip = FileAttributes.ReparsePoint,
+        AttributesToSkip = System.IO.FileAttributes.ReparsePoint,
         ReturnSpecialDirectories = false,
     };
 

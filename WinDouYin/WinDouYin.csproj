@@ -53,13 +53,6 @@
     <CsWinRTAotWarningLevel>2</CsWinRTAotWarningLevel>
     <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
-        <!--
-          VS's fast up-to-date check does not reliably see Rust sources outside the
-          project cone. Keep the build graph running on Debug so BuildRustPlayer
-          always refreshes the cdylib before the process starts. Set
-          WDYRustAutoBuild=false when doing a C#-only speed run.
-        -->
-        <DisableFastUpToDateCheck Condition="'$(Configuration)' == 'Debug' and '$(WDYRustAutoBuild)' != 'false'">true</DisableFastUpToDateCheck>
     <!--
       打包默认就走 Native AOT：这一项必须写在工程里而不是只写在发布档案里。
       原因是时机——发布档案(pubxml)由 SDK 在 Microsoft.NET.Sdk.BeforeCommon.targets 阶段才导入，
@@ -112,44 +105,17 @@
     <Content Include="Assets\Wide310x150Logo.scale-200.png" />
   </ItemGroup>
 
-  <!-- P1 自研播放核：Rust cdylib；开发树按 Debug 产物复制，正式打包另行走 NuGet/发布配方。 -->
-  <ItemGroup Condition="Exists('../rust/target/debug/windouyin_player.dll') and !Exists('../cpp/build/windouyin_player.dll') and !Exists('../native/windouyin_player/win-x64/windouyin_player.dll')">
-      <None Include="../rust/target/debug/windouyin_player.dll"
-            Link="windouyin_player.dll"
-            CopyToOutputDirectory="PreserveNewest" />
-      <None Include="../rust/target/debug/windouyin_player.pdb"
-            Link="windouyin_player.pdb"
-            CopyToOutputDirectory="PreserveNewest"
-            Condition="Exists('../rust/target/debug/windouyin_player.pdb')" />
-    </ItemGroup>
-
-  <!-- C++ 播放核：native/windouyin_player/win-x64 入库一份稳定产物，干净 clone 无
-       cpp/build 时直接用它；本机有 cpp/build 时优先本地产物（见 BuildCppPlayer）。 -->
-  <ItemGroup Condition="!Exists('$(MSBuildProjectDirectory)/../cpp/build/windouyin_player.dll') and Exists('$(MSBuildProjectDirectory)/../native/windouyin_player/win-x64/windouyin_player.dll')">
-    <None Include="..\native\windouyin_player\win-x64\windouyin_player.dll"
-          Link="windouyin_player.dll"
-          CopyToOutputDirectory="PreserveNewest" />
+  <PropertyGroup>
+    <UseCppPlayer Condition="'$(Platform)' == 'x64' and (Exists('../cpp/build.bat') or Exists('../WinDouYin.Douyin/Native/NativeFeed.cs'))">true</UseCppPlayer>
+    <DefineConstants Condition="!Exists('../WinDouYin.Douyin/Native/NativeFeed.cs') or '$(DouyinBackend)' == 'Stub'">$(DefineConstants);DOUYIN_STUB</DefineConstants>
+    <DefineConstants Condition="'$(UseCppPlayer)' != 'true'">$(DefineConstants);WDY_MF_ONLY</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(UseCppPlayer)' == 'true'">
+    <None Include="../cpp/build/windouyin_player.dll" Link="windouyin_player.dll"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <UpToDateCheckInput Include="../cpp/src/**/*;../cpp/CMakeLists.txt;../cpp/build.bat;../cpp/check-exports.ps1" />
+    <UpToDateCheckOutput Include="../cpp/build/windouyin_player.dll" />
   </ItemGroup>
-  <ItemGroup>
-    <CppPlayerSource Include="$(MSBuildProjectDirectory)/../cpp/src/**/*.cpp;$(MSBuildProjectDirectory)/../cpp/src/**/*.h;$(MSBuildProjectDirectory)/../cpp/CMakeLists.txt" />
-  </ItemGroup>
-
-    <!--
-      Tell VS's fast up-to-date check that Rust sources are project inputs. A
-      Rust-only edit then invalidates the C# project and runs BuildRustPlayer;
-      without these items VS launches the previous DLL in "already up to date"
-      mode. Do not disable the whole up-to-date check: that forces XAML/C#
-      regeneration on every F5.
-    -->
-    <ItemGroup Condition="'$(Configuration)' == 'Debug'">
-      <UpToDateCheckInput Include="$(MSBuildProjectDirectory)/../rust/Cargo.toml" />
-      <UpToDateCheckInput Include="$(MSBuildProjectDirectory)/../rust/Cargo.lock"
-                          Condition="Exists('$(MSBuildProjectDirectory)/../rust/Cargo.lock')" />
-      <UpToDateCheckInput Include="$(MSBuildProjectDirectory)/../rust/crates/**/*.rs" />
-      <UpToDateCheckInput Include="$(MSBuildProjectDirectory)/../cpp/src/**/*.cpp" />
-      <UpToDateCheckInput Include="$(MSBuildProjectDirectory)/../cpp/src/**/*.h" />
-      <UpToDateCheckInput Include="$(MSBuildProjectDirectory)/../cpp/CMakeLists.txt" />
-    </ItemGroup>
 
   <!-- 抓取规则放磁盘：抖音换接口路径时只改 patterns.json，不必改 C# 代码、不必重编译 -->
   <ItemGroup>
@@ -430,54 +396,22 @@
     <OptimizationPreference Condition="'$(OptimizationPreference)' == ''">Size</OptimizationPreference>
       </PropertyGroup>
 
-        <!--
-          Rust-only edits do not touch any C# input. Build the cdylib explicitly
-          before the normal build and copy it after Build, so F5 never launches a
-          stale windouyin_player.dll just because the C# project was up to date.
-        -->
-        <Target Name="BuildRustPlayer" BeforeTargets="Build"
-                Condition="'$(Configuration)' == 'Debug' and '$(WDYRustAutoBuild)' != 'false' and Exists('$(MSBuildProjectDirectory)/../rust/Cargo.toml') and !Exists('$(MSBuildProjectDirectory)/../cpp/build/windouyin_player.dll') and !Exists('$(MSBuildProjectDirectory)/../native/windouyin_player/win-x64/windouyin_player.dll')">
-          <Exec Command="&quot;$(USERPROFILE)/.cargo/bin/cargo.exe&quot; build"
-                WorkingDirectory="$(MSBuildProjectDirectory)/../rust"
-                StandardOutputImportance="Low"
-                StandardErrorImportance="High" />
-        </Target>
+  <Target Name="CheckPublishedUserData" AfterTargets="Publish" Condition="'$(PublishDir)' != ''">
+    <ItemGroup>
+      <_PrivateFile Include="$(PublishDir)/**/settings.json;$(PublishDir)/**/settings-presets.json;$(PublishDir)/**/accounts.json*;$(PublishDir)/**/session.cookies.json*;$(PublishDir)/**/mcp-access.json;$(PublishDir)/**/policy.json;$(PublishDir)/**/usage.json;$(PublishDir)/**/*.config.json;$(PublishDir)/**/*.token.txt;$(PublishDir)/**/*.log;$(PublishDir)/**/*.db;$(PublishDir)/**/*.db-*;$(PublishDir)/**/*.sqlite;$(PublishDir)/**/*.sqlite-*" />
+      <_PrivateFile Include="$(PublishDir)/**/guard-materials.json*;$(PublishDir)/**/im-db.key;$(PublishDir)/**/ticket-guard.json*;$(PublishDir)/**/mint-jar.json*;$(PublishDir)/**/anon.empty.json;$(PublishDir)/**/webprobe.cookies.json*;$(PublishDir)/**/feed_seen*;$(PublishDir)/**/feed_unplayed*;$(PublishDir)/**/search_history*;$(PublishDir)/**/comment_votes*;$(PublishDir)/**/settings.json.*;$(PublishDir)/**/*.log.prev" />
+      <_PrivateFile Include="$(PublishDir)/**/usage.*.json*;$(PublishDir)/**/nav-request.json*;$(PublishDir)/**/crop-cache*.json*;$(PublishDir)/**/WebView2/**/*" />
+      <_PrivateFile Include="$(PublishDir)/**/webview2-login*/**/*;$(PublishDir)/**/*.WebView2/**/*;$(PublishDir)/**/mintjar-profile/**/*;$(PublishDir)/**/profiles/**/*;$(PublishDir)/**/mcp/enroll/**/*;$(PublishDir)/**/preview-cache/**/*;$(PublishDir)/**/video-cache*/**/*;$(PublishDir)/**/comment-disk/**/*;$(PublishDir)/**/danmaku-disk/**/*" />
+    </ItemGroup>
+    <Error Condition="'@(_PrivateFile)' != ''" Text="Personal data found in publish output: @(_PrivateFile)" />
+  </Target>
 
-        <Target Name="CopyRustPlayer" AfterTargets="Build"
-                Condition="Exists('$(MSBuildProjectDirectory)/../rust/target/debug/windouyin_player.dll') and !Exists('$(MSBuildProjectDirectory)/../cpp/build/windouyin_player.dll') and !Exists('$(MSBuildProjectDirectory)/../native/windouyin_player/win-x64/windouyin_player.dll')">
-          <Copy SourceFiles="$(MSBuildProjectDirectory)/../rust/target/debug/windouyin_player.dll"
-                DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
-          <Copy SourceFiles="$(MSBuildProjectDirectory)/../rust/target/debug/windouyin_player.pdb"
-                DestinationFolder="$(OutDir)" SkipUnchangedFiles="true"
-                Condition="Exists('$(MSBuildProjectDirectory)/../rust/target/debug/windouyin_player.pdb')" />
-        </Target>
+  <Target Name="BuildCppPlayer" BeforeTargets="PrepareForBuild"
+          Condition="'$(UseCppPlayer)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)/../cpp"
+          Command="build.bat --target windouyin_player" />
+  </Target>
 
-        <!-- 改了 cpp/src 而 cpp/build/windouyin_player.dll 没重编时，VS F5 以前会
-             把旧 DLL 原样拷走。这里在本地已有 cpp/build 的情况下，用 Inputs/Outputs
-             检测 cpp 源比入库 DLL 新就重编 windouyin_player，并把结果同步回
-             native/windouyin_player/win-x64 这份入库产物；干净 clone 没有 cpp/build
-             时由上面的 None 兜底拷入库 DLL。 -->
-        <Target Name="BuildCppPlayer" BeforeTargets="Build"
-                Condition="'$(Configuration)' == 'Debug' and '$(WDYCppAutoBuild)' != 'false' and Exists('$(MSBuildProjectDirectory)/../cpp/build/windouyin_player.dll') and Exists('$(MSBuildProjectDirectory)/../cpp/build.bat')"
-                Inputs="@(CppPlayerSource)"
-                Outputs="$(MSBuildProjectDirectory)/../native/windouyin_player/win-x64/windouyin_player.dll">
-          <Exec Command="cmd /c &quot;$(MSBuildProjectDirectory)\..\cpp\build.bat&quot; windouyin_player"
-                WorkingDirectory="$(MSBuildProjectDirectory)/../cpp"
-                StandardOutputImportance="Low"
-                StandardErrorImportance="High" />
-          <MakeDir Directories="$(MSBuildProjectDirectory)/../native/windouyin_player/win-x64" />
-          <Copy SourceFiles="$(MSBuildProjectDirectory)/../cpp/build/windouyin_player.dll"
-                DestinationFiles="$(MSBuildProjectDirectory)/../native/windouyin_player/win-x64/windouyin_player.dll"
-                SkipUnchangedFiles="true" />
-        </Target>
-
-        <!-- C++ player port: when cpp/build/windouyin_player.dll exists it takes
-             precedence over the Rust cdylib (skips cargo build + Rust copy). -->
-        <Target Name="CopyCppPlayer" AfterTargets="Build"
-                Condition="Exists('$(MSBuildProjectDirectory)/../cpp/build/windouyin_player.dll')">
-          <Copy SourceFiles="$(MSBuildProjectDirectory)/../cpp/build/windouyin_player.dll"
-                DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
-        </Target>
         <!-- P4.5b: 有已构建的 C++ NVDEC worker 时随应用输出；源文件由 tools/nvdec-worker/build.bat 生成。 -->
         <Target Name="CopyB2LiteNvdecWorker" AfterTargets="Build"
                 Condition="Exists('$(MSBuildProjectDirectory)/../tools/nvdec-worker/b2_lite_nvdec_worker.exe')">

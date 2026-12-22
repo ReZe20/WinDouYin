@@ -18,7 +18,7 @@ Windows 桌面端界面与播放：`net10.0-windows10.0.19041.0`、Windows App S
 | `Common/` | 通用格式化：`CountText`（万/亿计数）、`RelativeTime`（抖音式相对时间） |
 | `Diagnostics/` | 开发探针：`WebProbeWindow`（CDP 抓包窗，不挂产品窗口） |
 | `Views/` | 一站一页：ForYou/Featured(+Feed)/Following/Friends/Live(+Feed/Room)/Series(+Feed)/Search/MusicDetail/UserProfile/UserRelation/Ai(+TurnView)/SharedVideo/VideoPage/Help/Settings 一族 |
-| `Controls/` | `MfStageControl`（播放舞台，九千行级）、`StagePlayer`（三后端播放核）、`LoginPanel`/`LoginWebView`、`MessagesPanel`、悬停浮卡族（`HoverGrowKit`/`FeaturedPreviewControl`/`LivePreviewControl`/`PlaylistGrowCard`…）、`ChatInputBox`、表情族（`EmojiCatalog`/`EmojiImage`/`EmojiText`/`AnimatedSticker`） |
+| `Controls/` | `MfStageControl`（播放舞台，按功能拆为 partial）、`StagePlayer`（播放门面）、`LoginPanel`/`LoginWebView`、`MessagesPanel`、悬停浮卡族（`HoverGrowKit`/`FeaturedPreviewControl`/`LivePreviewControl`/`PlaylistGrowCard`…）、`ChatInputBox`、表情族（`EmojiCatalog`/`EmojiImage`/`EmojiText`/`AnimatedSticker`） |
 | `ViewModels/` | 每站一份账；`SettingsViewModel` 是 App 构造时创建的**共享单例**；`PagePrefetch` 预取；`ForYouViewModel`（含 `VideoItem`） |
 | `Service/` | `ConfigService`（settings.json 唯一读写入口）、`AccountBadge` 配套、`Downloads`、`GlobalHotkeys`、`TrayIcon`（通知区图标）、`DesktopNotificationService`（Windows 通知中心 Toast）、`NotificationState`（通知用的无锁状态闸）、`StartupRegistration`（HKCU Run 项）、`SystemShare`、`SearchHistory`、MCP 接入账本（`McpAccessStore`/`McpAdminClient`）等 |
 | `Models/` | `AppSettings`（POCO+Version）等 |
@@ -49,9 +49,11 @@ Windows 桌面端界面与播放：`net10.0-windows10.0.19041.0`、Windows App S
 
 ## 播放栈
 
-- **三后端**（`Controls/StagePlayer.cs`）：默认 MF 硬解（WinRT `MediaPlayer` + `MediaPlayerElement`）；关硬解默认 libVLC 软解（`--avcodec-hw=none`）；`WDY_SOFT_BACKEND=mf` 走 `Controls/MfSoft/`（MF Source Reader 纯 CPU + 自做 NV12→BGRA，实验档）。门面长得像 MediaPlayer，业务侧不感知后端。
-- **推荐/关注/朋友/分享 = 标准 `VideoPage` 双页乒乓**：场上一页在播、幕外一页 `Standby` 候场预载（静音起播半秒再停），换台是手写 TranslateTransform 对滑 250ms（平台 `SlideNavigationTransitionInfo` 没有 FromTop，所以不走 Frame 导航）。**新舞台页的宿主输入层必须整段复用 ForYouPage**（页面级滚轮攒满 120 delta 换一条 + `WheelRolled` 兜底 + 拖拽三件套），只复用 VideoPage 不够。
-- 取流只认 `play_addr.url_list` 第三条；`MediaSource.CreateFromUri` 对抖音是死路（地址无扩展名、MF 嗅探必败），必须显式 `"video/mp4"`。整段下载（保存视频）反而可以不带 Range 直拉。
+- Windows x64 默认通过 `NativeStageBackend` 和 `NativePlayerPresenter` 使用 C++ 播放核。MF 调试回退使用 `WDY_PLAYBACK_BACKEND=mf`。`MfStageControl.xaml.cs` 保留主生命周期和页签逻辑，播放、预热、评论、回复、弹幕、表情、图文、进度、交互分别在同名前缀的 partial 文件。
+- 视频磁盘缓存开关同时控制托管缓存和原生范围缓存。预取使用单通道，按上下文去重，换代会取消网络读取。评论首页按账号和视频标识隔离，磁盘有效期 15 分钟。
+- 省内存、均衡、宽松三档的页面缓存上限为 0、1、3，单舞台评论上限为 1、3、6 套。原生播放进程压力预算独立计算。推荐流保留最近 400 条完整数据，旧条目按需解包清晰度和预览数据。
+- **推荐/关注/朋友/分享 = 标准 `VideoPage` 双页乒乓**：场上一页在播、幕外一页 `Standby` 候场预载（原生轻量解码到首帧），换台是手写 TranslateTransform 对滑 250ms（平台 `SlideNavigationTransitionInfo` 没有 FromTop，所以不走 Frame 导航）。**新舞台页的宿主输入层必须整段复用 ForYouPage**（页面级滚轮攒满 120 delta 换一条 + `WheelRolled` 兜底 + 拖拽三件套），只复用 VideoPage 不够。
+- MF 回退路径取流只认 `play_addr.url_list` 第三条；`MediaSource.CreateFromUri` 对抖音是死路（地址无扩展名、MF 嗅探必败），必须显式 `"video/mp4"`。整段下载（保存视频）反而可以不带 Range 直拉。
 - **「原画」档**（`VideoQuality.OriginalKey`）：原始上传文件，取数层用 `video.play_addr.uri` 拼 `iesdouyin` 的 `play?ratio=default`，插在档位表最前；比转码档大 1.4×～49×。设置滑杆第 6 格 / 清晰度菜单第一行都能选，默认档仍是 2160P。原画失败只影响本条（记 `_originalBlockedFor`、Toast、回退最高数字档，不改盘上 `QualityKey`），且**不走**"Range 失败整段落地"那条回退（原片几 GB）。播原画时探 `Range 0-0` 总长，显示在按钮脸/详情页/下载对话框。Uno 档选档链仍是 TODO，原画在 Skia 档不生效。
 - `MediaPlayerElement` 的源必须设**元素自己的 `Source`**（只设底层 player 的源会"悬停才出画"）；无源时收进 Collapsed（外部交换链内容可能画黑面）；letterbox 黑边是渲染面画的，要透出背景得把元素缩到画面真实尺寸。
 - `MediaPlayer` 事件从**媒体线程**抛：回调里先取值再 `DispatcherQueue.TryEnqueue` 回 UI 写控件；换源先 `Source=null` 脱开再 Dispose 旧源；托管流过 WinRT 边界只许认输（返回 0 当 EOF）不许抛，否则变 0xC000027B 存根异常。

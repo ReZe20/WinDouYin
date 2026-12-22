@@ -1,3 +1,4 @@
+#if !HAS_UNO
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -30,20 +31,46 @@ internal static class PlaybackCachePrefetch
     private static readonly object Gate = new();
     private static readonly List<QueuedJob> Queue = [];
     private static readonly SemaphoreSlim Signal = new(0);
+    private static bool _enabled = true;
+
+    public static void SetEnabled(bool enabled)
+    {
+        lock (Gate)
+        {
+            _enabled = enabled;
+            if (!enabled) ResetQueue();
+            NativePlayerApi.wdy_player_cache_set_enabled(enabled ? 1 : 0);
+        }
+    }
+
     private static long _generation;
+    private static CancellationTokenSource? _active;
+    private static PlaybackCacheSpec? _scrub;
+
+    private static void ResetQueue()
+    {
+        _generation++;
+        Queue.Clear();
+        _context = [];
+        _scrub = null;
+        _active?.Cancel();
+    }
+    private static PlaybackCacheSpec[] _context = [];
     private static bool _foreground;
     private static Task? _worker;
 
-    private sealed record QueuedJob(PlaybackCacheSpec Spec, long Generation);
+    private sealed record QueuedJob(PlaybackCacheSpec Spec, long Generation, bool Scrub = false);
 
     /// <summary>新上下文到来：旧代次全部作废，按新优先级重排。</summary>
     public static void Enqueue(IReadOnlyList<PlaybackCacheSpec> specs)
     {
         lock (Gate)
         {
-            _generation++;
+            if (!_enabled) return;
+            if (_context.Length > 0 && _context.SequenceEqual(specs)) return;
+            ResetQueue();
+            _context = [.. specs];
             _foreground = false;
-            Queue.Clear();
             foreach (PlaybackCacheSpec spec in specs)
             {
                 if (spec.VideoId.Length == 0 || spec.Url.Length == 0)
@@ -66,22 +93,43 @@ internal static class PlaybackCachePrefetch
     {
         lock (Gate)
         {
-            _generation++;
+            if (!_enabled) return;
+            ResetQueue();
             _foreground = false;
-            Queue.Clear();
             Queue.Add(new QueuedJob(spec with { Priority = 3, Distance = 0 }, _generation));
             _worker ??= Task.Run(RunAsync);
         }
         Signal.Release();
     }
 
-    /// <summary>换台/拖动进度/切清晰度：在飞任务会在下一块边界停下。</summary>
+    public static void Scrub(PlaybackCacheSpec spec)
+    {
+        lock (Gate)
+        {
+            if (!_enabled || spec.DurationSeconds <= 0) return;
+            if (_scrub?.Url == spec.Url && Math.Abs(_scrub.TargetSeconds - spec.TargetSeconds) < 0.5) return;
+            ResetQueue();
+            _scrub = spec;
+            Queue.Add(new QueuedJob(spec, _generation, Scrub: true));
+            _worker ??= Task.Run(RunAsync);
+        }
+        Signal.Release();
+    }
+
+    public static void CancelScrub(string url)
+    {
+        lock (Gate)
+        {
+            if (_scrub?.Url == url) ResetQueue();
+        }
+    }
+
+    /// <summary>换台/拖动进度/切清晰度：立即取消在飞的网络读。</summary>
     public static void Cancel()
     {
         lock (Gate)
         {
-            _generation++;
-            Queue.Clear();
+            ResetQueue();
         }
     }
 
@@ -94,11 +142,10 @@ internal static class PlaybackCachePrefetch
         }
     }
 
-    private static bool TryTake(out PlaybackCacheSpec? spec)
+    private static bool TryTake(out QueuedJob? job)
     {
         lock (Gate)
         {
-            Queue.RemoveAll(static job => job.Generation != _generation);
             int bestIndex = -1;
             byte bestPriority = 0;
             for (int i = 0; i < Queue.Count; i++)
@@ -117,11 +164,13 @@ internal static class PlaybackCachePrefetch
 
             if (bestIndex < 0)
             {
-                spec = null;
+                _context = [];
+                job = null;
                 return false;
             }
 
-            spec = Queue[bestIndex].Spec;
+            job = Queue[bestIndex];
+            _active = new CancellationTokenSource();
             Queue.RemoveAt(bestIndex);
             return true;
         }
@@ -132,15 +181,90 @@ internal static class PlaybackCachePrefetch
         while (true)
         {
             await Signal.WaitAsync().ConfigureAwait(false);
-            while (TryTake(out PlaybackCacheSpec? spec))
+            while (TryTake(out QueuedJob? job))
             {
-                await DownloadAsync(spec!).ConfigureAwait(false);
+                try
+                {
+                    CancellationToken token = _active!.Token;
+                    if (job!.Scrub) await Task.Delay(80, token).ConfigureAwait(false);
+                    await DownloadAsync(job, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (_active!.IsCancellationRequested) { }
+                finally
+                {
+                    lock (Gate)
+                    {
+                        _active!.Dispose();
+                        _active = null;
+                    }
+                }
             }
         }
     }
 
-    private static async Task DownloadAsync(PlaybackCacheSpec spec)
+    internal static List<long> BlockOrder(long total, double position, double duration, bool scrub = false)
     {
+        long last = (total - 1) / BlockSize;
+        long target = position > 0 && duration > 0
+            ? Math.Clamp((long)(Math.Min(1, position / duration) * total / BlockSize), 0, last)
+            : 0;
+        List<long> order = [target];
+        if (scrub)
+        {
+            // Approximate byte position, then the preceding keyframe region.
+            if (target > 0) order.Add(target - 1);
+            if (target > 1) order.Add(target - 2);
+            if (target < last) order.Add(target + 1);
+            return order;
+        }
+        long first = Math.Max(0, target - 3);
+        for (long block = first; block <= last && order.Count < MaxNextBlocks; block++)
+        {
+            if (block != target) order.Add(block);
+        }
+        return order;
+    }
+
+    // ResponseHeadersRead 之后 HttpClient.Timeout 不再保护流读取，每次尝试覆盖整个块。
+    private static async Task<long> ReadRangeAsync(string url, long start, byte[] data, long expectedTotal, CancellationToken ct)
+    {
+        long end = start + data.Length - 1;
+        for (int attempt = 0; attempt < 2 && !ct.IsCancellationRequested; attempt++)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(8));
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                request.Headers.Referrer = new Uri(Referer);
+                request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+                request.Headers.Range = new RangeHeaderValue(start, end);
+                using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
+                    timeout.Token).ConfigureAwait(false);
+                if (response.StatusCode == HttpStatusCode.RequestTimeout || (int)response.StatusCode >= 500)
+                    continue;
+
+                var range = response.Content.Headers.ContentRange;
+                if (response.StatusCode != HttpStatusCode.PartialContent || range?.Unit != "bytes" ||
+                    range.From != start || range.To != end || range.Length is not long total ||
+                    total <= end || (expectedTotal > 0 && total != expectedTotal))
+                    return 0;
+
+                await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+                await stream.ReadExactlyAsync(data.AsMemory(), timeout.Token).ConfigureAwait(false);
+                return total;
+            }
+            catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException)
+            {
+                // 仅瞬时网络失败重试一次，外部取消由循环条件处理。
+            }
+        }
+        return 0;
+    }
+
+    private static async Task DownloadAsync(QueuedJob job, CancellationToken ct)
+    {
+        PlaybackCacheSpec spec = job.Spec;
         (string videoId, string qualityKey, string objectId) = CacheIdentityOf(spec.Url);
         if (videoId.Length == 0 || objectId.Length == 0)
         {
@@ -150,58 +274,25 @@ internal static class PlaybackCachePrefetch
         long total;
         try
         {
-            using var probe = new HttpRequestMessage(HttpMethod.Get, spec.Url);
-            probe.Headers.Referrer = new Uri(Referer);
-            probe.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
-            probe.Headers.Range = new RangeHeaderValue(0, 0);
-            using HttpResponseMessage response =
-                await Http.SendAsync(probe, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
-            if (response.StatusCode != HttpStatusCode.PartialContent)
-            {
-                // CDN 不支持 Range：不做缓存，播放照旧走网络。
-                return;
-            }
-            total = response.Content.Headers.ContentRange?.Length ?? 0;
+            total = await ReadRangeAsync(spec.Url, 0, new byte[1], 0, ct).ConfigureAwait(false);
         }
-        catch
+        catch (Exception ex) when (ex is UriFormatException or InvalidOperationException or NotSupportedException)
         {
             return;
         }
-
         if (total <= 0)
         {
             return;
         }
 
-        long generation = Interlocked.Read(ref _generation);
-        int maxBlocks = (int)Math.Min(MaxNextBlocks, (total + BlockSize - 1) / BlockSize);
-        // 切档时先把播放点附近 8 块提到队首；时间→字节只是预取提示，真实落点仍由读穿 AVIO 决定。
-        List<long> order = [];
-        long targetBlock = -1;
-        if (spec.TargetSeconds > 0 && spec.DurationSeconds > 0 && maxBlocks > 0)
-        {
-            targetBlock = (long)Math.Clamp(
-                spec.TargetSeconds / spec.DurationSeconds * maxBlocks, 0, maxBlocks - 1);
-            for (long near = Math.Max(0, targetBlock - 3);
-                 near <= Math.Min(maxBlocks - 1, targetBlock + 4); near++)
-            {
-                order.Add(near);
-            }
-        }
-        for (long block = 0; block < maxBlocks; block++)
-        {
-            if (!order.Contains(block))
-            {
-                order.Add(block);
-            }
-        }
-
+        if (ct.IsCancellationRequested) return;
+        List<long> order = BlockOrder(total, spec.TargetSeconds, spec.DurationSeconds, job.Scrub);
         long written = 0;
         int skipped = 0;
         string reason = "done";
         foreach (long block in order)
         {
-            if (Interlocked.Read(ref _generation) != generation)
+            if (ct.IsCancellationRequested)
             {
                 reason = "generation";
                 break;
@@ -222,42 +313,24 @@ internal static class PlaybackCachePrefetch
             }
 
             long start = block * BlockSize;
-            long end = Math.Min(start + BlockSize, total) - 1;
+            long end = start + Math.Min(BlockSize, total - start) - 1;
             byte[] data = new byte[end - start + 1];
             try
             {
-                using var request = new HttpRequestMessage(HttpMethod.Get, spec.Url);
-                request.Headers.Referrer = new Uri(Referer);
-                request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
-                request.Headers.Range = new RangeHeaderValue(start, end);
-                using HttpResponseMessage response =
-                    await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
-                if (response.StatusCode != HttpStatusCode.PartialContent)
+                if (await ReadRangeAsync(spec.Url, start, data, total, ct).ConfigureAwait(false) == 0)
                 {
                     reason = "range";
                     break;
                 }
 
-                await using Stream stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
-                int read = 0;
-                while (read < data.Length)
+                int rc;
+                lock (Gate)
                 {
-                    int n = await stream.ReadAsync(data.AsMemory(read)).ConfigureAwait(false);
-                    if (n <= 0)
-                    {
-                        break;
-                    }
-                    read += n;
+                    if (job.Generation != _generation) return;
+                    rc = NativePlayerApi.wdy_player_cache_put(
+                        videoId, qualityKey, objectId, (ulong)total, (ulong)block,
+                        data, (nuint)data.Length, spec.Priority, pinned: 0);
                 }
-                if (read != data.Length)
-                {
-                    reason = "short";
-                    break;
-                }
-
-                int rc = NativePlayerApi.wdy_player_cache_put(
-                    videoId, qualityKey, objectId, (ulong)total, (ulong)block,
-                    data, (nuint)data.Length, spec.Priority, pinned: 0);
                 if (rc != 0)
                 {
                     reason = "put:" + rc;
@@ -275,12 +348,12 @@ internal static class PlaybackCachePrefetch
         // 只打身份，不打签名 query。
         MfLog.Write(
             $"cache-prefetch: id={spec.VideoId} q={spec.QualityKey} pri={spec.Priority} " +
-            $"dist={spec.Distance} blocks={maxBlocks} target={targetBlock} " +
+            $"dist={spec.Distance} blocks={order.Count} target={order[0]} " +
             $"written={written} skip={skipped} " +
             $"total={total} reason={reason} used={NativePlayerApi.wdy_player_cache_used_bytes()}");
     }
 
-    /// <summary>与 Rust demux/range_cache.rs::cache_key_from_url 同一口径，绝不落签名。</summary>
+    /// <summary>与 C++ demux/range_cache.cpp 同一口径，绝不落签名。</summary>
     private static (string VideoId, string QualityKey, string ObjectId) CacheIdentityOf(string url)
     {
         int at = url.IndexOf("/video/tos/", StringComparison.Ordinal);
@@ -338,3 +411,4 @@ internal static class PlaybackCachePrefetch
         return builder.ToString();
     }
 }
+#endif

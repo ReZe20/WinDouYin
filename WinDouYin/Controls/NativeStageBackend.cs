@@ -69,12 +69,16 @@ public sealed partial class NativeStageBackend : IDisposable
     /// <summary>
     /// native 自研核是默认播放核；<c>WDY_PLAYBACK_BACKEND=mf</c> 仅保留作调试回退
     /// （libmpv 档 2026-12-09 已清退，<c>=mpv</c> 不再被识别）。
-    /// 具体解码显卡由 <see cref="DecodeGpuChoices"/> 通过环境变量交给 Rust 播放核。
+    /// 具体解码显卡由 <see cref="DecodeGpuChoices"/> 通过环境变量交给 C++ 播放核。
     /// </summary>
+#if WDY_MF_ONLY
+    public static bool Enabled => false;
+#else
     public static bool Enabled =>
         !string.Equals(Environment.GetEnvironmentVariable("WDY_PLAYBACK_BACKEND"), "mf",
             StringComparison.OrdinalIgnoreCase);
 
+#endif
     public string LoadedUrl => _loadedUrl;
 
     private bool Opening => _presenter?.IsOpening == true;
@@ -146,6 +150,7 @@ public sealed partial class NativeStageBackend : IDisposable
     {
         // 读穿范围缓存已经接进 native AVIO：命中块读本地，缺块从网络取整块并回填。
         // 旧的"开头 16MB prefix 预下载"不再启动，避免第二套下载重复占同一份 256MB 预算。
+        PlaybackCachePrefetch.CancelScrub(_loadedUrl);
         PlaybackCachePrefetch.Foreground();
         CancelPendingCropStart();
 
@@ -226,7 +231,11 @@ public sealed partial class NativeStageBackend : IDisposable
     }
 
     /// <summary>候场（幕外页）：挂起当前管线，只留 swapchain 末帧，等上台时 Open/Play 重建。</summary>
-    public void SetStandby(bool standby) => _presenter?.NativeSetStandby(standby);
+    public void SetStandby(bool standby)
+    {
+        if (standby) PlaybackCachePrefetch.CancelScrub(_loadedUrl);
+        _presenter?.NativeSetStandby(standby);
+    }
 
     public void Play()
     {
@@ -252,6 +261,7 @@ public sealed partial class NativeStageBackend : IDisposable
 
     public void Stop()
     {
+        PlaybackCachePrefetch.CancelScrub(_loadedUrl);
         CancelPendingCropStart();
         _shadow.Stop();
         _presenter?.NativeStop();
@@ -276,7 +286,7 @@ public sealed partial class NativeStageBackend : IDisposable
 
     public void Seek(double seconds)
     {
-        PlaybackCachePrefetch.Foreground();
+        PlaybackCachePrefetch.Cancel();
         MfLog.Write($"native-backend: seek {seconds:F2}s · opening={Opening}");
         if (!Opening)
         {
@@ -397,7 +407,6 @@ public sealed partial class NativeStageBackend : IDisposable
     /// </summary>
     public void SetPlaybackCacheContext(IReadOnlyList<PlaybackCacheSpec> specs)
     {
-        PlaybackCachePrefetch.Foreground();
         PlaybackCachePrefetch.Enqueue(specs);
     }
 
@@ -919,6 +928,7 @@ public sealed partial class NativeStageBackend : IDisposable
             return;
         }
         _firstFrameSent = true;
+        App.RecordFirstFrame();
         FirstFrame?.Invoke();
         // The player has a real frame now; a full scan can no longer delay
         // Opening/first-frame with decoder contention.

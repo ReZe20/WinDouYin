@@ -4,10 +4,6 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-// The cache is small; this host is not published as trimmed/AOT. Keep the
-// dependency-free serializer path instead of adding source-gen plumbing.
-#pragma warning disable IL2026, IL3050
-
 namespace WinDouYin.Controls;
 
 /// <summary>
@@ -210,7 +206,7 @@ public sealed class JsonD3d11CropCacheStore : ID3d11CropCacheStore
             }
             string json = File.ReadAllText(_path);
             Dictionary<string, D3d11CropRegion>? loaded =
-                JsonSerializer.Deserialize<Dictionary<string, D3d11CropRegion>>(json);
+                JsonSerializer.Deserialize(json, D3d11CropCacheStoreJsonContext.Default.Regions);
             if (loaded is null)
             {
                 return;
@@ -277,8 +273,11 @@ public sealed class JsonD3d11CropCacheStore : ID3d11CropCacheStore
             Directory.CreateDirectory(directory);
         }
         string temp = _path + ".tmp";
-        string json = JsonSerializer.Serialize(_regions);
+        string json = JsonSerializer.Serialize(_regions, D3d11CropCacheStoreJsonContext.Default.Regions);
         File.WriteAllText(temp, json);
         File.Move(temp, _path, true);
     }
 }
+
+[JsonSerializable(typeof(Dictionary<string, D3d11CropRegion>), TypeInfoPropertyName = "Regions")]
+internal sealed partial class D3d11CropCacheStoreJsonContext : JsonSerializerContext { }

@@ -1,3 +1,4 @@
+using WinDouYin.Contracts;
 using WinDouYin.Memory;
 using WinDouYin.ViewModels;
 
@@ -46,10 +47,11 @@ internal sealed class CommentSnapshotCache
     private readonly LinkedList<CommentSnapshot> _lru = new();
 
     /// <summary>
-    /// 预取页：只放准备好但还没上场的第一页（行 VM 已建，图片/头像的 BitmapImage 尚未解码）。
+    /// 预取只持有原始首页，等真正上场才创建带舞台委托和位图的行。
     /// **不 Charge、不计入 _bytes/档位上限**——用户要求预取不占快照缓存的预算。
     /// </summary>
-    private readonly Dictionary<string, CommentSnapshot> _prefetch = new(StringComparer.Ordinal);
+    private sealed record PrefetchPage(CommentPage Page, long StoredAtMs, int Epoch);
+    private readonly Dictionary<string, PrefetchPage> _prefetch = new(StringComparer.Ordinal);
     private readonly LinkedList<string> _prefetchOrder = new();
 
     private long _bytes;
@@ -58,21 +60,7 @@ internal sealed class CommentSnapshotCache
     public CommentSnapshotCache() => CommentSnapshotCacheHub.Register(this);
 
     /// <summary>这一档允许的「每舞台」上限。两个舞台各一份，全局约为 8 / 24 / 48MB。</summary>
-    public static (long CapBytes, int MaxSets) TierCaps()
-    {
-        MemoryBudget budget = MemoryGovernor.Budget;
-        if (budget.TotalBytes <= MemoryBudget.Low.TotalBytes)
-        {
-            return (4 * Mb, 1);
-        }
-
-        if (budget.TotalBytes >= MemoryBudget.High.TotalBytes)
-        {
-            return (24 * Mb, 6);
-        }
-
-        return (12 * Mb, 3);
-    }
+    public static (long CapBytes, int MaxSets) TierCaps() => MemoryGovernor.Budget.CommentLimit;
 
     /// <summary>这条已经有正经快照（访问过、可能带滚动位置）；预取就先不做了。</summary>
     public bool HasSnapshot(string itemId)
@@ -88,6 +76,7 @@ internal sealed class CommentSnapshotCache
     {
         lock (_gate)
         {
+            PrunePrefetchLocked(Environment.TickCount64);
             return _prefetch.ContainsKey(itemId);
         }
     }
@@ -105,6 +94,7 @@ internal sealed class CommentSnapshotCache
         lock (_gate)
         {
             int epoch = CommentSnapshotCacheHub.Epoch;
+            if (snapshot.Epoch != epoch) return;
             if (epoch != _epoch)
             {
                 _epoch = epoch;
@@ -182,53 +172,32 @@ internal sealed class CommentSnapshotCache
     /// 收一页预取（只做第一页）。预取不 Charge、不占 <see cref="TierCaps"/> 的预算，
     /// 只按条数/时效自然淘汰；舞台下一次要这条评论时直接取走铺行。
     /// </summary>
-    public void PutPrefetch(CommentSnapshot snapshot)
+    public void PutPrefetch(string itemId, CommentPage page, int epoch)
     {
-        if (snapshot.Rows.Count == 0)
-        {
-            return;
-        }
-
         lock (_gate)
         {
-            if (snapshot.Epoch != CommentSnapshotCacheHub.Epoch)
-            {
+            if (epoch != CommentSnapshotCacheHub.Epoch || page.Items.Count == 0 || _byId.ContainsKey(itemId))
                 return;
-            }
-
-            DropPrefetchLocked(snapshot.ItemId);
-            _prefetch[snapshot.ItemId] = snapshot;
-            _prefetchOrder.AddFirst(snapshot.ItemId);
-            PrunePrefetchLocked(Environment.TickCount64);
-        }
-
-        MfLog.Write($"app: 评论预取 {Clip(snapshot.ItemId)} · {snapshot.Rows.Count}条 · 首页游标 {snapshot.Cursor}");
-    }
-
-    /// <summary>取走一页预取；取出即上场（或等面板打开），之后不再按预取记账。</summary>
-    public bool TryTakePrefetch(string itemId, out CommentSnapshot? snapshot)
-    {
-        CommentSnapshot? found = null;
-        lock (_gate)
-        {
-            if (!_prefetch.TryGetValue(itemId, out found))
-            {
-                snapshot = null;
-                return false;
-            }
 
             DropPrefetchLocked(itemId);
-            if (found.Epoch != CommentSnapshotCacheHub.Epoch
-                || Environment.TickCount64 - found.StoredAtMs > PrefetchTtlMs)
-            {
-                snapshot = null;
-                return false;
-            }
+            long now = Environment.TickCount64;
+            _prefetch[itemId] = new PrefetchPage(page, now, epoch);
+            _prefetchOrder.AddFirst(itemId);
+            PrunePrefetchLocked(now);
         }
+    }
 
-        snapshot = found;
-        MfLog.Write($"app: 评论预取命中 {Clip(itemId)} · {found.Rows.Count}条 · 首页");
-        return true;
+    public CommentPage? TakePrefetch(string itemId)
+    {
+        lock (_gate)
+        {
+            if (!_prefetch.TryGetValue(itemId, out var found)) return null;
+            DropPrefetchLocked(itemId);
+            if (found.Epoch != CommentSnapshotCacheHub.Epoch ||
+                Environment.TickCount64 - found.StoredAtMs > PrefetchTtlMs) return null;
+
+            return found.Page;
+        }
     }
 
     /// <summary>只清预取（不动正经快照）。</summary>
@@ -377,8 +346,8 @@ internal sealed class CommentSnapshotCache
         for (LinkedListNode<string>? node = _prefetchOrder.Last; node is not null;)
         {
             LinkedListNode<string>? previous = node.Previous;
-            if (!_prefetch.TryGetValue(node.Value, out CommentSnapshot? snapshot)
-                || now - snapshot.StoredAtMs > PrefetchTtlMs)
+            if (!_prefetch.TryGetValue(node.Value, out var snapshot)
+                || snapshot.Epoch != CommentSnapshotCacheHub.Epoch || now - snapshot.StoredAtMs > PrefetchTtlMs)
             {
                 DropPrefetchLocked(node.Value);
             }

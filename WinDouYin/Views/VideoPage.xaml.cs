@@ -400,12 +400,20 @@ public sealed partial class VideoPage : Page, INotifyPropertyChanged
     /// which neighboring entries need B2 recognition; the page does not start a
     /// second precompute worker here.
     /// </summary>
-    public void SetPlaybackContext(IReadOnlyList<CropCandidate>? context) =>
-            Stage.SetPlaybackContext(context);
+    public void SetPlaybackContext(IReadOnlyList<CropCandidate>? context)
+    {
+#if !HAS_UNO
+        Stage.SetPlaybackContext(context);
+#endif
+    }
 
     /// <summary>把上下文里的官方清晰度表交给播放器做播放流预取；与黑边分析的 CropCandidate 分开。</summary>
-    public void SetPlaybackCacheContext(IReadOnlyList<PlaybackCacheCandidate>? context) =>
+    public void SetPlaybackCacheContext(IReadOnlyList<PlaybackCacheCandidate>? context)
+    {
+#if !HAS_UNO
         Stage.SetPlaybackCacheContext(context);
+#endif
+    }
 
         /// <summary>
         /// Build the standard-page context around the current item. The hosts pass

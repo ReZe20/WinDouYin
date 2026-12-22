@@ -32,9 +32,22 @@ public sealed record MemoryBudget(long TotalBytes, long CacheMinBytes, long Cach
     /// 自研 native 播放核档：D3D11VA 解码面、VideoProcessor 与多档预载比 MF/mpv
     /// 多一块不可回收的显存/原生内存，不能拿 UI 的 800MB 档位去压它，否则
     /// 720P+ 播放会把治理器推到 severe，清页面池/强制 GC 反而造成掉帧。
-    /// 这里给 native 单独一条更宽的预算；UI 缓存上限仍按 48~160MB 收。
+    /// 这里给 native 单独一条更宽的预算；UI 缓存按用户选定的档位管理。
     /// </summary>
     public static readonly MemoryBudget Native = new(1600 * Mb, 48 * Mb, 160 * Mb, 300 * Mb);
+
+    public MemoryBudget WithNativePressure() =>
+        this with { TotalBytes = Native.TotalBytes, ReserveBytes = Native.ReserveBytes };
+
+    public int PageLimit => CacheMaxBytes <= Low.CacheMaxBytes ? 0 :
+        CacheMaxBytes >= High.CacheMaxBytes ? 3 : 1;
+
+    public (long CapBytes, int MaxSets) CommentLimit => PageLimit switch
+    {
+        0 => (4 * Mb, 1),
+        3 => (24 * Mb, 6),
+        _ => (12 * Mb, 3),
+    };
 
     /// <summary>盘上的档位名认不出来（旧配置、手改的 json）一律回默认档。</summary>
     public static MemoryBudget ForTier(string? tier) => tier?.Trim().ToLowerInvariant() switch

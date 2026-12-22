@@ -1299,6 +1299,14 @@
                 <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.VideoDiskCache, Mode=TwoWay}" />
             </controls:SettingsCard>
 
+            <controls:SettingsCard x:Name="HighPerformancePlaybackCard"
+                                   x:Uid="Settings_HighPerformancePlayback">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xEC4A;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.HighPerformancePlayback, Mode=TwoWay}" />
+            </controls:SettingsCard>
+
             <controls:SettingsCard x:Name="ClearCropCacheCard"
                                    x:Uid="Settings_ClearCropCache">
                 <controls:SettingsCard.HeaderIcon>

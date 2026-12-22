@@ -52,6 +52,15 @@ public partial class SettingsViewModel : ObservableObject
 
     public void RequestAddAccount() => AddAccountRequested?.Invoke();
 
+    private void ApplyDiskCache()
+    {
+        VideoDiskCache.Enabled = AppSettingsVM.VideoDiskCache;
+#if !HAS_UNO
+        if (Controls.NativeStageBackend.Enabled)
+            PlaybackCachePrefetch.SetEnabled(AppSettingsVM.VideoDiskCache);
+#endif
+    }
+
     public SettingsViewModel(IConfigService configService)
     {
         _configService = configService;
@@ -65,7 +74,7 @@ public partial class SettingsViewModel : ObservableObject
         // 磁盘缓存开关要立刻生效，不等 500ms 防抖落盘（批量装载时由 ApplySettingsToViewModels 统一对齐）
         if (e.PropertyName == nameof(AppSettingsViewModel.VideoDiskCache))
         {
-            VideoDiskCache.Enabled = AppSettingsVM.VideoDiskCache;
+            ApplyDiskCache();
         }
 
         // 主页封面缓存同理：关了之后下一次解析就不落盘、也不读盘（已存在的文件留着）。
@@ -126,7 +135,7 @@ public partial class SettingsViewModel : ObservableObject
     private void ApplySettingsToViewModels()
     {
         AppSettingsVM.LoadFrom(_settings);
-        VideoDiskCache.Enabled = AppSettingsVM.VideoDiskCache;
+        ApplyDiskCache();
         ImageDiskCache.Enabled = AppSettingsVM.ProfileImageCache;
         ProfilePrefetch.Enabled = AppSettingsVM.ProfileTabPrefetch;
     }

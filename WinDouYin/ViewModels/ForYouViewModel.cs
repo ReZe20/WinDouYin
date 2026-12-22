@@ -55,13 +55,11 @@ public sealed partial class ForYouViewModel : ObservableObject
     private static readonly string HistoryPath =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin", "feed_seen.txt");
 
-    private readonly List<VideoItem> _items = new();
+    private readonly FeedHistory _items = new();
     private readonly HashSet<string> _seenIds = new(StringComparer.Ordinal);
     private readonly List<string> _history = new();
     // 取回但还没真正播放的可播卡片——启动空当垫底用，播过一条就划掉一条。
-    private readonly List<VideoItem> _unplayed = new();
-    // 探针：列表里所有条目字符串的估算占用（UTF-16，含记录头），和 feed.items 一起报给 MemoryProbe。
-    private long _itemBytes;
+    private readonly List<int> _unplayed = [];
     private int _index = -1;
     private Task? _fetching;
 
@@ -92,21 +90,21 @@ public sealed partial class ForYouViewModel : ObservableObject
     /// <summary>
     /// 启动空当垫底：把上次取回、还没真正播放过的卡片先装进列表。
     /// 这些 id 本来就在 feed_seen.txt 里（取回过），LoadHistory 已把它们记进 _seenIds/_history，
-    /// 所以这里不再往那两本账加——只把可播卡片装进 _items 垫空当，免得取数把它们当新条目重推。
+    /// 历史文件可能已被裁剪，补齐去重集合。
     /// </summary>
     private void LoadUnplayed()
     {
         foreach (VideoItem v in FeedUnplayedCache.Load())
         {
             // 缓存内理论上无重复；保险起见按 id 挡一道，别把同一条装两遍。
-            if (_unplayed.Any(x => string.Equals(x.Id, v.Id, StringComparison.Ordinal)))
+            if (_unplayed.Any(i => _items.Summary(i).Id == v.Id))
             {
                 continue;
             }
 
             _items.Add(v);
-            _unplayed.Add(v);
-            _itemBytes += ItemBytesOf(v);
+            _seenIds.Add(v.Id);
+            _unplayed.Add(_items.Count - 1);
         }
 
         UpdateProbe();
@@ -114,7 +112,7 @@ public sealed partial class ForYouViewModel : ObservableObject
         // 上次写盘时没来得及补图的条目，启动后接着补（已命中磁盘的会被 Prefetch 直接跳过）。
         if (_unplayed.Count > 0)
         {
-            PrefetchUnplayedSprites();
+            PrefetchUnplayedSprites(UnplayedTail());
         }
     }
 
@@ -180,6 +178,10 @@ public sealed partial class ForYouViewModel : ObservableObject
     /// <summary>已取到几条：视频页右侧那列播放列表刻度条按它摆（上限见取数那一路）。</summary>
     public int Count => _items.Count;
 
+    // 刻度条的标签、点赞和悬停卡都不需要解包旧条目的清晰度和雪碧图。
+    internal VideoItem? SummaryAt(int index) =>
+        index >= 0 && index < _items.Count ? _items.Summary(index) : null;
+
     /// <summary>按当前索引的偏移取条目：-1 上一条，+1 下一条，0 当前条。</summary>
     public VideoItem? ItemAt(int offset)
     {
@@ -216,7 +218,7 @@ public sealed partial class ForYouViewModel : ObservableObject
 
         for (int i = 0; i < _items.Count; i++)
         {
-            if (string.Equals(_items[i].Id, card.Id, StringComparison.Ordinal))
+            if (string.Equals(_items.Summary(i).Id, card.Id, StringComparison.Ordinal))
             {
                 GoToIndex(i);
                 return;
@@ -226,7 +228,10 @@ public sealed partial class ForYouViewModel : ObservableObject
         var item = ItemOf(card);
         int at = _index < 0 ? 0 : _index + 1;
         _items.Insert(at, item);
-        _itemBytes += ItemBytesOf(item);
+        for (int i = 0; i < _unplayed.Count; i++)
+        {
+            if (_unplayed[i] >= at) _unplayed[i]++;
+        }
         _seenIds.Add(card.Id);
         _history.Add(card.Id);
         _index = at;
@@ -243,10 +248,9 @@ public sealed partial class ForYouViewModel : ObservableObject
             Status = Douyin.Feed.Session + " [" + (_index + 1) + "/" + _items.Count + "]";
 
             // 真播到这一条了：从"没看过"的垫底缓存里划掉，下次启动不再拿它填空当。
-            if (_unplayed.Remove(value))
+            if (_unplayed.Remove(_index))
             {
-                FeedUnplayedCache.Save(_unplayed);
-                PrefetchUnplayedSprites();
+                SaveUnplayed();
             }
         }
 
@@ -258,15 +262,20 @@ public sealed partial class ForYouViewModel : ObservableObject
     /// 垫底缓存里的条目也要有雪碧图：这些条目只被“取回”、没被播过，不会走舞台的进条预取，
     /// 所以在落盘后按 id 把它们整组雪碧图补进 video-cache/preview。后台顺序跑，失败静默。
     /// </summary>
-    private void PrefetchUnplayedSprites()
-    {
-        if (_unplayed.Count == 0)
-        {
-            return;
-        }
+    private List<VideoItem> UnplayedTail() =>
+        _unplayed.TakeLast(FeedUnplayedCache.Cap).Select(index => _items[index]).ToList();
 
-        SeekPreviewDiskCache.Prefetch(_unplayed
-            .TakeLast(12)   // 与 FeedUnplayedCache 的 Cap 对齐：只补会在下次启动垫底的那批
+    private void SaveUnplayed()
+    {
+        if (!VideoDiskCache.Enabled) return;
+        var tail = UnplayedTail();
+        FeedUnplayedCache.Save(tail);
+        PrefetchUnplayedSprites(tail);
+    }
+
+    private static void PrefetchUnplayedSprites(List<VideoItem> tail)
+    {
+        SeekPreviewDiskCache.Prefetch(tail
             .Where(static v => v.PreviewSprite is not null)
             .Select(static v => (v.Id, v.PreviewSprite!)));
     }
@@ -320,10 +329,9 @@ public sealed partial class ForYouViewModel : ObservableObject
             {
                 VideoItem item = ItemOf(card);
                 _items.Add(item);
-                _itemBytes += ItemBytesOf(item);
                 _history.Add(card.Id);
                 // 取回但还没播：进"没看过"缓存，供下次启动垫底。
-                _unplayed.Add(item);
+                _unplayed.Add(_items.Count - 1);
                 grew = true;
             }
         }
@@ -331,8 +339,7 @@ public sealed partial class ForYouViewModel : ObservableObject
         if (grew)
         {
             SaveHistory();
-            FeedUnplayedCache.Save(_unplayed);
-            PrefetchUnplayedSprites();
+            SaveUnplayed();
         }
 
         // 列表长了，原先"没有下一条"的可能就有了：预载跟着补上
@@ -341,11 +348,6 @@ public sealed partial class ForYouViewModel : ObservableObject
         UpdateProbe();
     }
 
-    private static long ItemBytesOf(VideoItem item) =>
-        (long)(item.Id.Length + item.Desc.Length + item.Author.Length + item.PlayUrl.Length
-            + item.CoverUrl.Length + item.SecUid.Length + item.AuthorId.Length + item.Avatar.Length
-            + item.Music.Length + item.MusicCover.Length + item.MixId.Length + item.MixName.Length + 256) * 2;
-
     /// <summary>给组成探针报列表规模：长跑看托管侧是不是单纯把越来越长的流堆在内存里。</summary>
     private void UpdateProbe()
     {
@@ -353,7 +355,7 @@ public sealed partial class ForYouViewModel : ObservableObject
         MemoryProbe.Set("feed.unplayed", _unplayed.Count);
         MemoryProbe.Set("feed.history", _history.Count);
         MemoryProbe.Set("feed.seen", _seenIds.Count);
-        MemoryProbe.Set("feed.item_kb", _itemBytes / 1024);
+        MemoryProbe.Set("feed.item_kb", _items.EstimatedBytes / 1024);
     }
 
     /// <summary>启动时读回历史：填 _seenIds（去重）和 _history（presented_ids 的种子）。</summary>

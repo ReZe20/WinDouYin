@@ -202,6 +202,8 @@ public sealed partial class StageFrameHost : Grid
     /// <summary>P3：预开下一条，上台时由 OpenNative 接管。</summary>
     public void PreloadNative(string path) => _nativePresenter?.Preload(path);
 
+    internal void CancelPreload() => _nativePresenter?.CancelPreload();
+
     /// <summary>候场挂起：释放解码管线，只留 swapchain 末帧（幕外页）。</summary>
     public void NativeSetStandby(bool standby) => _nativePresenter?.SetStandby(standby);
 

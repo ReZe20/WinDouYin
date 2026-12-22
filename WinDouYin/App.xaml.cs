@@ -57,6 +57,15 @@ namespace WinDouYin
         /// </summary>
         public static AppSettingsViewModel Settings { get; private set; } = null!;
 
+        private static readonly long StartupOrigin = Environment.TickCount64;
+        private static int _firstVideoFrame;
+
+        internal static void RecordFirstFrame()
+        {
+            if (Interlocked.Exchange(ref _firstVideoFrame, 1) == 0)
+                Log($"startup: first video frame {Environment.TickCount64 - StartupOrigin}ms");
+        }
+
         private static readonly string StartupLogPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin", "startup.log");
 
@@ -151,8 +160,9 @@ namespace WinDouYin
                 Log("渲染后端：WDY_GL=1（UseX11 强制 EGL/GLES）");
             }
 #endif
-            ApplyStartupTheme();
-            ApplyStartupIPv6();
+            var startup = ConfigService.ReadStartupOptions();
+            ApplyStartupTheme(startup.Theme);
+            ApplyStartupIPv6(startup.DisableIPv6);
             ViewModel = new SettingsViewModel(new ConfigService());
             Settings = ViewModel.AppSettingsVM;
             _instance = this;
@@ -168,9 +178,9 @@ namespace WinDouYin
         /// 图的是第一帧与所有弹层的基线就是用户选的那一档，不闪一下系统配色。
         /// 「跟随系统」不写这枚属性，保持框架默认。
         /// </summary>
-        private static void ApplyStartupTheme()
+        private static void ApplyStartupTheme(string? theme)
         {
-            if (AppThemes.ToApplicationTheme(ConfigService.ReadStartupTheme()) is { } appTheme)
+            if (AppThemes.ToApplicationTheme(theme) is { } appTheme)
             {
                 Current.RequestedTheme = appTheme;
                 Log("应用级主题(启动) " + appTheme);
@@ -182,9 +192,9 @@ namespace WinDouYin
         /// 晚于任何网络出口（代理配置、会话自举、推送）就作废，所以放在构造函数里、与启动主题同一时机。
         /// 关着时不碰开关，保留系统默认与用户可能设过的 DOTNET_SYSTEM_NET_DISABLEIPV6。
         /// </summary>
-        private static void ApplyStartupIPv6()
+        private static void ApplyStartupIPv6(bool disableIPv6)
         {
-            if (!ConfigService.ReadStartupDisableIPv6())
+            if (!disableIPv6)
             {
                 return;
             }
@@ -375,7 +385,7 @@ namespace WinDouYin
             {
                 // 先装载设置， MainWindow 要用它决定起始页面
                 await ViewModel.InitializeAsync();
-                Log("设置已装载");
+                Log($"设置已装载 · {Environment.TickCount64 - StartupOrigin}ms");
 
                 // 代理要在任何网络出口首次使用前落下：DouyinBoot.Attach 会构造那条进程级会话。
                 // 改设置不重建连接，本次运行内保持一致，重启才换。
@@ -389,7 +399,7 @@ namespace WinDouYin
                 await Douyin.Feed.RestoreSessionAsync();
 
                 await ViewModel.LoginVM.RefreshLoginStateAsync();
-                Log("会话已还原，已登录=" + ViewModel.LoginVM.IsLoggedIn);
+                Log($"会话已还原 · {Environment.TickCount64 - StartupOrigin}ms · 已登录={ViewModel.LoginVM.IsLoggedIn}");
 
                 // --webprobe：只开探针窗（看得见、能点、自带抓包），不建主窗。做写接口测绘用，见 WebProbeWindow。
                 // --webprobe-all（全量记录）也算这个名字——它只加记录范围，别因为名字长了一截就落进主窗。
@@ -436,6 +446,7 @@ namespace WinDouYin
                 }
 #endif
 
+#if !HAS_UNO
                 // --local-crop-probe=<path>：静音独立窗，验收本地文件上的 native 出画裁剪。
                 string? localProbe = argv
                     .FirstOrDefault(a => a.StartsWith("--local-crop-probe=", StringComparison.Ordinal));
@@ -448,7 +459,6 @@ namespace WinDouYin
                                     return;
                                 }
 
-#if !HAS_UNO
                 OnboardingWindow? onboardingWindow = null;
                 if (ViewModel.RequiresOnboarding)
                 {

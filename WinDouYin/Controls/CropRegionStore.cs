@@ -2,12 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
-
-// The cache is tiny and this host is not published as trimmed/AOT; keep the
-// dependency-free JsonSerializer path instead of adding source-gen plumbing.
-#pragma warning disable IL2026, IL3050
 
 namespace WinDouYin.Controls;
 
@@ -192,7 +189,7 @@ public sealed class JsonCropRegionStore : ICropRegionStore
             }
             string json = File.ReadAllText(_path);
             Dictionary<string, CropRegion>? loaded =
-                JsonSerializer.Deserialize<Dictionary<string, CropRegion>>(json);
+                JsonSerializer.Deserialize(json, CropRegionStoreJsonContext.Default.Regions);
             if (loaded is null)
             {
                 return;
@@ -256,9 +253,7 @@ public sealed class JsonCropRegionStore : ICropRegionStore
         {
             Directory.CreateDirectory(directory);
         }
-        string json = JsonSerializer.Serialize(
-            _regions,
-            new JsonSerializerOptions { WriteIndented = true });
+        string json = JsonSerializer.Serialize(_regions, CropRegionStoreJsonContext.Default.Regions);
         string temp = _path + ".tmp";
         File.WriteAllText(temp, json);
         try
@@ -328,3 +323,7 @@ public interface ICropPrecomputeQueue
 
     void CancelAll();
 }
+
+[JsonSourceGenerationOptions(WriteIndented = true)]
+[JsonSerializable(typeof(Dictionary<string, CropRegion>), TypeInfoPropertyName = "Regions")]
+internal sealed partial class CropRegionStoreJsonContext : JsonSerializerContext { }

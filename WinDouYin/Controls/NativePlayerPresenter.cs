@@ -38,7 +38,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     private bool _swapChainAttached;
 
     private readonly DispatcherQueue? _ui;
-    private readonly BlockingCollection<Action> _commands = new();
+    private readonly BlockingCollection<(Action Run, NativePlayer? Candidate)> _commands = new();
     private readonly Thread _worker;
     private readonly object _snapshotGate = new();
 
@@ -61,6 +61,9 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     private volatile bool _ready;
     private volatile bool _paused;
     private volatile bool _renderErrorReported;
+    private volatile bool _renderFailed;
+    private long _seekVersion;
+    private double? _requestedPosition;
     private long _generation;
     private bool _opening;
     private bool _openPosted;
@@ -72,6 +75,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     private long _frameCount;
     private string _pendingPath = string.Empty;
     private double _pendingSeekSeconds;
+    private bool _renderSeekNow;
     private bool _pendingPaused;
     private double _volume = 1.0;
     private int _superResolutionMode;
@@ -161,7 +165,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         {
             lock (_snapshotGate)
             {
-                return _snapshotPosition;
+                return _requestedPosition ?? _snapshotPosition;
             }
         }
     }
@@ -261,6 +265,9 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         _firstFrameNotified = false;
         _endNotified = false;
         _paused = paused;
+        _renderFailed = false;
+        _renderErrorReported = false;
+        lock (_snapshotGate) _requestedPosition = null;
         _pendingPath = path;
         _pendingSeekSeconds = startSeconds;
         _pendingPaused = paused;
@@ -286,9 +293,14 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
 
     public void SetPaused(bool paused)
     {
+        if (!paused && _renderFailed)
+        {
+            Open(_currentPath, Position, false);
+            return;
+        }
         _paused = paused;
         long generation = Volatile.Read(ref _generation);
-        _commands.Add(() =>
+        PostCommand(() =>
         {
             if (generation != Volatile.Read(ref _generation))
             {
@@ -316,7 +328,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
                     }
                     string resumePath = _currentPath;
                     MfLog.Write($"native-presenter: resume 失败，回退重开 · {DescribeUrl(resumePath)}");
-                    _ui?.TryEnqueue(() => Open(resumePath, resumeAt, false));
+                    PostResumeFallback(generation, resumePath, resumeAt);
                     return;
                 }
             }
@@ -335,7 +347,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         {
             return;
         }
-        _commands.Add(() =>
+        PostCommand(() =>
         {
             _ready = false;
             if (_player is { } player && !player.IsSuspended)
@@ -344,6 +356,15 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
                 UpdateSnapshot();
                 MfLog.Write($"native-presenter: standby suspend · {DescribeUrl(_currentPath)} · pos {_snapshotPosition:F2}s");
             }
+        });
+    }
+
+    private void PostResumeFallback(long generation, string path, double position)
+    {
+        _ui?.TryEnqueue(() =>
+        {
+            if (!_stopping && !_paused && generation == Volatile.Read(ref _generation))
+                Open(path, position, false);
         });
     }
 
@@ -359,7 +380,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             await Task.Delay(900).ConfigureAwait(false);
             try
             {
-                _commands.Add(() =>
+                PostCommand(() =>
                 {
                     if (generation != Volatile.Read(ref _generation) || !ReferenceEquals(_player, player))
                     {
@@ -377,7 +398,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
                     }
                     string resumePath = _currentPath;
                     MfLog.Write($"native-presenter: 票据续播随后失败，回退重开 · {error} · {DescribeUrl(resumePath)}");
-                    _ui?.TryEnqueue(() => Open(resumePath, resumeAt, false));
+                    PostResumeFallback(generation, resumePath, resumeAt);
                 });
             }
             catch (InvalidOperationException)
@@ -391,12 +412,22 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     {
         long generation = Volatile.Read(ref _generation);
 
+        if (_renderFailed)
+        {
+            Open(_currentPath, seconds, _paused);
+            return;
+        }
+
         // 用户/业务把播放点拉回正常区间时，重新武装结束事件：同一会话内
         // LoopBack、ReplayLiveClip、FeaturedPreview.OnEnded 都靠这条才能第二次触发 Ended。
         double duration;
+        long version;
         lock (_snapshotGate)
         {
             duration = _snapshotDuration;
+            // Repeated arrow presses can precede the worker's next snapshot.
+            _requestedPosition = seconds;
+            version = ++_seekVersion;
         }
 
         if (_endNotified && (seconds <= 0.05 || (duration > 0.1 && seconds < duration - 0.5)))
@@ -404,15 +435,23 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             _endNotified = false;
         }
 
-        _commands.Add(() =>
+        PostCommand(() =>
         {
             if (generation != Volatile.Read(ref _generation))
             {
                 return;
             }
+            lock (_snapshotGate)
+            {
+                if (version != _seekVersion) return;
+            }
             _player?.Seek(seconds);
-            _player?.Render();
+            _renderSeekNow = App.Settings?.HighPerformancePlayback == true;
             UpdateSnapshot();
+            lock (_snapshotGate)
+            {
+                if (version == _seekVersion) _requestedPosition = null;
+            }
             MfLog.Write($"native-presenter: seek {seconds:F2}s → {_snapshotPosition:F2}s");
             string error = _player?.LastError() ?? string.Empty;
             if (error.Length != 0)
@@ -490,7 +529,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     {
         _volume = Math.Clamp(volume, 0.0, 1.0);
         long generation = Volatile.Read(ref _generation);
-        _commands.Add(() =>
+        PostCommand(() =>
         {
             if (generation != Volatile.Read(ref _generation))
             {
@@ -509,7 +548,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         _superResolutionScale = scale;
         StageSwitchTrace.Mark("sr.desired", data: $"mode={mode} scale={scale:F2}");
         long generation = Volatile.Read(ref _generation);
-        _commands.Add(() =>
+        PostCommand(() =>
         {
             if (generation != Volatile.Read(ref _generation))
             {
@@ -587,7 +626,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             await Task.Delay(300).ConfigureAwait(false);
             try
             {
-                _commands.Add(() =>
+                PostCommand(() =>
                 {
                     if (generation != Volatile.Read(ref _generation) || !ReferenceEquals(_player, player))
                     {
@@ -607,7 +646,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
     private void QueueSuperResolutionAfterFirstFrame()
     {
         long generation = Volatile.Read(ref _generation);
-        _commands.Add(() =>
+        PostCommand(() =>
         {
             if (generation != Volatile.Read(ref _generation))
             {
@@ -632,7 +671,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         }
         NotifyContentRectChanged();
         long generation = Volatile.Read(ref _generation);
-        _commands.Add(() =>
+        PostCommand(() =>
         {
             if (generation != Volatile.Read(ref _generation))
             {
@@ -695,7 +734,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         float[] columns = (float[])columnPct.Clone();
         byte[]? lumaCopy = luma is null ? null : (byte[])luma.Clone();
         long generation = Volatile.Read(ref _generation);
-        _commands.Add(() =>
+        PostCommand(() =>
         {
             if (generation != Volatile.Read(ref _generation))
             {
@@ -724,7 +763,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         byte[]? rowBrightCopy = rowBright is null ? null : (byte[])rowBright.Clone();
         byte[]? colBrightCopy = colBright is null ? null : (byte[])colBright.Clone();
         long generation = Volatile.Read(ref _generation);
-        _commands.Add(() =>
+        PostCommand(() =>
         {
             if (generation != Volatile.Read(ref _generation))
             {
@@ -776,7 +815,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         // 诊断入队：骤发聚合计数 + 逐条序号（序号随本簇递增，代次看 drop 行）
         RecordResizeQueued(width, height, queuedAt);
         int seq = _resizeBurstRequests;
-        _commands.Add(() =>
+        PostCommand(() =>
         {
             if (generation != Volatile.Read(ref _generation))
             {
@@ -819,14 +858,35 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         _resizeBurstRequests = 0;
     }
 
+    public void CancelPreload()
+    {
+        InvalidatePreload();
+        PostCommand(ReleasePreloaded);
+    }
+
+    private void InvalidatePreload()
+    {
+        Volatile.Write(ref _preloadingPath, string.Empty);
+        Interlocked.Increment(ref _preloadGeneration);
+        CancelPreloadingPlayer();
+    }
+
+    private void ReleasePreloaded()
+    {
+        _preloaded?.Dispose();
+        _preloaded = null;
+        _preloadedPath = string.Empty;
+        _preloadedGeneration = 0;
+    }
+
     public void Stop()
     {
         MemoryProbe.Add("presenter.stop", 1);
         DetachSwapChain();
         Interlocked.Increment(ref _generation);
-        Volatile.Write(ref _preloadingPath, string.Empty);
-        Interlocked.Increment(ref _preloadGeneration);
-        CancelPreloadingPlayer();
+        _renderFailed = false;
+        lock (_snapshotGate) _requestedPosition = null;
+        InvalidatePreload();
         _opening = false;
         _openPosted = false;
         _opened = false;
@@ -838,14 +898,11 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         // 读 _player 走 Volatile：它由 worker 线程在 WorkerOpen 里换掉（旧实例 Stop+Dispose 后置空再 new），
         // 裸读可能拿到正在被释放的那一枚；NativePlayer 自己再用句柄门兜一层。
         Volatile.Read(ref _player)?.Cancel();
-        _commands.Add(() =>
+        PostCommand(() =>
         {
             _ready = false;
             _player?.Stop();
-            _preloaded?.Dispose();
-            _preloaded = null;
-            _preloadedPath = string.Empty;
-            _preloadedGeneration = 0;
+            ReleasePreloaded();
             _superResolutionAppliedPlayer = null;
             UpdateSnapshot();
         });
@@ -860,12 +917,11 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             return;
         }
         _stopping = true;
+        Interlocked.Increment(ref _generation);
+        Volatile.Read(ref _player)?.Cancel();
         DetachSwapChain();
         _resizeBurstTimer?.Stop();
-        Volatile.Write(ref _preloadingPath, string.Empty);
-        Interlocked.Increment(ref _preloadGeneration);
-        CancelPreloadingPlayer();
-        _commands.Add(() => { });
+        InvalidatePreload();
         _commands.CompleteAdding();
     }
 
@@ -945,20 +1001,43 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             _scaleY);
         StageSwitchTrace.Mark("open.queue", sink: TraceSink, gen: generation,
             data: $"target={DescribeUrl(request.Path)} size={request.Width}x{request.Height} scale={request.ScaleX:F2}/{request.ScaleY:F2} q={_commands.Count}");
-        _commands.Add(() => WorkerOpen(generation, request));
+        PostCommand(() => WorkerOpen(generation, request));
+    }
+
+    private bool PostCommand(Action run, NativePlayer? candidate = null)
+    {
+        if (_stopping) return false;
+        try
+        {
+            return _commands.TryAdd((run, candidate));
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     private void WorkerLoop()
     {
         try
         {
-            while (!_stopping)
+            while (!_commands.IsCompleted)
             {
-                if (_commands.TryTake(out Action? command, 5))
+                // A paused seek still needs ticks until its target frame is submitted.
+                bool seeking = _ready && _player is { IsSeeking: true };
+                int waitMs = Timeout.Infinite;
+                if (!_stopping && _ready && _player is not null && (!_paused || seeking))
+                {
+                    waitMs = seeking ? 1 : 5;
+                    // Drain any newer targets, then start this seek without a Windows timer tick.
+                    if (seeking && _renderSeekNow) waitMs = 0;
+                }
+                if (_commands.TryTake(out var command, waitMs))
                 {
                     try
                     {
-                        command();
+                        if (_stopping) command.Candidate?.Dispose();
+                        else command.Run();
                     }
                     catch (Exception ex)
                     {
@@ -966,12 +1045,24 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
                     }
                     continue;
                 }
-                if (_ready && !_paused && _player is { } player)
+                if (!_stopping && _ready && (!_paused || seeking) && _player is { } player)
                 {
                     try
                     {
-                        player.Render();
+                        _renderSeekNow = false;
+                        long renderGeneration = Volatile.Read(ref _generation);
+                        bool rendered = player.Render();
                         UpdateSnapshot();
+                        if (!rendered)
+                        {
+                            // Native retries are exhausted. A new Play/Seek rebuilds
+                            // the pipeline, including a failed hardware decoder.
+                            if (renderGeneration != Volatile.Read(ref _generation) || _opening) continue;
+                            _ready = false;
+                            _renderFailed = true;
+                            ReportWorkerError(new InvalidOperationException(player.LastError()));
+                            continue;
+                        }
                         _frameCount++;
                         if (_frameCount % 120 == 0)
                         {
@@ -981,8 +1072,8 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
                         {
                             NotifyFirstFrame();
                         }
-                        if (!_endNotified && _snapshotHasFrame && _snapshotDuration > 0.1
-                            && _snapshotPosition >= _snapshotDuration - 0.15)
+                        if (!_paused && !_endNotified && _snapshotHasFrame && _snapshotDuration > 0.1
+                            && _snapshotPosition >= _snapshotDuration - 0.15 && !player.IsSeeking)
                         {
                             _endNotified = true;
                             // EOF 后停住渲染循环：Rust 的 position_seconds 在 !paused 时按墙钟走，
@@ -1121,22 +1212,10 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             player = null;
             // 候选实例只在 preload 线程里碰过；把落槽动作交回 presenter worker，
             // 保证和前台 Open/Stop 对 _preloaded 的读写仍只有一条线程。
-            try
+            if (!PostCommand(() => CommitPreloaded(
+                candidate, path, width, height, scaleX, scaleY, preloadGeneration, openGenerationAtPreload), candidate))
             {
-                _commands.Add(() => CommitPreloaded(
-                    candidate, path, width, height, scaleX, scaleY, preloadGeneration, openGenerationAtPreload));
-            }
-            catch (InvalidOperationException)
-            {
-                // presenter 已进入 Dispose，队列不再接收；候选没有交接出去，只能就地释放。
-                candidate.Dispose();
-                lock (_preloadGate)
-                {
-                    if (ReferenceEquals(_preloadingPlayer, candidate))
-                    {
-                        _preloadingPlayer = null;
-                    }
-                }
+                ReleasePreloadingPlayer(candidate);
                 TracePreloadEnd("stale", false);
                 return;
             }
@@ -1222,6 +1301,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         try
         {
             _ready = false;
+            _renderFailed = false;
             _opening = true;
             _opened = false;
             _firstFrameNotified = false;
@@ -1338,8 +1418,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
                         StageSwitchTrace.Mark("open.worker.end", sink: TraceSink, core: adoptedPlayerId, gen: generation,
                             data: $"mode=adopt promote=1 preload_gen={adoptedPreloadGeneration} get_swapchain_ms={swapMs} " +
                                 $"has_frame={(_snapshotHasFrame ? 1 : 0)} worker_ms={Environment.TickCount64 - workerStarted} q={_commands.Count}");
-                        long uiEnqueuedAt = Environment.TickCount64;
-                        _ui?.TryEnqueue(() => FinishOpen(generation, request, adoptedSwapChain, uiEnqueuedAt));
+                        PostFinishOpen(generation, request, adoptedSwapChain);
                         return;
                     }
                 }
@@ -1396,8 +1475,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
             StageSwitchTrace.Mark("open.worker.end", sink: TraceSink, core: coldPlayerId, gen: generation,
                 data: $"mode=cold get_swapchain_ms={coldSwapMs} has_frame={(_snapshotHasFrame ? 1 : 0)} " +
                     $"worker_ms={Environment.TickCount64 - workerStarted} q={_commands.Count}");
-            long coldUiEnqueuedAt = Environment.TickCount64;
-            _ui?.TryEnqueue(() => FinishOpen(generation, request, swapChain, coldUiEnqueuedAt));
+            PostFinishOpen(generation, request, swapChain);
         }
         catch (Exception ex)
         {
@@ -1407,9 +1485,16 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         }
     }
 
+    private void PostFinishOpen(long generation, OpenRequest request, IntPtr swapChain)
+    {
+        long posted = Environment.TickCount64;
+        if (_ui?.TryEnqueue(() => FinishOpen(generation, request, swapChain, posted)) != true)
+            Marshal.Release(swapChain);
+    }
+
     private void FinishOpen(long generation, OpenRequest request, IntPtr swapChain, long uiEnqueuedAtMs)
     {
-        if (generation != Volatile.Read(ref _generation))
+        if (_stopping || generation != Volatile.Read(ref _generation))
         {
             Marshal.Release(swapChain);
             return;
@@ -1498,7 +1583,7 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
 
     private void NotifyFirstFrameOnUi(long generation)
     {
-        if (generation != Volatile.Read(ref _generation) || _firstFrameNotified)
+        if (_stopping || generation != Volatile.Read(ref _generation) || _firstFrameNotified)
         {
             return;
         }
@@ -1521,7 +1606,12 @@ public sealed partial class NativePlayerPresenter : Grid, IDisposable
         _renderErrorReported = true;
         string message = $"{ex.GetType().Name} · {ex.Message}";
         MfLog.Write("native-presenter: worker FAILED · " + message);
-        _ui?.TryEnqueue(() => Failed?.Invoke("native-player: " + message));
+        long generation = Volatile.Read(ref _generation);
+        _ui?.TryEnqueue(() =>
+        {
+            if (!_stopping && generation == Volatile.Read(ref _generation))
+                Failed?.Invoke("native-player: " + message);
+        });
     }
 
     private void AttachToPanel(IntPtr swapChain)

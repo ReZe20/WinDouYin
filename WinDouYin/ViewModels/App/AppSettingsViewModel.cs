@@ -410,6 +410,17 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool StandbyPreload { get; set; } = true;
 
+    [ObservableProperty]
+    public partial bool HighPerformancePlayback { get; set; }
+
+#if !HAS_UNO
+    partial void OnHighPerformancePlaybackChanged(bool value)
+    {
+        if (NativeStageBackend.Enabled)
+            NativePlayerApi.wdy_player_set_high_performance(value ? 1 : 0);
+    }
+#endif
+
     partial void OnSelectedMemoryTierChanged(MemoryTier value) => MemoryHost.ApplyFromSettings();
 
     // ==== 页面预读取（一级页面 → 二级页的勾选树）====
@@ -966,11 +977,13 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool AutoCropBlackBars { get; set; } = true;
 
+#if !HAS_UNO
     partial void OnAutoCropBlackBarsChanged(bool value)
     {
         // 池位/懒建会话可能在舞台还没接上时创建，先更新后端默认值。
         NativeStageBackend.AutoCropPreference = value;
     }
+#endif
 
     /// <summary>
     /// 黑边裁剪方案：d3d11（跨厂商 D3D11 max）或 nvdec（NVIDIA B2）。只影响分析
@@ -1793,6 +1806,7 @@ public partial class AppSettingsViewModel : ObservableObject
         SelectedPageCacheSize = PageCacheSizes.Find(settings.PageCacheSize);
         SelectedMemoryTier = MemoryTiers.Find(settings.MemoryTier);
         StandbyPreload = settings.StandbyPreload;
+        HighPerformancePlayback = settings.HighPerformancePlayback;
         ApplyPrefetchKeys(settings.PrefetchPages);
         // 统一音量的联动扇出在变更钩子里做；成批灌值时不扇（各读各的盘上值，谁也不顶谁），
         // VolumeLinked 放到最后赋——从下一发用户调整起才恢复跟随
@@ -1960,6 +1974,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.PageCacheSize = SelectedPageCacheSize.Tag;
         settings.MemoryTier = SelectedMemoryTier.Tag;
         settings.StandbyPreload = StandbyPreload;
+        settings.HighPerformancePlayback = HighPerformancePlayback;
         settings.PrefetchPages = OrderedPrefetchKeys();
         // 四枚闸在界面上已经没有开关，写回 true 让老配置自愈（见 LoadFrom 那段注释）
         settings.SoundOn = true;

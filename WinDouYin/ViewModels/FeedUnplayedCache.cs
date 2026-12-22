@@ -18,7 +18,7 @@ internal static class FeedUnplayedCache
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin", "feed_unplayed.json");
 
     // 缓存只垫启动那一小段；留一页左右即可，避免每次启动先播一大堆旧货。
-    private const int Cap = 12;
+    internal const int Cap = 12;
 
     public static List<VideoItem> Load()
     {

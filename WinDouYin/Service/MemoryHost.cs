@@ -24,6 +24,7 @@ internal static class MemoryHost
     /// <summary>真实占用的采样间隔。2 秒够治理器跟上，又不至于让 <see cref="Process"/> 刷新太勤。</summary>
     private const int ProcessSampleMs = 2_000;
 
+    private static volatile bool _shuttingDown;
     private static DispatcherQueue? _ui;
     private static DispatcherQueueTimer? _uiTimer;
     private static long _expectedUiMs;
@@ -84,7 +85,7 @@ internal static class MemoryHost
         return int.TryParse(raw, out int ms) && ms >= 500 ? ms : fallback;
     }
 
-    public static bool Started => _logTimer is not null;
+    public static bool Started => !_shuttingDown && _logTimer is not null;
 
     /// <summary>
     /// 候场预加载：用户在设置页关掉就一律不预载。治理器自己还会在压力下临时按"关"处理
@@ -107,7 +108,7 @@ internal static class MemoryHost
 
             try
             {
-                return App.Settings?.StandbyPreload ?? true;
+                return !SinglePipeline && (App.Settings?.StandbyPreload ?? true);
             }
             catch
             {
@@ -119,7 +120,7 @@ internal static class MemoryHost
     /// <summary>启动（幂等）。必须在 UI 线程上调一次——投递口要从当前线程拿。</summary>
     public static void Start()
     {
-        if (_logTimer is not null)
+        if (_shuttingDown || _logTimer is not null)
         {
             return;
         }
@@ -155,6 +156,17 @@ internal static class MemoryHost
         }
 
         ApplyPageCacheSize();
+    }
+
+    /// <summary>主窗真正关闭时在 UI 线程调用。计时器停掉后，已排队的采样仍可能到达。</summary>
+    public static void Shutdown()
+    {
+        _shuttingDown = true;
+        _processTimer?.Dispose();
+        _logTimer?.Dispose();
+        _uiTimer?.Stop();
+        _frame = null;
+        _ui = null;
     }
 
     /// <summary>
@@ -224,9 +236,7 @@ internal static class MemoryHost
     private static int DesiredPageCacheSize()
     {
         MemoryBudget budget = CurrentBudget();
-        int cap = budget.TotalBytes <= MemoryBudget.Low.TotalBytes ? 0
-            : budget.TotalBytes >= MemoryBudget.High.TotalBytes ? 3
-            : 1;
+        int cap = budget.PageLimit;
 
         if (cap == 0 || Environment.TickCount64 < _pagePoolSuppressedUntilMs)
         {
@@ -285,13 +295,15 @@ internal static class MemoryHost
     /// <summary>用户档位优先；<c>WDY_MEM_TIER</c> 是给对照实验留的覆盖口。</summary>
     private static MemoryBudget CurrentBudget()
     {
-        // native 播放核有自己的 D3D11/DXGI 常驻占用；用 UI 的 800MB 档位去看它，
-        // 720P+ 会一路进 severe，触发清页面池/GC，表现就是越播越卡。
-        if (NativeStageBackend.Enabled)
-        {
-            return MemoryBudget.Native;
-        }
+        MemoryBudget tier = SelectedBudget();
+#if !HAS_UNO
+        if (NativeStageBackend.Enabled) return tier.WithNativePressure();
+#endif
+        return tier;
+    }
 
+    private static MemoryBudget SelectedBudget()
+    {
         string? overrideTier = Environment.GetEnvironmentVariable("WDY_MEM_TIER");
         if (!string.IsNullOrWhiteSpace(overrideTier))
         {
@@ -332,7 +344,7 @@ internal static class MemoryHost
 
             try
             {
-                return CurrentBudget().TotalBytes <= MemoryBudget.Low.TotalBytes;
+                return SelectedBudget().PageLimit == 0;
             }
             catch
             {
@@ -697,11 +709,12 @@ internal static class MemoryHost
 
     /// <summary>
     /// 交给治理器的投递口：后台线程把 UI 亲和的回收动作丢过来，这里只排队不等结果。
-    /// 窗口正在关的时候 TryEnqueue 会返回 false，丢掉那一发即可。
+    /// 队列关闭期间仍可能执行之前接收的回调，执行前再检查一次。
     /// </summary>
     private static void Post(Action action)
     {
         DispatcherQueue? ui = _ui;
+        if (_shuttingDown) return;
         if (ui is null || ui.HasThreadAccess)
         {
             // 已经在 UI 线程上（例如设置页直接调 Charge）就不必绕一圈队列
@@ -709,6 +722,9 @@ internal static class MemoryHost
             return;
         }
 
-        ui.TryEnqueue(() => action());
+        ui.TryEnqueue(() =>
+        {
+            if (!_shuttingDown) action();
+        });
     }
 }

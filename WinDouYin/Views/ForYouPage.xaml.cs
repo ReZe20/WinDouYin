@@ -535,9 +535,7 @@ public sealed partial class ForYouPage : Page
         // 换条了就把手里的卡收掉：卡上播的是上一条，留着会响着两条
         Playlist.CancelHover();
 
-        // 刻度条只问绝对序号，ViewModel.ItemAt 按偏移取——换算写在这一个闭包里，
-        // 而且是每次调用才现读 CurrentIndex，所以刷过一次之后窗口挪到哪儿都对得上。
-        VideoItem? At(int index) => ViewModel.ItemAt(index - ViewModel.CurrentIndex);
+        VideoItem? At(int index) => ViewModel.SummaryAt(index);
         string Label(int index) => At(index)?.Author ?? string.Empty;
 
         // 赞：报文带的 user_digged 是本列表的初值，本会话点过的那本账补上"刚点完这一下"（写链有滞后一拍，回执绿不等于落账）

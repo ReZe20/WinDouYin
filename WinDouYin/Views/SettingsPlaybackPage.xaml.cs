@@ -48,6 +48,8 @@ public sealed partial class SettingsPlaybackPage : Page, ISettingsLocateTarget
                 return SoundCard;
             case "stage-backdrop":
                 return StageBackdropCard;
+            case "high-performance-playback":
+                return HighPerformancePlaybackCard;
             case "default-quality":
                 return DefaultQualityCard;
             case "playlist-edge-mode":
@@ -97,6 +99,7 @@ public sealed partial class SettingsPlaybackPage : Page, ISettingsLocateTarget
 
 #if HAS_UNO
         // Uno 主舞台默认走 mpv SW 出帧，没有 gl_video 的 GL 着色器链；这一档不摆超分卡。
+        HighPerformancePlaybackCard.Visibility = Visibility.Collapsed;
         VideoSuperResolutionCard.Visibility = Visibility.Collapsed;
 #endif
 

@@ -57,6 +57,9 @@ public static class SettingsSearchIndex
         new("stage-backdrop", 2, "Settings_StageBackdrop/Header", "Settings_StageBackdrop/Description", "Settings_Playback/Text"),
         new("playlist-edge-mode", 2, "Settings_PlaylistEdgeMode/Header", "Settings_PlaylistEdgeMode/Description", "Settings_Playback/Text"),
         new("default-quality", 2, "Settings_DefaultQuality/Header", "Settings_DefaultQuality/Description", "Settings_Playback/Text"),
+#if !HAS_UNO
+        new("high-performance-playback", 2, "Settings_HighPerformancePlayback/Header", "Settings_HighPerformancePlayback/Description", "Settings_Playback/Text"),
+#endif
         new("hardware-decoding", 2, "Settings_HardwareDecoding/Header", "Settings_HardwareDecoding/Description", "Settings_Playback/Text"),
         new("decode-gpu", 2, "Settings_DecodeGpu/Header", "Settings_DecodeGpu/Description", "Settings_Playback/Text"),
         new("history-resume", 2, "Settings_HistoryResume/Header", "Settings_HistoryResume/Description", "Settings_Playback/Text"),

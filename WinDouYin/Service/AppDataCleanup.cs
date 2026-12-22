@@ -59,7 +59,7 @@ public static class AppDataCleanup
 
     /// <summary>
     /// video-cache 的 blocks.bin 有常驻写句柄，先让 VideoDiskCache 放掉再删；
-    /// video-cache-native 是 native 播放核的 prefix 文件，直接删。
+    /// 原生块由播放核在索引锁内清理，旧前缀文件随后一并清理。
     /// </summary>
     private static long ClearVideoBlocks()
     {
@@ -72,6 +72,27 @@ public static class AppDataCleanup
             // 关句柄失败也继续尝试删，能删多少算多少
         }
 
+#if !HAS_UNO
+        if (RootOverride.Length == 0 && Controls.NativeStageBackend.Enabled)
+        {
+            PlaybackCachePrefetch.Cancel();
+            string native = Path.Combine(Root, "video-cache-native");
+            long before = DirectorySize(native);
+            int result = Controls.NativePlayerApi.wdy_player_cache_clear();
+            if (result != 0) MfLog.Write("cache: native clear failed");
+            if (Directory.Exists(native))
+            {
+                foreach (string file in Directory.EnumerateFiles(native))
+                {
+                    try { File.Delete(file); } catch (IOException) { }
+                }
+                DeleteDirectory(Path.Combine(native, "range"));
+            }
+
+            return DeleteDirectory(Path.Combine(Root, "video-cache"))
+                 + Math.Max(0, before - DirectorySize(native));
+        }
+#endif
         return DeleteDirectory(Path.Combine(Root, "video-cache"))
              + DeleteDirectory(Path.Combine(Root, "video-cache-native"));
     }
@@ -225,7 +246,7 @@ public static class AppDataCleanup
             {
                 RecurseSubdirectories = true,
                 IgnoreInaccessible = true,
-                AttributesToSkip = FileAttributes.ReparsePoint,
+                AttributesToSkip = System.IO.FileAttributes.ReparsePoint,
                 ReturnSpecialDirectories = false,
             };
 
@@ -257,7 +278,7 @@ public static class AppDataCleanup
             {
                 RecurseSubdirectories = true,
                 IgnoreInaccessible = true,
-                AttributesToSkip = FileAttributes.ReparsePoint,
+                AttributesToSkip = System.IO.FileAttributes.ReparsePoint,
                 ReturnSpecialDirectories = false,
             };
 

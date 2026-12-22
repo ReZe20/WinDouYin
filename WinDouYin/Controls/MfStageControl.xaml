@@ -203,7 +203,7 @@
                             <!-- 落卡后的"填充"动画由代码手摆（AnimateCommentFill）：官方入口转场没有时长/错开可调，
                                  系统那套时长写死且偏快，用户原话"过快，观感上像闪现"。 -->
                             <ItemsControl x:Name="CommentList"
-                                          ItemsSource="{x:Bind CommentRows}"
+                                          ItemsSource="{x:Bind VisibleCommentRows}"
                                           Margin="0,0,4,0">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:CommentRowViewModel">

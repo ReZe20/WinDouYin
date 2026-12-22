@@ -145,6 +145,9 @@ internal sealed partial class MintJar
             Note($"浏览器铸罐第 {attempt} 次失败 · {last.Note}");
         }
 
+#if DOUYIN_STUB
+        return last;
+#else
         // 隐藏 WebView2 起不来时仍给扫码登录留一口气；但这条罐没有浏览器样本，
         // 日志明确标出来，界面上遇 ec=7 会直接切可见官方登录框。
         try
@@ -170,6 +173,7 @@ internal sealed partial class MintJar
             Note("HTTP 兜底也失败 · " + ex.GetType().Name + ": " + ex.Message);
             return last;
         }
+#endif
     }
 
     /// <summary>
