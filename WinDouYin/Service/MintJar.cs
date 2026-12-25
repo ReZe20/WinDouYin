@@ -51,6 +51,11 @@ internal sealed partial class MintJar
     public static void SweepProfileOnStartup()
     {
     }
+
+    /// <summary>Skia 档没有铸罐 profile，缓存统计/清理是空操作。</summary>
+    public static long ProfileCacheSize(string profileDir) => 0;
+
+    public static long ClearProfileCache(string profileDir) => 0;
 #else
     private const string MintUrl = "https://www.douyin.com/user/self?from_tab_name=main&showTab=like";
 
@@ -321,12 +326,155 @@ internal sealed partial class MintJar
     }
 
     /// <summary>
-    /// 启动清扫：把上一次会话铸罐留下的 profile 整目录删掉。
-    /// 放在启动时、任何 WebView2 创建之前——那时没有 Chromium 进程占着文件，删得掉；
-    /// 换成「进程内定时器」的话，程序在有效期内被关掉就再也不会删了。
-    /// profile 只是网页缓存：铸完罐（以及登录后的 guard 采集）就不再被需要，
-    /// 删掉只让下一次铸罐多花约 2 秒（实测 9.85 s → 11.73 s）。
-    /// 删不掉（另一实例正在用 / 残留进程没退干净）就留着，下次启动再试。
+    /// 铸罐 profile 里可随时重建的缓存目录（相对 EBWebView）。
+    /// **绝不能整目录删**：Local Storage / IndexedDB 里存着 security-sdk 的 guard 私钥
+    /// （security-sdk/s_sdk_crypt_sdk 的 ec_privateKey），写接口的 bd-ticket-guard 签名要它；
+    /// 整目录清扫把私钥删掉后，写请求只能退回自产钥匙，发私信会被服务端拒绝并把会话挤下线。
+    /// </summary>
+    private static readonly string[][] ProfileCacheDirs =
+    [
+        ["Default", "Cache"],
+        ["Default", "Code Cache"],
+        ["Default", "GPUCache"],
+        ["Default", "DawnGraphiteCache"],
+        ["Default", "DawnWebGPUCache"],
+        ["Default", "Service Worker", "CacheStorage"],
+        ["Default", "Service Worker", "ScriptCache"],
+        ["ShaderCache"],
+        ["GrShaderCache"],
+        ["GPUPersistentCache"],
+    ];
+
+    private static IEnumerable<string> ProfileCachePaths(string profileDir)
+    {
+        foreach (string[] parts in ProfileCacheDirs)
+        {
+            string path = Path.Combine(profileDir, "EBWebView");
+            foreach (string part in parts)
+            {
+                path = Path.Combine(path, part);
+            }
+
+            yield return path;
+        }
+    }
+
+    /// <summary>铸罐 profile 里可重建缓存占的体积（不含 Local Storage / IndexedDB）。</summary>
+    public static long ProfileCacheSize(string profileDir)
+    {
+        long total = 0;
+        foreach (string path in ProfileCachePaths(profileDir))
+        {
+            total += DirectorySize(path);
+        }
+
+        return total;
+    }
+
+    /// <summary>
+    /// 只清铸罐 profile 的可重建缓存，保留 Local Storage / IndexedDB 里的 guard 私钥等登录材料。
+    /// 返回释放的字节数；被占用的文件跳过，下次启动再清。
+    /// </summary>
+    public static long ClearProfileCache(string profileDir)
+    {
+        long freed = 0;
+        foreach (string path in ProfileCachePaths(profileDir))
+        {
+            freed += DeleteDirectoryTree(path);
+        }
+
+        return freed;
+    }
+
+    private static long DirectorySize(string path)
+    {
+        long total = 0;
+        try
+        {
+            if (!Directory.Exists(path))
+            {
+                return 0;
+            }
+
+            var options = new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint,
+                ReturnSpecialDirectories = false,
+            };
+            foreach (string file in Directory.EnumerateFiles(path, "*", options))
+            {
+                try
+                {
+                    total += new FileInfo(file).Length;
+                }
+                catch
+                {
+                    // 单个文件读不到大小不影响其余
+                }
+            }
+        }
+        catch
+        {
+            // 目录不存在或不可访问：0
+        }
+
+        return total;
+    }
+
+    private static long DeleteDirectoryTree(string path)
+    {
+        long freed = 0;
+        try
+        {
+            if (!Directory.Exists(path))
+            {
+                return 0;
+            }
+
+            var options = new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint,
+                ReturnSpecialDirectories = false,
+            };
+            foreach (string file in Directory.EnumerateFiles(path, "*", options))
+            {
+                try
+                {
+                    long length = new FileInfo(file).Length;
+                    File.Delete(file);
+                    freed += length;
+                }
+                catch
+                {
+                    // 被占用/权限不足：跳过
+                }
+            }
+
+            try
+            {
+                Directory.Delete(path, recursive: true);
+            }
+            catch
+            {
+                // 还有删不掉的文件时保留空壳，下次再试
+            }
+        }
+        catch
+        {
+            // 目录不存在或不可访问：0
+        }
+
+        return freed;
+    }
+
+    /// <summary>
+    /// 启动清扫：清掉上一次铸罐留下的可重建网页缓存（Cache / Code Cache / GPU 缓存），
+    /// 保留 Local Storage / IndexedDB —— 里面有 guard 私钥，整目录删会把写接口钥匙一起删掉。
+    /// 放在启动时、任何 WebView2 创建之前；删不掉（另一实例在用 / 残留进程占着）就留着下次再清。
     /// </summary>
     public static void SweepProfileOnStartup()
     {
@@ -342,35 +490,16 @@ internal sealed partial class MintJar
         }
         catch
         {
-            // 数不清进程就按"没有别的实例"办，删不掉还有下面两层兜底
+            // 数不清进程就按"没有别的实例"办
         }
 
-        for (int attempt = 1; attempt <= 2; attempt++)
+        if (!Directory.Exists(ProfileDir))
         {
-            try
-            {
-                if (!Directory.Exists(ProfileDir))
-                {
-                    return;
-                }
-
-                Directory.Delete(ProfileDir, recursive: true);
-                Note("启动清扫 · 已删除上次的铸罐 profile");
-                return;
-            }
-            catch (Exception ex)
-            {
-                if (attempt == 1)
-                {
-                    // WebView2 进程退出有延迟，等一拍再试
-                    Thread.Sleep(400);
-                }
-                else
-                {
-                    Note("启动清扫 · 铸罐 profile 这次删不掉（占用？），留给下次启动 · " + ex.GetType().Name);
-                }
-            }
+            return;
         }
+
+        long freed = ClearProfileCache(ProfileDir);
+        Note($"启动清扫 · 已清理铸罐 profile 缓存 {freed / (1024 * 1024)}MB（保留登录材料）");
     }
     private async Task<MintOutcome> MintOnceAsync(int attempt, bool fresh, CancellationToken ct)
     {

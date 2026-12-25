@@ -128,6 +128,7 @@ public static class AppDataCleanup
     /// <summary>
     /// 网页登录缓存：删旧 profile 与空壳，当前 `webview2-login\` 保留。
     /// 当前目录在登录/铸罐时被 WebView2 占用，运行中硬删会删一半；旧档才是纯历史残留。
+    /// mintjar-profile 只清可重建缓存，保留 Local Storage 里的 guard 私钥。
     /// </summary>
     private static long ClearWebLoginCache()
     {
@@ -154,7 +155,7 @@ public static class AppDataCleanup
             // 目录不存在或不可访问：当作没有旧档
         }
 
-        freed += DeleteDirectory(Path.Combine(Root, "mintjar-profile"));
+        freed += MintJar.ClearProfileCache(Path.Combine(Root, "mintjar-profile"));
         return freed;
     }
 
@@ -208,7 +209,7 @@ public static class AppDataCleanup
             // 目录不存在：0
         }
 
-        return total + DirectorySize(Path.Combine(Root, "mintjar-profile"));
+        return total + MintJar.ProfileCacheSize(Path.Combine(Root, "mintjar-profile"));
     }
 
     private static long EstimateLogs()
