@@ -454,9 +454,9 @@ internal static class MemoryHost
 
     /// <summary>
     /// 空闲后让共享 D3D11 设备做一次 IDXGIDevice3::Trim（NVIDIA 驱动不会自动
-    /// 把已释放的分配还给系统）。只在没有活播放器、私有仍 >320MB 且距上次 ≥20s
-    /// 时后台做；native 里与 open/拆台用 lifecycle_mutex 串行，避免和新建
-    /// renderer/decoder 撞驱动。不做 HeapCompact：实测会动到正在用的进程堆。
+    /// 把已释放的分配还给系统）。私有仍 >320MB 且距上次 ≥20s 时后台做；native 里
+    /// 与 open/拆台用 lifecycle_mutex 串行，避免和新建 renderer/decoder 撞驱动。
+    /// 不做 HeapCompact：实测会动到正在用的进程堆。
     /// </summary>
     private static void TrySettleTrim(MemorySnapshot snap)
     {
@@ -486,17 +486,15 @@ internal static class MemoryHost
                 await Task.Delay(150);
                 using Process self = Process.GetCurrentProcess();
                 long before = self.PrivateMemorySize64;
-                // 大量 NativePlayerPresenter / SwapChainPanel / BitmapImage 包装是
-                // 可达性为 0 的 WinRT RCW（gcroot 0 条根），但 GC 只看 40MB 托管堆、不看
-                // 它们攥着的原生 XAML/合成内存，所以永远不会主动收；空闲时强制一轮
-                // GC + 等终结器，再 Trim 共享设备。
-                GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
-                GC.WaitForPendingFinalizers();
-                GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+                // 2026-12-26 试验：去掉强制 GC + 等终结器。原来那两发
+                // GC.Collect(2, Forced, blocking: true, compacting: true) 会停住
+                // 所有托管线程约 0.6s（渲染 worker 也被停），播放中表现为每 20 秒
+                // 卡一下。这里只做原生 Trim：IDXGIDevice3::Trim 回收 NVIDIA 攥着
+                // 的已释放纹理，不需要 GC，也不停线程。
                 NativePlayer.TrimSharedDevice();
                 self.Refresh();
                 long after = self.PrivateMemorySize64;
-                MfLog.Write($"mem: 空闲收尾 {before / Mb}→{after / Mb}MB · gc+finalize+device-trim");
+                MfLog.Write($"mem: 空闲收尾 {before / Mb}→{after / Mb}MB · device-trim");
             }
             catch (Exception e)
             {
