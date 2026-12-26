@@ -607,6 +607,8 @@ public sealed partial class PassportLoginViewModel : ObservableObject
             }
 
             _jarStale = false;
+            _jar.ResetLoginGuard();
+            Douyin.Feed.SignIn.SetPassportGuardSource(_jar);
             StatusText = "正在加载登录二维码…";
             PassportTicket ticket = await Douyin.Feed.SignIn.BeginPassportAsync(mint.Cookies, mint.Sample, ct);
             if (gen != _generation) return;
@@ -1179,6 +1181,8 @@ public sealed partial class PassportLoginViewModel : ObservableObject
         _generation++;
         _restartPending = false;
         Douyin.Feed.SignIn.ResetPassport();
+        Douyin.Feed.SignIn.SetPassportGuardSource(null);
+        _jar?.ReleaseLoginPage();
         IsWebFallback = true;
         IsFinalizing = false;
         IsCodeError = false;
@@ -1208,6 +1212,8 @@ public sealed partial class PassportLoginViewModel : ObservableObject
         IsConfirmingUpSms = false;
         ResetFaceState();
         Douyin.Feed.SignIn.ResetPassport();
+        Douyin.Feed.SignIn.SetPassportGuardSource(null);
+        _jar?.ReleaseLoginPage();
     }
 
     /// <summary>已登录且不是来加号的：不用出码，只把面板上的状态话换成当前号。</summary>
@@ -1312,15 +1318,19 @@ public sealed partial class PassportLoginViewModel : ObservableObject
         // 实验开关：WINDOUYIN_SKIP_ADOPT=1 时不跑「收养」（登录后开页采集 guard 材料），
         // 用来验证写接口是否真的不需要它（2026-11-17 铸罐已退场，这一格在盘）。
         bool skipAdopt = Environment.GetEnvironmentVariable("WINDOUYIN_SKIP_ADOPT") == "1";
-        if (_jar is not null && !skipAdopt)
+        bool guardOk = _jar?.LoginGuardCaptured == true;
+        _jar?.ReleaseLoginPage();
+        Douyin.Feed.SignIn.SetPassportGuardSource(null);
+        if (_jar is not null && !skipAdopt && !guardOk)
         {
             StatusText = "正在取回写接口用的浏览器钥匙…";
-            bool ok = await _jar.CaptureGuardAsync(session, ct);
+            guardOk = await _jar.CaptureGuardAsync(session, ct);
             if (gen != _generation) return;
-            if (!ok)
-            {
-                StatusText = "登录成功；写接口钥匙没取到，聊天/弹幕可能被拒";
-            }
+        }
+
+        if (_jar is not null && !skipAdopt && !guardOk)
+        {
+            StatusText = "登录成功；写接口钥匙没取到，聊天/弹幕可能被拒";
         }
 
         _cts?.Cancel();

@@ -138,6 +138,28 @@ public sealed record PassportBrowserSample(
     IReadOnlyDictionary<string, string> ClientHints);
 
 /// <summary>
+/// 隐藏页里 <c>window.securitySDK.generateCertHeaderWithAutoKey</c> 当场生成的一次性登录证书：
+/// 四枚 <c>bd-ticket-guard-*</c> 头和配套的 P-256 密钥对。服务端在登录成功响应里回的
+/// <c>bd-ticket-guard-server-data</c> 会绑到这一把公钥上，所以私钥必须跟这次请求配对使用。
+/// 材料只在内存里传给协议层/取数层，绝不进日志或界面。
+/// </summary>
+public sealed record PassportCertHeader(
+    IReadOnlyDictionary<string, string> Headers,
+    string PrivateKey,
+    string PublicKey);
+
+/// <summary>
+/// 产品化登录的可选“页面证书头”来源（由界面侧的隐藏 WebView2 实现）：
+/// 逐发为 provider 路径生成登录证书头，并在响应带回 guard server-data 时落成 guard 材料。
+/// </summary>
+public interface IPassportGuardSource
+{
+    Task<PassportCertHeader?> IssueCertHeaderAsync(string path, CancellationToken ct);
+
+    Task<bool> AcceptGuardResponseAsync(PassportCertHeader used, string rawHeaders, CancellationToken ct);
+}
+
+/// <summary>
 /// 产品化登录这一拍的回执。<see cref="Png"/> 只在出码/换码时带；<see cref="Session"/> 只在
 /// <see cref="PassportStatus.Confirmed"/> 时带（整罐 cookie，交给 AdoptSessionAsync 落档）。
 /// </summary>

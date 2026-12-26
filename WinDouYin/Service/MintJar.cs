@@ -24,7 +24,7 @@ namespace WinDouYin.Service;
 /// SDK 线（JsSpike / VM 槽位对齐）仍在 tools/PassportProbe 里停着；那条线跑通后，
 /// 这里就是第一个该删掉的东西——目标仍是"没有隐藏浏览器也能登录"。
 /// </summary>
-internal sealed partial class MintJar
+internal sealed partial class MintJar : IPassportGuardSource
 {
 #if HAS_UNO
     // Skia 档没有 WebView2（登录走 Platform\LoginWebView.Stage.cs 的采集器），铸罐这一档直接说不可用，
@@ -37,6 +37,22 @@ internal sealed partial class MintJar
         Task.FromResult(new MintOutcome(false, 0, "本平台没有内嵌浏览器，改用官方登录窗口", []));
 
     public Task<bool> CaptureGuardAsync(IReadOnlyList<SessionCookie> session, CancellationToken ct) =>
+        Task.FromResult(false);
+
+    public bool LoginGuardCaptured => false;
+
+    public void ResetLoginGuard()
+    {
+    }
+
+    public void ReleaseLoginPage()
+    {
+    }
+
+    public Task<PassportCertHeader?> IssueCertHeaderAsync(string path, CancellationToken ct) =>
+        Task.FromResult<PassportCertHeader?>(null);
+
+    public Task<bool> AcceptGuardResponseAsync(PassportCertHeader used, string rawHeaders, CancellationToken ct) =>
         Task.FromResult(false);
 
     public void Invalidate()
@@ -102,6 +118,7 @@ internal sealed partial class MintJar
 
     private readonly Panel _host;
     private WebView2? _view;
+    private CoreWebView2? _core;
     private CoreWebView2DevToolsProtocolEventReceiver? _requestReceiver;
     private volatile PassportBrowserSample? _sample;
     private IReadOnlyList<SessionCookie> _jar = [];
@@ -215,6 +232,7 @@ internal sealed partial class MintJar
                 options.AdditionalBrowserArguments ?? string.Empty, ProxyConfig.ScopeWeb);
             CoreWebView2Environment env = await CoreWebView2Environment.CreateWithOptionsAsync(null, ProfileDir, options);
             CoreWebView2 core = await WebView2Host.EnsureCoreAsync(view, env, TimeSpan.FromSeconds(20), Note, ct);
+            _core = core;
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.AreDefaultContextMenusEnabled = false;
@@ -307,6 +325,339 @@ internal sealed partial class MintJar
             {
                 CloseView();
             }
+        }
+    }
+
+    /// <summary>本次产品化登录是否已经从登录响应的 server-data 落成 guard 材料（收尾别再扫 localStorage）。</summary>
+    public bool LoginGuardCaptured { get; private set; }
+
+    public void ResetLoginGuard() => LoginGuardCaptured = false;
+
+    /// <summary>登录收尾/取消/转官方登录框：关掉铸罐与证书页，释放那份隐藏内核。</summary>
+    public void ReleaseLoginPage()
+    {
+        if (_view is not null)
+        {
+            CloseView();
+        }
+    }
+
+    /// <summary>
+    /// 产品化登录的 provider 路径请求前，向隐藏页的官方 securitySDK 要一枚“自动密钥”登录证书头：
+    /// <c>generateCertHeaderWithAutoKey</c> 现场生成 P-256 密钥对并给出四枚 bd-ticket-guard-* 头，
+    /// 服务端登录响应里的 <c>bd-ticket-guard-server-data</c> 会绑到这把公钥上。
+    /// </summary>
+    public async Task<PassportCertHeader?> IssueCertHeaderAsync(string path, CancellationToken ct)
+    {
+        if (_disposed)
+        {
+            return null;
+        }
+
+        CoreWebView2? core = await EnsureGuardPageCoreAsync(ct);
+        if (core is null)
+        {
+            return null;
+        }
+
+        // ExecuteScriptAsync 不会等返回的 Promise：先把异步结果落到 window.__wyLoginCert，再轮询取回。
+        string js = """
+            (function () {
+              window.__wyLoginCert = null;
+              (async function () {
+                try {
+                  var sdk = window.securitySDK;
+                  if (!sdk || typeof sdk.generateCertHeaderWithAutoKey !== 'function') {
+                    window.__wyLoginCert = JSON.stringify({ error: 'no_security_sdk' });
+                    return;
+                  }
+                  var h = await sdk.generateCertHeaderWithAutoKey({ path: PATH, method: 'POST' });
+                  var hs = {};
+                  if (h && h.certHeader) {
+                    for (var k in h.certHeader) { hs[k] = String(h.certHeader[k]); }
+                  }
+                  window.__wyLoginCert = JSON.stringify({
+                    headers: hs,
+                    privateKey: (h && h.privateKey) || '',
+                    publicKey: (h && h.publicKey) || ''
+                  });
+                } catch (e) {
+                  window.__wyLoginCert = JSON.stringify({ error: String(e) });
+                }
+              })();
+              return 'started';
+            })()
+            """.Replace("PATH", JsonSerializer.Serialize(path), StringComparison.Ordinal);
+        await core.ExecuteScriptAsync(js);
+        string text = string.Empty;
+        for (int i = 0; i < 80; i++)
+        {
+            await Task.Delay(100, ct);
+            string raw = await core.ExecuteScriptAsync("window.__wyLoginCert || ''");
+            string value = Douyin.Feed.DecodeGuardScript(raw);
+            if (value.Length > 0)
+            {
+                text = value;
+                break;
+            }
+        }
+
+        if (text.Length == 0)
+        {
+            Note("登录证书头 · 等待页面 SDK 超时");
+            return null;
+        }
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(text);
+            JsonElement root = doc.RootElement;
+            if (root.TryGetProperty("error", out JsonElement err) && err.ValueKind == JsonValueKind.String)
+            {
+                Note("登录证书头 · 页面 SDK 返回错误 · " + err.GetString());
+                return null;
+            }
+
+            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (root.TryGetProperty("headers", out JsonElement hs) && hs.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty hp in hs.EnumerateObject())
+                {
+                    if (hp.Value.ValueKind == JsonValueKind.String)
+                    {
+                        headers[hp.Name] = hp.Value.GetString() ?? string.Empty;
+                    }
+                    else if (hp.Value.ValueKind == JsonValueKind.Number)
+                    {
+                        headers[hp.Name] = hp.Value.GetRawText();
+                    }
+                }
+            }
+
+            string priv = root.TryGetProperty("privateKey", out JsonElement pv) && pv.ValueKind == JsonValueKind.String
+                ? pv.GetString() ?? string.Empty
+                : string.Empty;
+            string pub = root.TryGetProperty("publicKey", out JsonElement pu) && pu.ValueKind == JsonValueKind.String
+                ? pu.GetString() ?? string.Empty
+                : string.Empty;
+            if (headers.Count == 0 || priv.Length == 0 || pub.Length == 0)
+            {
+                Note($"登录证书头 · 空包 · 头 {headers.Count} 枚 · 私钥 {priv.Length}");
+                return null;
+            }
+
+            Note($"登录证书头 · 已生成 · {path} · {headers.Count} 枚头 · 私钥 {priv.Length}");
+            return new PassportCertHeader(headers, priv, pub);
+        }
+        catch (Exception ex)
+        {
+            Note("登录证书头 · 解析失败 · " + ex.GetType().Name + ": " + ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 登录成功响应带 <c>bd-ticket-guard-server-data</c>（base64 JSON：ticket/ts_sign/client_cert/
+    /// log_id/create_time）时，把它和这次请求配对的证书私钥拼成 guard 材料落档。
+    /// 不需要等页面 localStorage 自己写——那一拍只有页面 JS 拦截到响应才会发生，C# 发请求时由这里接。
+    /// </summary>
+    public async Task<bool> AcceptGuardResponseAsync(PassportCertHeader used, string rawHeaders, CancellationToken ct)
+    {
+        if (_disposed || used.PrivateKey.Length == 0)
+        {
+            return false;
+        }
+
+        string serverData = HeaderValue(rawHeaders, "bd-ticket-guard-server-data");
+        if (serverData.Length == 0)
+        {
+            serverData = CookieValue(rawHeaders, "bd_ticket_guard_server_data");
+        }
+
+        if (serverData.Length == 0)
+        {
+            Note("guard 响应 · 没有 bd-ticket-guard-server-data");
+            return false;
+        }
+
+        string msToken = string.Empty;
+        string webId = string.Empty;
+        string screen = string.Empty;
+        if (_core is { } core)
+        {
+            try
+            {
+                await core.ExecuteScriptAsync(Douyin.Feed.GuardExtractScript);
+                string exRaw = Douyin.Feed.DecodeGuardScript(
+                    await core.ExecuteScriptAsync("JSON.stringify((window.__wyGuard && window.__wyGuard.extra) || null)"));
+                using JsonDocument ex = JsonDocument.Parse(exRaw);
+                if (ex.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    msToken = Str(ex.RootElement, "msToken");
+                    webId = Str(ex.RootElement, "webid");
+                    screen = Str(ex.RootElement, "screen");
+                }
+            }
+            catch
+            {
+                // 页面 extras 取不到不影响钥匙/票据落档
+            }
+        }
+
+        string inner = "{\"ec_privateKey\":" + JsonSerializer.Serialize(used.PrivateKey)
+            + ",\"ec_publicKey\":" + JsonSerializer.Serialize(used.PublicKey) + "}";
+        string wrapped = "{\"data\":" + JsonSerializer.Serialize(inner) + "}";
+        string extra = "{\"msToken\":" + JsonSerializer.Serialize(msToken)
+            + ",\"webid\":" + JsonSerializer.Serialize(webId)
+            + ",\"screen\":" + JsonSerializer.Serialize(screen) + "}";
+        string pageJson = "{\"items\":[{\"store\":\"page-cert\",\"key\":\"security-sdk/s_sdk_crypt_sdk\",\"value\":"
+            + JsonSerializer.Serialize(wrapped) + "}],\"extra\":" + extra + "}";
+
+        bool ok = Douyin.Feed.AdoptGuardMaterials(pageJson, serverData);
+        LoginGuardCaptured = ok;
+        Note($"guard 汇总响应 · {(ok ? "已采用" : "没采用")} · {Douyin.Feed.GuardSummary} · 指纹 {Douyin.Feed.GuardKeyFingerprint}");
+        return ok;
+    }
+
+    private static string Str(JsonElement obj, string name) =>
+        obj.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.String
+            ? v.GetString() ?? string.Empty
+            : string.Empty;
+
+    private static string HeaderValue(string rawHeaders, string name)
+    {
+        foreach (string rawLine in rawHeaders.Split('\n'))
+        {
+            int colon = rawLine.IndexOf(':');
+            if (colon > 0 && rawLine[..colon].Trim().Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return rawLine[(colon + 1)..].Trim();
+            }
+        }
+
+        return string.Empty;
+    }
+
+    private static string CookieValue(string rawHeaders, string name)
+    {
+        foreach (string rawLine in rawHeaders.Split('\n'))
+        {
+            int colon = rawLine.IndexOf(':');
+            if (colon <= 0 || !rawLine[..colon].Trim().Equals("Set-Cookie", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string body = rawLine[(colon + 1)..].Trim();
+            int eq = body.IndexOf('=');
+            if (eq <= 0 || !body[..eq].Trim().Equals(name, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            string value = body[(eq + 1)..];
+            int semi = value.IndexOf(';');
+            if (semi >= 0)
+            {
+                value = value[..semi];
+            }
+
+            return value.Trim();
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary>
+    /// 保证手里有一枚带官方 securitySDK 的隐藏页：铸罐成功留下的那枚直接复用；
+    /// 复用旧罐（profile 已有、页面没开）时按需开一次，等 window.securitySDK 就绪。
+    /// </summary>
+    private async Task<CoreWebView2?> EnsureGuardPageCoreAsync(CancellationToken ct)
+    {
+        if (_core is { } existing)
+        {
+            return existing;
+        }
+
+        if (_view is not null)
+        {
+            CloseView();
+        }
+
+        WebView2 view = new();
+        _view = view;
+        _host.Children.Add(view);
+        try
+        {
+            await WebView2Host.WaitUntilReadyAsync(view, TimeSpan.FromSeconds(5), Note, ct);
+            Directory.CreateDirectory(ProfileDir);
+            var options = new CoreWebView2EnvironmentOptions
+            {
+                AdditionalBrowserArguments =
+                    "--mute-audio "
+                    + "--disable-features=CalculateNativeWinOcclusion "
+                    + "--disable-backgrounding-occluded-windows "
+                    + "--disable-renderer-backgrounding "
+                    + "--disable-background-timer-throttling",
+            };
+            options.AdditionalBrowserArguments = ProxyConfig.WithBrowserProxy(
+                options.AdditionalBrowserArguments ?? string.Empty, ProxyConfig.ScopeWeb);
+            CoreWebView2Environment env = await CoreWebView2Environment.CreateWithOptionsAsync(null, ProfileDir, options);
+            CoreWebView2 core = await WebView2Host.EnsureCoreAsync(view, env, TimeSpan.FromSeconds(20), Note, ct);
+            _core = core;
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.IsStatusBarEnabled = false;
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.IsMuted = true;
+            core.NewWindowRequested += static (_, e) => e.Handled = true;
+
+            view.Source = new Uri(MintUrl);
+            for (int i = 0; i < 25; i++)
+            {
+                await Task.Delay(300, ct);
+                if (i < 2)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    string ok = await core.ExecuteScriptAsync(
+                        "!!(window.securitySDK && window.securitySDK.generateCertHeaderWithAutoKey)");
+                    if (ok.Contains("true", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Note("登录证书页 · securitySDK 已就绪");
+                        return core;
+                    }
+                }
+                catch
+                {
+                    // 导航还没提交时脚本可能失败，继续等
+                }
+            }
+
+            Note("登录证书页 · securitySDK 没等到");
+            CloseView();
+            return null;
+        }
+        catch (OperationCanceledException)
+        {
+            if (_view == view)
+            {
+                CloseView();
+            }
+
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Note("登录证书页起不来 · " + ex.GetType().Name + ": " + ex.Message);
+            if (_view == view)
+            {
+                CloseView();
+            }
+
+            return null;
         }
     }
 
@@ -503,6 +854,7 @@ internal sealed partial class MintJar
     }
     private async Task<MintOutcome> MintOnceAsync(int attempt, bool fresh, CancellationToken ct)
     {
+        bool keepPage = false;
         WebView2 view = new();
         _view = view;
         _sample = null;
@@ -527,6 +879,7 @@ internal sealed partial class MintJar
                 options.AdditionalBrowserArguments ?? string.Empty, ProxyConfig.ScopeWeb);
             CoreWebView2Environment env = await CoreWebView2Environment.CreateWithOptionsAsync(null, ProfileDir, options);
             CoreWebView2 core = await WebView2Host.EnsureCoreAsync(view, env, TimeSpan.FromSeconds(20), Note, ct);
+            _core = core;
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.AreDefaultContextMenusEnabled = false;
@@ -607,6 +960,10 @@ internal sealed partial class MintJar
                 return new MintOutcome(false, jar.Length, "铸出的罐里带了登录会话，已丢弃", []);
             }
 
+            // 铸完不关页：产品化登录紧接着要在同一枚活页面的 securitySDK 里逐发生成
+            // bd-ticket-guard 登录证书头（check_qrconnect 等 provider 路径）；登录收尾
+            // 再由 ReleaseLoginPage 关掉。失败轮照旧立刻关，免得白占内核。
+            keepPage = true;
             return new MintOutcome(true, jar.Length, "铸罐完成", jar, _sample);
         }
         catch (OperationCanceledException)
@@ -620,7 +977,7 @@ internal sealed partial class MintJar
         }
         finally
         {
-            if (_view == view)
+            if (_view == view && !keepPage)
             {
                 CloseView();
             }
@@ -802,6 +1159,7 @@ internal sealed partial class MintJar
     {
         WebView2? view = _view;
         _view = null;
+        _core = null;
         if (view is null) return;
         try
         {

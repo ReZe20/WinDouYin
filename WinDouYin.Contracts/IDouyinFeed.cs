@@ -575,6 +575,13 @@ public interface ISignIn
 
     // ── 产品化登录：隐藏铸罐灌进来，后续全走 passport 协议 ──────────────
     /// <summary>
+    /// 挂上“登录页证书头”来源（隐藏 WebView2 的 securitySDK）：产品化登录的 provider 路径
+    /// 带它当场生成的四枚 <c>bd-ticket-guard-*</c> 头，服务端回的 server-data 用它配对的私钥落 guard。
+    /// 传 null 摘掉。
+    /// </summary>
+    void SetPassportGuardSource(IPassportGuardSource? source);
+
+    /// <summary>
     /// 用一枚匿名引导罐（由界面侧的隐藏 WebView2 铸出）开始一趟登录：罐只带设备/风控 cookie，
     /// 不许带 sessionid；登录协议从此独立于刷信息的会话罐，失败也不会碰当前号。
     /// </summary>
