@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using System.Threading.Channels;
@@ -18,7 +18,6 @@ namespace WinDouYin
     {
         private Window? _window;
 #if !HAS_UNO
-        private OnboardingWindow? _onboardingWindow;
 #endif
 
         /// <summary>
@@ -259,7 +258,7 @@ namespace WinDouYin
 
 #if !HAS_UNO
         internal static FrameworkElement? SecondaryOnboardingRoot =>
-            _instance?._onboardingWindow is { } wizard && wizard != Shell ? wizard.Content as FrameworkElement : null;
+            Shell is MainWindow mainWindow ? mainWindow.OnboardingRoot : null;
 #endif
 
         /// <summary>当下该给弹层哪一档：读主窗根元素那枚（用户可能刚在设置里换过，应用级只管启动那一刻）。</summary>
@@ -493,30 +492,14 @@ namespace WinDouYin
                                     return;
                                 }
 
-                OnboardingWindow? onboardingWindow = null;
-                if (ViewModel.RequiresOnboarding)
-                {
-                    onboardingWindow = new OnboardingWindow(ViewModel, rerun: false);
-                    _onboardingWindow = onboardingWindow;
-                    _window = onboardingWindow;
-                    SetWindowIcon(onboardingWindow);
-                    onboardingWindow.Activate();
-                    Log("OnboardingWindow 已打开");
-                    if (!await onboardingWindow.WaitForResultAsync())
-                    {
-                        _onboardingWindow = null;
-                        Log("OnboardingWindow 被关闭，本次不进入主窗");
-                        Application.Current.Exit();
-                        return;
-                    }
-                }
 #endif
 
                 var mainWindow = new MainWindow();
                 _window = mainWindow;
 #if !HAS_UNO
                 SetWindowIcon(_window);
-                bool startInTray = onboardingWindow is null && argv.Contains(StartupRegistration.TrayArgument, StringComparer.Ordinal)
+                bool startInTray = !ViewModel.RequiresOnboarding
+                    && argv.Contains(StartupRegistration.TrayArgument, StringComparer.Ordinal)
                     && ViewModel.AppSettingsVM.TrayEnabled;
                 if (!startInTray && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
 #endif
@@ -534,12 +517,16 @@ namespace WinDouYin
                 Log("Activate 已调");
 
 #if !HAS_UNO
-                if (onboardingWindow is not null)
+                // 首次使用向导 / 空实现安装插件页：都嵌在主窗内容区，不再开独立窗口
+                if (ViewModel.RequiresOnboarding)
                 {
-                    onboardingWindow.CloseAfterHandoff();
-                    _onboardingWindow = null;
-                    onboardingWindow = null;
-                    Log("OnboardingWindow 已交接");
+                    mainWindow.ShowOnboarding(rerun: false);
+                    Log("嵌入向导已打开（首次使用）");
+                }
+                else if (DouyinBoot.Status is not { FromPlugin: true })
+                {
+                    mainWindow.ShowOnboarding(rerun: true, backendOnly: true);
+                    Log("嵌入安装插件页已打开（空实现）");
                 }
 
                 // 系统通知要在 UI 线程上注册（激活回调要借这条 DispatcherQueue 切回来），
@@ -599,33 +586,26 @@ namespace WinDouYin
             }
         }
 
-        /// <summary>设置页「重新运行初始化向导」入口：不重置任何现有设置，改完或取消后回到原窗口。</summary>
-        public async Task ShowOnboardingAsync()
+        /// <summary>设置页「重新运行初始化向导」入口：不重置任何现有设置，嵌在主窗内容区里打开。</summary>
+        public Task ShowOnboardingAsync()
         {
 #if !HAS_UNO
-            if (_onboardingWindow is not null)
+            if (_window is MainWindow mainWindow)
             {
-                _onboardingWindow.Activate();
-                return;
+                mainWindow.ShowOnboarding(rerun: true);
             }
+#endif
+            return Task.CompletedTask;
+        }
 
-            if (_window is null)
+        /// <summary>空实现空态页的「安装插件…」入口：打开嵌入安装插件页（只显示插件页）。</summary>
+        public static void ShowBackendInstall()
+        {
+#if !HAS_UNO
+            if (((App)Application.Current)._window is MainWindow mainWindow)
             {
-                return;
+                mainWindow.ShowOnboarding(rerun: true, backendOnly: true);
             }
-
-            var window = new OnboardingWindow(ViewModel, rerun: true);
-            _onboardingWindow = window;
-            SetWindowIcon(window);
-            window.Activate();
-            Log("OnboardingWindow 重新打开");
-            if (await window.WaitForResultAsync())
-            {
-                window.CloseAfterHandoff();
-            }
-            _onboardingWindow = null;
-#else
-            await Task.CompletedTask;
 #endif
         }
 

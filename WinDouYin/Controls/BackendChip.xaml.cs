@@ -107,11 +107,11 @@ public sealed partial class BackendChip : UserControl, INotifyPropertyChanged
         else if (status is { FromPlugin: true } plugin)
         {
             string version = string.IsNullOrWhiteSpace(plugin.PluginVersion) ? "" : " v" + plugin.PluginVersion;
-            TooltipText = $"取数后端：{Label}{version} · 点击切换";
+            TooltipText = $"内容插件：{Label}{version} · 点击切换";
         }
         else
         {
-            TooltipText = "取数后端：空实现（未安装插件）· 点击切换";
+            TooltipText = "内容插件：空实现（未安装插件）· 点击切换";
         }
     }
 
@@ -168,12 +168,12 @@ public sealed partial class BackendChip : UserControl, INotifyPropertyChanged
         try
         {
             BackendPluginStatus status = await DouyinBoot.SwitchBackendAsync(id);
-            App.Log("顶栏：热切换取数后端 · " + status.Note);
+            App.Log("顶栏：热切换插件 · " + status.Note);
         }
         catch (Exception ex)
         {
             _lastSwitchError = "切换失败：" + ex.Message;
-            App.Log("顶栏：热切换取数后端失败 · " + ex.Message);
+            App.Log("顶栏：热切换插件失败 · " + ex.Message);
         }
         finally
         {

@@ -734,6 +734,12 @@
             </Button.KeyboardAccelerators>
         </Button>
 
+        <!-- 嵌入主窗的首次使用向导 / 插件安装页：盖在内容区（Grid.Row=1）上，顶栏仍可用；空着时收起来 -->
+        <Grid x:Name="OnboardingLayer"
+              Grid.Row="1"
+              Visibility="Collapsed"
+              Canvas.ZIndex="40" />
+
         <!-- 顶栏搜索框「按页限定范围」那一面的落点圈：整窗一层，画在页面之上、登录框之下。
              为什么不做进卡片模板里——设置项是页面上的静态元素、用户主页的卡是 ItemsRepeater 的模板根（Grid，
              不是 Control），两头都递不进 GoToState；这一层只按落点元素当下的矩形摆一圈强调色描边，

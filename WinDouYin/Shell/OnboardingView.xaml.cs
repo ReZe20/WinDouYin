@@ -1,75 +1,60 @@
-using System.ComponentModel;
-using System.Runtime.InteropServices;
-using Microsoft.UI.Windowing;
+﻿using System.ComponentModel;
+using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
-using Windows.Graphics;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
+using Windows.Storage.Pickers;
 using WinDouYin.ViewModels;
 using WinRT.Interop;
 
 namespace WinDouYin;
 
 /// <summary>
-/// 首次使用向导 / 从设置重新打开的初始化向导。独立窗口承载，不把步骤塞进主导航。
-/// 完成后由 App 创建/切回主窗再关闭本窗，避免首启时最后一个窗口先关闭导致事件循环退出。
+/// 首次使用向导 / 从设置重新打开的初始化向导 / 空实现时的安装插件页，作为可嵌入视图盖在主窗内容区上
+/// （不再开独立窗口）。完成后抬 <see cref="Finished"/>，由主窗把这一层收掉。
+/// 第一页是「安装取数后端插件」；空实现（<c>backendOnly</c>）时只显示这一页，按钮变成「稍后再说 / 进入应用」。
 /// </summary>
-internal sealed partial class OnboardingWindow : Window
+internal sealed partial class OnboardingView : UserControl
 {
     private readonly SettingsViewModel _viewModel;
     private readonly bool _rerun;
+    private readonly bool _backendOnly;
     private readonly TaskCompletionSource<bool> _result = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private bool _allowClose;
-    private bool _closing;
     private bool _finishing;
-    private bool _closed;
+    private bool _done;
     private bool _loginActive;
     private int _lastStepIndex;
     private Storyboard? _stepTransition;
     private Storyboard? _heroTransition;
 
-    [DllImport("user32.dll")]
-    private static extern uint GetDpiForWindow(IntPtr hwnd);
-
     public OnboardingViewModel VM { get; }
 
-    public OnboardingWindow(SettingsViewModel viewModel, bool rerun = false)
+    public event Action? Finished;
+
+    public OnboardingView(SettingsViewModel viewModel, bool rerun = false, bool backendOnly = false)
     {
         _viewModel = viewModel;
         _rerun = rerun;
-        VM = new OnboardingViewModel(viewModel);
+        _backendOnly = backendOnly;
+        VM = new OnboardingViewModel(viewModel, OnboardingStep.Backend, backendOnly);
         InitializeComponent();
         LoginOverlayPanel.UseInlineLayout();
 
         Root.RequestedTheme = AppThemes.Resolve(VM.Settings.EffectiveTheme);
+        _lastStepIndex = (int)VM.Step;
         VM.StepChanged += OnStepChanged;
         VM.PropertyChanged += OnWizardPropertyChanged;
         ContentScroll.SizeChanged += OnContentSizeChanged;
-
-        ExtendsContentIntoTitleBar = true;
-        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
-        SetTitleBar(AppTitleBar);
-        ResizeForPrimaryDisplay();
-
-        AppWindow.Closing += OnClosing;
-        Closed += OnClosed;
         Root.Loaded += OnRootLoaded;
         Root.SizeChanged += OnRootSizeChanged;
+        Unloaded += OnUnloaded;
     }
 
     public Task<bool> WaitForResultAsync() => _result.Task;
-
-    /// <summary>调用方已完成主窗/重开路径交接后再关窗；此路径不再拦截 Closing 去做取消落盘。</summary>
-    public void CloseAfterHandoff()
-    {
-        _allowClose = true;
-        if (!_closed)
-        {
-            Close();
-        }
-    }
 
     private void OnAccentFlyoutOpened(object sender, object args)
     {
@@ -93,7 +78,24 @@ internal sealed partial class OnboardingWindow : Window
     private void OnRootLoaded(object sender, RoutedEventArgs e)
     {
         UpdateResponsiveLayout(Root.ActualWidth);
-        NextButton.Focus(FocusState.Programmatic);
+        if (!_backendOnly)
+        {
+            NextButton.Focus(FocusState.Programmatic);
+        }
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_done)
+        {
+            return;
+        }
+
+        VM.StepChanged -= OnStepChanged;
+        VM.PropertyChanged -= OnWizardPropertyChanged;
+        ContentScroll.SizeChanged -= OnContentSizeChanged;
+        VM.Dispose();
+        _done = true;
     }
 
     private void OnRootSizeChanged(object sender, SizeChangedEventArgs e)
@@ -104,20 +106,25 @@ internal sealed partial class OnboardingWindow : Window
     private void OnStepChanged(OnboardingStep step)
     {
         int currentStepIndex = (int)step;
-        AnimateStepTransition(currentStepIndex > _lastStepIndex);
-        if (currentStepIndex > 0)
-        {
-            AnimateHeroTransition(currentStepIndex > _lastStepIndex);
-        }
-        else if (_lastStepIndex > 0)
+        bool forward = currentStepIndex > _lastStepIndex;
+        AnimateStepTransition(forward);
+        if (step == OnboardingStep.Welcome && _lastStepIndex > (int)OnboardingStep.Welcome)
         {
             AnimateHeroTransition(false);
             WelcomeAppIcon.Play();
         }
+        else if (step != OnboardingStep.Backend)
+        {
+            AnimateHeroTransition(forward);
+        }
 
         _lastStepIndex = currentStepIndex;
         ContentScroll.ChangeView(null, 0, null, disableAnimation: true);
-        NextButton.Focus(FocusState.Programmatic);
+        if (!_backendOnly)
+        {
+            NextButton.Focus(FocusState.Programmatic);
+        }
+
         UpdateLoginPanel();
     }
 
@@ -129,7 +136,7 @@ internal sealed partial class OnboardingWindow : Window
         }
     }
 
-    private bool NeedsLoginPanel => VM.IsLogin && !VM.IsLoggedIn && !_closing && !_closed && !_finishing;
+    private bool NeedsLoginPanel => VM.IsLogin && !VM.IsLoggedIn && !_finishing;
 
     private void UpdateLoginPanel()
     {
@@ -258,7 +265,7 @@ internal sealed partial class OnboardingWindow : Window
 
     private void OnBackClick(object sender, RoutedEventArgs e)
     {
-        if (!_finishing && !_closing)
+        if (!_finishing)
         {
             VM.Back();
         }
@@ -266,7 +273,7 @@ internal sealed partial class OnboardingWindow : Window
 
     private void OnNextClick(object sender, RoutedEventArgs e)
     {
-        if (_finishing || _closing)
+        if (_finishing)
         {
             return;
         }
@@ -282,7 +289,7 @@ internal sealed partial class OnboardingWindow : Window
 
     private void OnSkipClick(object sender, RoutedEventArgs e)
     {
-        if (!_finishing && !_closing)
+        if (!_finishing)
         {
             _ = CompleteAsync();
         }
@@ -290,7 +297,7 @@ internal sealed partial class OnboardingWindow : Window
 
     private async Task CompleteAsync()
     {
-        if (_finishing || _closing || _closed) return;
+        if (_finishing || _done) return;
         _finishing = true;
         SaveError.IsOpen = false;
         WizardPageHost.IsHitTestVisible = false;
@@ -300,8 +307,8 @@ internal sealed partial class OnboardingWindow : Window
             UpdateLoginPanel();
             if (await _viewModel.FlushAsync(completeOnboarding: !_rerun))
             {
-                _result.TrySetResult(true);
-                App.Log("onboarding: 向导已完成");
+                App.Log(_backendOnly ? "onboarding: 插件安装页已完成" : "onboarding: 向导已完成");
+                FinishOnce();
                 return;
             }
         }
@@ -310,7 +317,6 @@ internal sealed partial class OnboardingWindow : Window
             App.Log("onboarding: 完成落盘失败：" + ex.Message);
         }
 
-        if (_closed) return;
         _finishing = false;
         WizardPageHost.IsHitTestVisible = true;
         NextButton.IsEnabled = SkipButton.IsEnabled = true;
@@ -318,97 +324,125 @@ internal sealed partial class OnboardingWindow : Window
         UpdateLoginPanel();
     }
 
-    private void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    private void FinishOnce()
     {
-        if (_allowClose)
+        if (_done)
         {
             return;
         }
 
-        args.Cancel = true;
-        if (_closing || _finishing)
-        {
-            return;
-        }
-
-        _closing = true;
-        _ = CloseWithoutFinishingAsync();
-    }
-
-    private async Task CloseWithoutFinishingAsync()
-    {
-        try
-        {
-            UpdateLoginPanel();
-            if (!await _viewModel.FlushAsync())
-            {
-                App.Log("onboarding: 关闭前未能保存设置");
-            }
-        }
-        catch (Exception ex)
-        {
-            App.Log("onboarding: 关闭前落盘失败：" + ex.Message);
-        }
-        finally
-        {
-            _result.TrySetResult(false);
-            _allowClose = true;
-            Close();
-        }
-    }
-
-    private void OnClosed(object sender, WindowEventArgs args)
-    {
-        _closed = true;
-        UpdateLoginPanel();
+        _done = true;
         VM.StepChanged -= OnStepChanged;
         VM.PropertyChanged -= OnWizardPropertyChanged;
         ContentScroll.SizeChanged -= OnContentSizeChanged;
         VM.Dispose();
-        _result.TrySetResult(false);
+        _result.TrySetResult(true);
+        Finished?.Invoke();
     }
 
-    private void CenterOnPrimaryDisplay()
+    private IntPtr WindowHandle =>
+        Microsoft.UI.Win32Interop.GetWindowFromWindowId(XamlRoot.ContentIslandEnvironment.AppWindowId);
+
+    private async void OnPickPluginFileClick(object sender, RoutedEventArgs e)
     {
         try
         {
-            DisplayArea area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
-            RectInt32 work = area.WorkArea;
-            AppWindow.Move(new PointInt32(
-                work.X + (work.Width - AppWindow.Size.Width) / 2,
-                work.Y + (work.Height - AppWindow.Size.Height) / 2));
+            var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.Downloads };
+            picker.FileTypeFilter.Add(".zip");
+            picker.FileTypeFilter.Add(".json");
+            InitializeWithWindow.Initialize(picker, WindowHandle);
+            StorageFile? file = await picker.PickSingleFileAsync();
+            if (file is not null)
+            {
+                await VM.InstallBackendAsync(file.Path);
+            }
         }
-        catch
+        catch (Exception ex)
         {
-            // 摆位失败不挡开窗
+            App.Log("onboarding: 选插件文件失败 · " + ex.Message);
         }
     }
 
-    private void ResizeForPrimaryDisplay()
+    private async void OnPickPluginFolderClick(object sender, RoutedEventArgs e)
     {
         try
         {
-            DisplayArea area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
-            RectInt32 workArea = area.WorkArea;
-            uint dpi = GetDpiForWindow(WindowNative.GetWindowHandle(this));
-            double scale = dpi == 0 ? 1 : dpi / 96d;
-            int margin = (int)Math.Ceiling(32 * scale);
-            AppWindow.Resize(new SizeInt32(
-                Math.Min((int)Math.Round(1080 * scale), workArea.Width - margin * 2),
-                Math.Min((int)Math.Round(720 * scale), workArea.Height - margin * 2)));
-            CenterOnPrimaryDisplay();
+            var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.Downloads };
+            picker.FileTypeFilter.Add("*");
+            InitializeWithWindow.Initialize(picker, WindowHandle);
+            StorageFolder? folder = await picker.PickSingleFolderAsync();
+            if (folder is not null)
+            {
+                await VM.InstallBackendAsync(folder.Path);
+            }
         }
-        catch
+        catch (Exception ex)
         {
-            AppWindow.Resize(new SizeInt32(1080, 720));
-            CenterOnPrimaryDisplay();
+            App.Log("onboarding: 选插件文件夹失败 · " + ex.Message);
+        }
+    }
+
+    private void OnOpenPluginFolderClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string root = DouyinBoot.UserPluginRoot;
+            Directory.CreateDirectory(root);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{root}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            App.Log("onboarding: 打开插件目录失败 · " + ex.Message);
+        }
+    }
+
+    private void OnPluginDragOver(object sender, DragEventArgs e)
+    {
+        if (e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            e.DragUIOverride.Caption = "安装插件";
+            e.DragUIOverride.IsCaptionVisible = true;
+        }
+    }
+
+    private async void OnPluginDrop(object sender, DragEventArgs e)
+    {
+        try
+        {
+            if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+            {
+                return;
+            }
+
+            IReadOnlyList<IStorageItem> items = await e.DataView.GetStorageItemsAsync();
+            foreach (IStorageItem item in items)
+            {
+                if (item is StorageFile file
+                    && (file.FileType.Equals(".zip", StringComparison.OrdinalIgnoreCase)
+                        || file.Name.Equals("plugin.json", StringComparison.OrdinalIgnoreCase)))
+                {
+                    await VM.InstallBackendAsync(file.Path);
+                    return;
+                }
+
+                if (item is StorageFolder folder)
+                {
+                    await VM.InstallBackendAsync(folder.Path);
+                    return;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            App.Log("onboarding: 拖入插件失败 · " + ex.Message);
         }
     }
 
     private void UpdateResponsiveLayout(double width)
     {
         bool showHeroPanel = width >= 1000 && Root.ActualHeight >= 520;
-        StepPips.Visibility = width >= 460 ? Visibility.Visible : Visibility.Collapsed;
+        StepPips.Visibility = !_backendOnly && width >= 460 ? Visibility.Visible : Visibility.Collapsed;
         LeftColumn.Width = showHeroPanel ? new GridLength(0.86, GridUnitType.Star) : new GridLength(0);
         LeftColumn.MinWidth = 0;
         ColumnGutter.Width = showHeroPanel ? new GridLength(24) : new GridLength(0);

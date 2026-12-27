@@ -54,7 +54,7 @@ public sealed partial class SettingsAboutPage : Page, ISettingsLocateTarget, INo
 
     private Models.BackendPluginChoice? _selectedBackend;
     private bool _switchingBackend;
-    private string _backendStatusText = "尚未挂载取数后端";
+    private string _backendStatusText = "尚未安装内容插件";
 
     public Models.BackendPluginChoice? SelectedBackend
     {
@@ -102,7 +102,7 @@ public sealed partial class SettingsAboutPage : Page, ISettingsLocateTarget, INo
     {
         if (status is not { FromPlugin: true })
         {
-            return "当前：空实现（未安装后端插件）";
+            return "当前：空实现（未安装内容插件）";
         }
 
         string name = string.IsNullOrWhiteSpace(status.PluginName) ? status.PluginId : status.PluginName;
@@ -141,13 +141,13 @@ public sealed partial class SettingsAboutPage : Page, ISettingsLocateTarget, INo
         {
             BackendPluginStatus status = await DouyinBoot.SwitchBackendAsync(choice.Id);
             BackendStatusText = DescribeBackend(status);
-            App.Log("设置：热切换取数后端 · " + status.Note);
+            App.Log("设置：热切换插件 · " + status.Note);
             ReloadBackendChoices();
         }
         catch (Exception ex)
         {
             BackendStatusText = "切换失败：" + ex.Message;
-            App.Log("设置：热切换取数后端失败 · " + ex.Message);
+            App.Log("设置：热切换插件失败 · " + ex.Message);
         }
         finally
         {

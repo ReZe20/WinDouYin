@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
     <xsd:import namespace="http://www.w3.org/XML/1998/namespace" />
@@ -3434,10 +3434,10 @@
     <value>空实现</value>
   </data>
   <data name="TitleBar_BackendSwitchTitle.Text" xml:space="preserve">
-    <value>切换取数后端</value>
+    <value>切换插件</value>
   </data>
   <data name="Settings_AboutBackend.Header" xml:space="preserve">
-    <value>取数后端插件</value>
+    <value>内容插件</value>
   </data>
   <data name="Settings_AboutBackendSwitch.Text" xml:space="preserve">
     <value>切换</value>

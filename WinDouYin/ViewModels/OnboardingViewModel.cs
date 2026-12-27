@@ -1,13 +1,15 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Xaml;
+using WinDouYin.Contracts;
 using WinDouYin.Models;
 
 namespace WinDouYin.ViewModels;
 
 public enum OnboardingStep
 {
+    Backend,
     Welcome,
     Personalization,
     Playback,
@@ -23,7 +25,7 @@ public enum OnboardingStep
 /// </summary>
 public sealed class OnboardingViewModel : ObservableObject, IDisposable
 {
-    public const int TotalSteps = 7;
+    public const int TotalSteps = 8;
 
     private sealed record StepContent(
         string Eyebrow,
@@ -48,12 +50,16 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
     private readonly AppSettingsViewModel _settings;
     private readonly LoginViewModel _login;
     private readonly NavItem _accountPage;
+    private readonly bool _backendOnly;
     private OnboardingStep _step = OnboardingStep.Welcome;
     private bool _applyingPreset;
     private bool _disposed;
+    private bool _backendBusy;
+    private string? _backendError;
 
-    public OnboardingViewModel(SettingsViewModel owner)
+    public OnboardingViewModel(SettingsViewModel owner, OnboardingStep startStep = OnboardingStep.Welcome, bool backendOnly = false)
     {
+        _backendOnly = backendOnly;
         _settings = owner.AppSettingsVM;
         _login = owner.LoginVM;
         StartupPages = [.. _settings.StartupPageOptions.Select(page => new NavItem { Tag = page.Tag, TextKey = page.TitleKey })];
@@ -61,6 +67,8 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
         _accountPage.Avatar = _login.Avatar;
         _settings.PropertyChanged += OnSettingsPropertyChanged;
         _login.PropertyChanged += OnLoginPropertyChanged;
+        Douyin.FeedChanged += OnBackendFeedChanged;
+        _step = backendOnly ? OnboardingStep.Backend : startStep;
     }
 
     public event Action<OnboardingStep>? StepChanged;
@@ -79,6 +87,10 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
 
     public string StepCounter => $"第 {StepNumber} 步，共 {TotalSteps} 步";
 
+    public bool BackendOnly => _backendOnly;
+
+    public bool IsBackend => _step == OnboardingStep.Backend;
+
     public bool IsWelcome => _step == OnboardingStep.Welcome;
 
     public bool IsPersonalization => _step == OnboardingStep.Personalization;
@@ -92,6 +104,39 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
     public bool IsLogin => _step == OnboardingStep.Login;
 
     public bool IsFinish => _step == OnboardingStep.Finish;
+
+    public Visibility BackendVisibility => ToVisibility(IsBackend);
+
+    public bool BackendReady => DouyinBoot.Status is { FromPlugin: true };
+
+    public bool IsBackendBusy => _backendBusy;
+
+    public bool BackendInstallEnabled => !_backendBusy;
+
+    public string BackendStatusTitle => _backendBusy ? "正在安装插件…" : BackendReady ? "内容插件已就绪" : "还没有安装内容插件";
+
+    public string BackendStatusDetail
+    {
+        get
+        {
+            if (BackendReady && DouyinBoot.Status is { } st)
+            {
+                string ver = string.IsNullOrWhiteSpace(st.PluginVersion) ? "" : " v" + st.PluginVersion;
+                string name = string.IsNullOrWhiteSpace(st.PluginName) ? st.PluginId : st.PluginName;
+                return $"{name}{ver} 已加载，现在可以加载视频、账号和消息。";
+            }
+
+            return "选择或拖入内容插件（.zip、plugin.json 或插件文件夹），装好立即生效，不用重启。";
+        }
+    }
+
+    public string BackendStatusGlyph => BackendReady ? "\uE73E" : "\uE7BA";
+
+    public string BackendError => _backendError ?? "";
+
+    public bool HasBackendError => !string.IsNullOrEmpty(_backendError);
+
+    public Visibility BackendErrorVisibility => ToVisibility(HasBackendError);
 
     public Visibility WelcomeVisibility => ToVisibility(IsWelcome);
 
@@ -113,26 +158,45 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
 
     public Visibility FinishVisibility => ToVisibility(IsFinish);
 
-    public bool CanGoBack => _step != OnboardingStep.Welcome;
+    public bool CanGoBack => !_backendOnly && _step != OnboardingStep.Backend && _step != OnboardingStep.Welcome;
+
+    public Visibility BackButtonVisibility => ToVisibility(CanGoBack);
+
+    public Visibility PipsVisibility => ToVisibility(!_backendOnly);
+
+    public Visibility StepCounterVisibility => ToVisibility(!_backendOnly);
 
     public bool CanSkip => _step != OnboardingStep.Finish;
 
     public Visibility SkipVisibility => ToVisibility(CanSkip);
 
-    public bool IsLastStep => _step == OnboardingStep.Finish;
+    public bool IsLastStep => _backendOnly ? _step == OnboardingStep.Backend : _step == OnboardingStep.Finish;
+
+    public bool NextEnabled => !_backendOnly || BackendReady;
 
     public string NextLabel => _step switch
     {
+        OnboardingStep.Backend => _backendOnly ? "进入应用" : "下一步",
         OnboardingStep.Welcome => "开始设置",
         OnboardingStep.Login => "继续",
         OnboardingStep.Finish => "进入 WinDouYin",
         _ => "下一步",
     };
 
-    public string SkipLabel => "跳过设置";
+    public string SkipLabel => _step == OnboardingStep.Backend && !BackendReady ? "稍后再说" : "跳过设置";
 
     private StepContent Content => _step switch
     {
+        OnboardingStep.Backend => new(
+            "内容来源",
+            "安装内容插件",
+            "内容插件提供视频、账号和消息；装好后立即生效，也可以稍后再装。",
+            "先安装内容插件",
+            "WindowIn 本身不包含内容来源。安装插件后即可浏览视频、登录账号和收发消息。",
+            "\uEA86",
+            "zip / 文件夹",
+            "拖拽安装",
+            "装好即生效"),
         OnboardingStep.Welcome => new(
             "欢迎使用",
             "欢迎使用 WinDouYin",
@@ -185,7 +249,7 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
             "关闭窗口行为"),
         OnboardingStep.Login when IsLoggedIn => new(
             "当前账号",
-            "你的抖音账号",
+            "你的账号",
             "确认账号后，点击「继续」查看设置摘要。",
             "带上你的关注和收藏",
             "在电脑上查看关注的作者、重温收藏的视频，也可以继续和朋友聊天。",
@@ -195,8 +259,8 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
             "私信"),
         OnboardingStep.Login => new(
             "账号（可选）",
-            "登录抖音账号",
-            "打开抖音扫码登录，或点击「继续」以游客身份使用。",
+            "登录账号",
+            "扫码登录，或点击「继续」以游客身份使用。",
             "登录后，解锁完整功能",
             "登录后可以使用关注、收藏、私信等功能。不登录也能直接浏览推荐内容。",
             "\uE77B",
@@ -314,13 +378,13 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
 
     public Visibility SignInVisibility => ToVisibility(!IsLoggedIn);
 
-    public string AccountName => string.IsNullOrWhiteSpace(_login.Nickname) ? "抖音用户" : _login.Nickname;
+    public string AccountName => string.IsNullOrWhiteSpace(_login.Nickname) ? "用户" : _login.Nickname;
 
     public string LoginSummary => IsLoggedIn ? AccountName : "游客模式（可稍后登录）";
 
     public void Advance()
     {
-        if (_step == OnboardingStep.Finish)
+        if (_backendOnly || _step == OnboardingStep.Finish)
         {
             return;
         }
@@ -330,12 +394,38 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
 
     public void Back()
     {
-        if (_step == OnboardingStep.Welcome)
+        if (_backendOnly || _step == OnboardingStep.Backend || _step == OnboardingStep.Welcome)
         {
             return;
         }
 
         SetStep((OnboardingStep)((int)_step - 1));
+    }
+
+    /// <summary>安装取数后端插件（zip / 文件夹 / plugin.json）并热切换；失败把原因留在页面上。</summary>
+    public async Task InstallBackendAsync(string sourcePath)
+    {
+        if (_backendBusy || string.IsNullOrWhiteSpace(sourcePath))
+        {
+            return;
+        }
+
+        _backendBusy = true;
+        _backendError = null;
+        RaiseBackendProperties();
+        try
+        {
+            await DouyinBoot.InstallAndSwitchAsync(sourcePath);
+        }
+        catch (Exception ex)
+        {
+            _backendError = ex.Message;
+        }
+        finally
+        {
+            _backendBusy = false;
+            RaiseBackendProperties();
+        }
     }
 
     public void SelectPlaybackPreset(string? tag)
@@ -390,6 +480,25 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
         _disposed = true;
         _settings.PropertyChanged -= OnSettingsPropertyChanged;
         _login.PropertyChanged -= OnLoginPropertyChanged;
+        Douyin.FeedChanged -= OnBackendFeedChanged;
+    }
+
+    private void OnBackendFeedChanged() => RaiseBackendProperties();
+
+    private void RaiseBackendProperties()
+    {
+        OnPropertyChanged(nameof(BackendReady));
+        OnPropertyChanged(nameof(IsBackendBusy));
+        OnPropertyChanged(nameof(BackendInstallEnabled));
+        OnPropertyChanged(nameof(BackendStatusTitle));
+        OnPropertyChanged(nameof(BackendStatusDetail));
+        OnPropertyChanged(nameof(BackendStatusGlyph));
+        OnPropertyChanged(nameof(BackendError));
+        OnPropertyChanged(nameof(HasBackendError));
+        OnPropertyChanged(nameof(BackendErrorVisibility));
+        OnPropertyChanged(nameof(NextEnabled));
+        OnPropertyChanged(nameof(NextLabel));
+        OnPropertyChanged(nameof(SkipLabel));
     }
 
     private void SetStep(OnboardingStep step)
@@ -412,6 +521,12 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
     private void RaiseStepProperties()
     {
         OnPropertyChanged(nameof(Step));
+        OnPropertyChanged(nameof(IsBackend));
+        OnPropertyChanged(nameof(BackendVisibility));
+        OnPropertyChanged(nameof(BackButtonVisibility));
+        OnPropertyChanged(nameof(PipsVisibility));
+        OnPropertyChanged(nameof(StepCounterVisibility));
+        OnPropertyChanged(nameof(NextEnabled));
         OnPropertyChanged(nameof(StepNumber));
         OnPropertyChanged(nameof(StepCounter));
         OnPropertyChanged(nameof(StepIndex));

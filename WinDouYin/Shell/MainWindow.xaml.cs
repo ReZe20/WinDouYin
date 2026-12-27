@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Diagnostics;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
@@ -70,6 +70,50 @@ public sealed partial class MainWindow : Window
 
     // 标准页面 NavItem 实例表（Tag → 原 XAML 里那枚 NavItem）：插件导航布局只重排/显隐/改标题图标这些实例，不新建。
     private Dictionary<string, NavItem>? _navItemByTag;
+
+    // 空实现时用户点过「稍后再说」：本次运行不再自动弹安装插件页（切回插件后再切空实现会重新允许）
+    private bool _backendWizardDismissed;
+
+#if !HAS_UNO
+    // 嵌入主窗的向导 / 插件安装页（盖在内容区）
+    private OnboardingView? _onboardingView;
+
+    public bool IsOnboardingOpen => _onboardingView is not null;
+
+    public FrameworkElement? OnboardingRoot => _onboardingView;
+
+    /// <summary>在主窗内容区打开嵌入向导（rerun=false 首次使用；backendOnly=true 只显示安装插件页）。</summary>
+    public void ShowOnboarding(bool rerun, bool backendOnly = false)
+    {
+        if (_onboardingView is not null)
+        {
+            return;
+        }
+
+        var view = new OnboardingView(((App)Application.Current).ViewModel, rerun, backendOnly);
+        _onboardingView = view;
+        view.Finished += OnEmbeddedOnboardingFinished;
+        OnboardingLayer.Children.Add(view);
+        OnboardingLayer.Visibility = Visibility.Visible;
+        App.Log(backendOnly ? "向导：嵌入安装插件页已打开" : "向导：嵌入向导已打开");
+    }
+
+    private void OnEmbeddedOnboardingFinished()
+    {
+        if (_onboardingView is { } view)
+        {
+            _onboardingView = null;
+            view.Finished -= OnEmbeddedOnboardingFinished;
+            OnboardingLayer.Children.Remove(view);
+            OnboardingLayer.Visibility = Visibility.Collapsed;
+        }
+
+        bool stub = DouyinBoot.Status is not { FromPlugin: true };
+        _backendWizardDismissed = stub;
+        App.Log("向导：嵌入层已收起");
+        ApplyBackendNavLayout(selectFallback: true);
+    }
+#endif
 
 #if !HAS_UNO
     // 关窗这一拍的两枚闸门：_allowClose 是托盘菜单/确认框里明确点过「退出」才放行；
@@ -191,19 +235,35 @@ public sealed partial class MainWindow : Window
         var startup = AppPages.Find(((App)Application.Current).ViewModel.AppSettingsVM.StartupPage)
             ?? AppPages.Find("ForYou")
             ?? AppPages.StartupChoices[0];
+        bool stubBackend = DouyinBoot.Status is not { FromPlugin: true };
+        bool navigated = false;
         if (FindNavItem(startup.Tag) is null)
         {
-            // 启动页被插件导航布局隐藏了：落到重建后第一项可见的顶部页
+            // 启动页被插件导航布局隐藏了：落到重建后第一项可见的顶部页；
+            // 空实现时顶部一项都没有，直接落「未安装插件」空态页（导航只剩设置）
             NavItem? firstVisible = Nav.MenuItems.OfType<NavItem>().FirstOrDefault(i => AppPages.Find(i.Tag) is not null);
             if (firstVisible is not null && AppPages.Find(firstVisible.Tag) is { } fallbackPage)
             {
                 startup = fallbackPage;
             }
+            else if (stubBackend)
+            {
+                Nav.SelectedItem = null;
+                ContentFrame.Navigate(typeof(WinDouYin.Views.BackendMissingPage));
+                ContentFrame.BackStack.Clear();
+                SyncTitleBarBack();
+                App.Log("MW: 起始站 → 未安装插件空态页");
+                navigated = true;
+            }
         }
 
-        Nav.SelectedItem = FindNavItem(startup.Tag);
-        NavigateTo(startup);
-        App.Log("MW: 起始站已导航 " + startup.Tag);
+        if (!navigated)
+        {
+            Nav.SelectedItem = FindNavItem(startup.Tag);
+            NavigateTo(startup);
+            App.Log("MW: 起始站已导航 " + startup.Tag);
+        }
+
         Nav.ItemInvoked += Nav_ItemInvoked;
 
 #if !HAS_UNO
@@ -564,8 +624,24 @@ public sealed partial class MainWindow : Window
         StandardPage.Settings,
     ];
 
-    /// <summary>热切换取数后端（<see cref="Douyin.FeedChanged"/>）后按新插件的导航布局重建导航栏。</summary>
-    private void OnBackendFeedChangedForNav() => ApplyBackendNavLayout(selectFallback: true);
+    /// <summary>热切换取数后端（<see cref="Douyin.FeedChanged"/>）后按新插件的导航布局重建导航栏；
+    /// 切到空实现且用户没说过「稍后再说」时，自动打开嵌入安装插件页。</summary>
+    private void OnBackendFeedChangedForNav()
+    {
+        bool stub = DouyinBoot.Status is not { FromPlugin: true };
+        if (!stub)
+        {
+            _backendWizardDismissed = false;
+        }
+
+        ApplyBackendNavLayout(selectFallback: true);
+#if !HAS_UNO
+        if (stub && !_backendWizardDismissed && !IsOnboardingOpen)
+        {
+            ShowOnboarding(rerun: true, backendOnly: true);
+        }
+#endif
+    }
 
     /// <summary>
     /// 按取数后端插件（可选 <see cref="INavLayoutSource"/>）声明的布局重建左侧导航栏：
@@ -604,9 +680,13 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        bool stub = DouyinBoot.Status is not { FromPlugin: true };
         string? currentTag = (Nav.SelectedItem as NavItem)?.Tag;
-        List<NavItem> top = BuildNavItems(DefaultTopNav, layout, forceVisibleTags: null);
-        List<NavItem> footer = BuildNavItems(DefaultFooterNav, layout, forceVisibleTags: ["Account", "Settings"]);
+        // 空实现：顶部内容页全收，页脚只留设置（账号依赖取数/登录，一起收）
+        List<NavItem> top = stub ? new List<NavItem>() : BuildNavItems(DefaultTopNav, layout, forceVisibleTags: null);
+        List<NavItem> footer = stub
+            ? BuildNavItems([StandardPage.Settings], layout, forceVisibleTags: ["Settings"])
+            : BuildNavItems(DefaultFooterNav, layout, forceVisibleTags: ["Account", "Settings"]);
 
         Nav.MenuItems.Clear();
         foreach (NavItem item in top)
@@ -629,6 +709,20 @@ public sealed partial class MainWindow : Window
         if (selected is not null)
         {
             Nav.SelectedItem = selected;
+            return;
+        }
+
+        if (stub)
+        {
+            // 空实现：落「未安装插件」空态页，导航只留设置
+            Nav.SelectedItem = null;
+            if (ContentFrame.CurrentSourcePageType != typeof(WinDouYin.Views.BackendMissingPage))
+            {
+                ContentFrame.Navigate(typeof(WinDouYin.Views.BackendMissingPage));
+                ContentFrame.BackStack.Clear();
+                SyncTitleBarBack();
+            }
+
             return;
         }
 
