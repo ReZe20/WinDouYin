@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics.CodeAnalysis;
+using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
@@ -69,6 +70,19 @@ public static class PluginHost
 
     private sealed record ScannedPlugin(PluginManifest Manifest, string Dir);
 
+    /// <summary>
+    /// 用户插件安装目录：<c>%LOCALAPPDATA%\WinDouYin\plugins</c>（向导/设置里安装插件就复制到这里）。
+    /// 彻底改名 WindowIn 后这个路径改成 WindowIn（阶段 4）。
+    /// </summary>
+    public static string UserPluginRoot
+    {
+        get
+        {
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return Path.Combine(local, "WinDouYin", "plugins");
+        }
+    }
+
     /// <summary>插件扫描目录（顺序即优先级）。重复路径只留第一次出现的那条。</summary>
     public static IReadOnlyList<string> SearchRoots()
     {
@@ -107,11 +121,7 @@ public static class PluginHost
             }
         }
 
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (!string.IsNullOrEmpty(local))
-        {
-            Add(Path.Combine(local, "WinDouYin", "plugins"));
-        }
+        Add(UserPluginRoot);
 
         Add(Path.Combine(AppContext.BaseDirectory, "plugins"));
         return roots;
@@ -340,38 +350,14 @@ public static class PluginHost
             Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
             foreach (var dir in dirs)
             {
-                var manifestPath = Path.Combine(dir, ManifestFileName);
-                if (!File.Exists(manifestPath))
+                if (!File.Exists(Path.Combine(dir, ManifestFileName)))
                 {
                     continue;
                 }
 
-                PluginManifest? manifest;
-                try
+                if (!TryReadManifest(dir, out PluginManifest? manifest, out string error) || manifest is null)
                 {
-                    using var stream = File.OpenRead(manifestPath);
-                    manifest = JsonSerializer.Deserialize(stream, PluginJsonContext.Default.PluginManifest);
-                }
-                catch (Exception ex)
-                {
-                    notes.Add($"{Path.GetFileName(dir)}: plugin.json 解析失败（{ex.Message}）");
-                    continue;
-                }
-
-                if (manifest is null)
-                {
-                    notes.Add($"{Path.GetFileName(dir)}: plugin.json 是空的");
-                    continue;
-                }
-
-                if (!string.Equals(manifest.Kind, BackendKind, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue; // 不是取数后端插件（将来别的种类插件忽略掉）
-                }
-
-                if (!TryValidateManifest(manifest, out var invalid))
-                {
-                    notes.Add($"{Path.GetFileName(dir)}: {invalid}");
+                    notes.Add($"{Path.GetFileName(dir)}: {error}");
                     continue;
                 }
 
@@ -380,6 +366,212 @@ public static class PluginHost
         }
 
         return (plugins, notes);
+    }
+
+    /// <summary>读并校验目录里的 plugin.json（插件安装与扫描共用）：要求是取数后端插件且 manifest 合法。</summary>
+    public static bool TryReadManifest(string dir, out PluginManifest? manifest, out string error)
+    {
+        manifest = null;
+        error = "";
+        string manifestPath = Path.Combine(dir, ManifestFileName);
+        if (!File.Exists(manifestPath))
+        {
+            error = "目录里没有 plugin.json";
+            return false;
+        }
+
+        try
+        {
+            using var stream = File.OpenRead(manifestPath);
+            manifest = JsonSerializer.Deserialize(stream, PluginJsonContext.Default.PluginManifest);
+        }
+        catch (Exception ex)
+        {
+            error = $"plugin.json 解析失败（{ex.Message}）";
+            return false;
+        }
+
+        if (manifest is null)
+        {
+            error = "plugin.json 是空的";
+            return false;
+        }
+
+        if (!string.Equals(manifest.Kind, BackendKind, StringComparison.OrdinalIgnoreCase))
+        {
+            error = $"plugin.json 的 kind 不是 {BackendKind}：「{manifest.Kind}」";
+            manifest = null;
+            return false;
+        }
+
+        if (!TryValidateManifest(manifest, out string invalid))
+        {
+            error = invalid;
+            manifest = null;
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// 安装取数后端插件并热切换：sourcePath 可以是含 plugin.json 的文件夹、.zip 插件包
+    /// （plugin.json 在根或一层子目录里）或 plugin.json 文件。校验通过后复制到
+    /// <paramref name="installRoot"/>（默认 <see cref="UserPluginRoot"/>）/&lt;id&gt;/，再调
+    /// <see cref="SwitchBackendAsync"/>。失败抛 <see cref="InvalidOperationException"/>（带人话原因）。
+    /// </summary>
+    public static async Task<BackendPluginStatus> InstallAndSwitchAsync(
+        string sourcePath, string? installRoot = null, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath))
+        {
+            throw new InvalidOperationException("没有选择插件文件或文件夹。");
+        }
+
+        string? tempDir = null;
+        try
+        {
+            string dir;
+            if (Directory.Exists(sourcePath))
+            {
+                dir = Path.GetFullPath(sourcePath);
+            }
+            else if (File.Exists(sourcePath))
+            {
+                string full = Path.GetFullPath(sourcePath);
+                if (full.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                {
+                    tempDir = Path.Combine(Path.GetTempPath(), "WinDouYin-plugin-" + Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(tempDir);
+                    try
+                    {
+                        ZipFile.ExtractToDirectory(full, tempDir, overwriteFiles: true);
+                    }
+                    catch (Exception ex)
+                    {
+                        throw new InvalidOperationException("解压插件包失败：" + ex.Message);
+                    }
+
+                    dir = FindPluginDir(tempDir)
+                        ?? throw new InvalidOperationException("zip 包里没找到 plugin.json（要放在压缩包根目录或一层子文件夹里）。");
+                }
+                else if (string.Equals(Path.GetFileName(full), ManifestFileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    dir = Path.GetDirectoryName(full) ?? "";
+                }
+                else
+                {
+                    throw new InvalidOperationException("请选择插件文件夹、.zip 插件包或 plugin.json。");
+                }
+            }
+            else
+            {
+                throw new InvalidOperationException("找不到插件文件或文件夹：" + sourcePath);
+            }
+
+            if (!TryReadManifest(dir, out PluginManifest? manifest, out string error) || manifest is null)
+            {
+                throw new InvalidOperationException("插件包无效：" + error);
+            }
+
+            string root = string.IsNullOrWhiteSpace(installRoot) ? UserPluginRoot : Path.GetFullPath(installRoot);
+            string target = Path.Combine(root, manifest.Id);
+            if (!PathsEqual(dir, target))
+            {
+                try
+                {
+                    if (Directory.Exists(target))
+                    {
+                        // 同 id 重装/升级：Windows 会锁住已加载的插件 dll，先切到空实现卸掉旧 ALC 并等 GC 放锁
+                        if (Douyin.Attached
+                            && Status is { FromPlugin: true } active
+                            && string.Equals(active.PluginId, manifest.Id, StringComparison.OrdinalIgnoreCase))
+                        {
+                            await SwitchBackendAsync(StubId, ct).ConfigureAwait(false);
+                            for (int i = 0; i < 3; i++)
+                            {
+                                GC.Collect();
+                                GC.WaitForPendingFinalizers();
+                            }
+                        }
+
+                        Directory.Delete(target, recursive: true);
+                    }
+
+                    CopyDirectory(dir, target);
+                }
+                catch (Exception ex)
+                {
+                    throw new InvalidOperationException("安装插件文件失败：" + ex.Message);
+                }
+            }
+
+            return await SwitchBackendAsync(manifest.Id, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (tempDir is not null)
+            {
+                try
+                {
+                    Directory.Delete(tempDir, recursive: true);
+                }
+                catch
+                {
+                    // 临时目录清不掉不影响安装结果
+                }
+            }
+        }
+    }
+
+    private static string? FindPluginDir(string root)
+    {
+        if (File.Exists(Path.Combine(root, ManifestFileName)))
+        {
+            return root;
+        }
+
+        try
+        {
+            foreach (string sub in Directory.GetDirectories(root))
+            {
+                if (Path.GetFileName(sub).StartsWith("__", StringComparison.Ordinal))
+                {
+                    continue;   // __MACOSX 之类
+                }
+
+                if (File.Exists(Path.Combine(sub, ManifestFileName)))
+                {
+                    return sub;
+                }
+            }
+        }
+        catch
+        {
+            // 列目录失败按没找到处理
+        }
+
+        return null;
+    }
+
+    private static bool PathsEqual(string a, string b) =>
+        string.Equals(
+            Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            Path.GetFullPath(b).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            StringComparison.OrdinalIgnoreCase);
+
+    private static void CopyDirectory(string source, string target)
+    {
+        Directory.CreateDirectory(target);
+        foreach (string file in Directory.GetFiles(source))
+        {
+            File.Copy(file, Path.Combine(target, Path.GetFileName(file)), overwrite: true);
+        }
+
+        foreach (string sub in Directory.GetDirectories(source))
+        {
+            CopyDirectory(sub, Path.Combine(target, Path.GetFileName(sub)));
+        }
     }
 
     private static bool TryValidateManifest(PluginManifest m, out string error)

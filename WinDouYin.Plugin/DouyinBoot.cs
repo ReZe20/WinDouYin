@@ -40,6 +40,18 @@ public static class DouyinBoot
     /// <summary>列出已安装（扫描到）的后端插件候选。不含空实现；需要空实现用 <see cref="StubId"/>。</summary>
     public static IReadOnlyList<BackendPluginCandidate> ListBackendPlugins() => PluginHost.ListBackendPlugins();
 
+    /// <summary>用户插件安装目录（%LOCALAPPDATA%\WinDouYin\plugins）。</summary>
+    public static string UserPluginRoot => PluginHost.UserPluginRoot;
+
+    /// <summary>
+    /// 安装取数后端插件并热切换：sourcePath 支持含 plugin.json 的文件夹 / .zip 插件包 / plugin.json。
+    /// 校验通过后复制到 <paramref name="installRoot"/>（默认 <see cref="UserPluginRoot"/>）/&lt;id&gt;/ 再切换。
+    /// 失败抛 <see cref="InvalidOperationException"/>（人话原因）。
+    /// </summary>
+    public static Task<BackendPluginStatus> InstallAndSwitchAsync(
+        string sourcePath, string? installRoot = null, CancellationToken ct = default) =>
+        PluginHost.InstallAndSwitchAsync(sourcePath, installRoot, ct);
+
     /// <summary>
     /// 运行期热切换取数后端：<paramref name="pluginId"/> 为插件 id，或 <see cref="StubId"/> 切到空实现。
     /// 传当前同一个 id 会从磁盘重新加载（用于插件 dll 已更新后热重载）。
