@@ -142,6 +142,9 @@ public sealed partial class MessagesPanel : UserControl
     /// <summary>推送事件只往 UI 线程转一次；换号会重挂门面，按实例对账，别只记一个 bool。</summary>
     private IDouyinFeed? _wiredFeed;
 
+    /// <summary>会话资料刷新事件按门面实例对账（热切换后要摘旧挂新）。</summary>
+    private IDouyinFeed? _profilesFeed;
+
     /// <summary>
     /// 本轮连接里是否已经见过「在线」。启动后第一次连上不算重连，不该再补拉一版——
     /// PrepareBadgeAsync 刚预取过；断开时清掉，下一次连上才按重连补。
@@ -226,7 +229,9 @@ public sealed partial class MessagesPanel : UserControl
 
         // 会话资料（备注名/昵称/头像）在后台补齐后会抬一发：切回 UI 线程静默刷新一次列表。
         // 首屏用的是 init 包里那份（标题与头像大多本来就有），这一发只把"备注名/新头像"换上去。
-        Douyin.Feed.ImProfilesRefreshed += OnImProfilesRefreshed;
+        // 面板是常驻单例：订阅不随页面卸，但热切换门面时要摘旧挂新（见 OnBackendFeedChanged）。
+        WireProfilesRefreshed();
+        Douyin.FeedChanged += OnBackendFeedChanged;
 
         // 设置页清完本地聊天数据后抬一发：屏上那些消息已经从盘上删了，别继续留着。
         // 面板是常驻单例，跟 ImProfilesRefreshed 一样只挂一次、不退订。
@@ -5520,10 +5525,49 @@ public sealed partial class MessagesPanel : UserControl
             return;
         }
 
+        if (_wiredFeed is not null)
+        {
+            _wiredFeed.ImMessagePushed -= OnImMessagePushed;
+            _wiredFeed.ImPushStateChanged -= OnImPushStateChanged;
+        }
+
         _wiredFeed = feed;
         feed.ImMessagePushed += OnImMessagePushed;
         feed.ImPushStateChanged += OnImPushStateChanged;
     }
+
+    /// <summary>会话资料刷新事件按门面实例对账：摘旧的、挂新的（热切换后新插件才会抬这一发）。</summary>
+    private void WireProfilesRefreshed()
+    {
+        if (!Douyin.Attached)
+        {
+            return;
+        }
+
+        IDouyinFeed feed = Douyin.Feed;
+        if (ReferenceEquals(_profilesFeed, feed))
+        {
+            return;
+        }
+
+        if (_profilesFeed is not null)
+        {
+            _profilesFeed.ImProfilesRefreshed -= OnImProfilesRefreshed;
+        }
+
+        _profilesFeed = feed;
+        feed.ImProfilesRefreshed += OnImProfilesRefreshed;
+    }
+
+    /// <summary>
+    /// 宿主热切换取数后端（<see cref="Douyin.FeedChanged"/>）后重挂事件：推送两条 + 资料刷新。
+    /// 切回 UI 线程做（事件回调在切换那一拍的后台/UI 线程都可能来）。
+    /// </summary>
+    private void OnBackendFeedChanged() => DispatcherQueue.TryEnqueue(() =>
+    {
+        WirePush();
+        WireProfilesRefreshed();
+    });
 
     private void OnImMessagePushed(ImMessage message) => DispatcherQueue.TryEnqueue(() =>
     {

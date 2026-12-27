@@ -9,6 +9,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
+    Loaded="Page_Loaded"
     NavigationCacheMode="Required">
 
     <!--
@@ -465,6 +466,37 @@
                                    TextWrapping="Wrap"
                                    Style="{ThemeResource CaptionTextBlockStyle}" />
                     </controls:SettingsCard.Header>
+                </controls:SettingsCard>
+
+                <!-- 取数后端插件：下拉选已装插件（或空实现），按「切换」运行期热切换（不重启）。
+                     选当前同一个插件按一次＝重读 dll 热重载。状态说明在 Description，失败原因也写在这儿。 -->
+                <controls:SettingsCard x:Name="BackendCard"
+                                       x:Uid="Settings_AboutBackend"
+                                       Description="{x:Bind BackendStatusText, Mode=OneWay}"
+                                       Margin="0,0,0,10">
+                    <controls:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE943;" />
+                    </controls:SettingsCard.HeaderIcon>
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <ComboBox Width="280"
+                                  ItemsSource="{x:Bind BackendChoices, Mode=OneWay}"
+                                  SelectedItem="{x:Bind SelectedBackend, Mode=TwoWay}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="models:BackendPluginChoice">
+                                    <TextBlock Text="{x:Bind Label}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <Button Style="{StaticResource SubtleButtonStyle}"
+                                IsEnabled="{x:Bind CanSwitchBackend, Mode=OneWay}"
+                                Click="OnSwitchBackendClick">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <ProgressRing IsActive="{x:Bind IsSwitchingBackend, Mode=OneWay}"
+                                              Width="14" Height="14" />
+                                <TextBlock x:Uid="Settings_AboutBackendSwitch" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
                 </controls:SettingsCard>
 
                 <TextBlock x:Uid="Settings_AboutDataSection"

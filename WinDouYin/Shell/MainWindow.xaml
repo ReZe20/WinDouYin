@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Window
     x:Class="WinDouYin.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -217,69 +217,43 @@
                              但这一格**必须能缩**：写成固定 218 时，527 DIP 的窄窗里 218+右边 219 已经把可用宽吃光，
                              搜索框被挤成一条裁掉的缝。所以它是星号列 + MaxWidth，宽窗抵到 200 就停，窄窗跟着一起缩；
                              框那格另设 MinWidth=160 兜住，缩也是先缩垫子。两侧 1 份只留呼吸位，框拿 3 份。
-                             程序名就摆在这一格的左沿：列宽合同不动，搜索框中心不受影响；TitleBar.Content 整体排在
+                             左上角（程序图标 + 插件选择处）就摆在这一格的左沿：列宽合同不动，搜索框中心不受影响；TitleBar.Content 整体排在
                              PART_BackButton 之后，返回键进场时整块内容右移，名字跟着让位，不用另写触发器。 -->
+                        <!-- 左列封顶 320：左上角要摆程序图标 + 插件选择处（图标 + 插件名）；宽窗仍对称居中，窄窗先缩这一格。 -->
                         <ColumnDefinition Width="*"
-                                          MaxWidth="200" />
+                                          MaxWidth="320" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="3*"
                                           MinWidth="160" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
-                    <!-- 程序名这一格换成一枚背景透明的按钮，专职给焦点当**落点垫**：返回键那颗是模板里第一枚零件，
-                         这一格是紧随其后的第一枚可聚焦件（2.3.9 generic.xaml 的 TitleBar 模板：PART_BackButton 在前、
-                         PART_ContentPresenterGrid 在后）。那颗键被 IsBackButtonVisible 收掉 Visibility 时，XAML 按 tab 序
-                         把焦点递给下一枚——递到谁身上都行，就是别递到搜索框（那是"按返回键 → 搜索面板自己弹开、
-                         键位还被输入框占了"）。
-                         它**故意不进命中区那本账**（见 MainWindow.SetRegionsForCustomTitleBar）：账外的区域归系统当拖动区，
-                         按住这一格就是拖窗，与它是纯文字时一模一样；代价是多一枚 Tab 停靠点，按到它什么也不发生。
-                         指针落不落得到这一格由那本账说了算，不靠猜——下面把悬停/按下两档一并压平，收得到也不露痕迹。
-                         x:Uid 仍留在内层文字上（resw 那把键是 Main_AppTitle.Text，Button 那边只有 Content，属性段
-                         对不上目标类型就是空转），窄窗收尾还是靠 TextTrimming。
-                         这一枚不露按钮痕迹：DefaultButtonStyle（2.3.9 generic.xaml:27650 起）的 PointerOver / Pressed
-                         两档，改的是模板 ContentPresenter 的 Background/BorderBrush/Foreground 三支画刷，而那三支是
-                         ThemeResource 查找——所以在这枚按钮自己的 Resources 里把同名键按下去就是逐键覆盖，样式本体
-                         一行不动。前景那一支不这么压：动画只写到 ContentPresenter，压不住按钮里的文字，改由下面
-                         那枚 TextBlock 自己钉住 TitleBarForegroundBrush（继承值优先级最低，钉住就不会被状态带着走；
-                         颜色原本也是从 TitleBar 一路继承下来的，不钉就会被按钮自己的 ButtonForeground 盖掉）。 -->
-                    <Button Grid.Column="0"
-                            VerticalAlignment="Center"
-                            HorizontalAlignment="Left"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            Padding="0"
-                            MinWidth="0"
-                            MinHeight="0">
-                        <Button.Resources>
-                            <ResourceDictionary>
-                                <SolidColorBrush x:Key="ButtonBackgroundPointerOver"
-                                                 Color="Transparent" />
-                                <SolidColorBrush x:Key="ButtonBorderBrushPointerOver"
-                                                 Color="Transparent" />
-                                <SolidColorBrush x:Key="ButtonBackgroundPressed"
-                                                 Color="Transparent" />
-                                <SolidColorBrush x:Key="ButtonBorderBrushPressed"
-                                                 Color="Transparent" />
-                            </ResourceDictionary>
-                        </Button.Resources>
-
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <controls:VectorAppIcon x:Name="TitleBarIcon" Width="24" Height="24" />
-                            <TextBlock x:Uid="Main_AppTitle" Grid.Column="1"
-                                       VerticalAlignment="Center"
-                                       Style="{StaticResource BodyStrongTextBlockStyle}"
-                                       Foreground="{ThemeResource TitleBarForegroundBrush}"
-                                       TextWrapping="NoWrap"
-                                       TextTrimming="CharacterEllipsis"
-                                       MaxLines="1"
-                                       AutomationProperties.AccessibilityView="Raw" />
-                        </Grid>
-                    </Button>
+                    <!-- 左上角：保留程序图标，原来程序名的位置改成取数后端选择处 BackendChip
+                         （插件图标 + 插件名，点开 Flyout 热切换）。
+                         程序图标不登记命中区=拖动区；徽标可点，SetRegionsForCustomTitleBar 里记了 passthrough 矩形。
+                         本 Grid 跨第 0、1 列，吃第 1 列原本空着的呼吸位；第 2 列 3* 搜索框不动。 -->
+                    <Grid Grid.Column="0"
+                          Grid.ColumnSpan="2"
+                          VerticalAlignment="Center"
+                          HorizontalAlignment="Stretch"
+                          ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <!-- 封顶 210 ≈「24 图标 + WinDouYin 抖音取数后端」整段宽；窄窗星号列缩，名字走省略号，再窄只留图标。 -->
+                            <ColumnDefinition Width="*"
+                                              MaxWidth="210" />
+                        </Grid.ColumnDefinitions>
+                        <controls:VectorAppIcon x:Name="TitleBarIcon"
+                                                Grid.Column="0"
+                                                Width="24"
+                                                Height="24"
+                                                VerticalAlignment="Center"
+                                                IsHitTestVisible="False" />
+                        <controls:BackendChip x:Name="TitleBarBackendChip"
+                                              Grid.Column="1"
+                                              VerticalAlignment="Center"
+                                              HorizontalAlignment="Stretch" />
+                    </Grid>
 
                     <AutoSuggestBox x:Name="TitleBarSearchBox"
                                     Grid.Column="2"

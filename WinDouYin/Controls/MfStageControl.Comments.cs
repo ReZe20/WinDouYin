@@ -2485,6 +2485,61 @@ public sealed partial class MfStageControl
         }
     }
 
+    /// <summary>评论验证事件挂在哪枚门面上（热切换时摘旧挂新，按实例对账）。</summary>
+    private Contracts.IDouyinFeed? _verifyFeed;
+
+    /// <summary>把 CommentVerifyRequired 挂到当前门面上；重复调安全。</summary>
+    private void WireCommentVerifyRequired()
+    {
+        if (!Douyin.Attached)
+        {
+            return;
+        }
+
+        Contracts.IDouyinFeed feed = Douyin.Feed;
+        if (ReferenceEquals(_verifyFeed, feed))
+        {
+            return;
+        }
+
+        if (_verifyFeed is not null)
+        {
+            _verifyFeed.CommentVerifyRequired -= OnCommentVerifyRequired;
+        }
+
+        _verifyFeed = feed;
+        feed.CommentVerifyRequired += OnCommentVerifyRequired;
+    }
+
+    /// <summary>摘下当前挂着的评论验证事件（Unloaded 时）。</summary>
+    private void UnwireCommentVerifyRequired()
+    {
+        if (_verifyFeed is null)
+        {
+            return;
+        }
+
+        _verifyFeed.CommentVerifyRequired -= OnCommentVerifyRequired;
+        _verifyFeed = null;
+    }
+
+    /// <summary>宿主热切换取数后端：把评论验证事件重挂到新门面上（只在 Loaded 期间挂着）。</summary>
+    private void OnBackendFeedChanged()
+    {
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(OnBackendFeedChanged);
+            return;
+        }
+
+        if (!IsLoaded)
+        {
+            return;
+        }
+
+        WireCommentVerifyRequired();
+    }
+
     /// <summary>评论触发身份验证：封送回 UI 线程弹六格验证窗，通过后用快照原样重发。</summary>
     private void OnCommentVerifyRequired(string decisionHeader)
     {

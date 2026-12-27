@@ -1,0 +1,578 @@
+﻿using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using WinDouYin.Contracts;
+
+namespace WinDouYin;
+
+/// <summary>一次后端挂载的结果：从哪来吧、哪个插件、哪个目录、失败原因里挑最有用的一句。</summary>
+public sealed record BackendPluginStatus(
+    bool FromPlugin,
+    string PluginId,
+    string PluginName,
+    string PluginVersion,
+    string SourceDir,
+    string Note);
+
+/// <summary>扫描到的候选取数后端插件（给设置页列出来选）。</summary>
+public sealed record BackendPluginCandidate(
+    string Id,
+    string Name,
+    string Version,
+    string Dir)
+{
+    public string Label => Name;
+}
+
+/// <summary>
+/// 取数后端插件宿主。发现顺序（同层按目录名排序，先命中先赢）：
+///   1. 环境变量 <c>WINDOUYIN_PLUGIN_DIRS</c>（<c>;</c> 分隔的分发/测试目录），
+///   2. <c>%LOCALAPPDATA%\WinDouYin\plugins</c>（用户安装的插件），
+///   3. <c>&lt;程序目录&gt;\plugins</c>（随包自带的插件）。
+///
+/// 每个插件是一枚子目录，里面放 <c>plugin.json</c> + 入口程序集（以及其私有依赖）。
+/// 宿主按 <c>plugin.json</c> 的 <c>assembly</c>/<c>entryType</c> 加载实现
+/// <see cref="IDouyinPlugin"/> 的类型，校验 <see cref="DouyinPluginInfo.ContractVersion"/>
+/// 后调 <see cref="IDouyinPlugin.CreateFeed"/>。任何一步失败都继续找下一个候选；全都没有就回退
+/// <see cref="StubFeed"/>（由 <see cref="DouyinBoot"/> 负责）。
+///
+/// 运行期热切换（<see cref="SwitchBackendAsync"/>）：在上一枚门面停掉之后，用新的可卸载
+/// <see cref="PluginLoadContext"/> 重新加载目标插件（同 id 会重读磁盘 dll = 热升级），换挂
+/// <see cref="Douyin.Attach"/> 并抬 <see cref="Douyin.FeedChanged"/>；旧上下文随后 Unload。
+/// </summary>
+public static class PluginHost
+{
+    /// <summary>后端插件的 manifest.kind 取值（目前唯一认的一种插件）。</summary>
+    public const string BackendKind = "douyin-backend";
+
+    public const string ManifestFileName = "plugin.json";
+
+    public const string EnvPluginDirs = "WINDOUYIN_PLUGIN_DIRS";
+
+    /// <summary>空实现的伪插件 id（<see cref="SwitchBackendAsync"/> 传它切回 <see cref="StubFeed"/>）。</summary>
+    public const string StubId = "stub";
+
+    private static readonly Regex IdPattern = new(@"^[a-z0-9][a-z0-9._-]{1,63}$", RegexOptions.Compiled);
+
+    private static readonly SemaphoreSlim SwitchGate = new(1, 1);
+
+    private static BackendPluginStatus? _status;
+
+    /// <summary>当前活跃插件用的可卸载加载上下文（空实现为 null）。</summary>
+    private static PluginLoadContext? _activeContext;
+
+    /// <summary>最近一次挂载/切换的结果（供日志/界面读）。</summary>
+    public static BackendPluginStatus? Status => _status;
+
+    private sealed record ScannedPlugin(PluginManifest Manifest, string Dir);
+
+    /// <summary>插件扫描目录（顺序即优先级）。重复路径只留第一次出现的那条。</summary>
+    public static IReadOnlyList<string> SearchRoots()
+    {
+        var roots = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Add(string? p)
+        {
+            if (string.IsNullOrWhiteSpace(p))
+            {
+                return;
+            }
+
+            string full;
+            try
+            {
+                full = Path.GetFullPath(p);
+            }
+            catch
+            {
+                return;
+            }
+
+            if (seen.Add(full))
+            {
+                roots.Add(full);
+            }
+        }
+
+        var env = Environment.GetEnvironmentVariable(EnvPluginDirs);
+        if (!string.IsNullOrWhiteSpace(env))
+        {
+            foreach (var part in env.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                Add(part);
+            }
+        }
+
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!string.IsNullOrEmpty(local))
+        {
+            Add(Path.Combine(local, "WinDouYin", "plugins"));
+        }
+
+        Add(Path.Combine(AppContext.BaseDirectory, "plugins"));
+        return roots;
+    }
+
+    /// <summary>
+    /// 列出扫到的合法候选取数后端插件（按扫描顺序；不加载程序集）。设置页/切换入口用；
+    /// 空实现（<see cref="StubId"/>）不在列表里，调用方自己加。
+    /// </summary>
+    public static IReadOnlyList<BackendPluginCandidate> ListBackendPlugins()
+    {
+        var (plugins, _) = ScanPlugins();
+        return plugins
+            .Select(static p => new BackendPluginCandidate(
+                p.Manifest.Id,
+                string.IsNullOrWhiteSpace(p.Manifest.Name) ? p.Manifest.Id : p.Manifest.Name,
+                p.Manifest.Version ?? "",
+                p.Dir))
+            .ToList();
+    }
+
+    /// <summary>
+    /// 启动时的首次挂载：按扫描顺序找第一个能加载的后端插件。返回 null 时 <see cref="Status"/> 里写着
+    /// 为什么（未找到/加载失败/AOT 不支持）；由 <see cref="DouyinBoot.Attach"/> 回退 <see cref="StubFeed"/>。
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "只在 JIT 构建里走到反射加载；Native AOT 下动态加载抛异常，由 TryLoadCandidate 兜成回退空实现")]
+    [UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "只在 JIT 构建里走到动态代码；Native AOT 下动态加载抛异常，由 TryLoadCandidate 兜成回退空实现")]
+    public static IDouyinFeed? CreateBackendFeed()
+    {
+        // 不做 RuntimeFeature 预判：工程默认 PublishAot=true 会让**普通 Debug/F5 构建**的
+        // runtimeconfig 里也写 IsDynamicCodeSupported=false（CoreCLR 仍是 JIT，但这两个特性开关
+        // 都报 false），拿它当闸门会把调试构建一律误判成 Native AOT（2026-12-27 实测：Debug 档
+        // 点顶栏一直回退空实现）。真 Native AOT 下由 TryLoadCandidate 的 catch 兜住（动态加载
+        // 抛 PlatformNotSupportedException 之类），自然回退 StubFeed。
+        return LoadFirstBackendFeed();
+    }
+
+    /// <summary>
+    /// 运行期热切换：换成指定 id 的后端插件；<see cref="StubId"/>（或空串）切回 <see cref="StubFeed"/>。
+    /// 传当前同一个 id 会重新从磁盘读插件并新建实例（插件 dll 更新后热重载）。
+    /// 成功时：旧门面先收尾（<see cref="IBackendLifecycle.ShutdownAsync"/>，失败也兜底 StopImPush），
+    /// 新门面挂到 <see cref="Douyin"/> 并抬 <see cref="Douyin.FeedChanged"/>，旧加载上下文 Unload。
+    /// 失败抛 <see cref="InvalidOperationException"/>（带原因），当前门面保持不变。
+    /// 不会自动还原会话：调用方（App）在 FeedChanged 里做 RestoreSessionAsync/登录态刷新。
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "只在 JIT 构建里走到反射加载；Native AOT 下动态加载抛异常，由 TryLoadCandidate 兜成失败说明")]
+    [UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "只在 JIT 构建里走到反射加载；Native AOT 下动态加载抛异常，由 TryLoadCandidate 兜成失败说明")]
+    public static async Task<BackendPluginStatus> SwitchBackendAsync(string pluginId, CancellationToken ct = default)
+    {
+        await SwitchGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var id = (pluginId ?? "").Trim();
+            IDouyinFeed newFeed;
+            PluginLoadContext? newContext = null;
+            BackendPluginStatus newStatus;
+
+            if (id.Length == 0 || string.Equals(id, StubId, StringComparison.OrdinalIgnoreCase))
+            {
+                newFeed = new StubFeed();
+                newStatus = new BackendPluginStatus(false, "", "", "", "", "已切换到空实现（Stub）");
+            }
+            else
+            {
+                var (plugins, _) = ScanPlugins();
+                ScannedPlugin? chosen = null;
+                foreach (var p in plugins)
+                {
+                    if (string.Equals(p.Manifest.Id, id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        chosen = p;
+                        break;
+                    }
+                }
+
+                if (chosen is null)
+                {
+                    var ids = string.Join("、", plugins.Select(static p => p.Manifest.Id));
+                    throw new InvalidOperationException(
+                        $"没有找到 id 为「{id}」的后端插件（已安装：{(ids.Length == 0 ? "无" : ids)}）");
+                }
+
+                if (!TryLoadCandidate(chosen.Dir, chosen.Manifest, out var feed, out var context, out var note) || feed is null)
+                {
+                    throw new InvalidOperationException($"加载后端插件「{id}」失败：{note}");
+                }
+
+                newFeed = feed;
+                newContext = context;
+                var label = string.IsNullOrWhiteSpace(chosen.Manifest.Name) ? chosen.Manifest.Id : chosen.Manifest.Name;
+                var version = string.IsNullOrWhiteSpace(chosen.Manifest.Version) ? "?" : chosen.Manifest.Version;
+                newStatus = new BackendPluginStatus(
+                    true,
+                    chosen.Manifest.Id,
+                    label,
+                    version,
+                    chosen.Dir,
+                    $"已切换到后端插件 {chosen.Manifest.Id}「{label}」v{version}（contract {DouyinPluginContract.Version}）");
+            }
+
+            // 旧门面收尾：先停长连接/后台任务，再换挂。旧实例/旧上下文的引用在本方法返回后自然释放。
+            IDouyinFeed? oldFeed = Douyin.Attached ? Douyin.Feed : null;
+            var oldContext = _activeContext;
+
+            if (oldFeed is not null && !ReferenceEquals(oldFeed, newFeed))
+            {
+                if (oldFeed is IBackendLifecycle lifecycle)
+                {
+                    try
+                    {
+                        await ShutdownWithTimeoutAsync(lifecycle).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // 收尾失败不挡切换；下面再兜底 StopImPush。
+                    }
+                }
+
+                try
+                {
+                    oldFeed.StopImPush();
+                }
+                catch
+                {
+                    // 同上
+                }
+            }
+
+            _activeContext = newContext;
+            _status = newStatus;
+            Douyin.Attach(newFeed);   // 抬 FeedChanged（替换时）
+
+            if (oldContext is not null && !ReferenceEquals(oldContext, newContext))
+            {
+                try
+                {
+                    oldContext.Unload();
+                }
+                catch
+                {
+                    // Unload 只是标记可卸载；失败留给 GC，不影响功能
+                }
+            }
+
+            return newStatus;
+        }
+        finally
+        {
+            SwitchGate.Release();
+        }
+    }
+
+    private static async Task ShutdownWithTimeoutAsync(IBackendLifecycle lifecycle)
+    {
+        Task shutdown = lifecycle.ShutdownAsync();
+        if (Task.WhenAny(shutdown, Task.Delay(TimeSpan.FromSeconds(5))).Result == shutdown)
+        {
+            await shutdown.ConfigureAwait(false);
+        }
+    }
+
+    [RequiresUnreferencedCode("插件按 manifest 里的类型名反射加载；仅 JIT 构建走到")]
+    [RequiresDynamicCode("插件程序集运行期加载；仅 JIT 构建走到")]
+    private static IDouyinFeed? LoadFirstBackendFeed()
+    {
+        var (plugins, scanNotes) = ScanPlugins();
+        var notes = new List<string>(scanNotes);
+
+        foreach (var p in plugins)
+        {
+            if (TryLoadCandidate(p.Dir, p.Manifest, out var feed, out var context, out var note) && feed is not null)
+            {
+                var label = string.IsNullOrWhiteSpace(p.Manifest.Name) ? p.Manifest.Id : p.Manifest.Name;
+                var version = string.IsNullOrWhiteSpace(p.Manifest.Version) ? "?" : p.Manifest.Version;
+                _activeContext = context;
+                _status = new BackendPluginStatus(
+                    true,
+                    p.Manifest.Id,
+                    label,
+                    version,
+                    p.Dir,
+                    $"已加载后端插件 {p.Manifest.Id}「{label}」v{version}（contract {DouyinPluginContract.Version}）");
+                return feed;
+            }
+
+            notes.Add($"{Path.GetFileName(p.Dir)}: {note}");
+        }
+
+        _activeContext = null;
+        _status = new BackendPluginStatus(
+            false, "", "", "", "",
+            plugins.Count == 0 && notes.Count == 0
+                ? "未找到取数后端插件：已回退空实现"
+                : $"没有可用的取数后端插件：{string.Join("；", notes)}");
+        return null;
+    }
+
+    /// <summary>按搜索顺序扫出合法候选；扫不动的目录/坏 manifest 记进 notes 返回。</summary>
+    private static (List<ScannedPlugin> Plugins, List<string> Notes) ScanPlugins()
+    {
+        var plugins = new List<ScannedPlugin>();
+        var notes = new List<string>();
+
+        foreach (var root in SearchRoots())
+        {
+            if (!Directory.Exists(root))
+            {
+                continue;
+            }
+
+            string[] dirs;
+            try
+            {
+                dirs = Directory.GetDirectories(root);
+            }
+            catch (Exception ex)
+            {
+                notes.Add($"{root}: 列目录失败（{ex.GetType().Name}: {ex.Message}）");
+                continue;
+            }
+
+            Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
+            foreach (var dir in dirs)
+            {
+                var manifestPath = Path.Combine(dir, ManifestFileName);
+                if (!File.Exists(manifestPath))
+                {
+                    continue;
+                }
+
+                PluginManifest? manifest;
+                try
+                {
+                    using var stream = File.OpenRead(manifestPath);
+                    manifest = JsonSerializer.Deserialize(stream, PluginJsonContext.Default.PluginManifest);
+                }
+                catch (Exception ex)
+                {
+                    notes.Add($"{Path.GetFileName(dir)}: plugin.json 解析失败（{ex.Message}）");
+                    continue;
+                }
+
+                if (manifest is null)
+                {
+                    notes.Add($"{Path.GetFileName(dir)}: plugin.json 是空的");
+                    continue;
+                }
+
+                if (!string.Equals(manifest.Kind, BackendKind, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue; // 不是取数后端插件（将来别的种类插件忽略掉）
+                }
+
+                if (!TryValidateManifest(manifest, out var invalid))
+                {
+                    notes.Add($"{Path.GetFileName(dir)}: {invalid}");
+                    continue;
+                }
+
+                plugins.Add(new ScannedPlugin(manifest, dir));
+            }
+        }
+
+        return (plugins, notes);
+    }
+
+    private static bool TryValidateManifest(PluginManifest m, out string error)
+    {
+        error = "";
+        if (string.IsNullOrWhiteSpace(m.Id) || !IdPattern.IsMatch(m.Id))
+        {
+            error = $"id 非法（要小写字母/数字/._-，2~64 字符）：「{m.Id}」";
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(m.EntryType))
+        {
+            error = "manifest 缺 entryType";
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(m.Assembly))
+        {
+            error = "manifest 缺 assembly";
+            return false;
+        }
+
+        if (m.Assembly.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+            || m.Assembly.Contains('/') || m.Assembly.Contains('\\')
+            || m.Assembly == "." || m.Assembly == "..")
+        {
+            error = $"assembly 只能是插件目录里的文件名：「{m.Assembly}」";
+            return false;
+        }
+
+        return true;
+    }
+
+    [RequiresUnreferencedCode("插件按 manifest 里的类型名反射加载；仅 JIT 构建走到")]
+    [RequiresDynamicCode("插件程序集运行期加载；仅 JIT 构建走到")]
+    private static bool TryLoadCandidate(
+        string dir, PluginManifest m, out IDouyinFeed? feed, out PluginLoadContext? context, out string note)
+    {
+        feed = null;
+        context = null;
+        note = "";
+
+        var root = Path.GetFullPath(dir);
+        if (!root.EndsWith(Path.DirectorySeparatorChar))
+        {
+            root += Path.DirectorySeparatorChar;
+        }
+
+        var assemblyPath = Path.GetFullPath(Path.Combine(root, m.Assembly));
+        if (!assemblyPath.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+        {
+            note = $"assembly 越出插件目录：{m.Assembly}";
+            return false;
+        }
+
+        if (!File.Exists(assemblyPath))
+        {
+            note = $"找不到 {m.Assembly}";
+            return false;
+        }
+
+        Assembly assembly;
+        PluginLoadContext loadContext;
+        try
+        {
+            loadContext = new PluginLoadContext(root);
+            assembly = loadContext.LoadFromAssemblyPath(assemblyPath);
+        }
+        catch (Exception ex)
+        {
+            note = $"加载程序集失败（{ex.GetType().Name}: {ex.Message}）";
+            return false;
+        }
+
+        Type? entryType;
+        try
+        {
+            entryType = assembly.GetType(m.EntryType, throwOnError: false);
+        }
+        catch (Exception ex)
+        {
+            note = $"找入口类型 {m.EntryType} 失败（{ex.GetType().Name}: {ex.Message}）";
+            return false;
+        }
+
+        if (entryType is null)
+        {
+            note = $"入口类型不存在：{m.EntryType}";
+            return false;
+        }
+
+        if (!typeof(IDouyinPlugin).IsAssignableFrom(entryType) || !entryType.IsPublic || entryType.IsAbstract)
+        {
+            note = $"入口类型 {m.EntryType} 不是 public 可构造的 IDouyinPlugin 实现";
+            return false;
+        }
+
+        IDouyinPlugin? plugin;
+        try
+        {
+            plugin = Activator.CreateInstance(entryType) as IDouyinPlugin;
+        }
+        catch (Exception ex)
+        {
+            note = $"构造入口类型失败（{ex.GetType().Name}: {ex.Message}）";
+            return false;
+        }
+
+        if (plugin is null)
+        {
+            note = $"构造入口类型失败：{m.EntryType}";
+            return false;
+        }
+
+        DouyinPluginInfo info;
+        try
+        {
+            info = plugin.Info;
+        }
+        catch (Exception ex)
+        {
+            note = $"读插件 Info 失败（{ex.GetType().Name}: {ex.Message}）";
+            return false;
+        }
+
+        if (info is null || info.ContractVersion != DouyinPluginContract.Version)
+        {
+            note = $"契约版本不匹配：插件 contract={info?.ContractVersion.ToString() ?? "null"}，宿主 contract={DouyinPluginContract.Version}";
+            return false;
+        }
+
+        if (!string.Equals(info.Id, m.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            note = $"manifest id「{m.Id}」与插件自述 id「{info.Id}」不一致";
+            return false;
+        }
+
+        try
+        {
+            feed = plugin.CreateFeed();
+        }
+        catch (Exception ex)
+        {
+            note = $"CreateFeed 失败（{ex.GetType().Name}: {ex.Message}）";
+            return false;
+        }
+
+        if (feed is null)
+        {
+            note = "CreateFeed 返回 null";
+            return false;
+        }
+
+        context = loadContext;
+        return true;
+    }
+
+    /// <summary>
+    /// 只加载插件的私有依赖；契约/核心/宿主这几个程序集一律交给默认上下文解析，
+    /// 这样插件里的 <c>IDouyinFeed</c> 与宿主看到的是同一个类型（类型身份不会分裂），
+    /// Core 的静态状态（ImMessageStore/ImDbSecurity 等）也就和宿主共用一份。
+    /// isCollectible=true：热切换换下后可以 Unload 掉旧插件。
+    /// </summary>
+    private sealed class PluginLoadContext : AssemblyLoadContext
+    {
+        private static readonly HashSet<string> SharedAssemblies = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "WinDouYin.Contracts",
+            "WinDouYin.Core",
+            "WinDouYin.Plugin",
+        };
+
+        private readonly string _dir;
+
+        public PluginLoadContext(string dir)
+            : base("WinDouYin.Plugin:" + Path.GetFileName(dir), isCollectible: true)
+        {
+            _dir = dir;
+        }
+
+        [UnconditionalSuppressMessage("Trimming", "IL2026",
+            Justification = "插件依赖按目录扫描加载；宿主整体只在 JIT 构建里走到这里")]
+        protected override Assembly? Load(AssemblyName assemblyName)
+        {
+            var name = assemblyName.Name;
+            if (string.IsNullOrEmpty(name) || SharedAssemblies.Contains(name))
+            {
+                return null; // 回落到默认上下文（宿主已加载的那份）
+            }
+
+            var candidate = Path.Combine(_dir, name + ".dll");
+            return File.Exists(candidate) ? LoadFromAssemblyPath(candidate) : null;
+        }
+    }
+}

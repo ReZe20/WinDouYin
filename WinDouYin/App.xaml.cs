@@ -60,6 +60,36 @@ namespace WinDouYin
         private static readonly long StartupOrigin = Environment.TickCount64;
         private static int _firstVideoFrame;
 
+        /// <summary>
+        /// 运行期热切换取数后端（设置 → 关于 → 取数后端，或 <see cref="DouyinBoot.SwitchBackendAsync"/>）：
+        /// 新门面还没灌会话，这里重新还原一次会话、刷新登录态；页面照旧只认 <c>Douyin.Feed</c>。
+        /// </summary>
+        private void OnBackendFeedChanged()
+        {
+            Log("取数后端已切换：" + (DouyinBoot.Status?.Note ?? "（未知）"));
+            _ = RebindBackendAfterSwitchAsync();
+        }
+
+        private async Task RebindBackendAfterSwitchAsync()
+        {
+            try
+            {
+                await Douyin.Feed.RestoreSessionAsync();
+                await ViewModel.LoginVM.RefreshLoginStateAsync();
+                if (ViewModel.LoginVM.IsLoggedIn)
+                {
+                    // 换门面后推送长连接也是新的：面板开着/未开着都补开一次（方法内部自重入）。
+                    await ViewModel.MessagesVM.StartPushAsync();
+                }
+
+                Log($"热切换后会话已还原 · 已登录={ViewModel.LoginVM.IsLoggedIn}");
+            }
+            catch (Exception ex)
+            {
+                Log("热切换后还原会话失败：" + ex.GetType().Name + " · " + ex.Message);
+            }
+        }
+
         internal static void RecordFirstFrame()
         {
             if (Interlocked.Exchange(ref _firstVideoFrame, 1) == 0)
@@ -391,9 +421,13 @@ namespace WinDouYin
                 // 改设置不重建连接，本次运行内保持一致，重启才换。
                 ViewModel.AppSettingsVM.ApplyProxy();
 
-                // 组合根：闭源那半对外的唯一入口就这一枚 DouyinBoot（见 DouyinBoot.cs），
+                // 组合根：取数后端插件宿主对外只有这一枚 DouyinBoot（见 WinDouYin.Plugin/DouyinBoot.cs），
                 // 挂上之后界面只认 Douyin.Feed，编译期碰不到任何实现类型。
                 DouyinBoot.Attach();
+                Log("取数后端：" + (DouyinBoot.Status?.Note ?? "（未知）"));
+                // 运行期热切换取数后端：新门面挂上后在这里还原会话/刷新登录态（见 OnBackendFeedChanged）。
+                Douyin.FeedChanged -= OnBackendFeedChanged;
+                Douyin.FeedChanged += OnBackendFeedChanged;
 
                 // 会话要在第一次取数之前灌回罐子，否则首屏拿到的还是匿名那份
                 await Douyin.Feed.RestoreSessionAsync();

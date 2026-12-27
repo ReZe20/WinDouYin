@@ -107,7 +107,6 @@
 
   <PropertyGroup>
     <UseCppPlayer Condition="'$(Platform)' == 'x64' and (Exists('../cpp/build.bat') or Exists('../WinDouYin.Douyin/Native/NativeFeed.cs'))">true</UseCppPlayer>
-    <DefineConstants Condition="!Exists('../WinDouYin.Douyin/Native/NativeFeed.cs') or '$(DouyinBackend)' == 'Stub'">$(DefineConstants);DOUYIN_STUB</DefineConstants>
     <DefineConstants Condition="'$(UseCppPlayer)' != 'true'">$(DefineConstants);WDY_MF_ONLY</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(UseCppPlayer)' == 'true'">
@@ -124,19 +123,22 @@
   </ItemGroup>
 
   <!--
-    工程的拆法（第 106 轮，两仓共用同一份本文件）：
-      WinDouYin.Contracts  界面与取数之间的契约（开放类型 + IDouyinFeed）
+    工程的拆法（插件化之后）：
+      WinDouYin.Contracts  界面与取数之间的契约（开放类型 + IDouyinFeed + 插件契约）
       WinDouYin.Core       两边共用的工具面（MfLog / JsonText / UsageStore）
-      WinDouYin.Douyin     取数那半；真源码只在私有仓，公开仓那边自动落空实现档（见那枚 csproj）
-    所以本工程 glob 到的只有不碰抖音服务器的那半——闭源源码已经搬出这个目录。
-    这一份文件在两个仓里逐字节相同：公开仓 clone 后 Native/Signing 那些路径不存在，
-    Bridge\** 与 Assets\bridge\** 这两段 glob 自然落空，不需要分叉。
+      WinDouYin.Plugin     取数后端插件宿主：发现/加载 plugins/<id>/，没有就回退 StubFeed
+    取数实现在独立的插件工程 WinDouYin.Douyin（私有开发仓 / 独立插件仓）里，本工程只通过
+    Contracts 认它；私有开发仓构建后由 WinDouYin.Plugin/DevPluginCopy.targets 把插件 dll 与
+    plugin.json 拷到输出目录的 plugins\WinDouYin.Douyin\，本地 F5 直取实数据。
   -->
   <ItemGroup>
     <ProjectReference Include="..\WinDouYin.Contracts\WinDouYin.Contracts.csproj" />
     <ProjectReference Include="..\WinDouYin.Core\WinDouYin.Core.csproj" />
-    <ProjectReference Include="..\WinDouYin.Douyin\WinDouYin.Douyin.csproj" />
+    <ProjectReference Include="..\WinDouYin.Plugin\WinDouYin.Plugin.csproj" />
   </ItemGroup>
+
+  <!-- 私有开发仓：把 WinDouYin.Douyin 编出来的后端插件拷到输出目录 plugins\WinDouYin.Douyin\ -->
+  <Import Project="..\WinDouYin.Plugin\DevPluginCopy.targets" />
 
   <ItemGroup>
     <Manifest Include="$(ApplicationManifest)" />
@@ -408,8 +410,8 @@
 
   <Target Name="BuildCppPlayer" BeforeTargets="PrepareForBuild"
           Condition="'$(UseCppPlayer)' == 'true' and '$(DesignTimeBuild)' != 'true'">
-    <Exec WorkingDirectory="$(MSBuildProjectDirectory)/../cpp"
-          Command="build.bat --target windouyin_player" />
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)\..\cpp"
+          Command=".\build.bat --target windouyin_player" />
   </Target>
 
         <!-- P4.5b: 有已构建的 C++ NVDEC worker 时随应用输出；源文件由 tools/nvdec-worker/build.bat 生成。 -->

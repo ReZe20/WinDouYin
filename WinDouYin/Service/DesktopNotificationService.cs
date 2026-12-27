@@ -128,6 +128,9 @@ internal static class DesktopNotificationService
         }
 
         WireFeed();
+        // 运行期热切换取数后端后，推送事件要摘旧门面、挂新门面（WireFeed 内部按实例对账）。
+        Douyin.FeedChanged -= WireFeed;
+        Douyin.FeedChanged += WireFeed;
         StartNoticePoller();
     }
 
@@ -139,6 +142,7 @@ internal static class DesktopNotificationService
     {
         _noticeTimer?.Dispose();
         _noticeTimer = null;
+        Douyin.FeedChanged -= WireFeed;
 
         lock (Gate)
         {

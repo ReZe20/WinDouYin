@@ -4,8 +4,9 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| `Douyin.cs` | 定位器：`Douyin.Attach(...)` 启动挂一次，全工程只认 `Douyin.Feed`；没挂上直接抛，不静默给假数据。挂载动作本身在取数侧的 `DouyinBoot.Attach()`（Real 挂真门面、Stub 挂桩） |
-| `IDouyinFeed.cs` | 取数门面接口（近百条成员）+ `ISignIn`（出码/轮询/身份五枚）。媒体请求头也收在这层：`ApplyMediaHeaders(HttpRequestMessage)`（UA/Referer/Cookie 归闭源填，取回后的解码留开源）；`UseSavedAccountAsync(uid)` 只灌本进程不写账号档 |
+| `Douyin.cs` | 定位器：`Douyin.Attach(...)` 启动挂一次，全工程只认 `Douyin.Feed`；没挂上直接抛，不静默给假数据。热切换（替换门面）时抬 `Douyin.FeedChanged`；挂载动作本身在插件宿主 `WinDouYin.Plugin` 的 `DouyinBoot.Attach()`（插件优先，否则空实现 `StubFeed`） |
+| `DouyinPlugin.cs` | 插件契约：`DouyinPluginContract.Version`（宿主/插件握手版本）、`DouyinPluginInfo`、`IDouyinPlugin`（插件入口类型实现它）、可选能力 `IBootstrapJarSource`（纯 HTTP 自举匿名罐）、`IBackendLifecycle`（热切换换下前收尾：停推送长连接）。规则见 [WinDouYin.Plugin/README.md](../WinDouYin.Plugin/README.md) |
+| `IDouyinFeed.cs` | 取数门面接口（近百条成员）+ `ISignIn`（出码/轮询/身份五枚）。媒体请求头也收在这层：`ApplyMediaHeaders(HttpRequestMessage)`（UA/Referer/Cookie 归取数后端填，取回后的解码留开源）；`UseSavedAccountAsync(uid)` 只灌本进程不写账号档 |
 | `Models.cs` | 开源视图类型：`VideoCard`/`UserInfo`/`UserProfile`/`CollectFolder`/`PlayletCard`/`MusicCard`/`HotWord`… 全是 sealed record |
 | `QualityModels.cs` | 清晰度档位：`VideoQuality(Key,Label,Url,BitRate,Width,Height)` + `VideoQualitySet`。`VideoQuality.OriginalKey = "original"` 是**原画**（原始上传文件）那一档的固定键——它不在 `bit_rate[]` 里，由取数层插在 `Items` 最前 |
 | `CommentModels.cs` / `DanmakuModels.cs` / `AiModels.cs` / `LiveChatModels.cs` / `LiveQualityModels.cs` | 各站读侧的契约类型 |
@@ -14,7 +15,7 @@
 
 ## 硬规矩
 
-- **界面侧编译期碰不到任何 `Native*` 报文类型**——这是"公开仓没有闭源工程也能独立构建"的机器可验证断言：开源那半偷用闭源类型，Stub 档构建当场编不过。
-- **契约加一条成员，`WinDouYin.Douyin/StubFeed.cs` 要同步加一条桩**（接口面多宽桩就多厚），否则公开仓构建断。
+- **界面侧编译期碰不到任何 `Native*` 报文类型**——界面只引用 `Contracts` + `WinDouYin.Plugin`（插件宿主/空实现），取数后端在独立插件程序集里按 `plugin.json` 运行期加载。
+- **契约加一条成员，`WinDouYin.Plugin/StubFeed.cs` 要同步加一条桩**（接口面多宽桩就多厚）；破坏性改动还要把 `DouyinPluginContract.Version` +1，否则旧插件会被硬挂上来。
 - 能力/边界的文案不要在 resw 或界面里抄第二份；MCP 设置页与工具拒绝话术读的都是这里的 `Table`。
 - 集合类契约属性注意 XAML 消费侧：绑 ItemsSource 的集合在 VM 里灌成 `ObservableCollection<T>`（见主程序 README 陷阱精选）。

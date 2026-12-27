@@ -360,6 +360,8 @@ public sealed partial class MainWindow : Window
             _titlebarSettle.Stop();
             _titlebarSettle.Start();
         };
+        // 顶栏取数后端徽标：短字（插件/空实现）宽度会变，变了就补一拍命中区账。
+        TitleBarBackendChip.SizeChanged += (_, _) => NudgeDragRegions();
 
         // 沉浸态跨控件共享：舞台那颗按钮翻状态，这里收顶栏、藏侧边栏、亮左上角关闭按钮
         Chrome.ImmersiveChanged += ApplyImmersive;
@@ -2918,6 +2920,7 @@ public sealed partial class MainWindow : Window
             AddPassthrough(rects, TitleBarSearchBox, scale);
             AddPassthrough(rects, DownloadTrayButton, scale);
             AddPassthrough(rects, AccountBadgeHost, scale);
+            AddPassthrough(rects, TitleBarBackendChip, scale);
             if (AppTitleBar.IsBackButtonVisible)
             {
                 AddPassthrough(rects, FindTemplatePart("PART_BackButton"), scale);

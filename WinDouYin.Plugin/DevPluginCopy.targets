@@ -1,0 +1,54 @@
+<Project>
+
+  <!--
+    开发期便利目标：在**私有开发仓**里 WinDouYin.Douyin 工程在场时，构建完宿主工程后
+    把后端插件（WinDouYin.Douyin.dll + plugin.json）拷进本工程输出的 plugins\WinDouYin.Douyin\，
+    这样本地 F5 / tools/b.sh 出来的东西自带取数插件，行为与插件化之前一致。
+
+    公开仓里没有 WinDouYin.Douyin 目录，下面两条条件都不成立，构建产物里不带插件，
+    运行时 PluginHost 找不到插件就回退 StubFeed（空实现）——宿主照样能编、能起。
+
+    消费方（WinDouYin / WinDouYin.Uno / WinDouYin.Mcp）在 csproj 里：
+      <Import Project="..\WinDouYin.Plugin\DevPluginCopy.targets" />
+  -->
+
+  <PropertyGroup>
+    <_DouyinBackendPluginProject>$(MSBuildThisFileDirectory)..\WinDouYin.Douyin\WinDouYin.Douyin.csproj</_DouyinBackendPluginProject>
+    <_DouyinBackendPluginManifest>$(MSBuildThisFileDirectory)..\WinDouYin.Douyin\plugin.json</_DouyinBackendPluginManifest>
+  </PropertyGroup>
+
+  <!-- ReferenceOutputAssembly=false：宿主编译期不依赖插件程序集，只借它做构建顺序+拿到输出路径 -->
+  <ItemGroup Condition="Exists('$(_DouyinBackendPluginProject)')">
+    <ProjectReference Include="$(_DouyinBackendPluginProject)"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"
+                      OutputItemType="_DouyinBackendPluginAssembly" />
+  </ItemGroup>
+
+  <Target Name="CopyDouyinBackendPluginToBuild"
+          AfterTargets="Build"
+          Condition="Exists('$(_DouyinBackendPluginProject)') and '$(DesignTimeBuild)' != 'true' and '$(OutDir)' != ''">
+    <ItemGroup>
+      <_DouyinBackendPluginFile Include="@(_DouyinBackendPluginAssembly)" />
+      <_DouyinBackendPluginFile Include="$(_DouyinBackendPluginManifest)" />
+    </ItemGroup>
+    <Copy Condition="'@(_DouyinBackendPluginAssembly)' != ''"
+          SourceFiles="@(_DouyinBackendPluginFile)"
+          DestinationFolder="$(OutDir)plugins\WinDouYin.Douyin"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+  <Target Name="CopyDouyinBackendPluginToPublish"
+          AfterTargets="Publish"
+          Condition="Exists('$(_DouyinBackendPluginProject)') and '$(DesignTimeBuild)' != 'true' and '$(PublishDir)' != ''">
+    <ItemGroup>
+      <_DouyinBackendPluginFile Include="@(_DouyinBackendPluginAssembly)" />
+      <_DouyinBackendPluginFile Include="$(_DouyinBackendPluginManifest)" />
+    </ItemGroup>
+    <Copy Condition="'@(_DouyinBackendPluginAssembly)' != ''"
+          SourceFiles="@(_DouyinBackendPluginFile)"
+          DestinationFolder="$(PublishDir)plugins\WinDouYin.Douyin"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

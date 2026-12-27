@@ -65,8 +65,9 @@ public sealed partial class SettingsShareAutoSaveChatsPage : Page
 
         ViewModel.AppSettingsVM.PropertyChanged -= OnShareAutoSaveSettingsChanged;
         ViewModel.AppSettingsVM.PropertyChanged += OnShareAutoSaveSettingsChanged;
-        Douyin.Feed.ImProfilesRefreshed -= OnImProfilesRefreshed;
-        Douyin.Feed.ImProfilesRefreshed += OnImProfilesRefreshed;
+        WireProfilesEvent();
+        Douyin.FeedChanged -= OnBackendFeedChanged;
+        Douyin.FeedChanged += OnBackendFeedChanged;
         StartLoadChoices(showLoading: true);
     }
 
@@ -74,11 +75,51 @@ public sealed partial class SettingsShareAutoSaveChatsPage : Page
     {
         _loadVersion++;
         ViewModel.AppSettingsVM.PropertyChanged -= OnShareAutoSaveSettingsChanged;
-        Douyin.Feed.ImProfilesRefreshed -= OnImProfilesRefreshed;
+        Douyin.FeedChanged -= OnBackendFeedChanged;
+        UnwireProfilesEvent();
         LoadingRing.IsActive = false;
         LoadingRing.Visibility = Visibility.Collapsed;
         base.OnNavigatedFrom(e);
     }
+
+    /// <summary>ImProfilesRefreshed 挂在哪枚门面上（热切换时摘旧挂新，别拿新门面去减旧订阅）。</summary>
+    private IDouyinFeed? _profilesFeed;
+
+    private void WireProfilesEvent()
+    {
+        if (!Douyin.Attached)
+        {
+            return;
+        }
+
+        IDouyinFeed feed = Douyin.Feed;
+        if (ReferenceEquals(_profilesFeed, feed))
+        {
+            return;
+        }
+
+        if (_profilesFeed is not null)
+        {
+            _profilesFeed.ImProfilesRefreshed -= OnImProfilesRefreshed;
+        }
+
+        _profilesFeed = feed;
+        feed.ImProfilesRefreshed += OnImProfilesRefreshed;
+    }
+
+    private void UnwireProfilesEvent()
+    {
+        if (_profilesFeed is null)
+        {
+            return;
+        }
+
+        _profilesFeed.ImProfilesRefreshed -= OnImProfilesRefreshed;
+        _profilesFeed = null;
+    }
+
+    /// <summary>宿主热切换取数后端：页面开着时把会话资料事件改挂到新门面上。</summary>
+    private void OnBackendFeedChanged() => DispatcherQueue.TryEnqueue(WireProfilesEvent);
 
     private void StartLoadChoices(bool showLoading)
     {

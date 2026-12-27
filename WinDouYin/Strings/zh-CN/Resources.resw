@@ -3427,6 +3427,24 @@
   <data name="Settings_AboutCompilation.Text" xml:space="preserve">
     <value>编译方式</value>
   </data>
+  <data name="TitleBar_BackendPlugin" xml:space="preserve">
+    <value>插件</value>
+  </data>
+  <data name="TitleBar_BackendStub" xml:space="preserve">
+    <value>空实现</value>
+  </data>
+  <data name="TitleBar_BackendSwitchTitle.Text" xml:space="preserve">
+    <value>切换取数后端</value>
+  </data>
+  <data name="Settings_AboutBackend.Header" xml:space="preserve">
+    <value>取数后端插件</value>
+  </data>
+  <data name="Settings_AboutBackendSwitch.Text" xml:space="preserve">
+    <value>切换</value>
+  </data>
+  <data name="Settings_AboutBackendStub" xml:space="preserve">
+    <value>空实现（Stub）</value>
+  </data>
   <data name="Settings_AboutDataFolder.Header" xml:space="preserve">
     <value>数据目录</value>
   </data>

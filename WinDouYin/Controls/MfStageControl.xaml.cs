@@ -1248,9 +1248,18 @@ public sealed partial class MfStageControl : UserControl
         };
 
         // 评论被要求身份验证：决策头原文从后台线程抛上来，封送回 UI 弹六格验证窗。
-        // 随 Loaded/Unloaded 成对挂解（推荐页是缓存页，切走再回来会重建订阅）。
-        Loaded += (_, _) => Douyin.Feed.CommentVerifyRequired += OnCommentVerifyRequired;
-        Unloaded += (_, _) => Douyin.Feed.CommentVerifyRequired -= OnCommentVerifyRequired;
+        // 随 Loaded/Unloaded 成对挂解（推荐页是缓存页，切走再回来会重建订阅）；
+        // 热切换取数后端时还要把订阅改挂到新门面上（OnBackendFeedChanged）。
+        Loaded += (_, _) =>
+        {
+            WireCommentVerifyRequired();
+            Douyin.FeedChanged += OnBackendFeedChanged;
+        };
+        Unloaded += (_, _) =>
+        {
+            Douyin.FeedChanged -= OnBackendFeedChanged;
+            UnwireCommentVerifyRequired();
+        };
 
         // 两个后端的媒体事件都由门面统一转回 UI 线程再碰 XAML
         _player.Opened += () => _ui.TryEnqueue(OnMediaOpened);

@@ -167,35 +167,37 @@ internal sealed partial class MintJar : IPassportGuardSource
             Note($"浏览器铸罐第 {attempt} 次失败 · {last.Note}");
         }
 
-#if DOUYIN_STUB
+        // 隐藏 WebView2 起不来时仍给扫码登录留一口气：这条兜底（纯 HTTP 自举匿名罐）由取数后端插件
+        // 按可选能力 IBootstrapJarSource 提供；空实现/旧插件不提供就直接回失败。
+        // 这条罐没有浏览器样本，日志明确标出来，界面上遇 ec=7 会直接切可见官方登录框。
+        if (Douyin.Feed is IBootstrapJarSource bootstrapSource)
+        {
+            try
+            {
+                IReadOnlyList<SessionCookie> bootstrap = await bootstrapSource.FetchAnonymousJarAsync(ct);
+                _jar = bootstrap;
+                _mintedAt = DateTimeOffset.UtcNow;
+                SaveJar(JarPath, bootstrap);
+                Note($"浏览器铸罐不可用，退回 HTTP 自举 · {bootstrap.Count} 枚 · 无浏览器样本");
+                return new MintOutcome(
+                    true,
+                    bootstrap.Count,
+                    $"HTTP 自举（{bootstrap.Count} 枚，无浏览器样本）",
+                    bootstrap,
+                    null);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Note("HTTP 兜底也失败 · " + ex.GetType().Name + ": " + ex.Message);
+                return last;
+            }
+        }
+
         return last;
-#else
-        // 隐藏 WebView2 起不来时仍给扫码登录留一口气；但这条罐没有浏览器样本，
-        // 日志明确标出来，界面上遇 ec=7 会直接切可见官方登录框。
-        try
-        {
-            IReadOnlyList<SessionCookie> bootstrap = await BootstrapJar.FetchAsync(ct);
-            _jar = bootstrap;
-            _mintedAt = DateTimeOffset.UtcNow;
-            SaveJar(JarPath, bootstrap);
-            Note($"浏览器铸罐不可用，退回 HTTP 自举 · {bootstrap.Count} 枚 · 无浏览器样本");
-            return new MintOutcome(
-                true,
-                bootstrap.Count,
-                $"HTTP 自举（{bootstrap.Count} 枚，无浏览器样本）",
-                bootstrap,
-                null);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            Note("HTTP 兜底也失败 · " + ex.GetType().Name + ": " + ex.Message);
-            return last;
-        }
-#endif
     }
 
     /// <summary>

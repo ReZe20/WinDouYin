@@ -9,37 +9,33 @@ Windows 上的第三方抖音桌面客户端，WinUI 3 / Windows App SDK 写的�
 - 仓库**不携带任何官方素材**：`WinDouYin/Assets` 中的音符图标为本项目设计，头像、封面、表情、图片与视频全部在运行时按登录态从服务端取。
 - 登录在应用内自己完成（扫码），本项目不收集、不上传任何凭据；会话与账号材料只落在你本机的 `%LocalAppData%\WinDouYin`。
 
-## 界面与取数的边界
+## 界面与取数的边界（插件化）
 
-这个仓是**开源那一半**：界面、视图模型、本地磁盘缓存与账本、平台适配，以及界面与取数层之间的契约。
+这个仓是**宿主**：界面、视图模型、本地磁盘缓存与账本、平台适配、契约，以及取数后端的**插件宿主**。
+真正与抖音服务器对话的实现——报文解析与会话管理、多账号 cookie、`a_bogus` / `bd-ticket-guard` / `webSign` 三套签名——作为一枚独立插件（`kind: douyin-backend`）分发，不在本仓。
 
 ```
 WinDouYin.slnx
 ├─ WinDouYin/              应用本体（Views / Controls / ViewModels / Converters / Service 里的本地存储）
-├─ WinDouYin.Contracts/    契约层：IDouyinFeed 门面 + 数据形状（裸 net10.0，不含任何 WinRT 类型）
+├─ WinDouYin.Contracts/    契约层：IDouyinFeed 门面 + 数据形状 + 插件契约（IDouyinPlugin / DouyinPluginContract）
 ├─ WinDouYin.Core/         两边共用的工具面：日志、JSON 字面量转义、使用时长账本
-└─ WinDouYin.Douyin/       取数层的工程；本仓里它只有工程文件与一枚空实现桩
+└─ WinDouYin.Plugin/       插件宿主：按 plugin.json 发现/加载后端插件，校验契约版本；没有就回退 StubFeed
 ```
 
-真正与抖音服务器对话的那半——报文解析与会话管理、多账号 cookie、`a_bogus` / `bd-ticket-guard` / `webSign` 三套签名——不在这里，源码在私有仓库 `WinDouYin-dev`。
+插件是一枚目录，里面放 `plugin.json` + 入口程序集（实现 `IDouyinPlugin`，`CreateFeed()` 返回 `IDouyinFeed`）。宿主按 `WINDOUYIN_PLUGIN_DIRS` → `%LOCALAPPDATA%\WinDouYin\plugins` → `<程序目录>\plugins` 的顺序扫描，同层按目录名排序，先命中先赢；找不到、加载失败或契约版本不匹配都回退 `StubFeed`（空实现：列表空、写操作回失败）。插件格式、字段与契约版本规则见 [WinDouYin.Plugin/README.md](WinDouYin.Plugin/README.md)。
 
-`WinDouYin.Douyin` 在两个仓里是**同一份工程文件**，它按 `Native/NativeFeed.cs` 在不在盘上选编译哪一套源码：
-
-| 档位 | 命中条件 | 编进去的东西 |
-| --- | --- | --- |
-| Real | 私有仓（闭源源码在场） | `Native/` `Signing/` `Service/` `FeedService.cs`，签名资产内嵌进程序集 |
-| Stub | 本仓 clone 出来的样子 | 只有 `StubFeed.cs`：`IDouyinFeed` 的每个成员回空页或回失败 |
-
-所以本仓**不依赖任何闭源源码就能编译**（`dotnet build` 会打印 `档位：Stub`），这也是这条边界唯一的机器验证：开源那半但凡偷偷用了闭源类型，这一发就编不过。Stub 档不是测试替身，也不承诺行为——应用起得来、页面全空态、写操作提示"这套构建没带取数实现"。想让界面真出数据，得把 `WinDouYin-dev` 里那四个目录与 `FeedService.cs` 放进 `WinDouYin.Douyin/`，档位自己翻成 Real。
+所以本仓**不依赖任何闭源源码就能编译**（宿主只引用 Contracts / Core / Plugin），这也是这条边界唯一的机器验证：宿主但凡偷偷用了取数实现类型，这一发就编不过。没有装插件时应用起得来、页面全空态、写操作提示"没有加载到取数后端插件"。
 
 接缝只有两行，两边都只认契约：
 
 ```csharp
-DouyinBoot.Attach();                       // 把取数门面挂到 Contracts 的 Douyin 定位器上
+DouyinBoot.Attach();                       // 找插件并挂到 Contracts 的 Douyin 定位器上（否则挂 StubFeed）
 await Douyin.Feed.RestoreSessionAsync();   // 之后全工程只认 Douyin.Feed
 ```
 
-`WinDouYin.Contracts` 是本仓的权威定义：界面代码从头到尾只认这套开放类型，编译期碰不到任何报文形状。想自己接一个取数实现，实现 `IDouyinFeed` 再 `Douyin.Attach(...)` 即可，界面一行不用改。
+`WinDouYin.Contracts` 是本仓的权威定义：界面代码从头到尾只认这套开放类型，编译期碰不到任何报文形状。想自己接一个取数实现，实现 `IDouyinFeed` 并按 `plugin.json` 装成插件即可，界面一行不用改。
+
+> 注意：进程内托管插件需要 JIT。`WinDouYin` 默认 `PublishAot=true` 的 Native AOT 发布没有动态代码，无法加载托管插件，会直接回退 `StubFeed`；插件在 Debug/F5 与框架依赖构建（`-p:PublishAot=false`）里生效，Uno 头（JIT）同理。
 
 ## 构建与运行
 
@@ -55,7 +51,7 @@ dotnet build WinDouYin.slnx -p:Platform=x64
 
 ## 已知限制
 
-- 本仓 clone 下来是 **Stub 档**：能编译、能启动，但所有列表是空的、写操作一律失败——取数实现不在这里（见上）。
+- 本仓 clone 下来没有取数后端插件：能编译、能启动，但所有列表是空的、写操作一律失败——取数实现是独立插件（见上）。
 - 播放依赖 Media Foundation，走服务端返回的直链；某些清晰度档位需要登录后才给。
 - 使用时长账本按账号分本、按天加密存放，**不跨机器同步、不回填历史**。
 - 私信与写操作（点赞、收藏、关注）是逆向出来的非公开接口，随时可能失效或触发风控。

@@ -1,3 +1,4 @@
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
@@ -45,6 +46,116 @@ public sealed partial class SettingsAboutPage : Page, ISettingsLocateTarget, INo
 
     /// <summary>贡献者卡片数据：硬编码在 ContributorsData，构造时取一次（照 WE Tool 的 Info 页）。</summary>
     public IReadOnlyList<Models.Contributor> Contributors { get; } = ContributorsData.Main;
+
+    // ── 取数后端插件（运行期热切换，设置 → 关于）─────────────────────────
+
+    /// <summary>下拉里的候选：扫到的后端插件 + 空实现（Stub）。</summary>
+    public ObservableCollection<Models.BackendPluginChoice> BackendChoices { get; } = [];
+
+    private Models.BackendPluginChoice? _selectedBackend;
+    private bool _switchingBackend;
+    private string _backendStatusText = "尚未挂载取数后端";
+
+    public Models.BackendPluginChoice? SelectedBackend
+    {
+        get => _selectedBackend;
+        set
+        {
+            if (ReferenceEquals(_selectedBackend, value))
+            {
+                return;
+            }
+
+            _selectedBackend = value;
+            NotifyPropertyChanged();
+            NotifyPropertyChanged(nameof(CanSwitchBackend));
+        }
+    }
+
+    public bool IsSwitchingBackend => _switchingBackend;
+
+    public bool CanSwitchBackend => !_switchingBackend && _selectedBackend is not null;
+
+    public string BackendStatusText
+    {
+        get => _backendStatusText;
+        private set
+        {
+            if (_backendStatusText == value)
+            {
+                return;
+            }
+
+            _backendStatusText = value;
+            NotifyPropertyChanged();
+        }
+    }
+
+    private void Page_Loaded(object sender, RoutedEventArgs e)
+    {
+        ReloadBackendChoices();
+        BackendStatusText = DescribeBackend(DouyinBoot.Status);
+    }
+
+    /// <summary>关于页那句状态：只写人看的（插件名+版本 / 空实现），不塞 id、contract、目录。</summary>
+    private static string DescribeBackend(BackendPluginStatus? status)
+    {
+        if (status is not { FromPlugin: true })
+        {
+            return "当前：空实现（未安装后端插件）";
+        }
+
+        string name = string.IsNullOrWhiteSpace(status.PluginName) ? status.PluginId : status.PluginName;
+        string version = string.IsNullOrWhiteSpace(status.PluginVersion) ? "" : " v" + status.PluginVersion;
+        return $"当前：{name}{version}";
+    }
+
+    /// <summary>重扫已装插件重建下拉（保留当前选择；找不到就选回生效的那枚）。</summary>
+    private void ReloadBackendChoices()
+    {
+        string activeId = DouyinBoot.Status is { FromPlugin: true } st ? st.PluginId : DouyinBoot.StubId;
+        string wanted = _selectedBackend?.Id ?? activeId;
+        BackendChoices.Clear();
+        foreach (Models.BackendPluginChoice choice in Models.BackendPluginChoice.BuildChoices())
+        {
+            BackendChoices.Add(choice);
+        }
+
+        SelectedBackend = BackendChoices.FirstOrDefault(c => string.Equals(c.Id, wanted, StringComparison.OrdinalIgnoreCase))
+            ?? BackendChoices.FirstOrDefault();
+    }
+
+    /// <summary>点「切换」：运行期热切换取数后端（选当前那枚＝重读 dll 热重载）；失败在 Description 里报原因。</summary>
+    private async void OnSwitchBackendClick(object sender, RoutedEventArgs e)
+    {
+        Models.BackendPluginChoice? choice = _selectedBackend;
+        if (choice is null || _switchingBackend)
+        {
+            return;
+        }
+
+        _switchingBackend = true;
+        NotifyPropertyChanged(nameof(IsSwitchingBackend));
+        NotifyPropertyChanged(nameof(CanSwitchBackend));
+        try
+        {
+            BackendPluginStatus status = await DouyinBoot.SwitchBackendAsync(choice.Id);
+            BackendStatusText = DescribeBackend(status);
+            App.Log("设置：热切换取数后端 · " + status.Note);
+            ReloadBackendChoices();
+        }
+        catch (Exception ex)
+        {
+            BackendStatusText = "切换失败：" + ex.Message;
+            App.Log("设置：热切换取数后端失败 · " + ex.Message);
+        }
+        finally
+        {
+            _switchingBackend = false;
+            NotifyPropertyChanged(nameof(IsSwitchingBackend));
+            NotifyPropertyChanged(nameof(CanSwitchBackend));
+        }
+    }
 
     /// <summary>Issue 模板正文：由两个勾选框派生，勾选变化时重算并通知 TextBox 刷新。</summary>
     public string IssueTemplateText { get; private set; } = string.Empty;
