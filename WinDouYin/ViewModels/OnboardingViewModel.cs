@@ -68,6 +68,7 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
         _login.PropertyChanged += OnLoginPropertyChanged;
         Douyin.FeedChanged += OnBackendFeedChanged;
         _step = backendOnly ? OnboardingStep.Backend : startStep;
+        ReloadInstalledPlugins();
     }
 
     public event Action<OnboardingStep>? StepChanged;
@@ -110,7 +111,20 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
 
     public bool BackendInstallEnabled => !_backendBusy;
 
-    public string BackendStatusTitle => _backendBusy ? "正在安装插件…" : BackendReady ? "内容插件已就绪" : "还没有安装内容插件";
+    /// <summary>已安装（扫描到）的内容插件列表：空实现时也能看到已装插件并一键启用。</summary>
+    public ObservableCollection<BackendPluginChoice> InstalledBackendPlugins { get; } = [];
+
+    public bool HasInstalledBackendPlugins => InstalledBackendPlugins.Count > 0;
+
+    public Visibility BackendInstalledListVisibility => ToVisibility(HasInstalledBackendPlugins);
+
+    public bool BackendHasActivePlugin => BackendReady;
+
+    public string BackendStatusTitle => _backendBusy
+        ? "正在安装插件…"
+        : BackendReady
+            ? "内容插件已就绪"
+            : HasInstalledBackendPlugins ? "内容插件已安装，当前用的是空实现" : "还没有安装内容插件";
 
     public string BackendStatusDetail
     {
@@ -121,6 +135,11 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
                 string ver = string.IsNullOrWhiteSpace(st.PluginVersion) ? "" : " v" + st.PluginVersion;
                 string name = string.IsNullOrWhiteSpace(st.PluginName) ? st.PluginId : st.PluginName;
                 return $"{name}{ver} 已加载，现在可以加载视频、账号和消息。";
+            }
+
+            if (HasInstalledBackendPlugins)
+            {
+                return "在下面列表里点「启用」就能切过去，不用重启；也可以再装一个插件包。";
             }
 
             return "选择或拖入内容插件（.zip、plugin.json 或插件文件夹），装好立即生效，不用重启。";
@@ -404,12 +423,57 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             _backendError = ex.Message;
+            App.Log("向导：安装内容插件失败 · " + ex.Message);
         }
         finally
         {
             _backendBusy = false;
+            ReloadInstalledPlugins();
             RaiseBackendProperties();
         }
+    }
+
+    /// <summary>启用某个已安装的内容插件（空实现时从列表一键切过去）。</summary>
+    public async Task ActivateBackendAsync(string pluginId)
+    {
+        if (_backendBusy || string.IsNullOrWhiteSpace(pluginId))
+        {
+            return;
+        }
+
+        _backendBusy = true;
+        _backendError = null;
+        RaiseBackendProperties();
+        try
+        {
+            await DouyinBoot.SwitchBackendAsync(pluginId);
+        }
+        catch (Exception ex)
+        {
+            _backendError = ex.Message;
+            App.Log("向导：启用内容插件失败 · " + ex.Message);
+        }
+        finally
+        {
+            _backendBusy = false;
+            ReloadInstalledPlugins();
+            RaiseBackendProperties();
+        }
+    }
+
+    private void ReloadInstalledPlugins()
+    {
+        InstalledBackendPlugins.Clear();
+        foreach (BackendPluginChoice choice in BackendPluginChoice.BuildChoices())
+        {
+            if (!choice.IsStub)
+            {
+                InstalledBackendPlugins.Add(choice);
+            }
+        }
+
+        OnPropertyChanged(nameof(HasInstalledBackendPlugins));
+        OnPropertyChanged(nameof(BackendInstalledListVisibility));
     }
 
     public void SelectPlaybackPreset(string? tag)
@@ -467,11 +531,16 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
         Douyin.FeedChanged -= OnBackendFeedChanged;
     }
 
-    private void OnBackendFeedChanged() => RaiseBackendProperties();
+    private void OnBackendFeedChanged()
+    {
+        ReloadInstalledPlugins();
+        RaiseBackendProperties();
+    }
 
     private void RaiseBackendProperties()
     {
         OnPropertyChanged(nameof(BackendReady));
+        OnPropertyChanged(nameof(BackendHasActivePlugin));
         OnPropertyChanged(nameof(IsBackendBusy));
         OnPropertyChanged(nameof(BackendInstallEnabled));
         OnPropertyChanged(nameof(BackendStatusTitle));

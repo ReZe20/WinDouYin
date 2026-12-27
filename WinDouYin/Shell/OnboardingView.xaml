@@ -4,7 +4,8 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:WinDouYin.Controls"
     xmlns:ctk="using:CommunityToolkit.WinUI.Controls"
-    xmlns:root="using:WinDouYin">
+    xmlns:root="using:WinDouYin"
+    xmlns:models="using:WinDouYin.Models">
 
     <Grid x:Name="Root" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
         <Grid.Resources>
@@ -231,6 +232,32 @@
                                                    TextWrapping="Wrap" />
                                     </StackPanel>
                                 </Grid>
+                            </Border>
+
+                            <Border Style="{StaticResource OnboardingCardStyle}"
+                                    Visibility="{x:Bind VM.BackendInstalledListVisibility, Mode=OneWay}">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="已安装的插件"
+                                               Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <ItemsRepeater ItemsSource="{x:Bind VM.InstalledBackendPlugins, Mode=OneWay}">
+                                        <ItemsRepeater.ItemTemplate>
+                                            <DataTemplate x:DataType="models:BackendPluginChoice">
+                                                <Grid ColumnSpacing="8" Padding="0,3">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{x:Bind Label}"
+                                                               VerticalAlignment="Center" />
+                                                    <Button Grid.Column="1"
+                                                            Content="启用"
+                                                            Tag="{x:Bind Id}"
+                                                            Click="OnActivateInstalledPluginClick" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsRepeater.ItemTemplate>
+                                    </ItemsRepeater>
+                                </StackPanel>
                             </Border>
 
                             <Border Style="{StaticResource OnboardingCardStyle}"

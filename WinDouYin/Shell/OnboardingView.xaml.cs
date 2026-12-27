@@ -377,6 +377,14 @@ internal sealed partial class OnboardingView : UserControl
         }
     }
 
+    private async void OnActivateInstalledPluginClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string id })
+        {
+            await VM.ActivateBackendAsync(id);
+        }
+    }
+
     private void OnOpenPluginFolderClick(object sender, RoutedEventArgs e)
     {
         try
