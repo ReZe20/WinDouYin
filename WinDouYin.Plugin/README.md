@@ -75,6 +75,7 @@ plugins/
 ## 可选能力
 
 - `IBootstrapJarSource`（`FetchAnonymousJarAsync`）：纯 HTTP 自举匿名引导罐。隐藏铸罐（WebView2）起不来时，界面（`WinDouYin/Service/MintJar.cs`）拿它兜底；空实现不提供就跳过兜底、直接回失败。
+- `INavLayoutSource`（`GetNavLayout`）：插件声明左侧导航栏布局——条目只引用 Contracts 的 `StandardPage` 标准页面 id（Featured/ForYou/Ai/Following/Friends/Live/Series/Account/Settings），可调显隐/顺序/标题覆盖/图标覆盖；账号、设置宿主钉死可见。宿主在启动挂载与 `Douyin.FeedChanged`（热切换）时重建 `NavigationView`，当前页被隐藏则落到第一项可见页；不实现或返回空列表 = 宿主默认导航。页面 XAML/VM 仍归宿主，插件只引用页面 id。
 
 ## 设计决定（2026-12-26）
 

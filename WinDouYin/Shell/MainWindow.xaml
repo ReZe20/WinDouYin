@@ -628,7 +628,7 @@
                                 Margin="0,5">
                         <!-- 页脚「账号」登录后换成真头像；其余项没有 Avatar，照旧画字形 -->
                         <Grid Width="24" Height="24" HorizontalAlignment="Center">
-                            <FontIcon Glyph="{x:Bind Glyph}"
+                            <FontIcon Glyph="{x:Bind Glyph, Mode=OneWay}"
                                       FontSize="24"
                                       HorizontalAlignment="Center"
                                       Visibility="{x:Bind GlyphVisibility, Mode=OneWay}" />
@@ -641,7 +641,7 @@
                                 </Ellipse.Fill>
                             </Ellipse>
                         </Grid>
-                        <TextBlock Text="{x:Bind Text}"
+                        <TextBlock Text="{x:Bind Text, Mode=OneWay}"
                                    FontSize="12"
                                    HorizontalAlignment="Center" />
                     </StackPanel>

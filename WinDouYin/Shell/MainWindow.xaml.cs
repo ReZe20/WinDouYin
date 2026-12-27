@@ -68,6 +68,9 @@ public sealed partial class MainWindow : Window
     // 页脚「账号」那一项：图标跟着登录账号的头像走（未登录时回落到字形）
     private NavItem? _accountNavItem;
 
+    // 标准页面 NavItem 实例表（Tag → 原 XAML 里那枚 NavItem）：插件导航布局只重排/显隐/改标题图标这些实例，不新建。
+    private Dictionary<string, NavItem>? _navItemByTag;
+
 #if !HAS_UNO
     // 关窗这一拍的两枚闸门：_allowClose 是托盘菜单/确认框里明确点过「退出」才放行；
     // _closeDialogOpen 挡住连点 X 或 Alt+F4 时叠开第二张确认框（Closing 里只能 Cancel，不能排队）。
@@ -150,6 +153,12 @@ public sealed partial class MainWindow : Window
         HistoryList.Layout = new LinedFlowLayout { MinItemSpacing = 8, LineSpacing = 6 };
 #endif
 
+        // 先按取数后端插件（可选 INavLayoutSource）的标准页面布局重建导航栏，再决定起始站
+        // （起始页被插件隐藏时落到第一项可见的顶部页）；热切换插件后也会再按新布局重建一次。
+        ApplyBackendNavLayout(selectFallback: false);
+        Douyin.FeedChanged -= OnBackendFeedChangedForNav;
+        Douyin.FeedChanged += OnBackendFeedChangedForNav;
+
         // 页脚「账号」用登录账号的头像做图标；登录/退出时由 LoginVM 的属性通知带过来
         _accountNavItem = FindNavItem("Account") as NavItem;
         SyncAccountAvatar();
@@ -182,6 +191,16 @@ public sealed partial class MainWindow : Window
         var startup = AppPages.Find(((App)Application.Current).ViewModel.AppSettingsVM.StartupPage)
             ?? AppPages.Find("ForYou")
             ?? AppPages.StartupChoices[0];
+        if (FindNavItem(startup.Tag) is null)
+        {
+            // 启动页被插件导航布局隐藏了：落到重建后第一项可见的顶部页
+            NavItem? firstVisible = Nav.MenuItems.OfType<NavItem>().FirstOrDefault(i => AppPages.Find(i.Tag) is not null);
+            if (firstVisible is not null && AppPages.Find(firstVisible.Tag) is { } fallbackPage)
+            {
+                startup = fallbackPage;
+            }
+        }
+
         Nav.SelectedItem = FindNavItem(startup.Tag);
         NavigateTo(startup);
         App.Log("MW: 起始站已导航 " + startup.Tag);
@@ -382,6 +401,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             App.Log("MW: Closed 收尾开始");
+            Douyin.FeedChanged -= OnBackendFeedChangedForNav;
             MemoryHost.Shutdown();
             NetworkActivity.BusyChanged -= OnNetworkActivityChanged;
             _networkBusyDelay.Stop();
@@ -523,6 +543,160 @@ public sealed partial class MainWindow : Window
             }
         }
         return null;
+    }
+
+    /// <summary>宿主标准页面的默认顶部顺序（对应 <see cref="StandardPage"/>；与 AppPages 的 Tag 一致）。</summary>
+    private static readonly StandardPage[] DefaultTopNav =
+    [
+        StandardPage.Featured,
+        StandardPage.ForYou,
+        StandardPage.Ai,
+        StandardPage.Following,
+        StandardPage.Friends,
+        StandardPage.Live,
+        StandardPage.Series,
+    ];
+
+    /// <summary>宿主标准页面的默认页脚顺序；账号/设置钉死可见，插件不能隐藏。</summary>
+    private static readonly StandardPage[] DefaultFooterNav =
+    [
+        StandardPage.Account,
+        StandardPage.Settings,
+    ];
+
+    /// <summary>热切换取数后端（<see cref="Douyin.FeedChanged"/>）后按新插件的导航布局重建导航栏。</summary>
+    private void OnBackendFeedChangedForNav() => ApplyBackendNavLayout(selectFallback: true);
+
+    /// <summary>
+    /// 按取数后端插件（可选 <see cref="INavLayoutSource"/>）声明的布局重建左侧导航栏：
+    /// 只引用标准页面 id，能调显隐/顺序/标题/图标；账号/设置强制可见；没实现能力或返回空 = 默认布局。
+    /// <paramref name="selectFallback"/> 为 false 时（启动期第一次调用）只重排不选页，起始站由后面那步决定；
+    /// 为 true 时（热切换）保留当前选中页，当前页被隐藏了就落到第一项可见页。
+    /// </summary>
+    private void ApplyBackendNavLayout(bool selectFallback)
+    {
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(() => ApplyBackendNavLayout(selectFallback));
+            return;
+        }
+
+        _navItemByTag ??= Nav.MenuItems.Concat(Nav.FooterMenuItems)
+            .OfType<NavItem>()
+            .Where(n => !string.IsNullOrEmpty(n.Tag))
+            .GroupBy(n => n.Tag)
+            .ToDictionary(g => g.Key, g => g.First());
+
+        var layout = new Dictionary<StandardPage, NavEntry>();
+        if (Douyin.Attached && Douyin.Feed is INavLayoutSource source)
+        {
+            try
+            {
+                foreach (NavEntry entry in source.GetNavLayout())
+                {
+                    layout[entry.Page] = entry;   // 同一页多条以最后一条为准
+                }
+            }
+            catch (Exception ex)
+            {
+                App.Log("导航：读插件导航布局失败，用默认布局 · " + ex.Message);
+                layout.Clear();
+            }
+        }
+
+        string? currentTag = (Nav.SelectedItem as NavItem)?.Tag;
+        List<NavItem> top = BuildNavItems(DefaultTopNav, layout, forceVisibleTags: null);
+        List<NavItem> footer = BuildNavItems(DefaultFooterNav, layout, forceVisibleTags: ["Account", "Settings"]);
+
+        Nav.MenuItems.Clear();
+        foreach (NavItem item in top)
+        {
+            Nav.MenuItems.Add(item);
+        }
+
+        Nav.FooterMenuItems.Clear();
+        foreach (NavItem item in footer)
+        {
+            Nav.FooterMenuItems.Add(item);
+        }
+
+        if (!selectFallback)
+        {
+            return;
+        }
+
+        NavItem? selected = currentTag is null ? null : FindNavItem(currentTag) as NavItem;
+        if (selected is not null)
+        {
+            Nav.SelectedItem = selected;
+            return;
+        }
+
+        // 当前页被插件隐藏了：落到第一项可见的顶部页（顶部全没就退页脚）
+        NavItem? fallback = top.Concat(footer).FirstOrDefault();
+        if (fallback is not null)
+        {
+            SelectAndNavigateNavItem(fallback);
+        }
+    }
+
+    /// <summary>按标准页面默认顺序 + 插件布局排出 NavItem 列表：过滤隐藏页、应用标题/图标覆盖、按 Order 排序。</summary>
+    private List<NavItem> BuildNavItems(
+        StandardPage[] defaults, Dictionary<StandardPage, NavEntry> layout, string[]? forceVisibleTags)
+    {
+        var ordered = new List<(NavItem Item, int Order, int DefaultIndex)>();
+        for (int i = 0; i < defaults.Length; i++)
+        {
+            StandardPage page = defaults[i];
+            string tag = page.ToString();
+            if (_navItemByTag is null || !_navItemByTag.TryGetValue(tag, out NavItem? item))
+            {
+                continue;
+            }
+
+            layout.TryGetValue(page, out NavEntry? entry);
+            bool forced = forceVisibleTags is not null && forceVisibleTags.Contains(tag);
+            bool visible = forced || (entry?.Visible ?? true);
+            if (!visible)
+            {
+                continue;
+            }
+
+            item.ApplyOverrides(
+                string.IsNullOrWhiteSpace(entry?.TitleOverride) ? null : entry!.TitleOverride,
+                string.IsNullOrWhiteSpace(entry?.IconGlyphOverride) ? null : entry!.IconGlyphOverride);
+            ordered.Add((item, entry?.Order ?? i, i));
+        }
+
+        return ordered
+            .OrderBy(static x => x.Order)
+            .ThenBy(static x => x.DefaultIndex)
+            .Select(static x => x.Item)
+            .ToList();
+    }
+
+    /// <summary>选中并跳到某个导航项（设置页不在 AppPages 里，单独认）。</summary>
+    private void SelectAndNavigateNavItem(NavItem item)
+    {
+        Nav.SelectedItem = item;
+        if (item.Tag == "Settings")
+        {
+            if (ContentFrame.CurrentSourcePageType != typeof(SettingsPage))
+            {
+                ContentFrame.Navigate(typeof(SettingsPage));
+            }
+        }
+        else if (AppPages.Find(item.Tag) is { } page)
+        {
+            NavigateTo(page);
+        }
+        else
+        {
+            return;
+        }
+
+        ContentFrame.BackStack.Clear();
+        SyncTitleBarBack();
     }
 
     /// <summary>页脚「账号」的图标：登录账号的头像；没有头像（未登录/取图失败）就回落到人形字形。</summary>
@@ -3027,13 +3201,33 @@ public sealed partial class MainWindow : Window
 public sealed partial class NavItem : INotifyPropertyChanged
 {
     private ImageSource? _avatar;
+    private string? _titleOverride;
+    private string? _glyphOverride;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public string TextKey { get; set; } = "";
-    public string Text => Strings.Get(TextKey);
-    public string Glyph => Tag == "Settings" ? "\uE713" : AppPages.Find(Tag)?.Glyph ?? string.Empty;
+    public string Text => _titleOverride ?? Strings.Get(TextKey);
+    public string Glyph => _glyphOverride ?? (Tag == "Settings" ? "\uE713" : AppPages.Find(Tag)?.Glyph ?? string.Empty);
     public string Tag { get; set; } = "";
+
+    /// <summary>插件导航布局对标准页的覆盖（标题/图标）：null 表示回落到默认；改完抬属性通知让模板刷新。</summary>
+    public void ApplyOverrides(string? titleOverride, string? glyphOverride)
+    {
+        bool textChanged = _titleOverride != titleOverride;
+        bool glyphChanged = _glyphOverride != glyphOverride;
+        _titleOverride = titleOverride;
+        _glyphOverride = glyphOverride;
+        if (textChanged)
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Text)));
+        }
+
+        if (glyphChanged)
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Glyph)));
+        }
+    }
 
     /// <summary>有头像时模板换成圆头像（页脚「账号」），没有就继续画 <see cref="Glyph"/>。</summary>
     public ImageSource? Avatar
