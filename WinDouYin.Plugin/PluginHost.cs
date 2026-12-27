@@ -23,7 +23,8 @@ public sealed record BackendPluginCandidate(
     string Id,
     string Name,
     string Version,
-    string Dir)
+    string Dir,
+    string IconPath = "")
 {
     public string Label => Name;
 }
@@ -139,7 +140,8 @@ public static class PluginHost
                 p.Manifest.Id,
                 string.IsNullOrWhiteSpace(p.Manifest.Name) ? p.Manifest.Id : p.Manifest.Name,
                 p.Manifest.Version ?? "",
-                p.Dir))
+                p.Dir,
+                ResolveIconPath(p)))
             .ToList();
     }
 
@@ -522,6 +524,33 @@ public static class PluginHost
                 }
             }
         }
+    }
+
+    /// <summary>解析清单里的可选图标（必须落在插件目录内）；没有/非法/不存在返回空串。</summary>
+    private static string ResolveIconPath(ScannedPlugin plugin)
+    {
+        string? icon = plugin.Manifest.Icon;
+        if (string.IsNullOrWhiteSpace(icon))
+        {
+            return "";
+        }
+
+        try
+        {
+            string rootFull = Path.GetFullPath(plugin.Dir);
+            string candidate = Path.GetFullPath(Path.Combine(rootFull, icon));
+            string prefix = rootFull.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (candidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+        catch
+        {
+            // 路径非法按没有图标处理
+        }
+
+        return "";
     }
 
     private static string? FindPluginDir(string root)

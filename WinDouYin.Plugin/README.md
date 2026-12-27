@@ -24,7 +24,8 @@ plugins/
   "author": "ReZe20",
   "description": "抖音服务器取数：报文解析、会话罐、三套签名与写链路。",
   "assembly": "WinDouYin.Douyin.dll",
-  "entryType": "WinDouYin.DouyinBackendPlugin"
+  "entryType": "WinDouYin.DouyinBackendPlugin",
+  "icon": "icon.png"
 }
 ```
 

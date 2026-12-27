@@ -1,4 +1,8 @@
-﻿namespace WinDouYin.Models;
+﻿using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+
+namespace WinDouYin.Models;
 
 /// <summary>
 /// 顶栏菜单与设置 → 关于下拉共用的一行候选：一枚已安装的后端插件，或空实现（stub）。
@@ -28,6 +32,17 @@ public sealed class BackendPluginChoice
 
     public string StateText => IsActive ? "当前正在使用" : "点击启用";
 
+    /// <summary>插件自带图标（plugin.json 的 icon 指向的图片）；空就用宿主占位图标。</summary>
+    public string IconPath { get; set; } = "";
+
+    public bool HasIcon => !string.IsNullOrWhiteSpace(IconPath);
+
+    public ImageSource? IconSource => HasIcon ? new BitmapImage(new Uri(IconPath)) : null;
+
+    public Visibility IconVisibility => HasIcon ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility GlyphVisibility => HasIcon ? Visibility.Collapsed : Visibility.Visible;
+
     /// <summary>true = 空实现（StubFeed）那一项（菜单图标用断开插头）。</summary>
     public bool IsStub { get; set; }
 
@@ -44,6 +59,7 @@ public sealed class BackendPluginChoice
                 Label = candidate.Label,
                 Name = candidate.Name,
                 Version = candidate.Version,
+                IconPath = candidate.IconPath,
                 IsActive = string.Equals(candidate.Id, activeId, StringComparison.OrdinalIgnoreCase),
             });
         }

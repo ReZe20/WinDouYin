@@ -251,28 +251,46 @@
                                                           IsChecked="{x:Bind IsActive, Mode=OneWay}"
                                                           Tag="{x:Bind Id}"
                                                           Click="OnActivateInstalledPluginClick">
-                                                <Grid>
+                                                <Grid ColumnSpacing="12">
                                                     <Grid.RowDefinitions>
                                                         <RowDefinition Height="Auto" />
                                                         <RowDefinition Height="Auto" />
                                                         <RowDefinition Height="Auto" />
                                                     </Grid.RowDefinitions>
                                                     <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Text="{x:Bind Name}"
-                                                               Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                    <Border Grid.RowSpan="3"
+                                                            Width="40" Height="40"
+                                                            CornerRadius="10"
+                                                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                            VerticalAlignment="Center">
+                                                        <Grid>
+                                                            <Image Source="{x:Bind IconSource}"
+                                                                   Stretch="UniformToFill"
+                                                                   Visibility="{x:Bind IconVisibility}" />
+                                                            <FontIcon Glyph="&#xEA86;"
+                                                                      FontSize="20"
+                                                                      Visibility="{x:Bind GlyphVisibility}" />
+                                                        </Grid>
+                                                    </Border>
                                                     <TextBlock Grid.Column="1"
+                                                               Text="{x:Bind Name}"
+                                                               VerticalAlignment="Center"
+                                                               Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                    <TextBlock Grid.Column="2"
                                                                Text="{x:Bind VersionLabel}"
+                                                               VerticalAlignment="Center"
                                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                    <TextBlock Grid.Row="1" Grid.ColumnSpan="2"
+                                                    <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2"
                                                                Margin="0,3,0,5"
                                                                Text="{x:Bind Description}"
                                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                                TextWrapping="Wrap" />
-                                                    <TextBlock Grid.Row="2" Grid.ColumnSpan="2"
+                                                    <TextBlock Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2"
                                                                Text="{x:Bind StateText}"
                                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
