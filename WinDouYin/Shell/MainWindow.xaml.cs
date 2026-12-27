@@ -94,6 +94,9 @@ public sealed partial class MainWindow : Window
         _onboardingView = view;
         view.Finished += OnEmbeddedOnboardingFinished;
         OnboardingLayer.Children.Add(view);
+        // 向导期间整条顶栏（插件选择/搜索/账号/窗口按钮）都藏掉，向导占满整窗；进程序后才露出来
+        AppTitleBar.Visibility = Visibility.Collapsed;
+        Grid.SetRowSpan(OnboardingLayer, 2);
         OnboardingLayer.Visibility = Visibility.Visible;
         App.Log(backendOnly ? "向导：嵌入安装插件页已打开" : "向导：嵌入向导已打开");
     }
@@ -106,6 +109,9 @@ public sealed partial class MainWindow : Window
             view.Finished -= OnEmbeddedOnboardingFinished;
             OnboardingLayer.Children.Remove(view);
             OnboardingLayer.Visibility = Visibility.Collapsed;
+            Grid.SetRowSpan(OnboardingLayer, 1);
+            AppTitleBar.Visibility = Visibility.Visible;
+            NudgeDragRegions();
         }
 
         bool stub = DouyinBoot.Status is not { FromPlugin: true };

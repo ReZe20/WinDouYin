@@ -80,7 +80,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Grid Grid.Row="0" Margin="24,0,24,24">
+        <Grid Grid.Row="0" Margin="24,24,24,24">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="LeftColumn" Width="0.86*" MinWidth="0" />
                 <ColumnDefinition x:Name="ColumnGutter" Width="24" />
