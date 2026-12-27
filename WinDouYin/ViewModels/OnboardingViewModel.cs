@@ -118,6 +118,9 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
 
     public Visibility BackendInstalledListVisibility => ToVisibility(HasInstalledBackendPlugins);
 
+    /// <summary>没装任何插件时才显示「还没有安装内容插件」那张状态卡；已安装直接显示插件卡片列表。</summary>
+    public Visibility BackendStatusCardVisibility => ToVisibility(!HasInstalledBackendPlugins);
+
     public bool BackendHasActivePlugin => BackendReady;
 
     public string BackendStatusTitle => _backendBusy
@@ -474,6 +477,7 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
 
         OnPropertyChanged(nameof(HasInstalledBackendPlugins));
         OnPropertyChanged(nameof(BackendInstalledListVisibility));
+        OnPropertyChanged(nameof(BackendStatusCardVisibility));
     }
 
     public void SelectPlaybackPreset(string? tag)

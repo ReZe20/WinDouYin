@@ -212,7 +212,8 @@
                         <!-- 1. 安装内容插件（与原欢迎页合并：左侧用欢迎页的动画图标/文案，右侧是安装插件） -->
                         <StackPanel Spacing="12"
                                     Visibility="{x:Bind VM.BackendVisibility, Mode=OneWay}">
-                            <Border Style="{StaticResource OnboardingCardStyle}">
+                            <Border Style="{StaticResource OnboardingCardStyle}"
+                                    Visibility="{x:Bind VM.BackendStatusCardVisibility, Mode=OneWay}">
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -234,31 +235,53 @@
                                 </Grid>
                             </Border>
 
-                            <Border Style="{StaticResource OnboardingCardStyle}"
-                                    Visibility="{x:Bind VM.BackendInstalledListVisibility, Mode=OneWay}">
-                                <StackPanel Spacing="6">
-                                    <TextBlock Text="已安装的插件"
-                                               Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <ItemsRepeater ItemsSource="{x:Bind VM.InstalledBackendPlugins, Mode=OneWay}">
-                                        <ItemsRepeater.ItemTemplate>
-                                            <DataTemplate x:DataType="models:BackendPluginChoice">
-                                                <Grid ColumnSpacing="8" Padding="0,3">
+                            <StackPanel Spacing="8"
+                                        Visibility="{x:Bind VM.BackendInstalledListVisibility, Mode=OneWay}">
+                                <TextBlock Text="选择要使用的内容插件"
+                                           Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock Text="点选卡片即可启用，不用重启；也可以继续安装新的插件包。"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           TextWrapping="Wrap" />
+                                <ItemsRepeater ItemsSource="{x:Bind VM.InstalledBackendPlugins, Mode=OneWay}">
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="models:BackendPluginChoice">
+                                            <ToggleButton Style="{StaticResource PresetToggleStyle}"
+                                                          Margin="0,0,0,8"
+                                                          IsChecked="{x:Bind IsActive, Mode=OneWay}"
+                                                          Tag="{x:Bind Id}"
+                                                          Click="OnActivateInstalledPluginClick">
+                                                <Grid>
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="Auto" />
+                                                    </Grid.RowDefinitions>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Text="{x:Bind Label}"
-                                                               VerticalAlignment="Center" />
-                                                    <Button Grid.Column="1"
-                                                            Content="启用"
-                                                            Tag="{x:Bind Id}"
-                                                            Click="OnActivateInstalledPluginClick" />
+                                                    <TextBlock Text="{x:Bind Name}"
+                                                               Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{x:Bind VersionLabel}"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                    <TextBlock Grid.Row="1" Grid.ColumnSpan="2"
+                                                               Margin="0,3,0,5"
+                                                               Text="{x:Bind Description}"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               TextWrapping="Wrap" />
+                                                    <TextBlock Grid.Row="2" Grid.ColumnSpan="2"
+                                                               Text="{x:Bind StateText}"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                 </Grid>
-                                            </DataTemplate>
-                                        </ItemsRepeater.ItemTemplate>
-                                    </ItemsRepeater>
-                                </StackPanel>
-                            </Border>
+                                            </ToggleButton>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </StackPanel>
 
                             <Border Style="{StaticResource OnboardingCardStyle}"
                                     AllowDrop="True"

@@ -1,4 +1,4 @@
-namespace WinDouYin.Models;
+﻿namespace WinDouYin.Models;
 
 /// <summary>
 /// 顶栏菜单与设置 → 关于下拉共用的一行候选：一枚已安装的后端插件，或空实现（stub）。
@@ -12,6 +12,22 @@ public sealed class BackendPluginChoice
     /// <summary>显示的名字（插件显示名）。</summary>
     public string Label { get; set; } = "";
 
+    /// <summary>向导安装页卡片用的名字（同 Label，单独留字段给模板绑定）。</summary>
+    public string Name { get; set; } = "";
+
+    /// <summary>插件版本号（模板显示成 v1.0.0）。</summary>
+    public string Version { get; set; } = "";
+
+    public string VersionLabel => string.IsNullOrWhiteSpace(Version) ? "" : "v" + Version;
+
+    /// <summary>向导卡片说明（宿主写的人话，不直接透出插件 manifest 描述）。</summary>
+    public string Description { get; set; } = "启用后由这个插件提供视频、账号和消息。";
+
+    /// <summary>当前正在使用这枚插件。</summary>
+    public bool IsActive { get; set; }
+
+    public string StateText => IsActive ? "当前正在使用" : "点击启用";
+
     /// <summary>true = 空实现（StubFeed）那一项（菜单图标用断开插头）。</summary>
     public bool IsStub { get; set; }
 
@@ -19,12 +35,16 @@ public sealed class BackendPluginChoice
     public static List<BackendPluginChoice> BuildChoices()
     {
         var choices = new List<BackendPluginChoice>();
+        string activeId = DouyinBoot.Status is { FromPlugin: true } active ? active.PluginId : "";
         foreach (BackendPluginCandidate candidate in DouyinBoot.ListBackendPlugins())
         {
             choices.Add(new BackendPluginChoice
             {
                 Id = candidate.Id,
                 Label = candidate.Label,
+                Name = candidate.Name,
+                Version = candidate.Version,
+                IsActive = string.Equals(candidate.Id, activeId, StringComparison.OrdinalIgnoreCase),
             });
         }
 
