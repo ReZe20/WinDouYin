@@ -108,12 +108,7 @@ internal sealed partial class OnboardingView : UserControl
         int currentStepIndex = (int)step;
         bool forward = currentStepIndex > _lastStepIndex;
         AnimateStepTransition(forward);
-        if (step == OnboardingStep.Welcome && _lastStepIndex > (int)OnboardingStep.Welcome)
-        {
-            AnimateHeroTransition(false);
-            WelcomeAppIcon.Play();
-        }
-        else if (step != OnboardingStep.Backend)
+        if (step != OnboardingStep.Backend)
         {
             AnimateHeroTransition(forward);
         }

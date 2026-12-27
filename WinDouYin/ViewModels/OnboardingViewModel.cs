@@ -10,7 +10,6 @@ namespace WinDouYin.ViewModels;
 public enum OnboardingStep
 {
     Backend,
-    Welcome,
     Personalization,
     Playback,
     Privacy,
@@ -25,7 +24,7 @@ public enum OnboardingStep
 /// </summary>
 public sealed class OnboardingViewModel : ObservableObject, IDisposable
 {
-    public const int TotalSteps = 8;
+    public const int TotalSteps = 7;
 
     private sealed record StepContent(
         string Eyebrow,
@@ -51,13 +50,13 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
     private readonly LoginViewModel _login;
     private readonly NavItem _accountPage;
     private readonly bool _backendOnly;
-    private OnboardingStep _step = OnboardingStep.Welcome;
+    private OnboardingStep _step = OnboardingStep.Backend;
     private bool _applyingPreset;
     private bool _disposed;
     private bool _backendBusy;
     private string? _backendError;
 
-    public OnboardingViewModel(SettingsViewModel owner, OnboardingStep startStep = OnboardingStep.Welcome, bool backendOnly = false)
+    public OnboardingViewModel(SettingsViewModel owner, OnboardingStep startStep = OnboardingStep.Backend, bool backendOnly = false)
     {
         _backendOnly = backendOnly;
         _settings = owner.AppSettingsVM;
@@ -90,8 +89,6 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
     public bool BackendOnly => _backendOnly;
 
     public bool IsBackend => _step == OnboardingStep.Backend;
-
-    public bool IsWelcome => _step == OnboardingStep.Welcome;
 
     public bool IsPersonalization => _step == OnboardingStep.Personalization;
 
@@ -138,13 +135,11 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
 
     public Visibility BackendErrorVisibility => ToVisibility(HasBackendError);
 
-    public Visibility WelcomeVisibility => ToVisibility(IsWelcome);
+    public Visibility HeroWelcomeIconVisibility => ToVisibility(IsBackend);
 
-    public Visibility HeroWelcomeIconVisibility => ToVisibility(IsWelcome);
+    public Visibility HeroContentVisibility => ToVisibility(!IsBackend);
 
-    public Visibility HeroContentVisibility => ToVisibility(!IsWelcome);
-
-    public Visibility HeroChipsVisibility => ToVisibility(!IsWelcome);
+    public Visibility HeroChipsVisibility => ToVisibility(!IsBackend);
 
     public Visibility PersonalizationVisibility => ToVisibility(IsPersonalization);
 
@@ -158,7 +153,7 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
 
     public Visibility FinishVisibility => ToVisibility(IsFinish);
 
-    public bool CanGoBack => !_backendOnly && _step != OnboardingStep.Backend && _step != OnboardingStep.Welcome;
+    public bool CanGoBack => !_backendOnly && _step != OnboardingStep.Backend;
 
     public Visibility BackButtonVisibility => ToVisibility(CanGoBack);
 
@@ -177,7 +172,6 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
     public string NextLabel => _step switch
     {
         OnboardingStep.Backend => _backendOnly ? "进入应用" : "下一步",
-        OnboardingStep.Welcome => "开始设置",
         OnboardingStep.Login => "继续",
         OnboardingStep.Finish => "进入 WinDouYin",
         _ => "下一步",
@@ -191,22 +185,12 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
             "内容来源",
             "安装内容插件",
             "内容插件提供视频、账号和消息；装好后立即生效，也可以稍后再装。",
-            "先安装内容插件",
-            "WindowIn 本身不包含内容来源。安装插件后即可浏览视频、登录账号和收发消息。",
-            "\uEA86",
-            "zip / 文件夹",
-            "拖拽安装",
-            "装好即生效"),
-        OnboardingStep.Welcome => new(
-            "欢迎使用",
-            "欢迎使用 WinDouYin",
-            "用一分钟完成基础设置，之后都可以在设置里修改。",
             "把喜欢的视频，\n留在桌面上。",
             "原生 Windows 体验、高清播放、多账号与低资源占用，一次设置即可开始。",
             "\uE768",
-            "原生 Windows 体验",
-            "高清播放",
-            "多账号与私信"),
+            "zip / 文件夹",
+            "拖拽安装",
+            "装好即生效"),
         OnboardingStep.Personalization => new(
             "个性化",
             "个性化你的应用",
@@ -394,7 +378,7 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
 
     public void Back()
     {
-        if (_backendOnly || _step == OnboardingStep.Backend || _step == OnboardingStep.Welcome)
+        if (_backendOnly || _step == OnboardingStep.Backend)
         {
             return;
         }
@@ -530,14 +514,12 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(StepNumber));
         OnPropertyChanged(nameof(StepCounter));
         OnPropertyChanged(nameof(StepIndex));
-        OnPropertyChanged(nameof(IsWelcome));
         OnPropertyChanged(nameof(IsPersonalization));
         OnPropertyChanged(nameof(IsPlayback));
         OnPropertyChanged(nameof(IsPrivacy));
         OnPropertyChanged(nameof(IsHabits));
         OnPropertyChanged(nameof(IsLogin));
         OnPropertyChanged(nameof(IsFinish));
-        OnPropertyChanged(nameof(WelcomeVisibility));
         OnPropertyChanged(nameof(HeroWelcomeIconVisibility));
         OnPropertyChanged(nameof(HeroContentVisibility));
         OnPropertyChanged(nameof(HeroChipsVisibility));

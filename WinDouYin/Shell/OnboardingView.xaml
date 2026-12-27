@@ -208,7 +208,7 @@
                               VerticalScrollBarVisibility="Auto"
                               Padding="0,0,8,0">
                     <Grid>
-                        <!-- 0. 内容插件 -->
+                        <!-- 1. 安装内容插件（与原欢迎页合并：左侧用欢迎页的动画图标/文案，右侧是安装插件） -->
                         <StackPanel Spacing="12"
                                     Visibility="{x:Bind VM.BackendVisibility, Mode=OneWay}">
                             <Border Style="{StaticResource OnboardingCardStyle}">
@@ -270,73 +270,6 @@
                             <InfoBar IsOpen="{x:Bind VM.HasBackendError, Mode=OneWay}"
                                      Severity="Error"
                                      Message="{x:Bind VM.BackendError, Mode=OneWay}" />
-                        </StackPanel>
-
-                        <!-- 1. 欢迎 -->
-                        <StackPanel Spacing="12"
-                                    Visibility="{x:Bind VM.WelcomeVisibility, Mode=OneWay}">
-                            <TextBlock Text="你会在这里完成这些设置"
-                                       Style="{StaticResource BodyStrongTextBlockStyle}" />
-
-                            <Border Style="{StaticResource OnboardingCardStyle}">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="44" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Border Width="36" Height="36" CornerRadius="10"
-                                            Background="{ThemeResource SubtleFillColorSecondaryBrush}">
-                                        <FontIcon Glyph="&#xE790;" FontSize="18" />
-                                    </Border>
-                                    <StackPanel Grid.Column="1" Spacing="2">
-                                        <TextBlock Text="个性化界面" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock Text="选择主题与启动页面，立即看到效果。"
-                                                   Style="{StaticResource CaptionTextBlockStyle}"
-                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                   TextWrapping="Wrap" />
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-
-                            <Border Style="{StaticResource OnboardingCardStyle}">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="44" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Border Width="36" Height="36" CornerRadius="10"
-                                            Background="{ThemeResource SubtleFillColorSecondaryBrush}">
-                                        <FontIcon Glyph="&#xE768;" FontSize="18" />
-                                    </Border>
-                                    <StackPanel Grid.Column="1" Spacing="2">
-                                        <TextBlock Text="播放体验与本地数据" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock Text="选择清晰度与资源占用偏好，并了解本机保存的内容。"
-                                                   Style="{StaticResource CaptionTextBlockStyle}"
-                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                   TextWrapping="Wrap" />
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-
-                            <Border Style="{StaticResource OnboardingCardStyle}">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="44" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Border Width="36" Height="36" CornerRadius="10"
-                                            Background="{ThemeResource SubtleFillColorSecondaryBrush}">
-                                        <FontIcon Glyph="&#xE77B;" FontSize="18" />
-                                    </Border>
-                                    <StackPanel Grid.Column="1" Spacing="2">
-                                        <TextBlock Text="可选登录" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock Text="扫码登录后解锁关注、收藏与私信；不登录也能直接体验。"
-                                                   Style="{StaticResource CaptionTextBlockStyle}"
-                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                   TextWrapping="Wrap" />
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
                         </StackPanel>
 
                         <!-- 2. 个性化 -->
