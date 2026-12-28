@@ -389,9 +389,30 @@ internal sealed partial class OnboardingView : UserControl
     {
         try
         {
-            string root = DouyinBoot.UserPluginRoot;
-            Directory.CreateDirectory(root);
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{root}\"") { UseShellExecute = true });
+            // 优先打开当前插件实际所在的 plugins 目录（随程序自带的在 <程序目录>\plugins，
+            // 用户安装的才在 %LOCALAPPDATA%\WinDouYin\plugins）；一个都没装才打开用户安装目录
+            string? dir = null;
+            if (DouyinBoot.Status is { FromPlugin: true } st && !string.IsNullOrWhiteSpace(st.SourceDir))
+            {
+                dir = Path.GetDirectoryName(st.SourceDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            }
+
+            if (string.IsNullOrWhiteSpace(dir))
+            {
+                BackendPluginCandidate? first = DouyinBoot.ListBackendPlugins().FirstOrDefault();
+                if (first is not null && !string.IsNullOrWhiteSpace(first.Dir))
+                {
+                    dir = Path.GetDirectoryName(first.Dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(dir))
+            {
+                dir = DouyinBoot.UserPluginRoot;
+                Directory.CreateDirectory(dir);
+            }
+
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
         }
         catch (Exception ex)
         {
