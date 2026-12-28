@@ -712,36 +712,38 @@
                                     </ListView.ItemContainerStyle>
                                     <ListView.ItemTemplate>
                                         <DataTemplate x:DataType="models:LoginPluginItem">
-                                            <Border Style="{StaticResource OnboardingCardStyle}">
-                                                <Grid ColumnSpacing="12">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto" />
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <Border Width="36" Height="36" CornerRadius="10"
-                                                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                                            VerticalAlignment="Center">
-                                                        <Grid>
-                                                            <Image Source="{x:Bind IconSource, Mode=OneWay}"
-                                                                   Stretch="UniformToFill"
-                                                                   Visibility="{x:Bind IconVisibility, Mode=OneWay}" />
-                                                            <FontIcon Glyph="&#xEA86;"
-                                                                      FontSize="18"
-                                                                      Visibility="{x:Bind GlyphVisibility, Mode=OneWay}" />
-                                                        </Grid>
-                                                    </Border>
-                                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                                        <TextBlock Text="{x:Bind Name, Mode=OneWay}"
-                                                                   Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                                        <TextBlock Text="{x:Bind StateText, Mode=OneWay}"
-                                                                   Style="{StaticResource CaptionTextBlockStyle}"
-                                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                    </StackPanel>
-                                                    <StackPanel Grid.Column="2"
-                                                                Orientation="Horizontal"
-                                                                Spacing="6"
+                                            <ctk:SettingsExpander Margin="0,0,0,8"
+                                                                  HorizontalAlignment="Stretch"
+                                                                  IsExpanded="{x:Bind IsLoginExpanded, Mode=TwoWay}">
+                                                <ctk:SettingsExpander.Header>
+                                                    <Grid ColumnSpacing="12">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border Width="36" Height="36" CornerRadius="10"
+                                                                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                                                                 VerticalAlignment="Center">
+                                                            <Grid>
+                                                                <Image Source="{x:Bind IconSource, Mode=OneWay}"
+                                                                       Stretch="UniformToFill"
+                                                                       Visibility="{x:Bind IconVisibility, Mode=OneWay}" />
+                                                                <FontIcon Glyph="&#xEA86;"
+                                                                          FontSize="18"
+                                                                          Visibility="{x:Bind GlyphVisibility, Mode=OneWay}" />
+                                                            </Grid>
+                                                        </Border>
+                                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                            <TextBlock Text="{x:Bind Name, Mode=OneWay}"
+                                                                       Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                            <TextBlock Text="{x:Bind StateText, Mode=OneWay}"
+                                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </ctk:SettingsExpander.Header>
+                                                <ctk:SettingsExpander.Content>
+                                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                                         <Button Content="添加账号"
                                                                 Visibility="{x:Bind ButtonVisibility, Mode=OneWay}"
                                                                 Tag="{x:Bind Id}"
@@ -796,15 +798,20 @@
                                                             <FontIcon Glyph="&#xE710;" FontSize="14" />
                                                         </Button>
                                                     </StackPanel>
-                                                </Grid>
-                                            </Border>
+                                                </ctk:SettingsExpander.Content>
+                                                <ctk:SettingsExpander.Items>
+                                                    <ctk:SettingsCard ContentAlignment="Vertical"
+                                                                      HorizontalContentAlignment="Stretch"
+                                                                      Padding="12">
+                                                        <ContentPresenter Content="{x:Bind LoginContent, Mode=OneWay}"
+                                                                          HorizontalAlignment="Center" />
+                                                    </ctk:SettingsCard>
+                                                </ctk:SettingsExpander.Items>
+                                            </ctk:SettingsExpander>
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
                                 </ListView>
-                                <Border x:Name="SignInCard" Style="{StaticResource OnboardingCardStyle}"
-                                        Visibility="{x:Bind VM.LoginFlowVisibility, Mode=OneWay}">
-                                    <controls:LoginPanel x:Name="LoginOverlayPanel" HorizontalAlignment="Center" />
-                                </Border>
+
                             </StackPanel>
                         </Grid>
 

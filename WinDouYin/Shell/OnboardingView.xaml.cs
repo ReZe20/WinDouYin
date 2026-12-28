@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml.Media.Animation;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.Pickers;
+using WinDouYin.Controls;
 using WinDouYin.Models;
 using WinDouYin.ViewModels;
 using WinRT.Interop;
@@ -34,6 +35,8 @@ internal sealed partial class OnboardingView : UserControl
     private Storyboard? _stepTransition;
     private Storyboard? _heroTransition;
 
+    private readonly LoginPanel LoginOverlayPanel;
+
     public OnboardingViewModel VM { get; }
 
     public event Action? Finished;
@@ -45,6 +48,7 @@ internal sealed partial class OnboardingView : UserControl
         _backendOnly = backendOnly;
         VM = new OnboardingViewModel(viewModel, OnboardingStep.Backend, backendOnly);
         InitializeComponent();
+        LoginOverlayPanel = new LoginPanel();
         LoginOverlayPanel.UseInlineLayout();
 
         Root.RequestedTheme = AppThemes.Resolve(VM.Settings.EffectiveTheme);
@@ -144,6 +148,12 @@ internal sealed partial class OnboardingView : UserControl
             {
                 if (!NeedsLoginPanel || _loginActive) return;
                 _loginActive = true;
+                LoginPluginItem? active = VM.LoginPlugins.FirstOrDefault(static p => p.IsLoginExpanded);
+                if (active is not null)
+                {
+                    active.LoginContent = LoginOverlayPanel;
+                }
+
                 FitLoginPanel();
                 // 向导登录列表里点「添加账号」/已登录后再点加号都是“再加一个号”：
                 // 不标这一笔，LoginPanel.Restart 看到已登录就只显示「已登录: xx」不启动登录流程
@@ -155,6 +165,13 @@ internal sealed partial class OnboardingView : UserControl
         {
             _loginActive = false;
             LoginOverlayPanel.Cancel();
+            foreach (LoginPluginItem item in VM.LoginPlugins)
+            {
+                if (ReferenceEquals(item.LoginContent, LoginOverlayPanel))
+                {
+                    item.LoginContent = null;
+                }
+            }
         }
     }
 
@@ -165,7 +182,7 @@ internal sealed partial class OnboardingView : UserControl
 
     private void FitLoginPanel()
     {
-        double width = ContentScroll.ActualWidth - ContentScroll.Padding.Right - SignInCard.Padding.Left - SignInCard.Padding.Right - 2;
+        double width = ContentScroll.ActualWidth - ContentScroll.Padding.Right - 32 - 2;
         LoginOverlayPanel.FitTo(Math.Max(290, width), Math.Max(220, ContentScroll.ActualHeight - 120));
     }
 

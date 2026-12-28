@@ -548,6 +548,7 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
             }
 
             _loginRequested = true;
+            SetLoginExpanded(item.Id);
             OnPropertyChanged(nameof(LoginFlowActive));
             OnPropertyChanged(nameof(LoginFlowVisibility));
             RefreshLoginPlugins();
@@ -582,6 +583,7 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
             await _login.SignOutAsync();
             _avatarCache.Remove(pluginId);
             _loginRequested = false;
+            SetLoginExpanded(null);
             OnPropertyChanged(nameof(LoginFlowActive));
             OnPropertyChanged(nameof(LoginFlowVisibility));
             RefreshLoginPlugins();
@@ -605,6 +607,20 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
             if (current >= 0 && current != target)
             {
                 LoginPlugins.Move(current, target);
+            }
+        }
+    }
+
+    private void SetLoginExpanded(string? pluginId)
+    {
+        foreach (LoginPluginItem item in LoginPlugins)
+        {
+            bool expanded = pluginId is not null
+                && string.Equals(item.Id, pluginId, StringComparison.OrdinalIgnoreCase);
+            item.IsLoginExpanded = expanded;
+            if (!expanded)
+            {
+                item.LoginContent = null;
             }
         }
     }
@@ -769,6 +785,7 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
         if (step == OnboardingStep.Login)
         {
             _loginRequested = false;
+            SetLoginExpanded(null);
             RefreshLoginPlugins();
         }
 
@@ -869,6 +886,7 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
             if (_loginRequested)
             {
                 _loginRequested = false;
+                SetLoginExpanded(null);
                 OnPropertyChanged(nameof(LoginFlowActive));
                 OnPropertyChanged(nameof(LoginFlowVisibility));
                 RefreshLoginPlugins();

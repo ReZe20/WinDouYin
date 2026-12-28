@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 
@@ -15,6 +15,8 @@ public sealed class LoginPluginItem : INotifyPropertyChanged
     private bool _isActive;
     private bool _isLoggedIn;
     private bool _hasIcon;
+    private bool _isLoginExpanded;
+    private object? _loginContent;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -136,6 +138,34 @@ public sealed class LoginPluginItem : INotifyPropertyChanged
     public Visibility AvatarVisibility => IsLoggedIn ? Visibility.Visible : Visibility.Collapsed;
 
     public string StateText => IsLoggedIn ? "已登录" : "未登录";
+
+    /// <summary>Expander 是否展开（点添加账号/加号时由 VM 打开）。</summary>
+    public bool IsLoginExpanded
+    {
+        get => _isLoginExpanded;
+        set
+        {
+            if (_isLoginExpanded != value)
+            {
+                _isLoginExpanded = value;
+                Notify(nameof(IsLoginExpanded));
+            }
+        }
+    }
+
+    /// <summary>展开区里挂的登录面板（共享一个 LoginPanel 实例，谁在登录就挂到谁下面）。</summary>
+    public object? LoginContent
+    {
+        get => _loginContent;
+        set
+        {
+            if (!ReferenceEquals(_loginContent, value))
+            {
+                _loginContent = value;
+                Notify(nameof(LoginContent));
+            }
+        }
+    }
 
     private void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
