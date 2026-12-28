@@ -20,8 +20,8 @@
 
             <AcrylicBrush x:Key="AvatarHoverOverlayBrush"
                           TintColor="Black"
-                          TintOpacity="0.55"
-                          FallbackColor="#99000000" />
+                          TintOpacity="0.85"
+                          FallbackColor="#D9000000" />
 
             <Style x:Key="SummaryCardStyle" TargetType="Border" BasedOn="{StaticResource OnboardingCardStyle}">
                 <Setter Property="Padding" Value="16,10" />
@@ -754,21 +754,23 @@
                                                                 Visibility="{x:Bind ButtonVisibility, Mode=OneWay}"
                                                                 Tag="{x:Bind Id}"
                                                                 Click="OnAddAccountClick" />
-                                                        <Grid Width="36" Height="36"
+                                                        <Grid Width="40" Height="40"
                                                               VerticalAlignment="Center"
                                                               Visibility="{x:Bind AvatarVisibility, Mode=OneWay}"
                                                               PointerEntered="OnAvatarPointerEntered"
                                                               PointerExited="OnAvatarPointerExited">
                                                             <PersonPicture Width="36" Height="36"
+                                                                           HorizontalAlignment="Center"
+                                                                           VerticalAlignment="Center"
                                                                            DisplayName="{x:Bind Nickname, Mode=OneWay}"
                                                                            ProfilePicture="{x:Bind Avatar, Mode=OneWay}" />
                                                             <Border x:Name="RemoveAccountOverlay"
-                                                                    Width="36" Height="36"
-                                                                    CornerRadius="18"
+                                                                    Width="40" Height="40"
+                                                                    CornerRadius="20"
                                                                     Background="{StaticResource AvatarHoverOverlayBrush}"
                                                                     Visibility="Collapsed">
                                                                 <Button x:Name="RemoveAccountButton"
-                                                                        Width="36" Height="36"
+                                                                        Width="40" Height="40"
                                                                         Padding="0"
                                                                         MinWidth="0"
                                                                         MinHeight="0"
@@ -778,9 +780,9 @@
                                                                         VerticalContentAlignment="Center"
                                                                         Background="Transparent"
                                                                         BorderThickness="0"
-                                                                        CornerRadius="18"
+                                                                        CornerRadius="20"
                                                                         ToolTipService.ToolTip="退出登录">
-                                                                    <FontIcon Glyph="&#xE74D;" FontSize="16" Foreground="White" />
+                                                                    <FontIcon Glyph="&#xE74D;" FontSize="18" Foreground="White" />
                                                                     <Button.Flyout>
                                                                         <Flyout Placement="BottomEdgeAlignedRight"
                                                                                 Opening="OnLogoutFlyoutOpening">
