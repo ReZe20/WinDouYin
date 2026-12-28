@@ -238,7 +238,7 @@ public sealed partial class PassportLoginViewModel : ObservableObject
     public bool CanEditCode => _state.CanEditCode;
     public bool CanResend => _state.CanResend;
     public bool CanRetry => _state.CanRetry;
-    public bool CanSubmitCode => _state.CanSubmitCode;
+    public bool CanSubmitCode => _state.CanSubmitCode || (_state.IsCode && _code.Length == 6 && _code.All(static c => c is >= '0' and <= '9'));
     public bool HasMethod0 => _state.Method0Label.Length > 0;
     public bool HasMethod1 => _state.HasMethod1;
     public bool HasMethod2 => _state.HasMethod2;
@@ -279,6 +279,9 @@ public sealed partial class PassportLoginViewModel : ObservableObject
             {
                 _code = value;
                 OnPropertyChanged();
+                _flow?.SetCode(value ?? "");
+                // 立刻按本地输入先亮按钮（插件回执稍后再校准）
+                OnPropertyChanged(nameof(CanSubmitCode));
             }
         }
     }

@@ -132,6 +132,9 @@ public interface ILoginFlow
 
     Task SelectMethodAsync(string methodKey, CancellationToken ct = default);
 
+    /// <summary>输入框内容同步给插件（插件据此算 CanSubmitCode / 清错误态）。</summary>
+    void SetCode(string code);
+
     Task SubmitCodeAsync(string code, CancellationToken ct = default);
 
     Task ResendCodeAsync(CancellationToken ct = default);
