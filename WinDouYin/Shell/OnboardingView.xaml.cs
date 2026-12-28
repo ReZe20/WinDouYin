@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Media.Animation;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.Pickers;
+using WinDouYin.Models;
 using WinDouYin.ViewModels;
 using WinRT.Interop;
 
@@ -125,13 +126,13 @@ internal sealed partial class OnboardingView : UserControl
 
     private void OnWizardPropertyChanged(object? sender, PropertyChangedEventArgs args)
     {
-        if (args.PropertyName == nameof(OnboardingViewModel.IsLoggedIn))
+        if (args.PropertyName is nameof(OnboardingViewModel.IsLoggedIn) or nameof(OnboardingViewModel.LoginFlowVisibility))
         {
             UpdateLoginPanel();
         }
     }
 
-    private bool NeedsLoginPanel => VM.IsLogin && !VM.IsLoggedIn && !_finishing;
+    private bool NeedsLoginPanel => VM.LoginFlowActive && !_finishing;
 
     private void UpdateLoginPanel()
     {
@@ -374,6 +375,40 @@ internal sealed partial class OnboardingView : UserControl
         catch (Exception ex)
         {
             App.Log("onboarding: 选插件文件夹失败 · " + ex.Message);
+        }
+    }
+
+    private async void OnAddAccountClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string id })
+        {
+            LoginPluginItem? item = VM.LoginPlugins.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+            if (item is not null)
+            {
+                await VM.StartLoginAsync(item);
+            }
+        }
+    }
+
+    private void OnLoginPluginsDragCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
+    {
+        if (sender.ItemsPanelRoot is null)
+        {
+            return;
+        }
+
+        var ordered = new List<LoginPluginItem>();
+        foreach (UIElement child in sender.ItemsPanelRoot.Children)
+        {
+            if (child is FrameworkElement { DataContext: LoginPluginItem item })
+            {
+                ordered.Add(item);
+            }
+        }
+
+        if (ordered.Count == VM.LoginPlugins.Count)
+        {
+            VM.SetLoginPluginOrder(ordered);
         }
     }
 

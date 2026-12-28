@@ -658,37 +658,77 @@
                             </ctk:SettingsCard>
                         </StackPanel>
 
-                        <!-- 6. 登录 -->
+                        <!-- 2. 登录账号：已装插件列表（不选中、可拖动排序），每行右侧「添加账号」或已登录头像 -->
                         <Grid Visibility="{x:Bind VM.LoginVisibility, Mode=OneWay}" VerticalAlignment="Top">
-                            <Border x:Name="SignInCard" Style="{StaticResource OnboardingCardStyle}"
-                                    Visibility="{x:Bind VM.SignInVisibility, Mode=OneWay}">
-                                <controls:LoginPanel x:Name="LoginOverlayPanel" HorizontalAlignment="Center" />
-                            </Border>
-                            <Border Style="{StaticResource OnboardingCardStyle}" Padding="0"
-                                    Visibility="{x:Bind VM.AccountVisibility, Mode=OneWay}">
-                                <StackPanel>
-                                    <StackPanel Spacing="10" Padding="24,32,24,28">
-                                        <PersonPicture Width="96" Height="96" HorizontalAlignment="Center"
-                                                       DisplayName="{x:Bind VM.Login.Nickname, Mode=OneWay}"
-                                                       ProfilePicture="{x:Bind VM.Login.Avatar, Mode=OneWay}" />
-                                        <TextBlock Text="{x:Bind VM.AccountName, Mode=OneWay}"
-                                                   Style="{StaticResource SubtitleTextBlockStyle}"
-                                                   TextAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="6">
-                                            <FontIcon Glyph="&#xE73E;" FontSize="16" Foreground="{ThemeResource SystemFillColorSuccessBrush}" />
-                                            <TextBlock Text="已登录" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        </StackPanel>
-                                    </StackPanel>
-                                    <Border Background="{ThemeResource LayerFillColorDefaultBrush}"
-                                            BorderThickness="0,1,0,0" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                            Padding="18,14">
-                                        <TextBlock Text="进入应用后，点击右上角的头像即可添加或切换账号。"
-                                                   TextAlignment="Center" TextWrapping="Wrap"
-                                                   Style="{StaticResource CaptionTextBlockStyle}"
-                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    </Border>
-                                </StackPanel>
-                            </Border>
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="点「添加账号」为插件登录账号；可以拖动列表调整顺序，也可以稍后再登录。"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           TextWrapping="Wrap" />
+                                <ListView x:Name="LoginPluginsList"
+                                          ItemsSource="{x:Bind VM.LoginPlugins, Mode=OneWay}"
+                                          SelectionMode="None"
+                                          CanReorderItems="True"
+                                          AllowDrop="True"
+                                          IsItemClickEnabled="False"
+                                          DragItemsCompleted="OnLoginPluginsDragCompleted">
+                                    <ListView.ItemContainerStyle>
+                                        <Style TargetType="ListViewItem">
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            <Setter Property="Padding" Value="0" />
+                                            <Setter Property="Margin" Value="0,0,0,6" />
+                                            <Setter Property="MinHeight" Value="0" />
+                                        </Style>
+                                    </ListView.ItemContainerStyle>
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate x:DataType="models:LoginPluginItem">
+                                            <Border Style="{StaticResource OnboardingCardStyle}">
+                                                <Grid ColumnSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Width="36" Height="36" CornerRadius="10"
+                                                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                            VerticalAlignment="Center">
+                                                        <Grid>
+                                                            <Image Source="{x:Bind IconSource, Mode=OneWay}"
+                                                                   Stretch="UniformToFill"
+                                                                   Visibility="{x:Bind IconVisibility, Mode=OneWay}" />
+                                                            <FontIcon Glyph="&#xEA86;"
+                                                                      FontSize="18"
+                                                                      Visibility="{x:Bind GlyphVisibility, Mode=OneWay}" />
+                                                        </Grid>
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                        <TextBlock Text="{x:Bind Name, Mode=OneWay}"
+                                                                   Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                        <TextBlock Text="{x:Bind StateText, Mode=OneWay}"
+                                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                    </StackPanel>
+                                                    <Button Grid.Column="2"
+                                                            Content="添加账号"
+                                                            Visibility="{x:Bind ButtonVisibility, Mode=OneWay}"
+                                                            Tag="{x:Bind Id}"
+                                                            Click="OnAddAccountClick" />
+                                                    <PersonPicture Grid.Column="2"
+                                                                   Width="36" Height="36"
+                                                                   VerticalAlignment="Center"
+                                                                   DisplayName="{x:Bind Nickname, Mode=OneWay}"
+                                                                   ProfilePicture="{x:Bind Avatar, Mode=OneWay}"
+                                                                   Visibility="{x:Bind AvatarVisibility, Mode=OneWay}" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                                <Border x:Name="SignInCard" Style="{StaticResource OnboardingCardStyle}"
+                                        Visibility="{x:Bind VM.LoginFlowVisibility, Mode=OneWay}">
+                                    <controls:LoginPanel x:Name="LoginOverlayPanel" HorizontalAlignment="Center" />
+                                </Border>
+                            </StackPanel>
                         </Grid>
 
                         <!-- 7. 完成摘要 -->

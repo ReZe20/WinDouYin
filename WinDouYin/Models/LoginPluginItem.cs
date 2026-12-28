@@ -1,0 +1,141 @@
+using System.ComponentModel;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
+
+namespace WinDouYin.Models;
+
+/// <summary>向导「登录账号」页的插件行：不选中、可拖动排序；右侧「添加账号」按钮或已登录账号头像。</summary>
+public sealed class LoginPluginItem : INotifyPropertyChanged
+{
+    private string _id = "";
+    private string _name = "";
+    private string _nickname = "";
+    private ImageSource? _iconSource;
+    private ImageSource? _avatar;
+    private bool _isActive;
+    private bool _isLoggedIn;
+    private bool _hasIcon;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public string Id
+    {
+        get => _id;
+        set
+        {
+            if (_id != value)
+            {
+                _id = value;
+                Notify(nameof(Id));
+            }
+        }
+    }
+
+    public string Name
+    {
+        get => _name;
+        set
+        {
+            if (_name != value)
+            {
+                _name = value;
+                Notify(nameof(Name));
+            }
+        }
+    }
+
+    public string Nickname
+    {
+        get => _nickname;
+        set
+        {
+            if (_nickname != value)
+            {
+                _nickname = value;
+                Notify(nameof(Nickname));
+            }
+        }
+    }
+
+    public ImageSource? IconSource
+    {
+        get => _iconSource;
+        set
+        {
+            if (!ReferenceEquals(_iconSource, value))
+            {
+                _iconSource = value;
+                Notify(nameof(IconSource));
+            }
+        }
+    }
+
+    public bool HasIcon
+    {
+        get => _hasIcon;
+        set
+        {
+            if (_hasIcon != value)
+            {
+                _hasIcon = value;
+                Notify(nameof(HasIcon));
+                Notify(nameof(IconVisibility));
+                Notify(nameof(GlyphVisibility));
+            }
+        }
+    }
+
+    public Visibility IconVisibility => HasIcon ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility GlyphVisibility => HasIcon ? Visibility.Collapsed : Visibility.Visible;
+
+    public ImageSource? Avatar
+    {
+        get => _avatar;
+        set
+        {
+            if (!ReferenceEquals(_avatar, value))
+            {
+                _avatar = value;
+                Notify(nameof(Avatar));
+            }
+        }
+    }
+
+    public bool IsActive
+    {
+        get => _isActive;
+        set
+        {
+            if (_isActive != value)
+            {
+                _isActive = value;
+                Notify(nameof(IsActive));
+            }
+        }
+    }
+
+    public bool IsLoggedIn
+    {
+        get => _isLoggedIn;
+        set
+        {
+            if (_isLoggedIn != value)
+            {
+                _isLoggedIn = value;
+                Notify(nameof(IsLoggedIn));
+                Notify(nameof(ButtonVisibility));
+                Notify(nameof(AvatarVisibility));
+                Notify(nameof(StateText));
+            }
+        }
+    }
+
+    public Visibility ButtonVisibility => IsLoggedIn ? Visibility.Collapsed : Visibility.Visible;
+
+    public Visibility AvatarVisibility => IsLoggedIn ? Visibility.Visible : Visibility.Collapsed;
+
+    public string StateText => IsLoggedIn ? "已登录" : "未登录";
+
+    private void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}

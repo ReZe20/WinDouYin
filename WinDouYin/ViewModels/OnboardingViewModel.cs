@@ -2,6 +2,7 @@
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
 using WinDouYin.Contracts;
 using WinDouYin.Models;
 
@@ -55,6 +56,10 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
     private bool _disposed;
     private bool _backendBusy;
     private string? _backendError;
+    private bool _loginRequested;
+    private bool _loginBusy;
+    private bool _suppressAvatarCache;
+    private readonly Dictionary<string, ImageSource?> _avatarCache = new(StringComparer.OrdinalIgnoreCase);
 
     public OnboardingViewModel(SettingsViewModel owner, OnboardingStep startStep = OnboardingStep.Backend, bool backendOnly = false)
     {
@@ -69,6 +74,7 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
         Douyin.FeedChanged += OnBackendFeedChanged;
         _step = backendOnly ? OnboardingStep.Backend : startStep;
         ReloadInstalledPlugins();
+        RefreshLoginPlugins();
     }
 
     public event Action<OnboardingStep>? StepChanged;
@@ -182,6 +188,14 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
     public Visibility PipsVisibility => ToVisibility(!_backendOnly);
 
     public Visibility StepCounterVisibility => ToVisibility(!_backendOnly);
+
+    /// <summary>「登录账号」页的插件列表（可拖动排序；不选中）。</summary>
+    public ObservableCollection<LoginPluginItem> LoginPlugins { get; } = [];
+
+    /// <summary>点了某枚插件的「添加账号」后，登录面板才出现。</summary>
+    public bool LoginFlowActive => IsLogin && _loginRequested && !_login.IsLoggedIn;
+
+    public Visibility LoginFlowVisibility => ToVisibility(LoginFlowActive);
 
     public bool CanSkip => _step != OnboardingStep.Finish;
 
@@ -464,6 +478,130 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>点击某枚插件的「添加账号」：必要时先切到该插件，再让登录面板出现。</summary>
+    public async Task StartLoginAsync(LoginPluginItem item)
+    {
+        if (_loginBusy || item is null || string.IsNullOrWhiteSpace(item.Id))
+        {
+            return;
+        }
+
+        _loginBusy = true;
+        try
+        {
+            string activeId = DouyinBoot.Status is { FromPlugin: true } st ? st.PluginId : "";
+            if (!string.Equals(activeId, item.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                // 切走前先把上一个插件的头像记到它自己名下，别让旧登录态串到新插件
+                if (!string.IsNullOrEmpty(activeId) && _login.IsLoggedIn && _login.Avatar is not null)
+                {
+                    _avatarCache[activeId] = _login.Avatar;
+                }
+
+                _suppressAvatarCache = true;
+                try
+                {
+                    await DouyinBoot.SwitchBackendAsync(item.Id);
+                    await _login.RefreshLoginStateAsync();
+                }
+                finally
+                {
+                    _suppressAvatarCache = false;
+                }
+            }
+            else
+            {
+                await _login.RefreshLoginStateAsync();
+            }
+            if (_login.IsLoggedIn)
+            {
+                RememberActiveAvatar();
+                _loginRequested = false;
+            }
+            else
+            {
+                _loginRequested = true;
+            }
+
+            OnPropertyChanged(nameof(LoginFlowActive));
+            OnPropertyChanged(nameof(LoginFlowVisibility));
+            RefreshLoginPlugins();
+        }
+        catch (Exception ex)
+        {
+            App.Log("向导：添加账号失败 · " + ex.Message);
+        }
+        finally
+        {
+            _loginBusy = false;
+        }
+    }
+
+    /// <summary>拖动顺序回写（登录页列表保持用户排的顺序）。</summary>
+    public void SetLoginPluginOrder(IReadOnlyList<LoginPluginItem> ordered)
+    {
+        for (int target = 0; target < ordered.Count; target++)
+        {
+            int current = LoginPlugins.IndexOf(ordered[target]);
+            if (current >= 0 && current != target)
+            {
+                LoginPlugins.Move(current, target);
+            }
+        }
+    }
+
+    private void RememberActiveAvatar()
+    {
+        string activeId = DouyinBoot.Status is { FromPlugin: true } st ? st.PluginId : "";
+        if (!string.IsNullOrEmpty(activeId) && _login.IsLoggedIn && _login.Avatar is not null)
+        {
+            _avatarCache[activeId] = _login.Avatar;
+        }
+    }
+
+    private void RefreshLoginPlugins()
+    {
+        string activeId = DouyinBoot.Status is { FromPlugin: true } st ? st.PluginId : "";
+        if (!string.IsNullOrEmpty(activeId) && !_suppressAvatarCache)
+        {
+            if (_login.IsLoggedIn)
+            {
+                RememberActiveAvatar();
+            }
+            else
+            {
+                _avatarCache.Remove(activeId);
+            }
+        }
+
+        var scanned = BackendPluginChoice.BuildChoices().Where(c => !c.IsStub).ToList();
+        for (int i = LoginPlugins.Count - 1; i >= 0; i--)
+        {
+            if (!scanned.Any(c => string.Equals(c.Id, LoginPlugins[i].Id, StringComparison.OrdinalIgnoreCase)))
+            {
+                LoginPlugins.RemoveAt(i);
+            }
+        }
+
+        foreach (BackendPluginChoice choice in scanned)
+        {
+            LoginPluginItem? item = LoginPlugins.FirstOrDefault(x => string.Equals(x.Id, choice.Id, StringComparison.OrdinalIgnoreCase));
+            if (item is null)
+            {
+                item = new LoginPluginItem { Id = choice.Id };
+                LoginPlugins.Add(item);
+            }
+
+            item.Name = choice.Name;
+            item.IconSource = choice.IconSource;
+            item.HasIcon = choice.HasIcon;
+            item.IsActive = string.Equals(choice.Id, activeId, StringComparison.OrdinalIgnoreCase);
+            item.IsLoggedIn = item.IsActive ? _login.IsLoggedIn : _avatarCache.ContainsKey(choice.Id);
+            item.Avatar = _avatarCache.TryGetValue(choice.Id, out ImageSource? avatar) ? avatar : null;
+            item.Nickname = item.IsActive ? _login.Nickname : "";
+        }
+    }
+
     private void ReloadInstalledPlugins()
     {
         InstalledBackendPlugins.Clear();
@@ -538,7 +676,10 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
     private void OnBackendFeedChanged()
     {
         ReloadInstalledPlugins();
+        RefreshLoginPlugins();
         RaiseBackendProperties();
+        OnPropertyChanged(nameof(LoginFlowActive));
+        OnPropertyChanged(nameof(LoginFlowVisibility));
     }
 
     private void RaiseBackendProperties()
@@ -566,6 +707,12 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
         }
 
         _step = step;
+        if (step == OnboardingStep.Login)
+        {
+            _loginRequested = false;
+            RefreshLoginPlugins();
+        }
+
         RaiseStepProperties();
         if (step == OnboardingStep.Finish)
         {
@@ -584,6 +731,8 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(PipsVisibility));
         OnPropertyChanged(nameof(StepCounterVisibility));
         OnPropertyChanged(nameof(NextEnabled));
+        OnPropertyChanged(nameof(LoginFlowActive));
+        OnPropertyChanged(nameof(LoginFlowVisibility));
         OnPropertyChanged(nameof(StepNumber));
         OnPropertyChanged(nameof(StepCounter));
         OnPropertyChanged(nameof(StepIndex));
@@ -665,6 +814,14 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(AccountVisibility));
             OnPropertyChanged(nameof(SignInVisibility));
             OnPropertyChanged(nameof(IsLoggedIn));
+            if (_login.IsLoggedIn)
+            {
+                _loginRequested = false;
+                RefreshLoginPlugins();
+            }
+
+            OnPropertyChanged(nameof(LoginFlowActive));
+            OnPropertyChanged(nameof(LoginFlowVisibility));
             if (IsLogin)
             {
                 RaisePageContentProperties();
