@@ -425,6 +425,7 @@ public static class PluginHost
     {
         var plugins = new List<ScannedPlugin>();
         var notes = new List<string>();
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var root in SearchRoots())
         {
@@ -455,6 +456,12 @@ public static class PluginHost
                 if (!TryReadManifest(dir, out PluginManifest? manifest, out string error) || manifest is null)
                 {
                     notes.Add($"{Path.GetFileName(dir)}: {error}");
+                    continue;
+                }
+
+                // 同一插件 id 只认搜索顺序里最靠前的那份（环境变量 > 用户插件目录 > 程序目录 plugins）
+                if (!seenIds.Add(manifest.Id))
+                {
                     continue;
                 }
 

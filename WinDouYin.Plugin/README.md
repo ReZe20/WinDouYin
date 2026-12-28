@@ -115,3 +115,12 @@ $env:WINDOUYIN_PLUGIN_DIRS = "C:\tmp\my-plugin"
 | `DouyinBoot.cs` | 组合根 `Attach()`：插件优先，否则 `StubFeed` |
 | `StubFeed.cs` | 空实现（`IDouyinFeed` 全部回空/回失败），无插件时的兜底 |
 | `DevPluginCopy.targets` | 私有开发仓构建后把插件拷进输出目录 `plugins\` |
+
+## 插件安装位置与测试方式
+
+- **唯一安装位置**：`%LOCALAPPDATA%\WinDouYin\plugins\<插件 id>\`（彻底改名后为 `WindowIn`）。向导里选择 zip/文件夹、拖拽安装都复制到这里；「打开插件目录」固定打开这里。
+- 程序目录 `<程序目录>\plugins` 只是分发载体：启动时自动导入/更新到用户插件目录（源 plugin.json / dll 比目标新才覆盖）。同一 id 出现多份时只认搜索顺序最靠前的一份（`WINDOUYIN_PLUGIN_DIRS` > 用户插件目录 > 程序目录 plugins）。
+- **测试插件**（三种）：
+  1. 重启测：重新构建插件到 `<程序目录>\plugins`（或直接重编宿主），关掉宿主再启动，会自动导入覆盖用户目录副本；
+  2. 不重启热更：把插件打成 zip 或选插件文件夹安装（同 id 会先切空实现卸掉旧 ALC 再覆盖用户目录），再点卡片启用；
+  3. 隔离测（不写用户目录）：设环境变量 `WINDOUYIN_PLUGIN_DIRS=<插件构建输出目录>` 启动宿主，优先级最高；测完删掉环境变量恢复用户安装。
