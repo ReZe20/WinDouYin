@@ -37,6 +37,7 @@ public static class DouyinBoot
         PluginHost.ImportBundledPlugins();
         IDouyinFeed? feed = PluginHost.CreateBackendFeed();
         Douyin.Attach(feed ?? new StubFeed());
+        BackendState.WriteActivePluginId(Status is { FromPlugin: true } status ? status.PluginId : "");
     }
 
     /// <summary>列出已安装（扫描到）的后端插件候选。不含空实现；需要空实现用 <see cref="StubId"/>。</summary>

@@ -377,6 +377,7 @@ public static class PluginHost
 
             _activeContext = newContext;
             _status = newStatus;
+            BackendState.WriteActivePluginId(newStatus.FromPlugin ? newStatus.PluginId : "");
             Douyin.Attach(newFeed);   // 抬 FeedChanged（替换时）
 
             if (oldContext is not null && !ReferenceEquals(oldContext, newContext))
