@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using WinDouYin.Service;
 using Microsoft.UI.Xaml.Controls;
 using WinDouYin.Contracts;
@@ -138,7 +138,8 @@ internal sealed partial class MintJar : IPassportGuardSource
             return new MintOutcome(false, 0, "铸罐器已释放", []);
         }
 
-        if (!force && _jar.Count > 0 && DateTimeOffset.UtcNow - _mintedAt < MaxAge)
+        // 没有浏览器样本的罐不能沿用：样本为空会用默认画像去登录，服务端很容易回 ec=7。
+        if (!force && _jar.Count > 0 && _sample is not null && DateTimeOffset.UtcNow - _mintedAt < MaxAge)
         {
             return new MintOutcome(
                 true,
@@ -941,6 +942,23 @@ internal sealed partial class MintJar : IPassportGuardSource
             {
                 await TryCaptureSampleAsync(core, ct);
                 cookies = await ReadCookiesAsync(core);
+            }
+
+            // 浏览器自己那一发轮询（check_qrconnect 样本）可能比 cookie 晚几秒才来：
+            // 14:25 实测 LooksMinted 早于样本，铸罐带着「样本 无」返回，8 秒后样本才到，
+            // 登录用默认画像轮询第 2 拍就被回 ec=7（然后自动弹 WebView2 兜底）。
+            // 这里最多再等 10 秒等样本；等到就重读一次罐，仍没有才按无样本返回。
+            if (_sample is null)
+            {
+                for (int i = 0; i < 40 && _sample is null && !ct.IsCancellationRequested; i++)
+                {
+                    await Task.Delay(250, ct);
+                }
+
+                if (_sample is not null)
+                {
+                    cookies = await ReadCookiesAsync(core);
+                }
             }
 
             SessionCookie[] jar = Jar(cookies);
