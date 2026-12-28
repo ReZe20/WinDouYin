@@ -143,6 +143,9 @@ internal sealed partial class OnboardingView : UserControl
                 if (!NeedsLoginPanel || _loginActive) return;
                 _loginActive = true;
                 FitLoginPanel();
+                // 向导登录列表里点「添加账号」/已登录后再点加号都是“再加一个号”：
+                // 不标这一笔，LoginPanel.Restart 看到已登录就只显示「已登录: xx」不启动登录流程
+                LoginOverlayPanel.BeginAddAccount();
                 LoginOverlayPanel.Restart();
             });
         }
