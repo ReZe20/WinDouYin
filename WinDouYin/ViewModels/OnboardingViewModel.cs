@@ -674,6 +674,16 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
             item.IsLoggedIn = item.IsActive ? _login.IsLoggedIn : _avatarCache.ContainsKey(choice.Id);
             item.Avatar = _avatarCache.TryGetValue(choice.Id, out ImageSource? avatar) ? avatar : null;
             item.Nickname = item.IsActive ? _login.Nickname : "";
+            item.Accounts.Clear();
+            if (item.IsActive)
+            {
+                foreach (AccountRowViewModel row in _login.Accounts)
+                {
+                    item.Accounts.Add(row);
+                }
+            }
+
+            item.NotifyAccountsChanged();
         }
     }
 

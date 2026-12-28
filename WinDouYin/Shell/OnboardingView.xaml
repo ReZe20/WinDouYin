@@ -5,7 +5,8 @@
     xmlns:controls="using:WinDouYin.Controls"
     xmlns:ctk="using:CommunityToolkit.WinUI.Controls"
     xmlns:root="using:WinDouYin"
-    xmlns:models="using:WinDouYin.Models">
+    xmlns:models="using:WinDouYin.Models"
+    xmlns:vm="using:WinDouYin.ViewModels">
 
     <Grid x:Name="Root" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
         <Grid.Resources>
@@ -803,8 +804,49 @@
                                                     <ctk:SettingsCard ContentAlignment="Vertical"
                                                                       HorizontalContentAlignment="Stretch"
                                                                       Padding="12">
-                                                        <ContentPresenter Content="{x:Bind LoginContent, Mode=OneWay}"
-                                                                          HorizontalAlignment="Center" />
+                                                        <Grid HorizontalAlignment="Stretch">
+                                                            <StackPanel Spacing="2"
+                                                                        Visibility="{x:Bind AccountListVisibility, Mode=OneWay}">
+                                                                <ItemsControl ItemsSource="{x:Bind Accounts}">
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate x:DataType="vm:AccountRowViewModel">
+                                                                            <Grid ColumnSpacing="10" Padding="0,5">
+                                                                                <Grid.ColumnDefinitions>
+                                                                                    <ColumnDefinition Width="Auto" />
+                                                                                    <ColumnDefinition Width="*" />
+                                                                                    <ColumnDefinition Width="Auto" />
+                                                                                </Grid.ColumnDefinitions>
+                                                                                <PersonPicture Width="32" Height="32"
+                                                                                               DisplayName="{x:Bind Nickname}"
+                                                                                               ProfilePicture="{x:Bind Avatar, Mode=OneWay}" />
+                                                                                <TextBlock Grid.Column="1"
+                                                                                           Text="{x:Bind Nickname}"
+                                                                                           VerticalAlignment="Center"
+                                                                                           TextTrimming="CharacterEllipsis"
+                                                                                           Style="{StaticResource BodyTextBlockStyle}" />
+                                                                                <Border Grid.Column="2"
+                                                                                        VerticalAlignment="Center"
+                                                                                        CornerRadius="6"
+                                                                                        Padding="6,2"
+                                                                                        Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                                                        Visibility="{x:Bind CurrentMarkVisibility}">
+                                                                                    <TextBlock Text="当前"
+                                                                                               Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                                                                               Style="{StaticResource CaptionTextBlockStyle}" />
+                                                                                </Border>
+                                                                            </Grid>
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                            </StackPanel>
+                                                            <TextBlock Text="还没有登录账号，点右侧「添加账号」登录。"
+                                                                       HorizontalAlignment="Center"
+                                                                       Visibility="{x:Bind EmptyHintVisibility, Mode=OneWay}"
+                                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                            <ContentPresenter Content="{x:Bind LoginContent, Mode=OneWay}"
+                                                                              HorizontalAlignment="Center" />
+                                                        </Grid>
                                                     </ctk:SettingsCard>
                                                 </ctk:SettingsExpander.Items>
                                             </ctk:SettingsExpander>

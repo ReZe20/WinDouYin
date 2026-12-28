@@ -1,6 +1,8 @@
-﻿using System.ComponentModel;
+﻿using System.Collections.ObjectModel;
+using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
+using WinDouYin.ViewModels;
 
 namespace WinDouYin.Models;
 
@@ -17,6 +19,8 @@ public sealed class LoginPluginItem : INotifyPropertyChanged
     private bool _hasIcon;
     private bool _isLoginExpanded;
     private object? _loginContent;
+
+    public ObservableCollection<AccountRowViewModel> Accounts { get; } = [];
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -153,6 +157,16 @@ public sealed class LoginPluginItem : INotifyPropertyChanged
         }
     }
 
+    public Visibility AccountListVisibility => LoginContent is null && Accounts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility EmptyHintVisibility => LoginContent is null && Accounts.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public void NotifyAccountsChanged()
+    {
+        Notify(nameof(AccountListVisibility));
+        Notify(nameof(EmptyHintVisibility));
+    }
+
     /// <summary>展开区里挂的登录面板（共享一个 LoginPanel 实例，谁在登录就挂到谁下面）。</summary>
     public object? LoginContent
     {
@@ -163,6 +177,8 @@ public sealed class LoginPluginItem : INotifyPropertyChanged
             {
                 _loginContent = value;
                 Notify(nameof(LoginContent));
+                Notify(nameof(AccountListVisibility));
+                Notify(nameof(EmptyHintVisibility));
             }
         }
     }
