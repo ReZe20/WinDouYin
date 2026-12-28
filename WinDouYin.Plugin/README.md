@@ -25,7 +25,8 @@ plugins/
   "description": "提供视频、账号和消息服务。",
   "assembly": "WinDouYin.Douyin.dll",
   "entryType": "WinDouYin.DouyinBackendPlugin",
-  "icon": "icon.png"
+  "icon": "icon.png",
+  "capabilities": ["login", "resources", "nav"]
 }
 ```
 

@@ -25,7 +25,11 @@ public sealed record BackendPluginCandidate(
     string Version,
     string Dir,
     string IconPath = "",
-    string Description = "")
+    string Description = "",
+    string Author = "",
+    string Kind = "",
+    string SourceLabel = "",
+    IReadOnlyList<string>? Capabilities = null)
 {
     public string Label => Name;
 }
@@ -129,6 +133,15 @@ public static class PluginHost
                     }
 
                     CopyDirectory(dir, target);
+                    try
+                    {
+                        File.WriteAllText(Path.Combine(target, BundledMarker), "bundled");
+                    }
+                    catch
+                    {
+                        // 标记写不上不影响导入
+                    }
+
                     imported.Add(manifest.Id);
                 }
                 catch
@@ -243,7 +256,11 @@ public static class PluginHost
                 p.Manifest.Version ?? "",
                 p.Dir,
                 ResolveIconPath(p),
-                p.Manifest.Description ?? ""))
+                p.Manifest.Description ?? "",
+                p.Manifest.Author ?? "",
+                p.Manifest.Kind ?? "",
+                SourceLabelOf(p.Dir),
+                p.Manifest.Capabilities ?? []))
             .ToList();
     }
 
@@ -623,6 +640,18 @@ public static class PluginHost
                     }
 
                     CopyDirectory(dir, target);
+                    try
+                    {
+                        string marker = Path.Combine(target, BundledMarker);
+                        if (File.Exists(marker))
+                        {
+                            File.Delete(marker);
+                        }
+                    }
+                    catch
+                    {
+                        // 清来源标记失败不影响安装
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -746,6 +775,35 @@ public static class PluginHost
         {
             throw new InvalidOperationException("这个插件不在用户插件目录（可能是环境变量测试目录），请直接删测试目录里的文件。");
         }
+    }
+
+    private const string BundledMarker = ".bundled";
+
+    /// <summary>插件来源：随程序自带（程序目录 plugins 或导入时打过标记）/ 手动安装 / 测试目录。</summary>
+    private static string SourceLabelOf(string dir)
+    {
+        try
+        {
+            string full = Path.GetFullPath(dir);
+            string sep = Path.DirectorySeparatorChar.ToString();
+            string userRoot = Path.GetFullPath(UserPluginRoot);
+            if (full.StartsWith(userRoot.TrimEnd(Path.DirectorySeparatorChar) + sep, StringComparison.OrdinalIgnoreCase))
+            {
+                return File.Exists(Path.Combine(full, BundledMarker)) ? "随程序自带" : "手动安装";
+            }
+
+            string appRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "plugins"));
+            if (full.StartsWith(appRoot.TrimEnd(Path.DirectorySeparatorChar) + sep, StringComparison.OrdinalIgnoreCase))
+            {
+                return "随程序自带";
+            }
+        }
+        catch
+        {
+            // 路径异常按未知来源
+        }
+
+        return "测试目录";
     }
 
     /// <summary>解析清单里的可选图标（必须落在插件目录内）；没有/非法/不存在返回空串。</summary>

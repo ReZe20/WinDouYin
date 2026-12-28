@@ -32,6 +32,28 @@ public sealed class BackendPluginChoice
 
     public string StateText => IsActive ? "当前正在使用" : "已安装";
 
+    public string Author { get; set; } = "";
+
+    public string TypeLabel { get; set; } = "";
+
+    public string SourceLabel { get; set; } = "";
+
+    public string MetaText
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(Author)) parts.Add("作者：" + Author);
+            if (!string.IsNullOrWhiteSpace(TypeLabel)) parts.Add(TypeLabel);
+            if (!string.IsNullOrWhiteSpace(SourceLabel)) parts.Add(SourceLabel);
+            return string.Join(" · ", parts);
+        }
+    }
+
+    public IReadOnlyList<string> Capabilities { get; set; } = [];
+
+    public Visibility CapabilityVisibility => Capabilities.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
     /// <summary>插件自带图标（plugin.json 的 icon 指向的图片）；空就用宿主占位图标。</summary>
     public string IconPath { get; set; } = "";
 
@@ -45,6 +67,41 @@ public sealed class BackendPluginChoice
 
     /// <summary>true = 空实现（StubFeed）那一项（菜单图标用断开插头）。</summary>
     public bool IsStub { get; set; }
+
+    private static string KindLabel(string kind) => kind.ToLowerInvariant() switch
+    {
+        "douyin-backend" or "content-backend" => "内容插件",
+        "" => "插件",
+        _ => kind,
+    };
+
+    private static IReadOnlyList<string> MapCapabilities(IReadOnlyList<string>? keys)
+    {
+        if (keys is null || keys.Count == 0)
+        {
+            return [];
+        }
+
+        var labels = new List<string>();
+        foreach (string key in keys)
+        {
+            string? label = key.ToLowerInvariant() switch
+            {
+                "login" => "登录",
+                "resources" => "资源获取",
+                "nav" => "导航布局",
+                "bootstrap" => "自举铸罐",
+                "lifecycle" => "生命周期",
+                _ => null,
+            };
+            if (label is not null && !labels.Contains(label))
+            {
+                labels.Add(label);
+            }
+        }
+
+        return labels;
+    }
 
     /// <summary>已安装的后端插件 + 空实现（Stub），按扫描顺序排最后是空实现。</summary>
     public static List<BackendPluginChoice> BuildChoices()
@@ -61,6 +118,10 @@ public sealed class BackendPluginChoice
                 Version = candidate.Version,
                 IconPath = candidate.IconPath,
                 Description = string.IsNullOrWhiteSpace(candidate.Description) ? "该插件没有介绍。" : candidate.Description,
+                Author = candidate.Author,
+                TypeLabel = KindLabel(candidate.Kind),
+                SourceLabel = candidate.SourceLabel,
+                Capabilities = MapCapabilities(candidate.Capabilities),
                 IsActive = string.Equals(candidate.Id, activeId, StringComparison.OrdinalIgnoreCase),
             });
         }

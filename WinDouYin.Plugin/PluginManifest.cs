@@ -27,6 +27,9 @@ public sealed class PluginManifest
     /// <summary>可选：插件目录里的图标图片（相对路径，png/jpg/ico）；没有或找不到就用宿主占位图标。</summary>
     public string? Icon { get; set; }
 
+    /// <summary>可选：插件能力标签（如 login / resources / nav），给界面显示徽标用。</summary>
+    public string[]? Capabilities { get; set; }
+
     /// <summary>插件目录里的入口程序集文件名（不许带路径分隔符）。</summary>
     public string Assembly { get; set; } = "";
 

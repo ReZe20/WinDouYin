@@ -246,13 +246,15 @@
                                                         <RowDefinition Height="Auto" />
                                                         <RowDefinition Height="Auto" />
                                                         <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="Auto" />
                                                     </Grid.RowDefinitions>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto" />
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <Border Grid.RowSpan="3"
+                                                    <Border Grid.RowSpan="5"
                                                             Width="40" Height="40"
                                                             CornerRadius="10"
                                                             Background="{ThemeResource SubtleFillColorSecondaryBrush}"
@@ -280,7 +282,31 @@
                                                                VerticalAlignment="Center"
                                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                    <StackPanel Grid.Column="2" Grid.RowSpan="3"
+                                                    <TextBlock Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2"
+                                                               Margin="0,4,0,0"
+                                                               Text="{x:Bind MetaText}"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                               TextWrapping="Wrap" />
+                                                    <ItemsRepeater Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2"
+                                                                   Margin="0,6,0,0"
+                                                                   ItemsSource="{x:Bind Capabilities}"
+                                                                   Visibility="{x:Bind CapabilityVisibility}">
+                                                        <ItemsRepeater.Layout>
+                                                            <StackLayout Orientation="Horizontal" Spacing="6" />
+                                                        </ItemsRepeater.Layout>
+                                                        <ItemsRepeater.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                                        CornerRadius="6"
+                                                                        Padding="7,2">
+                                                                    <TextBlock Text="{Binding}"
+                                                                               Style="{StaticResource CaptionTextBlockStyle}" />
+                                                                </Border>
+                                                            </DataTemplate>
+                                                        </ItemsRepeater.ItemTemplate>
+                                                    </ItemsRepeater>
+                                                    <StackPanel Grid.Column="2" Grid.RowSpan="5"
                                                                 Spacing="4"
                                                                 VerticalAlignment="Center">
                                                         <TextBlock Text="{x:Bind VersionLabel}"
