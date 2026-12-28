@@ -1,4 +1,4 @@
-<Project>
+﻿<Project>
 
   <!--
     开发期便利目标：在**私有开发仓**里 WinDouYin.Douyin 工程在场时，构建完宿主工程后
@@ -30,6 +30,8 @@
           Condition="Exists('$(_DouyinBackendPluginProject)') and '$(DesignTimeBuild)' != 'true' and '$(OutDir)' != ''">
     <ItemGroup>
       <_DouyinBackendPluginFile Include="@(_DouyinBackendPluginAssembly)" />
+      <_DouyinBackendPluginFile Include="@(_DouyinBackendPluginAssembly->'%(RootDir)%(Directory)QRCoder.dll')" />
+      <_DouyinBackendPluginFile Include="@(_DouyinBackendPluginAssembly->'%(RootDir)%(Directory)CommunityToolkit.Mvvm.dll')" />
       <_DouyinBackendPluginFile Include="$(_DouyinBackendPluginManifest)" />
     </ItemGroup>
     <Copy Condition="'@(_DouyinBackendPluginAssembly)' != ''"
@@ -43,6 +45,8 @@
           Condition="Exists('$(_DouyinBackendPluginProject)') and '$(DesignTimeBuild)' != 'true' and '$(PublishDir)' != ''">
     <ItemGroup>
       <_DouyinBackendPluginFile Include="@(_DouyinBackendPluginAssembly)" />
+      <_DouyinBackendPluginFile Include="@(_DouyinBackendPluginAssembly->'%(RootDir)%(Directory)QRCoder.dll')" />
+      <_DouyinBackendPluginFile Include="@(_DouyinBackendPluginAssembly->'%(RootDir)%(Directory)CommunityToolkit.Mvvm.dll')" />
       <_DouyinBackendPluginFile Include="$(_DouyinBackendPluginManifest)" />
     </ItemGroup>
     <Copy Condition="'@(_DouyinBackendPluginAssembly)' != ''"
