@@ -10,11 +10,11 @@ namespace WinDouYin.ViewModels;
 public enum OnboardingStep
 {
     Backend,
+    Login,
     Personalization,
     Playback,
     Privacy,
     Habits,
-    Login,
     Finish,
 }
 
