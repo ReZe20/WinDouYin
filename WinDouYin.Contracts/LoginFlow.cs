@@ -1,4 +1,4 @@
-namespace WinDouYin.Contracts;
+﻿namespace WinDouYin.Contracts;
 
 /// <summary>登录流程的通用视图类型：宿主只按这些类型渲染通用模板，不认识具体平台。</summary>
 public enum LoginViewKind
@@ -79,4 +79,42 @@ public interface ILoginFlow
     Task<IReadOnlyList<LoginAccountInfo>> GetAccountsAsync(CancellationToken ct = default);
 
     Task RemoveAccountAsync(string accountId, CancellationToken ct = default);
+}
+
+/// <summary>宿主给插件登录流程提供的一罐铸罐结果（隐藏 WebView2 由宿主拥有，插件不引 WinUI）。</summary>
+public sealed record MintJarResult(
+    bool Ok,
+    int Count,
+    string Note,
+    IReadOnlyList<SessionCookie> Cookies,
+    PassportBrowserSample? Sample,
+    IPassportGuardSource? GuardSource);
+
+/// <summary>宿主可见 WebView2 兜底登录的结果。</summary>
+public sealed record WebLoginResult(
+    bool Ok,
+    string? Error,
+    IReadOnlyList<SessionCookie> Cookies,
+    string? UserAgent = null);
+
+/// <summary>
+/// 宿主平台服务：插件实现 <see cref="ILoginFlow"/> 时由宿主注入。
+/// 只暴露平台能力（调度、隐藏 WebView2 铸罐、可见 WebView2 兜底登录），不含任何业务登录逻辑。
+/// </summary>
+public interface ILoginHostServices
+{
+    /// <summary>把回调切到宿主 UI 线程（插件不直接引 DispatcherQueue）。</summary>
+    void Post(Action action);
+
+    /// <summary>让宿主隐藏 WebView2 铸一罐并抓浏览器轮询样本；GuardSource 用于插件签发登录证书头。</summary>
+    Task<MintJarResult> MintBrowserJarAsync(bool force, CancellationToken ct = default);
+
+    /// <summary>让宿主弹出可见 WebView2 走官方网页登录，返回抓到的会话 cookie。</summary>
+    Task<WebLoginResult> RunWebLoginAsync(string url, CancellationToken ct = default);
+}
+
+/// <summary>插件登录流程需要宿主注入平台服务时的可选接口（不实现则宿主无法提供铸罐/网页兜底）。</summary>
+public interface ILoginFlowHostAware
+{
+    void AttachHost(ILoginHostServices services);
 }

@@ -127,6 +127,13 @@ internal sealed partial class MintJar : IPassportGuardSource
 
     public MintJar(Panel host) => _host = host;
 
+    /// <summary>给插件登录流程用的铸罐入口：包成 Contracts 的 MintJarResult，并把本对象当 GuardSource 交出去。</summary>
+    internal async Task<MintJarResult> EnsureForPluginAsync(bool force, CancellationToken ct)
+    {
+        MintOutcome outcome = await EnsureAsync(force, ct);
+        return new MintJarResult(outcome.Ok, outcome.Count, outcome.Note, outcome.Cookies, outcome.Sample, this);
+    }
+
     /// <summary>
     /// 懒铸：手里有 20 分钟内的罐就直接用；否则最多试两次（第一次失败多半是页面脚本还没跑完，
     /// 第二次换一次导航就能补齐）。<paramref name="force"/> 用于 ec=7/过期后重铸。
