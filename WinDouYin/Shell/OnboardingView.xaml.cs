@@ -416,17 +416,17 @@ internal sealed partial class OnboardingView : UserControl
 
     private void OnAvatarPointerEntered(object sender, PointerRoutedEventArgs e)
     {
-        if (sender is DependencyObject root && FindDescendant<Button>(root, "RemoveAccountButton") is { } button)
+        if (sender is DependencyObject root && FindDescendant<FrameworkElement>(root, "RemoveAccountOverlay") is { } overlay)
         {
-            button.Visibility = Visibility.Visible;
+            overlay.Visibility = Visibility.Visible;
         }
     }
 
     private void OnAvatarPointerExited(object sender, PointerRoutedEventArgs e)
     {
-        if (sender is DependencyObject root && FindDescendant<Button>(root, "RemoveAccountButton") is { } button)
+        if (sender is DependencyObject root && FindDescendant<FrameworkElement>(root, "RemoveAccountOverlay") is { } overlay)
         {
-            button.Visibility = Visibility.Collapsed;
+            overlay.Visibility = Visibility.Collapsed;
         }
     }
 

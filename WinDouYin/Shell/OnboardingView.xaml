@@ -18,6 +18,11 @@
                 <Setter Property="Padding" Value="16,12" />
             </Style>
 
+            <AcrylicBrush x:Key="AvatarHoverOverlayBrush"
+                          TintColor="Black"
+                          TintOpacity="0.55"
+                          FallbackColor="#99000000" />
+
             <Style x:Key="SummaryCardStyle" TargetType="Border" BasedOn="{StaticResource OnboardingCardStyle}">
                 <Setter Property="Padding" Value="16,10" />
             </Style>
@@ -757,39 +762,47 @@
                                                             <PersonPicture Width="36" Height="36"
                                                                            DisplayName="{x:Bind Nickname, Mode=OneWay}"
                                                                            ProfilePicture="{x:Bind Avatar, Mode=OneWay}" />
-                                                            <Button x:Name="RemoveAccountButton"
-                                                                    Width="18" Height="18"
-                                                                    Padding="0"
-                                                                    MinWidth="0"
-                                                                    MinHeight="0"
-                                                                    HorizontalAlignment="Right"
-                                                                    VerticalAlignment="Top"
-                                                                    Margin="0,-4,-4,0"
-                                                                    CornerRadius="9"
-                                                                    Visibility="Collapsed"
-                                                                    ToolTipService.ToolTip="退出登录">
-                                                                <FontIcon Glyph="&#xE74D;" FontSize="10" />
-                                                                <Button.Flyout>
-                                                                    <Flyout Placement="BottomEdgeAlignedRight"
-                                                                            Opening="OnLogoutFlyoutOpening">
-                                                                        <StackPanel Spacing="10" MaxWidth="240">
-                                                                            <TextBlock Text="退出登录？"
-                                                                                       Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                                                            <TextBlock Text="退出后这个插件会回到未登录状态，之后可以重新添加账号。"
-                                                                                       TextWrapping="Wrap"
-                                                                                       Style="{StaticResource CaptionTextBlockStyle}"
-                                                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                                                                                <Button Content="取消" Click="OnCancelLogoutClick" />
-                                                                                <Button Content="退出登录"
-                                                                                        Style="{StaticResource AccentButtonStyle}"
-                                                                                        Tag="{x:Bind Id}"
-                                                                                        Click="OnConfirmLogoutClick" />
+                                                            <Border x:Name="RemoveAccountOverlay"
+                                                                    Width="36" Height="36"
+                                                                    CornerRadius="18"
+                                                                    Background="{StaticResource AvatarHoverOverlayBrush}"
+                                                                    Visibility="Collapsed">
+                                                                <Button x:Name="RemoveAccountButton"
+                                                                        Width="36" Height="36"
+                                                                        Padding="0"
+                                                                        MinWidth="0"
+                                                                        MinHeight="0"
+                                                                        HorizontalAlignment="Center"
+                                                                        VerticalAlignment="Center"
+                                                                        HorizontalContentAlignment="Center"
+                                                                        VerticalContentAlignment="Center"
+                                                                        Background="Transparent"
+                                                                        BorderThickness="0"
+                                                                        CornerRadius="18"
+                                                                        ToolTipService.ToolTip="退出登录">
+                                                                    <FontIcon Glyph="&#xE74D;" FontSize="16" Foreground="White" />
+                                                                    <Button.Flyout>
+                                                                        <Flyout Placement="BottomEdgeAlignedRight"
+                                                                                Opening="OnLogoutFlyoutOpening">
+                                                                            <StackPanel Spacing="10" MaxWidth="240">
+                                                                                <TextBlock Text="退出登录？"
+                                                                                           Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                                                <TextBlock Text="退出后这个插件会回到未登录状态，之后可以重新添加账号。"
+                                                                                           TextWrapping="Wrap"
+                                                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                                                                                    <Button Content="取消" Click="OnCancelLogoutClick" />
+                                                                                    <Button Content="退出登录"
+                                                                                            Style="{StaticResource AccentButtonStyle}"
+                                                                                            Tag="{x:Bind Id}"
+                                                                                            Click="OnConfirmLogoutClick" />
+                                                                                </StackPanel>
                                                                             </StackPanel>
-                                                                        </StackPanel>
-                                                                    </Flyout>
-                                                                </Button.Flyout>
-                                                            </Button>
+                                                                        </Flyout>
+                                                                    </Button.Flyout>
+                                                                </Button>
+                                                            </Border>
                                                         </Grid>
                                                         <Button Visibility="{x:Bind AvatarVisibility, Mode=OneWay}"
                                                                 Tag="{x:Bind Id}"
