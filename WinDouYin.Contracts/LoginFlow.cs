@@ -39,7 +39,8 @@ public sealed record LoginViewDescriptor(
     string? WebUrl = null,
     string? Error = null,
     bool CanRefresh = false,
-    bool CanCancel = false);
+    bool CanCancel = false,
+    LoginFlowUiState? Ui = null);
 
 /// <summary>插件报给宿主的账号摘要（头像用本地文件路径或空）。</summary>
 public sealed record LoginAccountInfo(
@@ -47,6 +48,61 @@ public sealed record LoginAccountInfo(
     string DisplayName,
     string? AvatarPath = null,
     bool IsCurrent = false);
+
+/// <summary>插件登录流程给宿主适配层的完整 UI 状态快照（宿主按旧 LoginPanel 属性名映射）。</summary>
+public sealed record LoginFlowUiState
+{
+    public PassportStatus Status { get; init; }
+    public string StatusText { get; init; } = "";
+    public bool IsBusy { get; init; }
+    public bool IsCodeError { get; init; }
+    public bool IsFinalizing { get; init; }
+    public byte[]? QrPng { get; init; }
+    public byte[]? FaceQrPng { get; init; }
+    public bool IsWebFallback { get; init; }
+    public bool IsVerify { get; init; }
+    public bool IsCode { get; init; }
+    public bool IsFace { get; init; }
+    public bool IsUpSms { get; init; }
+    public bool IsFacePolling { get; init; }
+    public string FaceStatusText { get; init; } = "";
+    public bool IsSendingCode { get; init; }
+    public bool CanChooseMethod { get; init; }
+    public bool CanConfirmUpSms { get; init; }
+    public bool CanEditCode { get; init; }
+    public bool CanResend { get; init; }
+    public bool CanRetry { get; init; }
+    public bool CanSubmitCode { get; init; }
+    public bool HasMethod1 { get; init; }
+    public bool HasMethod2 { get; init; }
+    public string Method0Label { get; init; } = "";
+    public string Method1Label { get; init; } = "";
+    public string Method2Label { get; init; } = "";
+    public string Method0Glyph { get; init; } = "";
+    public string Method1Glyph { get; init; } = "";
+    public string Method2Glyph { get; init; } = "";
+    public string Method0Hint { get; init; } = "";
+    public string Method1Hint { get; init; } = "";
+    public string Method2Hint { get; init; } = "";
+    public string Placeholder { get; init; } = "";
+    public string ReloadLabel { get; init; } = "";
+    public string ResendLabel { get; init; } = "";
+    public bool ShowFace { get; init; }
+    public bool ShowFaceQr { get; init; }
+    public bool ShowFaceQrLoading { get; init; }
+    public bool ShowFooterActions { get; init; }
+    public bool ShowNativeForm { get; init; }
+    public bool ShowPlaceholder { get; init; }
+    public bool ShowQr { get; init; }
+    public bool ShowQrBlock { get; init; }
+    public bool ShowStatusText { get; init; }
+    public bool ShowUpSms { get; init; }
+    public bool ShowVerifyChoices { get; init; }
+    public string UpSmsConfirmLabel { get; init; } = "";
+    public string UpSmsContent { get; init; } = "";
+    public string UpSmsDestination { get; init; } = "";
+    public string UpSmsPrompt { get; init; } = "";
+}
 
 /// <summary>
 /// 可选能力：登录全流程归插件（协议、铸罐、状态机、会话与多账号存储）。
@@ -64,6 +120,12 @@ public interface ILoginFlow
 
     event Action<LoginViewDescriptor>? ViewChanged;
 
+    /// <summary>原生协议登录拿到整罐会话（宿主据此 AdoptSessionAsync 落档）。</summary>
+    event Action<IReadOnlyList<SessionCookie>>? SessionReady;
+
+    /// <summary>需要宿主把可见 WebView2 登录框挂出来。</summary>
+    event Action? WebFallbackRequested;
+
     Task StartAsync(CancellationToken ct = default);
 
     Task RefreshAsync(CancellationToken ct = default);
@@ -71,6 +133,16 @@ public interface ILoginFlow
     Task SelectMethodAsync(string methodKey, CancellationToken ct = default);
 
     Task SubmitCodeAsync(string code, CancellationToken ct = default);
+
+    Task ResendCodeAsync(CancellationToken ct = default);
+
+    Task ConfirmUpSmsAsync(CancellationToken ct = default);
+
+    Task RefreshFaceAsync(CancellationToken ct = default);
+
+    Task CancelFaceAsync();
+
+    Task CancelUpSmsAsync();
 
     Task UseWebFallbackAsync(CancellationToken ct = default);
 
@@ -81,6 +153,16 @@ public interface ILoginFlow
     Task RemoveAccountAsync(string accountId, CancellationToken ct = default);
 }
 
+/// <summary>宿主铸罐器除了证书头之外还能给登录流程用的能力（MintJar 实现）。</summary>
+public interface IPassportGuardHost : IPassportGuardSource
+{
+    bool LoginGuardCaptured { get; }
+    Task<bool> CaptureGuardAsync(IReadOnlyList<SessionCookie> session, CancellationToken ct);
+    void ReleaseLoginPage();
+    void ResetLoginGuard();
+    void Invalidate();
+}
+
 /// <summary>宿主给插件登录流程提供的一罐铸罐结果（隐藏 WebView2 由宿主拥有，插件不引 WinUI）。</summary>
 public sealed record MintJarResult(
     bool Ok,
@@ -88,7 +170,7 @@ public sealed record MintJarResult(
     string Note,
     IReadOnlyList<SessionCookie> Cookies,
     PassportBrowserSample? Sample,
-    IPassportGuardSource? GuardSource);
+    IPassportGuardHost? GuardSource);
 
 /// <summary>宿主可见 WebView2 兜底登录的结果。</summary>
 public sealed record WebLoginResult(

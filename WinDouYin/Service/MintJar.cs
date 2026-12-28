@@ -24,7 +24,7 @@ namespace WinDouYin.Service;
 /// SDK 线（JsSpike / VM 槽位对齐）仍在 tools/PassportProbe 里停着；那条线跑通后，
 /// 这里就是第一个该删掉的东西——目标仍是"没有隐藏浏览器也能登录"。
 /// </summary>
-internal sealed partial class MintJar : IPassportGuardSource
+internal sealed partial class MintJar : IPassportGuardHost
 {
 #if HAS_UNO
     // Skia 档没有 WebView2（登录走 Platform\LoginWebView.Stage.cs 的采集器），铸罐这一档直接说不可用，
