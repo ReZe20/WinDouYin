@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
 
@@ -24,8 +24,7 @@ internal static class ImDbSecurity
     private const string CipherName = "sqleet";
 
     private static readonly object Gate = new();
-    private static readonly string FolderPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin");
+    private static readonly string FolderPath = AppPaths.DataRoot;
     private static readonly string KeyPath = Path.Combine(FolderPath, "im-db.key");
 
     // DPAPI 的 optionalEntropy 不是秘密，只把这份密文和别的 dpapi blob 区分开。

@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using WinDouYin.Contracts;
@@ -30,8 +30,7 @@ public static class ImMessageStore
     private const int TrigramMinChars = 3;
 
     private static readonly object Gate = new();
-    private static readonly string FolderPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin");
+    private static readonly string FolderPath = AppPaths.DataRoot;
 
     private static string _accountKey = string.Empty;
     private static bool _schemaReady;

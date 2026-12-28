@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -92,8 +92,7 @@ public static class UsageStore
     private const int MaxActionsPerDay = 100_000;
 
     private static readonly object Gate = new();
-    private static readonly string FolderPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin");
+    private static readonly string FolderPath = AppPaths.DataRoot;
 
     /// <summary>HKDF 的 IKM：应用内固定胡椒。它不是秘密（程序里读得到），作用只是把我们的密文
     /// 与“换个人照 RFC 抄一遍”区分开；真正把值钉住的是 salt（账号键）与 info（日期）。</summary>

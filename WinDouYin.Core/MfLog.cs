@@ -1,4 +1,4 @@
-namespace WinDouYin;
+﻿namespace WinDouYin;
 
 /// <summary>
 /// 运行期关键节点，落到 %LocalAppData%\WinDouYin\mf.log。
@@ -16,8 +16,7 @@ namespace WinDouYin;
 public static class MfLog
 {
     private static readonly object Gate = new();
-    private static readonly string FilePath = System.IO.Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin", "mf.log");
+    private static readonly string FilePath = AppPaths.Combine("mf.log");
 
     /// <summary>一直开着的写入器。</summary>
     private static System.IO.StreamWriter? _writer;

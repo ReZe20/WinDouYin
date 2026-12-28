@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using WinDouYin.Contracts;
@@ -25,8 +25,7 @@ namespace WinDouYin.Service;
 public static class ImConversationStore
 {
     private static readonly object Gate = new();
-    private static readonly string FolderPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin");
+    private static readonly string FolderPath = AppPaths.DataRoot;
 
     // 成员表与火花要整块塞进一列。用 ASCII 的单元/记录分隔符拼，正常昵称里不会出现这两个字符。
     private const char UnitSep = '\u001e';

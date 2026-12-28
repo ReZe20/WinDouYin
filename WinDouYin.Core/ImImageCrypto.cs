@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text;
 
 namespace WinDouYin.Service;
@@ -201,8 +201,7 @@ public static class ImImageFileCrypto
 /// </summary>
 public static class ImImageCache
 {
-    private static readonly string DefaultRoot = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin", "im-images");
+    private static readonly string DefaultRoot = AppPaths.Combine("im-images");
 
     /// <summary>探针用：把根目录改到临时目录；生产代码从不设置它。</summary>
     internal static string RootOverride = string.Empty;
