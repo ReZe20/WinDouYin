@@ -562,6 +562,40 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>退出某个插件的登录（向导登录列表头像上的删除按钮，二次确认后调用）。</summary>
+    public async Task SignOutAsync(string pluginId)
+    {
+        if (_loginBusy || string.IsNullOrWhiteSpace(pluginId))
+        {
+            return;
+        }
+
+        _loginBusy = true;
+        try
+        {
+            string activeId = DouyinBoot.Status is { FromPlugin: true } st ? st.PluginId : "";
+            if (!string.Equals(activeId, pluginId, StringComparison.OrdinalIgnoreCase))
+            {
+                await DouyinBoot.SwitchBackendAsync(pluginId);
+            }
+
+            await _login.SignOutAsync();
+            _avatarCache.Remove(pluginId);
+            _loginRequested = false;
+            OnPropertyChanged(nameof(LoginFlowActive));
+            OnPropertyChanged(nameof(LoginFlowVisibility));
+            RefreshLoginPlugins();
+        }
+        catch (Exception ex)
+        {
+            App.Log("向导：退出登录失败 · " + ex.Message);
+        }
+        finally
+        {
+            _loginBusy = false;
+        }
+    }
+
     /// <summary>拖动顺序回写（登录页列表保持用户排的顺序）。</summary>
     public void SetLoginPluginOrder(IReadOnlyList<LoginPluginItem> ordered)
     {

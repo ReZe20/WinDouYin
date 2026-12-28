@@ -720,11 +720,48 @@
                                                                 Visibility="{x:Bind ButtonVisibility, Mode=OneWay}"
                                                                 Tag="{x:Bind Id}"
                                                                 Click="OnAddAccountClick" />
-                                                        <PersonPicture Width="36" Height="36"
-                                                                       VerticalAlignment="Center"
-                                                                       DisplayName="{x:Bind Nickname, Mode=OneWay}"
-                                                                       ProfilePicture="{x:Bind Avatar, Mode=OneWay}"
-                                                                       Visibility="{x:Bind AvatarVisibility, Mode=OneWay}" />
+                                                        <Grid Width="36" Height="36"
+                                                              VerticalAlignment="Center"
+                                                              Visibility="{x:Bind AvatarVisibility, Mode=OneWay}"
+                                                              PointerEntered="OnAvatarPointerEntered"
+                                                              PointerExited="OnAvatarPointerExited">
+                                                            <PersonPicture Width="36" Height="36"
+                                                                           DisplayName="{x:Bind Nickname, Mode=OneWay}"
+                                                                           ProfilePicture="{x:Bind Avatar, Mode=OneWay}" />
+                                                            <Button x:Name="RemoveAccountButton"
+                                                                    Width="18" Height="18"
+                                                                    Padding="0"
+                                                                    MinWidth="0"
+                                                                    MinHeight="0"
+                                                                    HorizontalAlignment="Right"
+                                                                    VerticalAlignment="Top"
+                                                                    Margin="0,-4,-4,0"
+                                                                    CornerRadius="9"
+                                                                    Visibility="Collapsed"
+                                                                    ToolTipService.ToolTip="退出登录">
+                                                                <FontIcon Glyph="&#xE74D;" FontSize="10" />
+                                                                <Button.Flyout>
+                                                                    <Flyout Placement="BottomEdgeAlignedRight"
+                                                                            Opening="OnLogoutFlyoutOpening">
+                                                                        <StackPanel Spacing="10" MaxWidth="240">
+                                                                            <TextBlock Text="退出登录？"
+                                                                                       Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                                            <TextBlock Text="退出后这个插件会回到未登录状态，之后可以重新添加账号。"
+                                                                                       TextWrapping="Wrap"
+                                                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                                                                                <Button Content="取消" Click="OnCancelLogoutClick" />
+                                                                                <Button Content="退出登录"
+                                                                                        Style="{StaticResource AccentButtonStyle}"
+                                                                                        Tag="{x:Bind Id}"
+                                                                                        Click="OnConfirmLogoutClick" />
+                                                                            </StackPanel>
+                                                                        </StackPanel>
+                                                                    </Flyout>
+                                                                </Button.Flyout>
+                                                            </Button>
+                                                        </Grid>
                                                         <Button Visibility="{x:Bind AvatarVisibility, Mode=OneWay}"
                                                                 Tag="{x:Bind Id}"
                                                                 Click="OnAddAccountClick"

@@ -3,6 +3,8 @@ using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Windows.ApplicationModel.DataTransfer;
@@ -391,6 +393,67 @@ internal sealed partial class OnboardingView : UserControl
                 await VM.StartLoginAsync(item);
             }
         }
+    }
+
+    private Flyout? _logoutFlyout;
+
+    private void OnAvatarPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is DependencyObject root && FindDescendant<Button>(root, "RemoveAccountButton") is { } button)
+        {
+            button.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void OnAvatarPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is DependencyObject root && FindDescendant<Button>(root, "RemoveAccountButton") is { } button)
+        {
+            button.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnLogoutFlyoutOpening(object? sender, object e)
+    {
+        if (sender is Flyout flyout)
+        {
+            _logoutFlyout = flyout;
+        }
+    }
+
+    private void OnCancelLogoutClick(object sender, RoutedEventArgs e)
+    {
+        _logoutFlyout?.Hide();
+    }
+
+    private async void OnConfirmLogoutClick(object sender, RoutedEventArgs e)
+    {
+        _logoutFlyout?.Hide();
+        if (sender is FrameworkElement { Tag: string id })
+        {
+            await VM.SignOutAsync(id);
+        }
+    }
+
+    private static T? FindDescendant<T>(DependencyObject root, string name) where T : FrameworkElement
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match && match.Name == name)
+            {
+                return match;
+            }
+
+            T? nested = FindDescendant<T>(child, name);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
     }
 
     private void OnLoginPluginsDragCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
