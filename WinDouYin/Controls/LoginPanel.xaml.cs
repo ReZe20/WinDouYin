@@ -1,4 +1,4 @@
-using Microsoft.UI.Dispatching;
+﻿using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -257,12 +257,12 @@ public sealed partial class LoginPanel : UserControl
 
     private void OnCancelFace(object sender, RoutedEventArgs e) => Passport.CancelFace();
 
-    /// <summary>短信码阶段一出现就把焦点放到第一格，省一次鼠标点击。</summary>
+    /// <summary>短信码阶段一出现就把焦点放到输入框，省一次鼠标点击。</summary>
     private void OnPassportPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(PassportLoginViewModel.Status) && Passport.IsCode)
         {
-            CodeInput.DispatcherQueue.TryEnqueue(() => CodeInput.FocusFirst());
+            CodeInput.DispatcherQueue.TryEnqueue(() => CodeInput.Focus(FocusState.Programmatic));
         }
 
         AnimateStageIfNeeded();

@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <UserControl
     x:Class="WinDouYin.Controls.LoginPanel"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -441,12 +441,19 @@
                     HorizontalAlignment="Center"
                     Style="{StaticResource SubtitleTextBlockStyle}"
                     Text="输入验证码" />
-                <controls:VerificationCodeBox
+                <TextBox
                     x:Name="CodeInput"
+                    Width="280"
+                    Height="48"
+                    MaxLength="6"
                     HorizontalAlignment="Center"
+                    HorizontalContentAlignment="Center"
+                    VerticalContentAlignment="Center"
+                    TextAlignment="Center"
+                    FontSize="24"
+                    PlaceholderText="6 位验证码"
                     IsEnabled="{x:Bind Passport.CanEditCode, Mode=OneWay}"
-                    IsError="{x:Bind Passport.IsCodeError, Mode=OneWay}"
-                    Code="{x:Bind Passport.Code, Mode=TwoWay}" />
+                    Text="{x:Bind Passport.Code, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                 <Button
                     x:Uid="LoginPanel_SubmitCode"
                     Style="{StaticResource AccentButtonStyle}"
