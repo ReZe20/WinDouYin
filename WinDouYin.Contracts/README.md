@@ -8,6 +8,7 @@
 | `DouyinPlugin.cs` | 插件契约：`DouyinPluginContract.Version`（宿主/插件握手版本）、`DouyinPluginInfo`、`IDouyinPlugin`（插件入口类型实现它）、可选能力 `IBootstrapJarSource`（纯 HTTP 自举匿名罐）、`IBackendLifecycle`（热切换换下前收尾：停推送长连接）。规则见 [WinDouYin.Plugin/README.md](../WinDouYin.Plugin/README.md) |
 | `NavLayout.cs` | 标准页面与导航布局契约：`StandardPage`（宿主标准页面 id：Featured/ForYou/Ai/Following/Friends/Live/Series/Account/Settings，只增不改）、`NavEntry`（插件对某标准页的显隐/顺序/标题/图标覆盖）、可选能力 `INavLayoutSource`（插件声明导航布局；不实现或空列表=宿主默认；Account/Settings 宿主钉死可见）。页面实现（XAML/VM）仍归宿主，插件只引用 id |
 | `LoginFlow.cs` | 登录流程契约：`LoginViewKind`/`LoginViewDescriptor`/`LoginMethodOption`/`LoginAccountInfo` + 可选能力 `ILoginFlow`（登录全流程归插件：协议/铸罐/状态机/账号；宿主只按描述符渲染通用面板并回调动作）。纯数据不含 WinUI 类型 |
+| `ResourceFetch.cs` | 资源获取模式契约：`ResourceKind`（Image/Sticker/Cover/PreviewSheet/VideoStream）、`ResourceFetchMode`（HostDirect 默认 / PluginControlled）、`ResourceRequest`/`ResourceResponse`、可选能力 `IResourceService`（插件按资源类型选择直连还是自己 OpenAsync 给流；失败/空回退直连） |
 | `IDouyinFeed.cs` | 取数门面接口（近百条成员）+ `ISignIn`（出码/轮询/身份五枚）。媒体请求头也收在这层：`ApplyMediaHeaders(HttpRequestMessage)`（UA/Referer/Cookie 归取数后端填，取回后的解码留开源）；`UseSavedAccountAsync(uid)` 只灌本进程不写账号档 |
 | `Models.cs` | 开源视图类型：`VideoCard`/`UserInfo`/`UserProfile`/`CollectFolder`/`PlayletCard`/`MusicCard`/`HotWord`… 全是 sealed record |
 | `QualityModels.cs` | 清晰度档位：`VideoQuality(Key,Label,Url,BitRate,Width,Height)` + `VideoQualitySet`。`VideoQuality.OriginalKey = "original"` 是**原画**（原始上传文件）那一档的固定键——它不在 `bit_rate[]` 里，由取数层插在 `Items` 最前 |

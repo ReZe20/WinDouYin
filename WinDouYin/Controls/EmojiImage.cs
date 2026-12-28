@@ -1,4 +1,4 @@
-using System.Net.Http;
+﻿using System.Net.Http;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
@@ -88,13 +88,22 @@ internal static class EmojiImage
 
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            Douyin.Feed.ApplyMediaHeaders(request);
-            request.Headers.TryAddWithoutValidation("Accept", "image/*");
-
-            using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
-            response.EnsureSuccessStatusCode();
-            byte[] webp = await response.Content.ReadAsByteArrayAsync();
+            byte[]? viaPlugin = await WinDouYin.Service.ResourceFetcher.TryGetBytesAsync(
+                WinDouYin.Contracts.ResourceKind.Image, url);
+            byte[] webp;
+            if (viaPlugin is not null)
+            {
+                webp = viaPlugin;
+            }
+            else
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                Douyin.Feed.ApplyMediaHeaders(request);
+                request.Headers.TryAddWithoutValidation("Accept", "image/*");
+                using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+                response.EnsureSuccessStatusCode();
+                webp = await response.Content.ReadAsByteArrayAsync();
+            }
 
             // webp→PNG 这一整段是 WIC 的解码 + 重编码（软件路径，纯 CPU）。调用方 await 回来的是 UI 线程的
             // 同步上下文，不另起一线程的话这枚表情的转码就整段压在 UI 那一拍上。

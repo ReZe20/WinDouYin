@@ -124,3 +124,10 @@ $env:WINDOUYIN_PLUGIN_DIRS = "C:\tmp\my-plugin"
   1. 重启测：重新构建插件到 `<程序目录>\plugins`（或直接重编宿主），关掉宿主再启动，会自动导入覆盖用户目录副本；
   2. 不重启热更：把插件打成 zip 或选插件文件夹安装（同 id 会先切空实现卸掉旧 ALC 再覆盖用户目录），再点卡片启用；
   3. 隔离测（不写用户目录）：设环境变量 `WINDOUYIN_PLUGIN_DIRS=<插件构建输出目录>` 启动宿主，优先级最高；测完删掉环境变量恢复用户安装。
+
+## 资源获取模式（IResourceService）
+
+- 插件可选实现 `IResourceService`：`ModeFor(kind)` 返回 `HostDirect`（宿主直连，默认）或 `PluginControlled`（宿主把请求交给 `OpenAsync` 消费流）。
+- 覆盖资源：`Image`（表情/贴图/作品图/封面）、`Sticker`（贴纸动图）、`Cover`、`PreviewSheet`（进度预览拼图）、`VideoStream`（Range 视频流）。
+- 宿主在 `ResourceFetcher` 统一路由；插件返回 null/抛异常自动回退宿主直连。
+- 当前 WinDouYin 插件默认 `HostDirect`；设环境变量 `WINDOUYIN_RESOURCE_MODE=plugin` 可切到插件控制做测试。

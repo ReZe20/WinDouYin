@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Security.Cryptography;
 using System.Text;
@@ -591,15 +591,20 @@ internal static class ImageDiskCache
     {
         try
         {
-            using HttpResponseMessage response = await Http
-                .GetAsync(url, HttpCompletionOption.ResponseHeadersRead)
-                .ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
+            byte[]? bytes = await WinDouYin.Service.ResourceFetcher.TryGetBytesAsync(
+                WinDouYin.Contracts.ResourceKind.Image, url).ConfigureAwait(false);
+            if (bytes is null)
             {
-                return;   // 4xx 多半是签名过期：不记 Missing，下次进来还会用新签名试一遍
-            }
+                using HttpResponseMessage response = await Http
+                    .GetAsync(url, HttpCompletionOption.ResponseHeadersRead)
+                    .ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
+                {
+                    return;   // 4xx 多半是签名过期：不记 Missing，下次进来还会用新签名试一遍
+                }
 
-            byte[] bytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+                bytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+            }
             if (bytes.Length == 0 || bytes.Length > MaxBytes)
             {
                 return;

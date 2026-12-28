@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
@@ -503,6 +503,13 @@ public sealed partial class MfStageControl
                 await gate.WaitAsync(ct).ConfigureAwait(false);
                 try
                 {
+                    byte[]? viaPlugin = await WinDouYin.Service.ResourceFetcher.TryGetBytesAsync(
+                        WinDouYin.Contracts.ResourceKind.PreviewSheet, url, ct).ConfigureAwait(false);
+                    if (viaPlugin is not null)
+                    {
+                        return viaPlugin;
+                    }
+
                     using var req = new HttpRequestMessage(HttpMethod.Get, url);
                     req.Headers.Referrer = new Uri("https://www.douyin.com/");
                     req.Headers.TryAddWithoutValidation("User-Agent",

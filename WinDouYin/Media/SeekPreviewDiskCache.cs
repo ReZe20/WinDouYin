@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http;
 using System.Text;
 using WinDouYin.Contracts;
@@ -233,6 +233,13 @@ internal static class SeekPreviewDiskCache
             await gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
+                byte[]? viaPlugin = await WinDouYin.Service.ResourceFetcher.TryGetBytesAsync(
+                    WinDouYin.Contracts.ResourceKind.PreviewSheet, url, ct).ConfigureAwait(false);
+                if (viaPlugin is not null)
+                {
+                    return viaPlugin;
+                }
+
                 using var req = new HttpRequestMessage(HttpMethod.Get, url);
                 req.Headers.Referrer = new Uri("https://www.douyin.com/");
                 req.Headers.TryAddWithoutValidation("User-Agent",

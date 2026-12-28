@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml.Media;
+﻿using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using System.Net.Http;
 using System.Runtime.InteropServices.WindowsRuntime;
@@ -148,19 +148,27 @@ internal static class BlurCover
 
     private static async Task<SoftwareBitmap?> DecodeAsync(string url, int width, bool blur)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        Douyin.Feed.ApplyMediaHeaders(request);
-        request.Headers.TryAddWithoutValidation("Accept", "image/*");
-
-        using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
-        if (!response.IsSuccessStatusCode)
+        byte[] bytes;
+        byte[]? viaPlugin = await WinDouYin.Service.ResourceFetcher.TryGetBytesAsync(
+            WinDouYin.Contracts.ResourceKind.Cover, url);
+        if (viaPlugin is not null)
         {
-            System.Diagnostics.Debug.WriteLine("[BlurCover] HTTP " + (int)response.StatusCode + " · " + url);
+            bytes = viaPlugin;
         }
+        else
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            Douyin.Feed.ApplyMediaHeaders(request);
+            request.Headers.TryAddWithoutValidation("Accept", "image/*");
+            using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+            if (!response.IsSuccessStatusCode)
+            {
+                System.Diagnostics.Debug.WriteLine("[BlurCover] HTTP " + (int)response.StatusCode + " · " + url);
+            }
 
-        response.EnsureSuccessStatusCode();
-
-        byte[] bytes = await response.Content.ReadAsByteArrayAsync();
+            response.EnsureSuccessStatusCode();
+            bytes = await response.Content.ReadAsByteArrayAsync();
+        }
         using var random = new InMemoryRandomAccessStream();
         await random.WriteAsync(bytes.AsBuffer());
         random.Seek(0);

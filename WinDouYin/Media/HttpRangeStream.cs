@@ -1,4 +1,4 @@
-using WinDouYin.Contracts;
+﻿using WinDouYin.Contracts;
 using WinDouYin.Memory;
 using WinDouYin.Service;
 using System.Net;
@@ -303,10 +303,7 @@ internal sealed partial class HttpRangeStream : Stream
         bool created = false;
         try
         {
-            using var request = NewRequest(url, null, null);
-            using HttpResponseMessage response = await Http
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
-                .ConfigureAwait(false);
+            using HttpResponseMessage response = await SendAsync(url, null, null, ct).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
 
             // 总长只有服务端肯给才有（Content-Length）；不给就报 0，界面那格退成不确定进度条。
@@ -356,12 +353,9 @@ internal sealed partial class HttpRangeStream : Stream
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".mp4");
 
-        using var request = NewRequest(url, null, null);
         using var idle = new CancellationTokenSource();
         idle.CancelAfter(IdleTimeoutMs);
-        using HttpResponseMessage response = await Http
-            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, idle.Token)
-            .ConfigureAwait(false);
+        using HttpResponseMessage response = await SendAsync(url, null, null, idle.Token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 
         await using (Stream body = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false))
@@ -611,10 +605,8 @@ internal sealed partial class HttpRangeStream : Stream
             }
         }
 
-        using HttpResponseMessage response = await Http.SendAsync(
-            NewRequest(_url, blockStart, blockStart + MediaCache.BlockSize - 1),
-            HttpCompletionOption.ResponseHeadersRead,
-            budget.Token).ConfigureAwait(false);
+        using HttpResponseMessage response = await SendAsync(
+            _url, blockStart, blockStart + MediaCache.BlockSize - 1, budget.Token).ConfigureAwait(false);
 
         response.EnsureSuccessStatusCode();
 
@@ -690,10 +682,7 @@ internal sealed partial class HttpRangeStream : Stream
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(outer);
         idle.CancelAfter(IdleTimeoutMs);
 
-        using HttpResponseMessage response = await Http.SendAsync(
-            NewRequest(_url, from, to),
-            HttpCompletionOption.ResponseHeadersRead,
-            idle.Token).ConfigureAwait(false);
+        using HttpResponseMessage response = await SendAsync(_url, from, to, idle.Token).ConfigureAwait(false);
 
         response.EnsureSuccessStatusCode();
         if (response.StatusCode != HttpStatusCode.PartialContent)
@@ -859,10 +848,8 @@ internal sealed partial class HttpRangeStream : Stream
                 return true;
             }
 
-            using HttpResponseMessage response = await Http.SendAsync(
-                NewRequest(_url, blockStart, blockStart + MediaCache.BlockSize - 1),
-                HttpCompletionOption.ResponseHeadersRead,
-                ct).ConfigureAwait(false);
+            using HttpResponseMessage response = await SendAsync(
+                _url, blockStart, blockStart + MediaCache.BlockSize - 1, ct).ConfigureAwait(false);
 
             if (response.StatusCode != HttpStatusCode.PartialContent)
             {
@@ -1008,6 +995,37 @@ internal sealed partial class HttpRangeStream : Stream
         }
 
         throw failure!;
+    }
+
+    /// <summary>资源获取按插件模式走时，用插件 OpenAsync 的流拼一个等价响应；否则宿主直连。</summary>
+    private static async Task<HttpResponseMessage> SendAsync(string url, long? from, long? to, CancellationToken ct)
+    {
+        WinDouYin.Contracts.ResourceResponse? viaPlugin = await WinDouYin.Service.ResourceFetcher.TryOpenAsync(
+            WinDouYin.Contracts.ResourceKind.VideoStream, url, from, to, ct).ConfigureAwait(false);
+        if (viaPlugin?.Content is not null)
+        {
+            var content = new StreamContent(viaPlugin.Content);
+            var response = new HttpResponseMessage(
+                from.HasValue || to.HasValue ? HttpStatusCode.PartialContent : HttpStatusCode.OK)
+            {
+                Content = content,
+            };
+            if (viaPlugin.TotalLength is long total)
+            {
+                long start = from ?? 0;
+                long end = Math.Min(to ?? (total - 1), total - 1);
+                content.Headers.ContentRange = new System.Net.Http.Headers.ContentRangeHeaderValue(start, end, total);
+                content.Headers.ContentLength = Math.Max(0, end - start + 1);
+            }
+            else if (viaPlugin.ContentLength is long len)
+            {
+                content.Headers.ContentLength = len;
+            }
+
+            return response;
+        }
+
+        return await Http.SendAsync(NewRequest(url, from, to), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
     }
 
     private static HttpRequestMessage NewRequest(string url, long? from, long? to)

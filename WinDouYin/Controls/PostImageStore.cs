@@ -1,4 +1,4 @@
-#if !HAS_UNO
+﻿#if !HAS_UNO
 using System.Net.Http;
 using WinDouYin.Contracts;
 using WinDouYin.Memory;
@@ -107,6 +107,13 @@ internal static class PostImageStore
     {
         try
         {
+            byte[]? viaPlugin = await WinDouYin.Service.ResourceFetcher.TryGetBytesAsync(
+                WinDouYin.Contracts.ResourceKind.Image, url).ConfigureAwait(false);
+            if (viaPlugin is not null)
+            {
+                return viaPlugin;
+            }
+
             using HttpRequestMessage request = new(HttpMethod.Get, url);
             Douyin.Feed.ApplyMediaHeaders(request);
             using HttpResponseMessage response = await Http

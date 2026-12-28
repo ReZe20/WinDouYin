@@ -1,4 +1,4 @@
-using System.Net.Http;
+﻿using System.Net.Http;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -543,12 +543,22 @@ public sealed partial class AnimatedSticker : Grid
             }
         }
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        Douyin.Feed.ApplyMediaHeaders(request);
-        using HttpResponseMessage response = await Http.SendAsync(
-            request, HttpCompletionOption.ResponseHeadersRead, cancellation).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        byte[] bytes = await response.Content.ReadAsByteArrayAsync(cancellation).ConfigureAwait(false);
+        byte[] bytes;
+        byte[]? viaPlugin = await WinDouYin.Service.ResourceFetcher.TryGetBytesAsync(
+            WinDouYin.Contracts.ResourceKind.Sticker, url, cancellation).ConfigureAwait(false);
+        if (viaPlugin is not null)
+        {
+            bytes = viaPlugin;
+        }
+        else
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            Douyin.Feed.ApplyMediaHeaders(request);
+            using HttpResponseMessage response = await Http.SendAsync(
+                request, HttpCompletionOption.ResponseHeadersRead, cancellation).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            bytes = await response.Content.ReadAsByteArrayAsync(cancellation).ConfigureAwait(false);
+        }
         cancellation.ThrowIfCancellationRequested();
         if (bytes.Length > MaxEntryBytes)
         {

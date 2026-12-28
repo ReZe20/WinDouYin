@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -123,6 +123,14 @@ internal static class MediaProbe
 
         try
         {
+            WinDouYin.Contracts.ResourceResponse? viaPlugin = await WinDouYin.Service.ResourceFetcher.TryOpenAsync(
+                WinDouYin.Contracts.ResourceKind.VideoStream, url, 0, 0, ct).ConfigureAwait(false);
+            if (viaPlugin is not null)
+            {
+                await using Stream pluginStream = viaPlugin.Content;
+                return viaPlugin.TotalLength ?? viaPlugin.ContentLength ?? 0;
+            }
+
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
             Douyin.Feed.ApplyMediaHeaders(request);
             request.Headers.Range = new RangeHeaderValue(0, 0);
@@ -152,6 +160,26 @@ internal static class MediaProbe
 
     private static async Task<Slice?> FetchAsync(string url, long from, int count, CancellationToken ct)
     {
+        WinDouYin.Contracts.ResourceResponse? viaPlugin = await WinDouYin.Service.ResourceFetcher.TryOpenAsync(
+            WinDouYin.Contracts.ResourceKind.VideoStream, url, from, from + count - 1, ct).ConfigureAwait(false);
+        if (viaPlugin?.Content is not null)
+        {
+            long totalVia = viaPlugin.TotalLength ?? -1;
+            await using Stream pluginBody = viaPlugin.Content;
+            byte[] pluginBuffer = new byte[count];
+            int pluginRead = 0;
+            while (pluginRead < count)
+            {
+                int n = await pluginBody.ReadAsync(pluginBuffer.AsMemory(pluginRead, count - pluginRead), ct).ConfigureAwait(false);
+                if (n <= 0)
+                {
+                    break;
+                }
+                pluginRead += n;
+            }
+            return new Slice(pluginRead == count ? pluginBuffer : pluginBuffer[..pluginRead], totalVia);
+        }
+
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         Douyin.Feed.ApplyMediaHeaders(request);
         request.Headers.Range = new RangeHeaderValue(from, from + count - 1);
