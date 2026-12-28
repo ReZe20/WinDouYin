@@ -22,7 +22,7 @@ plugins/
   "name": "WinDouYin",
   "version": "1.0.0",
   "author": "ReZe20",
-  "description": "抖音服务器取数：报文解析、会话罐、三套签名与写链路。",
+  "description": "提供视频、账号和消息服务。",
   "assembly": "WinDouYin.Douyin.dll",
   "entryType": "WinDouYin.DouyinBackendPlugin",
   "icon": "icon.png"

@@ -412,6 +412,14 @@ internal sealed partial class OnboardingView : UserControl
         }
     }
 
+    private async void OnDeletePluginClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string id })
+        {
+            await VM.UninstallBackendAsync(id);
+        }
+    }
+
     private async void OnActivateInstalledPluginClick(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: string id })

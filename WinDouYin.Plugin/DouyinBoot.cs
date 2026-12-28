@@ -63,4 +63,8 @@ public static class DouyinBoot
     /// </summary>
     public static Task<BackendPluginStatus> SwitchBackendAsync(string pluginId, CancellationToken ct = default) =>
         PluginHost.SwitchBackendAsync(pluginId, ct);
+
+    /// <summary>删除一个已安装的内容插件（生效中的先切空实现）；失败抛 InvalidOperationException。</summary>
+    public static Task UninstallPluginAsync(string pluginId, CancellationToken ct = default) =>
+        PluginHost.UninstallPluginAsync(pluginId, ct);
 }

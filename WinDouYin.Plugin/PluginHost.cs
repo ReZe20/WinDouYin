@@ -24,7 +24,8 @@ public sealed record BackendPluginCandidate(
     string Name,
     string Version,
     string Dir,
-    string IconPath = "")
+    string IconPath = "",
+    string Description = "")
 {
     public string Label => Name;
 }
@@ -107,6 +108,11 @@ public static class PluginHost
                 if (!TryReadManifest(dir, out PluginManifest? manifest, out _) || manifest is null)
                 {
                     continue;
+                }
+
+                if (File.Exists(Path.Combine(userRoot, ".removed", manifest.Id)))
+                {
+                    continue;   // 用户删过这个随包自带插件，别再导回来
                 }
 
                 string target = Path.Combine(userRoot, manifest.Id);
@@ -236,7 +242,8 @@ public static class PluginHost
                 string.IsNullOrWhiteSpace(p.Manifest.Name) ? p.Manifest.Id : p.Manifest.Name,
                 p.Manifest.Version ?? "",
                 p.Dir,
-                ResolveIconPath(p)))
+                ResolveIconPath(p),
+                p.Manifest.Description ?? ""))
             .ToList();
     }
 
@@ -580,6 +587,19 @@ public static class PluginHost
 
             string root = string.IsNullOrWhiteSpace(installRoot) ? UserPluginRoot : Path.GetFullPath(installRoot);
             string target = Path.Combine(root, manifest.Id);
+            try
+            {
+                string tomb = Path.Combine(root, ".removed", manifest.Id);
+                if (File.Exists(tomb))
+                {
+                    File.Delete(tomb);
+                }
+            }
+            catch
+            {
+                // 清墓碑失败不影响安装
+            }
+
             if (!PathsEqual(dir, target))
             {
                 try
@@ -625,6 +645,106 @@ public static class PluginHost
                     // 临时目录清不掉不影响安装结果
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// 删除插件：当前生效的先切空实现卸掉 ALC 并等 GC 放锁，再删用户插件目录里的副本；
+    /// 程序目录 plugins 里同 id 的自带副本写 .removed 墓碑（下次启动不再导入）；
+    /// 只存在于环境变量测试目录的插件不在这里删（报人话错误）。
+    /// </summary>
+    public static async Task UninstallPluginAsync(string pluginId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(pluginId))
+        {
+            throw new InvalidOperationException("没有指定要删除的插件。");
+        }
+
+        string id = pluginId.Trim();
+        if (Status is { FromPlugin: true } active
+            && string.Equals(active.PluginId, id, StringComparison.OrdinalIgnoreCase))
+        {
+            await SwitchBackendAsync(StubId, ct).ConfigureAwait(false);
+            for (int i = 0; i < 3; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+        }
+
+        string userRoot = UserPluginRoot;
+        string? userDir = null;
+        bool removedAny = false;
+        if (Directory.Exists(userRoot))
+        {
+            foreach (string dir in Directory.GetDirectories(userRoot))
+            {
+                if (TryReadManifest(dir, out PluginManifest? m, out _)
+                    && m is not null
+                    && string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase))
+                {
+                    userDir = dir;
+                    break;
+                }
+            }
+
+            if (userDir is null)
+            {
+                string fallback = Path.Combine(userRoot, id);
+                if (Directory.Exists(fallback))
+                {
+                    userDir = fallback;
+                }
+            }
+        }
+
+        if (userDir is not null)
+        {
+            try
+            {
+                Directory.Delete(userDir, recursive: true);
+                removedAny = true;
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException("删除插件文件失败：" + ex.Message);
+            }
+        }
+
+        bool hasBundled = false;
+        try
+        {
+            string bundledRoot = Path.Combine(AppContext.BaseDirectory, "plugins");
+            if (Directory.Exists(bundledRoot))
+            {
+                foreach (string dir in Directory.GetDirectories(bundledRoot))
+                {
+                    if (TryReadManifest(dir, out PluginManifest? m, out _)
+                        && m is not null
+                        && string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasBundled = true;
+                        break;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // 列出程序目录失败按没有自带副本处理
+        }
+
+        if (hasBundled)
+        {
+            string tomb = Path.Combine(userRoot, ".removed", id);
+            Directory.CreateDirectory(Path.GetDirectoryName(tomb)!);
+            File.WriteAllText(tomb, "removed");
+            removedAny = true;
+        }
+
+        if (!removedAny)
+        {
+            throw new InvalidOperationException("这个插件不在用户插件目录（可能是环境变量测试目录），请直接删测试目录里的文件。");
         }
     }
 

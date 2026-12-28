@@ -25,12 +25,12 @@ public sealed class BackendPluginChoice
     public string VersionLabel => string.IsNullOrWhiteSpace(Version) ? "" : "v" + Version;
 
     /// <summary>向导卡片说明（宿主写的人话，不直接透出插件 manifest 描述）。</summary>
-    public string Description { get; set; } = "启用后由这个插件提供视频、账号和消息。";
+    public string Description { get; set; } = "该插件没有介绍。";
 
     /// <summary>当前正在使用这枚插件。</summary>
     public bool IsActive { get; set; }
 
-    public string StateText => IsActive ? "当前正在使用" : "点击启用";
+    public string StateText => IsActive ? "当前正在使用" : "已安装";
 
     /// <summary>插件自带图标（plugin.json 的 icon 指向的图片）；空就用宿主占位图标。</summary>
     public string IconPath { get; set; } = "";
@@ -60,6 +60,7 @@ public sealed class BackendPluginChoice
                 Name = candidate.Name,
                 Version = candidate.Version,
                 IconPath = candidate.IconPath,
+                Description = string.IsNullOrWhiteSpace(candidate.Description) ? "该插件没有介绍。" : candidate.Description,
                 IsActive = string.Equals(candidate.Id, activeId, StringComparison.OrdinalIgnoreCase),
             });
         }

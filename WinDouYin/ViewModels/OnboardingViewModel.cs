@@ -193,7 +193,7 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
     public ObservableCollection<LoginPluginItem> LoginPlugins { get; } = [];
 
     /// <summary>点了某枚插件的「添加账号」后，登录面板才出现。</summary>
-    public bool LoginFlowActive => IsLogin && _loginRequested && !_login.IsLoggedIn;
+    public bool LoginFlowActive => IsLogin && _loginRequested;
 
     public Visibility LoginFlowVisibility => ToVisibility(LoginFlowActive);
 
@@ -450,6 +450,35 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>删除一个已安装的内容插件（生效中的先切空实现）。</summary>
+    public async Task UninstallBackendAsync(string pluginId)
+    {
+        if (_backendBusy || string.IsNullOrWhiteSpace(pluginId))
+        {
+            return;
+        }
+
+        _backendBusy = true;
+        _backendError = null;
+        RaiseBackendProperties();
+        try
+        {
+            await DouyinBoot.UninstallPluginAsync(pluginId);
+        }
+        catch (Exception ex)
+        {
+            _backendError = ex.Message;
+            App.Log("向导：删除内容插件失败 · " + ex.Message);
+        }
+        finally
+        {
+            _backendBusy = false;
+            ReloadInstalledPlugins();
+            RefreshLoginPlugins();
+            RaiseBackendProperties();
+        }
+    }
+
     /// <summary>启用某个已安装的内容插件（空实现时从列表一键切过去）。</summary>
     public async Task ActivateBackendAsync(string pluginId)
     {
@@ -516,13 +545,9 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
             if (_login.IsLoggedIn)
             {
                 RememberActiveAvatar();
-                _loginRequested = false;
-            }
-            else
-            {
-                _loginRequested = true;
             }
 
+            _loginRequested = true;
             OnPropertyChanged(nameof(LoginFlowActive));
             OnPropertyChanged(nameof(LoginFlowVisibility));
             RefreshLoginPlugins();
@@ -807,6 +832,13 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
         if (e.PropertyName == nameof(LoginViewModel.Avatar))
         {
             _accountPage.Avatar = _login.Avatar;
+            if (_loginRequested)
+            {
+                _loginRequested = false;
+                OnPropertyChanged(nameof(LoginFlowActive));
+                OnPropertyChanged(nameof(LoginFlowVisibility));
+                RefreshLoginPlugins();
+            }
         }
 
         if (e.PropertyName == nameof(LoginViewModel.IsLoggedIn))

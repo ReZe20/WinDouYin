@@ -240,11 +240,7 @@
                                 <ItemsRepeater ItemsSource="{x:Bind VM.InstalledBackendPlugins, Mode=OneWay}">
                                     <ItemsRepeater.ItemTemplate>
                                         <DataTemplate x:DataType="models:BackendPluginChoice">
-                                            <ToggleButton Style="{StaticResource PresetToggleStyle}"
-                                                          Margin="0,0,0,8"
-                                                          IsChecked="{x:Bind IsActive, Mode=OneWay}"
-                                                          Tag="{x:Bind Id}"
-                                                          Click="OnActivateInstalledPluginClick">
+                                            <Border Style="{StaticResource OnboardingCardStyle}" Margin="0,0,0,8">
                                                 <Grid ColumnSpacing="12">
                                                     <Grid.RowDefinitions>
                                                         <RowDefinition Height="Auto" />
@@ -274,22 +270,30 @@
                                                                Text="{x:Bind Name}"
                                                                VerticalAlignment="Center"
                                                                Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                                    <TextBlock Grid.Column="2"
-                                                               Text="{x:Bind VersionLabel}"
-                                                               VerticalAlignment="Center"
-                                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                     <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2"
                                                                Margin="0,3,0,5"
                                                                Text="{x:Bind Description}"
                                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                                TextWrapping="Wrap" />
-                                                    <TextBlock Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2"
+                                                    <TextBlock Grid.Row="2" Grid.Column="1"
                                                                Text="{x:Bind StateText}"
+                                                               VerticalAlignment="Center"
                                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                    <StackPanel Grid.Column="2" Grid.RowSpan="3"
+                                                                Spacing="4"
+                                                                VerticalAlignment="Center">
+                                                        <TextBlock Text="{x:Bind VersionLabel}"
+                                                                   HorizontalAlignment="Right"
+                                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                        <Button Content="删除"
+                                                                HorizontalAlignment="Right"
+                                                                Tag="{x:Bind Id}"
+                                                                Click="OnDeletePluginClick" />
+                                                    </StackPanel>
                                                 </Grid>
-                                            </ToggleButton>
+                                            </Border>
                                         </DataTemplate>
                                     </ItemsRepeater.ItemTemplate>
                                 </ItemsRepeater>
@@ -708,17 +712,27 @@
                                                                    Style="{StaticResource CaptionTextBlockStyle}"
                                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                     </StackPanel>
-                                                    <Button Grid.Column="2"
-                                                            Content="添加账号"
-                                                            Visibility="{x:Bind ButtonVisibility, Mode=OneWay}"
-                                                            Tag="{x:Bind Id}"
-                                                            Click="OnAddAccountClick" />
-                                                    <PersonPicture Grid.Column="2"
-                                                                   Width="36" Height="36"
-                                                                   VerticalAlignment="Center"
-                                                                   DisplayName="{x:Bind Nickname, Mode=OneWay}"
-                                                                   ProfilePicture="{x:Bind Avatar, Mode=OneWay}"
-                                                                   Visibility="{x:Bind AvatarVisibility, Mode=OneWay}" />
+                                                    <StackPanel Grid.Column="2"
+                                                                Orientation="Horizontal"
+                                                                Spacing="6"
+                                                                VerticalAlignment="Center">
+                                                        <Button Content="添加账号"
+                                                                Visibility="{x:Bind ButtonVisibility, Mode=OneWay}"
+                                                                Tag="{x:Bind Id}"
+                                                                Click="OnAddAccountClick" />
+                                                        <PersonPicture Width="36" Height="36"
+                                                                       VerticalAlignment="Center"
+                                                                       DisplayName="{x:Bind Nickname, Mode=OneWay}"
+                                                                       ProfilePicture="{x:Bind Avatar, Mode=OneWay}"
+                                                                       Visibility="{x:Bind AvatarVisibility, Mode=OneWay}" />
+                                                        <Button Visibility="{x:Bind AvatarVisibility, Mode=OneWay}"
+                                                                Tag="{x:Bind Id}"
+                                                                Click="OnAddAccountClick"
+                                                                ToolTipService.ToolTip="添加账号"
+                                                                Padding="6,4">
+                                                            <FontIcon Glyph="&#xE710;" FontSize="14" />
+                                                        </Button>
+                                                    </StackPanel>
                                                 </Grid>
                                             </Border>
                                         </DataTemplate>
