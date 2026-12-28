@@ -237,12 +237,6 @@
 
                             <StackPanel Spacing="8"
                                         Visibility="{x:Bind VM.BackendInstalledListVisibility, Mode=OneWay}">
-                                <TextBlock Text="选择要使用的内容插件"
-                                           Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="点选卡片即可启用，不用重启；也可以继续安装新的插件包。"
-                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                           TextWrapping="Wrap" />
                                 <ItemsRepeater ItemsSource="{x:Bind VM.InstalledBackendPlugins, Mode=OneWay}">
                                     <ItemsRepeater.ItemTemplate>
                                         <DataTemplate x:DataType="models:BackendPluginChoice">
