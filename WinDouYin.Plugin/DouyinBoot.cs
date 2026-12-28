@@ -1,4 +1,4 @@
-using WinDouYin.Contracts;
+﻿using WinDouYin.Contracts;
 
 namespace WinDouYin;
 
@@ -33,6 +33,8 @@ public static class DouyinBoot
             return;
         }
 
+        // 随程序自带的插件（<程序目录>\plugins）先导入到唯一安装位置（用户插件目录），再扫描加载
+        PluginHost.ImportBundledPlugins();
         IDouyinFeed? feed = PluginHost.CreateBackendFeed();
         Douyin.Attach(feed ?? new StubFeed());
     }

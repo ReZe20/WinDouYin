@@ -323,7 +323,7 @@
                                                 Click="OnPickPluginFolderClick"
                                                 IsEnabled="{x:Bind VM.BackendInstallEnabled, Mode=OneWay}" />
                                     </StackPanel>
-                                    <HyperlinkButton Content="打开插件位置"
+                                    <HyperlinkButton Content="打开插件目录"
                                                      Click="OnOpenPluginFolderClick"
                                                      HorizontalAlignment="Center" />
                                 </StackPanel>

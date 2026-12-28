@@ -85,6 +85,101 @@ public static class PluginHost
     }
 
     /// <summary>插件扫描目录（顺序即优先级）。重复路径只留第一次出现的那条。</summary>
+    /// <summary>
+    /// 程序自带的 &lt;程序目录&gt;\plugins\* 是分发载体，启动时导入到用户插件目录（唯一安装位置）。
+    /// 目标不存在、或源 plugin.json / dll 更新（按修改时间）时覆盖；导入失败不挡启动。
+    /// </summary>
+    public static IReadOnlyList<string> ImportBundledPlugins()
+    {
+        var imported = new List<string>();
+        try
+        {
+            string bundledRoot = Path.Combine(AppContext.BaseDirectory, "plugins");
+            if (!Directory.Exists(bundledRoot))
+            {
+                return imported;
+            }
+
+            string userRoot = UserPluginRoot;
+            Directory.CreateDirectory(userRoot);
+            foreach (string dir in Directory.GetDirectories(bundledRoot))
+            {
+                if (!TryReadManifest(dir, out PluginManifest? manifest, out _) || manifest is null)
+                {
+                    continue;
+                }
+
+                string target = Path.Combine(userRoot, manifest.Id);
+                if (PathsEqual(dir, target) || !NeedsBundledImport(dir, target))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    if (Directory.Exists(target))
+                    {
+                        Directory.Delete(target, recursive: true);
+                    }
+
+                    CopyDirectory(dir, target);
+                    imported.Add(manifest.Id);
+                }
+                catch
+                {
+                    // 单个插件导入失败不挡启动
+                }
+            }
+        }
+        catch
+        {
+            // 目录异常不挡启动
+        }
+
+        return imported;
+    }
+
+    private static bool NeedsBundledImport(string sourceDir, string targetDir)
+    {
+        if (!Directory.Exists(targetDir))
+        {
+            return true;
+        }
+
+        try
+        {
+            DateTime srcTime = File.GetLastWriteTimeUtc(Path.Combine(sourceDir, ManifestFileName));
+            DateTime dstTime = File.Exists(Path.Combine(targetDir, ManifestFileName))
+                ? File.GetLastWriteTimeUtc(Path.Combine(targetDir, ManifestFileName))
+                : DateTime.MinValue;
+            srcTime = MaxVersionFileTime(sourceDir, srcTime);
+            dstTime = MaxVersionFileTime(targetDir, dstTime);
+            return srcTime > dstTime;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static DateTime MaxVersionFileTime(string dir, DateTime seed)
+    {
+        DateTime max = seed;
+        foreach (string file in Directory.GetFiles(dir))
+        {
+            if (file.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            {
+                DateTime t = File.GetLastWriteTimeUtc(file);
+                if (t > max)
+                {
+                    max = t;
+                }
+            }
+        }
+
+        return max;
+    }
+
     public static IReadOnlyList<string> SearchRoots()
     {
         var roots = new List<string>();
