@@ -196,6 +196,7 @@ internal sealed class LoginHelperServer : IAsyncDisposable
             object? result = op switch
             {
                 "ping" => "pong",
+                "setDataRoot" => SetDataRoot(root),
                 "mint" => await MintAsync(root).ConfigureAwait(false),
                 "guard.capture" => await GuardCaptureAsync(root).ConfigureAwait(false),
                 "guard.issueCert" => await GuardIssueCertAsync(root).ConfigureAwait(false),
@@ -215,6 +216,19 @@ internal sealed class LoginHelperServer : IAsyncDisposable
             return "{\"id\":" + id + ",\"ok\":false,\"error\":"
                 + JsonSerializer.Serialize(ex.Message, JsonOptions) + "}";
         }
+    }
+
+    /// <summary>把助手内取数层/guard 材料的数据根切到调用方插件的隔离目录（guard-materials.json 落在那里）。</summary>
+    private object SetDataRoot(JsonElement root)
+    {
+        string dir = root.TryGetProperty("dataRoot", out JsonElement d) ? d.GetString() ?? "" : "";
+        if (dir.Length > 0)
+        {
+            AppPaths.SetDataRoot(dir);
+            Log("dataRoot=" + dir);
+        }
+
+        return new { ok = true, dataRoot = AppPaths.DataRoot };
     }
 
     private async Task<object> MintAsync(JsonElement root)
