@@ -37,6 +37,15 @@ internal sealed class LoginHelperServer : IAsyncDisposable
     private TcpListener? _listener;
     private string _token = "";
 
+    /// <summary>多久没有任何请求就自己退出（无界面登录助手不该常驻）。</summary>
+    private const int IdleTimeoutMs = 180_000;
+
+    /// <summary>收到 <c>guard.release</c>（登录收尾关掉隐藏页）后多久退出——留一点余量给登录后可能紧跟的 guard.capture。</summary>
+    private const int DrainAfterReleaseMs = 20_000;
+
+    private long _lastActivityMs = Environment.TickCount64;
+    private bool _releaseSeen;
+
     private LoginHelperServer(MintJar mint, DispatcherQueue queue)
     {
         _mint = mint;
@@ -91,6 +100,19 @@ internal sealed class LoginHelperServer : IAsyncDisposable
         {
             // 正常退出
         }
+
+        // 空闲退出：关掉隐藏窗口并结束消息循环，别把 --login-helper 进程留在后台
+        await server.DisposeAsync().ConfigureAwait(false);
+        try
+        {
+            window.Close();
+        }
+        catch
+        {
+            // 关窗失败就直接退
+        }
+
+        Microsoft.UI.Xaml.Application.Current?.Exit();
     }
 
     private async Task<bool> StartAsync()
@@ -109,9 +131,52 @@ internal sealed class LoginHelperServer : IAsyncDisposable
         _token = Guid.NewGuid().ToString("N");
         WriteEndpoint(port, _token);
         Log($"listening 127.0.0.1:{port}");
+        Touch();
         _ = Task.Run(AcceptLoopAsync);
+        _ = Task.Run(IdleWatchAsync);
         await Task.CompletedTask.ConfigureAwait(false);
         return true;
+    }
+
+    private void Touch() => Interlocked.Exchange(ref _lastActivityMs, Environment.TickCount64);
+
+    /// <summary>
+    /// 空闲退出看门狗：收到过 guard.release（登录收尾）后 DrainAfterReleaseMs 没有新请求就退；
+    /// 否则 IdleTimeoutMs 没有请求就退。助手不是常驻服务，用完即走。
+    /// </summary>
+    private async Task IdleWatchAsync()
+    {
+        while (!_cts.IsCancellationRequested)
+        {
+            await Task.Delay(2000).ConfigureAwait(false);
+            long idleMs = Environment.TickCount64 - Interlocked.Read(ref _lastActivityMs);
+            bool due = (_releaseSeen && idleMs >= DrainAfterReleaseMs) || idleMs >= IdleTimeoutMs;
+            if (!due)
+            {
+                continue;
+            }
+
+            Log((_releaseSeen ? "登录收尾后空闲 " : "空闲 ") + (idleMs / 1000) + "s，助手退出");
+            try
+            {
+                await OnUiAsync(() => { _mint.Dispose(); return true; }).ConfigureAwait(false);
+            }
+            catch
+            {
+                // 关页失败不影响退出
+            }
+
+            _cts.Cancel();
+            return;
+        }
+    }
+
+    private async Task<object> ReleaseAndMarkAsync()
+    {
+        bool ok = await OnUiAsync(() => { _mint.ReleaseLoginPage(); return true; }).ConfigureAwait(false);
+        _releaseSeen = true;
+        Touch();
+        return ok;
     }
 
     private async Task AcceptLoopAsync()
@@ -203,6 +268,7 @@ internal sealed class LoginHelperServer : IAsyncDisposable
             }
 
             string op = root.TryGetProperty("op", out JsonElement opEl) ? opEl.GetString() ?? "" : "";
+            Touch();
             object? result = op switch
             {
                 "ping" => "pong",
@@ -211,7 +277,7 @@ internal sealed class LoginHelperServer : IAsyncDisposable
                 "guard.capture" => await GuardCaptureAsync(root).ConfigureAwait(false),
                 "guard.issueCert" => await GuardIssueCertAsync(root).ConfigureAwait(false),
                 "guard.accept" => await GuardAcceptAsync(root).ConfigureAwait(false),
-                "guard.release" => await OnUiAsync(() => { _mint.ReleaseLoginPage(); return true; }).ConfigureAwait(false),
+                "guard.release" => await ReleaseAndMarkAsync().ConfigureAwait(false),
                 "guard.reset" => await OnUiAsync(() => { _mint.ResetLoginGuard(); return true; }).ConfigureAwait(false),
                 "guard.invalidate" => await OnUiAsync(() => { _mint.Invalidate(); return true; }).ConfigureAwait(false),
                 "weblogin" => new WebLoginResult(false, "无界面登录助手暂不支持网页登录，请用扫码登录或打开桌面端", []),
@@ -379,7 +445,6 @@ internal sealed class LoginHelperServer : IAsyncDisposable
             // 忽略
         }
 
-        _mutex?.ReleaseMutex();
         _mutex?.Dispose();
         _mutex = null;
         await Task.CompletedTask.ConfigureAwait(false);
