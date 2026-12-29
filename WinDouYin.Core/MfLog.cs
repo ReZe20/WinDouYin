@@ -16,7 +16,7 @@
 public static class MfLog
 {
     private static readonly object Gate = new();
-    private static readonly string FilePath = AppPaths.Combine("mf.log");
+    private static string FilePath => AppPaths.Combine("mf.log");
 
     /// <summary>一直开着的写入器。</summary>
     private static System.IO.StreamWriter? _writer;

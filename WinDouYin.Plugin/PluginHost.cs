@@ -89,6 +89,69 @@ public static class PluginHost
         }
     }
 
+    /// <summary>宿主数据根（%LOCALAPPDATA%\WinDouYin）；老单插件时代所有数据都住这儿。</summary>
+    public static string LegacyDataRoot
+    {
+        get
+        {
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return Path.Combine(local, "WinDouYin");
+        }
+    }
+
+    /// <summary>
+    /// 每个插件自己的隔离数据目录：<c>%LOCALAPPDATA%\WinDouYin\plugins-data\&lt;pluginId&gt;</c>。
+    /// GUI 与无 GUI 后端共用同一份（同一插件的账号/会话/guard 材料只有一份）。
+    /// </summary>
+    public static string PluginDataRoot(string pluginId) =>
+        Path.Combine(LegacyDataRoot, "plugins-data", pluginId);
+
+    /// <summary>
+    /// 首次按插件切隔离目录时，把老的单插件数据（白名单：会话罐/账号/签名材料/IM 库）复制过去；
+    /// 目标已有会话罐就不再迁（说明已经落过档，别拿旧数据盖新的）。
+    /// </summary>
+    public static void MigrateLegacyData(string legacyRoot, string targetRoot)
+    {
+        try
+        {
+            if (string.Equals(Path.GetFullPath(legacyRoot), Path.GetFullPath(targetRoot), StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (File.Exists(Path.Combine(targetRoot, "session.cookies.json")))
+            {
+                return;
+            }
+
+            Directory.CreateDirectory(targetRoot);
+            foreach (string file in Directory.EnumerateFiles(legacyRoot))
+            {
+                string name = Path.GetFileName(file);
+                bool wanted = name is "session.cookies.json" or "accounts.json" or "guard-materials.json"
+                    or "ticket-guard.json" or "ticket-guard-server-cert.pem" or "abogus-profile.json"
+                    or "im-db.key" or "anon.empty.json" or "emoji_catalog.tsv"
+                    || name.EndsWith(".db", StringComparison.OrdinalIgnoreCase)
+                    || name.EndsWith(".sqlite", StringComparison.OrdinalIgnoreCase)
+                    || name.StartsWith("im-", StringComparison.OrdinalIgnoreCase);
+                if (!wanted)
+                {
+                    continue;
+                }
+
+                string dest = Path.Combine(targetRoot, name);
+                if (!File.Exists(dest))
+                {
+                    File.Copy(file, dest, overwrite: false);
+                }
+            }
+        }
+        catch
+        {
+            // 迁移失败不挡加载（下次再迁）
+        }
+    }
+
     /// <summary>插件扫描目录（顺序即优先级）。重复路径只留第一次出现的那条。</summary>
     /// <summary>
     /// 程序自带的 &lt;程序目录&gt;\plugins\* 是分发载体，启动时导入到用户插件目录（唯一安装位置）。

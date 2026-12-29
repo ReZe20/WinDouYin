@@ -295,7 +295,7 @@
                     Text="手机刷脸验证" />
                 <TextBlock
                     HorizontalAlignment="Center"
-                    Text="为保护账号安全，请使用已登录该账号的「抖音APP」扫码验证身份。"
+                    Text="为保护账号安全，请使用已登录该账号的手机 App 扫码验证身份。"
                     TextAlignment="Center"
                     TextWrapping="Wrap" />
 

@@ -24,8 +24,8 @@ internal static class ImDbSecurity
     private const string CipherName = "sqleet";
 
     private static readonly object Gate = new();
-    private static readonly string FolderPath = AppPaths.DataRoot;
-    private static readonly string KeyPath = Path.Combine(FolderPath, "im-db.key");
+    private static string FolderPath => AppPaths.DataRoot;
+    private static string KeyPath => Path.Combine(FolderPath, "im-db.key");
 
     // DPAPI 的 optionalEntropy 不是秘密，只把这份密文和别的 dpapi blob 区分开。
     private static readonly byte[] Entropy = SHA256.HashData(

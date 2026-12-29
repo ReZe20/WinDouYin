@@ -33,7 +33,7 @@ public static class ImRecallStore
     private const int SaveDelayMs = 3000;
 
     private static readonly object Gate = new();
-    private static readonly string FolderPath = AppPaths.DataRoot;
+    private static string FolderPath => AppPaths.DataRoot;
 
     /// <summary>HKDF 的 IKM：应用内固定胡椒，与 <see cref="UsageStore"/> 同一个口径——
     /// 不防脚本，只把我们的密文和"换个人照 RFC 抄一遍"区分开；钉住值的是 salt（账号键）与 AAD（server id）。</summary>

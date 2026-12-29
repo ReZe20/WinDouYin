@@ -30,7 +30,7 @@ public static class ImMessageStore
     private const int TrigramMinChars = 3;
 
     private static readonly object Gate = new();
-    private static readonly string FolderPath = AppPaths.DataRoot;
+    private static string FolderPath => AppPaths.DataRoot;
 
     private static string _accountKey = string.Empty;
     private static bool _schemaReady;

@@ -15,7 +15,7 @@ public sealed partial class AccountRowViewModel : ObservableObject
     public AccountRowViewModel(string uid, string nickname, string avatarUrl, bool isCurrent)
     {
         Uid = uid;
-        Nickname = nickname.Length > 0 ? nickname : "未命名的抖音账号";
+        Nickname = nickname.Length > 0 ? nickname : "未命名账号";
         AvatarUrl = avatarUrl;
         IsCurrent = isCurrent;
     }

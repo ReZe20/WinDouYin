@@ -31,7 +31,7 @@ public static class ImRecentStickerStore
     private const int SaveDelayMs = 1500;
 
     private static readonly object Gate = new();
-    private static readonly string FolderPath = AppPaths.DataRoot;
+    private static string FolderPath => AppPaths.DataRoot;
 
     private static string _accountKey = string.Empty;
     private static List<Entry>? _entries;

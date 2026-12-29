@@ -198,8 +198,8 @@ public sealed partial class LoginPanel : UserControl
         view.StatusChanged += note => Passport.SetExternalNote(note switch
         {
             _ when note.StartsWith("isolated", StringComparison.Ordinal) => "已裁出登录框 " + note.Split(' ')[1],
-            _ when note.StartsWith("verify", StringComparison.Ordinal) => "需要二次验证：请按抖音提示用手机完成（这一步它要再扫一次码）",
-            _ when note.StartsWith("pass", StringComparison.Ordinal) => "交给抖音的验证流程了：按它的提示继续完成即可",
+            _ when note.StartsWith("verify", StringComparison.Ordinal) => "需要二次验证：请按手机上的提示完成（这一步要再扫一次码）",
+            _ when note.StartsWith("pass", StringComparison.Ordinal) => "交给官方验证流程了：按它的提示继续完成即可",
             _ when note.StartsWith("no-modal", StringComparison.Ordinal) => "页面里还没有登录框，正试着把它点开",
             _ when note.Contains("err:", StringComparison.Ordinal) => "裁剪脚本出错：" + note,
             _ => note,
