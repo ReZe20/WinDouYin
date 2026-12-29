@@ -421,6 +421,16 @@ namespace WinDouYin
         {
             Log("OnLaunched 进");
 
+#if !HAS_UNO
+            // --login-helper：无界面登录助手（隐藏窗口 + MintJar），给无 GUI 后端借铸罐/guard 能力
+            if (Environment.GetCommandLineArgs().Contains("--login-helper", StringComparer.Ordinal))
+            {
+                Log("登录助手模式启动");
+                await Service.LoginHelperServer.RunAsync();
+                return;
+            }
+#endif
+
             // 铸罐 profile 的启动清扫：上一次会话铸过罐，这一次启动头一件事就把那份网页缓存删掉
             // （WebView2 还没建，不会被占）；程序在 20 分钟内被关掉也不漏删，下次启动补上。
             _ = Task.Run(Service.MintJar.SweepProfileOnStartup);

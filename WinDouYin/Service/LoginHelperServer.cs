@@ -1,0 +1,338 @@
+﻿#if !HAS_UNO
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Windows.Graphics;
+using WinDouYin.Contracts;
+
+namespace WinDouYin.Service;
+
+/// <summary>
+/// 无界面登录助手：主程序带 --login-helper 启动时只建一个移出屏幕的隐藏窗口，把现有
+/// <see cref="MintJar"/>（隐藏 WebView2 铸罐/guard 证书头）通过本机 loopback 暴露给无 GUI 后端。
+/// 不重写抖音签名，只是把 GUI 的平台能力借给后端进程。
+/// </summary>
+internal sealed class LoginHelperServer : IAsyncDisposable
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        IncludeFields = true,
+        PropertyNameCaseInsensitive = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    private readonly string _endpointPath;
+    private readonly string _logPath;
+    private readonly DispatcherQueue _queue;
+    private readonly MintJar _mint;
+    private readonly CancellationTokenSource _cts = new();
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
+    private Mutex? _mutex;
+    private TcpListener? _listener;
+    private string _token = "";
+
+    private LoginHelperServer(MintJar mint, DispatcherQueue queue)
+    {
+        _mint = mint;
+        _queue = queue;
+        string root = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinDouYin");
+        Directory.CreateDirectory(root);
+        _endpointPath = Path.Combine(root, "login-helper.json");
+        _logPath = Path.Combine(root, "login-helper.log");
+    }
+
+    /// <summary>在 App --login-helper 分支里调用：建隐藏窗口 + MintJar + 本机服务。</summary>
+    public static async Task RunAsync()
+    {
+        var window = new Window { Title = "WindowIn Login Helper" };
+        var root = new Grid();
+        var host = new Grid();
+        root.Children.Add(host);
+        window.Content = root;
+        window.Activate();
+        try
+        {
+            window.AppWindow.MoveAndResize(new RectInt32(-32000, -32000, 320, 320));
+        }
+        catch
+        {
+            // 移出屏幕失败不挡铸罐
+        }
+
+        var mint = new MintJar(host);
+        var server = new LoginHelperServer(mint, window.DispatcherQueue);
+        if (!await server.StartAsync().ConfigureAwait(false))
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.Delay(Timeout.Infinite, server._cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // 正常退出
+        }
+    }
+
+    private async Task<bool> StartAsync()
+    {
+        _mutex = new Mutex(true, "Local\\WinDouYin.LoginHelper", out bool created);
+        if (!created)
+        {
+            _mutex.Dispose();
+            _mutex = null;
+            return false;
+        }
+
+        _listener = new TcpListener(IPAddress.Loopback, 0);
+        _listener.Start();
+        int port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+        _token = Guid.NewGuid().ToString("N");
+        WriteEndpoint(port, _token);
+        Log($"listening 127.0.0.1:{port}");
+        _ = Task.Run(AcceptLoopAsync);
+        await Task.CompletedTask.ConfigureAwait(false);
+        return true;
+    }
+
+    private async Task AcceptLoopAsync()
+    {
+        TcpListener listener = _listener!;
+        while (!_cts.IsCancellationRequested)
+        {
+            TcpClient client;
+            try
+            {
+                client = await listener.AcceptTcpClientAsync(_cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                Log("accept: " + ex.Message);
+                continue;
+            }
+
+            _ = Task.Run(() => HandleClientAsync(client), CancellationToken.None);
+        }
+    }
+
+    private async Task HandleClientAsync(TcpClient client)
+    {
+        using (client)
+        {
+            try
+            {
+                NetworkStream stream = client.GetStream();
+                using var reader = new StreamReader(stream, new UTF8Encoding(false), false, 64 * 1024, leaveOpen: true);
+                using var writer = new StreamWriter(stream, new UTF8Encoding(false), 64 * 1024, leaveOpen: true)
+                {
+                    NewLine = "\n",
+                    AutoFlush = true,
+                };
+
+                string? auth = await reader.ReadLineAsync().ConfigureAwait(false);
+                if (!string.Equals(auth, "auth " + _token, StringComparison.Ordinal))
+                {
+                    await writer.WriteLineAsync("denied").ConfigureAwait(false);
+                    return;
+                }
+
+                await writer.WriteLineAsync("ok").ConfigureAwait(false);
+                while (true)
+                {
+                    string? line = await reader.ReadLineAsync().ConfigureAwait(false);
+                    if (line is null)
+                    {
+                        return;
+                    }
+
+                    await _gate.WaitAsync().ConfigureAwait(false);
+                    try
+                    {
+                        await writer.WriteLineAsync(await HandleRequestAsync(line).ConfigureAwait(false)).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        _gate.Release();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("client: " + ex.Message);
+            }
+        }
+    }
+
+    private async Task<string> HandleRequestAsync(string line)
+    {
+        int id = 0;
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(line);
+            JsonElement root = doc.RootElement;
+            if (root.TryGetProperty("id", out JsonElement idEl) && idEl.TryGetInt32(out int parsed))
+            {
+                id = parsed;
+            }
+
+            string op = root.TryGetProperty("op", out JsonElement opEl) ? opEl.GetString() ?? "" : "";
+            object? result = op switch
+            {
+                "ping" => "pong",
+                "mint" => await MintAsync(root).ConfigureAwait(false),
+                "guard.capture" => await GuardCaptureAsync(root).ConfigureAwait(false),
+                "guard.issueCert" => await GuardIssueCertAsync(root).ConfigureAwait(false),
+                "guard.accept" => await GuardAcceptAsync(root).ConfigureAwait(false),
+                "guard.release" => await OnUiAsync(() => { _mint.ReleaseLoginPage(); return true; }).ConfigureAwait(false),
+                "guard.reset" => await OnUiAsync(() => { _mint.ResetLoginGuard(); return true; }).ConfigureAwait(false),
+                "guard.invalidate" => await OnUiAsync(() => { _mint.Invalidate(); return true; }).ConfigureAwait(false),
+                "weblogin" => new WebLoginResult(false, "无界面登录助手暂不支持网页登录，请用扫码登录或打开桌面端", []),
+                _ => throw new InvalidOperationException("未知的登录助手操作：" + op),
+            };
+            string json = JsonSerializer.Serialize(result, result?.GetType() ?? typeof(object), JsonOptions);
+            return "{\"id\":" + id + ",\"ok\":true,\"result\":" + json + "}";
+        }
+        catch (Exception ex)
+        {
+            Log("request: " + ex.GetType().Name + ": " + ex.Message);
+            return "{\"id\":" + id + ",\"ok\":false,\"error\":"
+                + JsonSerializer.Serialize(ex.Message, JsonOptions) + "}";
+        }
+    }
+
+    private async Task<object> MintAsync(JsonElement root)
+    {
+        bool force = root.TryGetProperty("force", out JsonElement f) && f.ValueKind == JsonValueKind.True;
+        MintJarResult result = await OnUiAsync(() => _mint.EnsureForPluginAsync(force, _cts.Token)).ConfigureAwait(false);
+        return new
+        {
+            ok = result.Ok,
+            count = result.Count,
+            note = result.Note,
+            cookies = result.Cookies,
+            sample = result.Sample,
+            guardAvailable = result.Ok,
+        };
+    }
+
+    private async Task<object> GuardCaptureAsync(JsonElement root)
+    {
+        IReadOnlyList<SessionCookie> session = root.TryGetProperty("session", out JsonElement s)
+            ? s.Deserialize<IReadOnlyList<SessionCookie>>(JsonOptions) ?? []
+            : [];
+        bool ok = await OnUiAsync(() => _mint.CaptureGuardAsync(session, _cts.Token)).ConfigureAwait(false);
+        return new { ok, captured = _mint.LoginGuardCaptured };
+    }
+
+    private async Task<object?> GuardIssueCertAsync(JsonElement root)
+    {
+        string path = root.TryGetProperty("path", out JsonElement p) ? p.GetString() ?? "" : "";
+        PassportCertHeader? header = await OnUiAsync(() => _mint.IssueCertHeaderAsync(path, _cts.Token)).ConfigureAwait(false);
+        return header;
+    }
+
+    private async Task<object> GuardAcceptAsync(JsonElement root)
+    {
+        PassportCertHeader used = root.TryGetProperty("used", out JsonElement u)
+            ? u.Deserialize<PassportCertHeader>(JsonOptions) ?? new PassportCertHeader(new Dictionary<string, string>(), "", "")
+            : new PassportCertHeader(new Dictionary<string, string>(), "", "");
+        string raw = root.TryGetProperty("rawHeaders", out JsonElement r) ? r.GetString() ?? "" : "";
+        bool ok = await OnUiAsync(() => _mint.AcceptGuardResponseAsync(used, raw, _cts.Token)).ConfigureAwait(false);
+        return new { ok };
+    }
+
+    private Task<T> OnUiAsync<T>(Func<Task<T>> body)
+    {
+        if (_queue.HasThreadAccess)
+        {
+            return body();
+        }
+
+        var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!_queue.TryEnqueue(async () =>
+        {
+            try
+            {
+                tcs.TrySetResult(await body());
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetException(ex);
+            }
+        }))
+        {
+            tcs.TrySetException(new InvalidOperationException("登录助手 UI 队列不可用"));
+        }
+
+        return tcs.Task;
+    }
+
+    private Task<T> OnUiAsync<T>(Func<T> body) => OnUiAsync(() => Task.FromResult(body()));
+
+    private void WriteEndpoint(int port, string token)
+    {
+        string temp = _endpointPath + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(new { port, token }));
+        File.Move(temp, _endpointPath, overwrite: true);
+    }
+
+    private void Log(string message)
+    {
+        try
+        {
+            File.AppendAllText(_logPath, $"{DateTime.Now:HH:mm:ss} {message}\n");
+        }
+        catch
+        {
+            // 忽略
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _cts.Cancel();
+        try
+        {
+            _listener?.Stop();
+        }
+        catch
+        {
+            // 忽略
+        }
+
+        try
+        {
+            if (File.Exists(_endpointPath))
+            {
+                File.Delete(_endpointPath);
+            }
+        }
+        catch
+        {
+            // 忽略
+        }
+
+        _mutex?.ReleaseMutex();
+        _mutex?.Dispose();
+        _mutex = null;
+        await Task.CompletedTask.ConfigureAwait(false);
+    }
+}
+#endif
