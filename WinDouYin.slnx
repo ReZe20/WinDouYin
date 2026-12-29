@@ -15,5 +15,8 @@
   <Project Path="WinDouYin.Douyin/WinDouYin.Douyin.csproj" />
   <Project Path="WinDouYin.Plugin/WinDouYin.Plugin.csproj" />
   <Project Path="WinDouYin.Mcp/WinDouYin.Mcp.csproj" />
+  <Project Path="WinDouYin.Backend/WinDouYin.Backend.csproj" />
+  <Project Path="WinDouYin.Backend.Server/WinDouYin.Backend.Server.csproj" />
+  <Project Path="WinDouYin.Backend.Client/WinDouYin.Backend.Client.csproj" />
   <Project Path="WinDouYin.Vault/WinDouYin.Vault.csproj" />
 </Solution>
