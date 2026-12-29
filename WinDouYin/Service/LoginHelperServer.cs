@@ -59,6 +59,16 @@ internal sealed class LoginHelperServer : IAsyncDisposable
         window.Activate();
         try
         {
+            // 隐藏助手的窗口不进任务栏 / Alt+Tab / 窗口切换器（WebView2 要留着活页面，窗口不能 Hide）
+            window.AppWindow.IsShownInSwitchers = false;
+        }
+        catch
+        {
+            // 旧系统不支持就算
+        }
+
+        try
+        {
             window.AppWindow.MoveAndResize(new RectInt32(-32000, -32000, 320, 320));
         }
         catch
