@@ -426,6 +426,18 @@ namespace WinDouYin
             if (Environment.GetCommandLineArgs().Contains("--login-helper", StringComparer.Ordinal))
             {
                 Log("登录助手模式启动");
+                // MintJar 的 guard 采集/证书头要调 Douyin.Feed 的守卫脚本与材料接口，
+                // 助手进程也要挂上取数门面（只用到这些无网方法，不恢复会话也不碰播放）。
+                try
+                {
+                    DouyinBoot.Attach();
+                    Log("登录助手门面：" + (DouyinBoot.Status?.Note ?? "（未知）"));
+                }
+                catch (Exception ex)
+                {
+                    Log("登录助手挂门面失败：" + ex.Message);
+                }
+
                 await Service.LoginHelperServer.RunAsync();
                 return;
             }
