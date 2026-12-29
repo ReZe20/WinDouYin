@@ -218,14 +218,40 @@ internal sealed class LoginHelperServer : IAsyncDisposable
         }
     }
 
-    /// <summary>把助手内取数层/guard 材料的数据根切到调用方插件的隔离目录（guard-materials.json 落在那里）。</summary>
+    /// <summary>
+    /// 把助手内取数层/guard 材料的数据根切到调用方插件的隔离目录（guard-materials.json 落在那里）。
+    /// 两处都要切：助手自己那份 AppPaths（默认 ALC），以及插件 ALC 里那份 WinDouYin.Core 的 AppPaths
+    /// ——插件的 GuardMaterials/TicketGuard 用的是插件 ALC 那份，不切还是写回根目录。
+    /// </summary>
     private object SetDataRoot(JsonElement root)
     {
         string dir = root.TryGetProperty("dataRoot", out JsonElement d) ? d.GetString() ?? "" : "";
         if (dir.Length > 0)
         {
             AppPaths.SetDataRoot(dir);
-            Log("dataRoot=" + dir);
+            string pluginRoot = "";
+            try
+            {
+                if (Douyin.Attached)
+                {
+                    System.Reflection.Assembly feedAssembly = Douyin.Feed.GetType().Assembly;
+                    System.Runtime.Loader.AssemblyLoadContext? alc =
+                        System.Runtime.Loader.AssemblyLoadContext.GetLoadContext(feedAssembly);
+                    if (alc is not null)
+                    {
+                        System.Reflection.Assembly core = alc.LoadFromAssemblyName(new System.Reflection.AssemblyName("WinDouYin.Core"));
+                        System.Reflection.MethodInfo? setter = core.GetType("WinDouYin.AppPaths")?.GetMethod("SetDataRoot");
+                        setter?.Invoke(null, [dir]);
+                        pluginRoot = core.GetType("WinDouYin.AppPaths")?.GetProperty("DataRoot")?.GetValue(null) as string ?? "";
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("setDataRoot(plugin): " + ex.Message);
+            }
+
+            Log("dataRoot=" + dir + " pluginRoot=" + pluginRoot);
         }
 
         return new { ok = true, dataRoot = AppPaths.DataRoot };
