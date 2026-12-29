@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Text.Json;
 using WinDouYin.Models;
 using WinDouYin.Service;
@@ -57,6 +57,7 @@ public partial class SettingsViewModel
         nameof(AppSettingsViewModel.VideoSuperResolutionScale),
         nameof(AppSettingsViewModel.AiEnterSends),
         nameof(AppSettingsViewModel.McpEnabled),
+        nameof(AppSettingsViewModel.McpPluginId),
         nameof(AppSettingsViewModel.ShortcutKeys),
         nameof(AppSettingsViewModel.GamepadButtons),
         nameof(AppSettingsViewModel.GamepadRumble),

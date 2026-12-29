@@ -1,4 +1,4 @@
-
+﻿
 using WinDouYin.Contracts;
 using System;
 using System.Collections.ObjectModel;
@@ -1367,6 +1367,10 @@ public partial class AppSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool McpEnabled { get; set; } = true;
 
+    /// <summary>MCP 无 GUI 后端会话使用的内容插件 id；空串=默认第一个可用插件。</summary>
+    [ObservableProperty]
+    public partial string McpPluginId { get; set; } = "";
+
     /// <summary>MCP 可执行文件的落点：本机发布位优先，开发期回落到仓库构建产物。</summary>
     public string McpExePath => McpLocator.ExePath;
 
@@ -2075,6 +2079,7 @@ public partial class AppSettingsViewModel : ObservableObject
         AiEnterSends = settings.AiEnterSends;
         AiPaneOpen = settings.AiPaneOpen;
         McpEnabled = settings.McpEnabled;
+        McpPluginId = settings.McpPluginId ?? "";
         ApplyShortcutKeys(settings.ShortcutKeys);
         ApplyGamepadButtons(settings.GamepadButtons);
         GamepadRumble = settings.GamepadRumble;
@@ -2234,6 +2239,7 @@ public partial class AppSettingsViewModel : ObservableObject
         settings.AiEnterSends = AiEnterSends;
         settings.AiPaneOpen = AiPaneOpen;
         settings.McpEnabled = McpEnabled;
+        settings.McpPluginId = McpPluginId ?? "";
         settings.ShortcutKeys = OrderedShortcutKeys();
         settings.GamepadButtons = OrderedGamepadButtons();
         settings.GamepadRumble = GamepadRumble;

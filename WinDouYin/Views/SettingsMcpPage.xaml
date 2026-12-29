@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Page
     x:Class="WinDouYin.Views.SettingsMcpPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -27,6 +27,20 @@
                         <FontIcon Glyph="&#xE7E8;" />
                     </controls:SettingsCard.HeaderIcon>
                     <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.McpEnabled, Mode=TwoWay}" />
+                </controls:SettingsCard>
+
+                <controls:SettingsCard x:Name="McpPluginCard"
+                                       Header="MCP 使用的插件"
+                                       Description="选择无 GUI 后端为 MCP 会话加载的内容插件；更改后重启 MCP 会话生效。"
+                                       Margin="0,0,0,10">
+                    <controls:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xEA86;" />
+                    </controls:SettingsCard.HeaderIcon>
+                    <ComboBox x:Name="McpPluginCombo"
+                              MinWidth="240"
+                              DisplayMemberPath="Name"
+                              SelectedValuePath="Id"
+                              SelectionChanged="McpPluginCombo_SelectionChanged" />
                 </controls:SettingsCard>
 
                 <!-- 接入配置：路径要整行可读，卡片用整宽布局；外观与 SettingsCard 同一套主题色。 -->

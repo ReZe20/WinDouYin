@@ -1,4 +1,4 @@
-using System.Text.Json.Serialization;
+﻿using System.Text.Json.Serialization;
 
 namespace WinDouYin.Models;
 
@@ -466,6 +466,9 @@ public class AppSettings
 
     /// <summary>MCP 总开关：关掉后 AI 客户端拉起的 MCP 会直接退出；客户端里已有的配置不删。</summary>
     public bool McpEnabled { get; set; } = true;
+
+    /// <summary>MCP 无 GUI 后端会话使用的内容插件 id；空串=默认第一个可用插件。</summary>
+    public string McpPluginId { get; set; } = "";
 
     /// <summary>
     /// 快捷键改键账：动作 Tag（见 <see cref="ShortcutActions"/>）→ 新键，<b>只存与官网默认不同的那几条</b>。

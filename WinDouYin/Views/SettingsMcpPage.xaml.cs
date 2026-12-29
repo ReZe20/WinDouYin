@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Diagnostics;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -54,8 +54,49 @@ public sealed partial class SettingsMcpPage : Page, ISettingsLocateTarget
     /// <summary>每次进入页面都重读并挂上监视：离开设置页这段时间里可能又接进来别的 agent。</summary>
     private void SettingsMcpPage_Loaded(object sender, RoutedEventArgs e)
     {
+        ReloadPluginChoices();
         ReloadAccessRows();
         WatchAccessFiles();
+    }
+
+    private bool _suppressPluginChoice;
+
+    private sealed record McpPluginOption(string Id, string Name);
+
+    private void ReloadPluginChoices()
+    {
+        var options = new List<McpPluginOption> { new("", "默认（第一个可用插件）") };
+        foreach (Models.BackendPluginChoice choice in Models.BackendPluginChoice.BuildChoices())
+        {
+            if (!choice.IsStub)
+            {
+                options.Add(new McpPluginOption(choice.Id, choice.Name + "  v" + choice.Version));
+            }
+        }
+
+        _suppressPluginChoice = true;
+        try
+        {
+            McpPluginCombo.ItemsSource = options;
+            McpPluginCombo.SelectedValue = ViewModel.AppSettingsVM.McpPluginId ?? "";
+        }
+        finally
+        {
+            _suppressPluginChoice = false;
+        }
+    }
+
+    private void McpPluginCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressPluginChoice)
+        {
+            return;
+        }
+
+        if (McpPluginCombo.SelectedValue is string id)
+        {
+            ViewModel.AppSettingsVM.McpPluginId = id;
+        }
     }
 
     /// <summary>离开这一页（含进三级页）就把监视摘掉：不在眼前时不该为别人的调用反复重铺列表。</summary>
