@@ -28,6 +28,9 @@ namespace WinDouYin
         /// 构造期记下来，之后不再依赖框架属性。
         /// </summary>
         private static App? _instance;
+#if !HAS_UNO
+        private WinDouYin.Backend.Server.BackendServer? _backendServer;
+#endif
 
         /// <summary>
         /// 当前那枚外壳窗口。Skia 档没有 Win32 句柄可问（<c>Win32Interop.GetWindowIdFromWindow</c> 当场抛），
@@ -65,6 +68,20 @@ namespace WinDouYin
         /// </summary>
         private void OnBackendFeedChanged()
         {
+#if !HAS_UNO
+            try
+            {
+                if (_backendServer is { IsRunning: true } && DouyinBoot.Status is { } status)
+                {
+                    _backendServer.RegisterSession("gui", Douyin.Feed, status, AppPaths.DataRoot);
+                }
+            }
+            catch
+            {
+                // 注册失败不挡热切换
+            }
+#endif
+
             Log("取数后端已切换：" + (DouyinBoot.Status?.Note ?? "（未知）"));
             _ = RebindBackendAfterSwitchAsync();
         }
@@ -427,6 +444,28 @@ namespace WinDouYin
                 // 运行期热切换取数后端：新门面挂上后在这里还原会话/刷新登录态（见 OnBackendFeedChanged）。
                 Douyin.FeedChanged -= OnBackendFeedChanged;
                 Douyin.FeedChanged += OnBackendFeedChanged;
+
+#if !HAS_UNO
+                // GUI 进程内嵌后端路由器：MCP 连同一个端点（session=mcp 用自己插件/数据目录），
+                // GUI 自己仍直接用自己的门面（session=gui 注册进去，登录/WebView2/资源模式不受影响）。
+                try
+                {
+                    _backendServer = new WinDouYin.Backend.Server.BackendServer();
+                    if (await _backendServer.StartAsync())
+                    {
+                        _backendServer.RegisterSession("gui", Douyin.Feed, DouyinBoot.Status!, AppPaths.DataRoot);
+                        Log("内嵌后端路由器已启动（session=gui 共享给 MCP）");
+                    }
+                    else
+                    {
+                        Log("已有后端在运行，GUI 不内嵌路由器");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log("内嵌后端路由器启动失败：" + ex.Message);
+                }
+#endif
 
                 // 会话要在第一次取数之前灌回罐子，否则首屏拿到的还是匿名那份
                 await Douyin.Feed.RestoreSessionAsync();

@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
@@ -135,6 +135,7 @@
     <ProjectReference Include="..\WinDouYin.Contracts\WinDouYin.Contracts.csproj" />
     <ProjectReference Include="..\WinDouYin.Core\WinDouYin.Core.csproj" />
     <ProjectReference Include="..\WinDouYin.Plugin\WinDouYin.Plugin.csproj" />
+    <ProjectReference Include="..\WinDouYin.Backend.Server\WinDouYin.Backend.Server.csproj" />
   </ItemGroup>
 
   <!-- 私有开发仓：把 WinDouYin.Douyin 编出来的后端插件拷到输出目录 plugins\WinDouYin.Douyin\ -->
