@@ -6,7 +6,16 @@
 /// </summary>
 public static class AppPaths
 {
-    public static string DataRoot { get; } = ResolveRoot();
+    public static string DataRoot { get; private set; } = ResolveRoot();
+
+    /// <summary>无 GUI 后端在独立插件 ALC 里构造插件前，把该插件的数据目录设进去。</summary>
+    public static void SetDataRoot(string root)
+    {
+        if (!string.IsNullOrWhiteSpace(root))
+        {
+            DataRoot = root;
+        }
+    }
 
     public static string Combine(params string[] parts)
     {

@@ -409,6 +409,173 @@ public static class PluginHost
         }
     }
 
+    /// <summary>
+    /// 为无 GUI 后端的某个会话创建一份独立插件运行时（独立 ALC + 独立 Core 副本 + 独立数据目录）。
+    /// 失败时回退 StubFeed，note 里带原因。
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "无 GUI 后端只在 JIT 构建里运行；Native AOT 下由 catch 兜住")]
+    [UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "无 GUI 后端只在 JIT 构建里运行；Native AOT 下由 catch 兜住")]
+    public static PluginRuntime CreateRuntime(string? pluginId, string dataRoot, out string note)
+    {
+        note = "";
+        var (plugins, scanNotes) = ScanPlugins();
+        ScannedPlugin? chosen = null;
+        if (!string.IsNullOrWhiteSpace(pluginId))
+        {
+            foreach (ScannedPlugin p in plugins)
+            {
+                if (string.Equals(p.Manifest.Id, pluginId, StringComparison.OrdinalIgnoreCase))
+                {
+                    chosen = p;
+                    break;
+                }
+            }
+        }
+        else if (plugins.Count > 0)
+        {
+            chosen = plugins[0];
+        }
+
+        if (chosen is null)
+        {
+            note = pluginId is null or ""
+                ? "没有找到后端插件"
+                : $"没有找到 id 为「{pluginId}」的后端插件";
+            return new PluginRuntime(new StubFeed(), new BackendPluginStatus(false, "", "", "", "", note), "", null);
+        }
+
+        if (TryLoadRuntime(chosen.Dir, chosen.Manifest, dataRoot, out IDouyinFeed? feed, out PluginLoadContext? context, out string loadNote)
+            && feed is not null)
+        {
+            string label = string.IsNullOrWhiteSpace(chosen.Manifest.Name) ? chosen.Manifest.Id : chosen.Manifest.Name;
+            string version = string.IsNullOrWhiteSpace(chosen.Manifest.Version) ? "?" : chosen.Manifest.Version;
+            var status = new BackendPluginStatus(
+                true,
+                chosen.Manifest.Id,
+                label,
+                version,
+                chosen.Dir,
+                $"已加载后端插件 {chosen.Manifest.Id}「{label}」v{version}（contract {DouyinPluginContract.Version}）");
+            return new PluginRuntime(feed, status, chosen.Manifest.Id, context);
+        }
+
+        note = loadNote;
+        return new PluginRuntime(new StubFeed(), new BackendPluginStatus(false, "", "", "", "", loadNote), "", null);
+    }
+
+    private static bool TryLoadRuntime(
+        string dir, PluginManifest m, string dataRoot,
+        out IDouyinFeed? feed, out PluginLoadContext? context, out string note)
+    {
+        feed = null;
+        context = null;
+        note = "";
+        string root = Path.GetFullPath(dir);
+        if (!root.EndsWith(Path.DirectorySeparatorChar))
+        {
+            root += Path.DirectorySeparatorChar;
+        }
+
+        string assemblyPath = Path.GetFullPath(Path.Combine(root, m.Assembly));
+        if (!assemblyPath.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(assemblyPath))
+        {
+            note = "找不到插件程序集：" + m.Assembly;
+            return false;
+        }
+
+        // 插件自己的 Core 副本必须跟着走，才能按插件隔离 AppPaths/静态库状态
+        string coreInPlugin = Path.Combine(root, "WinDouYin.Core.dll");
+        if (!File.Exists(coreInPlugin))
+        {
+            try
+            {
+                string hostCore = Path.Combine(AppContext.BaseDirectory, "WinDouYin.Core.dll");
+                if (File.Exists(hostCore))
+                {
+                    File.Copy(hostCore, coreInPlugin, overwrite: true);
+                }
+            }
+            catch
+            {
+                // 复制失败下面加载会报原因
+            }
+        }
+
+        Assembly assembly;
+        PluginLoadContext loadContext;
+        try
+        {
+            loadContext = new PluginLoadContext(root);
+            assembly = loadContext.LoadFromAssemblyPath(assemblyPath);
+            // 把该插件 ALC 里那份 Core 的数据根设成它的隔离目录（必须在 CreateInstance 之前）
+            Assembly pluginCore = loadContext.LoadFromAssemblyName(new AssemblyName("WinDouYin.Core"));
+            pluginCore.GetType("WinDouYin.AppPaths")?.GetMethod("SetDataRoot")?.Invoke(null, [dataRoot]);
+        }
+        catch (Exception ex)
+        {
+            note = $"加载程序集失败（{ex.GetType().Name}: {ex.Message}）";
+            return false;
+        }
+
+        Type? entryType = assembly.GetType(m.EntryType, throwOnError: false);
+        if (entryType is null || !typeof(IDouyinPlugin).IsAssignableFrom(entryType) || !entryType.IsPublic || entryType.IsAbstract)
+        {
+            note = "入口类型不存在或不是 public 的 IDouyinPlugin 实现：" + m.EntryType;
+            return false;
+        }
+
+        IDouyinPlugin? plugin;
+        try
+        {
+            plugin = Activator.CreateInstance(entryType) as IDouyinPlugin;
+        }
+        catch (Exception ex)
+        {
+            note = $"构造入口类型失败（{ex.GetType().Name}: {ex.Message}）";
+            return false;
+        }
+
+        if (plugin is null)
+        {
+            note = "构造入口类型失败：" + m.EntryType;
+            return false;
+        }
+
+        DouyinPluginInfo info = plugin.Info;
+        if (info is null || info.ContractVersion != DouyinPluginContract.Version)
+        {
+            note = "契约版本不匹配";
+            return false;
+        }
+
+        if (!string.Equals(info.Id, m.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            note = "manifest id 与插件自述 id 不一致";
+            return false;
+        }
+
+        try
+        {
+            feed = plugin.CreateFeed();
+        }
+        catch (Exception ex)
+        {
+            note = $"CreateFeed 失败（{ex.GetType().Name}: {ex.Message}）";
+            return false;
+        }
+
+        if (feed is null)
+        {
+            note = "CreateFeed 返回 null";
+            return false;
+        }
+
+        context = loadContext;
+        return true;
+    }
+
     [RequiresUnreferencedCode("插件按 manifest 里的类型名反射加载；仅 JIT 构建走到")]
     [RequiresDynamicCode("插件程序集运行期加载；仅 JIT 构建走到")]
     private static IDouyinFeed? LoadFirstBackendFeed()
@@ -1040,18 +1207,73 @@ public static class PluginHost
         return true;
     }
 
+    public sealed class PluginRuntime
+    {
+        private readonly PluginLoadContext? _context;
+
+        internal PluginRuntime(IDouyinFeed feed, BackendPluginStatus status, string pluginId, PluginLoadContext? context)
+        {
+            Feed = feed;
+            Status = status;
+            PluginId = pluginId;
+            _context = context;
+        }
+
+        public IDouyinFeed Feed { get; }
+
+        public BackendPluginStatus Status { get; }
+
+        public string PluginId { get; }
+
+        public async Task ShutdownAsync()
+        {
+            try
+            {
+                if (Feed is IBackendLifecycle lifecycle)
+                {
+                    Task shutdown = lifecycle.ShutdownAsync();
+                    if (Task.WhenAny(shutdown, Task.Delay(TimeSpan.FromSeconds(5))).Result == shutdown)
+                    {
+                        await shutdown.ConfigureAwait(false);
+                    }
+                }
+            }
+            catch
+            {
+                // 收尾失败不挡卸载
+            }
+
+            try
+            {
+                Feed.StopImPush();
+            }
+            catch
+            {
+                // 同上
+            }
+
+            try
+            {
+                _context?.Unload();
+            }
+            catch
+            {
+                // 忽略
+            }
+        }
+    }
+
     /// <summary>
     /// 只加载插件的私有依赖；契约/核心/宿主这几个程序集一律交给默认上下文解析，
     /// 这样插件里的 <c>IDouyinFeed</c> 与宿主看到的是同一个类型（类型身份不会分裂），
     /// Core 的静态状态（ImMessageStore/ImDbSecurity 等）也就和宿主共用一份。
     /// isCollectible=true：热切换换下后可以 Unload 掉旧插件。
     /// </summary>
-    private sealed class PluginLoadContext : AssemblyLoadContext
+    internal sealed class PluginLoadContext : AssemblyLoadContext
     {
         private static readonly HashSet<string> SharedAssemblies = new(StringComparer.OrdinalIgnoreCase)
         {
             "WinDouYin.Contracts",
-            "WinDouYin.Core",
             "WinDouYin.Plugin",
         };
 

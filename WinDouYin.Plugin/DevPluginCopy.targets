@@ -32,6 +32,7 @@
       <_DouyinBackendPluginFile Include="@(_DouyinBackendPluginAssembly)" />
       <_DouyinBackendPluginFile Include="@(_DouyinBackendPluginAssembly->'%(RootDir)%(Directory)QRCoder.dll')" />
       <_DouyinBackendPluginFile Include="@(_DouyinBackendPluginAssembly->'%(RootDir)%(Directory)CommunityToolkit.Mvvm.dll')" />
+      <_DouyinBackendPluginFile Include="@(_DouyinBackendPluginAssembly->'%(RootDir)%(Directory)WinDouYin.Core.dll')" />
       <_DouyinBackendPluginFile Include="$(_DouyinBackendPluginManifest)" />
     </ItemGroup>
     <Copy Condition="'@(_DouyinBackendPluginAssembly)' != ''"
@@ -47,6 +48,7 @@
       <_DouyinBackendPluginFile Include="@(_DouyinBackendPluginAssembly)" />
       <_DouyinBackendPluginFile Include="@(_DouyinBackendPluginAssembly->'%(RootDir)%(Directory)QRCoder.dll')" />
       <_DouyinBackendPluginFile Include="@(_DouyinBackendPluginAssembly->'%(RootDir)%(Directory)CommunityToolkit.Mvvm.dll')" />
+      <_DouyinBackendPluginFile Include="@(_DouyinBackendPluginAssembly->'%(RootDir)%(Directory)WinDouYin.Core.dll')" />
       <_DouyinBackendPluginFile Include="$(_DouyinBackendPluginManifest)" />
     </ItemGroup>
     <Copy Condition="'@(_DouyinBackendPluginAssembly)' != ''"
