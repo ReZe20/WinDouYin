@@ -8,20 +8,23 @@ using Microsoft.UI.Xaml.Media.Imaging;
 
 using WinDouYin.Controls;
 using WinDouYin.Contracts;
-using WinDouYin.Service;
 
 namespace WinDouYin.ViewModels;
 
 /// <summary>
-/// 登录这一趟的状态。出码、扫码、过验证全部交给 <see cref="LoginWebView"/>（真浏览器内核），
-/// 这里只接它读回来的会话：灌进原生罐子、落进多账号档、去问一次"我是谁"。
+/// 登录这一趟的展示状态。出码、扫码、过验证、会话落档与多账号档案全部交给插件
+/// （<see cref="ILoginFlow"/>）；这里只按插件给的账号摘要铺菜单、把头像解码上屏，
+/// 并维护"当前是排好的哪一号"。
 ///
 /// 多账号之后这个类还兼一份"当前是排好的哪一号"：账号菜单要能列、能加、能切，
-/// 但会话罐与 guard 钥匙的搬迁一律在 <see cref="FeedService"/> 里做，界面只拿回执。
+/// 但会话罐与 guard 钥匙的搬迁一律在插件的 <see cref="ILoginFlow"/> 里做，界面只拿回执。
 /// </summary>
 public sealed partial class LoginViewModel : ObservableObject
 {
     private readonly DispatcherQueue? _ui = DispatcherQueue.GetForCurrentThread();
+
+    /// <summary>当前插件提供的登录能力；插件没实现 / 没挂上时为 null。</summary>
+    private static ILoginFlow? Flow => Douyin.Attached ? Douyin.Feed as ILoginFlow : null;
 
     // AOT 收口：partial 属性替代字段式 [ObservableProperty]（MVVMTK0045），理由见 ForYouViewModel 同处注释。
     [ObservableProperty]
@@ -66,26 +69,33 @@ public sealed partial class LoginViewModel : ObservableObject
 
     /// <summary>
     /// 会话是从盘上灌回来的，所以启动流程要在还原之后回填一次登录态——这回是**真问服务端**的
-    /// （罐里有 sessionid 不等于没过期，见 NativeFeed.LoginVerified）。
+    /// （罐里有 sessionid 不等于没过期，见 <see cref="ILoginFlow.LoginVerified"/>）。
     /// </summary>
     public async Task RefreshLoginStateAsync()
     {
-        await Douyin.Feed.RefreshLoginStateAsync();
-        Douyin.Feed.SyncUsageAccount();   // 登录态这一问回来才拿到 uid：使用账本跟着换到/退出当前号
+        ILoginFlow? flow = Flow;
+        if (flow is null)
+        {
+            IsLoggedIn = false;
+            RefreshAccounts();
+            return;
+        }
+
+        bool? verified = await flow.VerifyLoginAsync();
 
         // 真登录态为准；问不出来（null）才退回"罐里有没有 sessionid"
-        IsLoggedIn = Douyin.Feed.LoginVerified ?? Douyin.Feed.IsLoggedIn;
-        if (!IsLoggedIn && Douyin.Feed.IsLoggedIn)
+        IsLoggedIn = verified ?? flow.IsLoggedIn;
+        if (!IsLoggedIn && flow.IsLoggedIn)
         {
             StatusText = "登录已过期，重新登一次";
         }
 
-        SavedAccountInfo? current = Douyin.Feed.CurrentSavedAccount();
+        LoginAccountInfo? current = CurrentAccountOf(flow);
         if (IsLoggedIn && current is not null)
         {
-            if (Nickname.Length == 0 && current.Nickname.Length > 0)
+            if (Nickname.Length == 0 && current.DisplayName.Length > 0)
             {
-                Nickname = current.Nickname;
+                Nickname = current.DisplayName;
             }
 
             if (Avatar is null && current.AvatarUrl.Length > 0)
@@ -112,15 +122,25 @@ public sealed partial class LoginViewModel : ObservableObject
 
     /// <summary>
     /// 登录框摸到 sessionid 之后的收尾：这条会话可能是"第一次登录"，也可能是"再加一个号"。
-    /// 会话罐与账号档案的搬迁、失败回滚都在 <see cref="Douyin.Feed.AdoptSessionAsync"/> 里；
-    /// 这里只把回执写成界面状态。**判"登上了没"以认得出 uid 为准**（刚登完服务端偶尔慢半拍，见 FeedService）。
+    /// 会话罐与账号档案的搬迁、失败回滚都在插件的 <see cref="ILoginFlow.AdoptSessionAsync"/> 里；
+    /// 这里只把回执写成界面状态。**判"登上了没"以认得出 uid 为准**（刚登完服务端偶尔慢半拍）。
     /// 返回的是"这一次真的把这个号装上了没"——加号失败会回滚到原号，此时 <see cref="IsLoggedIn"/>
     /// 仍是 true，不能拿它当成功判据。
     /// </summary>
     public async Task<bool> AdoptSessionAsync(IReadOnlyList<SessionCookie> seeds)
     {
         AccountMessage = string.Empty;
-        AccountResult result = await Douyin.Feed.AdoptSessionAsync(seeds);
+        ILoginFlow? flow = Flow;
+        if (flow is null)
+        {
+            await RestoreUiFromCurrentSessionAsync();
+            StatusText = "当前内容插件没有提供登录能力";
+            AccountMessage = StatusText;
+            RaiseAccountChanged();
+            return false;
+        }
+
+        AccountResult result = await flow.AdoptSessionAsync(seeds);
         if (result.Kind == AccountOutcome.Success)
         {
             IsLoggedIn = true;
@@ -128,8 +148,6 @@ public sealed partial class LoginViewModel : ObservableObject
             Nickname = result.Nickname;
             StatusText = result.Nickname.Length > 0 ? "登录成功：" + result.Nickname : "登录成功";
             RefreshAccounts();
-            Douyin.Feed.PrefetchCollects();
-            Douyin.Feed.PrefetchMessages();
             await LoadSelfAsync();
             RaiseAccountChanged();
             _ = ReverifyLoginLaterAsync();
@@ -147,9 +165,9 @@ public sealed partial class LoginViewModel : ObservableObject
     public async Task PrepareAddAccountAsync()
     {
         AccountMessage = string.Empty;
-        if (IsLoggedIn)
+        if (IsLoggedIn && Flow is { } flow)
         {
-            await Douyin.Feed.PersistCurrentAccountAsync();
+            await flow.PersistCurrentAccountAsync();
         }
 
         RefreshAccounts();
@@ -163,12 +181,11 @@ public sealed partial class LoginViewModel : ObservableObject
             return false;
         }
 
-        if (string.Equals(Douyin.Feed.CurrentAccountUid, uid, StringComparison.Ordinal)
-            && IsLoggedIn
-            && Douyin.Feed.MyUid.Length > 0)
+        ILoginFlow? flow = Flow;
+        if (flow is null)
         {
-            AccountMessage = string.Empty;
-            return true;
+            AccountMessage = "当前内容插件没有提供登录能力";
+            return false;
         }
 
         IsAccountBusy = true;
@@ -176,7 +193,7 @@ public sealed partial class LoginViewModel : ObservableObject
         bool ok;
         try
         {
-            AccountResult result = await Douyin.Feed.SwitchAccountAsync(uid);
+            AccountResult result = await flow.SwitchAccountAsync(uid);
             ok = result.Kind == AccountOutcome.Success;
             if (ok)
             {
@@ -185,8 +202,6 @@ public sealed partial class LoginViewModel : ObservableObject
                 Nickname = result.Nickname;
                 StatusText = result.Nickname.Length > 0 ? "已切换到：" + result.Nickname : "已切换账号";
                 RefreshAccounts();
-                Douyin.Feed.PrefetchCollects();
-                Douyin.Feed.PrefetchMessages();
                 await LoadSelfAsync();
             }
             else
@@ -209,8 +224,10 @@ public sealed partial class LoginViewModel : ObservableObject
     private async Task ReverifyLoginLaterAsync()
     {
         await Task.Delay(2000);
-        await Douyin.Feed.RefreshLoginStateAsync();
-        Douyin.Feed.SyncUsageAccount();
+        if (Flow is { } flow)
+        {
+            await flow.VerifyLoginAsync();
+        }
     }
 
     /// <summary>
@@ -221,7 +238,11 @@ public sealed partial class LoginViewModel : ObservableObject
     public async Task SignOutAsync()
     {
         AccountMessage = string.Empty;
-        await Douyin.Feed.SignOutAsync();
+        if (Flow is { } flow)
+        {
+            await flow.SignOutAsync();
+        }
+
         IsLoggedIn = false;
         Nickname = string.Empty;
         Avatar = null;
@@ -233,17 +254,35 @@ public sealed partial class LoginViewModel : ObservableObject
     /// <summary>账号菜单开时调一句：上一次的失败提示不该跟着下一次开合反复出来。</summary>
     public void ClearAccountMessage() => AccountMessage = string.Empty;
 
-    /// <summary>从档案重建账号那一排；头像随后按档案 URL 各取一张。</summary>
+    /// <summary>某个已保存账号是不是当前正在用的那一号（账号菜单点选去重用）。</summary>
+    public bool IsCurrentAccount(string uid)
+    {
+        if (!IsLoggedIn || Flow is not { } flow)
+        {
+            return false;
+        }
+
+        foreach (LoginAccountInfo account in flow.Accounts)
+        {
+            if (account.IsCurrent)
+            {
+                return string.Equals(account.Id, uid, StringComparison.Ordinal);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>从插件给的账号摘要重建账号那一排；头像随后按档案 URL 各取一张。</summary>
     public void RefreshAccounts()
     {
-        string current = Douyin.Feed.CurrentAccountUid;
-        // 未登录时档案里的 CurrentUid 可能还停在过期前的号上：那只是"上次用的"，
+        ILoginFlow? flow = Flow;
+        // 未登录时档案里的当前号可能还停在过期前的号上：那只是"上次用的"，
         // 不能按当前账号画勾，否则未登录主页那排已保存账号会假装有一个在登着。
         bool on = IsLoggedIn;
-        List<AccountRowViewModel> rows =
-        [
-            .. Douyin.Feed.RecentSavedAccounts().Select(a => new AccountRowViewModel(a.Uid, a.Nickname, a.AvatarUrl, on && a.Uid == current)),
-        ];
+        List<AccountRowViewModel> rows = flow is null
+            ? []
+            : [.. flow.Accounts.Select(a => new AccountRowViewModel(a.Id, a.DisplayName, a.AvatarUrl, on && a.IsCurrent))];
 
         Accounts.Clear();
         foreach (AccountRowViewModel row in rows)
@@ -263,12 +302,11 @@ public sealed partial class LoginViewModel : ObservableObject
     {
         try
         {
-            // 昵称/头像以用户资料接口为准（account/info/v2 的 name 是账号默认名，会跟主页显示不一致）；
-            // 资料拿不到再退回 passport 的身份那条。
-            OwnProfile self = await Douyin.Feed.SignIn.ProfileAsync(CancellationToken.None);
-            if (self.Nickname.Length == 0)
+            ILoginFlow? flow = Flow;
+            OwnProfile? self = flow is null ? null : await flow.RefreshSelfProfileAsync(CancellationToken.None);
+            if (self is null)
             {
-                self = await Douyin.Feed.SignIn.SelfAsync(CancellationToken.None);
+                return;
             }
 
             if (self.Nickname.Length > 0)
@@ -291,7 +329,6 @@ public sealed partial class LoginViewModel : ObservableObject
                 });
             }
 
-            await Douyin.Feed.UpdateCurrentProfileAsync(Douyin.Feed.MySecUid, Nickname, self.AvatarUrl);
             RefreshAccounts();
         }
         catch
@@ -301,14 +338,15 @@ public sealed partial class LoginViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 切号/加号失败之后，会话可能已经被 FeedService 回滚回上一个号。
+    /// 切号/加号失败之后，会话可能已经被插件回滚回上一个号。
     /// 界面不能继续拿失败前那份昵称/头像演"还切成功了"，一律按罐子里现在的状态重铺。
     /// </summary>
     private async Task RestoreUiFromCurrentSessionAsync()
     {
-        IsLoggedIn = Douyin.Feed.LoginVerified ?? Douyin.Feed.IsLoggedIn;
-        SavedAccountInfo? current = Douyin.Feed.CurrentSavedAccount();
-        Nickname = IsLoggedIn ? current?.Nickname ?? string.Empty : string.Empty;
+        ILoginFlow? flow = Flow;
+        IsLoggedIn = flow is not null && (flow.LoginVerified ?? flow.IsLoggedIn);
+        LoginAccountInfo? current = flow is null ? null : CurrentAccountOf(flow);
+        Nickname = IsLoggedIn && current is not null ? current.DisplayName : string.Empty;
         Avatar = null;
 
         if (IsLoggedIn && current is not null && current.AvatarUrl.Length > 0)
@@ -345,6 +383,19 @@ public sealed partial class LoginViewModel : ObservableObject
                 }
             });
         }
+    }
+
+    private static LoginAccountInfo? CurrentAccountOf(ILoginFlow flow)
+    {
+        foreach (LoginAccountInfo account in flow.Accounts)
+        {
+            if (account.IsCurrent)
+            {
+                return account;
+            }
+        }
+
+        return null;
     }
 
     private void RaiseAccountChanged() => AccountChanged?.Invoke();

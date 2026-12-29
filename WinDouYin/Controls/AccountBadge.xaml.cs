@@ -242,8 +242,7 @@ public sealed partial class AccountBadge : UserControl, INotifyPropertyChanged
             return;
         }
 
-        bool isCurrent = string.Equals(Douyin.Feed.CurrentAccountUid, uid, StringComparison.Ordinal)
-            && ViewModel.LoginVM.IsLoggedIn;
+        bool isCurrent = ViewModel.LoginVM.IsCurrentAccount(uid);
         if (isCurrent)
         {
             AccountFlyout.Hide();

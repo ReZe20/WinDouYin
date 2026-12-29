@@ -42,12 +42,13 @@ public sealed record LoginViewDescriptor(
     bool CanCancel = false,
     LoginFlowUiState? Ui = null);
 
-/// <summary>插件报给宿主的账号摘要（头像用本地文件路径或空）。</summary>
+/// <summary>插件报给宿主的账号摘要（头像可用本地文件路径或远程 URL）。</summary>
 public sealed record LoginAccountInfo(
     string Id,
     string DisplayName,
     string? AvatarPath = null,
-    bool IsCurrent = false);
+    bool IsCurrent = false,
+    string AvatarUrl = "");
 
 /// <summary>插件登录流程给宿主适配层的完整 UI 状态快照（宿主按旧 LoginPanel 属性名映射）。</summary>
 public sealed record LoginFlowUiState
@@ -114,6 +115,10 @@ public interface ILoginFlow
 {
     bool IsLoggedIn { get; }
 
+    /// <summary>最近一次回问服务端的登录态结论：true 有效 / false 已过期 / null 还没问过。</summary>
+    bool? LoginVerified { get; }
+
+    /// <summary>本机保存过的账号（新→旧，当前号排最前）。账号档案变化后由插件刷新。</summary>
     IReadOnlyList<LoginAccountInfo> Accounts { get; }
 
     LoginViewDescriptor CurrentView { get; }
@@ -154,6 +159,26 @@ public interface ILoginFlow
     Task<IReadOnlyList<LoginAccountInfo>> GetAccountsAsync(CancellationToken ct = default);
 
     Task RemoveAccountAsync(string accountId, CancellationToken ct = default);
+
+    // ── 账号会话与多账号存储（登录后半程也归插件）──────────────────────
+
+    /// <summary>回问服务端当前会话是否还有效，顺带同步按号分账的账本；结论见 <see cref="LoginVerified"/>。</summary>
+    Task<bool?> VerifyLoginAsync(CancellationToken ct = default);
+
+    /// <summary>把登录拿到的整罐会话落成当前账号（认不出号时回滚原账号）。</summary>
+    Task<AccountResult> AdoptSessionAsync(IReadOnlyList<SessionCookie> cookies, CancellationToken ct = default);
+
+    /// <summary>把罐里当前号（会话 + 钥匙）落回账号档案。</summary>
+    Task<bool> PersistCurrentAccountAsync(CancellationToken ct = default);
+
+    /// <summary>切到已保存的某个账号（失败回滚原账号）。</summary>
+    Task<AccountResult> SwitchAccountAsync(string accountId, CancellationToken ct = default);
+
+    /// <summary>退出当前登录：当前号从档案抹掉、罐子退回匿名；其他已保存的号保留。</summary>
+    Task SignOutAsync(CancellationToken ct = default);
+
+    /// <summary>回问服务端本人资料并写回账号档案；拿不到返回 null。</summary>
+    Task<OwnProfile?> RefreshSelfProfileAsync(CancellationToken ct = default);
 }
 
 /// <summary>宿主铸罐器除了证书头之外还能给登录流程用的能力（MintJar 实现）。</summary>
