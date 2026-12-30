@@ -1,7 +1,7 @@
 ﻿namespace WinDouYin;
 
 /// <summary>
-/// 运行期关键节点，落到 %LocalAppData%\WinDouYin\mf.log。
+/// 运行期关键节点，落到 %LocalAppData%\WinDouYin\mf.log（GUI 里固定宿主根；无 GUI 后端随插件数据目录）。
 /// 每次运行从头覆盖：这条分支要看的正是"本次启动走到哪一步"，留着历史只会看错。
 /// 写文件失败（目录被占、盘满）不该把功能一起带走，所以整体吞掉。
 ///
@@ -16,7 +16,7 @@
 public static class MfLog
 {
     private static readonly object Gate = new();
-    private static string FilePath => AppPaths.Combine("mf.log");
+    private static string FilePath => AppPaths.CombineLog("mf.log");
 
     /// <summary>一直开着的写入器。</summary>
     private static System.IO.StreamWriter? _writer;

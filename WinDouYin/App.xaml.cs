@@ -73,7 +73,7 @@ namespace WinDouYin
             {
                 if (_backendServer is { IsRunning: true } && DouyinBoot.Status is { } status)
                 {
-                    _backendServer.RegisterSession("gui", Douyin.Feed, status, AppPaths.DataRoot);
+                    _backendServer.RegisterSession("gui", Douyin.Feed, status, DouyinBoot.ActiveDataRoot);
                 }
             }
             catch
@@ -475,7 +475,7 @@ namespace WinDouYin
                     _backendServer = new WinDouYin.Backend.Server.BackendServer();
                     if (await _backendServer.StartAsync())
                     {
-                        _backendServer.RegisterSession("gui", Douyin.Feed, DouyinBoot.Status!, AppPaths.DataRoot);
+                        _backendServer.RegisterSession("gui", Douyin.Feed, DouyinBoot.Status!, DouyinBoot.ActiveDataRoot);
                         Log("内嵌后端路由器已启动（session=gui 共享给 MCP）");
                     }
                     else

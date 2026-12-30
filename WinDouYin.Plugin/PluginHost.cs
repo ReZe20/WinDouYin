@@ -6,6 +6,7 @@ using System.Runtime.Loader;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using WinDouYin.Contracts;
+using WinDouYin.Service;
 
 namespace WinDouYin;
 
@@ -107,8 +108,9 @@ public static class PluginHost
         Path.Combine(LegacyDataRoot, "plugins-data", pluginId);
 
     /// <summary>
-    /// 首次按插件切隔离目录时，把老的单插件数据（白名单：会话罐/账号/签名材料/IM 库）复制过去；
-    /// 目标已有会话罐就不再迁（说明已经落过档，别拿旧数据盖新的）。
+    /// 按插件切隔离目录时，把老的单插件数据（白名单：会话罐/账号/签名材料/IM 库/使用账本）挪过去。
+    /// 目标已有会话罐、且那份会话罐不比老根新（无 GUI 后端先落过档），就整份保留目标；
+    /// 老根更新（GUI 一直写老根、后端写过旧档）则按老根整份覆盖，免得会话与 IM 库/钥匙分属两处对不上。
     /// </summary>
     public static void MigrateLegacyData(string legacyRoot, string targetRoot)
     {
@@ -119,7 +121,12 @@ public static class PluginHost
                 return;
             }
 
-            if (File.Exists(Path.Combine(targetRoot, "session.cookies.json")))
+            string legacySession = Path.Combine(legacyRoot, "session.cookies.json");
+            string targetSession = Path.Combine(targetRoot, "session.cookies.json");
+            bool hasTargetSession = File.Exists(targetSession);
+            if (hasTargetSession
+                && (!File.Exists(legacySession)
+                    || File.GetLastWriteTimeUtc(legacySession) <= File.GetLastWriteTimeUtc(targetSession)))
             {
                 return;
             }
@@ -130,25 +137,47 @@ public static class PluginHost
                 string name = Path.GetFileName(file);
                 bool wanted = name is "session.cookies.json" or "accounts.json" or "guard-materials.json"
                     or "ticket-guard.json" or "ticket-guard-server-cert.pem" or "abogus-profile.json"
-                    or "im-db.key" or "anon.empty.json" or "emoji_catalog.tsv"
+                    or "im-db.key" or "anon.empty.json" or "emoji_catalog.tsv" or "mint-jar.json"
                     || name.EndsWith(".db", StringComparison.OrdinalIgnoreCase)
                     || name.EndsWith(".sqlite", StringComparison.OrdinalIgnoreCase)
-                    || name.StartsWith("im-", StringComparison.OrdinalIgnoreCase);
+                    || name.StartsWith("im-", StringComparison.OrdinalIgnoreCase)
+                    || name.StartsWith("usage.", StringComparison.OrdinalIgnoreCase);
                 if (!wanted)
                 {
                     continue;
                 }
 
                 string dest = Path.Combine(targetRoot, name);
-                if (!File.Exists(dest))
+                if (hasTargetSession || !File.Exists(dest))
                 {
-                    File.Copy(file, dest, overwrite: false);
+                    File.Copy(file, dest, overwrite: true);
                 }
             }
         }
         catch
         {
             // 迁移失败不挡加载（下次再迁）
+        }
+    }
+
+    /// <summary>
+    /// GUI 换插件/切数据根前清掉宿主与插件共用的 Core 静态库归属：先把旧根的账落盘、再清号，
+    /// 免得切到新根后还带着旧根的账本/账号键。
+    /// </summary>
+    private static void ResetSharedStoresBeforeRootChange()
+    {
+        try
+        {
+            UsageStore.SetAccount("");
+            ImConversationStore.SetAccount("");
+            ImMessageStore.SetAccount("");
+            ImRecallStore.SetAccount("");
+            ImRecentStickerStore.SetAccount("");
+            ImStickerNameStore.SetAccount("");
+        }
+        catch
+        {
+            // 静态库复位失败不挡插件加载
         }
     }
 
@@ -570,7 +599,7 @@ public static class PluginHost
         PluginLoadContext loadContext;
         try
         {
-            loadContext = new PluginLoadContext(root);
+            loadContext = new PluginLoadContext(root, shareCore: false);
             assembly = loadContext.LoadFromAssemblyPath(assemblyPath);
             // 把该插件 ALC 里那份 Core 的数据根设成它的隔离目录（必须在 CreateInstance 之前）
             Assembly pluginCore = loadContext.LoadFromAssemblyName(new AssemblyName("WinDouYin.Core"));
@@ -1178,7 +1207,7 @@ public static class PluginHost
         PluginLoadContext loadContext;
         try
         {
-            loadContext = new PluginLoadContext(root);
+            loadContext = new PluginLoadContext(root, shareCore: true);
             assembly = loadContext.LoadFromAssemblyPath(assemblyPath);
         }
         catch (Exception ex)
@@ -1210,6 +1239,27 @@ public static class PluginHost
             return false;
         }
 
+        // GUI 里插件与宿主共用一份 Core（默认上下文）：把这份 Core 的数据根切到该插件的隔离目录，
+        // 跟无 GUI 后端/CLI 用同一份（首次切时按白名单迁老数据）。失败回滚，别把宿主根留在别处。
+        string previousDataRoot = AppPaths.DataRoot;
+        string dataRoot = PluginDataRoot(m.Id);
+        bool movedRoot = !string.Equals(
+            Path.GetFullPath(previousDataRoot), Path.GetFullPath(dataRoot), StringComparison.OrdinalIgnoreCase);
+        if (movedRoot)
+        {
+            MigrateLegacyData(LegacyDataRoot, dataRoot);
+            ResetSharedStoresBeforeRootChange();
+            AppPaths.SetRoots(dataRoot, AppPaths.HostRoot);
+        }
+
+        void RollbackRoot()
+        {
+            if (movedRoot)
+            {
+                AppPaths.SetRoots(previousDataRoot, AppPaths.HostRoot);
+            }
+        }
+
         IDouyinPlugin? plugin;
         try
         {
@@ -1217,12 +1267,14 @@ public static class PluginHost
         }
         catch (Exception ex)
         {
+            RollbackRoot();
             note = $"构造入口类型失败（{ex.GetType().Name}: {ex.Message}）";
             return false;
         }
 
         if (plugin is null)
         {
+            RollbackRoot();
             note = $"构造入口类型失败：{m.EntryType}";
             return false;
         }
@@ -1234,18 +1286,21 @@ public static class PluginHost
         }
         catch (Exception ex)
         {
+            RollbackRoot();
             note = $"读插件 Info 失败（{ex.GetType().Name}: {ex.Message}）";
             return false;
         }
 
         if (info is null || info.ContractVersion != DouyinPluginContract.Version)
         {
+            RollbackRoot();
             note = $"契约版本不匹配：插件 contract={info?.ContractVersion.ToString() ?? "null"}，宿主 contract={DouyinPluginContract.Version}";
             return false;
         }
 
         if (!string.Equals(info.Id, m.Id, StringComparison.OrdinalIgnoreCase))
         {
+            RollbackRoot();
             note = $"manifest id「{m.Id}」与插件自述 id「{info.Id}」不一致";
             return false;
         }
@@ -1256,12 +1311,14 @@ public static class PluginHost
         }
         catch (Exception ex)
         {
+            RollbackRoot();
             note = $"CreateFeed 失败（{ex.GetType().Name}: {ex.Message}）";
             return false;
         }
 
         if (feed is null)
         {
+            RollbackRoot();
             note = "CreateFeed 返回 null";
             return false;
         }
@@ -1327,9 +1384,11 @@ public static class PluginHost
     }
 
     /// <summary>
-    /// 只加载插件的私有依赖；契约/核心/宿主这几个程序集一律交给默认上下文解析，
-    /// 这样插件里的 <c>IDouyinFeed</c> 与宿主看到的是同一个类型（类型身份不会分裂），
-    /// Core 的静态状态（ImMessageStore/ImDbSecurity 等）也就和宿主共用一份。
+    /// 只加载插件的私有依赖；契约/插件宿主这两个程序集一律交给默认上下文解析，
+    /// 这样插件里的 <c>IDouyinFeed</c> 与宿主看到的是同一个类型（类型身份不会分裂）。
+    /// Core 分两种：GUI（shareCore=true）跟宿主共用默认上下文那一份——静态库（UsageStore/Im*Store）
+    /// 只有一份、数据根由 TryLoadCandidate 一起切；无 GUI 后端（shareCore=false）各会话用自己
+    /// 插件目录里的 Core 副本，才能各自 SetDataRoot 隔离。
     /// isCollectible=true：热切换换下后可以 Unload 掉旧插件。
     /// </summary>
     internal sealed class PluginLoadContext : AssemblyLoadContext
@@ -1341,11 +1400,13 @@ public static class PluginHost
         };
 
         private readonly string _dir;
+        private readonly bool _shareCore;
 
-        public PluginLoadContext(string dir)
+        public PluginLoadContext(string dir, bool shareCore)
             : base("WinDouYin.Plugin:" + Path.GetFileName(dir), isCollectible: true)
         {
             _dir = dir;
+            _shareCore = shareCore;
         }
 
         [UnconditionalSuppressMessage("Trimming", "IL2026",
@@ -1356,6 +1417,11 @@ public static class PluginHost
             if (string.IsNullOrEmpty(name) || SharedAssemblies.Contains(name))
             {
                 return null; // 回落到默认上下文（宿主已加载的那份）
+            }
+
+            if (_shareCore && string.Equals(name, "WinDouYin.Core", StringComparison.OrdinalIgnoreCase))
+            {
+                return null; // GUI：宿主与插件共用默认上下文的 Core（静态库同源、数据根一起切）
             }
 
             var candidate = Path.Combine(_dir, name + ".dll");

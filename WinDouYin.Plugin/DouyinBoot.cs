@@ -18,6 +18,14 @@ public static class DouyinBoot
     /// <summary>最近一次挂载/切换的结果（在 Attach 之前为 null）。</summary>
     public static BackendPluginStatus? Status => PluginHost.Status;
 
+    /// <summary>
+    /// 当前生效插件的数据根（<c>plugins-data\&lt;id&gt;</c>，GUI 与无 GUI 后端/CLI 共用同一份）；
+    /// 没加载插件（空实现）时回退宿主根。
+    /// </summary>
+    public static string ActiveDataRoot => Status is { FromPlugin: true } st
+        ? PluginHost.PluginDataRoot(st.PluginId)
+        : AppPaths.HostRoot;
+
     /// <summary>空实现（Stub）的伪插件 id，供 <see cref="SwitchBackendAsync"/> 用。</summary>
     public const string StubId = PluginHost.StubId;
 
