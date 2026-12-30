@@ -45,6 +45,9 @@ internal sealed class HostLoginServices : ILoginHostServices
         return await _jar.EnsureForPluginAsync(force, ct).ConfigureAwait(false);
     }
 
+    public Task<PassportBrowserSample?> WaitForLoginSampleAsync(TimeSpan timeout, CancellationToken ct = default) =>
+        _jar is null ? Task.FromResult<PassportBrowserSample?>(null) : _jar.WaitForLoginSampleAsync(timeout, ct);
+
     public Task<WebLoginResult> RunWebLoginAsync(string url, CancellationToken ct = default)
     {
         if (_webLogin is null)

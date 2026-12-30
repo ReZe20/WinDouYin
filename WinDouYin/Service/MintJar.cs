@@ -36,6 +36,9 @@ internal sealed partial class MintJar : IPassportGuardHost
     public Task<MintOutcome> EnsureAsync(bool force, CancellationToken ct) =>
         Task.FromResult(new MintOutcome(false, 0, "本平台没有内嵌浏览器，改用官方登录窗口", []));
 
+    public Task<PassportBrowserSample?> WaitForLoginSampleAsync(TimeSpan timeout, CancellationToken ct = default) =>
+        Task.FromResult<PassportBrowserSample?>(null);
+
     public Task<bool> CaptureGuardAsync(IReadOnlyList<SessionCookie> session, CancellationToken ct) =>
         Task.FromResult(false);
 
@@ -145,8 +148,9 @@ internal sealed partial class MintJar : IPassportGuardHost
             return new MintOutcome(false, 0, "铸罐器已释放", []);
         }
 
-        // 没有浏览器样本的罐不能沿用：样本为空会用默认画像去登录，服务端很容易回 ec=7。
-        if (!force && _jar.Count > 0 && _sample is not null && DateTimeOffset.UtcNow - _mintedAt < MaxAge)
+        // 罐还没过期、调用方也没要求重铸就直接沿用。样本够不够、要不要重铸由插件的登录策略
+        // 说了算（它拿 force 和 WaitForLoginSampleAsync 说话），铸罐这边不做判断。
+        if (!force && _jar.Count > 0 && DateTimeOffset.UtcNow - _mintedAt < MaxAge)
         {
             return new MintOutcome(
                 true,
@@ -206,6 +210,32 @@ internal sealed partial class MintJar : IPassportGuardHost
         }
 
         return last;
+    }
+
+    /// <summary>
+    /// 等隐藏铸罐页自己发出那发带 <c>a_bogus</c> 的登录轮询样本（<c>check_qrconnect</c>）。
+    /// 只做机械等待：样本已经在或等到了就返回，<paramref name="timeout"/> 内没等到返回 null。
+    /// 等多久、等不到怎么办（重铸/继续/失败）是插件的登录策略，不在这儿判；
+    /// 隐藏页已经关掉（不可能再有样本）时直接返回当前值，不白等。
+    /// </summary>
+    public async Task<PassportBrowserSample?> WaitForLoginSampleAsync(TimeSpan timeout, CancellationToken ct = default)
+    {
+        if (_sample is not null || _view is null)
+        {
+            return _sample;
+        }
+
+        DateTimeOffset deadline = DateTimeOffset.UtcNow + timeout;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(100, ct).ConfigureAwait(false);
+            if (_sample is not null || _view is null)
+            {
+                return _sample;
+            }
+        }
+
+        return _sample;
     }
 
     /// <summary>
@@ -951,22 +981,9 @@ internal sealed partial class MintJar : IPassportGuardHost
                 cookies = await ReadCookiesAsync(core);
             }
 
-            // 浏览器自己那一发轮询（check_qrconnect 样本）可能比 cookie 晚几秒才来：
-            // 14:25 实测 LooksMinted 早于样本，铸罐带着「样本 无」返回，8 秒后样本才到，
-            // 登录用默认画像轮询第 2 拍就被回 ec=7（然后自动弹 WebView2 兜底）。
-            // 这里最多再等 10 秒等样本；等到就重读一次罐，仍没有才按无样本返回。
-            if (_sample is null)
-            {
-                for (int i = 0; i < 40 && _sample is null && !ct.IsCancellationRequested; i++)
-                {
-                    await Task.Delay(250, ct);
-                }
-
-                if (_sample is not null)
-                {
-                    cookies = await ReadCookiesAsync(core);
-                }
-            }
+            // 浏览器自己那一发轮询（check_qrconnect 样本）可能比 cookie 晚几秒才来；铸罐这边
+            // 不等它——样本到没到、等多久、等不到要不要重铸，都交给插件的登录策略
+            // （它通过 WaitForLoginSampleAsync 自己等），这里只把当前抓到的样本随结果带出去。
 
             SessionCookie[] jar = Jar(cookies);
             string[] names = [.. jar.Select(static c => c.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];

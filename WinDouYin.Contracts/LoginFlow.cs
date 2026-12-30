@@ -219,6 +219,13 @@ public interface ILoginHostServices
     /// <summary>让宿主隐藏 WebView2 铸一罐并抓浏览器轮询样本；GuardSource 用于插件签发登录证书头。</summary>
     Task<MintJarResult> MintBrowserJarAsync(bool force, CancellationToken ct = default);
 
+    /// <summary>
+    /// 等隐藏铸罐页自己发出那发登录轮询（<c>check_qrconnect</c>，带 <c>a_bogus</c>）样本。
+    /// 宿主只做机械等待：样本已经在或等到了立刻返回，<paramref name="timeout"/> 内没到返回 null；
+    /// 等多久、等不到要不要重铸或继续，全由插件的登录策略决定。
+    /// </summary>
+    Task<PassportBrowserSample?> WaitForLoginSampleAsync(TimeSpan timeout, CancellationToken ct = default);
+
     /// <summary>让宿主弹出可见 WebView2 走官方网页登录，返回抓到的会话 cookie。</summary>
     Task<WebLoginResult> RunWebLoginAsync(string url, CancellationToken ct = default);
 }

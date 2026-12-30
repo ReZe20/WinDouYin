@@ -274,6 +274,7 @@ internal sealed class LoginHelperServer : IAsyncDisposable
                 "ping" => "pong",
                 "setDataRoot" => SetDataRoot(root),
                 "mint" => await MintAsync(root).ConfigureAwait(false),
+                "sample.wait" => await WaitSampleAsync(root).ConfigureAwait(false),
                 "guard.capture" => await GuardCaptureAsync(root).ConfigureAwait(false),
                 "guard.issueCert" => await GuardIssueCertAsync(root).ConfigureAwait(false),
                 "guard.accept" => await GuardAcceptAsync(root).ConfigureAwait(false),
@@ -346,6 +347,17 @@ internal sealed class LoginHelperServer : IAsyncDisposable
             sample = result.Sample,
             guardAvailable = result.Ok,
         };
+    }
+
+    /// <summary>等铸罐页的登录轮询样本（宿主只做机械等待，等多久由调用方传进来）。</summary>
+    private async Task<object?> WaitSampleAsync(JsonElement root)
+    {
+        int ms = root.TryGetProperty("timeoutMs", out JsonElement t) && t.TryGetInt32(out int v)
+            ? Math.Clamp(v, 0, 120_000)
+            : 0;
+        PassportBrowserSample? sample = await OnUiAsync(
+            () => _mint.WaitForLoginSampleAsync(TimeSpan.FromMilliseconds(ms), _cts.Token)).ConfigureAwait(false);
+        return new { sample };
     }
 
     private async Task<object> GuardCaptureAsync(JsonElement root)
