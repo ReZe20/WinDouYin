@@ -181,22 +181,6 @@ public interface ILoginFlow
     Task<OwnProfile?> RefreshSelfProfileAsync(CancellationToken ct = default);
 }
 
-/// <summary>宿主铸罐器除了证书头之外还能给登录流程用的能力（MintJar 实现）。</summary>
-public interface IPassportGuardHost : IPassportGuardSource
-{
-    bool LoginGuardCaptured { get; }
-
-    /// <summary>
-    /// 登录后借隐藏页采 guard 材料：把匿名引导罐 <paramref name="jar"/> 与登录会话
-    /// <paramref name="session"/> 一起灌进隐藏页再读页面存储（jar 归插件持有，宿主不存罐）。
-    /// </summary>
-    Task<bool> CaptureGuardAsync(IReadOnlyList<SessionCookie> jar, IReadOnlyList<SessionCookie> session, CancellationToken ct);
-
-    void ReleaseLoginPage();
-    void ResetLoginGuard();
-    void Invalidate();
-}
-
 /// <summary>隐藏铸罐页抓到的一发网络请求：只带 URL、UA 与请求头（Cookie 头已剔除）；body/响应不落盘不写日志。</summary>
 public sealed record HiddenBrowserRequest(
     string Url,
@@ -216,19 +200,16 @@ public sealed record WebLoginResult(
 /// <summary>
 /// 宿主平台服务：插件实现 <see cref="ILoginFlow"/> 时由宿主注入。
 /// 只暴露平台原子能力（调度、隐藏 WebView2 页的开/关/导航/脚本/cookie/等一发请求、可见 WebView2 兜底登录），
-/// 不含任何业务登录逻辑——铸罐怎么编排、什么算合格、要不要重铸、多久内可沿用全归插件。
+/// 不含任何业务登录逻辑——铸罐怎么编排、什么算合格、要不要重铸、多久内可沿用、登录证书头与 guard 采集全归插件。
 /// </summary>
 public interface ILoginHostServices
 {
     /// <summary>把回调切到宿主 UI 线程（插件不直接引 DispatcherQueue）。</summary>
     void Post(Action action);
 
-    /// <summary>宿主隐藏铸罐器的登录证书头能力（铸罐页/证书页都在它手里）；宿主没有铸罐器时为 null。</summary>
-    IPassportGuardHost? GuardSource { get; }
-
     /// <summary>
-    /// 开一个隐藏铸罐页（已开着就沿用）。页留着给登录证书头用，直到 <see cref="CloseHiddenPageAsync"/>
-    /// 或 <see cref="IPassportGuardHost.ReleaseLoginPage"/>；起不来时回 <see cref="HiddenPageResult.Ok"/> = false。
+    /// 开一个隐藏铸罐页（已开着就沿用）。页留着给插件签发登录证书头/采 guard 材料用，直到
+    /// <see cref="CloseHiddenPageAsync"/>；起不来时回 <see cref="HiddenPageResult.Ok"/> = false。
     /// </summary>
     Task<HiddenPageResult> OpenHiddenPageAsync(CancellationToken ct = default);
 
@@ -246,6 +227,9 @@ public interface ILoginHostServices
 
     /// <summary>清空隐藏页整罐 cookie。</summary>
     Task ClearHiddenCookiesAsync(CancellationToken ct = default);
+
+    /// <summary>往隐藏页写 cookie（值按旧铸罐口径 URL 解码；单枚属性不合法跳过，不拦整趟）。</summary>
+    Task AddHiddenCookiesAsync(IReadOnlyList<SessionCookie> cookies, CancellationToken ct = default);
 
     /// <summary>
     /// 等隐藏页发出的一发网络请求（URL 同时含 <paramref name="urlContains"/> 与 <paramref name="urlAlsoContains"/>，

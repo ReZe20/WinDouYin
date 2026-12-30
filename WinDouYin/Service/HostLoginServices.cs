@@ -35,8 +35,6 @@ internal sealed class HostLoginServices : ILoginHostServices
         _ui.TryEnqueue(() => action());
     }
 
-    public IPassportGuardHost? GuardSource => _jar;
-
     public Task<HiddenPageResult> OpenHiddenPageAsync(CancellationToken ct = default) =>
         _jar is null
             ? Task.FromResult(new HiddenPageResult(false, "宿主没有铸罐器"))
@@ -58,6 +56,9 @@ internal sealed class HostLoginServices : ILoginHostServices
 
     public Task ClearHiddenCookiesAsync(CancellationToken ct = default) =>
         _jar is null ? Task.CompletedTask : OnUiAsync(() => _jar.ClearHiddenCookiesAsync());
+
+    public Task AddHiddenCookiesAsync(IReadOnlyList<SessionCookie> cookies, CancellationToken ct = default) =>
+        _jar is null ? Task.CompletedTask : OnUiAsync(() => _jar.AddHiddenCookiesAsync(cookies, ct));
 
     public Task<HiddenBrowserRequest?> WaitForHiddenRequestAsync(
         string urlContains, string urlAlsoContains, TimeSpan timeout, CancellationToken ct = default) =>

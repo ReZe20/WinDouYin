@@ -40,11 +40,12 @@ internal sealed class LoginHelperServer : IAsyncDisposable
     /// <summary>多久没有任何请求就自己退出（无界面登录助手不该常驻）。</summary>
     private const int IdleTimeoutMs = 180_000;
 
-    /// <summary>收到 <c>guard.release</c>（登录收尾关掉隐藏页）后多久退出——留一点余量给登录后可能紧跟的 guard.capture。</summary>
+    /// <summary>隐藏页关掉后多久退出——留一点余量给登录收尾可能紧接着的重开页。</summary>
     private const int DrainAfterReleaseMs = 20_000;
 
     private long _lastActivityMs = Environment.TickCount64;
-    private bool _releaseSeen;
+    /// <summary>隐藏页上次关闭的时刻（0=现在开着）；关着不动超过 DrainAfterReleaseMs 就退。</summary>
+    private long _closedAtMs;
 
     private LoginHelperServer(MintJar mint, DispatcherQueue queue)
     {
@@ -141,7 +142,7 @@ internal sealed class LoginHelperServer : IAsyncDisposable
     private void Touch() => Interlocked.Exchange(ref _lastActivityMs, Environment.TickCount64);
 
     /// <summary>
-    /// 空闲退出看门狗：收到过 guard.release（登录收尾）后 DrainAfterReleaseMs 没有新请求就退；
+    /// 空闲退出看门狗：隐藏页关闭后 DrainAfterReleaseMs 没有新请求就退；
     /// 否则 IdleTimeoutMs 没有请求就退。助手不是常驻服务，用完即走。
     /// </summary>
     private async Task IdleWatchAsync()
@@ -150,13 +151,14 @@ internal sealed class LoginHelperServer : IAsyncDisposable
         {
             await Task.Delay(2000).ConfigureAwait(false);
             long idleMs = Environment.TickCount64 - Interlocked.Read(ref _lastActivityMs);
-            bool due = (_releaseSeen && idleMs >= DrainAfterReleaseMs) || idleMs >= IdleTimeoutMs;
+            bool closed = Interlocked.Read(ref _closedAtMs) > 0;
+            bool due = (closed && idleMs >= DrainAfterReleaseMs) || idleMs >= IdleTimeoutMs;
             if (!due)
             {
                 continue;
             }
 
-            Log((_releaseSeen ? "登录收尾后空闲 " : "空闲 ") + (idleMs / 1000) + "s，助手退出");
+            Log((closed ? "隐藏页关闭后空闲 " : "空闲 ") + (idleMs / 1000) + "s，助手退出");
             try
             {
                 await OnUiAsync(() => { _mint.Dispose(); return true; }).ConfigureAwait(false);
@@ -169,14 +171,6 @@ internal sealed class LoginHelperServer : IAsyncDisposable
             _cts.Cancel();
             return;
         }
-    }
-
-    private async Task<object> ReleaseAndMarkAsync()
-    {
-        bool ok = await OnUiAsync(() => { _mint.ReleaseLoginPage(); return true; }).ConfigureAwait(false);
-        _releaseSeen = true;
-        Touch();
-        return ok;
     }
 
     private async Task AcceptLoopAsync()
@@ -279,13 +273,8 @@ internal sealed class LoginHelperServer : IAsyncDisposable
                 "page.script" => await PageScriptAsync(root).ConfigureAwait(false),
                 "page.cookies" => await PageCookiesAsync(root).ConfigureAwait(false),
                 "page.clear" => await PageClearCookiesAsync().ConfigureAwait(false),
+                "page.setCookies" => await PageAddCookiesAsync(root).ConfigureAwait(false),
                 "page.request" => await PageWaitRequestAsync(root).ConfigureAwait(false),
-                "guard.capture" => await GuardCaptureAsync(root).ConfigureAwait(false),
-                "guard.issueCert" => await GuardIssueCertAsync(root).ConfigureAwait(false),
-                "guard.accept" => await GuardAcceptAsync(root).ConfigureAwait(false),
-                "guard.release" => await ReleaseAndMarkAsync().ConfigureAwait(false),
-                "guard.reset" => await OnUiAsync(() => { _mint.ResetLoginGuard(); return true; }).ConfigureAwait(false),
-                "guard.invalidate" => await OnUiAsync(() => { _mint.Invalidate(); return true; }).ConfigureAwait(false),
                 "weblogin" => new WebLoginResult(false, "无界面登录助手暂不支持网页登录，请用扫码登录或打开桌面端", []),
                 _ => throw new InvalidOperationException("未知的登录助手操作：" + op),
             };
@@ -342,12 +331,14 @@ internal sealed class LoginHelperServer : IAsyncDisposable
     private async Task<object> PageOpenAsync()
     {
         HiddenPageResult result = await OnUiAsync(() => _mint.OpenHiddenPageAsync(_cts.Token)).ConfigureAwait(false);
+        Interlocked.Exchange(ref _closedAtMs, 0);
         return new { ok = result.Ok, note = result.Note };
     }
 
     private async Task<object> PageCloseAsync()
     {
         await OnUiAsync(() => _mint.CloseHiddenPageAsync()).ConfigureAwait(false);
+        Interlocked.Exchange(ref _closedAtMs, Environment.TickCount64);
         return new { ok = true };
     }
 
@@ -380,6 +371,15 @@ internal sealed class LoginHelperServer : IAsyncDisposable
         return new { ok = true };
     }
 
+    private async Task<object> PageAddCookiesAsync(JsonElement root)
+    {
+        IReadOnlyList<SessionCookie> cookies = root.TryGetProperty("cookies", out JsonElement c)
+            ? c.Deserialize<IReadOnlyList<SessionCookie>>(JsonOptions) ?? []
+            : [];
+        await OnUiAsync(() => _mint.AddHiddenCookiesAsync(cookies, _cts.Token)).ConfigureAwait(false);
+        return new { ok = true };
+    }
+
     private async Task<object?> PageWaitRequestAsync(JsonElement root)
     {
         string contains = root.TryGetProperty("urlContains", out JsonElement a) ? a.GetString() ?? "" : "";
@@ -390,35 +390,6 @@ internal sealed class LoginHelperServer : IAsyncDisposable
         HiddenBrowserRequest? request = await OnUiAsync(
             () => _mint.WaitForHiddenRequestAsync(contains, also, TimeSpan.FromMilliseconds(ms), _cts.Token)).ConfigureAwait(false);
         return new { request };
-    }
-
-    private async Task<object> GuardCaptureAsync(JsonElement root)
-    {
-        IReadOnlyList<SessionCookie> jar = root.TryGetProperty("jar", out JsonElement j)
-            ? j.Deserialize<IReadOnlyList<SessionCookie>>(JsonOptions) ?? []
-            : [];
-        IReadOnlyList<SessionCookie> session = root.TryGetProperty("session", out JsonElement s)
-            ? s.Deserialize<IReadOnlyList<SessionCookie>>(JsonOptions) ?? []
-            : [];
-        bool ok = await OnUiAsync(() => _mint.CaptureGuardAsync(jar, session, _cts.Token)).ConfigureAwait(false);
-        return new { ok, captured = _mint.LoginGuardCaptured };
-    }
-
-    private async Task<object?> GuardIssueCertAsync(JsonElement root)
-    {
-        string path = root.TryGetProperty("path", out JsonElement p) ? p.GetString() ?? "" : "";
-        PassportCertHeader? header = await OnUiAsync(() => _mint.IssueCertHeaderAsync(path, _cts.Token)).ConfigureAwait(false);
-        return header;
-    }
-
-    private async Task<object> GuardAcceptAsync(JsonElement root)
-    {
-        PassportCertHeader used = root.TryGetProperty("used", out JsonElement u)
-            ? u.Deserialize<PassportCertHeader>(JsonOptions) ?? new PassportCertHeader(new Dictionary<string, string>(), "", "")
-            : new PassportCertHeader(new Dictionary<string, string>(), "", "");
-        string raw = root.TryGetProperty("rawHeaders", out JsonElement r) ? r.GetString() ?? "" : "";
-        bool ok = await OnUiAsync(() => _mint.AcceptGuardResponseAsync(used, raw, _cts.Token)).ConfigureAwait(false);
-        return new { ok };
     }
 
     private Task<T> OnUiAsync<T>(Func<Task<T>> body)
