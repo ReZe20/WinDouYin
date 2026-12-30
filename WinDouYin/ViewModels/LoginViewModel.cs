@@ -101,7 +101,7 @@ public sealed partial class LoginViewModel : ObservableObject
             if (Avatar is null && current.AvatarUrl.Length > 0)
             {
                 string url = current.AvatarUrl;
-                await RunOnUiAsync(() => LoadMainAvatarAsync(url));
+                await RunOnUiAsync(() => LoadMainAvatarAsync(url, current.Id));
             }
         }
 
@@ -312,7 +312,7 @@ public sealed partial class LoginViewModel : ObservableObject
             if (self.AvatarUrl.Length > 0)
             {
                 string url = self.AvatarUrl;
-                await RunOnUiAsync(() => LoadMainAvatarAsync(url));
+                await RunOnUiAsync(() => LoadMainAvatarAsync(url, Douyin.Feed.MyUid));
             }
 
             RefreshAccounts();
@@ -339,32 +339,22 @@ public sealed partial class LoginViewModel : ObservableObject
         if (IsLoggedIn && current is not null && current.AvatarUrl.Length > 0)
         {
             string url = current.AvatarUrl;
-            await RunOnUiAsync(() => LoadMainAvatarAsync(url));
+            await RunOnUiAsync(() => LoadMainAvatarAsync(url, current.Id));
         }
 
         RefreshAccounts();
     }
 
     /// <summary>
-    /// 取主头像（标题栏账号圆格 / 账号菜单头部那格）。取不到隔一小会儿再试：
-    /// 冷启动网络偶发抖动时别让头像整趟会话停在占位字形上（BlurCover 内部也自带几次重试）；
-    /// 这里外层再兜一层，最终取不到时 BlurCover 会把失败类型写进 startup.log。
+    /// 取主头像（标题栏账号圆格 / 账号菜单头部那格）。走 BlurCover 的本地头像缓存（按 uid 记）：
+    /// 盘上有当前这张就直接解码，不重复拉网；换过头像而新图没拉到时退回同一账号上一张。
     /// </summary>
-    private async Task LoadMainAvatarAsync(string url)
+    private async Task LoadMainAvatarAsync(string url, string uid)
     {
-        for (int attempt = 1; attempt <= 2; attempt++)
+        ImageSource? source = await BlurCover.LoadAvatarAsync(url, uid);
+        if (source is not null)
         {
-            ImageSource? source = await BlurCover.LoadAvatarAsync(url);
-            if (source is not null)
-            {
-                Avatar = source;
-                return;
-            }
-
-            if (attempt < 2)
-            {
-                await Task.Delay(1200);
-            }
+            Avatar = source;
         }
     }
 
@@ -379,7 +369,7 @@ public sealed partial class LoginViewModel : ObservableObject
 
             await RunOnUiAsync(async () =>
             {
-                ImageSource? source = await BlurCover.LoadAvatarAsync(row.AvatarUrl);
+                ImageSource? source = await BlurCover.LoadAvatarAsync(row.AvatarUrl, row.Uid);
                 if (source is not null && row.Avatar is null)
                 {
                     row.Avatar = source;

@@ -211,7 +211,7 @@ public static class AppDataUsage
     /// <summary>顶层目录的归属。没列到的目录一律算其他，不要在这些名字上做模糊匹配。</summary>
     private static AppDataKind ClassifyFolder(string name) => name switch
     {
-        "images" or "im-images" or "notify-avatars" or "notify-images" or "smtc-cover" => AppDataKind.Images,
+        "images" or "im-images" or "avatars" or "notify-avatars" or "notify-images" or "smtc-cover" => AppDataKind.Images,
         "comment-disk" => AppDataKind.Comments,
         "danmaku-disk" => AppDataKind.Danmaku,
         // MCP 接入记录（客户端登记与用量）：小、属于本机记录，不该落进「其他文件」
