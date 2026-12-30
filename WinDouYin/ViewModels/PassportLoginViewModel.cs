@@ -310,8 +310,8 @@ public sealed partial class PassportLoginViewModel : ObservableObject
             : null;
         if (key is null)
         {
-            // 插件描述符没带 methods 时用快照里的 Label 无法拿 key；改用选择序号不现实，退兜底
-            await _flow.UseWebFallbackAsync();
+            // 拿不到插件给的验证方式 key：什么都不做。开不开网页兜底由插件自己决定，
+            // 宿主不替它切（插件要切会自己置 IsWebFallback 并抬 WebFallbackRequested）。
             return;
         }
 

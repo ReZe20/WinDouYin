@@ -228,14 +228,6 @@ public sealed partial class LoginPanel : UserControl
         }
     }
 
-    private void ResetWeb()
-    {
-        _web?.Shutdown();
-        WebHost.Children.Clear();
-        _web = null;
-        WebLog.Write("网页登录控件已丢弃，准备新建");
-    }
-
     private async void OnReload(object sender, RoutedEventArgs e) => await Passport.ReloadAsync();
 
     /// <summary>验证方式两颗动作按钮：按下即选中并请求验证，不再让用户另点“发送验证码”。</summary>
@@ -263,6 +255,14 @@ public sealed partial class LoginPanel : UserControl
         if (e.PropertyName == nameof(PassportLoginViewModel.Status) && Passport.IsCode)
         {
             CodeInput.DispatcherQueue.TryEnqueue(() => CodeInput.Focus(FocusState.Programmatic));
+        }
+
+        // 可见 WebView2 兜底窗的开、关都跟插件状态走：插件置 IsWebFallback=false（重开原生流程/已登录）
+        // 就把兜底窗收掉；要开则走 WebFallbackRequested 那一条。
+        if (e.PropertyName == nameof(PassportLoginViewModel.IsWebFallback) && !Passport.IsWebFallback)
+        {
+            ShowWebFallbackHost(false);
+            _web?.Stop();
         }
 
         AnimateStageIfNeeded();
@@ -512,10 +512,8 @@ public sealed partial class LoginPanel : UserControl
 
     private void OnWebReload(object sender, RoutedEventArgs e)
     {
-        ShowWebFallbackHost(true);
-        ResetWeb();
-        _web = CreateWeb();
-        _web.Restart();
+        // 兜底窗的重开也交回插件决定：插件会重新置状态并抬 WebFallbackRequested，宿主只管照做。
+        Passport.UseWebFallback();
     }
 
     /// <summary>关闭登录面板（换号/退出登录在账号菜单里，不在这张登录卡上）。</summary>
