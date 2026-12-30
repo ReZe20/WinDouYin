@@ -1,7 +1,7 @@
-WinDouYin
+WindowIn
 Copyright 2026 ReZe20
 
-This product includes software developed by the WinDouYin contributors.
+This product includes software developed by the WindowIn contributors.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this product except in compliance with the License.
@@ -47,7 +47,7 @@ CommunityToolkit.Mvvm 8.4.2, CommunityToolkit.WinUI.Controls.* 8.2.251219 (MIT)
   https://github.com/CommunityToolkit
 
 Vortice.Direct3D11 3.8.2 (MIT)
-  https://github.com/amerkoleci/Vortice.Windows
+  https://github.com/amerkolecic/Vortice.Windows
 
 SkiaSharp 4.151.1 and SkiaSharp.Views.WinUI 4.151.1 (MIT)
   https://github.com/mono/SkiaSharp
@@ -59,5 +59,5 @@ Uno Platform (Apache-2.0, Linux/macOS head only)
   https://github.com/unoplatform/uno
 
 libass, libbluray, libharfbuzz, libglib and other bundled native libraries
-retain their own licenses; see the WinDouYin.Mpv package manifest for the
+retain their own licenses; see the WindowIn.Mpv package manifest for the
 per-file version, origin and SHA-256 list.

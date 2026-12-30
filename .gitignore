@@ -189,9 +189,9 @@ publish/
 # 本项目的 AOT 打包口径就写死在发布档案里，必须入库，否则换台机器/重新克隆就丢了。
 # 只放行这一个目录，其余 *.pubxml（可能带凭据的 Web 发布档案）继续忽略。
 # 这四个档案是 FileSystem 发布，没有任何用户名/密码/token，可安全提交。
-!WinDouYin/Properties/PublishProfiles/*.pubxml
+!WindowIn/Properties/PublishProfiles/*.pubxml
 # .pubxml.user 是 VS 记录"上次发布历史"的每用户文件，不进库
-WinDouYin/Properties/PublishProfiles/*.pubxml.user
+WindowIn/Properties/PublishProfiles/*.pubxml.user
 
 # Microsoft Azure Web App publish settings. Comment the next line if you want to
 # checkin your Azure Web App publish settings, but sensitive information contained
@@ -368,7 +368,7 @@ MigrationBackup/
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
 ## ── 本项目追加 ──────────────────────────────────────────────
-# 会话与账本只落 %LocalAppData%\WinDouYin，这几条防的是"手滑把真凭据拷进工作区"。
+# 会话与账本只落 %LocalAppData%\WindowIn，这几条防的是"手滑把真凭据拷进工作区"。
 # cookie 导出、探针日志、抓包语料一律不进仓库。
 *.cookies.json
 cookies*.txt
@@ -377,7 +377,7 @@ webprobe.log
 *.har
 
 ## ── 闭源那半的落点（本仓刻意没有，这几条是防误提交的护栏）──────────────────
-# 取数与签名那半的源码只住在私有仓 WinDouYin-dev。本仓 WinDouYin.Douyin 工程
+# 取数与签名那半的源码只住在私有仓库。本仓不含 WinDouYin.Douyin 工程
 # 按"Native/NativeFeed.cs 在不在"选档：这里没有它，就自动编 StubFeed.cs（空实现，只作构建验证）。
 # 下面这些路径在这份仓里永远是空的；把它们列进 .gitignore，是为了"哪天手滑把私有仓那半拷进来
 # 也不会被 git add -A 顺手带进公开历史"——一旦推上去就撤不干净。
@@ -387,8 +387,8 @@ webprobe.log
 /WinDouYin.Douyin/FeedService.cs
 /WinDouYin.Douyin/Assets/sign/
 # 私有仓遗留的 WebView2 桥接时代产物，本仓不带（应用工程里那两段 glob 在这边自然落空）
-/WinDouYin/Bridge/
-/WinDouYin/Assets/bridge/
+/WindowIn/Bridge/
+/WindowIn/Assets/bridge/
 
 # Local runtime preferences and account state
 settings.json
@@ -431,3 +431,7 @@ WebView2/
 *.sqlite-*
 preview-cache/
 bin-stub/
+
+# 私有文档/本地笔记
+/HANDOVER.md
+/API-MAP.md

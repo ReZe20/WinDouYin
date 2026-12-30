@@ -132,3 +132,14 @@ $env:WINDOUYIN_PLUGIN_DIRS = "C:\tmp\my-plugin"
 - 覆盖资源：`Image`（表情/贴图/作品图/封面）、`Sticker`（贴纸动图）、`Cover`、`PreviewSheet`（进度预览拼图）、`VideoStream`（Range 视频流）。
 - 宿主在 `ResourceFetcher` 统一路由；插件返回 null/抛异常自动回退宿主直连。
 - 当前 WindowIn 插件默认 `HostDirect`；设环境变量 `WINDOUYIN_RESOURCE_MODE=plugin` 可切到插件控制做测试。
+
+## 插件仓 Release 约定
+
+插件仓 `windouyin` 发版时，一枚 Release 同时带：
+
+1. **未修改的官方 WindowIn 发行包**（安装器或免安装目录，与插件二进制版本对得上）；
+2. 插件目录 `plugins\WinDouYin.Douyin\`（`plugin.json` + `WinDouYin.Douyin.dll` + 其私有依赖 `WindowIn.Core.dll` 等）；
+3. 上游 `LICENSE`、`NOTICE`、`TRADEMARK.md` 原文；
+4. Release 标题/正文写明对应的 WindowIn 版本号与官方来源。
+
+再分发口径以根 `TRADEMARK.md` 为准：允许随插件分发未修改的官方发行包（含商用）；禁止单独售卖 WindowIn 程序本体；不得改主体冒名或暗示官方背书。
