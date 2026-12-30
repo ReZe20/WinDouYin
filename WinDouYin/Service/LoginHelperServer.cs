@@ -273,8 +273,13 @@ internal sealed class LoginHelperServer : IAsyncDisposable
             {
                 "ping" => "pong",
                 "setDataRoot" => SetDataRoot(root),
-                "mint" => await MintAsync(root).ConfigureAwait(false),
-                "sample.wait" => await WaitSampleAsync(root).ConfigureAwait(false),
+                "page.open" => await PageOpenAsync().ConfigureAwait(false),
+                "page.close" => await PageCloseAsync().ConfigureAwait(false),
+                "page.nav" => await PageNavigateAsync(root).ConfigureAwait(false),
+                "page.script" => await PageScriptAsync(root).ConfigureAwait(false),
+                "page.cookies" => await PageCookiesAsync(root).ConfigureAwait(false),
+                "page.clear" => await PageClearCookiesAsync().ConfigureAwait(false),
+                "page.request" => await PageWaitRequestAsync(root).ConfigureAwait(false),
                 "guard.capture" => await GuardCaptureAsync(root).ConfigureAwait(false),
                 "guard.issueCert" => await GuardIssueCertAsync(root).ConfigureAwait(false),
                 "guard.accept" => await GuardAcceptAsync(root).ConfigureAwait(false),
@@ -334,38 +339,68 @@ internal sealed class LoginHelperServer : IAsyncDisposable
         return new { ok = true, dataRoot = AppPaths.DataRoot };
     }
 
-    private async Task<object> MintAsync(JsonElement root)
+    private async Task<object> PageOpenAsync()
     {
-        bool force = root.TryGetProperty("force", out JsonElement f) && f.ValueKind == JsonValueKind.True;
-        MintJarResult result = await OnUiAsync(() => _mint.EnsureForPluginAsync(force, _cts.Token)).ConfigureAwait(false);
-        return new
-        {
-            ok = result.Ok,
-            count = result.Count,
-            note = result.Note,
-            cookies = result.Cookies,
-            sample = result.Sample,
-            guardAvailable = result.Ok,
-        };
+        HiddenPageResult result = await OnUiAsync(() => _mint.OpenHiddenPageAsync(_cts.Token)).ConfigureAwait(false);
+        return new { ok = result.Ok, note = result.Note };
     }
 
-    /// <summary>等铸罐页的登录轮询样本（宿主只做机械等待，等多久由调用方传进来）。</summary>
-    private async Task<object?> WaitSampleAsync(JsonElement root)
+    private async Task<object> PageCloseAsync()
     {
+        await OnUiAsync(() => _mint.CloseHiddenPageAsync()).ConfigureAwait(false);
+        return new { ok = true };
+    }
+
+    private async Task<object> PageNavigateAsync(JsonElement root)
+    {
+        string url = root.TryGetProperty("url", out JsonElement u) ? u.GetString() ?? "" : "";
+        await OnUiAsync(() => _mint.NavigateHiddenAsync(url, _cts.Token)).ConfigureAwait(false);
+        return new { ok = true };
+    }
+
+    private async Task<object> PageScriptAsync(JsonElement root)
+    {
+        string script = root.TryGetProperty("script", out JsonElement s) ? s.GetString() ?? "" : "";
+        string result = await OnUiAsync(() => _mint.ExecuteHiddenScriptAsync(script, _cts.Token)).ConfigureAwait(false);
+        return new { result };
+    }
+
+    private async Task<object> PageCookiesAsync(JsonElement root)
+    {
+        IReadOnlyList<string> urls = root.TryGetProperty("urls", out JsonElement u)
+            ? u.Deserialize<IReadOnlyList<string>>(JsonOptions) ?? []
+            : [];
+        IReadOnlyList<SessionCookie> cookies = await OnUiAsync(() => _mint.ReadHiddenCookiesAsync(urls, _cts.Token)).ConfigureAwait(false);
+        return new { cookies };
+    }
+
+    private async Task<object> PageClearCookiesAsync()
+    {
+        await OnUiAsync(() => _mint.ClearHiddenCookiesAsync()).ConfigureAwait(false);
+        return new { ok = true };
+    }
+
+    private async Task<object?> PageWaitRequestAsync(JsonElement root)
+    {
+        string contains = root.TryGetProperty("urlContains", out JsonElement a) ? a.GetString() ?? "" : "";
+        string also = root.TryGetProperty("urlAlsoContains", out JsonElement b) ? b.GetString() ?? "" : "";
         int ms = root.TryGetProperty("timeoutMs", out JsonElement t) && t.TryGetInt32(out int v)
             ? Math.Clamp(v, 0, 120_000)
             : 0;
-        PassportBrowserSample? sample = await OnUiAsync(
-            () => _mint.WaitForLoginSampleAsync(TimeSpan.FromMilliseconds(ms), _cts.Token)).ConfigureAwait(false);
-        return new { sample };
+        HiddenBrowserRequest? request = await OnUiAsync(
+            () => _mint.WaitForHiddenRequestAsync(contains, also, TimeSpan.FromMilliseconds(ms), _cts.Token)).ConfigureAwait(false);
+        return new { request };
     }
 
     private async Task<object> GuardCaptureAsync(JsonElement root)
     {
+        IReadOnlyList<SessionCookie> jar = root.TryGetProperty("jar", out JsonElement j)
+            ? j.Deserialize<IReadOnlyList<SessionCookie>>(JsonOptions) ?? []
+            : [];
         IReadOnlyList<SessionCookie> session = root.TryGetProperty("session", out JsonElement s)
             ? s.Deserialize<IReadOnlyList<SessionCookie>>(JsonOptions) ?? []
             : [];
-        bool ok = await OnUiAsync(() => _mint.CaptureGuardAsync(session, _cts.Token)).ConfigureAwait(false);
+        bool ok = await OnUiAsync(() => _mint.CaptureGuardAsync(jar, session, _cts.Token)).ConfigureAwait(false);
         return new { ok, captured = _mint.LoginGuardCaptured };
     }
 

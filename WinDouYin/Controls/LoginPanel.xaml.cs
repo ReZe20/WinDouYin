@@ -99,7 +99,7 @@ public sealed partial class LoginPanel : UserControl
 
     /// <summary>
     /// 浮层每次打开都重新开始一趟：上一回那张码多半已经过期，留着只会让人扫一张死码。
-    /// 铸罐是懒的——20 分钟内的罐直接复用，过期/失败才重铸（见 MintJar）。
+    /// 铸罐是懒的——20 分钟内的罐直接复用，过期/失败才重铸（见插件 DouyinMint）。
     /// </summary>
     public void Restart()
     {
