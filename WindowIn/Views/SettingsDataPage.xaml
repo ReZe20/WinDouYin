@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="WindowIn.Views.SettingsDataPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:viewmodels="using:WindowIn.ViewModels"
+    mc:Ignorable="d"
+    NavigationCacheMode="Required"
+    Loaded="Page_Loaded">
+
+    <!-- 设置的二级页：数据。默认只统计；可重建的缓存类另有「清理」按钮（账号/聊天/设置不可清）。
+         这一页不用卡片：从头到尾一条竖排——总量读数 → 多色组合条（各段颜色 = 各分类）→ 分类明细。
+         组合条每段宽度是 Percent 数值，由 Viewbox 按比例缩放到实际宽，不参与页面测量。 -->
+    <!-- 横向必须锁死：默认 HorizontalScrollMode=Enabled 会拿无限宽去量内容，
+         条与行会撑出窗口右边（实测百分比被裁）。 -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                  HorizontalScrollMode="Disabled"
+                  HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="25,10,25,24">
+
+            <!-- 总量：大数字 + 所在磁盘两行；磁盘占比与统计时间收在同一行说明里。 -->
+            <TextBlock x:Uid="Settings_DataTotalLabel"
+                       Margin="4,10,0,0"
+                       Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <StackPanel x:Name="DataTotalBlock" Orientation="Horizontal" Spacing="10" Margin="4,0,0,0">
+                <TextBlock Text="{x:Bind ViewModel.TotalText, Mode=OneWay}"
+                           FontSize="40"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center" />
+                <ProgressRing IsActive="{x:Bind ViewModel.IsScanning, Mode=OneWay}"
+                              Width="20"
+                              Height="20"
+                              VerticalAlignment="Center" />
+            </StackPanel>
+            <TextBlock Text="{x:Bind ViewModel.DriveLineText, Mode=OneWay}"
+                       Margin="4,4,0,0"
+                       TextWrapping="Wrap"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+            <!-- 组合条：外层只负责圆角与底色；里面用 Viewbox 把「百分比单位」的段条按比例缩放到实际宽。
+                 段宽 = Percent（0–100 的数字，不含像素），Viewbox 不参与页面宽度计算，
+                 所以这条永远不会把内容顶出窗口。 -->
+            <Border Height="10"
+                    Margin="4,16,0,0"
+                    CornerRadius="5"
+                    Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                <Viewbox Stretch="Fill" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                    <ItemsControl ItemsSource="{x:Bind ViewModel.Categories}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="0" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="viewmodels:DataUsageRow">
+                                <Border Width="{x:Bind Percent}" Height="10" Background="{x:Bind Accent}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Viewbox>
+            </Border>
+
+            <TextBlock Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
+                       Margin="4,8,0,0"
+                       Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+
+            <!-- 动作放在总量条下面：先看条，再动手。 -->
+            <StackPanel Orientation="Horizontal"
+                        HorizontalAlignment="Left"
+                        Spacing="8"
+                        Margin="4,10,0,0">
+                <Button x:Name="RescanButton"
+                        Style="{StaticResource SubtleButtonStyle}"
+                        IsEnabled="{x:Bind ViewModel.CanRescan, Mode=OneWay}"
+                        Click="OnRescanClick">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE72C;" FontSize="14" />
+                        <TextBlock x:Uid="Settings_DataRescan" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="OpenFolderButton"
+                        Style="{StaticResource SubtleButtonStyle}"
+                        Tag="{x:Bind ViewModel.RootPath}"
+                        Click="OnOpenFolderClick">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE8B7;" FontSize="14" />
+                        <TextBlock x:Uid="Settings_DataOpenFolder" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+
+            <!-- 分类明细：一行一类，色点就是组合条上那一段的颜色；右侧大小与百分比。 -->
+            <TextBlock x:Name="DataCategoriesHeader" x:Uid="Settings_DataCategoriesHeader"
+                       Margin="4,26,0,2"
+                       Style="{StaticResource BodyStrongTextBlockStyle}" />
+            <TextBlock x:Uid="Settings_DataCategoriesHint"
+                       Margin="4,0,0,10"
+                       TextWrapping="Wrap"
+                       Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <TextBlock x:Uid="Settings_DataEmpty"
+                       Margin="4,0,0,10"
+                       TextWrapping="Wrap"
+                       Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       Visibility="{x:Bind ViewModel.EmptyVisibility, Mode=OneWay}" />
+            <ItemsRepeater HorizontalAlignment="Stretch"
+                           ItemsSource="{x:Bind ViewModel.Categories}">
+                <ItemsRepeater.Layout>
+                    <StackLayout Spacing="6" />
+                </ItemsRepeater.Layout>
+                <ItemsRepeater.ItemTemplate>
+                    <DataTemplate x:DataType="viewmodels:DataUsageRow">
+                        <Grid ColumnSpacing="12" Height="32">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <!-- WinUI 没有内置 AlternatingRowBackground：每行垫一层 ThemeResource 底色，
+                                 奇数行由 VM 的 AlternateVisibility 点亮，主题切换自动跟着变。 -->
+                            <Border Grid.ColumnSpan="5"
+                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                    CornerRadius="4"
+                                    Visibility="{x:Bind AlternateVisibility}" />
+                            <Border Grid.Column="0"
+                                    Width="10"
+                                    Height="10"
+                                    CornerRadius="2"
+                                    VerticalAlignment="Center"
+                                    Background="{x:Bind Accent}" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{x:Bind Label}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2"
+                                       Text="{x:Bind SizeText}"
+                                       MinWidth="72"
+                                       TextAlignment="Right"
+                                       VerticalAlignment="Center"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Grid.Column="3"
+                                       Text="{x:Bind ShareText}"
+                                       MinWidth="52"
+                                       TextAlignment="Right"
+                                       VerticalAlignment="Center"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <Button Grid.Column="4"
+                                    Content="{x:Bind ClearText}"
+                                    IsEnabled="{x:Bind CanClear}"
+                                    Tag="{x:Bind Kind}"
+                                    Click="OnClearRowClick"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    FontSize="12"
+                                    Padding="10,4"
+                                    VerticalAlignment="Center" />
+                        </Grid>
+                    </DataTemplate>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
+
+            <!-- 口径说明：统计只读大小；清理只删可重建缓存，账号/聊天/设置不提供删除入口。 -->
+            <TextBlock x:Uid="Settings_DataNote"
+                       Margin="4,20,0,0"
+                       TextWrapping="Wrap"
+                       Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

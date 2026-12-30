@@ -1,0 +1,3897 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:import namespace="http://www.w3.org/XML/1998/namespace" />
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="metadata">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" />
+              </xsd:sequence>
+              <xsd:attribute name="name" use="required" type="xsd:string" />
+              <xsd:attribute name="type" type="xsd:string" />
+              <xsd:attribute name="mimetype" type="xsd:string" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="assembly">
+            <xsd:complexType>
+              <xsd:attribute name="alias" type="xsd:string" />
+              <xsd:attribute name="name" type="xsd:string" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute name="type" type="xsd:string" msdata:Ordinal="3" />
+              <xsd:attribute name="mimetype" type="xsd:string" msdata:Ordinal="4" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="resheader">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Search_Default_Placeholder" xml:space="preserve">
+    <value>搜索感兴趣的内容</value>
+  </data>
+  <data name="Search_ScopeSettings_Placeholder" xml:space="preserve">
+    <value>搜索设置项</value>
+  </data>
+  <data name="Search_ScopeSelf_Placeholder" xml:space="preserve">
+    <value>搜索我的作品、喜欢、收藏与历史</value>
+  </data>
+  <data name="Search_ScopeUser_Placeholder" xml:space="preserve">
+    <value>搜索该用户主页内容</value>
+  </data>
+  <data name="Search_ScopeRelation_Placeholder" xml:space="preserve">
+    <value>搜索用户名字或抖音号</value>
+  </data>
+  <data name="Search_SectionSettings" xml:space="preserve">
+    <value>设置项</value>
+  </data>
+  <data name="Search_SectionLoaded" xml:space="preserve">
+    <value>本页已加载的内容</value>
+  </data>
+  <data name="Search_SectionCount_Format" xml:space="preserve">
+    <value>{0}（共 {1} 条）</value>
+  </data>
+  <data name="Nav_Featured" xml:space="preserve">
+    <value>精选</value>
+  </data>
+  <data name="Nav_ForYou" xml:space="preserve">
+    <value>推荐</value>
+  </data>
+  <data name="Nav_Ai" xml:space="preserve">
+    <value>AI抖音</value>
+  </data>
+  <data name="Nav_Following" xml:space="preserve">
+    <value>关注</value>
+  </data>
+  <data name="Nav_Friends" xml:space="preserve">
+    <value>朋友</value>
+  </data>
+  <data name="Nav_Live" xml:space="preserve">
+    <value>直播</value>
+  </data>
+  <data name="Nav_Account" xml:space="preserve">
+    <value>账号</value>
+  </data>
+  <data name="Nav_Settings" xml:space="preserve">
+    <value>设置</value>
+  </data>
+  <data name="FeaturedPage_Title.Text" xml:space="preserve">
+    <value>精选</value>
+  </data>
+  <data name="ForYouPage_Title.Text" xml:space="preserve">
+    <value>推荐</value>
+  </data>
+  <data name="AiPage_Title.Text" xml:space="preserve">
+    <value>AI抖音</value>
+  </data>
+  <data name="FollowingPage_Title.Text" xml:space="preserve">
+    <value>关注</value>
+  </data>
+  <data name="FriendsPage_Title.Text" xml:space="preserve">
+    <value>朋友</value>
+  </data>
+  <data name="LivePage_Title.Text" xml:space="preserve">
+    <value>直播</value>
+  </data>
+  <data name="HelpPage_Title.Text" xml:space="preserve">
+    <value>帮助</value>
+  </data>
+  <data name="SettingsPage_Title.Text" xml:space="preserve">
+    <value>设置</value>
+  </data>
+  <data name="Settings_Program.Text" xml:space="preserve">
+    <value>程序</value>
+  </data>
+  <data name="Settings_StartupPage.Header" xml:space="preserve">
+    <value>启动页面</value>
+  </data>
+  <data name="Settings_StartupPage.Description" xml:space="preserve">
+    <value>程序启动时打开的页面。</value>
+  </data>
+  <data name="Settings_Onboarding.Header" xml:space="preserve">
+    <value>初始化向导</value>
+  </data>
+  <data name="Settings_Onboarding.Description" xml:space="preserve">
+    <value>重新选择主题、播放体验、隐私与登录方式；不会重置其他设置。</value>
+  </data>
+  <data name="Settings_OnboardingRun.Content" xml:space="preserve">
+    <value>重新运行</value>
+  </data>
+  <data name="Onboarding_WebLogin" xml:space="preserve">
+    <value>使用网页登录</value>
+  </data>
+  <data name="Onboarding_SaveError.Message" xml:space="preserve">
+    <value>无法保存设置。请检查磁盘空间和配置文件的读写权限，然后重试。</value>
+  </data>
+  <data name="Settings_Theme.Header" xml:space="preserve">
+    <value>应用主题</value>
+  </data>
+  <data name="Settings_Theme.Description" xml:space="preserve">
+    <value>浅色、深色、自定义，或跟随 Windows。</value>
+  </data>
+  <data name="Settings_MemoryTier.Header" xml:space="preserve">
+    <value>内存占用</value>
+  </data>
+  <data name="Settings_MemoryTier.Description" xml:space="preserve">
+    <value>设置程序可用内存上限。「省内存」更快清理看过的页面，切换下一条视频可能稍慢。</value>
+  </data>
+  <data name="Settings_MemoryTierLow" xml:space="preserve">
+    <value>省内存</value>
+  </data>
+  <data name="Settings_MemoryTierBalanced" xml:space="preserve">
+    <value>均衡（推荐）</value>
+  </data>
+  <data name="Settings_MemoryTierHigh" xml:space="preserve">
+    <value>宽松</value>
+  </data>
+  <data name="Settings_HighPerformancePlayback.Header" xml:space="preserve">
+    <value>高性能播放模式</value>
+  </data>
+  <data name="Settings_HighPerformancePlayback.Description" xml:space="preserve">
+    <value>复用前后视频数据来加快跳转，每路最多额外保留 24 MiB 压缩包。启用磁盘缓存时还会保留最多 3 MiB 的近期分块，并在拖动进度条时预读目标附近的数据。</value>
+  </data>
+  <data name="Settings_StandbyPreload.Header" xml:space="preserve">
+    <value>预加载下一条视频</value>
+  </data>
+  <data name="Settings_StandbyPreload.Description" xml:space="preserve">
+    <value>提前加载下一条视频，切换更快；关闭可节省内存。在「省内存」档下始终关闭。</value>
+  </data>
+  <data name="Settings_MemoryReadout.Header" xml:space="preserve">
+    <value>当前内存</value>
+  </data>
+  <data name="Settings_MemoryReadout.Description" xml:space="preserve">
+    <value>显示程序当前占用的内存。播放中也可点击「立即释放」，不会中断视频。</value>
+  </data>
+  <data name="Settings_ReleaseMemoryButton.Content" xml:space="preserve">
+    <value>立即释放</value>
+  </data>
+  <data name="Settings_ThemeFollowSystem" xml:space="preserve">
+    <value>跟随系统</value>
+  </data>
+  <data name="Settings_ThemeLight" xml:space="preserve">
+    <value>浅色</value>
+  </data>
+  <data name="Settings_ThemeDark" xml:space="preserve">
+    <value>深色</value>
+  </data>
+  <data name="Settings_ThemeCustom" xml:space="preserve">
+    <value>自定义</value>
+  </data>
+  <data name="Settings_ThemeAccent.Header" xml:space="preserve">
+    <value>强调色</value>
+  </data>
+  <data name="Settings_ThemeAccent.Description" xml:space="preserve">
+    <value>按钮、开关与选中项的颜色，默认跟随系统。</value>
+  </data>
+  <data name="Settings_ThemeAccentFollowCard.Header" xml:space="preserve">
+    <value>跟随系统</value>
+  </data>
+  <data name="Settings_ThemeAccentFollowCard.Description" xml:space="preserve">
+    <value>使用 Windows 设置中的强调色。关闭后从下方调色板中选择。</value>
+  </data>
+  <data name="Settings_ThemeAccentPickerCard.Header" xml:space="preserve">
+    <value>自定义颜色</value>
+  </data>
+  <data name="Settings_ThemeAccentPickerCard.Description" xml:space="preserve">
+    <value>拖动色相环，或直接输入色值。</value>
+  </data>
+  <data name="Settings_ThemeAccentFollow" xml:space="preserve">
+    <value>跟随系统</value>
+  </data>
+  <data name="Settings_AppDefaultTheme.Header" xml:space="preserve">
+    <value>默认主题</value>
+  </data>
+  <data name="Settings_VideoTitleTheme.Header" xml:space="preserve">
+    <value>播放页标题栏</value>
+  </data>
+  <data name="Settings_StageBackdropTheme.Header" xml:space="preserve">
+    <value>播放页背景主题</value>
+  </data>
+  <data name="Settings_VideoTitleThemeFollowApp" xml:space="preserve">
+    <value>跟随系统</value>
+  </data>
+  <data name="Settings_Pages.Text" xml:space="preserve">
+    <value>页面</value>
+  </data>
+  <data name="Settings_PageTransitions.Header" xml:space="preserve">
+    <value>页面切换动画</value>
+  </data>
+  <data name="Settings_PageTransitions.Description" xml:space="preserve">
+    <value>切换页面时播放 Windows 进场动画；关闭后直接切换。</value>
+  </data>
+  <data name="Settings_PageTransitionsToggle.Content" xml:space="preserve">
+    <value>切换页面时播放动画</value>
+  </data>
+  <data name="Settings_PageCache.Header" xml:space="preserve">
+    <value>页面缓存</value>
+  </data>
+  <data name="Settings_PageCache.Description" xml:space="preserve">
+    <value>返回看过的分类时直接显示，无需重新加载；关闭后每次返回都需重新获取。</value>
+  </data>
+  <data name="Settings_PageCacheToggle.Content" xml:space="preserve">
+    <value>保留已加载的页面内容</value>
+  </data>
+  <data name="Settings_PageCacheSize.Header" xml:space="preserve">
+    <value>页面缓存大小</value>
+  </data>
+  <data name="Settings_PageCacheSize.Description" xml:space="preserve">
+    <value>最多保留几个分类的内容，超出时优先清理最久未看的分类；关闭页面缓存后无效。</value>
+  </data>
+  <data name="Settings_PageCacheSizeSmall" xml:space="preserve">
+    <value>较少（3 个分类）</value>
+  </data>
+  <data name="Settings_PageCacheSizeMedium" xml:space="preserve">
+    <value>适中（8 个分类）</value>
+  </data>
+  <data name="Settings_PageCacheSizeAll" xml:space="preserve">
+    <value>全部（不限制）</value>
+  </data>
+  <data name="Settings_ProfileImageCache.Header" xml:space="preserve">
+    <value>主页图片缓存</value>
+  </data>
+  <data name="Settings_ProfileImageCache.Description" xml:space="preserve">
+    <value>将头像与封面保存到本机（最多 256MB），再次访问主页时无需下载；关闭后仅保留已有图片。</value>
+  </data>
+  <data name="Settings_ProfileImageCacheToggle.Content" xml:space="preserve">
+    <value>把看过的图存到本机</value>
+  </data>
+  <data name="Settings_ProfileTabPrefetch.Header" xml:space="preserve">
+    <value>主页内容预读取</value>
+  </data>
+  <data name="Settings_ProfileTabPrefetch.Description" xml:space="preserve">
+    <value>打开主页时预取「喜欢」与「收藏」的第一页，切换页签无需等待；关闭后切换时才加载。</value>
+  </data>
+  <data name="Settings_ProfileTabPrefetchToggle.Content" xml:space="preserve">
+    <value>提前取回喜欢与收藏</value>
+  </data>
+  <data name="Settings_Prefetch.Text" xml:space="preserve">
+    <value>页面预读取</value>
+  </data>
+  <data name="Settings_PrefetchDescription.Text" xml:space="preserve">
+    <value>程序启动、登录或切换账号后，后台预取所选分类的第一页，切换后直接显示；所选分类越多，加载越久。</value>
+  </data>
+  <data name="Settings_PrefetchSelectAll.Content" xml:space="preserve">
+    <value>全选</value>
+  </data>
+  <data name="Settings_PrefetchCount_Format" xml:space="preserve">
+    <value>已选 {0} 项</value>
+  </data>
+  <data name="Settings_Playback.Text" xml:space="preserve">
+    <value>播放与缓存</value>
+  </data>
+  <data name="Settings_Shortcuts.Text" xml:space="preserve">
+    <value>键盘快捷键</value>
+  </data>
+  <data name="Settings_Gamepad.Text" xml:space="preserve">
+    <value>控制器</value>
+  </data>
+  <data name="Settings_GamepadRumble.Header" xml:space="preserve">
+    <value>震动反馈</value>
+  </data>
+  <data name="Settings_GamepadRumble.Description" xml:space="preserve">
+    <value>按下手柄动作键时触发一次短震动；按住连发时仅震动一次。</value>
+  </data>
+  <data name="Settings_GamepadNavigateGroup.Text" xml:space="preserve">
+    <value>切换与进度</value>
+  </data>
+  <data name="Settings_GamepadNavigateHint.Text" xml:space="preserve">
+    <value>上下拨动切换视频，左右拨动分别快退/快进 5 秒；按住可连续触发。</value>
+  </data>
+  <data name="Settings_GamepadInteractGroup.Text" xml:space="preserve">
+    <value>互动</value>
+  </data>
+  <data name="Settings_GamepadInteractHint.Text" xml:space="preserve">
+    <value>播放/暂停、赞、收藏、打开评论。</value>
+  </data>
+  <data name="Settings_GamepadPlayerGroup.Text" xml:space="preserve">
+    <value>播放</value>
+  </data>
+  <data name="Settings_GamepadPlayerHint.Text" xml:space="preserve">
+    <value>音量加减、全屏、弹幕开关。</value>
+  </data>
+  <data name="Settings_GamepadPrev.Text" xml:space="preserve">
+    <value>上一条</value>
+  </data>
+  <data name="Settings_GamepadNext.Text" xml:space="preserve">
+    <value>下一条</value>
+  </data>
+  <data name="Settings_GamepadSeekBack.Text" xml:space="preserve">
+    <value>快退 5 秒</value>
+  </data>
+  <data name="Settings_GamepadSeekFwd.Text" xml:space="preserve">
+    <value>快进 5 秒</value>
+  </data>
+  <data name="Settings_GamepadPause.Text" xml:space="preserve">
+    <value>播放/暂停</value>
+  </data>
+  <data name="Settings_GamepadLike.Text" xml:space="preserve">
+    <value>赞/取消赞</value>
+  </data>
+  <data name="Settings_GamepadCollect.Text" xml:space="preserve">
+    <value>收藏</value>
+  </data>
+  <data name="Settings_GamepadComment.Text" xml:space="preserve">
+    <value>评论</value>
+  </data>
+  <data name="Settings_GamepadVolumeUp.Text" xml:space="preserve">
+    <value>音量 +</value>
+  </data>
+  <data name="Settings_GamepadVolumeDown.Text" xml:space="preserve">
+    <value>音量 −</value>
+  </data>
+  <data name="Settings_GamepadFullscreen.Text" xml:space="preserve">
+    <value>全屏</value>
+  </data>
+  <data name="Settings_GamepadDanmaku.Text" xml:space="preserve">
+    <value>弹幕开关</value>
+  </data>
+  <data name="Settings_GamepadPressButton.Text" xml:space="preserve">
+    <value>按手柄键…</value>
+  </data>
+  <data name="Settings_GamepadButtonName_Format" xml:space="preserve">
+    <value>{0}：{1}</value>
+  </data>
+  <data name="Settings_GamepadConflict_Format" xml:space="preserve">
+    <value>「{0}」已经占着这一枚键，先把它改到别的键上。</value>
+  </data>
+  <data name="Settings_ShortcutInteractionGroup.Text" xml:space="preserve">
+    <value>互动</value>
+  </data>
+  <data name="Settings_ShortcutInteractionHint.Text" xml:space="preserve">
+    <value>点赞、收藏、关注、进入作者主页、评论、复制分享口令、推荐给朋友、不感兴趣。</value>
+  </data>
+  <data name="Settings_ShortcutFunctionGroup.Text" xml:space="preserve">
+    <value>功能</value>
+  </data>
+  <data name="Settings_ShortcutFunctionHint.Text" xml:space="preserve">
+    <value>相关推荐。</value>
+  </data>
+  <data name="Settings_ShortcutPlaybackGroup.Text" xml:space="preserve">
+    <value>播放</value>
+  </data>
+  <data name="Settings_ShortcutPlaybackHint.Text" xml:space="preserve">
+    <value>弹幕、清屏、自动连播、网页内全屏、全屏、稍后再看、小窗模式；音量、翻页、快进快退与暂停使用固定键位。</value>
+  </data>
+  <data name="Settings_ShortcutGlobalGroup.Text" xml:space="preserve">
+    <value>全局</value>
+  </data>
+  <data name="Settings_ShortcutGlobalHint.Text" xml:space="preserve">
+    <value>程序不在前台时同样生效：最小化/还原主窗口、播放/暂停、上一条、下一条。</value>
+  </data>
+  <data name="Settings_ShortcutToggleWindow.Text" xml:space="preserve">
+    <value>最小化/还原主窗口</value>
+  </data>
+  <data name="Settings_ShortcutGlobalPlayPause.Text" xml:space="preserve">
+    <value>播放/暂停</value>
+  </data>
+  <data name="Settings_ShortcutGlobalPrev.Text" xml:space="preserve">
+    <value>上一条</value>
+  </data>
+  <data name="Settings_ShortcutGlobalNext.Text" xml:space="preserve">
+    <value>下一条</value>
+  </data>
+  <data name="Settings_ShortcutPressCombo.Text" xml:space="preserve">
+    <value>按下组合键</value>
+  </data>
+  <data name="Settings_ShortcutHotkeyTaken_Format" xml:space="preserve">
+    <value>「{0}」已被系统或其他程序占用，这个快捷键暂时用不了。</value>
+  </data>
+  <data name="Settings_ShortcutHotkeyDuplicate_Format" xml:space="preserve">
+    <value>「{0}」与表内另一条快捷键重复，后一条没有生效。</value>
+  </data>
+  <data name="Settings_ShortcutHotkeyRegisterFailed_Format" xml:space="preserve">
+    <value>「{0}」已被占用，暂时无法使用。</value>
+  </data>
+  <data name="Settings_ShortcutDuplicateRepaired_Format" xml:space="preserve">
+    <value>「{0}」与另一条动作用了同一个键，这条已退回默认键。</value>
+  </data>
+  <data name="Settings_ShortcutConflictDialog.Title" xml:space="preserve">
+    <value>系统热键被占用</value>
+  </data>
+  <data name="Settings_ShortcutConflictDialog.Content" xml:space="preserve">
+    <value>以下快捷键已被其他程序占用，暂时无法使用。请更换组合，或关闭占用程序后重启本程序。</value>
+  </data>
+  <data name="Settings_ShortcutConflictDialog.Item_Format" xml:space="preserve">
+    <value>· {0}：{1}</value>
+  </data>
+  <data name="Settings_ShortcutConflictDialog.PrimaryButtonText" xml:space="preserve">
+    <value>去重设</value>
+  </data>
+  <data name="Settings_ShortcutConflictDialog.CloseButtonText" xml:space="preserve">
+    <value>知道了</value>
+  </data>
+  <data name="Settings_ShortcutConflictDialog.NoMoreDetect" xml:space="preserve">
+    <value>不再检测快捷键占用情况</value>
+  </data>
+  <data name="Settings_HotkeyConflictDetection.Header" xml:space="preserve">
+    <value>检测快捷键占用</value>
+  </data>
+  <data name="Settings_HotkeyConflictDetection.Description" xml:space="preserve">
+    <value>开启后，启动时若全局快捷键被其他程序占用会提示一次，并在设置页标出对应的键；关闭后不再检测，快捷键仍照常生效。</value>
+  </data>
+  <data name="Settings_ShortcutLike.Text" xml:space="preserve">
+    <value>赞/取消赞</value>
+  </data>
+  <data name="Settings_ShortcutCollect.Text" xml:space="preserve">
+    <value>收藏/取消收藏</value>
+  </data>
+  <data name="Settings_ShortcutFollow.Text" xml:space="preserve">
+    <value>关注/取消关注</value>
+  </data>
+  <data name="Settings_ShortcutAuthor.Text" xml:space="preserve">
+    <value>进入作者主页</value>
+  </data>
+  <data name="Settings_ShortcutComment.Text" xml:space="preserve">
+    <value>评论</value>
+  </data>
+  <data name="Settings_ShortcutCopyShare.Text" xml:space="preserve">
+    <value>复制分享口令</value>
+  </data>
+  <data name="Settings_ShortcutRecommendFriend.Text" xml:space="preserve">
+    <value>推荐给朋友</value>
+  </data>
+  <data name="Settings_ShortcutNotInterested.Text" xml:space="preserve">
+    <value>不感兴趣</value>
+  </data>
+  <data name="Settings_ShortcutRelated.Text" xml:space="preserve">
+    <value>相关推荐</value>
+  </data>
+  <data name="Settings_ShortcutDanmaku.Text" xml:space="preserve">
+    <value>开始/关闭弹幕</value>
+  </data>
+  <data name="Settings_ShortcutClearScreen.Text" xml:space="preserve">
+    <value>清屏</value>
+  </data>
+  <data name="Settings_ShortcutAutoPlay.Text" xml:space="preserve">
+    <value>自动连播</value>
+  </data>
+  <data name="Settings_ShortcutPageFullscreen.Text" xml:space="preserve">
+    <value>网页内全屏</value>
+  </data>
+  <data name="Settings_ShortcutFullscreen.Text" xml:space="preserve">
+    <value>全屏</value>
+  </data>
+  <data name="Settings_ShortcutWatchLater.Text" xml:space="preserve">
+    <value>稍后再看</value>
+  </data>
+  <data name="Settings_ShortcutMiniPlayer.Text" xml:space="preserve">
+    <value>小窗模式</value>
+  </data>
+  <data name="Settings_ShortcutVolume.Text" xml:space="preserve">
+    <value>音量调整</value>
+  </data>
+  <data name="Settings_ShortcutPageSwitch.Text" xml:space="preserve">
+    <value>上下翻页</value>
+  </data>
+  <data name="Settings_ShortcutSeek.Text" xml:space="preserve">
+    <value>快进快退（长按 → 时2倍速）</value>
+  </data>
+  <data name="Settings_ShortcutPause.Text" xml:space="preserve">
+    <value>暂停</value>
+  </data>
+  <data name="Settings_ShortcutPressKey.Text" xml:space="preserve">
+    <value>按下按键</value>
+  </data>
+  <data name="Settings_ShortcutKeyName_Format" xml:space="preserve">
+    <value>{0}：{1}</value>
+  </data>
+  <data name="Settings_ShortcutConflict_Format" xml:space="preserve">
+    <value>与「{0}」共用同一个键，这一改没有生效。</value>
+  </data>
+  <data name="Settings_SoundGroup.Text" xml:space="preserve">
+    <value>声音</value>
+  </data>
+  <data name="Settings_QualityGroup.Text" xml:space="preserve">
+    <value>画质</value>
+  </data>
+  <data name="Settings_VisualGroup.Text" xml:space="preserve">
+    <value>画面</value>
+  </data>
+  <data name="Settings_DecodeGroup.Text" xml:space="preserve">
+    <value>解码</value>
+  </data>
+  <data name="Settings_BehaviorGroup.Text" xml:space="preserve">
+    <value>播放行为</value>
+  </data>
+  <data name="Settings_CacheGroup.Text" xml:space="preserve">
+    <value>缓存</value>
+  </data>
+  <data name="Settings_StartupWindowGroup.Text" xml:space="preserve">
+    <value>启动与窗口</value>
+  </data>
+  <data name="Settings_AppearanceGroup.Text" xml:space="preserve">
+    <value>外观</value>
+  </data>
+  <data name="Settings_NotificationGroup.Text" xml:space="preserve">
+    <value>通知</value>
+  </data>
+  <data name="Settings_MemoryGroup.Text" xml:space="preserve">
+    <value>内存</value>
+  </data>
+  <data name="Settings_DefaultQuality.Header" xml:space="preserve">
+    <value>默认画质</value>
+  </data>
+  <data name="Settings_DefaultQuality.Description" xml:space="preserve">
+    <value>新打开的视频以此档位开始播放；在播放页切换的档位也会记录在此。</value>
+  </data>
+  <data name="Settings_DefaultQualityTier.Header" xml:space="preserve">
+    <value>画质档位</value>
+  </data>
+  <data name="Settings_DefaultQualityTier.Description" xml:space="preserve">
+    <value>「原画」为上传时的原始文件，体积与流量消耗均高于各转码档位。</value>
+  </data>
+  <data name="Settings_QualityFallback.Header" xml:space="preserve">
+    <value>缺少所选档位时</value>
+  </data>
+  <data name="Settings_QualityFallback.Description" xml:space="preserve">
+    <value>视频没有所选档位时，取最低或最高的一档；选「原画」而无原画时，取最高档。</value>
+  </data>
+  <data name="Settings_QualityFallbackLower.Text" xml:space="preserve">
+    <value>优先更低</value>
+  </data>
+  <data name="Settings_QualityFallbackHigher.Text" xml:space="preserve">
+    <value>优先更高</value>
+  </data>
+  <data name="Settings_PlaylistEdgeMode.Header" xml:space="preserve">
+    <value>播放页右侧栏</value>
+  </data>
+  <data name="Settings_PlaylistEdgeMode.Description" xml:space="preserve">
+    <value>显示视频列表、上下按钮，或收起整栏使画面铺满。</value>
+  </data>
+  <data name="Settings_PlaylistEdgeModeList.Text" xml:space="preserve">
+    <value>视频列表</value>
+  </data>
+  <data name="Settings_PlaylistEdgeModeButtons.Text" xml:space="preserve">
+    <value>上下按钮</value>
+  </data>
+  <data name="Settings_PlaylistEdgeModeOff.Text" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="PlaylistStepUp.Text" xml:space="preserve">
+    <value>上一条</value>
+  </data>
+  <data name="PlaylistStepDown.Text" xml:space="preserve">
+    <value>下一条</value>
+  </data>
+  <data name="AuthorWorks_Title.Text" xml:space="preserve">
+    <value>作者作品</value>
+  </data>
+  <data name="AuthorWorks_Pinned.Text" xml:space="preserve">
+    <value>置顶</value>
+  </data>
+  <data name="AuthorWorks_Playing.Text" xml:space="preserve">
+    <value>播放中</value>
+  </data>
+  <data name="AuthorWorks_Close.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>收起作者作品</value>
+  </data>
+  <data name="AuthorWorks_ChannelText.Text" xml:space="preserve">
+    <value>播放作者作品列表</value>
+  </data>
+  <data name="AuthorWorks_Channel.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>播放作者作品列表，视频列表换成该作者的作品</value>
+  </data>
+  <data name="AuthorWorks_ChannelCompactText.Text" xml:space="preserve">
+    <value>播放作者作品列表</value>
+  </data>
+  <data name="AuthorWorks_ChannelCompact.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>播放作者作品列表，视频列表换成该作者的作品</value>
+  </data>
+  <data name="AuthorWorks_ChannelCompact.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>播放作者作品列表，视频列表换成该作者的作品</value>
+  </data>
+  <data name="AuthorWorks_OpenProfile.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>打开作者主页</value>
+  </data>
+  <data name="Settings_StageBackdrop.Header" xml:space="preserve">
+    <value>播放页背景板</value>
+  </data>
+  <data name="Settings_StageBackdrop.Description" xml:space="preserve">
+    <value>设置视频四周背景的填充方式，四个播放页通用。「纯色」可调颜色，「图片」可选填充。</value>
+  </data>
+  <data name="Settings_StageBackdropWindow.Text" xml:space="preserve">
+    <value>跟随窗口</value>
+  </data>
+  <data name="Settings_StageBackdropCustom.Text" xml:space="preserve">
+    <value>纯色</value>
+  </data>
+  <data name="Settings_StageBackdropCardDefault.Text" xml:space="preserve">
+    <value>卡片 · 默认</value>
+  </data>
+  <data name="Settings_StageBackdropCardSecondary.Text" xml:space="preserve">
+    <value>卡片 · 次级</value>
+  </data>
+  <data name="Settings_StageBackdropCardTertiary.Text" xml:space="preserve">
+    <value>卡片 · 三级</value>
+  </data>
+  <data name="Settings_StageBackdropSmoke.Text" xml:space="preserve">
+    <value>烟幕</value>
+  </data>
+  <data name="Settings_StageBackdropLayerDefault.Text" xml:space="preserve">
+    <value>图层 · 默认</value>
+  </data>
+  <data name="Settings_StageBackdropLayerAlt.Text" xml:space="preserve">
+    <value>图层 · 替代</value>
+  </data>
+  <data name="Settings_StageBackdropSolidBase.Text" xml:space="preserve">
+    <value>实心底 · 基础</value>
+  </data>
+  <data name="Settings_StageBackdropSolidSecondary.Text" xml:space="preserve">
+    <value>实心底 · 次级</value>
+  </data>
+  <data name="Settings_StageBackdropSolidTertiary.Text" xml:space="preserve">
+    <value>实心底 · 三级</value>
+  </data>
+  <data name="Settings_StageBackdropSolidQuarternary.Text" xml:space="preserve">
+    <value>实心底 · 四级</value>
+  </data>
+  <data name="Settings_StageBackdropAcrylic.Text" xml:space="preserve">
+    <value>亚克力 · 薄</value>
+  </data>
+  <data name="Settings_StageBackdropAcrylicBase.Text" xml:space="preserve">
+    <value>亚克力 · 浓</value>
+  </data>
+  <data name="Settings_StageBackdropAccent.Text" xml:space="preserve">
+    <value>强调色亚克力</value>
+  </data>
+  <data name="Settings_StageBackdropImage.Text" xml:space="preserve">
+    <value>图片</value>
+  </data>
+  <data name="Settings_StageBackdropFillUniform.Text" xml:space="preserve">
+    <value>等比适应</value>
+  </data>
+  <data name="Settings_StageBackdropFillUniformToFill.Text" xml:space="preserve">
+    <value>等比填充</value>
+  </data>
+  <data name="Settings_StageBackdropFillFill.Text" xml:space="preserve">
+    <value>拉伸铺满</value>
+  </data>
+  <data name="Settings_StageBackdropFillTile.Text" xml:space="preserve">
+    <value>平铺复制</value>
+  </data>
+  <data name="Settings_StageBackdropPickImage.Content" xml:space="preserve">
+    <value>选择图片…</value>
+  </data>
+  <data name="Settings_StageBackdropClearImage.Content" xml:space="preserve">
+    <value>清除</value>
+  </data>
+  <data name="Settings_StageBackdropImageHint.Text" xml:space="preserve">
+    <value>先选一张图片，下面会列出几种填充方式。</value>
+  </data>
+  <data name="Settings_StageBackdropImagePlaceholder.Text" xml:space="preserve">
+    <value>＋ 选择图片</value>
+  </data>
+  <data name="Settings_StageBackdropFillGroup.Text" xml:space="preserve">
+    <value>填充方式</value>
+  </data>
+  <data name="Settings_Sound.Header" xml:space="preserve">
+    <value>主音量</value>
+  </data>
+  <data name="Settings_Sound.Description" xml:space="preserve">
+    <value>展开后可分别调节视频、直播与音乐音量；开启「统一音量」时三者同步变化。</value>
+  </data>
+  <data name="Settings_SoundLinked.Header" xml:space="preserve">
+    <value>统一音量</value>
+  </data>
+  <data name="Settings_SoundLinked.Description" xml:space="preserve">
+    <value>调节任意一处音量，视频、直播与音乐同步变化。</value>
+  </data>
+  <data name="Settings_SoundVideo.Header" xml:space="preserve">
+    <value>视频音量</value>
+  </data>
+  <data name="Settings_SoundVideo.Description" xml:space="preserve">
+    <value>视频与图文背景音乐的音量，与播放页音量条一致。</value>
+  </data>
+  <data name="Settings_SoundLive.Header" xml:space="preserve">
+    <value>直播音量</value>
+  </data>
+  <data name="Settings_SoundLive.Description" xml:space="preserve">
+    <value>直播音量，与播放页音量条一致。</value>
+  </data>
+  <data name="Settings_SoundMusic.Header" xml:space="preserve">
+    <value>音乐音量</value>
+  </data>
+  <data name="Settings_SoundMusic.Description" xml:space="preserve">
+    <value>音乐页与收藏中试听音乐的音量。</value>
+  </data>
+  <data name="Settings_VideoCache.Header" xml:space="preserve">
+    <value>媒体磁盘缓存</value>
+  </data>
+  <data name="Settings_VideoCache.Description" xml:space="preserve">
+    <value>原生视频分块总上限 256 MiB，每条视频的每个画质最多 64 MiB，超出后自动淘汰。预览图、评论和弹幕另计。可在「数据」中手动清理。</value>
+  </data>
+  <data name="Settings_HardwareDecoding.Header" xml:space="preserve">
+    <value>硬件解码</value>
+  </data>
+  <data name="Settings_HardwareDecoding.Description" xml:space="preserve">
+    <value>关闭后改用软件解码：兼容性更好，但更占内存与 CPU。切换会重新加载当前视频；自研播放器仍用显卡解码。</value>
+  </data>
+  <data name="Settings_DecodeGpu.Header" xml:space="preserve">
+    <value>解码显卡</value>
+  </data>
+  <data name="Settings_DecodeGpu.Description" xml:space="preserve">
+    <value>选择解码与渲染使用的显卡。「自动」使用系统默认显卡；更改后需重新打开视频生效。</value>
+  </data>
+  <data name="Settings_DecodeGpuAuto.Text" xml:space="preserve">
+    <value>自动（默认）</value>
+  </data>
+  <data name="Settings_HistoryResume.Header" xml:space="preserve">
+    <value>观看历史续播</value>
+  </data>
+  <data name="Settings_HistoryResume.Description" xml:space="preserve">
+    <value>从观看历史打开视频时，从上次观看的位置继续播放；关闭后从头开始。</value>
+  </data>
+  <data name="Settings_VideoSuperResolution.Header" xml:space="preserve">
+    <value>视频超分</value>
+  </data>
+  <data name="Settings_VideoSuperResolution.Description" xml:space="preserve">
+    <value>提升低分辨率画面的清晰度，动画内容另有专用档位；仅作用于播放页主画面。</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionMode.Header" xml:space="preserve">
+    <value>超分模式</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionMode.Description" xml:space="preserve">
+    <value>选择超分方式。「自动」在支持的显卡上优先使用驱动自带的超分。</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionScale.Header" xml:space="preserve">
+    <value>缩放倍率</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionScale.Description" xml:space="preserve">
+    <value>设置放大倍率。「自动」按窗口大小在 1.5× 与 2× 间选择；仅对驱动超分生效。</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionScaleAuto.Text" xml:space="preserve">
+    <value>自动（推荐）</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionScale15.Text" xml:space="preserve">
+    <value>1.5×</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionScale2.Text" xml:space="preserve">
+    <value>2×</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionDriverOff" xml:space="preserve">
+    <value>NVIDIA 驱动未开启「超分辨率」，已改用 FSR。请在 NVIDIA App → 系统 → 视频 → 超分辨率 中开启后重新选择。</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionTeachingTitle" xml:space="preserve">
+    <value>超分不可用</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionDriverMissing" xml:space="preserve">
+    <value>未检测到 NVIDIA 的超分辨率设置，当前已改用 FSR。</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionDriverStatus" xml:space="preserve">
+    <value>NVIDIA 驱动超分已开启（{0}）</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionDriverQuality" xml:space="preserve">
+    <value>质量 {0}</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionDriverAuto" xml:space="preserve">
+    <value>自动质量</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionDriverOn" xml:space="preserve">
+    <value>已开启</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionOff.Text" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionAuto.Text" xml:space="preserve">
+    <value>自动（推荐）</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionShader.Text" xml:space="preserve">
+    <value>FSR 1.0</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionAnime4KEfficiency.Text" xml:space="preserve">
+    <value>Anime4K 效率</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionAnime4KQuality.Text" xml:space="preserve">
+    <value>Anime4K 画质</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionNvidia.Text" xml:space="preserve">
+    <value>NVIDIA RTX 超分</value>
+  </data>
+  <data name="Settings_VideoSuperResolutionIntel.Text" xml:space="preserve">
+    <value>Intel 超分</value>
+  </data>
+  <data name="Settings_AutoCropBlackBars.Header" xml:space="preserve">
+    <value>自动去除视频黑边</value>
+  </data>
+  <data name="Settings_AutoCropBlackBars.Description" xml:space="preserve">
+  <value>自动裁去视频自带的黑边，使画面填满。视频文件本身不受影响；如判断有误可关闭。</value>
+  </data>
+  <data name="Settings_CropEngine.Header" xml:space="preserve">
+  <value>黑边检测方式</value>
+  </data>
+  <data name="Settings_CropEngine.Description" xml:space="preserve">
+  <value>选择黑边检测方式。「通用」适用于所有显卡，「NVIDIA 专用」仅限 NVIDIA 显卡；下一条视频生效。</value>
+  </data>
+  <data name="Settings_CropEngineD3d11.Text" xml:space="preserve">
+  <value>通用（所有显卡）</value>
+  </data>
+  <data name="Settings_CropEngineNvdec.Text" xml:space="preserve">
+  <value>NVIDIA 专用</value>
+  </data>
+  <data name="Settings_CropGpu.Header" xml:space="preserve">
+    <value>黑边检测显卡</value>
+  </data>
+  <data name="Settings_CropGpu.Description" xml:space="preserve">
+    <value>选择用于黑边检测的显卡，不影响视频播放使用的显卡。</value>
+  </data>
+  <data name="Settings_CropGpuAuto.Text" xml:space="preserve">
+    <value>自动（默认适配器）</value>
+  </data>
+  <data name="Settings_ClearCropCache.Header" xml:space="preserve">
+    <value>清除视频裁剪缓存</value>
+  </data>
+    <data name="Settings_ClearCropCache.Description" xml:space="preserve">
+      <value>删除已保存的裁剪结果，下次播放时重新检测。视频缓存不受影响。</value>
+    </data>
+    <data name="Settings_ClearCropCacheButton.Content" xml:space="preserve">
+      <value>清除</value>
+    </data>
+  <data name="TitleBar_Account" xml:space="preserve">
+    <value>账号</value>
+  </data>
+  <data name="LoginPanel_Title.Text" xml:space="preserve">
+    <value>登录</value>
+  </data>
+  <data name="LoginPanel_LoggedIn.Text" xml:space="preserve">
+    <value>已登录</value>
+  </data>
+  <data name="LoginPanel_Reload.Content" xml:space="preserve">
+    <value>刷新二维码</value>
+  </data>
+  <data name="LoginPanel_ReloadVerify.Content" xml:space="preserve">
+    <value>重扫二维码</value>
+  </data>
+  <data name="LoginPanel_VerifyHint.Text" xml:space="preserve">
+    <value>请选择一种验证方式以完成二次验证。</value>
+  </data>
+  <data name="LoginPanel_SubmitCode.Content" xml:space="preserve">
+    <value>验证并登录</value>
+  </data>
+  <data name="LoginPanel_WebFallback.Content" xml:space="preserve">
+    <value>使用 WebView2 登录</value>
+  </data>
+  <data name="LoginPanel_WebReload.Content" xml:space="preserve">
+    <value>重新打开官方登录窗口</value>
+  </data>
+  <data name="LoginPanel_Close.Content" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="LoginWebView_Hint.Text" xml:space="preserve">
+    <value>正在打开官方登录窗口</value>
+  </data>
+  <data name="AccountFlyout_Messages.Content" xml:space="preserve">
+    <value>消息</value>
+  </data>
+  <data name="AccountFlyout_Notices.Content" xml:space="preserve">
+    <value>通知</value>
+  </data>
+  <data name="AccountFlyout_Login.Content" xml:space="preserve">
+    <value>登录</value>
+  </data>
+  <data name="AccountFlyout_Add.Content" xml:space="preserve">
+    <value>添加账号</value>
+  </data>
+  <data name="AccountFlyout_SignOut.Content" xml:space="preserve">
+    <value>退出登录</value>
+  </data>
+  <data name="AccountFlyout_SwitchAccounts" xml:space="preserve">
+    <value>切换账号</value>
+  </data>
+  <data name="AccountFlyout_Back" xml:space="preserve">
+    <value>返回</value>
+  </data>
+  <data name="AccountFlyout_ChooseAccount" xml:space="preserve">
+    <value>选择账号</value>
+  </data>
+  <data name="AccountFlyout_SignOutConfirm.Text" xml:space="preserve">
+    <value>确定要退出当前账号吗？其他已保存的账号不会受影响。</value>
+  </data>
+  <data name="AccountFlyout_SignOutCancel.Content" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="AccountFlyout_SignOutConfirmYes.Content" xml:space="preserve">
+    <value>退出登录</value>
+  </data>
+  <data name="Settings_TrayEnabled.Header" xml:space="preserve">
+    <value>常驻托盘</value>
+  </data>
+  <data name="Settings_TrayEnabled.Description" xml:space="preserve">
+    <value>关闭窗口时询问缩到托盘还是退出。关闭此项后，关闭按钮直接退出程序。</value>
+  </data>
+  <data name="Settings_MessageNotification.Header" xml:space="preserve">
+    <value>桌面消息通知</value>
+  </data>
+  <data name="Settings_MessageNotification.Description" xml:space="preserve">
+    <value>收到私信、赞、评论、粉丝或 @ 时显示 Windows 通知，可直接回复或标记已读。</value>
+  </data>
+  <data name="Settings_Messages.Text" xml:space="preserve">
+    <value>消息</value>
+  </data>
+  <data name="Settings_MessageSendKey.Header" xml:space="preserve">
+    <value>发送键</value>
+  </data>
+  <data name="Settings_MessageSendKey.Description" xml:space="preserve">
+    <value>按回车时发送消息或换行。两种设置下，Shift+Enter 均为换行。</value>
+  </data>
+  <data name="Settings_MessageSendKeyEnter" xml:space="preserve">
+    <value>Enter 发送（Shift+Enter 换行）</value>
+  </data>
+  <data name="Settings_MessageSendKeyCtrlEnter" xml:space="preserve">
+    <value>Ctrl+Enter 发送（Enter 换行）</value>
+  </data>
+  <data name="Settings_MessageAutoMarkRead.Header" xml:space="preserve">
+    <value>自动标记已读</value>
+  </data>
+  <data name="Settings_MessageAutoMarkRead.Description" xml:space="preserve">
+    <value>打开会话后，对方会看到「已读」标记。关闭后仅清除本机红点，对方不可见。</value>
+  </data>
+  <data name="Settings_MessageAutoMarkReadToggle.Content" xml:space="preserve">
+    <value>打开会话时标记已读</value>
+  </data>
+  <data name="Settings_MessageHistoryLimit.Header" xml:space="preserve">
+    <value>历史搜索条数</value>
+  </data>
+  <data name="Settings_MessageHistoryLimit.Description" xml:space="preserve">
+    <value>单次搜索的最大条数。条数越多结果越完整，等待时间也越长；仅搜索本机已保存的记录。</value>
+  </data>
+  <data name="Settings_MessageHistoryLimit50" xml:space="preserve">
+    <value>50 条</value>
+  </data>
+  <data name="Settings_MessageHistoryLimit100" xml:space="preserve">
+    <value>100 条</value>
+  </data>
+  <data name="Settings_MessageHistoryLimit200" xml:space="preserve">
+    <value>200 条</value>
+  </data>
+  <data name="Settings_MessageNotificationPreview.Header" xml:space="preserve">
+    <value>通知显示消息内容</value>
+  </data>
+  <data name="Settings_MessageNotificationPreview.Description" xml:space="preserve">
+    <value>关闭后，通知中不显示摘要、头像与图片，仅提示收到新消息。</value>
+  </data>
+  <data name="Settings_MessageNotificationPreviewToggle.Content" xml:space="preserve">
+    <value>在通知里显示消息摘要</value>
+  </data>
+  <data name="Settings_MessageLocalHistory.Header" xml:space="preserve">
+    <value>本地保存聊天记录</value>
+  </data>
+  <data name="Settings_MessageLocalHistory.Description" xml:space="preserve">
+    <value>消息在本机保存一份，用于搜索历史与恢复上次会话。关闭后不再保存新消息，已有内容保留。</value>
+  </data>
+  <data name="Settings_MessageLocalHistoryToggle.Content" xml:space="preserve">
+    <value>在本机保存聊天记录</value>
+  </data>
+  <data name="Settings_ShareAutoSaveGroup.Header" xml:space="preserve">
+    <value>分享自动保存</value>
+  </data>
+  <data name="Settings_ShareAutoSaveGroup.Description" xml:space="preserve">
+    <value>自动保存收到的或发出的视频分享，图文与文章不包含在内。点击对应按钮可按聊天选择启用范围，选择结果与各聊天「更多」面板中的开关保持一致；保存画质与保存位置对所有聊天生效。保存位置留空时使用默认目录；保存文件按聊天名称与保存日期归档；所选画质不可用时，按播放设置中的回退方向选择。</value>
+  </data>
+  <data name="Settings_ShareAutoSaveIncoming.Header" xml:space="preserve">
+    <value>保存收到的分享</value>
+  </data>
+  <data name="Settings_ShareAutoSaveIncomingSearch.Description" xml:space="preserve">
+    <value>收到他人发送的视频分享时，按所选画质自动保存至本机。可在设置中选择需要启用此功能的聊天，也可在各聊天的「更多」面板中切换；图文与文章不包含在内。</value>
+  </data>
+  <data name="Settings_ShareAutoSaveOutgoing.Header" xml:space="preserve">
+    <value>保存发出的分享</value>
+  </data>
+  <data name="Settings_ShareAutoSaveOutgoingSearch.Description" xml:space="preserve">
+    <value>发出视频分享成功后，按所选画质自动保存至本机。可在设置中选择需要启用此功能的聊天，也可在各聊天的「更多」面板中切换。</value>
+  </data>
+  <data name="Settings_ShareAutoSaveIncomingButton.Content" xml:space="preserve">
+    <value>选择聊天…</value>
+  </data>
+  <data name="Settings_ShareAutoSaveIncomingButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>选择保存收到的分享的聊天</value>
+  </data>
+  <data name="Settings_ShareAutoSaveOutgoingButton.Content" xml:space="preserve">
+    <value>选择聊天…</value>
+  </data>
+  <data name="Settings_ShareAutoSaveOutgoingButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>选择保存发出的分享的聊天</value>
+  </data>
+  <data name="Settings_ShareAutoSaveIncomingChatsTitle.Text" xml:space="preserve">
+    <value>选择保存收到的分享的聊天</value>
+  </data>
+  <data name="Settings_ShareAutoSaveIncomingChatsDescription.Text" xml:space="preserve">
+    <value>勾选后，所选聊天收到的视频分享将自动保存到本机。此处的选择与聊天「更多」面板中的开关保持同步；图文与文章不包含在内。</value>
+  </data>
+  <data name="Settings_ShareAutoSaveOutgoingChatsTitle.Text" xml:space="preserve">
+    <value>选择保存发出的分享的聊天</value>
+  </data>
+  <data name="Settings_ShareAutoSaveOutgoingChatsDescription.Text" xml:space="preserve">
+    <value>勾选后，向所选聊天发出的视频分享将自动保存到本机。此处的选择与聊天「更多」面板中的开关保持同步。</value>
+  </data>
+  <data name="Settings_ShareAutoSaveChatCount_Format" xml:space="preserve">
+    <value>已选择 {0} 个聊天</value>
+  </data>
+  <data name="Settings_ShareAutoSaveNoChats.Text" xml:space="preserve">
+    <value>当前没有可选择的聊天。请先在消息面板中加载会话列表。</value>
+  </data>
+  <data name="Settings_ShareAutoSaveNoMatches.Text" xml:space="preserve">
+    <value>未找到符合当前搜索条件的聊天。</value>
+  </data>
+  <data name="Settings_ShareAutoSaveChatSearch.PlaceholderText" xml:space="preserve">
+    <value>搜索聊天名称或昵称</value>
+  </data>
+  <data name="Settings_ShareAutoSaveChatSearch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>搜索聊天</value>
+  </data>
+  <data name="Settings_ShareAutoSaveSortButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>排序方式</value>
+  </data>
+  <data name="Settings_ShareAutoSaveSortButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>排序方式</value>
+  </data>
+  <data name="Settings_ShareAutoSaveSortText.Text" xml:space="preserve">
+    <value>排序</value>
+  </data>
+  <data name="Settings_ShareAutoSaveSortDefaultItem.Text" xml:space="preserve">
+    <value>默认顺序</value>
+  </data>
+  <data name="Settings_ShareAutoSaveSortRecentItem.Text" xml:space="preserve">
+    <value>最近活跃优先</value>
+  </data>
+  <data name="Settings_ShareAutoSaveSortNameItem.Text" xml:space="preserve">
+    <value>名称升序</value>
+  </data>
+  <data name="Settings_ShareAutoSaveChatsBackText.Text" xml:space="preserve">
+    <value>返回消息设置</value>
+  </data>
+  <data name="Settings_ShareAutoSaveChatsBackButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>返回消息设置</value>
+  </data>
+  <data name="Settings_ShareAutoSaveChatsBackButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>返回消息设置</value>
+  </data>
+  <data name="Settings_ShareAutoSaveChatKindDirect" xml:space="preserve">
+    <value>单聊</value>
+  </data>
+  <data name="Settings_ShareAutoSaveChatKindGroup" xml:space="preserve">
+    <value>群聊</value>
+  </data>
+  <data name="Settings_ShareAutoSaveUnknownChat" xml:space="preserve">
+    <value>未知会话</value>
+  </data>
+  <data name="Settings_ShareAutoSaveQuality.Header" xml:space="preserve">
+    <value>保存画质</value>
+  </data>
+  <data name="Settings_ShareAutoSaveQualitySearch.Description" xml:space="preserve">
+    <value>自动保存分享视频时所使用的清晰度。所选档位不可用时，将按播放设置中的画质回退方向选择。</value>
+  </data>
+  <data name="Settings_ShareAutoSaveFolder.Header" xml:space="preserve">
+    <value>保存位置</value>
+  </data>
+  <data name="Settings_ShareAutoSaveFolderSearch.Description" xml:space="preserve">
+    <value>自动保存的视频将按聊天名称和保存日期存放于该目录的子文件夹中。留空时保存至程序数据目录下的「分享」文件夹。</value>
+  </data>
+  <data name="Settings_ShareAutoSaveFolderBox.PlaceholderText" xml:space="preserve">
+    <value>留空则使用默认位置</value>
+  </data>
+  <data name="Settings_ShareAutoSaveFolderButton.Content" xml:space="preserve">
+    <value>选择</value>
+  </data>
+  <data name="Settings_ShareAutoSaveFolderOpenButton.Content" xml:space="preserve">
+    <value>打开</value>
+  </data>
+  <data name="Settings_MessageCleanup.Header" xml:space="preserve">
+    <value>清理本地聊天数据</value>
+  </data>
+  <data name="Settings_MessageCleanup.Description" xml:space="preserve">
+    <value>清除本机聊天数据，抖音上的消息不受影响。图片缓存为所有账号共用，清理时一并删除。不可撤销。</value>
+  </data>
+  <data name="Settings_MessageCleanupButton.Content" xml:space="preserve">
+    <value>清理…</value>
+  </data>
+  <data name="Settings_MessageCleanupDialog.Title" xml:space="preserve">
+    <value>清理本地聊天数据</value>
+  </data>
+  <data name="Settings_MessageCleanupDialog.PrimaryButtonText" xml:space="preserve">
+    <value>清理</value>
+  </data>
+  <data name="Settings_MessageCleanupDialog.CloseButtonText" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="Settings_MessageCleanupHint.Text" xml:space="preserve">
+    <value>仅清除本机数据，抖音上的消息不受影响。请选择要清理的内容：</value>
+  </data>
+  <data name="Settings_MessageCleanupMessages.Content" xml:space="preserve">
+    <value>聊天记录与搜索索引（清理后无法搜索到这批消息）</value>
+  </data>
+  <data name="Settings_MessageCleanupConversations.Content" xml:space="preserve">
+    <value>会话列表（备注名、头像、最后一条消息）</value>
+  </data>
+  <data name="Settings_MessageCleanupRecall.Content" xml:space="preserve">
+    <value>撤回消息的原文存档</value>
+  </data>
+  <data name="Settings_MessageCleanupImages.Content" xml:space="preserve">
+    <value>图片缓存（所有账号共用，含主页封面）</value>
+  </data>
+  <data name="Settings_MessageCleanupNote.Text" xml:space="preserve">
+    <value>若「本地保存聊天记录」仍开启，后续新消息会继续保存；会话列表将在下次联网后恢复。不可撤销。</value>
+  </data>
+  <data name="Settings_MessageCleanupResult.Title" xml:space="preserve">
+    <value>清理完成</value>
+  </data>
+  <data name="Settings_MessageCleanupResult.CloseButtonText" xml:space="preserve">
+    <value>知道了</value>
+  </data>
+  <data name="Settings_AutoStart.Header" xml:space="preserve">
+    <value>开机自动启动</value>
+  </data>
+  <data name="Settings_AutoStart.Description" xml:space="preserve">
+    <value>登录 Windows 后自动启动并驻留托盘。需先开启「常驻托盘」。</value>
+  </data>
+  <data name="Settings_CloseAction.Header" xml:space="preserve">
+    <value>关闭窗口行为</value>
+  </data>
+  <data name="Settings_CloseAction.Description" xml:space="preserve">
+    <value>关闭窗口时的动作。选择「每次询问」会先显示确认框；仅在开启「常驻托盘」时生效。</value>
+  </data>
+  <data name="Settings_CloseActionAsk" xml:space="preserve">
+    <value>每次询问</value>
+  </data>
+  <data name="Settings_CloseActionTray" xml:space="preserve">
+    <value>缩到系统托盘</value>
+  </data>
+  <data name="Settings_CloseActionExit" xml:space="preserve">
+    <value>退出程序</value>
+  </data>
+  <data name="Tray_Tip" xml:space="preserve">
+    <value>WindowIn</value>
+  </data>
+  <data name="Tray_ShowWindow" xml:space="preserve">
+    <value>显示主窗口</value>
+  </data>
+  <data name="Tray_Exit" xml:space="preserve">
+    <value>退出</value>
+  </data>
+  <data name="Tray_CloseDialog.Title" xml:space="preserve">
+    <value>关闭窗口</value>
+  </data>
+  <data name="Tray_CloseDialog.Content" xml:space="preserve">
+    <value>要退出 WindowIn，还是缩到系统托盘继续运行？</value>
+  </data>
+  <data name="Tray_CloseDialog.PrimaryButtonText" xml:space="preserve">
+    <value>缩到托盘</value>
+  </data>
+  <data name="Tray_CloseDialog.SecondaryButtonText" xml:space="preserve">
+    <value>退出程序</value>
+  </data>
+  <data name="Tray_CloseDialog.CloseButtonText" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="Tray_CloseDialog.Remember" xml:space="preserve">
+    <value>记住此选项，以后不再询问</value>
+  </data>
+  <data name="MfStageUno_CommentTitleText.Text" xml:space="preserve">
+    <value>评论</value>
+  </data>
+  <data name="MfStageUno_SideTabComments.Text" xml:space="preserve">
+    <value>评论</value>
+  </data>
+  <data name="MfStageUno_SideTabDetail.Text" xml:space="preserve">
+    <value>详情</value>
+  </data>
+  <data name="MfStageUno_SideTabAi.Text" xml:space="preserve">
+    <value>AI抖音</value>
+  </data>
+  <data name="MfStageUno_SideTabMix.Text" xml:space="preserve">
+    <value>合集</value>
+  </data>
+  <data name="MfStageUno_CollapseComments.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>收起评论</value>
+  </data>
+  <data name="MfStageUno_CommentInput.PlaceholderText" xml:space="preserve">
+    <value>请输入评论内容</value>
+  </data>
+  <data name="MfStageUno_Emoji.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>表情</value>
+  </data>
+  <data name="MfStageUno_CommentSend.Content" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="MfStageUno_CommentSend.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>发送评论</value>
+  </data>
+  <data name="MfStageUno_VideoInfoMenu.Text" xml:space="preserve">
+    <value>视频信息…</value>
+  </data>
+  <data name="MfStageUno_CopyVideoLink.Text" xml:space="preserve">
+    <value>复制视频链接</value>
+  </data>
+  <data name="MfStageUno_OpenInBrowser.Text" xml:space="preserve">
+    <value>在浏览器中打开</value>
+  </data>
+  <data name="MfStageUno_SystemShare.Text" xml:space="preserve">
+    <value>使用系统分享…</value>
+  </data>
+  <data name="MfStageUno_CtxReload.Text" xml:space="preserve">
+    <value>重新加载视频</value>
+  </data>
+  <data name="MfStageUno_ProgressSlider.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>播放进度</value>
+  </data>
+  <data name="MfStageUno_PlayPauseButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>播放/暂停</value>
+  </data>
+  <data name="MfStageUno_DanmakuToggle.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>弹幕开关</value>
+  </data>
+  <data name="MfStageUno_DanmakuGlyph.Text" xml:space="preserve">
+    <value>弹</value>
+  </data>
+  <data name="MfStageUno_LoopToolTip.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>连播</value>
+  </data>
+  <data name="MfStageUno_LoopText.Text" xml:space="preserve">
+    <value>连播</value>
+  </data>
+  <data name="MfStageUno_SpeedButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>倍速</value>
+  </data>
+  <data name="MfStageUno_QualityButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>清晰度</value>
+  </data>
+  <data name="MfStageUno_VolumeButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>音量</value>
+  </data>
+  <data name="MfStageUno_AuthorAvatarButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>作者作品列表</value>
+  </data>
+  <data name="MfStageUno_LikeButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>点赞</value>
+  </data>
+  <data name="MfStageUno_CommentButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>评论</value>
+  </data>
+  <data name="MfStageUno_FavoriteButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>收藏</value>
+  </data>
+  <data name="MfStageUno_RepostButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>分享</value>
+  </data>
+  <data name="MfStageUno_VideoInfoDialog.Title" xml:space="preserve">
+    <value>视频信息</value>
+  </data>
+  <data name="MfStageUno_VideoInfoDialog.PrimaryButtonText" xml:space="preserve">
+    <value>复制链接</value>
+  </data>
+  <data name="MfStageUno_VideoInfoDialog.SecondaryButtonText" xml:space="preserve">
+    <value>复制视频 ID</value>
+  </data>
+  <data name="MfStageUno_VideoInfoDialog.CloseButtonText" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="MfStageUno_InfoTitle.Text" xml:space="preserve">
+    <value>标题</value>
+  </data>
+  <data name="MfStageUno_InfoAuthorLabel.Text" xml:space="preserve">
+    <value>作者</value>
+  </data>
+  <data name="MfStageUno_InfoAuthorText.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>打开作者个人主页</value>
+  </data>
+  <data name="MfStageUno_InfoVideoId.Text" xml:space="preserve">
+    <value>视频 ID</value>
+  </data>
+  <data name="MfStageUno_InfoVideoSize.Text" xml:space="preserve">
+    <value>画面</value>
+  </data>
+  <data name="MfStageUno_InfoDuration.Text" xml:space="preserve">
+    <value>时长</value>
+  </data>
+  <data name="MfStageUno_InfoQuality.Text" xml:space="preserve">
+    <value>清晰度</value>
+  </data>
+  <data name="MfStageUno_InfoCodec.Text" xml:space="preserve">
+    <value>压缩方式</value>
+  </data>
+  <data name="MfStageUno_InfoAudio.Text" xml:space="preserve">
+    <value>音频</value>
+  </data>
+  <data name="MfStageUno_InfoOriginalSize.Text" xml:space="preserve">
+    <value>原画体积</value>
+  </data>
+  <data name="MfStageUno_InfoPublishedAt.Text" xml:space="preserve">
+    <value>发布时间</value>
+  </data>
+  <data name="MfStageUno_InfoStats.Text" xml:space="preserve">
+    <value>数据</value>
+  </data>
+  <data name="MfStageUno_InfoLink.Text" xml:space="preserve">
+    <value>链接</value>
+  </data>
+  <data name="MfStageUno_DanmakuInput.PlaceholderText" xml:space="preserve">
+    <value>请输入弹幕内容</value>
+  </data>
+  <data name="MfStageUno_DanmakuSendButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>发送弹幕</value>
+  </data>
+  <data name="MfStageUno_DanmakuSendText.Text" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="MfStageUno_ClearToolTip.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>清屏</value>
+  </data>
+  <data name="MfStageUno_ClearText.Text" xml:space="preserve">
+    <value>清屏</value>
+  </data>
+  <data name="MfStageUno_WatchLaterButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>添加到稍后再看</value>
+  </data>
+  <data name="MfStageUno_ImmersiveButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>应用内全屏</value>
+  </data>
+  <data name="MfStageUno_FullscreenButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>全屏</value>
+  </data>
+  <data name="Collect_SaveToCollection.Text" xml:space="preserve">
+    <value>收藏至</value>
+  </data>
+  <data name="Collect_StatusText.Text" xml:space="preserve">
+    <value>正在加载收藏夹…</value>
+  </data>
+  <data name="Collect_NoCollections.Text" xml:space="preserve">
+    <value>暂无收藏夹</value>
+  </data>
+  <data name="Collect_NoCollectionsHint.Text" xml:space="preserve">
+    <value>请先在抖音网页版创建收藏夹</value>
+  </data>
+  <data name="Collect_Retry.Content" xml:space="preserve">
+    <value>重试</value>
+  </data>
+  <data name="Collect_SelectedPrefix.Text" xml:space="preserve">
+    <value>已选</value>
+  </data>
+  <data name="Collect_SelectedUnit.Text" xml:space="preserve">
+    <value>个</value>
+  </data>
+  <data name="Collect_AddFolder.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>新建收藏夹</value>
+  </data>
+  <data name="Collect_NewFolderName.PlaceholderText" xml:space="preserve">
+    <value>收藏夹名称</value>
+  </data>
+  <data name="Collect_NewFolderPrivate.Content" xml:space="preserve">
+    <value>私密（仅自己可见）</value>
+  </data>
+  <data name="Collect_CreateFolder.Content" xml:space="preserve">
+    <value>创建</value>
+  </data>
+  <data name="Messages_JumpToReply.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>跳转到被回复的消息</value>
+  </data>
+  <data name="Messages_Title.Text" xml:space="preserve">
+    <value>消息</value>
+  </data>
+  <data name="Messages_OpenWindow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>在独立窗口中打开</value>
+  </data>
+  <data name="Messages_OpenWindow.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>在独立窗口中打开</value>
+  </data>
+  <data name="Messages_Collapse.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>收起消息</value>
+  </data>
+  <data name="Messages_Refresh.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>刷新会话列表</value>
+  </data>
+  <data name="Messages_Refresh.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>刷新会话列表</value>
+  </data>
+  <data name="Messages_LoadingMessages.Text" xml:space="preserve">
+    <value>正在加载消息…</value>
+  </data>
+  <data name="Messages_SearchBox.PlaceholderText" xml:space="preserve">
+    <value>搜索用户或聊天记录</value>
+  </data>
+  <data name="Messages_SearchUserTab.Text" xml:space="preserve">
+    <value>用户</value>
+  </data>
+  <data name="Messages_SearchChatTab.Text" xml:space="preserve">
+    <value>聊天</value>
+  </data>
+  <data name="Messages_BackButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>返回消息列表</value>
+  </data>
+  <data name="Messages_BackButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>返回消息列表</value>
+  </data>
+  <data name="Messages_Collapse.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>收起消息</value>
+  </data>
+  <data name="Messages_HistorySearchButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>搜索聊天记录</value>
+  </data>
+  <data name="Messages_HistorySearchButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>搜索聊天记录</value>
+  </data>
+  <data name="Messages_ChatSettingsTitle.Text" xml:space="preserve">
+    <value>聊天设置</value>
+  </data>
+  <data name="Messages_AutoSaveIncoming.Text" xml:space="preserve">
+    <value>保存收到的分享</value>
+  </data>
+  <data name="Messages_AutoSaveOutgoing.Text" xml:space="preserve">
+    <value>保存发出的分享</value>
+  </data>
+  <data name="Messages_AutoSaveSettingsEntry.Text" xml:space="preserve">
+    <value>分享自动保存设置</value>
+  </data>
+  <data name="Messages_AutoSaveSettingsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>在设置中查看已开启的聊天并调整保存画质与保存位置</value>
+  </data>
+  <data name="Messages_AutoSaveSettingsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>分享自动保存设置</value>
+  </data>
+  <data name="Messages_AutoSaveBackButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>返回聊天</value>
+  </data>
+  <data name="Messages_AutoSaveBackButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>返回聊天</value>
+  </data>
+  <data name="Messages_GroupMoreButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>更多</value>
+  </data>
+  <data name="Messages_GroupMoreButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>更多</value>
+  </data>
+  <data name="Messages_GroupInfoTitle.Text" xml:space="preserve">
+    <value>群聊信息</value>
+  </data>
+  <data name="Messages_GroupMembersTitle.Text" xml:space="preserve">
+    <value>群成员</value>
+  </data>
+  <data name="Messages_GroupMemberListHint.Text" xml:space="preserve">
+    <value>点击成员查看全部成员</value>
+  </data>
+  <data name="Messages_GroupOwnerLabel.Text" xml:space="preserve">
+    <value>群主</value>
+  </data>
+  <data name="Messages_GroupMemberListEmpty.Text" xml:space="preserve">
+    <value>暂无其他成员</value>
+  </data>
+  <data name="Messages_GroupIdLabel.Text" xml:space="preserve">
+    <value>群号</value>
+  </data>
+  <data name="Messages_GroupRecentLabel.Text" xml:space="preserve">
+    <value>最近消息</value>
+  </data>
+  <data name="Messages_GroupMembersEmpty.Text" xml:space="preserve">
+    <value>暂无成员信息</value>
+  </data>
+  <data name="Messages_GroupMemberUnit.Text" xml:space="preserve">
+    <value>位成员</value>
+  </data>
+  <data name="Messages_GroupAddMember.Text" xml:space="preserve">
+    <value>邀请成员</value>
+  </data>
+  <data name="Messages_GroupAddMemberHint.Text" xml:space="preserve">
+    <value>邀请单聊联系人加入群聊</value>
+  </data>
+  <data name="Messages_GroupMute.Text" xml:space="preserve">
+    <value>消息免打扰</value>
+  </data>
+  <data name="Messages_GroupPin.Text" xml:space="preserve">
+    <value>置顶聊天</value>
+  </data>
+  <data name="Messages_GroupReport.Text" xml:space="preserve">
+    <value>举报群聊</value>
+  </data>
+  <data name="Messages_GroupLeave.Text" xml:space="preserve">
+    <value>退出群聊</value>
+  </data>
+  <data name="Messages_HistorySearchClose.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>返回聊天</value>
+  </data>
+  <data name="Messages_HistorySearchClose.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>返回聊天</value>
+  </data>
+  <data name="Messages_HistorySearchTitle.Text" xml:space="preserve">
+    <value>搜索聊天记录</value>
+  </data>
+  <data name="Messages_HistorySearchBox.PlaceholderText" xml:space="preserve">
+    <value>对本地历史记录进行搜索</value>
+  </data>
+  <data name="Messages_LoadingChat.Text" xml:space="preserve">
+    <value>正在加载聊天记录…</value>
+  </data>
+  <data name="Messages_ChatInput.PlaceholderText" xml:space="preserve">
+    <value>发送消息</value>
+  </data>
+  <data name="Messages_EmojiTab.Text" xml:space="preserve">
+    <value>表情</value>
+  </data>
+  <data name="Messages_StickerTab.Text" xml:space="preserve">
+    <value>表情包</value>
+  </data>
+  <data name="Messages_RecentStickerTab.Text" xml:space="preserve">
+    <value>最近</value>
+  </data>
+  <data name="Messages_FavoriteStickerTab.Text" xml:space="preserve">
+    <value>收藏</value>
+  </data>
+  <data name="Messages_TrendingStickerTab.Text" xml:space="preserve">
+    <value>热门</value>
+  </data>
+  <data name="Messages_SearchStickerTab.Text" xml:space="preserve">
+    <value>搜索</value>
+  </data>
+  <data name="Messages_PickerSearchBox.PlaceholderText" xml:space="preserve">
+    <value>搜索表情 / 表情包</value>
+  </data>
+  <data name="Messages_RenameSticker.Text" xml:space="preserve">
+    <value>自定义名称</value>
+  </data>
+  <data name="Messages_RenameTitle.Text" xml:space="preserve">
+    <value>自定义名称</value>
+  </data>
+  <data name="Messages_RenameBox.PlaceholderText" xml:space="preserve">
+    <value>留空使用默认</value>
+  </data>
+  <data name="Messages_RenameSave.Content" xml:space="preserve">
+    <value>保存</value>
+  </data>
+  <data name="Messages_RenameCancel.Content" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="Messages_SeeMore.Content" xml:space="preserve">
+    <value>查看更多</value>
+  </data>
+  <data name="Messages_EmojiButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>表情</value>
+  </data>
+  <data name="Messages_EmojiButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>表情</value>
+  </data>
+  <data name="Messages_ImageButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>图片</value>
+  </data>
+  <data name="Messages_ImageButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>发送图片</value>
+  </data>
+  <data name="Messages_RemoveImageButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>移除这张图片</value>
+  </data>
+  <data name="Messages_RemoveImageButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>移除图片</value>
+  </data>
+  <data name="Messages_SendButton.Content" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="Messages_SendButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="Messages_SendButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="MfStage_CommentTitleText.Text" xml:space="preserve">
+    <value>评论</value>
+  </data>
+  <data name="MfStage_SideTabComments.Text" xml:space="preserve">
+    <value>评论</value>
+  </data>
+  <data name="MfStage_SideTabDetail.Text" xml:space="preserve">
+    <value>详情</value>
+  </data>
+  <data name="MfStage_SideTabAi.Text" xml:space="preserve">
+    <value>AI抖音</value>
+  </data>
+  <data name="MfStage_SideTabMix.Text" xml:space="preserve">
+    <value>合集</value>
+  </data>
+  <data name="MfStage_CollapseComments.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>收起评论</value>
+  </data>
+  <data name="MfStage_Pinned.Text" xml:space="preserve">
+    <value>置顶</value>
+  </data>
+  <data name="MfStage_ReplyToComment.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>回复此评论</value>
+  </data>
+  <data name="MfStage_Reply.Text" xml:space="preserve">
+    <value>回复</value>
+  </data>
+  <data name="MfStage_LikeComment.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>点赞此评论</value>
+  </data>
+  <data name="MfStage_BuryComment.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>点踩此评论</value>
+  </data>
+  <data name="MfStage_ShareComment.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>分享此评论</value>
+  </data>
+  <data name="MfStage_Share.Text" xml:space="preserve">
+    <value>分享</value>
+  </data>
+  <data name="MfStage_DeleteCommentButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>删除这条评论</value>
+  </data>
+  <data name="ReplyCard_DeleteReply.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>删除这条回复</value>
+  </data>
+  <data name="MfStage_CancelReply.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>取消回复</value>
+  </data>
+  <data name="MfStage_CommentInput.PlaceholderText" xml:space="preserve">
+    <value>请输入评论…</value>
+  </data>
+  <data name="MfStage_CommentEmojiButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>表情</value>
+  </data>
+  <data name="MfStage_CommentImageButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>图片</value>
+  </data>
+  <data name="MfStage_CommentPendingRemove.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>移除这张待发图</value>
+  </data>
+  <data name="MfStage_CommentRecentStickerTab.Text" xml:space="preserve">
+    <value>最近</value>
+  </data>
+  <data name="MfStage_CommentFavoriteStickerTab.Text" xml:space="preserve">
+    <value>收藏</value>
+  </data>
+  <data name="MfStage_CommentTrendingStickerTab.Text" xml:space="preserve">
+    <value>热门</value>
+  </data>
+  <data name="MfStage_CommentSearchStickerTab.Text" xml:space="preserve">
+    <value>搜索</value>
+  </data>
+  <data name="MfStage_CommentStickerSearchBox.PlaceholderText" xml:space="preserve">
+    <value>搜索表情包</value>
+  </data>
+  <data name="MfStage_CommentStickerSearch.Content" xml:space="preserve">
+    <value>搜索</value>
+  </data>
+  <data name="MfStage_CommentSendButton.Content" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="MfStage_CommentSendButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>发送评论</value>
+  </data>
+  <data name="MfStage_VideoInfoMenu.Text" xml:space="preserve">
+    <value>视频信息…</value>
+  </data>
+  <data name="MfStage_CopyVideoLink.Text" xml:space="preserve">
+    <value>复制视频链接</value>
+  </data>
+  <data name="MfStage_OpenInBrowser.Text" xml:space="preserve">
+    <value>在浏览器中打开</value>
+  </data>
+  <data name="MfStage_CtxSaveVideo.Text" xml:space="preserve">
+    <value>保存视频…</value>
+  </data>
+  <data name="MfStage_SystemShare.Text" xml:space="preserve">
+    <value>使用系统分享…</value>
+  </data>
+  <data name="MfStage_CtxReload.Text" xml:space="preserve">
+    <value>重新加载视频</value>
+  </data>
+  <data name="MfStage_ProgressSlider.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>播放进度</value>
+  </data>
+  <data name="MfStage_PlayPauseButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>播放/暂停</value>
+  </data>
+  <data name="MfStage_DanmakuToggle.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>弹幕开关</value>
+  </data>
+  <data name="MfStage_DanmakuGlyph.Text" xml:space="preserve">
+    <value>弹</value>
+  </data>
+  <data name="MfStage_DanmakuInput.PlaceholderText" xml:space="preserve">
+    <value>请输入弹幕内容</value>
+  </data>
+  <data name="MfStage_DanmakuInputButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>发弹幕</value>
+  </data>
+  <data name="MfStage_EmojiButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>表情</value>
+  </data>
+  <data name="MfStage_DanmakuSendButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>发送弹幕</value>
+  </data>
+  <data name="MfStage_DanmakuSendText.Text" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="MfStage_DanmakuSettingsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>弹幕设置</value>
+  </data>
+  <data name="MfStage_DanmakuSettings.Text" xml:space="preserve">
+    <value>弹幕设置</value>
+  </data>
+  <data name="MfStage_RestoreDefaults.Text" xml:space="preserve">
+    <value>恢复默认设置</value>
+  </data>
+  <data name="MfStage_Opacity.Text" xml:space="preserve">
+    <value>不透明度</value>
+  </data>
+  <data name="MfStage_DisplayArea.Text" xml:space="preserve">
+    <value>显示区域</value>
+  </data>
+  <data name="MfStage_DanmakuAreaText.Text" xml:space="preserve">
+    <value>两行</value>
+  </data>
+  <data name="MfStage_FontSize.Text" xml:space="preserve">
+    <value>字体大小</value>
+  </data>
+  <data name="MfStage_DanmakuFontText.Text" xml:space="preserve">
+    <value>适中</value>
+  </data>
+  <data name="MfStage_ScrollSpeed.Text" xml:space="preserve">
+    <value>弹幕移动速度</value>
+  </data>
+  <data name="MfStage_DanmakuSpeedText.Text" xml:space="preserve">
+    <value>适中</value>
+  </data>
+  <data name="MfStage_DanmakuList.Text" xml:space="preserve">
+    <value>弹幕列表</value>
+  </data>
+  <data name="MfStage_LoopToolTip.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>连播</value>
+  </data>
+  <data name="MfStage_LoopText.Text" xml:space="preserve">
+    <value>连播</value>
+  </data>
+  <data name="MfStage_ImageLoopToolTip.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>循环播放</value>
+  </data>
+  <data name="MfStage_ImageLoopText.Text" xml:space="preserve">
+    <value>循环播放</value>
+  </data>
+  <data name="MfStage_ImageAutoToolTip.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>自动播放</value>
+  </data>
+  <data name="MfStage_ImageAutoText.Text" xml:space="preserve">
+    <value>自动播放</value>
+  </data>
+  <data name="MfStage_ClearToolTip.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>清屏</value>
+  </data>
+  <data name="MfStage_ClearText.Text" xml:space="preserve">
+    <value>清屏</value>
+  </data>
+  <data name="MfStage_SpeedButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>倍速</value>
+  </data>
+  <data name="MfStage_QualityButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>清晰度</value>
+  </data>
+  <data name="MfStage_WatchLaterButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>添加到稍后再看</value>
+  </data>
+  <data name="MfStage_PipButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>小窗</value>
+  </data>
+  <data name="MfStage_VolumeButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>音量</value>
+  </data>
+  <data name="MfStage_ImmersiveButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>应用内全屏</value>
+  </data>
+  <data name="MfStage_FullscreenButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>全屏</value>
+  </data>
+  <data name="MfStage_MoreButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>更多</value>
+  </data>
+  <data name="MfStage_BarLabelSpeed.Text" xml:space="preserve">
+    <value>倍速</value>
+  </data>
+  <data name="MfStage_SpeedTitle.Text" xml:space="preserve">
+    <value>倍速</value>
+  </data>
+  <data name="MfStage_BarLabelQuality.Text" xml:space="preserve">
+    <value>清晰度</value>
+  </data>
+  <data name="MfStage_BarLabelWatchLater.Text" xml:space="preserve">
+    <value>稍后再看</value>
+  </data>
+  <data name="MfStage_BarLabelPip.Text" xml:space="preserve">
+    <value>小窗</value>
+  </data>
+  <data name="MfStage_BarLabelVolume.Text" xml:space="preserve">
+    <value>音量</value>
+  </data>
+  <data name="MfStage_BarLabelImmersive.Text" xml:space="preserve">
+    <value>应用内全屏</value>
+  </data>
+  <data name="MfStage_BarLabelFullscreen.Text" xml:space="preserve">
+    <value>全屏</value>
+  </data>
+  <data name="MfStage_AuthorAvatarButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>作者作品列表</value>
+  </data>
+  <data name="MfStage_CommentAuthorAvatar.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>进入主页</value>
+  </data>
+  <data name="ReplyCard_AuthorAvatar.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>进入主页</value>
+  </data>
+  <data name="MfStage_LikeButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>点赞</value>
+  </data>
+  <data name="MfStage_CommentButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>评论</value>
+  </data>
+  <data name="MfStage_FavoriteButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>收藏（悬停以选择收藏夹）</value>
+  </data>
+  <data name="MfStage_RepostButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>分享</value>
+  </data>
+  <data name="MfStage_ShareWithFriends.Text" xml:space="preserve">
+    <value>分享给朋友</value>
+  </data>
+  <data name="MfStage_ShareSearch.PlaceholderText" xml:space="preserve">
+    <value>搜索好友</value>
+  </data>
+  <data name="MfStage_LoadingFriends.Text" xml:space="preserve">
+    <value>正在加载朋友列表…</value>
+  </data>
+  <data name="MfStage_LoadingMore.Text" xml:space="preserve">
+    <value>正在加载更多…</value>
+  </data>
+  <data name="MfStage_NoMoreShareTargets.Text" xml:space="preserve">
+    <value>暂时没有更多了</value>
+  </data>
+  <data name="MfStage_CopyLink.Text" xml:space="preserve">
+    <value>复制链接</value>
+  </data>
+  <data name="MfStage_CloseToolTip.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="MfStage_VideoInfoDialog.Title" xml:space="preserve">
+    <value>视频信息</value>
+  </data>
+  <data name="MfStage_VideoInfoDialog.PrimaryButtonText" xml:space="preserve">
+    <value>复制链接</value>
+  </data>
+  <data name="MfStage_VideoInfoDialog.SecondaryButtonText" xml:space="preserve">
+    <value>复制视频 ID</value>
+  </data>
+  <data name="MfStage_VideoInfoDialog.CloseButtonText" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="MfStage_InfoTitle.Text" xml:space="preserve">
+    <value>标题</value>
+  </data>
+  <data name="MfStage_InfoAuthorLabel.Text" xml:space="preserve">
+    <value>作者</value>
+  </data>
+  <data name="MfStage_InfoAuthorText.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>打开作者个人主页</value>
+  </data>
+  <data name="MfStage_InfoVideoId.Text" xml:space="preserve">
+    <value>视频 ID</value>
+  </data>
+  <data name="MfStage_InfoVideoSize.Text" xml:space="preserve">
+    <value>画面</value>
+  </data>
+  <data name="MfStage_InfoDuration.Text" xml:space="preserve">
+    <value>时长</value>
+  </data>
+  <data name="MfStage_InfoQuality.Text" xml:space="preserve">
+    <value>清晰度</value>
+  </data>
+  <data name="MfStage_InfoCodec.Text" xml:space="preserve">
+    <value>压缩方式</value>
+  </data>
+  <data name="MfStage_InfoAudio.Text" xml:space="preserve">
+    <value>音频</value>
+  </data>
+  <data name="MfStage_InfoOriginalSize.Text" xml:space="preserve">
+    <value>原画体积</value>
+  </data>
+  <data name="MfStage_InfoPublishedAt.Text" xml:space="preserve">
+    <value>发布时间</value>
+  </data>
+  <data name="MfStage_InfoStats.Text" xml:space="preserve">
+    <value>数据</value>
+  </data>
+  <data name="MfStage_InfoLink.Text" xml:space="preserve">
+    <value>链接</value>
+  </data>
+  <data name="ReplyCard_ReplyTo.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>回复此条</value>
+  </data>
+  <data name="ReplyCard_Reply.Text" xml:space="preserve">
+    <value>回复</value>
+  </data>
+  <data name="ReplyCard_LikeReply.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>点赞此回复</value>
+  </data>
+  <data name="ReplyCard_BuryReply.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>点踩此回复</value>
+  </data>
+  <data name="ReplyCard_ShareReply.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>分享此回复</value>
+  </data>
+  <data name="ReplyCard_Share.Text" xml:space="preserve">
+    <value>分享</value>
+  </data>
+  <data name="VideoInfo_ImagePost.Text" xml:space="preserve">
+    <value>图文</value>
+  </data>
+  <data name="VideoInfo_ImagePrevButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>上一张</value>
+  </data>
+  <data name="VideoInfo_ImageNextButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>下一张</value>
+  </data>
+  <data name="VideoInfo_DescExpand" xml:space="preserve">
+    <value>展开标题</value>
+  </data>
+  <data name="VideoInfo_DescCollapse" xml:space="preserve">
+    <value>收起标题</value>
+  </data>
+  <data name="VideoStage_DanmakuGlyph.Text" xml:space="preserve">
+    <value>弹</value>
+  </data>
+  <data name="VideoStage_DanmakuInput.PlaceholderText" xml:space="preserve">
+    <value>请输入弹幕内容</value>
+  </data>
+  <data name="VideoStage_DanmakuSendText.Text" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="VideoStage_DanmakuSettings.Text" xml:space="preserve">
+    <value>弹幕设置</value>
+  </data>
+  <data name="VideoStage_RestoreDefaults.Text" xml:space="preserve">
+    <value>恢复默认设置</value>
+  </data>
+  <data name="VideoStage_Opacity.Text" xml:space="preserve">
+    <value>不透明度</value>
+  </data>
+  <data name="VideoStage_DisplayArea.Text" xml:space="preserve">
+    <value>显示区域</value>
+  </data>
+  <data name="VideoStage_DanmakuAreaText.Text" xml:space="preserve">
+    <value>两行</value>
+  </data>
+  <data name="VideoStage_FontSize.Text" xml:space="preserve">
+    <value>字体大小</value>
+  </data>
+  <data name="VideoStage_DanmakuFontText.Text" xml:space="preserve">
+    <value>适中</value>
+  </data>
+  <data name="VideoStage_ScrollSpeed.Text" xml:space="preserve">
+    <value>弹幕移动速度</value>
+  </data>
+  <data name="VideoStage_DanmakuSpeedText.Text" xml:space="preserve">
+    <value>适中</value>
+  </data>
+  <data name="VideoStage_DanmakuList.Text" xml:space="preserve">
+    <value>弹幕列表</value>
+  </data>
+  <data name="VideoStage_Loop.Text" xml:space="preserve">
+    <value>连播</value>
+  </data>
+  <data name="VideoStage_ClearScreen.Text" xml:space="preserve">
+    <value>清屏</value>
+  </data>
+  <data name="VideoStage_Smart.Text" xml:space="preserve">
+    <value>智能</value>
+  </data>
+  <data name="VideoStage_SpeedLabel.Text" xml:space="preserve">
+    <value>倍速</value>
+  </data>
+  <data name="Main_AppTitle.Text" xml:space="preserve">
+    <value>WindowIn</value>
+  </data>
+  <data name="Main_SearchSuggestions.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>搜索建议</value>
+  </data>
+  <data name="Main_SearchHistoryTitle.Text" xml:space="preserve">
+    <value>搜索历史</value>
+  </data>
+  <data name="Main_Clear.Text" xml:space="preserve">
+    <value>清空</value>
+  </data>
+  <data name="Main_SearchHistoryList.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>搜索历史</value>
+  </data>
+  <data name="Main_GuessYouLike.Text" xml:space="preserve">
+    <value>推荐搜索</value>
+  </data>
+  <data name="Main_Refresh.Text" xml:space="preserve">
+    <value>换一批</value>
+  </data>
+  <data name="Main_DouyinHot.Text" xml:space="preserve">
+    <value>抖音热点</value>
+  </data>
+  <data name="Mini_CloseButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>返回主窗口</value>
+  </data>
+  <data name="Mini_PlayPauseButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>播放/暂停</value>
+  </data>
+  <data name="Mini_ProgressSlider.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>播放进度</value>
+  </data>
+  <data name="Featured_CopyLink.Text" xml:space="preserve">
+    <value>复制链接</value>
+  </data>
+  <data name="Featured_OpenInBrowser.Text" xml:space="preserve">
+    <value>在浏览器中打开</value>
+  </data>
+  <data name="Featured_CopyWorkId.Text" xml:space="preserve">
+    <value>复制作品 ID</value>
+  </data>
+  <data name="Featured_YourFollows.Text" xml:space="preserve">
+    <value>关注的人</value>
+  </data>
+  <data name="Featured_CategoryScrollBack.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>向左滚动分类</value>
+  </data>
+  <data name="Featured_CategoryScrollBack.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>向左滚动分类</value>
+  </data>
+  <data name="Featured_CategoryScrollForward.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>向右滚动分类</value>
+  </data>
+  <data name="Featured_CategoryScrollForward.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>向右滚动分类</value>
+  </data>
+  <data name="Featured_Refresh.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>刷新精选内容</value>
+  </data>
+  <data name="Featured_Refresh.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>刷新精选内容</value>
+  </data>
+  <data name="Following_Live.Text" xml:space="preserve">
+    <value>直播中</value>
+  </data>
+  <data name="Following_CollapseListButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>收起列表</value>
+  </data>
+  <data name="Following_CollapseListButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>收起列表</value>
+  </data>
+  <data name="Following_List.Text" xml:space="preserve">
+    <value>列表</value>
+  </data>
+  <data name="Following_SortButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>排序</value>
+  </data>
+  <data name="Following_SortButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>排序</value>
+  </data>
+  <data name="Following_SortCompositeItem.Text" xml:space="preserve">
+    <value>综合排序</value>
+  </data>
+  <data name="Following_SortRecentItem.Text" xml:space="preserve">
+    <value>最近关注优先</value>
+  </data>
+  <data name="Following_SortEarliestItem.Text" xml:space="preserve">
+    <value>最早关注优先</value>
+  </data>
+  <data name="Following_FollowSearch.PlaceholderText" xml:space="preserve">
+    <value>搜索用户或抖音号</value>
+  </data>
+  <data name="Following_ExpandListButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>展开列表</value>
+  </data>
+  <data name="Following_ExpandListButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>展开列表</value>
+  </data>
+  <data name="Following_SearchButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>搜索</value>
+  </data>
+  <data name="Following_SearchButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>搜索关注的人</value>
+  </data>
+  <data name="Search_MultiColumn.Text" xml:space="preserve">
+    <value>多列</value>
+  </data>
+  <data name="Search_SingleColumn.Text" xml:space="preserve">
+    <value>单列</value>
+  </data>
+  <data name="Search_Filter.Text" xml:space="preserve">
+    <value>筛选</value>
+  </data>
+  <data name="Search_SortGroup.Header" xml:space="preserve">
+    <value>排序依据</value>
+  </data>
+  <data name="Search_TimeGroup.Header" xml:space="preserve">
+    <value>发布时间</value>
+  </data>
+  <data name="Search_General.Header" xml:space="preserve">
+    <value>综合</value>
+  </data>
+  <data name="Search_Videos.Header" xml:space="preserve">
+    <value>视频</value>
+  </data>
+  <!-- 本人账号页那四档（作品/喜欢/收藏/观看历史）：七枚页签全部静态写在 SearchPage.xaml 里，
+       按范围只把该有的几枚放进 Pivot.Items。 -->
+  <data name="Search_Works.Header" xml:space="preserve">
+    <value>作品</value>
+  </data>
+  <data name="Search_Likes.Header" xml:space="preserve">
+    <value>喜欢</value>
+  </data>
+  <data name="Search_Favorites.Header" xml:space="preserve">
+    <value>收藏</value>
+  </data>
+  <data name="Search_History.Header" xml:space="preserve">
+    <value>观看历史</value>
+  </data>
+  <data name="Search_Users.Header" xml:space="preserve">
+    <value>用户</value>
+  </data>
+  <data name="Search_ImagePost.Text" xml:space="preserve">
+    <value>图文</value>
+  </data>
+  <data name="SharedVideo_VideoUnavailable.Text" xml:space="preserve">
+    <value>视频已下架或不存在</value>
+  </data>
+  <data name="Profile_VerifiedBadge.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>官方认证</value>
+  </data>
+  <data name="Profile_LiveBadgeHint.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>直播中（应用暂不支持观看直播）</value>
+  </data>
+  <data name="Profile_LiveBadgeText.Text" xml:space="preserve">
+    <value>直播中</value>
+  </data>
+  <data name="Profile_FollowingStat.Text" xml:space="preserve">
+    <value>关注</value>
+  </data>
+  <data name="Profile_FollowersStat.Text" xml:space="preserve">
+    <value>粉丝</value>
+  </data>
+  <data name="Profile_LikesStat.Text" xml:space="preserve">
+    <value>获赞</value>
+  </data>
+  <data name="Profile_ShareButton.Content" xml:space="preserve">
+    <value>分享个人主页</value>
+  </data>
+  <data name="Profile_FollowButton.Content" xml:space="preserve">
+    <value>关注</value>
+  </data>
+  <data name="Profile_FollowingButton.Content" xml:space="preserve">
+    <value>已关注</value>
+  </data>
+  <data name="Profile_FollowingButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>再次点击取消关注</value>
+  </data>
+  <data name="Relation_Follow" xml:space="preserve">
+    <value>关注</value>
+  </data>
+  <data name="Relation_FollowBack" xml:space="preserve">
+    <value>回关</value>
+  </data>
+  <data name="Relation_Following" xml:space="preserve">
+    <value>已关注</value>
+  </data>
+  <data name="Relation_MutualLabel.Text" xml:space="preserve">
+    <value>互关</value>
+  </data>
+  <data name="Relation_FollowingTab.Text" xml:space="preserve">
+    <value>关注</value>
+  </data>
+  <data name="Relation_FollowersTab.Text" xml:space="preserve">
+    <value>粉丝</value>
+  </data>
+  <data name="Relation_Count" xml:space="preserve">
+    <value>共 {0} 人</value>
+  </data>
+  <data name="Relation_Handle" xml:space="preserve">
+    <value>抖音号：{0}</value>
+  </data>
+  <data name="Relation_ViewButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>排列方式</value>
+  </data>
+  <data name="Relation_SortButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>排序方式</value>
+  </data>
+  <data name="Relation_SortButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>排序方式</value>
+  </data>
+  <data name="Relation_SortComposite.Text" xml:space="preserve">
+    <value>综合排序</value>
+  </data>
+  <data name="Relation_SortEarliest.Text" xml:space="preserve">
+    <value>最早关注</value>
+  </data>
+  <data name="Relation_ViewButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>排列方式</value>
+  </data>
+  <data name="Relation_ViewGrid.Text" xml:space="preserve">
+    <value>多列</value>
+  </data>
+  <data name="Relation_ViewList.Text" xml:space="preserve">
+    <value>单列</value>
+  </data>
+  <data name="Profile_SelectYear.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>选择年份</value>
+  </data>
+  <data name="Profile_Less.Text" xml:space="preserve">
+    <value>较少</value>
+  </data>
+  <data name="Profile_More.Text" xml:space="preserve">
+    <value>较多</value>
+  </data>
+  <data name="Profile_RecommendTabItem.Text" xml:space="preserve">
+    <value>推荐</value>
+  </data>
+  <data name="Profile_LikesTabItem.Text" xml:space="preserve">
+    <value>喜欢</value>
+  </data>
+  <data name="Profile_FavoriteTabItem.Text" xml:space="preserve">
+    <value>收藏</value>
+  </data>
+  <data name="Profile_HistoryTabItem.Text" xml:space="preserve">
+    <value>观看历史</value>
+  </data>
+  <data name="Profile_WatchLaterTabItem.Text" xml:space="preserve">
+    <value>稍后再看</value>
+  </data>
+  <data name="Profile_SectionsParentPrefix.Text" xml:space="preserve">
+    <value>作品 ›</value>
+  </data>
+  <data name="Profile_FavoriteSectionsParentPrefix.Text" xml:space="preserve">
+    <value>收藏 ›</value>
+  </data>
+  <data name="Profile_PostsSectionItem.Text" xml:space="preserve">
+    <value>作品</value>
+  </data>
+  <data name="Profile_MixSectionItem.Text" xml:space="preserve">
+    <value>合集</value>
+  </data>
+  <data name="Profile_SeriesSectionItem.Text" xml:space="preserve">
+    <value>短剧</value>
+  </data>
+  <data name="Profile_FoldersSectionItem.Text" xml:space="preserve">
+    <value>收藏夹</value>
+  </data>
+  <data name="Profile_FavoriteVideosSectionItem.Text" xml:space="preserve">
+    <value>视频</value>
+  </data>
+  <data name="Profile_FavoriteMusicSectionItem.Text" xml:space="preserve">
+    <value>音乐</value>
+  </data>
+  <data name="Profile_FavoriteCompilationSectionItem.Text" xml:space="preserve">
+    <value>合集</value>
+  </data>
+  <data name="Profile_FavoritePlayletSectionItem.Text" xml:space="preserve">
+    <value>短剧</value>
+  </data>
+  <data name="Profile_BackToCollectionsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>返回收藏夹</value>
+  </data>
+  <data name="Profile_BackToCollectionsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>返回收藏夹</value>
+  </data>
+  <data name="Profile_CopyLink.Text" xml:space="preserve">
+    <value>复制链接</value>
+  </data>
+  <data name="Profile_OpenInBrowser.Text" xml:space="preserve">
+    <value>在浏览器中打开</value>
+  </data>
+  <data name="Profile_CopyWorkId.Text" xml:space="preserve">
+    <value>复制作品 ID</value>
+  </data>
+  <data name="Profile_Pinned.Text" xml:space="preserve">
+    <value>置顶</value>
+  </data>
+  <data name="Profile_ImagePost.Text" xml:space="preserve">
+    <value>图文</value>
+  </data>
+  <data name="Profile_LoginPrompt.Text" xml:space="preserve">
+    <value>登录后查看个人主页</value>
+  </data>
+  <data name="Profile_Login.Content" xml:space="preserve">
+    <value>登录</value>
+  </data>
+  <data name="Mini_Title" xml:space="preserve">
+    <value>小窗</value>
+  </data>
+  <data name="Mini_TitleWithAuthor" xml:space="preserve">
+    <value>小窗 · {0}</value>
+  </data>
+  <data name="Search_SortComposite" xml:space="preserve">
+    <value>综合排序</value>
+  </data>
+  <data name="Search_SortMostLiked" xml:space="preserve">
+    <value>最多点赞</value>
+  </data>
+  <data name="Search_SortNewest" xml:space="preserve">
+    <value>最新发布</value>
+  </data>
+  <data name="Search_TimeAny" xml:space="preserve">
+    <value>不限</value>
+  </data>
+  <data name="Search_TimeDay" xml:space="preserve">
+    <value>一天内</value>
+  </data>
+  <data name="Search_TimeWeek" xml:space="preserve">
+    <value>一周内</value>
+  </data>
+  <data name="Search_TimeHalfYear" xml:space="preserve">
+    <value>半年内</value>
+  </data>
+  <data name="Live_SectionAll" xml:space="preserve">
+    <value>全部</value>
+  </data>
+  <data name="Live_SectionChat" xml:space="preserve">
+    <value>聊天</value>
+  </data>
+  <data name="Live_SectionMusic" xml:space="preserve">
+    <value>音乐</value>
+  </data>
+  <data name="Live_SectionGame" xml:space="preserve">
+    <value>游戏</value>
+  </data>
+  <data name="Live_SectionAnime" xml:space="preserve">
+    <value>二次元</value>
+  </data>
+  <data name="Live_SectionDance" xml:space="preserve">
+    <value>舞蹈</value>
+  </data>
+  <data name="Live_SectionCulture" xml:space="preserve">
+    <value>文化</value>
+  </data>
+  <data name="Live_SectionLife" xml:space="preserve">
+    <value>生活</value>
+  </data>
+  <data name="Live_SectionSports" xml:space="preserve">
+    <value>运动</value>
+  </data>
+  <data name="Live_Refresh.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>刷新直播列表</value>
+  </data>
+  <data name="Live_Refresh.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>刷新直播列表</value>
+  </data>
+  <data name="Live_SectionScrollBack.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>向左滚动分类</value>
+  </data>
+  <data name="Live_SectionScrollBack.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>向左滚动分类</value>
+  </data>
+  <data name="Live_SectionScrollForward.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>向右滚动分类</value>
+  </data>
+  <data name="Live_SectionScrollForward.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>向右滚动分类</value>
+  </data>
+  <data name="Live_Badge.Text" xml:space="preserve">
+    <value>直播中</value>
+  </data>
+  <data name="Live_Retry.Content" xml:space="preserve">
+    <value>重试</value>
+  </data>
+  <data name="Live_LoadingMore.Text" xml:space="preserve">
+    <value>正在加载更多直播</value>
+  </data>
+  <data name="Live_Reconnect.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>重新连接</value>
+  </data>
+  <data name="Live_Reconnect.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>重新连接</value>
+  </data>
+  <data name="Live_Untitled" xml:space="preserve">
+    <value>直播</value>
+  </data>
+  <data name="Live_LoadFailed" xml:space="preserve">
+    <value>直播列表没能取回来，检查一下网络</value>
+  </data>
+  <data name="Live_MoreFailed" xml:space="preserve">
+    <value>下一页没能取回来，滑到底再试一次</value>
+  </data>
+  <data name="Live_Empty" xml:space="preserve">
+    <value>暂时没有主播在播，稍后再来看看</value>
+  </data>
+  <data name="Live_EndOfList" xml:space="preserve">
+    <value>没有更多直播了</value>
+  </data>
+  <data name="Live_ViewerCount" xml:space="preserve">
+    <value>{0} 人在看</value>
+  </data>
+  <data name="Live_RoomId" xml:space="preserve">
+    <value>房间号 {0}</value>
+  </data>
+  <data name="Live_EnterRoom.Text" xml:space="preserve">
+    <value>点击进入直播间</value>
+  </data>
+  <data name="Nav_Series" xml:space="preserve">
+    <value>短剧</value>
+  </data>
+  <data name="Series_CopyLink.Text" xml:space="preserve">
+    <value>复制短剧链接</value>
+  </data>
+  <data name="Series_OpenInBrowser.Text" xml:space="preserve">
+    <value>在浏览器中打开</value>
+  </data>
+  <data name="Series_CopySeriesId.Text" xml:space="preserve">
+    <value>复制剧集 ID</value>
+  </data>
+  <data name="Series_ChargeText.Text" xml:space="preserve">
+    <value>付费</value>
+  </data>
+  <data name="Series_EnterDrama.Text" xml:space="preserve">
+    <value>观看完整短剧</value>
+  </data>
+  <data name="Series_Retry.Content" xml:space="preserve">
+    <value>重试</value>
+  </data>
+  <data name="Series_LoadingMore.Text" xml:space="preserve">
+    <value>正在加载更多短剧</value>
+  </data>
+  <data name="Series_LoadFailed" xml:space="preserve">
+    <value>短剧列表没能取回来，检查一下网络</value>
+  </data>
+  <data name="Series_MoreFailed" xml:space="preserve">
+    <value>下一页没能取回来，滑到底再试一次</value>
+  </data>
+  <data name="Series_Empty" xml:space="preserve">
+    <value>暂时没有短剧，稍后再来看看</value>
+  </data>
+  <data name="Series_EndOfList" xml:space="preserve">
+    <value>没有更多短剧了</value>
+  </data>
+  <data name="Series_Opening" xml:space="preserve">
+    <value>正在读取这部剧的集数…</value>
+  </data>
+  <data name="Series_OpenEmpty" xml:space="preserve">
+    <value>这部剧没有取到内容</value>
+  </data>
+  <data name="Series_OpenFailed" xml:space="preserve">
+    <value>这部剧没打开</value>
+  </data>
+  <data name="Series_CategoryScrollBack.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>向左滚动分类</value>
+  </data>
+  <data name="Series_CategoryScrollBack.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>向左滚动分类</value>
+  </data>
+  <data name="Series_CategoryScrollForward.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>向右滚动分类</value>
+  </data>
+  <data name="Series_CategoryScrollForward.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>向右滚动分类</value>
+  </data>
+  <data name="Series_Refresh.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>刷新短剧内容</value>
+  </data>
+  <data name="Series_Refresh.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>刷新短剧内容</value>
+  </data>
+  <data name="Live_Ended" xml:space="preserve">
+    <value>直播已结束</value>
+  </data>
+  <data name="Live_EndedDetail" xml:space="preserve">
+    <value>主播可能刚下播，过一会儿再来看看</value>
+  </data>
+  <data name="Live_Unavailable" xml:space="preserve">
+    <value>这场直播暂时看不了</value>
+  </data>
+  <data name="Live_UnavailableDetail" xml:space="preserve">
+    <value>取不到可播放的直播流，晚点再试一次</value>
+  </data>
+  <data name="Live_Mute" xml:space="preserve">
+    <value>静音</value>
+  </data>
+  <data name="Live_Unmute" xml:space="preserve">
+    <value>取消静音</value>
+  </data>
+  <data name="Live_Join" xml:space="preserve">
+    <value>{0} 来了</value>
+  </data>
+  <data name="Live_GiftFallback" xml:space="preserve">
+    <value>{0} 送出了礼物</value>
+  </data>
+  <data name="Live_LikeOne" xml:space="preserve">
+    <value>{0} 点赞了</value>
+  </data>
+  <data name="Live_LikeMany" xml:space="preserve">
+    <value>{0} 点赞 ×{1}</value>
+  </data>
+  <data name="Live_Likes" xml:space="preserve">
+    <value>{0} 赞</value>
+  </data>
+  <data name="Live_Quality" xml:space="preserve">
+    <value>清晰度</value>
+  </data>
+  <data name="Live_Connecting.Text" xml:space="preserve">
+    <value>正在连接直播…</value>
+  </data>
+  <data name="Live_ChatTitle.Text" xml:space="preserve">
+    <value>聊天</value>
+  </data>
+  <data name="Live_CollapseChat.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>收起聊天</value>
+  </data>
+  <data name="Live_CollapseChat.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>收起聊天</value>
+  </data>
+  <data name="Live_ExpandChat.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>展开聊天</value>
+  </data>
+  <data name="Live_ExpandChat.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>展开聊天</value>
+  </data>
+  <data name="Live_ChatInput.PlaceholderText" xml:space="preserve">
+    <value>说点什么…</value>
+  </data>
+  <data name="Live_ChatSend.Content" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="Live_ChatSend.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>发送弹幕</value>
+  </data>
+  <data name="Live_SendPending" xml:space="preserve">
+    <value>直播间发言的写接口还没接通，这版先把输入与表情做好了，发出功能随后补上</value>
+  </data>
+  <data name="Live_ClearScreen.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>清屏</value>
+  </data>
+  <data name="Live_ClearScreen.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>清屏（点画面恢复界面）</value>
+  </data>
+  <data name="Live_Fullscreen" xml:space="preserve">
+    <value>全屏</value>
+  </data>
+  <data name="Live_ExitFullscreen" xml:space="preserve">
+    <value>退出全屏</value>
+  </data>
+  <data name="Live_Immersive" xml:space="preserve">
+    <value>窗口内全屏</value>
+  </data>
+  <data name="Live_ExitImmersive" xml:space="preserve">
+    <value>退出窗口内全屏</value>
+  </data>
+  <data name="UserCard_OpenProfile" xml:space="preserve">
+    <value>进 {0} 的主页</value>
+  </data>
+  <data name="UserCard_OpenProfileHint" xml:space="preserve">
+    <value>查看主页</value>
+  </data>
+  <data name="UserCard_Works" xml:space="preserve">
+    <value>作品</value>
+  </data>
+  <data name="UserCard_Followers" xml:space="preserve">
+    <value>粉丝</value>
+  </data>
+  <data name="UserCard_Likes" xml:space="preserve">
+    <value>获赞</value>
+  </data>
+  <data name="UserCard_Living" xml:space="preserve">
+    <value>直播中</value>
+  </data>
+  <data name="UserCard_Loading" xml:space="preserve">
+    <value>正在读取资料…</value>
+  </data>
+  <data name="UserCard_Unavailable" xml:space="preserve">
+    <value>资料没读出来</value>
+  </data>
+  <data name="Live_JoinSuffix" xml:space="preserve">
+    <value> 来了</value>
+  </data>
+  <data name="Live_LikeOneSuffix" xml:space="preserve">
+    <value> 点赞了</value>
+  </data>
+  <data name="Live_LikeManySuffix" xml:space="preserve">
+    <value> 点赞 ×{0}</value>
+  </data>
+  <data name="Live_GiftSuffix" xml:space="preserve">
+    <value> 送出了礼物</value>
+  </data>
+  <data name="Ai_ComposerInput.PlaceholderText" xml:space="preserve">
+    <value>问AI、找答案</value>
+  </data>
+  <data name="Ai_NewChat.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>新对话</value>
+  </data>
+  <data name="Ai_NewChatText.Text" xml:space="preserve">
+    <value>新对话</value>
+  </data>
+  <data name="Ai_DeepThinkText.Text" xml:space="preserve">
+    <value>深度思考</value>
+  </data>
+  <data name="Ai_ImageButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>添加图片</value>
+  </data>
+  <data name="Ai_ImageButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve">
+    <value>AI 对话尚未接通，不能附图</value>
+  </data>
+  <data name="Ai_SendButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="Ai_SendButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve">
+    <value>AI 对话尚未接通</value>
+  </data>
+  <data name="Ai_CardSearchLabel.Text" xml:space="preserve">
+    <value>帮我搜信息</value>
+  </data>
+  <data name="Ai_CardSearchQuestion.Text" xml:space="preserve">
+    <value>哪些兼职的风险比较高</value>
+  </data>
+  <data name="Ai_CardDecideLabel.Text" xml:space="preserve">
+    <value>帮我做决策</value>
+  </data>
+  <data name="Ai_CardDecideQuestion.Text" xml:space="preserve">
+    <value>毕业后在家工作还是去大城市</value>
+  </data>
+  <data name="Ai_CardMethodLabel.Text" xml:space="preserve">
+    <value>帮我找方法</value>
+  </data>
+  <data name="Ai_CardMethodQuestion.Text" xml:space="preserve">
+    <value>不会代码怎么进入AI行业工作</value>
+  </data>
+  <data name="Ai_CardCreateLabel.Text" xml:space="preserve">
+    <value>帮我来创作</value>
+  </data>
+  <data name="Ai_CardCreateQuestion.Text" xml:space="preserve">
+    <value>帮我生成5个热度高的自媒体选题</value>
+  </data>
+  <data name="MfStage_MusicTileButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>查看这条视频的音乐</value>
+  </data>
+  <data name="MusicDetail_PlayButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>播放 / 暂停</value>
+  </data>
+  <data name="MusicDetail_CopyButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>复制音频链接</value>
+  </data>
+  <data name="MusicDetail_CopyButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>复制音频链接</value>
+  </data>
+  <data name="Ai_NewChat.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>开始新的对话</value>
+  </data>
+  <data name="Ai_Greeting.Text" xml:space="preserve">
+    <value>今天想了解点什么？</value>
+  </data>
+  <data name="Ai_GreetingHint.Text" xml:space="preserve">
+    <value>问一句，AI 抖音会翻遍相关视频，再把答案和出处一起给你。</value>
+  </data>
+  <data name="Ai_LoginHint.Text" xml:space="preserve">
+    <value>还没登录抖音。登录后 AI 才能用你的账号去翻视频。</value>
+  </data>
+  <data name="Ai_LoginButton.Content" xml:space="preserve">
+    <value>登录</value>
+  </data>
+  <data name="Ai_PromptsHeader.Text" xml:space="preserve">
+    <value>试试这些</value>
+  </data>
+  <data name="Ai_FallbackTopic1" xml:space="preserve">
+    <value>发现好内容</value>
+  </data>
+  <data name="Ai_FallbackQuestion1" xml:space="preserve">
+    <value>最近大家都在看什么？</value>
+  </data>
+  <data name="Ai_FallbackTopic2" xml:space="preserve">
+    <value>生活建议</value>
+  </data>
+  <data name="Ai_FallbackQuestion2" xml:space="preserve">
+    <value>推荐几部适合通勤听的播客</value>
+  </data>
+  <data name="Ai_FallbackTopic3" xml:space="preserve">
+    <value>涨知识</value>
+  </data>
+  <data name="Ai_FallbackQuestion3" xml:space="preserve">
+    <value>用三分钟讲清楚一个冷知识</value>
+  </data>
+  <data name="Ai_FallbackTopic4" xml:space="preserve">
+    <value>帮我决定</value>
+  </data>
+  <data name="Ai_FallbackQuestion4" xml:space="preserve">
+    <value>周末在家能做什么好吃的？</value>
+  </data>
+  <data name="Ai_Composer.PlaceholderText" xml:space="preserve">
+    <value>问点什么…</value>
+  </data>
+  <data name="Ai_Composer.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>输入你的问题</value>
+  </data>
+  <data name="Ai_Send.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>发送</value>
+  </data>
+  <data name="Ai_Send.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>发送（Enter）</value>
+  </data>
+  <data name="Ai_Stop.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>停止生成</value>
+  </data>
+  <data name="Ai_Stop.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>停止生成</value>
+  </data>
+  <data name="Ai_DeepThinkButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>深度思考</value>
+  </data>
+  <data name="Ai_DeepThinkButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>多花一点时间，给出更完整的推理</value>
+  </data>
+  <data name="Ai_EnterSend.Content" xml:space="preserve">
+    <value>Enter 发送</value>
+  </data>
+  <data name="Ai_EnterNewline.Content" xml:space="preserve">
+    <value>Enter 换行</value>
+  </data>
+  <data name="Ai_SendTipEnter" xml:space="preserve">
+    <value>发送（Enter）</value>
+  </data>
+  <data name="Ai_SendTipCtrl" xml:space="preserve">
+    <value>发送（Ctrl+Enter）</value>
+  </data>
+  <data name="Ai_AssistantName.Text" xml:space="preserve">
+    <value>AI 抖音</value>
+  </data>
+  <data name="Ai_DeepThinkTag.Text" xml:space="preserve">
+    <value>深度思考</value>
+  </data>
+  <data name="Ai_Thinking.Text" xml:space="preserve">
+    <value>正在翻抖音…</value>
+  </data>
+  <data name="Ai_Failed" xml:space="preserve">
+    <value>没能答上来</value>
+  </data>
+  <data name="Ai_Stopped" xml:space="preserve">
+    <value>已停止生成</value>
+  </data>
+  <data name="Ai_EmptyAnswer" xml:space="preserve">
+    <value>这一问没有取到回答，换个问法再试试</value>
+  </data>
+  <data name="Ai_Retry.Content" xml:space="preserve">
+    <value>重新问一次</value>
+  </data>
+  <data name="Ai_VideosHeader.Text" xml:space="preserve">
+    <value>相关视频</value>
+  </data>
+  <data name="Ai_SuggestionsHeader.Text" xml:space="preserve">
+    <value>你可能还想问</value>
+  </data>
+  <data name="Ai_VideoUntitled" xml:space="preserve">
+    <value>抖音视频</value>
+  </data>
+  <data name="Ai_ScrollLatest.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>回到最新</value>
+  </data>
+  <data name="Ai_ScrollLatest.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>回到最新</value>
+  </data>
+  <data name="Ai_NoticeVideoTitle" xml:space="preserve">
+    <value>视频没能打开</value>
+  </data>
+  <data name="Ai_NoticeVideoMessage" xml:space="preserve">
+    <value>取不到这条视频的详情，稍后再试一次。</value>
+  </data>
+  <data name="Ai_PaneToggle.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>显示或隐藏历史对话</value>
+  </data>
+  <data name="Ai_PaneToggle.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>历史对话</value>
+  </data>
+  <data name="Ai_PaneNewChat.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>新建对话</value>
+  </data>
+  <data name="Ai_PaneNewChatText.Text" xml:space="preserve">
+    <value>新建对话</value>
+  </data>
+  <data name="Ai_HistorySearch.PlaceholderText" xml:space="preserve">
+    <value>搜索历史对话</value>
+  </data>
+  <data name="Ai_HistoryHeader.Text" xml:space="preserve">
+    <value>历史对话</value>
+  </data>
+  <data name="Ai_HistoryEmpty.Text" xml:space="preserve">
+    <value>还没有历史对话</value>
+  </data>
+  <data name="Ai_HistoryNoMatch.Text" xml:space="preserve">
+    <value>没有匹配的历史对话</value>
+  </data>
+  <data name="Ai_FindBox.PlaceholderText" xml:space="preserve">
+    <value>查找</value>
+  </data>
+  <data name="Ai_FindPrevious.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>上一处</value>
+  </data>
+  <data name="Ai_FindPrevious.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>上一处（Shift+Enter）</value>
+  </data>
+  <data name="Ai_FindNext.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>下一处</value>
+  </data>
+  <data name="Ai_FindNext.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>下一处（Enter）</value>
+  </data>
+  <data name="Ai_FindClose.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>关闭查找</value>
+  </data>
+  <data name="Ai_FindClose.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>关闭查找（Esc）</value>
+  </data>
+  <data name="Ai_FindNone" xml:space="preserve">
+    <value>无匹配</value>
+  </data>
+  <data name="Ai_HistoryRunning.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>正在回答</value>
+  </data>
+  <data name="Ai_HistoryDone.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>有新结果</value>
+  </data>
+  <data name="Ai_HistoryToday" xml:space="preserve">
+    <value>今天</value>
+  </data>
+  <data name="Ai_HistoryYesterday" xml:space="preserve">
+    <value>昨天</value>
+  </data>
+  <data name="Ai_HistoryDateFormat" xml:space="preserve">
+    <value>M月d日</value>
+  </data>
+  <data name="Settings_Mcp.Text" xml:space="preserve">
+    <value>MCP</value>
+  </data>
+  <data name="Settings_McpEnable.Header" xml:space="preserve">
+    <value>MCP 服务</value>
+  </data>
+  <data name="Settings_McpEnable.Description" xml:space="preserve">
+    <value>关闭后，AI 客户端将无法通过 MCP 调用本程序；客户端中已保存的配置不会被删除。</value>
+  </data>
+  <data name="Settings_McpAccessHeader.Text" xml:space="preserve">
+    <value>接入配置</value>
+  </data>
+  <data name="Settings_McpAccessDescription" xml:space="preserve">
+    <value>MCP 由 AI 客户端启动，不随本程序常驻。请先批准接入并复制配置，粘贴到客户端的 mcpServers 中，重启客户端即可使用。</value>
+  </data>
+  <data name="Settings_McpMissing" xml:space="preserve">
+    <value>未找到 WindowIn.Mcp.exe。请先构建或发布 MCP 工程，再返回本页初始化。</value>
+  </data>
+  <data name="Settings_McpMissingToolTip.Text" xml:space="preserve">
+    <value>未找到 MCP 可执行文件；此处显示的是预期路径，构建或发布后即可使用。</value>
+  </data>
+  <data name="Settings_McpOpenFolder.Content" xml:space="preserve">
+    <value>打开所在文件夹</value>
+  </data>
+  <data name="Settings_McpCopy.Content" xml:space="preserve">
+    <value>复制配置</value>
+  </data>
+  <data name="Settings_McpCopied.Text" xml:space="preserve">
+    <value>已复制到剪贴板。</value>
+  </data>
+  <data name="Settings_McpAccessListHeader.Text" xml:space="preserve">
+    <value>接入记录</value>
+  </data>
+  <data name="Settings_McpAccessListDescription.Text" xml:space="preserve">
+    <value>同名客户端共用同一份分组与账号设置。展开一行可批准接入、复制配置、管理分组与令牌；保存后立即生效。</value>
+  </data>
+  <data name="Settings_McpAccessEmptyTitle.Text" xml:space="preserve">
+    <value>尚无客户端接入</value>
+  </data>
+  <data name="Settings_McpAccessEmpty.Text" xml:space="preserve">
+    <value>暂无接入记录。AI 客户端首次启动 MCP 时会显示在这里，批准后即可使用。</value>
+  </data>
+  <data name="Settings_McpAccessRefreshTip.Text" xml:space="preserve">
+    <value>刷新</value>
+  </data>
+  <data name="Settings_McpAccessRemoveTip.Text" xml:space="preserve">
+    <value>移除该接入，对应客户端将立即失去访问权限。</value>
+  </data>
+  <data name="Settings_McpUnknownClient" xml:space="preserve">
+    <value>未知客户端</value>
+  </data>
+  <data name="Settings_McpNotLoggedIn" xml:space="preserve">
+    <value>未登录</value>
+  </data>
+
+
+
+
+
+  <data name="Settings_McpColumnClient.Text" xml:space="preserve">
+    <value>客户端</value>
+  </data>
+  <data name="Settings_McpColumnAccount.Text" xml:space="preserve">
+    <value>账号</value>
+  </data>
+  <data name="Settings_McpColumnSeen.Text" xml:space="preserve">
+    <value>最后活跃</value>
+  </data>
+  <data name="Settings_McpColumnCalls.Text" xml:space="preserve">
+    <value>调用次数</value>
+  </data>
+  <data name="Settings_McpColumnPermission.Text" xml:space="preserve">
+    <value>能力</value>
+  </data>
+  <data name="Settings_McpColumnActions.Text" xml:space="preserve">
+    <value>操作</value>
+  </data>
+  <data name="Settings_McpSeenNever" xml:space="preserve">
+    <value>从未接入</value>
+  </data>
+  <data name="Settings_McpSeenJustNow" xml:space="preserve">
+    <value>1 分钟内</value>
+  </data>
+  <data name="Settings_McpSeenMinutes" xml:space="preserve">
+    <value>{0} 分钟前</value>
+  </data>
+  <data name="Settings_McpSeenHours" xml:space="preserve">
+    <value>{0} 小时前</value>
+  </data>
+  <data name="Settings_McpSeenDays" xml:space="preserve">
+    <value>{0} 天前</value>
+  </data>
+
+
+
+
+
+
+  <data name="Settings_McpCapGone" xml:space="preserve">
+    <value>该接入记录已被移除</value>
+  </data>
+  <data name="Settings_McpCapBackText.Text" xml:space="preserve">
+    <value>返回接入记录</value>
+  </data>
+  <data name="Settings_McpCapPageDescription.Text" xml:space="preserve">
+    <value>每个分组包含一组账号与一套权限：调用时按所用账号所属分组放行。修改后点击「保存」，需管理员授权。</value>
+  </data>
+  <data name="Settings_McpCapAllButton.Content" xml:space="preserve">
+    <value>全选</value>
+  </data>
+  <data name="Settings_McpCapNoneButton.Content" xml:space="preserve">
+    <value>取消全选</value>
+  </data>
+
+
+
+  <data name="Settings_McpGroupAdd.Content" xml:space="preserve">
+    <value>添加分组</value>
+  </data>
+  <data name="Settings_McpGroupAddDialog.Title" xml:space="preserve">
+    <value>新建分组</value>
+  </data>
+  <data name="Settings_McpGroupAddDialog.PrimaryButtonText" xml:space="preserve">
+    <value>新建</value>
+  </data>
+  <data name="Settings_McpGroupAddDialog.CloseButtonText" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="Settings_McpGroupEditDialog.Title" xml:space="preserve">
+    <value>编辑「{0}」的账号</value>
+  </data>
+  <data name="Settings_McpGroupEditDialog.PrimaryButtonText" xml:space="preserve">
+    <value>确定</value>
+  </data>
+  <data name="Settings_McpGroupNameBox.Header" xml:space="preserve">
+    <value>分组名称</value>
+  </data>
+  <data name="Settings_McpGroupNameBox.PlaceholderText" xml:space="preserve">
+    <value>例如：主力账号</value>
+  </data>
+  <data name="Settings_McpGroupPickTitle.Text" xml:space="preserve">
+    <value>选择账号</value>
+  </data>
+  <data name="Settings_McpGroupNoAccounts.Text" xml:space="preserve">
+    <value>本机暂无已登录账号，请先在账号页登录。</value>
+  </data>
+  <data name="Settings_McpGroupAccountsCard.Header" xml:space="preserve">
+    <value>账号</value>
+  </data>
+  <data name="Settings_McpGroupCapsCard.Header" xml:space="preserve">
+    <value>权限配置</value>
+  </data>
+  <data name="Settings_McpGroupCapsCard.Description" xml:space="preserve">
+    <value>每组第一行为总开关，组内再勾选允许的操作；两者均开启时，对应工具方可使用。</value>
+  </data>
+  <data name="Settings_McpBoundaryEmpty" xml:space="preserve">
+    <value>本组目前没有可用工具。</value>
+  </data>
+  <data name="Settings_McpBoundaryCount" xml:space="preserve">
+    <value>共 {0} 项</value>
+  </data>
+  <data name="Settings_McpGroupActionsCard.Header" xml:space="preserve">
+    <value>分组操作</value>
+  </data>
+  <data name="Settings_McpGroupEdit.Content" xml:space="preserve">
+    <value>编辑</value>
+  </data>
+  <data name="Settings_McpGroupDelete.Content" xml:space="preserve">
+    <value>删除分组</value>
+  </data>
+  <data name="Settings_McpGroupAccountNone.Text" xml:space="preserve">
+    <value>该分组尚未加入账号，暂不可用。请点击「编辑」添加账号。</value>
+  </data>
+  <data name="Settings_McpGroupSummary" xml:space="preserve">
+    <value>{0} 个账号 · 已开启 {1} / {2} 项</value>
+  </data>
+  <data name="Settings_McpGroupAccountsCount" xml:space="preserve">
+    <value>{0} 个账号</value>
+  </data>
+  <data name="Settings_McpGroupCapsCount" xml:space="preserve">
+    <value>已开启 {0} 项</value>
+  </data>
+  <data name="Settings_McpGroupsEmpty.Text" xml:space="preserve">
+    <value>尚未创建分组。点击右上角「添加分组」选择账号并勾选所需能力，再点击「保存」后生效。</value>
+  </data>
+  <data name="Settings_McpGroupsEmptyTip" xml:space="preserve">
+    <value>尚未创建分组，该接入暂时无法使用任何工具。</value>
+  </data>
+  <data name="Settings_McpGroupTakenNote" xml:space="preserve">
+    <value>该账号已属于「{0}」分组（一个账号只能属于一个分组）。</value>
+  </data>
+  <data name="Settings_McpGroupTakenSuffix" xml:space="preserve">
+    <value>已在「{0}」分组</value>
+  </data>
+  <data name="Settings_McpGroupDefaultName" xml:space="preserve">
+    <value>分组 {0}</value>
+  </data>
+  <data name="Settings_McpGroupNameRequired" xml:space="preserve">
+    <value>请填写分组名称。</value>
+  </data>
+  <data name="Settings_McpGroupNameTaken" xml:space="preserve">
+    <value>分组名称重复，请更换一个。</value>
+  </data>
+  <data name="Settings_McpGroupAccountRequired" xml:space="preserve">
+    <value>请至少选择一个账号。</value>
+  </data>
+  <data name="Settings_McpGroupsSaveFailed" xml:space="preserve">
+    <value>写入接入记录失败：文件被占用或不可写，请稍后重试。</value>
+  </data>
+  <data name="Settings_McpRowNoGroup" xml:space="preserve">
+    <value>未建立分组</value>
+  </data>
+  <data name="Settings_McpRowGroups" xml:space="preserve">
+    <value>{0} 个分组</value>
+  </data>
+
+  <!-- 接入策略：令牌、批准 / 撤销、提权保存 -->
+  <data name="Settings_McpPerClientConfig.Text" xml:space="preserve">
+    <value>每个客户端使用独立的接入配置；未携带令牌的连接无法获得任何工具。</value>
+  </data>
+  <data name="Settings_McpPolicyMissingTitle" xml:space="preserve">
+    <value>尚未初始化接入策略</value>
+  </data>
+  <data name="Settings_McpPolicyMissingText" xml:space="preserve">
+    <value>接入策略保存各客户端的令牌、分组与权限，仅管理员可修改。初始化会迁移已有的接入记录，并为每条接入生成新的配置。</value>
+  </data>
+  <data name="Settings_McpPolicyMissingDetail" xml:space="preserve">
+    <value>请先返回接入记录，点击「初始化接入策略」并允许管理员授权。</value>
+  </data>
+  <data name="Settings_McpPolicyBrokenTitle" xml:space="preserve">
+    <value>接入策略不可读</value>
+  </data>
+  <data name="Settings_McpPolicyBrokenText" xml:space="preserve">
+    <value>无法读取策略文件：{0}。请检查文件权限或内容，修复后刷新本页。</value>
+  </data>
+  <data name="Settings_McpPolicyInit.Content" xml:space="preserve">
+    <value>初始化接入策略</value>
+  </data>
+  <data name="Settings_McpPolicyInitDone" xml:space="preserve">
+    <value>接入策略已初始化。请逐条打开接入记录，将配置复制到对应客户端。</value>
+  </data>
+  <data name="Settings_McpAccessKey" xml:space="preserve">
+    <value>接入键：{0}</value>
+  </data>
+  <data name="Settings_McpSource" xml:space="preserve">
+    <value>来源：{0}</value>
+  </data>
+  <data name="Settings_McpStateApproved" xml:space="preserve">
+    <value>已接入</value>
+  </data>
+  <data name="Settings_McpStatePending" xml:space="preserve">
+    <value>待批准</value>
+  </data>
+  <data name="Settings_McpStateRevoked" xml:space="preserve">
+    <value>未授权</value>
+  </data>
+  <data name="Settings_McpStateApprovedDetail" xml:space="preserve">
+    <value>令牌指纹 {0} · 授权于 {1}</value>
+  </data>
+  <data name="Settings_McpStatePendingDetail" xml:space="preserve">
+    <value>该客户端正在请求接入，批准前无法获得任何工具。</value>
+  </data>
+  <data name="Settings_McpStateNoTokenDetail" xml:space="preserve">
+    <value>尚未生成令牌或令牌已撤销，客户端当前无法访问。分组与权限仍会保留。</value>
+  </data>
+  <data name="Settings_McpPendingHint.Text" xml:space="preserve">
+    <value>批准时会请求一次管理员授权，并生成该接入的配置。</value>
+  </data>
+  <data name="Settings_McpUacHint" xml:space="preserve">
+    <value>保存分组与权限时会请求一次管理员授权，期间不会写入任何内容。</value>
+  </data>
+  <data name="Settings_McpApprove.Content" xml:space="preserve">
+    <value>批准接入</value>
+  </data>
+  <data name="Settings_McpCopyConfig.Content" xml:space="preserve">
+    <value>复制接入配置</value>
+  </data>
+  <data name="Settings_McpRegenerate.Content" xml:space="preserve">
+    <value>重新生成令牌</value>
+  </data>
+  <data name="Settings_McpRevoke.Content" xml:space="preserve">
+    <value>撤销令牌</value>
+  </data>
+  <data name="Settings_McpCopyConfigMissing" xml:space="preserve">
+    <value>找不到这条接入的配置文件，请重新生成令牌。</value>
+  </data>
+  <data name="Settings_McpConfigCopied" xml:space="preserve">
+    <value>已复制接入配置。请粘贴到客户端的 MCP 配置中，并重启客户端。</value>
+  </data>
+  <data name="Settings_McpConfigCopyFailed" xml:space="preserve">
+    <value>复制失败：剪贴板正被其他程序占用，请稍后重试。</value>
+  </data>
+  <data name="Settings_McpConfigDialogTitle" xml:space="preserve">
+    <value>接入配置</value>
+  </data>
+  <data name="Settings_McpConfigDialogBody" xml:space="preserve">
+    <value>请将下方内容粘贴到客户端的 MCP 配置中，并重启客户端。令牌仅保存在本机，之后仍可从本页复制。</value>
+  </data>
+  <data name="Settings_McpConfigDialogCopy" xml:space="preserve">
+    <value>复制配置</value>
+  </data>
+  <data name="Settings_McpRegenerateTitle" xml:space="preserve">
+    <value>重新生成令牌？</value>
+  </data>
+  <data name="Settings_McpRegenerateBody" xml:space="preserve">
+    <value>旧令牌将立即失效，该客户端需更换新配置，方可继续使用。</value>
+  </data>
+  <data name="Settings_McpRegeneratePrimary" xml:space="preserve">
+    <value>重新生成</value>
+  </data>
+  <data name="Settings_McpRevokeTitle" xml:space="preserve">
+    <value>撤销令牌？</value>
+  </data>
+  <data name="Settings_McpRevokeBody" xml:space="preserve">
+    <value>该客户端会立即失去访问权限；分组与权限仍会保留，之后可重新批准。</value>
+  </data>
+  <data name="Settings_McpRevokePrimary" xml:space="preserve">
+    <value>撤销令牌</value>
+  </data>
+  <data name="Settings_McpRevokeDone" xml:space="preserve">
+    <value>令牌已撤销。分组与权限仍会保留，客户端需重新生成配置，方可访问。</value>
+  </data>
+  <data name="Settings_McpRemoveTitle" xml:space="preserve">
+    <value>移除接入？</value>
+  </data>
+  <data name="Settings_McpRemoveBody" xml:space="preserve">
+    <value>将移除「{0}」，该客户端会立即失去访问权限。</value>
+  </data>
+  <data name="Settings_McpRemovePrimary" xml:space="preserve">
+    <value>移除</value>
+  </data>
+  <data name="Settings_McpRemoveDone" xml:space="preserve">
+    <value>已移除接入。</value>
+  </data>
+  <data name="Settings_McpCancel" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="Settings_McpSave.Content" xml:space="preserve">
+    <value>保存</value>
+  </data>
+  <data name="Settings_McpDiscard.Content" xml:space="preserve">
+    <value>放弃更改</value>
+  </data>
+  <data name="Settings_McpSaving" xml:space="preserve">
+    <value>正在保存…</value>
+  </data>
+  <data name="Settings_McpUnsaved" xml:space="preserve">
+    <value>存在未保存的更改。保存时会请求一次管理员授权。</value>
+  </data>
+  <data name="Settings_McpNoChanges" xml:space="preserve">
+    <value>没有未保存的更改。</value>
+  </data>
+  <data name="Settings_McpSavedGeneric" xml:space="preserve">
+    <value>已保存。</value>
+  </data>
+  <data name="Settings_McpSaveConflict" xml:space="preserve">
+    <value>策略已被其他窗口修改，已刷新；请再次点击「保存」。</value>
+  </data>
+  <data name="Settings_McpDiscarded" xml:space="preserve">
+    <value>已放弃未保存的更改。</value>
+  </data>
+  <data name="Settings_McpLeaveTitle" xml:space="preserve">
+    <value>有未保存的更改</value>
+  </data>
+  <data name="Settings_McpLeaveBody" xml:space="preserve">
+    <value>离开本页将丢失对分组与权限的修改。</value>
+  </data>
+  <data name="Settings_McpLeaveSave" xml:space="preserve">
+    <value>保存并返回</value>
+  </data>
+  <data name="Settings_McpLeaveDiscard" xml:space="preserve">
+    <value>放弃更改并返回</value>
+  </data>
+  <data name="Settings_McpLeaveStay" xml:space="preserve">
+    <value>返回编辑</value>
+  </data>
+  <data name="Settings_McpAdminWorking" xml:space="preserve">
+    <value>正在等待系统管理员授权…</value>
+  </data>
+  <data name="Settings_McpAdminCanceled" xml:space="preserve">
+    <value>已取消管理员授权，未做任何修改。</value>
+  </data>
+  <data name="Settings_McpAdminDenied" xml:space="preserve">
+    <value>需要管理员权限：请在系统提示中允许，或以管理员身份运行 MCP 管理命令。</value>
+  </data>
+  <data name="Settings_McpAdminUnsupported" xml:space="preserve">
+    <value>当前系统不支持在界面中修改接入策略，请以管理员身份运行 WindowIn.Mcp --admin。</value>
+  </data>
+  <data name="Settings_McpAdminFailed" xml:space="preserve">
+    <value>操作失败（退出码 {0}）：{1}</value>
+  </data>
+  <data name="Settings_McpAdminFailedNoDetail" xml:space="preserve">
+    <value>操作失败（退出码 {0}），无更多说明。</value>
+  </data>
+  <data name="Settings_PresetLabel.Text" xml:space="preserve">
+    <value>预设</value>
+  </data>
+  <data name="Settings_PresetDefault" xml:space="preserve">
+    <value>默认</value>
+  </data>
+  <data name="Settings_PresetGame" xml:space="preserve">
+    <value>游戏</value>
+  </data>
+  <data name="Settings_PresetAutoName" xml:space="preserve">
+    <value>自定义</value>
+  </data>
+  <data name="Settings_PresetAutoNameFormat" xml:space="preserve">
+    <value>自定义 {0}</value>
+  </data>
+  <data name="Settings_PresetAddTip.Text" xml:space="preserve">
+    <value>新建配置</value>
+  </data>
+  <data name="Settings_PresetMoreTip.Text" xml:space="preserve">
+    <value>重命名或删除当前配置</value>
+  </data>
+  <data name="Settings_PresetAddTitle" xml:space="preserve">
+    <value>新建配置</value>
+  </data>
+  <data name="Settings_PresetRename" xml:space="preserve">
+    <value>重命名当前配置…</value>
+  </data>
+  <data name="Settings_PresetRenameTitle" xml:space="preserve">
+    <value>重命名配置</value>
+  </data>
+  <data name="Settings_PresetDelete" xml:space="preserve">
+    <value>删除当前配置</value>
+  </data>
+  <data name="Settings_PresetDeleteTitle" xml:space="preserve">
+    <value>删除当前配置？</value>
+  </data>
+  <data name="Settings_PresetDeleteContent" xml:space="preserve">
+    <value>删除后将回到「默认」配置，此操作无法撤销。</value>
+  </data>
+  <data name="Settings_PresetDeleteAction" xml:space="preserve">
+    <value>删除</value>
+  </data>
+  <data name="Settings_PresetCancel" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="Settings_PresetToolTip" xml:space="preserve">
+    <value>切换设置配置。在默认或游戏配置下修改设置时，将自动生成一份自定义配置。</value>
+  </data>
+  <data name="Settings_PresetNameDialog.Title" xml:space="preserve">
+    <value>新建配置</value>
+  </data>
+  <data name="Settings_PresetNameDialog.PrimaryButtonText" xml:space="preserve">
+    <value>确定</value>
+  </data>
+  <data name="Settings_PresetNameDialog.CloseButtonText" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="Settings_PresetNameBox.Header" xml:space="preserve">
+    <value>配置名称</value>
+  </data>
+  <data name="Settings_PresetNameBox.PlaceholderText" xml:space="preserve">
+    <value>例如：夜间、专注</value>
+  </data>
+  <data name="Settings_PresetNameInvalid.Text" xml:space="preserve">
+    <value>请输入不与现有配置重复的名称。</value>
+  </data>
+  <data name="Settings_About.Text" xml:space="preserve">
+    <value>关于</value>
+  </data>
+  <data name="Settings_AboutApp.Text" xml:space="preserve">
+    <value>WindowIn</value>
+  </data>
+  <data name="Settings_AboutReplayIcon.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>重播图标动画</value>
+  </data>
+  <data name="Settings_AboutReplayIcon.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>重播图标动画</value>
+  </data>
+  <data name="Settings_AboutReleasesLink.Content" xml:space="preserve">
+    <value>更新日志</value>
+  </data>
+  <data name="Settings_AboutThirdPartyShow.Content" xml:space="preserve">
+    <value>第三方声明</value>
+  </data>
+  <data name="Settings_AboutFeedback.Text" xml:space="preserve">
+    <value>反馈</value>
+  </data>
+  <data name="Settings_AboutCredits.Text" xml:space="preserve">
+    <value>技术栈</value>
+  </data>
+  <data name="Settings_AboutCreditsHint.Text" xml:space="preserve">
+    <value>本程序基于以下开源项目构建，各自遵循其许可协议；版本号取自工程引用，运行时取的那两项以实际为准。</value>
+  </data>
+  <data name="Settings_AboutContributors.Text" xml:space="preserve">
+    <value>贡献者</value>
+  </data>
+  <data name="Settings_AboutCreditWindowsSdk.Content" xml:space="preserve">
+    <value>Windows App SDK 2.5.1</value>
+  </data>
+  <data name="Settings_AboutCreditUno.Content" xml:space="preserve">
+    <value>Uno Platform（运行时取，仅 Linux/macOS 档）</value>
+  </data>
+  <data name="Settings_AboutCreditToolkit.Content" xml:space="preserve">
+    <value>Windows Community Toolkit 8.2.251219</value>
+  </data>
+  <data name="Settings_AboutCreditMvvm.Content" xml:space="preserve">
+    <value>CommunityToolkit.Mvvm 8.4.2</value>
+  </data>
+  <data name="Settings_AboutCreditVortice.Content" xml:space="preserve">
+    <value>Vortice.Direct3D11 3.8.2</value>
+  </data>
+  <data name="Settings_AboutCreditWebView.Content" xml:space="preserve">
+    <value>WebView2 1.0.4258.31</value>
+  </data>
+  <data name="Settings_AboutCreditSkiaSharp.Content" xml:space="preserve">
+    <value>SkiaSharp 4.151.1</value>
+  </data>
+  <data name="Settings_AboutCreditQRCoder.Content" xml:space="preserve">
+    <value>QRCoder 1.6.0</value>
+  </data>
+  <data name="Settings_AboutCreditWebKit.Content" xml:space="preserve">
+    <value>WebKitGTK（见项目仓库，仅 Linux 档）</value>
+  </data>
+  <data name="Settings_AboutDataSection.Text" xml:space="preserve">
+    <value>数据与诊断</value>
+  </data>
+  <data name="Settings_AboutVersionHint.Text" xml:space="preserve">
+    <value>复制版本号与运行环境，反馈问题时请一并附上。</value>
+  </data>
+  <data name="Settings_AboutCopy.Text" xml:space="preserve">
+    <value>复制版本信息</value>
+  </data>
+  <data name="Settings_AboutCopiedTip.Subtitle" xml:space="preserve">
+    <value>版本信息已复制到剪贴板</value>
+  </data>
+  <data name="Settings_AboutEnvironment.Text" xml:space="preserve">
+    <value>运行环境</value>
+  </data>
+  <data name="Settings_AboutEnvironmentHint.Text" xml:space="preserve">
+    <value>反馈问题时请附上以下信息，便于排查。</value>
+  </data>
+  <data name="Settings_AboutAppVersion.Text" xml:space="preserve">
+    <value>应用版本</value>
+  </data>
+  <data name="Settings_AboutRuntime.Text" xml:space="preserve">
+    <value>运行时</value>
+  </data>
+  <data name="Settings_AboutFramework.Text" xml:space="preserve">
+    <value>界面框架</value>
+  </data>
+  <data name="Settings_AboutOperatingSystem.Text" xml:space="preserve">
+    <value>操作系统</value>
+  </data>
+  <data name="Settings_AboutArchitecture.Text" xml:space="preserve">
+    <value>程序架构</value>
+  </data>
+  <data name="Settings_AboutCompilation.Text" xml:space="preserve">
+    <value>编译方式</value>
+  </data>
+  <data name="TitleBar_BackendPlugin" xml:space="preserve">
+    <value>插件</value>
+  </data>
+  <data name="TitleBar_BackendStub" xml:space="preserve">
+    <value>空实现</value>
+  </data>
+  <data name="TitleBar_BackendSwitchTitle.Text" xml:space="preserve">
+    <value>切换插件</value>
+  </data>
+  <data name="Settings_AboutBackend.Header" xml:space="preserve">
+    <value>内容插件</value>
+  </data>
+  <data name="Settings_AboutBackendSwitch.Text" xml:space="preserve">
+    <value>切换</value>
+  </data>
+  <data name="Settings_AboutBackendStub" xml:space="preserve">
+    <value>空实现（Stub）</value>
+  </data>
+  <data name="Settings_AboutDataFolder.Header" xml:space="preserve">
+    <value>数据目录</value>
+  </data>
+  <data name="Settings_AboutSettingsFile.Header" xml:space="preserve">
+    <value>设置文件</value>
+  </data>
+  <data name="Settings_AboutStartupLog.Header" xml:space="preserve">
+    <value>启动日志</value>
+  </data>
+  <data name="Settings_AboutExceptionLog.Header" xml:space="preserve">
+    <value>异常日志</value>
+  </data>
+  <data name="Settings_AboutPlaybackLog.Header" xml:space="preserve">
+    <value>播放日志</value>
+  </data>
+  <data name="Settings_AboutOpen.Text" xml:space="preserve">
+    <value>打开</value>
+  </data>
+  <data name="Settings_AboutRepoLink.Content" xml:space="preserve">
+    <value>GitHub 仓库</value>
+  </data>
+  <data name="Settings_AboutIssuesLink.Content" xml:space="preserve">
+    <value>提交 Issue</value>
+  </data>
+  <data name="Settings_AboutIssueTemplateHint.Text" xml:space="preserve">
+    <value>下面是 Issue 模板：环境、关键设置与最近日志已自动填好，日志里的用户目录/账号/计算机名已脱敏。复制前请扫一眼，确认没有遗漏的敏感信息，再粘贴到 GitHub Issue 正文。</value>
+  </data>
+  <data name="Settings_AboutSubmitIssue.Text" xml:space="preserve">
+    <value>在 GitHub 提交</value>
+  </data>
+  <data name="Settings_AboutCopyIssueTemplate.Text" xml:space="preserve">
+    <value>复制 Issue 模板</value>
+  </data>
+  <data name="Settings_AboutScrubCheck.Content" xml:space="preserve">
+    <value>隐藏个人信息</value>
+  </data>
+  <data name="Settings_AboutIncludeLogCheck.Content" xml:space="preserve">
+    <value>附带最近日志</value>
+  </data>
+  <data name="Settings_AboutSaveIssueTemplate.Text" xml:space="preserve">
+    <value>保存到下载</value>
+  </data>
+  <data name="Settings_AboutOpenLogFolder.Text" xml:space="preserve">
+    <value>打开日志目录</value>
+  </data>
+  <data name="Settings_AboutRefreshIssueTemplate.Text" xml:space="preserve">
+    <value>刷新</value>
+  </data>
+  <data name="Settings_AboutLicenseShow.Content" xml:space="preserve">
+    <value>许可协议</value>
+  </data>
+  <data name="Settings_AboutLicenseDialog.Title" xml:space="preserve">
+    <value>许可协议</value>
+  </data>
+  <data name="Settings_AboutLicenseDialog.CloseButtonText" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="Settings_AboutThirdPartyDialog.Title" xml:space="preserve">
+    <value>第三方声明</value>
+  </data>
+  <data name="Settings_AboutThirdPartyDialog.CloseButtonText" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="Settings_AboutThirdPartyText" xml:space="preserve">
+      <value>本程序使用以下第三方组件，各自遵循其许可协议：
+
+  FFmpeg 8.1.2（libavcodec / libavformat / libavfilter / libavutil / swresample / swscale）
+    许可：LGPL-2.1-or-later
+    构建：--disable-gpl --disable-nonfree，运行时动态加载
+    源码：安装包内 licenses/NOTICE.txt 给出对应 tarball 地址与 SHA-256
+
+  ANGLE（libEGL.dll / libGLESv2.dll）
+    许可：BSD-3-Clause
+    来源：Chromium ANGLE 构建（随 Microsoft VS Code 分发）
+
+  Windows App SDK 2.5.1（含 WinUI 3）
+    许可：MICROSOFT SOFTWARE LICENSE TERMS — MICROSOFT WINDOWS APP SDK
+    项目：https://github.com/microsoft/WindowsAppSDK
+
+  Microsoft WebView2 SDK 1.0.4258.31
+    许可：BSD 风格许可（Copyright (C) Microsoft Corporation. All rights reserved.）
+    项目：https://developer.microsoft.com/microsoft-edge/webview2/
+
+  Windows Community Toolkit — SettingsControls / Primitives 8.2.251219
+    许可：MIT
+    项目：https://github.com/CommunityToolkit/Windows
+
+  CommunityToolkit.Mvvm 8.4.2
+    许可：MIT
+    项目：https://github.com/CommunityToolkit/dotnet
+
+  SkiaSharp 4.151.1 / SkiaSharp.Views.WinUI 4.151.1
+    许可：MIT
+    项目：https://github.com/mono/SkiaSharp
+
+  Vortice.Direct3D11 3.8.2
+    许可：MIT
+    项目：https://github.com/amerkoleci/Vortice.Windows
+
+  QRCoder 1.6.0
+    许可：MIT
+    项目：https://github.com/codebude/QRCoder/
+
+  Uno Platform（Linux / macOS 档）
+    许可：Apache-2.0
+    项目：https://github.com/unoplatform/uno
+
+  WebKitGTK（Linux 档登录框）
+    许可：见项目仓库
+    项目：https://webkitgtk.org/</value>
+    </data>
+  <data name="Settings_AboutLicenseText" xml:space="preserve">
+      <value>                                 Apache License
+                             Version 2.0, January 2004
+                          http://www.apache.org/licenses/
+
+     TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+     1. Definitions.
+
+        "License" shall mean the terms and conditions for use, reproduction,
+        and distribution as defined by Sections 1 through 9 of this document.
+
+        "Licensor" shall mean the copyright owner or entity authorized by
+        the copyright owner that is granting the License.
+
+        "Legal Entity" shall mean the union of the acting entity and all
+        other entities that control, are controlled by, or are under common
+        control with that entity. For the purposes of this definition,
+        "control" means (i) the power, direct or indirect, to cause the
+        direction or management of such entity, whether by contract or
+        otherwise, or (ii) ownership of fifty percent (50%) or more of the
+        outstanding shares, or (iii) beneficial ownership of such entity.
+
+        "You" (or "Your") shall mean an individual or Legal Entity
+        exercising permissions granted by this License.
+
+        "Source" form shall mean the preferred form for making modifications,
+        including but not limited to software source code, documentation
+        source, and configuration files.
+
+        "Object" form shall mean any form resulting from mechanical
+        transformation or translation of a Source form, including but
+        not limited to compiled object code, generated documentation,
+        and conversions to other media types.
+
+        "Work" shall mean the work of authorship, whether in Source or
+        Object form, made available under the License, as indicated by a
+        copyright notice that is included in or attached to the work
+        (an example is provided in the Appendix below).
+
+        "Derivative Works" shall mean any work, whether in Source or Object
+        form, that is based on (or derived from) the Work and for which the
+        editorial revisions, annotations, elaborations, or other modifications
+        represent, as a whole, an original work of authorship. For the purposes
+        of this License, Derivative Works shall not include works that remain
+        separable from, or merely link (or bind by name) to the interfaces of,
+        the Work and Derivative Works thereof.
+
+        "Contribution" shall mean any work of authorship, including
+        the original version of the Work and any modifications or additions
+        to that Work or Derivative Works thereof, that is intentionally
+        submitted to Licensor for inclusion in the Work by the copyright owner
+        or by an individual or Legal Entity authorized to submit on behalf of
+        the copyright owner. For the purposes of this definition, "submitted"
+        means any form of electronic, verbal, or written communication sent
+        to the Licensor or its representatives, including but not limited to
+        communication on electronic mailing lists, source code control systems,
+        and issue tracking systems that are managed by, or on behalf of, the
+        Licensor for the purpose of discussing and improving the Work, but
+        excluding communication that is conspicuously marked or otherwise
+        designated in writing by the copyright owner as "Not a Contribution."
+
+        "Contributor" shall mean Licensor and any individual or Legal Entity
+        on behalf of whom a Contribution has been received by Licensor and
+        subsequently incorporated within the Work.
+
+     2. Grant of Copyright License. Subject to the terms and conditions of
+        this License, each Contributor hereby grants to You a perpetual,
+        worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+        copyright license to reproduce, prepare Derivative Works of,
+        publicly display, publicly perform, sublicense, and distribute the
+        Work and such Derivative Works in Source or Object form.
+
+     3. Grant of Patent License. Subject to the terms and conditions of
+        this License, each Contributor hereby grants to You a perpetual,
+        worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+        (except as stated in this section) patent license to make, have made,
+        use, offer to sell, sell, import, and otherwise transfer the Work,
+        where such license applies only to those patent claims licensable
+        by such Contributor that are necessarily infringed by their
+        Contribution(s) alone or by combination of their Contribution(s)
+        with the Work to which such Contribution(s) was submitted. If You
+        institute patent litigation against any entity (including a
+        cross-claim or counterclaim in a lawsuit) alleging that the Work
+        or a Contribution incorporated within the Work constitutes direct
+        or contributory patent infringement, then any patent licenses
+        granted to You under this License for that Work shall terminate
+        as of the date such litigation is filed.
+
+     4. Redistribution. You may reproduce and distribute copies of the
+        Work or Derivative Works thereof in any medium, with or without
+        modifications, and in Source or Object form, provided that You
+        meet the following conditions:
+
+        (a) You must give any other recipients of the Work or
+            Derivative Works a copy of this License; and
+
+        (b) You must cause any modified files to carry prominent notices
+            stating that You changed the files; and
+
+        (c) You must retain, in the Source form of any Derivative Works
+            that You distribute, all copyright, patent, trademark, and
+            attribution notices from the Source form of the Work,
+            excluding those notices that do not pertain to any part of
+            the Derivative Works; and
+
+        (d) If the Work includes a "NOTICE" text file as part of its
+            distribution, then any Derivative Works that You distribute must
+            include a readable copy of the attribution notices contained
+            within such NOTICE file, excluding those notices that do not
+            pertain to any part of the Derivative Works, in at least one
+            of the following places: within a NOTICE text file distributed
+            as part of the Derivative Works; within the Source form or
+            documentation, if provided along with the Derivative Works; or,
+            within a display generated by the Derivative Works, if and
+            wherever such third-party notices normally appear. The contents
+            of the NOTICE file are for informational purposes only and
+            do not modify the License. You may add Your own attribution
+            notices within Derivative Works that You distribute, alongside
+            or as an addendum to the NOTICE text from the Work, provided
+            that such additional attribution notices cannot be construed
+            as modifying the License.
+
+        You may add Your own copyright statement to Your modifications and
+        may provide additional or different license terms and conditions
+        for use, reproduction, or distribution of Your modifications, or
+        for any such Derivative Works as a whole, provided Your use,
+        reproduction, and distribution of the Work otherwise complies with
+        the conditions stated in this License.
+
+     5. Submission of Contributions. Unless You explicitly state otherwise,
+        any Contribution intentionally submitted for inclusion in the Work
+        by You to the Licensor shall be under the terms and conditions of
+        this License, without any additional terms or conditions.
+        Notwithstanding the above, nothing herein shall supersede or modify
+        the terms of any separate license agreement you may have executed
+        with Licensor regarding such Contributions.
+
+     6. Trademarks. This License does not grant permission to use the trade
+        names, trademarks, service marks, or product names of the Licensor,
+        except as required for reasonable and customary use in describing the
+        origin of the Work and reproducing the content of the NOTICE file.
+
+     7. Disclaimer of Warranty. Unless required by applicable law or
+        agreed to in writing, Licensor provides the Work (and each
+        Contributor provides its Contributions) on an "AS IS" BASIS,
+        WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+        implied, including, without limitation, any warranties or conditions
+        of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+        PARTICULAR PURPOSE. You are solely responsible for determining the
+        appropriateness of using or redistributing the Work and assume any
+        risks associated with Your exercise of permissions under this License.
+
+     8. Limitation of Liability. In no event and under no legal theory,
+        whether in tort (including negligence), contract, or otherwise,
+        unless required by applicable law (such as deliberate and grossly
+        negligent acts) or agreed to in writing, shall any Contributor be
+        liable to You for damages, including any direct, indirect, special,
+        incidental, or consequential damages of any character arising as a
+        result of this License or out of the use or inability to use the
+        Work (including but not limited to damages for loss of goodwill,
+        work stoppage, computer failure or malfunction, or any and all
+        other commercial damages or losses), even if such Contributor
+        has been advised of the possibility of such damages.
+
+     9. Accepting Warranty or Additional Liability. While redistributing
+        the Work or Derivative Works thereof, You may choose to offer,
+        and charge a fee for, acceptance of support, warranty, indemnity,
+        or other liability obligations and/or rights consistent with this
+        License. However, in accepting such obligations, You may act only
+        on Your own behalf and on Your sole responsibility, not on behalf
+        of any other Contributor, and only if You agree to indemnify,
+        defend, and hold each Contributor harmless for any liability
+        incurred by, or claims asserted against, such Contributor by reason
+        of your accepting any such warranty or additional liability.
+
+     END OF TERMS AND CONDITIONS
+
+     APPENDIX: How to apply the Apache License to your work.
+
+        To apply the Apache License to your work, attach the following
+        boilerplate notice, with the fields enclosed by brackets "[]"
+        replaced with your own identifying information. (Don't include
+        the brackets!)  The text should be enclosed in the appropriate
+        comment syntax for the file format. We also recommend that a
+        file or class name and description of purpose be included on the
+        same "printed page" as the copyright notice for easier
+        identification within third-party archives.
+
+     Copyright [yyyy] [name of copyright owner]
+
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+
+         http://www.apache.org/licenses/LICENSE-2.0
+
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License.</value>
+    </data>
+  <data name="Settings_AboutDisclaimer.Text" xml:space="preserve">
+    <value>本项目仅供学习交流，与抖音官方无关。视频、音乐与图片等内容来自抖音，相关权利归原作者所有。</value>
+  </data>
+  <data name="Settings_Network.Text" xml:space="preserve">
+    <value>网络</value>
+  </data>
+  <data name="Settings_DisableIPv6.Header" xml:space="preserve">
+    <value>禁用 IPv6</value>
+  </data>
+  <data name="Settings_DisableIPv6.Description" xml:space="preserve">
+    <value>关闭后，信息流、视频缓存及消息推送仅使用 IPv4，可避免 IPv6 不可用时产生的长时间等待。</value>
+  </data>
+  <data name="Settings_ProxyEnabled.Header" xml:space="preserve">
+    <value>使用网络代理</value>
+  </data>
+  <data name="Settings_ProxyEnabled.Description" xml:space="preserve">
+    <value>仅本程序使用代理，不修改 Windows 系统代理。修改后需重启程序生效。</value>
+  </data>
+  <data name="Settings_ProxyAddress.Header" xml:space="preserve">
+    <value>代理服务器</value>
+  </data>
+  <data name="Settings_ProxyAddress.Description" xml:space="preserve">
+    <value>代理服务器的地址与端口，支持 HTTP，暂不支持 SOCKS5。</value>
+  </data>
+  <data name="Settings_ProxyHost.Header" xml:space="preserve">
+    <value>地址</value>
+  </data>
+  <data name="Settings_ProxyHostBox.PlaceholderText" xml:space="preserve">
+    <value>例如 127.0.0.1</value>
+  </data>
+  <data name="Settings_ProxyPort.Header" xml:space="preserve">
+    <value>端口</value>
+  </data>
+  <data name="Settings_ProxyPortBox.PlaceholderText" xml:space="preserve">
+    <value>例如 7890</value>
+  </data>
+  <data name="Settings_ProxyScopes.Header" xml:space="preserve">
+    <value>覆盖范围</value>
+  </data>
+  <data name="Settings_ProxyScopes.Description" xml:space="preserve">
+    <value>各类网络请求分别选择直连或使用上方代理。</value>
+  </data>
+  <data name="Settings_ProxyScopeApi.Header" xml:space="preserve">
+    <value>信息流、搜索、评论、弹幕、点赞收藏与私信</value>
+  </data>
+  <data name="Settings_ProxyScopeMedia.Header" xml:space="preserve">
+    <value>视频播放、悬停预览与音乐</value>
+  </data>
+  <data name="Settings_ProxyScopePush.Header" xml:space="preserve">
+    <value>新消息推送（需支持 CONNECT）</value>
+  </data>
+  <data name="Settings_ProxyScopeWeb.Header" xml:space="preserve">
+    <value>登录与验证页面（换 IP 可能被要求验证）</value>
+  </data>
+  <data name="Settings_ProxyNoteImages.Text" xml:space="preserve">
+    <value>头像与图片不受此设置影响。</value>
+  </data>
+  <data name="Settings_ProxyChoiceDirect.Content" xml:space="preserve">
+    <value>直连</value>
+  </data>
+  <data name="Settings_ProxyChoiceProxy.Content" xml:space="preserve">
+    <value>走代理</value>
+  </data>
+  <data name="Settings_ProxyScopeApiTitle.Text" xml:space="preserve">
+    <value>接口请求</value>
+  </data>
+  <data name="Settings_ProxyScopeMediaTitle.Text" xml:space="preserve">
+    <value>视频与音频</value>
+  </data>
+  <data name="Settings_ProxyScopePushTitle.Text" xml:space="preserve">
+    <value>私信实时推送</value>
+  </data>
+  <data name="Settings_ProxyScopeWebTitle.Text" xml:space="preserve">
+    <value>登录与验证页面</value>
+  </data>
+  <data name="Settings_Data.Text" xml:space="preserve">
+    <value>数据</value>
+  </data>
+  <data name="Settings_DataTotalLabel.Text" xml:space="preserve">
+    <value>本机数据总量</value>
+  </data>
+  <data name="Settings_DataRescan.Text" xml:space="preserve">
+    <value>重新统计</value>
+  </data>
+  <data name="Settings_DataOpenFolder.Text" xml:space="preserve">
+    <value>打开数据目录</value>
+  </data>
+  <data name="Settings_DataCategoriesHeader.Text" xml:space="preserve">
+    <value>各分类占比</value>
+  </data>
+  <data name="Settings_DataCategoriesHint.Text" xml:space="preserve">
+    <value>按大小从大到小排列；未归类的文件放在最后。</value>
+  </data>
+  <data name="Settings_DataEmpty.Text" xml:space="preserve">
+    <value>数据目录里还没有文件。</value>
+  </data>
+  <data name="Settings_DataNote.Text" xml:space="preserve">
+    <value>统计只读取文件大小；清理只删除可重建的缓存，不碰账号凭据与聊天记录。</value>
+  </data>
+  <data name="Settings_DataClear" xml:space="preserve">
+    <value>清理</value>
+  </data>
+  <data name="Settings_DataClearTitle" xml:space="preserve">
+    <value>清理缓存</value>
+  </data>
+  <data name="Settings_DataClearConfirm" xml:space="preserve">
+    <value>将清理「{0}」中可重建的缓存（预计释放 {1}）。账号凭据、聊天记录与设置不会被删除，确定继续吗？</value>
+  </data>
+  <data name="Settings_DataClearAction" xml:space="preserve">
+    <value>清理</value>
+  </data>
+  <data name="Settings_DataClearCancel" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="Settings_DataClearing" xml:space="preserve">
+    <value>正在清理…</value>
+  </data>
+  <data name="Settings_DataCleared" xml:space="preserve">
+    <value>已清理</value>
+  </data>
+  <data name="Settings_DataScanning" xml:space="preserve">
+    <value>正在统计…</value>
+  </data>
+  <data name="Settings_DataNotScanned" xml:space="preserve">
+    <value>未统计</value>
+  </data>
+  <data name="Settings_DataScanned" xml:space="preserve">
+    <value>已统计</value>
+  </data>
+  <data name="Settings_DataFailed" xml:space="preserve">
+    <value>没能完成统计。</value>
+  </data>
+  <data name="Settings_DataDriveUnknown" xml:space="preserve">
+    <value>读不到所在磁盘的容量。</value>
+  </data>
+</root>

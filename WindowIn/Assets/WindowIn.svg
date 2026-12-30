@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>WindowIn · 声晕 · 实心平尾</title>
+  <defs>
+    <linearGradient id="Vinyl" gradientUnits="userSpaceOnUse" x1="39" y1="109" x2="98" y2="242">
+      <stop offset="0" stop-color="#4DE8F2"/>
+      <stop offset="0.333" stop-color="#10BDEC"/>
+      <stop offset="0.667" stop-color="#057FDF"/>
+      <stop offset="1" stop-color="#113DBE"/>
+    </linearGradient>
+    <radialGradient id="Light" gradientUnits="userSpaceOnUse" cx="42" cy="117" r="79">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.23"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="Ambient" gradientUnits="userSpaceOnUse" cx="113" cy="188" r="89">
+      <stop offset="0" stop-color="#0E2381" stop-opacity="0.57"/>
+      <stop offset="0.51" stop-color="#0E2381" stop-opacity="0.23"/>
+      <stop offset="1" stop-color="#0E2381" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="Blade" gradientUnits="userSpaceOnUse" x1="125" y1="16" x2="145" y2="169">
+      <stop offset="0" stop-color="#4CD7FB"/>
+      <stop offset="0.333" stop-color="#13A3F7"/>
+      <stop offset="0.667" stop-color="#0B66E8"/>
+      <stop offset="1" stop-color="#133CBE"/>
+    </linearGradient>
+    <radialGradient id="Gloss" gradientUnits="userSpaceOnUse" cx="116" cy="11" r="85">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.37"/>
+      <stop offset="0.56" stop-color="#FFFFFF" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="Ribbon" gradientUnits="userSpaceOnUse" x1="163" y1="104" x2="224" y2="47">
+      <stop offset="0" stop-color="#073FAA"/>
+      <stop offset="0.5" stop-color="#0B76E8"/>
+      <stop offset="1" stop-color="#23BEFF"/>
+    </linearGradient>
+    <linearGradient id="Fold" gradientUnits="userSpaceOnUse" x1="159" y1="54" x2="200" y2="59">
+      <stop offset="0" stop-color="#0E2381" stop-opacity="0.43"/>
+      <stop offset="0.4" stop-color="#0E2381" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#0E2381" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="Silk" gradientUnits="userSpaceOnUse" cx="239" cy="53" r="66">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.3"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="Crystal" gradientUnits="userSpaceOnUse" x1="122" y1="103" x2="111" y2="243">
+      <stop offset="0" stop-color="#2274E9"/>
+      <stop offset="0.333" stop-color="#104CD6"/>
+      <stop offset="0.667" stop-color="#1933B5"/>
+      <stop offset="1" stop-color="#26209E"/>
+    </linearGradient>
+    <radialGradient id="Reflection" gradientUnits="userSpaceOnUse" cx="65" cy="198" r="69">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.19"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="Soft" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="5"/></filter>
+    <filter id="Contact" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="1.4"/></filter>
+    <clipPath id="Disc"><path d="M160 172A72 72 0 1 1 16 172A72 72 0 1 1 160 172Z" clip-rule="evenodd"/></clipPath>
+    <clipPath id="Stem"><path d="M110 32C110 18 116 12 130 12H218Q236 12 236 30V50Q236 68 218 68H160V172A72 72 0 0 1 88 244A25 25 0 0 1 88 194A22 22 0 0 0 110 172Z"/></clipPath>
+    <clipPath id="Tail"><path d="M138 12C150 12 160 21 160 36V111H242V8H138Z"/></clipPath>
+  </defs>
+  <g id="Mark">
+    <g id="Record" clip-path="url(#Disc)">
+      <path fill="url(#Vinyl)" d="M0 0H256V256H0Z"/>
+      <path fill="url(#Light)" d="M0 0H256V256H0Z"/>
+      <path fill="url(#Ambient)" d="M0 0H256V256H0Z"/>
+      <path fill="#0E2381" opacity="0.32" d="M110 32C110 18 116 12 130 12H218Q236 12 236 30V50Q236 68 218 68H160V172A72 72 0 0 1 88 244A25 25 0 0 1 88 194A22 22 0 0 0 110 172Z" transform="translate(-2 4)" filter="url(#Soft)"/>
+      <path fill="#0E2381" opacity="0.22" d="M110 32C110 18 116 12 130 12H218Q236 12 236 30V50Q236 68 218 68H160V172A72 72 0 0 1 88 244A25 25 0 0 1 88 194A22 22 0 0 0 110 172Z" transform="translate(-.6 1.6)" filter="url(#Contact)"/>
+    </g>
+    <g id="Note" clip-path="url(#Stem)">
+      <path fill="url(#Blade)" d="M0 0H256V256H0Z"/>
+      <path fill="url(#Gloss)" d="M0 0H256V256H0Z"/>
+      <g id="Flag" clip-path="url(#Tail)">
+      <path fill="url(#Ribbon)" d="M0 0H256V256H0Z"/>
+      <path fill="url(#Fold)" d="M0 0H256V256H0Z"/>
+      <path fill="url(#Silk)" d="M0 0H256V256H0Z"/>
+    </g>
+      <g id="Overlap" clip-path="url(#Disc)">
+      <path fill="url(#Crystal)" d="M0 0H256V256H0Z"/>
+      <path fill="url(#Reflection)" d="M0 0H256V256H0Z"/>
+    </g>
+    </g>
+  </g>
+</svg>

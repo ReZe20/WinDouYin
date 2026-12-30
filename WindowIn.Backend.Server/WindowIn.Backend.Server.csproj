@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>WindowIn.Backend.Server</AssemblyName>
+    <RootNamespace>WindowIn.Backend.Server</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\WindowIn.Contracts\WindowIn.Contracts.csproj" />
+    <ProjectReference Include="..\WindowIn.Plugin\WindowIn.Plugin.csproj" />
+  </ItemGroup>
+
+</Project>

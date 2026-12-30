@@ -1,0 +1,53 @@
+{
+  "profiles": {
+    "WindowIn (Unpackaged)": {
+      "commandName": "Project",
+      "nativeDebugging": true
+    },
+    "WindowIn (Login Mock)": {
+      "commandName": "Project",
+      "nativeDebugging": true,
+      "commandLineArgs": "--login-mock"
+    },
+    "WindowIn (Native Player)": {
+      "commandName": "Project",
+      "nativeDebugging": true,
+      "environmentVariables": {
+        "WDY_PLAYBACK_BACKEND": "native"
+      }
+    },
+    "WindowIn (MPV Trace 800ms)": {
+      "commandName": "Project",
+      "nativeDebugging": true,
+      "environmentVariables": {
+        "WDY_MPV_SWITCH_TRACE": "1",
+        "WDY_MPV_SWITCH_AV": "1",
+        "WDY_PREPARE_BACK_MS": "800"
+      }
+    },
+    "WindowIn (MPV Trace 2500ms)": {
+      "commandName": "Project",
+      "nativeDebugging": true,
+      "environmentVariables": {
+        "WDY_MPV_SWITCH_TRACE": "1",
+        "WDY_MPV_SWITCH_AV": "1",
+        "WDY_PREPARE_BACK_MS": "2500"
+      }
+    },
+    "WindowIn (Direct SwapChain)": {
+      "commandName": "Project",
+      "nativeDebugging": true,
+      "environmentVariables": {
+        "WDY_MPV_DIRECT_SWAPCHAIN": "1"
+      }
+    },
+    "WindowIn (Native Player, no crop)": {
+      "commandName": "Project",
+      "nativeDebugging": true,
+      "environmentVariables": {
+        "WDY_PLAYBACK_BACKEND": "native",
+        "WDY_CROP_ENGINE": "off"
+      }
+    }
+  }
+}

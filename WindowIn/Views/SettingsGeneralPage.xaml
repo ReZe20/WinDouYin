@@ -1,0 +1,305 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="WindowIn.Views.SettingsGeneralPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:conv="using:WindowIn.Converters"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:root="using:WindowIn"
+    xmlns:viewmodels="using:WindowIn.ViewModels"
+    d:DataContext="{d:DesignInstance Type=viewmodels:SettingsViewModel}"
+    mc:Ignorable="d"
+    NavigationCacheMode="Required">
+
+    <Page.Resources>
+        <conv:BoolToVisibilityConverter x:Key="BoolToVisibility" />
+        <!-- 主题下拉的项模板：普通卡与 Expander 两张卡共用同一份 -->
+        <DataTemplate x:Key="ThemeItemTemplate" x:DataType="root:AppTheme">
+            <TextBlock Text="{x:Bind DisplayName}" />
+        </DataTemplate>
+    </Page.Resources>
+
+    <!-- 设置的二级页：程序。页名与页签由 SettingsPage 外壳负责，这里只摆本组内容。
+         Required 让 Frame 缓存页面实例：切到别的页签再回来，滚动位置与控件状态都保留。 -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <!-- 恢复默认设置已经并入右上角的「默认」预设，这一页不再单独摆重置块 -->
+        <StackPanel Margin="25,10,25,24" Spacing="4">
+            <TextBlock x:Uid="Settings_StartupWindowGroup"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="4,8,0,4" />
+
+            <controls:SettingsCard x:Name="StartupPageCard"
+                                   x:Uid="Settings_StartupPage">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE8A1;" />
+                </controls:SettingsCard.HeaderIcon>
+                <!-- AOT 收口：原先用 DisplayMemberPath/SelectedValuePath 两个字符串路径让控件反射取属性，
+                     裁剪后属性元数据不保证还在（警告 WMC1510）。改成 ItemTemplate + x:Bind 的具名绑定，
+                     选中项直接绑 AppPage 本身，Tag 的读写收在 SelectedStartupPage 里。视觉与原来一致。 -->
+                <ComboBox MinWidth="150"
+                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.StartupPageOptions}"
+                          SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedStartupPage, Mode=TwoWay}">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="root:AppPage">
+                            <TextBlock Text="{x:Bind DisplayName}" />
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+            </controls:SettingsCard>
+
+            <!-- 重新运行首次向导：只打开独立向导窗，现有设置作为起点，不重置其他选项。 -->
+            <controls:SettingsCard x:Name="OnboardingCard"
+                                   x:Uid="Settings_Onboarding">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE8A1;" />
+                </controls:SettingsCard.HeaderIcon>
+                <Button x:Name="RunOnboardingButton"
+                        x:Uid="Settings_OnboardingRun"
+                        Click="OnRunOnboardingClick" />
+            </controls:SettingsCard>
+
+            <!-- 常驻托盘：开机自动启动与关闭窗口行为都只在这项开启时有意义，收进展开区。
+                 Skia 档整组由 code-behind 收起（那一档没有通知区与 Run 项）。 -->
+            <controls:SettingsExpander x:Name="TrayEnabledCard"
+                                       x:Uid="Settings_TrayEnabled">
+                <controls:SettingsExpander.HeaderIcon>
+                    <FontIcon Glyph="&#xE8B7;" />
+                </controls:SettingsExpander.HeaderIcon>
+                <controls:SettingsExpander.Content>
+                    <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.TrayEnabled, Mode=TwoWay}" />
+                </controls:SettingsExpander.Content>
+                <controls:SettingsExpander.Items>
+                    <controls:SettingsCard x:Name="AutoStartCard"
+                                           x:Uid="Settings_AutoStart">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.AutoStartEnabled, Mode=TwoWay}" />
+                    </controls:SettingsCard>
+
+                    <!-- 关窗三选里勾过「记住此选项」之后，这里是唯一的回改入口：选「每次询问」就把确认框请回来。
+                         托盘关掉时这枚下拉不起作用（X 照常直接退出），描述里写明。 -->
+                    <controls:SettingsCard x:Name="CloseActionCard"
+                                           x:Uid="Settings_CloseAction">
+                        <ComboBox MinWidth="150"
+                                  ItemsSource="{x:Bind ViewModel.AppSettingsVM.CloseActionOptions}"
+                                  SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedCloseAction, Mode=TwoWay}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="root:CloseActionOption">
+                                    <TextBlock Text="{x:Bind DisplayName}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </controls:SettingsCard>
+                </controls:SettingsExpander.Items>
+            </controls:SettingsExpander>
+
+            <TextBlock x:Uid="Settings_AppearanceGroup"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="4,24,0,4" />
+
+            <!-- 应用主题：与初始化向导的「应用主题」保持同一套 Expander + 预览卡结构。
+                 单选 GridView 直接绑定 ThemeOptions；切到「自定义」后，下面三张细分卡才出现。 -->
+            <controls:SettingsExpander x:Name="ThemeHost"
+                                       x:Uid="Settings_Theme"
+                                       IsExpanded="True">
+                <controls:SettingsExpander.HeaderIcon>
+                    <FontIcon Glyph="&#xE771;" />
+                </controls:SettingsExpander.HeaderIcon>
+                <controls:SettingsExpander.Content>
+                    <TextBlock Text="{x:Bind ViewModel.AppSettingsVM.SelectedTheme.DisplayName, Mode=OneWay}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </controls:SettingsExpander.Content>
+                <controls:SettingsExpander.Items>
+                    <controls:SettingsCard ContentAlignment="Vertical" HorizontalContentAlignment="Stretch">
+                        <GridView AutomationProperties.Name="应用主题"
+                                  SelectionMode="Single"
+                                  HorizontalAlignment="Center"
+                                  ScrollViewer.VerticalScrollMode="Disabled"
+                                  ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                                  ItemsSource="{x:Bind ViewModel.AppSettingsVM.ThemeOptions}"
+                                  SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedTheme, Mode=TwoWay}">
+                            <GridView.ItemContainerStyle>
+                                <Style TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">
+                                    <Setter Property="Padding" Value="8,8,8,6" />
+                                    <Setter Property="Margin" Value="4,2" />
+                                </Style>
+                            </GridView.ItemContainerStyle>
+                            <GridView.ItemTemplate>
+                                <DataTemplate x:DataType="root:AppTheme">
+                                    <StackPanel Spacing="6">
+                                        <Grid Width="108" Height="70" Padding="6" CornerRadius="6"
+                                              RequestedTheme="{x:Bind root:AppThemes.Resolve(Tag)}"
+                                              BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                              BorderThickness="1"
+                                              Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="22" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Spacing="6" VerticalAlignment="Center" HorizontalAlignment="Left">
+                                                <Ellipse Width="11" Height="11" Fill="{x:Bind root:App.Settings.AccentPreviewBrush}" />
+                                                <Rectangle Width="14" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                <Rectangle Width="14" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                <Rectangle Width="14" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource TextFillColorTertiaryBrush}" />
+                                            </StackPanel>
+                                            <Grid Grid.Column="1" Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                                  CornerRadius="4" Padding="6" RowSpacing="5">
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="*" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <Border CornerRadius="3" Background="{ThemeResource ControlFillColorInputActiveBrush}">
+                                                    <FontIcon Glyph="&#xE768;" FontSize="14" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                </Border>
+                                                <ProgressBar Grid.Row="1" Value="60" Foreground="{x:Bind root:App.Settings.AccentPreviewBrush}" />
+                                            </Grid>
+                                        </Grid>
+                                        <TextBlock Text="{x:Bind DisplayName}" HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </GridView.ItemTemplate>
+                        </GridView>
+                    </controls:SettingsCard>
+
+                    <!-- 自定义档才显示的三项细分设置；非自定义档保持折叠隐藏，避免出现改了也不生效的控件。 -->
+                    <controls:SettingsCard x:Uid="Settings_AppDefaultTheme"
+                                           Visibility="{x:Bind ViewModel.AppSettingsVM.IsCustomTheme, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                        <ComboBox MinWidth="150"
+                                  ItemsSource="{x:Bind ViewModel.AppSettingsVM.AppDefaultThemeOptions}"
+                                  SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedAppDefaultTheme, Mode=TwoWay}"
+                                  ItemTemplate="{StaticResource ThemeItemTemplate}" />
+                    </controls:SettingsCard>
+
+                    <controls:SettingsCard x:Uid="Settings_VideoTitleTheme"
+                                           Visibility="{x:Bind ViewModel.AppSettingsVM.IsCustomTheme, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                        <ComboBox MinWidth="150"
+                                  ItemsSource="{x:Bind ViewModel.AppSettingsVM.VideoTitleThemeOptions}"
+                                  SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedVideoTitleTheme, Mode=TwoWay}"
+                                  ItemTemplate="{StaticResource ThemeItemTemplate}" />
+                    </controls:SettingsCard>
+
+                    <controls:SettingsCard x:Uid="Settings_StageBackdropTheme"
+                                           Visibility="{x:Bind ViewModel.AppSettingsVM.IsCustomTheme, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                        <ComboBox MinWidth="150"
+                                  ItemsSource="{x:Bind ViewModel.AppSettingsVM.StageBackdropThemeOptions}"
+                                  SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedStageBackdropTheme, Mode=TwoWay}"
+                                  ItemTemplate="{StaticResource ThemeItemTemplate}" />
+                    </controls:SettingsCard>
+                </controls:SettingsExpander.Items>
+            </controls:SettingsExpander>
+
+            <!-- 主题色（强调色）：SettingsExpander 里一张 SettingsCard，卡里是一颗带 20×20 色块 + 色值的按钮，
+                 按下由 Button.Flyout 换出官方 ColorPicker（调色板不常驻页面，300×380 会把这一页撑长）；
+                 收起时卡面只显示当前色块。选色走 AppAccent：覆盖 SystemAccentColor 与 AccentFillColor* 一族资源，
+                 按钮、开关、选中态、超链接一起跟着换；「跟随系统」拨回来就撤掉覆盖。 -->
+            <controls:SettingsExpander x:Name="ThemeAccentCard"
+                                       x:Uid="Settings_ThemeAccent">
+                <controls:SettingsExpander.HeaderIcon>
+                    <FontIcon Glyph="&#xE790;" />
+                </controls:SettingsExpander.HeaderIcon>
+                <controls:SettingsExpander.Content>
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Border Width="20"
+                                Height="20"
+                                CornerRadius="4"
+                                BorderThickness="1"
+                                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                Background="{x:Bind ViewModel.AppSettingsVM.AccentPreviewBrush, Mode=OneWay}" />
+                        <TextBlock Text="{x:Bind ViewModel.AppSettingsVM.AccentDisplayName, Mode=OneWay}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </controls:SettingsExpander.Content>
+                <controls:SettingsExpander.Items>
+                    <!-- 跟随系统排在上面：拨回去就把自选色撤掉，拨下来沿用调色板里最后那枚 -->
+                    <controls:SettingsCard x:Uid="Settings_ThemeAccentFollowCard">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.AccentFollowSystem, Mode=TwoWay}" />
+                    </controls:SettingsCard>
+
+                    <!-- 自定义颜色：卡里只摆一颗带色块的按钮（不把 300×380 的调色板常驻在页面上），
+                         按下由 Button.Flyout 换出官方 ColorPicker -->
+                    <controls:SettingsCard x:Uid="Settings_ThemeAccentPickerCard">
+                        <Button x:Name="AccentColorButton">
+                            <Button.Flyout>
+                                <Flyout Placement="Bottom" Opened="OnAccentPickerFlyoutOpened">
+                                    <ColorPicker x:Name="AccentColorPicker"
+                                                 IsAlphaEnabled="False"
+                                                 ColorChanged="OnAccentColorPickerChanged" />
+                                </Flyout>
+                            </Button.Flyout>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Border Width="20"
+                                        Height="20"
+                                        CornerRadius="4"
+                                        BorderThickness="1"
+                                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                        Background="{x:Bind ViewModel.AppSettingsVM.AccentPreviewBrush, Mode=OneWay}" />
+                                <TextBlock Text="{x:Bind ViewModel.AppSettingsVM.AccentDisplayName, Mode=OneWay}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </controls:SettingsCard>
+                </controls:SettingsExpander.Items>
+            </controls:SettingsExpander>
+
+            <TextBlock x:Name="NotificationGroupLabel"
+                       x:Uid="Settings_NotificationGroup"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="4,24,0,4" />
+
+            <controls:SettingsCard x:Name="MessageNotificationCard"
+                                   x:Uid="Settings_MessageNotification">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE715;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.MessageNotificationEnabled, Mode=TwoWay}" />
+            </controls:SettingsCard>
+
+            <TextBlock x:Uid="Settings_MemoryGroup"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Margin="4,24,0,4" />
+
+            <!-- 内存：档位决定治理器总预算与页面池上限；候场预载是"换台快"与"少一条解码管线"之间的取舍。
+                 读数与「立即释放内存」放在同一张卡里：先看见再动手，不让人盲按。 -->
+            <controls:SettingsCard x:Name="MemoryTierCard"
+                                   x:Uid="Settings_MemoryTier">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE950;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ComboBox MinWidth="150"
+                          ItemsSource="{x:Bind ViewModel.AppSettingsVM.MemoryTierOptions}"
+                          SelectedItem="{x:Bind ViewModel.AppSettingsVM.SelectedMemoryTier, Mode=TwoWay}">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="root:MemoryTier">
+                            <TextBlock Text="{x:Bind DisplayName}" />
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+            </controls:SettingsCard>
+
+            <controls:SettingsCard x:Name="StandbyPreloadCard"
+                                   x:Uid="Settings_StandbyPreload">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE768;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ToggleSwitch IsOn="{x:Bind ViewModel.AppSettingsVM.StandbyPreload, Mode=TwoWay}" />
+            </controls:SettingsCard>
+
+            <controls:SettingsCard x:Name="MemoryReadoutCard"
+                                   x:Uid="Settings_MemoryReadout">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE9D9;" />
+                </controls:SettingsCard.HeaderIcon>
+                <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <TextBlock x:Name="MemoryReadout"
+                               VerticalAlignment="Center"
+                               FontFamily="Consolas"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               Text="—" />
+                    <Button x:Name="ReleaseMemoryButton"
+                            x:Uid="Settings_ReleaseMemoryButton"
+                            Click="OnReleaseMemoryClick" />
+                </StackPanel>
+            </controls:SettingsCard>
+                </StackPanel>
+    </ScrollViewer>
+</Page>

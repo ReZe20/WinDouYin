@@ -1,0 +1,22 @@
+<Solution>
+  <Configurations>
+    <Platform Name="ARM64" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="WindowIn/WindowIn.csproj">
+    <Platform Solution="*|ARM64" Project="ARM64" />
+    <Platform Solution="*|x64" Project="x64" />
+    <Platform Solution="*|x86" Project="x86" />
+    <Deploy />
+  </Project>
+  <Project Path="WindowIn.Contracts/WindowIn.Contracts.csproj" />
+  <Project Path="WindowIn.Core/WindowIn.Core.csproj" />
+  <Project Path="WinDouYin.Douyin/WinDouYin.Douyin.csproj" />
+  <Project Path="WindowIn.Plugin/WindowIn.Plugin.csproj" />
+  <Project Path="WindowIn.Mcp/WindowIn.Mcp.csproj" />
+  <Project Path="WindowIn.Backend/WindowIn.Backend.csproj" />
+  <Project Path="WindowIn.Backend.Server/WindowIn.Backend.Server.csproj" />
+  <Project Path="WindowIn.Backend.Client/WindowIn.Backend.Client.csproj" />
+  <Project Path="WindowIn.Vault/WindowIn.Vault.csproj" />
+</Solution>

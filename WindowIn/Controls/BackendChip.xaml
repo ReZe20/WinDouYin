@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="WindowIn.Controls.BackendChip"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <!-- 标题栏左上角的取数后端选择处（在程序图标右侧）：只显示插件名（空实现显示「空实现」），不显示插件图标。
+         点它弹原生 MenuFlyout 菜单：每行带插件图标（Segoe Fluent Icons：插件=Puzzle，空实现=Blocked）、
+         不显示文件目录；当前生效项用 RadioMenuFlyoutItem 的原生单选态（不往文字里塞勾）。
+         点一项走 DouyinBoot.SwitchBackendAsync 热切换（不重启），状态跟 Douyin.FeedChanged 刷新。
+         注意：放到系统 TitleBar 里时，宿主必须在 SetRegionsForCustomTitleBar 里把它记进
+         passthrough 账本（否则看得见点不动、按下变拖窗）。 -->
+    <Button x:Name="ChipButton"
+            MinWidth="0"
+            MinHeight="0"
+            Padding="0,4,6,4"
+            Background="Transparent"
+            BorderThickness="0"
+            HorizontalContentAlignment="Left"
+            Click="OnChipClick"
+            ToolTipService.ToolTip="{x:Bind TooltipText, Mode=OneWay}">
+        <FlyoutBase.AttachedFlyout>
+            <MenuFlyout Placement="Bottom" />
+        </FlyoutBase.AttachedFlyout>
+        <!-- 标题栏里只显示插件名（与程序名同一档字），不显示插件图标；图标只出现在下拉菜单里。 -->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0"
+                       Text="{x:Bind Label, Mode=OneWay}"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       HorizontalAlignment="Left"
+                       VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis"
+                       Foreground="{ThemeResource TitleBarForegroundBrush}" />
+        </Grid>
+    </Button>
+</UserControl>

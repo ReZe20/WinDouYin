@@ -1,0 +1,2346 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="WindowIn.Controls.MessagesPanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:WindowIn.Controls"
+    xmlns:vm="using:WindowIn.ViewModels"
+    xmlns:conv="using:WindowIn.Converters"
+    Width="380">
+
+    <UserControl.Resources>
+        <conv:BoolToVisibilityConverter x:Key="InverseVisibility" />
+        <DataTemplate x:Key="MessagesStickerStaticThumb" x:DataType="vm:StickerItem">
+            <Image Width="58"
+                   Height="58"
+                   Stretch="Uniform"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   Source="{x:Bind Image}" />
+        </DataTemplate>
+        <DataTemplate x:Key="MessagesStickerAnimatedThumb" x:DataType="vm:StickerItem">
+            <controls:AnimatedSticker Url="{x:Bind AnimationUrl}"
+                                      HostKey="messages-picker"
+                                      Width="58"
+                                      Height="58"
+                                      DecodePixelSize="96" />
+        </DataTemplate>
+        <controls:StickerThumbTemplateSelector x:Key="MessagesStickerThumbSelector"
+                                               StaticTemplate="{StaticResource MessagesStickerStaticThumb}"
+                                               AnimatedTemplate="{StaticResource MessagesStickerAnimatedThumb}" />
+
+        <!-- 官方 has-a-group 分组写法：GroupMemberGroup.Items 是成员行集合。
+             分组类型已标记 [GeneratedBindableCustomProperty] 并生成 ICustomProperty，
+             ItemsPath 不再走 CsWinRT 不支持的反射路径。 -->
+        <CollectionViewSource x:Name="GroupMemberCVS"
+                              IsSourceGrouped="True"
+                              ItemsPath="Items" />
+
+        <!-- 会话内历史搜索那五枚分类按钮：系统 ToggleButton，这里只收一下尺寸与字号
+             （选中态 accent 实底、悬停与焦点框都是系统自带，别自绘）。面板 380 宽，
+             12 号字 + 8 的左右内边距刚好一行放得下「文字/表情/图片/分享内容/聊天记录分享」。 -->
+        <Style x:Key="HistoryFilterToggleStyle" TargetType="ToggleButton">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Padding" Value="8,0" />
+        </Style>
+
+        <!-- 分享卡：整张卡是一个按钮，点卡开视频。卡片样式收发共用；
+             左右位置由会话行里的 HorizontalAlignment 绑各自一侧。 -->
+        <Style x:Key="ChatCardStyle"
+               TargetType="Button"
+               BasedOn="{StaticResource DefaultButtonStyle}">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="12" />
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
+        </Style>
+
+        <!-- 失效分享卡的提示文字：可点，第一下先把正文自带的元数据放出来。 -->
+        <Style x:Key="ChatBlockedShareStyle"
+               TargetType="Button"
+               BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+        </Style>
+
+        <!-- 引用块：就一颗 Subtle 按钮（悬停/按下/焦点框都交系统），不加自造底色与内边距。 -->
+        <Style x:Key="ChatQuoteStyle"
+               TargetType="Button"
+               BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="MaxWidth" Value="{StaticResource ChatQuoteMaxWidth}" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+        </Style>
+
+        <!-- 展开原文后右边那颗收起钮：24×24 的 Subtle 图标钮，悬停/按下/焦点都交系统。 -->
+        <Style x:Key="ChatRecallCloseStyle"
+               TargetType="Button"
+               BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="Padding" Value="4" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+        </Style>
+
+        <!-- 正文卡片：系统卡底 + 1px 描边 + 圆角，把文字与引用框在一起，贴在发言者那一侧。 -->
+        <Style x:Key="ChatBodyCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+            <Setter Property="Padding" Value="12,8" />
+            <Setter Property="MaxWidth" Value="{StaticResource ChatBubbleMaxWidth}" />
+        </Style>
+
+        <!-- ItemsRepeater 没有 ListViewItem 容器；这层只承接原来的落点高亮与发送进场状态。 -->
+        <Style x:Key="ChatRowContainerStyle" TargetType="controls:ChatRowContainer">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Top" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="IsTabStop" Value="False" />
+            <!-- 行高会随图片/文本晚到和虚拟化估算变化；它自己当锚点会被 ScrollViewer
+                 反复校正，滚动条就在底部抽。落点由 FollowChatBottom / 顶部锚行显式守。 -->
+            <Setter Property="CanBeScrollAnchor" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="controls:ChatRowContainer">
+                        <Grid x:Name="SendRoot">
+                            <Grid.RenderTransform>
+                                <TranslateTransform x:Name="SendMotion" />
+                            </Grid.RenderTransform>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="ChatFlashStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="Flashed">
+                                        <Storyboard>
+                                            <DoubleAnimationUsingKeyFrames Storyboard.TargetName="FlashLayer"
+                                                                           Storyboard.TargetProperty="Opacity"
+                                                                           Duration="0:0:1.980">
+                                                <LinearDoubleKeyFrame Value="0" KeyTime="0:0:0" />
+                                                <LinearDoubleKeyFrame Value="1" KeyTime="0:0:0.180" />
+                                                <LinearDoubleKeyFrame Value="1" KeyTime="0:0:1.280" />
+                                                <LinearDoubleKeyFrame Value="0" KeyTime="0:0:1.980" />
+                                            </DoubleAnimationUsingKeyFrames>
+                                        </Storyboard>
+                                    </VisualState>
+                                </VisualStateGroup>
+                                <VisualStateGroup x:Name="ChatSendStates">
+                                    <VisualState x:Name="SendRest" />
+                                    <VisualState x:Name="SendIn">
+                                        <Storyboard>
+                                            <DoubleAnimationUsingKeyFrames Storyboard.TargetName="SendMotion"
+                                                                           Storyboard.TargetProperty="Y"
+                                                                           Duration="0:0:0.250">
+                                                <SplineDoubleKeyFrame KeyTime="0:0:0" Value="12" />
+                                                <SplineDoubleKeyFrame KeyTime="0:0:0.250" Value="0">
+                                                    <SplineDoubleKeyFrame.KeySpline>
+                                                        <KeySpline ControlPoint1="0.55,0.55" ControlPoint2="0,1" />
+                                                    </SplineDoubleKeyFrame.KeySpline>
+                                                </SplineDoubleKeyFrame>
+                                            </DoubleAnimationUsingKeyFrames>
+                                            <DoubleAnimationUsingKeyFrames Storyboard.TargetName="SendRoot"
+                                                                           Storyboard.TargetProperty="Opacity"
+                                                                           Duration="0:0:0.167">
+                                                <SplineDoubleKeyFrame KeyTime="0:0:0" Value="0" />
+                                                <SplineDoubleKeyFrame KeyTime="0:0:0.167" Value="1">
+                                                    <SplineDoubleKeyFrame.KeySpline>
+                                                        <KeySpline ControlPoint1="0.55,0.55" ControlPoint2="0,1" />
+                                                    </SplineDoubleKeyFrame.KeySpline>
+                                                </SplineDoubleKeyFrame>
+                                            </DoubleAnimationUsingKeyFrames>
+                                        </Storyboard>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Border x:Name="FlashLayer"
+                                    Opacity="0"
+                                    Margin="-4,2"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    Background="{ThemeResource AccentFillColorTertiaryBrush}"
+                                    IsHitTestVisible="False" />
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              ContentTransitions="{TemplateBinding ContentTransitions}"
+                                              Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 群成员格整格可点：系统 Subtle 按钮负责悬停/按下/焦点框，
+             这里只把尺寸收紧，头像与名字仍按同一列宽排。 -->
+        <Style x:Key="GroupMemberButtonStyle"
+               TargetType="Button"
+               BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="2" />
+            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Top" />
+        </Style>
+
+        <!-- 群信息侧栏只有 380 宽：SettingsCard 是给全宽设置页用的，放这里会把动作控件挤到标题下一行。
+             这里按 WinUI 3 的单列设置行排版：图标 / 标题 / 右侧动作，组内用系统分割线。 -->
+        <Style x:Key="GroupSettingsCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
+        </Style>
+
+        <Style x:Key="GroupSettingsRowButtonStyle"
+               TargetType="Button"
+               BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="48" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Margin" Value="4,0" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+        </Style>
+
+        <Style x:Key="GroupSettingsSeparatorStyle" TargetType="Border">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Margin" Value="16,0" />
+            <Setter Property="Background" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
+        </Style>
+
+        <!-- 群聊信息面板的成员格：成员与「邀请成员」同级；这里不摆关注状态和群主徽标。 -->
+        <DataTemplate x:Key="GroupMemberTemplate" x:DataType="vm:GroupMemberTile">
+            <Button Style="{StaticResource GroupMemberButtonStyle}"
+                    Tag="{x:Bind}"
+                    Click="OnGroupMemberTileClick"
+                    ToolTipService.ToolTip="{x:Bind Name}">
+                <StackPanel Width="68"
+                            HorizontalAlignment="Center"
+                            Spacing="5">
+                    <Grid Width="48"
+                          Height="48"
+                          HorizontalAlignment="Center">
+                        <PersonPicture Width="48"
+                                       Height="48"
+                                       ProfilePicture="{x:Bind Avatar}"
+                                       Initials="{x:Bind Initials}"
+                                       Visibility="{x:Bind MemberVisibility}" />
+                        <Border Width="48"
+                                Height="48"
+                                CornerRadius="24"
+                                Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                Visibility="{x:Bind InviteVisibility}">
+                            <FontIcon Glyph="&#xE710;"
+                                      FontSize="16"
+                                      Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                        </Border>
+                    </Grid>
+                    <TextBlock Text="{x:Bind Name}"
+                               MaxWidth="64"
+                               MaxLines="1"
+                               TextAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               Style="{StaticResource CaptionTextBlockStyle}" />
+                </StackPanel>
+            </Button>
+        </DataTemplate>
+
+        <!-- 真正的 GroupStyle 组头：只画标题，底部分割线由 ListViewHeaderItem
+             的默认模板负责；自己再画一条会变成双线。 -->
+        <DataTemplate x:Key="GroupMemberGroupHeaderTemplate" x:DataType="vm:GroupMemberGroup">
+            <Border Padding="16,14,16,8"
+                    Background="Transparent"
+                    AutomationProperties.AccessibilityView="Raw">
+                <TextBlock Text="{x:Bind Key}"
+                           Style="{StaticResource TitleTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                           TextTrimming="CharacterEllipsis"
+                           MaxLines="1" />
+            </Border>
+        </DataTemplate>
+
+        <!-- 二级成员页的成员行：头像 + 名字 + 副标题；副标题只放另一个真实名字，不重复组头里的角色。 -->
+        <DataTemplate x:Key="GroupMemberListItemTemplate" x:DataType="vm:GroupMemberItem">
+            <Grid MinHeight="64"
+                  Padding="16,8"
+                  ColumnSpacing="12"
+                  AutomationProperties.Name="{x:Bind Name}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <PersonPicture Width="40"
+                               Height="40"
+                               VerticalAlignment="Center"
+                               ProfilePicture="{x:Bind Avatar}"
+                               Initials="{x:Bind Initials}" />
+                <StackPanel Grid.Column="1"
+                            Spacing="2"
+                            VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind Name}"
+                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                               MaxLines="1"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind Subtitle}"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               MaxLines="1"
+                               TextTrimming="CharacterEllipsis"
+                               Visibility="{x:Bind SubtitleVisibility}" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
+        <!-- 「邀请成员」弹层里的联系人行：头像 + 名字，选择交给 ListView 的多选。 -->
+        <DataTemplate x:Key="GroupInviteCandidateTemplate" x:DataType="vm:GroupInviteCandidate">
+            <Grid Padding="4,6"
+                  ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <PersonPicture Width="32"
+                               Height="32"
+                               ProfilePicture="{x:Bind Avatar}"
+                               Initials="{x:Bind Initials}" />
+                <TextBlock Grid.Column="1"
+                           Text="{x:Bind Name}"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+            </Grid>
+        </DataTemplate>
+
+        <!-- 会话行：没有彩色气泡；对方在左、自己在右。头像与名字只在一次连续发言的第一条出现，
+             自己的名字走系统 Accent；文字与引用一起装进系统卡片，时间统一一行放在消息下面。 -->
+        <DataTemplate x:Key="ChatMessageTemplate" x:DataType="vm:ChatMessageRow">
+            <Grid Padding="0,4"
+                  ColumnSpacing="12">
+                <!-- 这行不吃高亮动画：点引用跳转的那层底与它的时间线在 ChatRowContainerStyle 里
+                     （只有行容器是 Control，才切得动 VisualState）。 -->
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="32" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="32" />
+                </Grid.ColumnDefinitions>
+                <!-- 行首那一格：平时是对方头像，多选进行中换成勾选框（自己的消息那格本来就空着，
+                     勾选框直接落在那里，两边同一列宽，行不会左右跳）。
+                     IsChecked 走 OneWay 读行上那份账、改动交给 Click 记到 ViewModel——
+                     让控件自己翻状态就等于两处各写一次，迟早对不上。 -->
+                <Grid Grid.Column="0"
+                      Width="32"
+                      Height="32"
+                      VerticalAlignment="Top">
+                    <PersonPicture x:Name="PeerAvatar"
+                                   x:Load="{x:Bind ShowPeerAvatar, Mode=OneWay}"
+                                   Width="32"
+                                   Height="32"
+                                   VerticalAlignment="Top"
+                                   Visibility="{x:Bind PeerAvatarVisibility, Mode=OneWay}"
+                                   ProfilePicture="{x:Bind Avatar, Mode=OneWay}"
+                                   Tag="{x:Bind}"
+                                   Loaded="OnChatAvatarLoaded"
+                                   DataContextChanged="OnChatAvatarDataContextChanged"
+                                   Initials="{x:Bind AvatarInitials, Mode=OneWay}" />
+                    <CheckBox x:Name="SelectBox"
+                              x:Load="{x:Bind ShowSelect, Mode=OneWay}"
+                              Width="32"
+                              Height="32"
+                              MinWidth="0"
+                              Padding="0"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              Visibility="{x:Bind SelectVisibility, Mode=OneWay}"
+                              IsChecked="{x:Bind IsSelected, Mode=OneWay}"
+                              Tag="{x:Bind}"
+                              Click="OnChatSelectClick" />
+                </Grid>
+                <StackPanel Grid.Column="1"
+                            Spacing="4">
+                    <!-- 发言头只出名字（时间统一挪到消息下面）；连续同一人的后续消息两侧都收起。 -->
+                    <TextBlock Text="{x:Bind SenderName, Mode=OneWay}"
+                               Visibility="{x:Bind PeerNameVisibility, Mode=OneWay}"
+                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind SenderName, Mode=OneWay}"
+                               HorizontalAlignment="Right"
+                               Visibility="{x:Bind MineHeaderVisibility, Mode=OneWay}"
+                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                    <!-- 图片尺寸提前钉死（NaN=上游没给宽高，退回 Auto 由控件自己量）：
+                         行高在第一次布局就定了，图片解码完不会再撑高列表。
+                         外面这层 Border 只留一件事：给右键一块能命中的面（AnimatedSticker 自己没底色，
+                         命中测试进不来——与"无 Background 的 Grid 不可命中"同族）。
+                         弹层不再自挂在这一行上：整张菜单由 code-behind 在 ChatList 一层统一造，
+                         贴纸那一枚按 id 摆（正文没带 image_id、地址又在本机清单里对不上的行不摆假项）。 -->
+                    <Border Visibility="{x:Bind StickerVisibility}"
+                            Background="Transparent"
+                            HorizontalAlignment="{x:Bind AttachmentAlign}">
+                        <controls:AnimatedSticker Url="{x:Bind StickerUrl}"
+                                                  HostKey="messages"
+                                                  Width="{x:Bind StickerWidth}"
+                                                  Height="{x:Bind StickerHeight}"
+                                                  MaxWidth="140"
+                                                  MaxHeight="140" />
+                    </Border>
+                    <Border Visibility="{x:Bind PhotoVisibility, Mode=OneWay}"
+                            HorizontalAlignment="{x:Bind AttachmentAlign}"
+                            Padding="2"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="{ThemeResource OverlayCornerRadius}">
+                        <Border CornerRadius="{ThemeResource ControlCornerRadius}">
+                            <!-- 图片真正的下载/解密/解码等这一格被列表 realize 后再发：
+                                 50 条历史里只有视口内那几条需要立刻出图。占位卡按报文宽高先钉住，
+                                 行高不会因为图片晚到而再撑一次。 -->
+                            <Image Source="{x:Bind PhotoImage, Mode=OneWay}"
+                                   Tag="{x:Bind}"
+                                   Loaded="OnChatPhotoLoaded"
+                                   DataContextChanged="OnChatPhotoDataContextChanged"
+                                   ImageFailed="OnChatPhotoFailed"
+                                   Width="{x:Bind PhotoWidth}"
+                                   Height="{x:Bind PhotoHeight}"
+                                   MaxWidth="232"
+                                   MaxHeight="300"
+                                   Stretch="Uniform" />
+                        </Border>
+                    </Border>
+                    <Button Visibility="{x:Bind ShareVisibility}"
+                            Style="{StaticResource ChatCardStyle}"
+                            HorizontalAlignment="{x:Bind AttachmentAlign}"
+                            MaxWidth="{StaticResource ChatShareMaxWidth}"
+                            Tag="{x:Bind ShareVideoId}"
+                            Click="OnShareClick">
+                        <StackPanel Spacing="8">
+                            <!-- 105 评论分享卡：评论原文在上，与下方视频卡片之间用分割线隔开。 -->
+                            <StackPanel Visibility="{x:Bind ReviewVisibility}"
+                                        Spacing="6">
+                                <TextBlock Text="{x:Bind ReviewAuthor}"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <!-- 评论原文里同样会带官方表情码（用户 10-31 点名的就是这一处）：走 EmojiText 换图。
+                                     分享卡整张是按钮，卡内文字一律不可框选（RichTextBlock 默认是可选的，
+                                     拖一下就出蓝底选中，还会把整行的右键菜单吃掉）——与正文同口径。 -->
+                                <RichTextBlock controls:EmojiText.Text="{x:Bind ReviewText}"
+                                               controls:EmojiText.BaselineOffset="4"
+                                               TextWrapping="Wrap"
+                                               IsTextSelectionEnabled="False"
+                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                <!-- 评论配图最多一张（报文里 comment_url 只给一组 url_list），所以直接摆一枚 Image。
+                                     原先那是 ItemsControl：把数组/IReadOnlyList 交上 ItemsSource 会被投影层拒掉
+                                     （第 56 条那族，实测崩在列表布局里、报 InvalidCastException 0x80004002），
+                                     模板里的反射 {Binding} 在 Native AOT 下也是废的。表情条恒空，一并撤掉。 -->
+                                <Border Visibility="{x:Bind ReviewImageVisibility}"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                        HorizontalAlignment="Left">
+                                    <Image Source="{x:Bind ReviewImage, Mode=OneWay}"
+                                           Tag="{x:Bind}"
+                                           Loaded="OnChatReviewImageLoaded"
+                                           DataContextChanged="OnChatReviewImageDataContextChanged"
+                                           MaxWidth="100"
+                                           MaxHeight="100"
+                                           Stretch="Uniform" />
+                                </Border>
+                            </StackPanel>
+                            <Border Height="1"
+                                    Background="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                    Visibility="{x:Bind ReviewVisibility}" />
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2"
+                                            VerticalAlignment="Center">
+                                    <!-- 分享卡的标题同样可能带官方表情码：走 EmojiText 换图，别按字面量排。
+                                         同卡内评论原文一样，按钮里的文字不开放框选。 -->
+                                    <RichTextBlock controls:EmojiText.Text="{x:Bind ShareTitle}"
+                                                   controls:EmojiText.BaselineOffset="4"
+                                                   MaxLines="2"
+                                                   TextWrapping="Wrap"
+                                                   IsTextSelectionEnabled="False"
+                                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                    <TextBlock Text="{x:Bind ShareSubtitle}"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <Border Grid.Column="1"
+                                        Width="56"
+                                        Height="56"
+                                        VerticalAlignment="Center"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}">
+                                    <Image Source="{x:Bind ShareCover, Mode=OneWay}"
+                                           Tag="{x:Bind}"
+                                           Loaded="OnChatShareCoverLoaded"
+                                           DataContextChanged="OnChatShareCoverDataContextChanged"
+                                           Stretch="UniformToFill" />
+                                </Border>
+                            </Grid>
+                        </StackPanel>
+                    </Button>
+                    <!-- 聊天记录卡（type 136）：照官网那面卡摆「标题 + 前 3 行预览 + 分割线 + 共 N 条消息」，
+                         整张卡是一颗按钮，点开走取数层那条分片链（换地址 → 取密文 → 按卡片自带 skey 解开）。 -->
+                    <Button Visibility="{x:Bind MergeVisibility}"
+                            Style="{StaticResource ChatCardStyle}"
+                            HorizontalAlignment="{x:Bind AttachmentAlign}"
+                            MaxWidth="240"
+                            Tag="{x:Bind}"
+                            Click="OnMergeClick">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="{x:Bind MergeTitle}"
+                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                       MaxLines="1"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="{x:Bind MergeLine1}"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           MaxLines="1"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="{x:Bind MergeLine2}"
+                                           Visibility="{x:Bind MergeLine2Visibility}"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           MaxLines="1"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="{x:Bind MergeLine3}"
+                                           Visibility="{x:Bind MergeLine3Visibility}"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           MaxLines="1"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <Border Height="1"
+                                    Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                            <TextBlock Text="{x:Bind MergeCount}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                        </StackPanel>
+                    </Button>
+                    <!-- 正文与引用一起装进系统卡片（卡底 + 1px 描边 + 圆角），贴在各自一侧；
+                         卡片宽随内容、上限 260，文字一律左对齐才好读。 -->
+                    <Border Style="{StaticResource ChatBodyCardStyle}"
+                            HorizontalAlignment="{x:Bind AttachmentAlign}"
+                            Visibility="{x:Bind BodyCardVisibility}">
+                        <StackPanel Spacing="6">
+                            <!-- 正文要能拖选（用户 11-14：正常对话气泡内容要可以框选）——分享卡那类卡片文字
+                                 仍然一律不可选。代价照 10-29 实测记着：RichTextBlock 一开选区，右键落在文字上
+                                 就是它自带的文本菜单（全选/复制所选），整行那张操作菜单得从卡片空白处、时间或
+                                 头像上右键才进得来；整行菜单的「复制」复制的是整条原文，不是选中的那一截。 -->
+                            <!-- BaselineOffset=4：18 DIP 的官方表情图默认整枚悬在基线上方，比 14 号正文
+                                 高出一截；与输入框 InsertImage 的 ascent=14 对齐，把图往下挪 4 DIP
+                                 （只平移渲染，行内框与折行不变）。聊天面板里另三处正文同口径。 -->
+                            <RichTextBlock controls:EmojiText.Text="{x:Bind Text}"
+                                           controls:EmojiText.BaselineOffset="4"
+                                           controls:EmojiText.CopyAsCode="True"
+                                           Loaded="OnChatBodyLoaded"
+                                           Visibility="{x:Bind TextVisibility}"
+                                           TextWrapping="Wrap"
+                                           IsTextSelectionEnabled="True"
+                                           FontSize="14"
+                                           LineHeight="20"
+                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                            <!-- 引用回复：整块是一颗系统 Subtle 按钮，点一下跳到被回复那条
+                                 （找不到时由 ViewModel 在发送状态那行说明）；块内是 2px 灰条 + 「昵称：摘要」。 -->
+                            <Button Style="{StaticResource ChatQuoteStyle}"
+                                    HorizontalAlignment="Left"
+                            Visibility="{x:Bind QuoteVisibility, Mode=OneWay}"
+                                    Tag="{x:Bind}"
+                                    Click="OnQuoteClick"
+                                    x:Uid="Messages_JumpToReply"
+                            ToolTipService.ToolTip="{x:Bind QuoteText, Mode=OneWay}">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="2" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                            CornerRadius="1" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="{x:Bind QuoteText, Mode=OneWay}"
+                                               FontSize="12"
+                                               TextWrapping="Wrap"
+                                               MaxLines="2"
+                                               TextTrimming="CharacterEllipsis"
+                                               TextAlignment="Left"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </Grid>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+                    <!-- 撤回提示：平时是一行可点的小字「名称 已撤销」（悬停/焦点交系统 Subtle 按钮）；
+                         点开后原文按普通消息卡摆出来，右边跟一颗关闭按钮收回小字。 -->
+                    <Button Visibility="{x:Bind RecallVisibility}"
+                            Style="{StaticResource ChatQuoteStyle}"
+                            HorizontalAlignment="{x:Bind AttachmentAlign}"
+                            Tag="{x:Bind}"
+                            Click="OnRecallClick"
+                            ToolTipService.ToolTip="{x:Bind RecallHint}">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="{x:Bind Text}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       TextWrapping="Wrap"
+                                       TextAlignment="Left"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="{x:Bind RecallHint}"
+                                       Visibility="{x:Bind RecallHintVisibility}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                        </StackPanel>
+                    </Button>
+                    <StackPanel Orientation="Horizontal"
+                                Spacing="6"
+                                HorizontalAlignment="{x:Bind AttachmentAlign}"
+                                Visibility="{x:Bind RecallBubbleVisibility}">
+                        <Border Style="{StaticResource ChatBodyCardStyle}">
+                            <!-- 撤回展开的原文也是同一张正文气泡，框选口径与上面的正文一致。 -->
+                            <RichTextBlock controls:EmojiText.Text="{x:Bind RecallOriginalText}"
+                                           controls:EmojiText.BaselineOffset="4"
+                                           controls:EmojiText.CopyAsCode="True"
+                                           Loaded="OnChatBodyLoaded"
+                                           TextWrapping="Wrap"
+                                           IsTextSelectionEnabled="True"
+                                           FontSize="14"
+                                           LineHeight="20"
+                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        </Border>
+                        <Button Style="{StaticResource ChatRecallCloseStyle}"
+                                VerticalAlignment="Center"
+                                Tag="{x:Bind}"
+                                Click="OnRecallClick"
+                                ToolTipService.ToolTip="收起原文">
+                            <FontIcon Glyph="&#xE711;" FontSize="12" />
+                        </Button>
+                    </StackPanel>
+                    <!-- 时间统一一行放在消息下面，跟着自己/对方贴边。连续几条撞上同一分钟只留一条：
+                         TimeVisibility 会在行集合变动后被重算，所以这一格要 OneWay 跟着刷新。 -->
+                    <TextBlock Text="{x:Bind TimeText}"
+                               Visibility="{x:Bind TimeVisibility, Mode=OneWay}"
+                               HorizontalAlignment="{x:Bind AttachmentAlign}"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    <!-- 「已读」：官方只在自己发出的最后那一条下面挂一行 12px 灰字，前面带读者的头像
+                         （单聊 1 枚=对方；群聊最多 3 枚=已读的成员）。整行可点，点开上方弹读者账号表。
+                         读是事后盖的章，必须 OneWay（OneTime 会钉在建行那一刻的收起状态）。 -->
+                    <Button x:Name="ReadStamp"
+                            x:Load="{x:Bind ShowRead, Mode=OneWay}"
+                            Style="{StaticResource ChatQuoteStyle}"
+                            HorizontalAlignment="{x:Bind AttachmentAlign}"
+                            Tag="{x:Bind}"
+                            Click="OnReadClick"
+                            Visibility="{x:Bind ReadVisibility, Mode=OneWay}"
+                            ToolTipService.ToolTip="已读的账号">
+                        <StackPanel Orientation="Horizontal"
+                                    Spacing="4">
+                            <PersonPicture Width="16"
+                                           Height="16"
+                                           ProfilePicture="{x:Bind ReadAvatar0, Mode=OneWay}"
+                                           Visibility="{x:Bind ReadAvatar0Visibility, Mode=OneWay}" />
+                            <PersonPicture Width="16"
+                                           Height="16"
+                                           Margin="-14,0,0,0"
+                                           ProfilePicture="{x:Bind ReadAvatar1, Mode=OneWay}"
+                                           Visibility="{x:Bind ReadAvatar1Visibility, Mode=OneWay}" />
+                            <PersonPicture Width="16"
+                                           Height="16"
+                                           Margin="-14,0,0,0"
+                                           ProfilePicture="{x:Bind ReadAvatar2, Mode=OneWay}"
+                                           Visibility="{x:Bind ReadAvatar2Visibility, Mode=OneWay}" />
+                            <TextBlock Text="{x:Bind ReadText, Mode=OneWay}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                       Margin="4,0,0,0"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <!-- 发送中：占时间那一行的位置（自己那条贴右），回执到了换回时间。 -->
+                    <ProgressRing x:Name="SendingRing"
+                                  x:Load="{x:Bind ShowSending, Mode=OneWay}"
+                                  Width="12"
+                                  Height="12"
+                                  IsActive="True"
+                                  HorizontalAlignment="{x:Bind AttachmentAlign}"
+                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                  Visibility="{x:Bind SendingVisibility}" />
+                </StackPanel>
+                <PersonPicture x:Name="MineAvatar"
+                               x:Load="{x:Bind ShowMineAvatar, Mode=OneWay}"
+                               Grid.Column="2"
+                               Width="32"
+                               Height="32"
+                               VerticalAlignment="Top"
+                               Visibility="{x:Bind MineAvatarVisibility, Mode=OneWay}"
+                               ProfilePicture="{x:Bind Avatar, Mode=OneWay}"
+                               Tag="{x:Bind}"
+                               Loaded="OnChatAvatarLoaded"
+                               DataContextChanged="OnChatAvatarDataContextChanged"
+                               Initials="{x:Bind AvatarInitials, Mode=OneWay}" />
+            </Grid>
+        </DataTemplate>
+
+        <!-- 正文按消息类型拆成独立模板：图片行不再创建分享卡，分享行不再创建正文编辑器。
+             行外壳（头像、名字、时间、已读、多选）只保留一份，正文交给 ContentControl 选择。 -->
+        <DataTemplate x:Key="ChatTextBodyTemplate" x:DataType="vm:ChatMessageRow">
+            <Border Style="{StaticResource ChatBodyCardStyle}"
+                    HorizontalAlignment="{x:Bind AttachmentAlign}"
+                    Visibility="{x:Bind BodyCardVisibility}">
+                <StackPanel Spacing="6">
+                    <RichTextBlock controls:EmojiText.Text="{x:Bind Text}"
+                                   controls:EmojiText.BaselineOffset="4"
+                                   controls:EmojiText.CopyAsCode="True"
+                                   Loaded="OnChatBodyLoaded"
+                                   Visibility="{x:Bind TextVisibility}"
+                                   TextWrapping="Wrap"
+                                   IsTextSelectionEnabled="True"
+                                   FontSize="14"
+                                   LineHeight="20"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <Button Style="{StaticResource ChatQuoteStyle}"
+                            HorizontalAlignment="Left"
+                            Visibility="{x:Bind QuoteVisibility, Mode=OneWay}"
+                            Tag="{x:Bind}"
+                            Click="OnQuoteClick"
+                            x:Uid="Messages_JumpToReply"
+                            ToolTipService.ToolTip="{x:Bind QuoteText, Mode=OneWay}">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="2" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                    CornerRadius="1" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{x:Bind QuoteText, Mode=OneWay}"
+                                       FontSize="12"
+                                       TextWrapping="Wrap"
+                                       MaxLines="2"
+                                       TextTrimming="CharacterEllipsis"
+                                       TextAlignment="Left"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Grid>
+                    </Button>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <!-- 纯文字行：不含表情码时不建 RichTextBlock/EmojiText，只留同形状的 TextBlock 气泡。 -->
+        <DataTemplate x:Key="ChatTextPlainBodyTemplate" x:DataType="vm:ChatMessageRow">
+            <Border Style="{StaticResource ChatBodyCardStyle}"
+                    HorizontalAlignment="{x:Bind AttachmentAlign}"
+                    Visibility="{x:Bind BodyCardVisibility}">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="{x:Bind Text}"
+                               Visibility="{x:Bind TextVisibility}"
+                               TextWrapping="Wrap"
+                               IsTextSelectionEnabled="True"
+                               FontSize="14"
+                               LineHeight="20"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <Button Style="{StaticResource ChatQuoteStyle}"
+                            HorizontalAlignment="Left"
+                            Visibility="{x:Bind QuoteVisibility, Mode=OneWay}"
+                            Tag="{x:Bind}"
+                            Click="OnQuoteClick"
+                            x:Uid="Messages_JumpToReply"
+                            ToolTipService.ToolTip="{x:Bind QuoteText, Mode=OneWay}">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="2" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                    CornerRadius="1" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{x:Bind QuoteText, Mode=OneWay}"
+                                       FontSize="12"
+                                       TextWrapping="Wrap"
+                                       MaxLines="2"
+                                       TextTrimming="CharacterEllipsis"
+                                       TextAlignment="Left"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Grid>
+                    </Button>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="ChatPhotoBodyTemplate" x:DataType="vm:ChatMessageRow">
+            <StackPanel Spacing="4">
+                <Border Visibility="{x:Bind PhotoVisibility, Mode=OneWay}"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}"
+                        Padding="2"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{ThemeResource OverlayCornerRadius}">
+                    <Border CornerRadius="{ThemeResource ControlCornerRadius}">
+                        <Image Source="{x:Bind PhotoImage, Mode=OneWay}"
+                               Tag="{x:Bind}"
+                               Loaded="OnChatPhotoLoaded"
+                               DataContextChanged="OnChatPhotoDataContextChanged"
+                               ImageFailed="OnChatPhotoFailed"
+                               Width="{x:Bind PhotoWidth}"
+                               Height="{x:Bind PhotoHeight}"
+                               MaxWidth="232"
+                               MaxHeight="300"
+                               Stretch="Uniform" />
+                    </Border>
+                </Border>
+                <Border Style="{StaticResource ChatBodyCardStyle}"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}"
+                        Visibility="{x:Bind BodyCardVisibility, Mode=OneWay}">
+                    <StackPanel Spacing="6">
+                        <RichTextBlock controls:EmojiText.Text="{x:Bind Text, Mode=OneWay}"
+                                       controls:EmojiText.BaselineOffset="4"
+                                       controls:EmojiText.CopyAsCode="True"
+                                       Loaded="OnChatBodyLoaded"
+                                       Visibility="{x:Bind TextVisibility, Mode=OneWay}"
+                                       TextWrapping="Wrap"
+                                       IsTextSelectionEnabled="True"
+                                       FontSize="14"
+                                       LineHeight="20"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        <Button Style="{StaticResource ChatQuoteStyle}"
+                                HorizontalAlignment="Left"
+                                Visibility="{x:Bind QuoteVisibility, Mode=OneWay}"
+                                Tag="{x:Bind}"
+                                Click="OnQuoteClick"
+                                x:Uid="Messages_JumpToReply"
+                                ToolTipService.ToolTip="{x:Bind QuoteText, Mode=OneWay}">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="2" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                        CornerRadius="1" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{x:Bind QuoteText, Mode=OneWay}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           MaxLines="2"
+                                           TextTrimming="CharacterEllipsis"
+                                           TextAlignment="Left"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+                        </Button>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="ChatStickerBodyTemplate" x:DataType="vm:ChatMessageRow">
+            <StackPanel Spacing="4">
+                <Border Visibility="{x:Bind StickerVisibility}"
+                        Background="Transparent"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}">
+                    <controls:AnimatedSticker Url="{x:Bind StickerUrl}"
+                                              HostKey="messages"
+                                              Width="{x:Bind StickerWidth}"
+                                              Height="{x:Bind StickerHeight}"
+                                              MaxWidth="140"
+                                              MaxHeight="140" />
+                </Border>
+                <Border Style="{StaticResource ChatBodyCardStyle}"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}"
+                        Visibility="{x:Bind BodyCardVisibility}">
+                    <StackPanel Spacing="6">
+                        <RichTextBlock controls:EmojiText.Text="{x:Bind Text}"
+                                       controls:EmojiText.BaselineOffset="4"
+                                       controls:EmojiText.CopyAsCode="True"
+                                       Loaded="OnChatBodyLoaded"
+                                       Visibility="{x:Bind TextVisibility}"
+                                       TextWrapping="Wrap"
+                                       IsTextSelectionEnabled="True"
+                                       FontSize="14"
+                                       LineHeight="20"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        <Button Style="{StaticResource ChatQuoteStyle}"
+                                HorizontalAlignment="Left"
+                                Visibility="{x:Bind QuoteVisibility, Mode=OneWay}"
+                                Tag="{x:Bind}"
+                                Click="OnQuoteClick"
+                                x:Uid="Messages_JumpToReply"
+                                ToolTipService.ToolTip="{x:Bind QuoteText, Mode=OneWay}">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="2" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                        CornerRadius="1" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{x:Bind QuoteText, Mode=OneWay}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           MaxLines="2"
+                                           TextTrimming="CharacterEllipsis"
+                                           TextAlignment="Left"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+                        </Button>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="ChatShareBodyTemplate" x:DataType="vm:ChatMessageRow">
+            <StackPanel Spacing="4">
+                <Button Visibility="{x:Bind ShareVisibility, Mode=OneWay}"
+                        Style="{StaticResource ChatCardStyle}"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}"
+                        MaxWidth="240"
+                        Tag="{x:Bind}"
+                        Click="OnShareClick">
+                    <StackPanel Spacing="8">
+                        <StackPanel Visibility="{x:Bind ReviewVisibility, Mode=OneWay}"
+                                    Spacing="6">
+                            <TextBlock Text="{x:Bind ReviewAuthor}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="当前评论不可见"
+                                       Visibility="{x:Bind ReviewInvalidVisibility, Mode=OneWay}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <RichTextBlock Visibility="{x:Bind ReviewTextVisibility, Mode=OneWay}"
+                                           controls:EmojiText.Text="{x:Bind ReviewText}"
+                                           controls:EmojiText.BaselineOffset="4"
+                                           TextWrapping="Wrap"
+                                           IsTextSelectionEnabled="False"
+                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                            <Border Visibility="{x:Bind ReviewImageVisibility, Mode=OneWay}"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    HorizontalAlignment="Left">
+                                <Image Source="{x:Bind ReviewImage, Mode=OneWay}"
+                                       Tag="{x:Bind}"
+                                       Loaded="OnChatReviewImageLoaded"
+                                       DataContextChanged="OnChatReviewImageDataContextChanged"
+                                       MaxWidth="100"
+                                       MaxHeight="100"
+                                       Stretch="Uniform" />
+                            </Border>
+                        </StackPanel>
+                        <Border Height="1"
+                                Background="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                Visibility="{x:Bind ReviewVisibility, Mode=OneWay}" />
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.ColumnSpan="2"
+                                       Text="当前视频不可见"
+                                       Visibility="{x:Bind ShareVideoInvalidVisibility, Mode=OneWay}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       VerticalAlignment="Center"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <StackPanel Visibility="{x:Bind ShareTextVisibility, Mode=OneWay}"
+                                        Spacing="2"
+                                        VerticalAlignment="Center">
+                                <RichTextBlock controls:EmojiText.Text="{x:Bind ShareTitle}"
+                                               controls:EmojiText.BaselineOffset="4"
+                                               MaxLines="2"
+                                               TextWrapping="Wrap"
+                                               IsTextSelectionEnabled="False"
+                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                <TextBlock Text="{x:Bind ShareSubtitle}"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <Border Grid.Column="1"
+                                    Visibility="{x:Bind ShareCoverVisibility, Mode=OneWay}"
+                                    Width="56"
+                                    Height="56"
+                                    VerticalAlignment="Center"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}">
+                                <Image Source="{x:Bind ShareCover, Mode=OneWay}"
+                                       Tag="{x:Bind}"
+                                       Loaded="OnChatShareCoverLoaded"
+                                       DataContextChanged="OnChatShareCoverDataContextChanged"
+                                       Stretch="UniformToFill" />
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+                </Button>
+                <Button Visibility="{x:Bind ShareBlockedVisibility, Mode=OneWay}"
+                        Style="{StaticResource ChatBlockedShareStyle}"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}"
+                        MaxWidth="240"
+                        Tag="{x:Bind}"
+                        Click="OnShareClick">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="{x:Bind ShareBlockedTitle, Mode=OneWay}"
+                                   TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        <TextBlock Text="{x:Bind ShareBlockedReason, Mode=OneWay}"
+                                   Visibility="{x:Bind ShareBlockedReasonVisibility, Mode=OneWay}"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </Button>
+                <Border Style="{StaticResource ChatBodyCardStyle}"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}"
+                        Visibility="{x:Bind BodyCardVisibility}">
+                    <Button Style="{StaticResource ChatQuoteStyle}"
+                            HorizontalAlignment="Left"
+                            Visibility="{x:Bind QuoteVisibility, Mode=OneWay}"
+                            Tag="{x:Bind}"
+                            Click="OnQuoteClick"
+                            x:Uid="Messages_JumpToReply"
+                            ToolTipService.ToolTip="{x:Bind QuoteText, Mode=OneWay}">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="2" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Background="{ThemeResource TextFillColorTertiaryBrush}"
+                                    CornerRadius="1" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{x:Bind QuoteText, Mode=OneWay}"
+                                       FontSize="12"
+                                       TextWrapping="Wrap"
+                                       MaxLines="2"
+                                       TextTrimming="CharacterEllipsis"
+                                       TextAlignment="Left"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Grid>
+                    </Button>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="ChatMergeBodyTemplate" x:DataType="vm:ChatMessageRow">
+            <StackPanel Spacing="4">
+                <Button Visibility="{x:Bind MergeVisibility}"
+                        Style="{StaticResource ChatCardStyle}"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}"
+                        MaxWidth="240"
+                        Tag="{x:Bind}"
+                        Click="OnMergeClick">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="{x:Bind MergeTitle}"
+                                   Style="{StaticResource BodyStrongTextBlockStyle}"
+                                   MaxLines="1"
+                                   TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="{x:Bind MergeLine1}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       MaxLines="1"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="{x:Bind MergeLine2}"
+                                       Visibility="{x:Bind MergeLine2Visibility}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       MaxLines="1"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="{x:Bind MergeLine3}"
+                                       Visibility="{x:Bind MergeLine3Visibility}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       MaxLines="1"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                        <Border Height="1"
+                                Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                        <TextBlock Text="{x:Bind MergeCount}"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    </StackPanel>
+                </Button>
+                <Border Style="{StaticResource ChatBodyCardStyle}"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}"
+                        Visibility="{x:Bind BodyCardVisibility}">
+                    <Button Style="{StaticResource ChatQuoteStyle}"
+                            HorizontalAlignment="Left"
+                            Visibility="{x:Bind QuoteVisibility, Mode=OneWay}"
+                            Tag="{x:Bind}"
+                            Click="OnQuoteClick"
+                            x:Uid="Messages_JumpToReply"
+                            ToolTipService.ToolTip="{x:Bind QuoteText, Mode=OneWay}">
+                        <TextBlock Text="{x:Bind QuoteText, Mode=OneWay}"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   MaxLines="2"
+                                   TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </Button>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="ChatRecallBodyTemplate" x:DataType="vm:ChatMessageRow">
+            <StackPanel Spacing="4">
+                <Button Visibility="{x:Bind RecallVisibility}"
+                        Style="{StaticResource ChatQuoteStyle}"
+                        HorizontalAlignment="{x:Bind AttachmentAlign}"
+                        Tag="{x:Bind}"
+                        Click="OnRecallClick"
+                        ToolTipService.ToolTip="{x:Bind RecallHint}">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="{x:Bind Text}"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   TextWrapping="Wrap"
+                                   TextAlignment="Left"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock Text="{x:Bind RecallHint}"
+                                   Visibility="{x:Bind RecallHintVisibility}"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    </StackPanel>
+                </Button>
+                <StackPanel Orientation="Horizontal"
+                            Spacing="6"
+                            HorizontalAlignment="{x:Bind AttachmentAlign}"
+                            Visibility="{x:Bind RecallBubbleVisibility}">
+                    <Border Style="{StaticResource ChatBodyCardStyle}">
+                        <RichTextBlock controls:EmojiText.Text="{x:Bind RecallOriginalText}"
+                                       controls:EmojiText.BaselineOffset="4"
+                                       controls:EmojiText.CopyAsCode="True"
+                                       Loaded="OnChatBodyLoaded"
+                                       TextWrapping="Wrap"
+                                       IsTextSelectionEnabled="True"
+                                       FontSize="14"
+                                       LineHeight="20"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                    </Border>
+                    <Button Style="{StaticResource ChatRecallCloseStyle}"
+                            VerticalAlignment="Center"
+                            Tag="{x:Bind}"
+                            Click="OnRecallClick"
+                            ToolTipService.ToolTip="收起原文">
+                        <FontIcon Glyph="&#xE711;" FontSize="12" />
+                    </Button>
+                </StackPanel>
+            </StackPanel>
+        </DataTemplate>
+
+        <controls:ChatBodyTemplateSelector x:Key="ChatBodyTemplateSelector"
+                                           TextTemplate="{StaticResource ChatTextBodyTemplate}"
+                                           PlainTextTemplate="{StaticResource ChatTextPlainBodyTemplate}"
+                                           PhotoTemplate="{StaticResource ChatPhotoBodyTemplate}"
+                                           StickerTemplate="{StaticResource ChatStickerBodyTemplate}"
+                                           ShareTemplate="{StaticResource ChatShareBodyTemplate}"
+                                           MergeTemplate="{StaticResource ChatMergeBodyTemplate}"
+                                           RecallTemplate="{StaticResource ChatRecallBodyTemplate}" />
+
+        <!-- 行外壳只负责身份、时间、已读与多选；正文由 ChatBodyTemplateSelector 按 Kind 实例化。 -->
+        <DataTemplate x:Key="ChatMessageTemplateV2" x:DataType="vm:ChatMessageRow">
+            <controls:ChatRowContainer Style="{StaticResource ChatRowContainerStyle}">
+                <Grid Padding="0,4"
+                      ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="32" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="32" />
+                </Grid.ColumnDefinitions>
+                <Grid Grid.Column="0"
+                      Width="32"
+                      Height="32"
+                      VerticalAlignment="Top">
+                    <PersonPicture x:Name="PeerAvatar"
+                                   x:Load="{x:Bind ShowPeerAvatar, Mode=OneWay}"
+                                   Width="32"
+                                   Height="32"
+                                   VerticalAlignment="Top"
+                                   Visibility="{x:Bind PeerAvatarVisibility, Mode=OneWay}"
+                                   ProfilePicture="{x:Bind Avatar, Mode=OneWay}"
+                                   Tag="{x:Bind}"
+                                   Loaded="OnChatAvatarLoaded"
+                                   DataContextChanged="OnChatAvatarDataContextChanged"
+                                   Initials="{x:Bind AvatarInitials, Mode=OneWay}" />
+                    <CheckBox x:Name="SelectBox"
+                              x:Load="{x:Bind ShowSelect, Mode=OneWay}"
+                              Width="32"
+                              Height="32"
+                              MinWidth="0"
+                              Padding="0"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              Visibility="{x:Bind SelectVisibility, Mode=OneWay}"
+                              IsChecked="{x:Bind IsSelected, Mode=OneWay}"
+                              Tag="{x:Bind}"
+                              Click="OnChatSelectClick" />
+                </Grid>
+                <StackPanel Grid.Column="1"
+                            Spacing="4">
+                    <TextBlock Text="{x:Bind SenderName, Mode=OneWay}"
+                               Visibility="{x:Bind PeerNameVisibility, Mode=OneWay}"
+                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind SenderName, Mode=OneWay}"
+                               HorizontalAlignment="Right"
+                               Visibility="{x:Bind MineHeaderVisibility, Mode=OneWay}"
+                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                    <ContentControl Content="{x:Bind BindingSource}"
+                                    ContentTemplateSelector="{StaticResource ChatBodyTemplateSelector}"
+                                    HorizontalContentAlignment="Stretch" />
+                    <StackPanel Orientation="Horizontal"
+                                Spacing="4"
+                                Visibility="{x:Bind TimeVisibility, Mode=OneWay}"
+                                HorizontalAlignment="{x:Bind AttachmentAlign}">
+                        <TextBlock Text="{x:Bind TimeText}"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                        <FontIcon Glyph="&#xE73E;"
+                                  FontSize="12"
+                                  VerticalAlignment="Center"
+                                  Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                  ToolTipService.ToolTip="此分享内容已成功保存至本机"
+                                  Visibility="{x:Bind ShareAutoSaveVisibility, Mode=OneWay}" />
+                    </StackPanel>
+                    <Button x:Name="ReadStamp"
+                            x:Load="{x:Bind ShowRead, Mode=OneWay}"
+                            Style="{StaticResource ChatQuoteStyle}"
+                            HorizontalAlignment="{x:Bind AttachmentAlign}"
+                            Tag="{x:Bind}"
+                            Click="OnReadClick"
+                            Visibility="{x:Bind ReadVisibility, Mode=OneWay}"
+                            ToolTipService.ToolTip="已读的账号">
+                        <StackPanel Orientation="Horizontal"
+                                    Spacing="4">
+                            <PersonPicture Width="16"
+                                           Height="16"
+                                           ProfilePicture="{x:Bind ReadAvatar0, Mode=OneWay}"
+                                           Visibility="{x:Bind ReadAvatar0Visibility, Mode=OneWay}" />
+                            <PersonPicture Width="16"
+                                           Height="16"
+                                           Margin="-14,0,0,0"
+                                           ProfilePicture="{x:Bind ReadAvatar1, Mode=OneWay}"
+                                           Visibility="{x:Bind ReadAvatar1Visibility, Mode=OneWay}" />
+                            <PersonPicture Width="16"
+                                           Height="16"
+                                           Margin="-14,0,0,0"
+                                           ProfilePicture="{x:Bind ReadAvatar2, Mode=OneWay}"
+                                           Visibility="{x:Bind ReadAvatar2Visibility, Mode=OneWay}" />
+                            <TextBlock Text="{x:Bind ReadText, Mode=OneWay}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                       Margin="4,0,0,0"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <ProgressRing x:Name="SendingRing"
+                                  x:Load="{x:Bind ShowSending, Mode=OneWay}"
+                                  Width="12"
+                                  Height="12"
+                                  IsActive="True"
+                                  HorizontalAlignment="{x:Bind AttachmentAlign}"
+                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                  Visibility="{x:Bind SendingVisibility}" />
+                </StackPanel>
+                <PersonPicture x:Name="MineAvatar"
+                               x:Load="{x:Bind ShowMineAvatar, Mode=OneWay}"
+                               Grid.Column="2"
+                               Width="32"
+                               Height="32"
+                               VerticalAlignment="Top"
+                               Visibility="{x:Bind MineAvatarVisibility, Mode=OneWay}"
+                               ProfilePicture="{x:Bind Avatar, Mode=OneWay}"
+                               Tag="{x:Bind}"
+                               Loaded="OnChatAvatarLoaded"
+                               DataContextChanged="OnChatAvatarDataContextChanged"
+                               Initials="{x:Bind AvatarInitials, Mode=OneWay}" />
+                </Grid>
+            </controls:ChatRowContainer>
+        </DataTemplate>
+
+        <!-- 系统提示（连火花、打招呼之类的 tips）：居中一行灰字。 -->
+        <DataTemplate x:Key="SystemChatTemplate" x:DataType="vm:ChatMessageRow">
+            <controls:ChatRowContainer Style="{StaticResource ChatRowContainerStyle}">
+                <TextBlock Text="{x:Bind Text}"
+                           HorizontalAlignment="Center"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap"
+                           MaxWidth="300"
+                           Margin="16,10"
+                           Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            </controls:ChatRowContainer>
+        </DataTemplate>
+
+        <controls:ChatTemplateSelector x:Key="ChatTemplateSelector"
+                                       MessageTemplate="{StaticResource ChatMessageTemplateV2}"
+                                       SystemTemplate="{StaticResource SystemChatTemplate}" />
+
+        <!-- 群聊「邀请成员」：只列本机已有单聊联系人，多选后交给命令 650。 -->
+        <ContentDialog x:Key="GroupInviteDialog"
+                       Title="邀请成员"
+                       PrimaryButtonText="邀请"
+                       CloseButtonText="取消"
+                       DefaultButton="Primary">
+            <Grid Width="360"
+                  RowSpacing="10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock Text="从已有单聊联系人中选择，可多选。"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           TextWrapping="Wrap" />
+                <ListView x:Name="GroupInviteList"
+                          Grid.Row="1"
+                          MinHeight="160"
+                          MaxHeight="320"
+                          SelectionMode="Multiple"
+                          ItemTemplate="{StaticResource GroupInviteCandidateTemplate}" />
+                <TextBlock x:Name="GroupInviteEmpty"
+                           Grid.Row="1"
+                           Text="没有可添加的联系人。"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           Visibility="Collapsed" />
+                <TextBlock Grid.Row="2"
+                           Text="群成员已满时请先移除成员，或换一个群。"
+                           FontSize="12"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            </Grid>
+        </ContentDialog>
+
+        <ContentDialog x:Key="GroupReportDialog"
+                       Title="举报群聊"
+                       CloseButtonText="我知道了"
+                       DefaultButton="Close">
+            <TextBlock Text="请到抖音移动端举报。网页版群聊暂不提供举报提交入口。"
+                       TextWrapping="Wrap"
+                       MaxWidth="340" />
+        </ContentDialog>
+
+        <ContentDialog x:Key="LeaveGroupDialog"
+                       Title="退出群聊"
+                       PrimaryButtonText="退出群聊"
+                       CloseButtonText="取消"
+                       DefaultButton="Close">
+            <TextBlock Text="退出后将不再接收该群消息。确定要退出这个群聊吗？"
+                       TextWrapping="Wrap"
+                       MaxWidth="340" />
+        </ContentDialog>
+    </UserControl.Resources>
+
+    <!-- 根层不再自铺底色：会话列表、聊天窗与二级页统一透出下层背景。
+         新增页面时不要在整面容器上补 SolidBackgroundFillColorBaseBrush，否则会重新压出一块黑底。 -->
+    <Border Background="Transparent"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1,0,0,0">
+        <SplitView x:Name="RightSplit"
+                   PanePlacement="Right"
+                   DisplayMode="Inline"
+                   PaneBackground="Transparent"
+                   OpenPaneLength="380"
+                   IsPaneOpen="False">
+            <SplitView.Content>
+        <Grid x:Name="ChatHostGrid">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="ListColumn" Width="*" />
+                <ColumnDefinition x:Name="ChatColumn" Width="0" />
+                <!-- 独立窗的群详情右栏：平时 0 宽，点「群信息」时展开 380，
+                     群信息/群成员两页挪到这里，不盖住左边的会话列表。主窗不用这列。 -->
+            </Grid.ColumnDefinitions>
+            <Grid x:Name="ConversationPane" Padding="16,12,16,12"
+                  RowSpacing="10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- 主窗页头：消息大标题 + 三颗钮（独立窗里整块隐藏）。 -->
+                <Grid ColumnSpacing="4"
+                      Visibility="{x:Bind IsDetached, Mode=OneWay, Converter={StaticResource InverseVisibility}, ConverterParameter=Inverse}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Uid="Messages_Title"
+                               Style="{StaticResource SubtitleTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                               VerticalAlignment="Center" />
+                    <!-- 右上角「在独立窗口中打开」：同一 exe 带 chat 参数（命令行开关）拉起第二个进程，
+                         独立 UI 线程。只在主窗那一档露脸，独立窗里自隐藏（OpenWindowVisibility）。
+                         与另两颗同规格：Subtle 底、32×32、Padding 归零、颜色挂在钮上。 -->
+                    <Button Grid.Column="1"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Width="32"
+                            Height="32"
+                            Padding="0"
+                            VerticalAlignment="Center"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            x:Uid="Messages_OpenWindow"
+                            Visibility="{x:Bind OpenWindowVisibility}"
+                            Click="OnOpenWindowClick">
+                        <FontIcon FontSize="14"
+                                  Glyph="&#xE8A7;" />
+                    </Button>
+                    <!-- 推送在线时列表不再自动拉（消息由 frontier-im 推送即时上屏）；
+                         这一颗是用户手动对账入口，和聊天窗右上角那颗关闭钮同尺寸同底。 -->
+                    <Button Grid.Column="2"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Width="32"
+                            Height="32"
+                            Padding="0"
+                            VerticalAlignment="Center"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            x:Uid="Messages_Refresh"
+                            Click="OnRefreshConversationsClick">
+                        <FontIcon FontSize="14"
+                                  Glyph="&#xE72C;" />
+                    </Button>
+                    <!-- 这颗原先是"默认按钮 + 自造透明底 + 去边框 + Padding 8"：圆角只剩控件默认那 4 个点，
+                         而且整块比聊天窗右上角那颗（Subtle 32×32）宽一截，两颗关闭钮摆在一个面板里不是一套东西。
+                         现在照那颗逐元素对齐：Subtle 底、32×32、Padding 归零、颜色挂在钮上。 -->
+                    <Button Grid.Column="3"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Width="32"
+                            Height="32"
+                            Padding="0"
+                            VerticalAlignment="Center"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            x:Uid="Messages_Collapse"
+                            Visibility="{x:Bind IsDetached, Mode=OneWay, Converter={StaticResource InverseVisibility}, ConverterParameter=Inverse}"
+                            Click="OnPanelCloseClick">
+                        <FontIcon FontSize="14"
+                                  Glyph="&#xE711;" />
+                    </Button>
+                </Grid>
+
+                <!-- 独立窗页头：搜索框占满星号列、自动延展贴住右侧刷新钮，没有「消息」大标题。 -->
+                <Grid ColumnSpacing="8"
+                      Visibility="{x:Bind IsDetached, Mode=OneWay, Converter={StaticResource InverseVisibility}}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Uid="Messages_SearchBox"
+                             VerticalAlignment="Center"
+                             Text="{x:Bind Messages.MessageSearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             TextChanged="OnMessageSearchTextChanged"
+                             KeyDown="OnMessageSearchKeyDown" />
+                    <Button Grid.Column="1"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Width="32"
+                            Height="32"
+                            Padding="0"
+                            VerticalAlignment="Center"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            x:Uid="Messages_Refresh"
+                            Click="OnRefreshConversationsClick">
+                        <FontIcon FontSize="14"
+                                  Glyph="&#xE72C;" />
+                    </Button>
+                </Grid>
+
+                <!-- 本地聊天记录搜索：停手 200ms 由 ViewModel 防抖，回车立即查。
+                     结果列表与会话列表共用下面那一格，靠 Visibility 切换，不另开弹层。 -->
+                <TextBox Grid.Row="1"
+                         x:Uid="Messages_SearchBox"
+                         Visibility="{x:Bind IsDetached, Mode=OneWay, Converter={StaticResource InverseVisibility}, ConverterParameter=Inverse}"
+                         Text="{x:Bind Messages.MessageSearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         TextChanged="OnMessageSearchTextChanged"
+                         KeyDown="OnMessageSearchKeyDown" />
+
+                <!-- 结果分「用户 / 聊天」两栏。选中只认 SearchTabs.SelectedItem 这一面，
+                     别往 item 的 IsSelected 上写（表情面板那枚 SelectorBar 踩过：会两枚同时亮）。
+                     默认亮第一项＝用户；两栏结果由 ViewModel 一次算齐，切页签只切可见性。 -->
+                <SelectorBar x:Name="SearchTabs"
+                             Grid.Row="2"
+                             Padding="0"
+                             Visibility="{x:Bind Messages.SearchTabsVisibility, Mode=OneWay}"
+                             SelectionChanged="OnSearchTabChanged">
+                    <SelectorBarItem x:Name="SearchUserTab"
+                                     x:Uid="Messages_SearchUserTab"
+                                     IsSelected="True"
+                                     Tapped="OnSearchTabItemTapped" />
+                    <SelectorBarItem x:Name="SearchChatTab"
+                                     x:Uid="Messages_SearchChatTab"
+                                     Tapped="OnSearchTabItemTapped" />
+                </SelectorBar>
+
+                <Grid Grid.Row="3">
+                    <!-- 最后一行留给"远端还在拉"的小转圈：单独 Auto 行，不叠在列表上挡最后一条；
+                         不拉取时 Collapsed，连高度都不占。 -->
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- 行尾不再让 16 给滚动条（用户 10-31：scrollbar 离列表太远）：WinUI 3 那根条是**浮在内容上**的
+                         （包内 generic.xaml 实测 ScrollBarSize=16），现在行贴到控件边、条压在行尾上——
+                         静止时条是细线不碍事，悬停展开那一下会盖到行尾的时间/未读点，这是这笔交换的代价。 -->
+                    <ListView x:Name="ConversationList"
+                              ItemsSource="{x:Bind Messages.Rows}"
+                              SelectionMode="None"
+                              IsItemClickEnabled="True"
+                              ItemClick="OnConversationClick"
+                              Padding="0,0,8,0"
+                              Visibility="{x:Bind Messages.ConversationListVisibility, Mode=OneWay}">
+                        <!-- 会话项挪位的动画全部交回系统预设：AddDeleteThemeTransition 负责
+                             删/插时其余行让位与补位，RepositionThemeTransition 负责布局位置变化，
+                             ReorderThemeTransition 留给拖拽重排。程序化 Move 不会触发 Reorder
+                             （探针实测），所以列表可见时 ViewModel 改成「删了再插」（见 MoveRow），
+                             这里才有 AddDelete 可播；列表不可见时仍走 Move，不白花两发集合通知。 -->
+                        <ListView.ItemContainerTransitions>
+                            <TransitionCollection>
+                                <AddDeleteThemeTransition />
+                                <ContentThemeTransition />
+                                <ReorderThemeTransition />
+                                <RepositionThemeTransition />
+                                <EntranceThemeTransition IsStaggeringEnabled="False" />
+                            </TransitionCollection>
+                        </ListView.ItemContainerTransitions>
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="MinHeight" Value="0" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="vm:MessageRow">
+                                <!-- 会话行钉死固定高：标题/预览两行字随字号、文本缩放长高也不许把行撑开，
+                                     72 是给标题旁那枚火花字形留余量；40 的头像与两行字在槽位里垂直居中
+                                     （左右各留 4，上下不再另加 Padding）。 -->
+                                <Grid Height="72"
+                                      Padding="4,0"
+                                      ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <!-- 整行七处绑定都必须是 OneWay：行对象在列表生命周期里不换，
+                                         内容由 MessageRow.Apply 就地更新（x:Bind 默认 OneTime 会听不到）。 -->
+                                    <PersonPicture Width="40"
+                                                   Height="40"
+                                                   VerticalAlignment="Center"
+                                                   ProfilePicture="{x:Bind Avatar, Mode=OneWay}"
+                                                   Initials="{x:Bind Initials, Mode=OneWay}" />
+                                    <StackPanel Grid.Column="1"
+                                                Spacing="4"
+                                                VerticalAlignment="Center">
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{x:Bind Title, Mode=OneWay}"
+                                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                       TextWrapping="NoWrap"
+                                                       MaxLines="1"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <!-- 火花：徽记与渐隐渐显都收在 StreakBadgeView 里（同一条会话换档才做动画）。 -->
+                                            <controls:StreakBadgeView Grid.Column="1"
+                                                                      VerticalAlignment="Center"
+                                                                      Badge="{x:Bind Streak, Mode=OneWay}"
+                                                                      Visibility="{x:Bind StreakVisibility, Mode=OneWay}" />
+                                            <TextBlock Grid.Column="2"
+                                                       Text="{x:Bind TimeText, Mode=OneWay}"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </Grid>
+                                        <!-- 预览这行右端挂未读红点：数字是服务端那本账（badge − 已读掉的 badge），
+                                             过百写 99+；没有未读整格收掉，不占位。
+                                             InfoBadge 只认整数、按位数加宽（不信它自带的"99+"说法），照它的模板规格自绘胶囊。 -->
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <!-- 摘要里也会带官方表情码：走 EmojiText 换成行内图，别按字面量排。
+                                                 RichTextBlock 不认 TargetType=TextBlock 的 Caption 样式，字号照它
+                                                 的 Caption 值显式给（12）；图比正文那档收小些、基线照小字下沉，
+                                                 免得把钉死 72 高的会话行撑开。整行是列表项，文字不开放框选。 -->
+                                            <RichTextBlock controls:EmojiText.Text="{x:Bind Preview, Mode=OneWay}"
+                                                           controls:EmojiText.InlineSize="14"
+                                                           controls:EmojiText.BaselineOffset="3"
+                                                           FontSize="12"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                           TextWrapping="NoWrap"
+                                                           MaxLines="1"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           IsTextSelectionEnabled="False"
+                                                           VerticalAlignment="Center" />
+                                            <Border Grid.Column="1"
+                                                    MinWidth="16"
+                                                    Height="16"
+                                                    CornerRadius="8"
+                                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                    VerticalAlignment="Center"
+                                                    Visibility="{x:Bind UnreadVisibility, Mode=OneWay}">
+                                                <TextBlock Text="{x:Bind UnreadText, Mode=OneWay}"
+                                                           FontSize="11"
+                                                           Margin="4,0,4,2"
+                                                           Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center" />
+                                            </Border>
+                                        </Grid>
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <!-- 「用户」栏：命中的会话行原样摆出来，点一下直接开对应聊天。 -->
+                    <ListView ItemsSource="{x:Bind Messages.UserSearchResults}"
+                              SelectionMode="None"
+                              IsItemClickEnabled="True"
+                              ItemClick="OnUserSearchResultClick"
+                              Padding="0,0,8,0"
+                              Visibility="{x:Bind Messages.UserResultVisibility, Mode=OneWay}">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="MinHeight" Value="0" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="vm:MessageRow">
+                                <Grid MinHeight="60"
+                                      Padding="4,6"
+                                      ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <PersonPicture Width="40"
+                                                   Height="40"
+                                                   VerticalAlignment="Center"
+                                                   ProfilePicture="{x:Bind Avatar}"
+                                                   Initials="{x:Bind Initials}" />
+                                    <StackPanel Grid.Column="1"
+                                                Spacing="2"
+                                                VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind Title}"
+                                                   Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   MaxLines="1" />
+                                        <!-- 标题是备注名时补一句「原名：xxx」：不加这一行，搜原名命中会像搜错了 -->
+                                        <TextBlock Text="{x:Bind NicknameHint}"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   MaxLines="1"
+                                                   Visibility="{x:Bind NicknameHintVisibility}" />
+                                        <TextBlock Text="{x:Bind Preview}"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   MaxLines="1" />
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <!-- 「聊天」栏：跨会话搜索结果，一行＝会话名 + 时间 + 命中摘要，点一下开会话并滚到那条。 -->
+                    <ListView ItemsSource="{x:Bind Messages.SearchResults}"
+                              SelectionMode="None"
+                              IsItemClickEnabled="True"
+                              ItemClick="OnMessageSearchResultClick"
+                              Padding="0,0,8,0"
+                              Visibility="{x:Bind Messages.ChatResultVisibility, Mode=OneWay}">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="MinHeight" Value="0" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="vm:MessageSearchHit">
+                                <Grid Padding="4,8" RowSpacing="4">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{x:Bind Title}"
+                                                   Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{x:Bind TimeText}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </Grid>
+                                    <!-- 命中摘要同样带表情码，与会话列表/聊天正文一个口径换图。 -->
+                                    <RichTextBlock Grid.Row="1"
+                                                   controls:EmojiText.Text="{x:Bind Preview}"
+                                                   controls:EmojiText.InlineSize="18"
+                                                   controls:EmojiText.BaselineOffset="4"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   TextWrapping="NoWrap"
+                                                   MaxLines="1"
+                                                   TextTrimming="CharacterEllipsis" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <TextBlock HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               MaxWidth="280"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               Text="{x:Bind Messages.SearchStatus, Mode=OneWay}"
+                               Visibility="{x:Bind Messages.SearchStatusVisibility, Mode=OneWay}" />
+
+                    <StackPanel HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Spacing="10"
+                                Visibility="{x:Bind Messages.LoadingVisibility, Mode=OneWay}">
+                        <ProgressRing Width="28"
+                                      Height="28"
+                                      IsActive="True" />
+                        <TextBlock x:Uid="Messages_LoadingMessages"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+
+                    <TextBlock HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               MaxWidth="280"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               Text="{x:Bind Messages.Status, Mode=OneWay}"
+                               Visibility="{x:Bind Messages.StatusVisibility, Mode=OneWay}" />
+
+                    <ProgressRing Grid.Row="1"
+                                  Width="16"
+                                  Height="16"
+                                  Margin="0,6,0,0"
+                                  HorizontalAlignment="Center"
+                                  IsActive="{x:Bind Messages.RemoteLoadingActive, Mode=OneWay}"
+                                  Visibility="{x:Bind Messages.RemoteLoadingVisibility, Mode=OneWay}" />
+                </Grid>
+            </Grid>
+
+                <!-- 会话列表与聊天页分别托进两枚缓存 Frame 页，进出用系统 Slide 转场；
+                     独立双栏窗不启用这枚 Frame，两块 pane 仍直接并排。 -->
+                <Frame x:Name="ChatFrame"
+                       Visibility="Collapsed"
+                       Background="Transparent"
+                       HorizontalContentAlignment="Stretch"
+                       VerticalContentAlignment="Stretch" />
+                <!-- 聊天列表右缘分隔线：两栏模式列表与聊天区之间那道 1px，不抢指针。 -->
+                <Border Grid.Column="1"
+                        Width="1"
+                        HorizontalAlignment="Left"
+                        Background="{ThemeResource CardStrokeColorDefaultBrush}"
+                        IsHitTestVisible="False"
+                        Visibility="{x:Bind IsDetached, Mode=OneWay, Converter={StaticResource InverseVisibility}}" />
+    
+        </Grid>
+            </SplitView.Content>
+            <SplitView.Pane>
+              <Grid x:Name="RightPaneContent">
+                <!-- 群聊信息二级页：右上角「更多」打开，整面盖住聊天窗。
+                     底色透明，进入时聊天窗本体已收起，不会把下面的消息文字透上来；
+                     不要再铺 SolidBackgroundFillColorBaseBrush，否则会把面板压暗一层。
+                     成员卡第一层只摆同级成员，点任意一格进入下面的成员列表页。 -->
+                <Grid x:Name="GroupInfoPage"
+                      Visibility="Collapsed"
+                      Background="Transparent">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+    
+                    <Border BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="0,0,0,1">
+                        <Grid Height="48"
+                              Padding="12,0"
+                              ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Button Style="{StaticResource SubtleButtonStyle}"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    VerticalAlignment="Center"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    ToolTipService.ToolTip="返回聊天"
+                                    Click="OnGroupInfoBackClick">
+                                <FontIcon FontSize="14"
+                                          Glyph="&#xE72B;" />
+                            </Button>
+                            <TextBlock Grid.Column="1"
+                                       x:Uid="Messages_GroupInfoTitle"
+                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"
+                                       MaxLines="1" />
+                            <Button Grid.Column="2"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    VerticalAlignment="Center"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    x:Uid="Messages_Collapse"
+                                    Visibility="{x:Bind IsDetached, Mode=OneWay, Converter={StaticResource InverseVisibility}, ConverterParameter=Inverse}"
+                                    Click="OnPanelCloseClick">
+                                <FontIcon FontSize="14"
+                                          Glyph="&#xE711;" />
+                            </Button>
+                        </Grid>
+                    </Border>
+    
+                    <ScrollViewer Grid.Row="1"
+                                  Padding="16,12,16,16"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  VerticalScrollBarVisibility="Auto">
+                        <StackPanel Spacing="12">
+                            <!-- 群聊身份卡：头像、群名、成员数（服务端 member_limit）与群号。 -->
+                            <Border Padding="14"
+                                    CornerRadius="{ThemeResource OverlayCornerRadius}"
+                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1">
+                                <Grid ColumnSpacing="12"
+                                      RowSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <PersonPicture Width="56"
+                                                   Height="56"
+                                                   ProfilePicture="{x:Bind Messages.ChatAvatar, Mode=OneWay}"
+                                                   Initials="{x:Bind Messages.ChatInitials, Mode=OneWay}" />
+                                    <StackPanel Grid.Column="1"
+                                                Spacing="3"
+                                                VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind Messages.ChatTitle, Mode=OneWay}"
+                                                   Style="{StaticResource SubtitleTextBlockStyle}"
+                                                   TextWrapping="Wrap"
+                                                   MaxLines="2"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <StackPanel Orientation="Horizontal"
+                                                    Spacing="8">
+                                            <TextBlock Text="{x:Bind Messages.ChatGroupMemberCountText, Mode=OneWay}"
+                                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                            <TextBlock x:Uid="Messages_GroupMemberUnit"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <Grid Grid.Row="1"
+                                          Grid.ColumnSpan="2"
+                                          ColumnSpacing="10"
+                                          RowSpacing="5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock x:Uid="Messages_GroupIdLabel"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   Visibility="{x:Bind Messages.ChatGroupIdVisibility, Mode=OneWay}" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{x:Bind Messages.ChatGroupIdText, Mode=OneWay}"
+                                                   IsTextSelectionEnabled="True"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Visibility="{x:Bind Messages.ChatGroupIdVisibility, Mode=OneWay}" />
+                                        <TextBlock Grid.Row="1"
+                                                   x:Uid="Messages_GroupRecentLabel"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   Visibility="{x:Bind Messages.ChatGroupRecentVisibility, Mode=OneWay}" />
+                                        <TextBlock Grid.Row="1"
+                                                   Grid.Column="1"
+                                                   Text="{x:Bind Messages.ChatGroupRecentText, Mode=OneWay}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   Visibility="{x:Bind Messages.ChatGroupRecentVisibility, Mode=OneWay}" />
+                                    </Grid>
+                                </Grid>
+                            </Border>
+    
+                            <!-- 成员卡：所有成员同级排在一张网格里；点任意一格进入成员列表页。 -->
+                            <Border Padding="12"
+                                    CornerRadius="{ThemeResource OverlayCornerRadius}"
+                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1">
+                                <StackPanel Spacing="8">
+                                    <Button Style="{StaticResource SubtleButtonStyle}"
+                                            Padding="8,6"
+                                            HorizontalContentAlignment="Stretch"
+                                            Click="OnGroupMemberListClick">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Uid="Messages_GroupMembersTitle"
+                                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{x:Bind Messages.ChatGroupMemberCountText, Mode=OneWay}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       VerticalAlignment="Center" />
+                                            <ProgressRing Grid.Column="2"
+                                                          Width="16"
+                                                          Height="16"
+                                                          IsActive="{x:Bind Messages.GroupMembersLoadingActive, Mode=OneWay}"
+                                                          Visibility="{x:Bind Messages.GroupMembersLoadingVisibility, Mode=OneWay}" />
+                                            <FontIcon Grid.Column="3"
+                                                      Glyph="&#xE76C;"
+                                                      FontSize="12"
+                                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                      VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Button>
+                                    <TextBlock x:Uid="Messages_GroupMemberListHint"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                    <ItemsRepeater ItemsSource="{x:Bind Messages.GroupMemberTiles, Mode=OneWay}"
+                                                   ItemTemplate="{StaticResource GroupMemberTemplate}">
+                                        <ItemsRepeater.Layout>
+                                            <UniformGridLayout MinItemWidth="72"
+                                                               MinColumnSpacing="4"
+                                                               MinRowSpacing="10"
+                                                               ItemsStretch="Fill" />
+                                        </ItemsRepeater.Layout>
+                                    </ItemsRepeater>
+                                    <TextBlock x:Uid="Messages_GroupMembersEmpty"
+                                               Margin="0,8"
+                                               TextAlignment="Center"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               Visibility="{x:Bind Messages.GroupMembersEmptyVisibility, Mode=OneWay}" />
+                                    <TextBlock Text="{x:Bind Messages.GroupMembersStatus, Mode=OneWay}"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                               TextWrapping="Wrap"
+                                               Visibility="{x:Bind Messages.GroupMembersStatusVisibility, Mode=OneWay}" />
+                                </StackPanel>
+                            </Border>
+    
+                            <!-- 会话设置：窄侧栏用紧凑分组行，不套全宽设置页的 SettingsCard。 -->
+                            <StackPanel Spacing="8">
+                                <!-- 消息设置：两行开关放在同一张卡里，行高 48，动作控件始终贴右。 -->
+                                <Border Style="{StaticResource GroupSettingsCardStyle}"
+                                        Padding="0,4">
+                                    <StackPanel>
+                                    <Grid MinHeight="48"
+                                          Padding="16,0"
+                                          ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="20" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="&#xE74F;"
+                                                  FontSize="16"
+                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                  HorizontalAlignment="Center"
+                                                  VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1"
+                                                   x:Uid="Messages_GroupMute"
+                                                   Style="{StaticResource BodyTextBlockStyle}"
+                                                   VerticalAlignment="Center"
+                                                   TextWrapping="NoWrap"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   MaxLines="1" />
+                                        <ToggleSwitch Grid.Column="2"
+                                                      MinWidth="0"
+                                                      OnContent=""
+                                                      OffContent=""
+                                                      AutomationProperties.Name="消息免打扰"
+                                                      VerticalAlignment="Center"
+                                                      IsOn="{x:Bind Messages.ChatGroupMuted, Mode=OneWay}"
+                                                      Toggled="OnGroupMuteToggled" />
+                                    </Grid>
+                                    <Border Style="{StaticResource GroupSettingsSeparatorStyle}" />
+                                    <Grid MinHeight="48"
+                                          Padding="16,0"
+                                          ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="20" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="&#xE718;"
+                                                  FontSize="16"
+                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                  HorizontalAlignment="Center"
+                                                  VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1"
+                                                   x:Uid="Messages_GroupPin"
+                                                   Style="{StaticResource BodyTextBlockStyle}"
+                                                   VerticalAlignment="Center"
+                                                   TextWrapping="NoWrap"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   MaxLines="1" />
+                                        <ToggleSwitch Grid.Column="2"
+                                                      MinWidth="0"
+                                                      OnContent=""
+                                                      OffContent=""
+                                                      AutomationProperties.Name="置顶聊天"
+                                                      VerticalAlignment="Center"
+                                                      IsOn="{x:Bind Messages.ChatGroupPinned, Mode=OneWay}"
+                                                      Toggled="OnGroupPinToggled" />
+                                    </Grid>
+                                    </StackPanel>
+                                </Border>
+    
+                                <!-- 分享自动保存：按当前会话记在两份清单里，与单聊「更多」页同源；
+                                     设置 → 消息页的聊天选择列表维护清单，并统一维护画质与保存位置。 -->
+                                <Border Style="{StaticResource GroupSettingsCardStyle}"
+                                        Padding="0,4">
+                                    <StackPanel>
+                                        <Grid MinHeight="48"
+                                              Padding="16,0"
+                                              ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="20" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon Glyph="&#xE896;"
+                                                      FontSize="16"
+                                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                      HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1"
+                                                       x:Uid="Messages_AutoSaveIncoming"
+                                                       Style="{StaticResource BodyTextBlockStyle}"
+                                                       VerticalAlignment="Center"
+                                                       TextWrapping="NoWrap"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       MaxLines="1" />
+                                            <ToggleSwitch Grid.Column="2"
+                                                          MinWidth="0"
+                                                          OnContent=""
+                                                          OffContent=""
+                                                          AutomationProperties.Name="保存收到的分享"
+                                                          VerticalAlignment="Center"
+                                                          IsOn="{x:Bind Messages.ChatShareAutoSaveIncoming, Mode=TwoWay}" />
+                                        </Grid>
+                                        <Border Style="{StaticResource GroupSettingsSeparatorStyle}" />
+                                        <Grid MinHeight="48"
+                                              Padding="16,0"
+                                              ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="20" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon Glyph="&#xE898;"
+                                                      FontSize="16"
+                                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                      HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1"
+                                                       x:Uid="Messages_AutoSaveOutgoing"
+                                                       Style="{StaticResource BodyTextBlockStyle}"
+                                                       VerticalAlignment="Center"
+                                                       TextWrapping="NoWrap"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       MaxLines="1" />
+                                            <ToggleSwitch Grid.Column="2"
+                                                          MinWidth="0"
+                                                          OnContent=""
+                                                          OffContent=""
+                                                          AutomationProperties.Name="保存发出的分享"
+                                                          VerticalAlignment="Center"
+                                                          IsOn="{x:Bind Messages.ChatShareAutoSaveOutgoing, Mode=TwoWay}" />
+                                        </Grid>
+                                        <Border Style="{StaticResource GroupSettingsSeparatorStyle}" />
+                                        <Button Style="{StaticResource GroupSettingsRowButtonStyle}"
+                                                x:Uid="Messages_AutoSaveSettingsButton"
+                                                Click="OnGroupAutoSaveSettingsClick">
+                                            <Grid ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="20" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <FontIcon Glyph="&#xE713;"
+                                                          FontSize="16"
+                                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                          HorizontalAlignment="Center"
+                                                          VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1"
+                                                           x:Uid="Messages_AutoSaveSettingsEntry"
+                                                           Style="{StaticResource BodyTextBlockStyle}"
+                                                           VerticalAlignment="Center"
+                                                           TextWrapping="NoWrap"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           MaxLines="1" />
+                                                <FontIcon Grid.Column="2"
+                                                          Glyph="&#xE76C;"
+                                                          FontSize="12"
+                                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                          VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- 群管理：动作行也是同一套图标/标题/箭头网格，整行可点。 -->
+                                <Border Style="{StaticResource GroupSettingsCardStyle}"
+                                    Padding="0,4">
+                                    <StackPanel>
+                                    <Button Style="{StaticResource GroupSettingsRowButtonStyle}"
+                                        Click="OnGroupReportClick">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="20" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon Glyph="&#xE7BA;"
+                                                      FontSize="16"
+                                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                      HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1"
+                                                       x:Uid="Messages_GroupReport"
+                                                       Style="{StaticResource BodyTextBlockStyle}"
+                                                       VerticalAlignment="Center"
+                                                       TextWrapping="NoWrap"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       MaxLines="1" />
+                                            <FontIcon Grid.Column="2"
+                                                      Glyph="&#xE76C;"
+                                                      FontSize="12"
+                                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                      VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Button>
+                                    <Border Style="{StaticResource GroupSettingsSeparatorStyle}" />
+                                    <Button Style="{StaticResource GroupSettingsRowButtonStyle}"
+                                        Click="OnGroupLeaveClick">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="20" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon Glyph="&#xE8BB;"
+                                                      FontSize="16"
+                                                      Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                      HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1"
+                                                       x:Uid="Messages_GroupLeave"
+                                                       Style="{StaticResource BodyTextBlockStyle}"
+                                                       Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                       VerticalAlignment="Center"
+                                                       TextWrapping="NoWrap"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       MaxLines="1" />
+                                            <FontIcon Grid.Column="2"
+                                                      Glyph="&#xE76C;"
+                                                      FontSize="12"
+                                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                      VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Button>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal"
+                                        Spacing="8"
+                                        Margin="4,0,0,0"
+                                        Visibility="{x:Bind Messages.GroupSettingsStatusVisibility, Mode=OneWay}">
+                                <ProgressRing Width="14"
+                                              Height="14"
+                                              IsActive="{x:Bind Messages.GroupSettingsBusy, Mode=OneWay}"
+                                              Visibility="{x:Bind Messages.GroupSettingsBusyVisibility, Mode=OneWay}" />
+                                <TextBlock Text="{x:Bind Messages.GroupSettingsStatus, Mode=OneWay}"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+    
+                <!-- 群成员二级页：先不做群主置顶，所有成员交给一个分组 ListView。
+                     与群信息页同口径保持透明，避免每进一层多叠一道深色底。 -->
+                <Grid x:Name="GroupMemberListPage"
+                      Visibility="Collapsed"
+                      Background="Transparent">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+    
+                    <Border BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="0,0,0,1">
+                        <Grid Height="48"
+                              Padding="12,0"
+                              ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Button Style="{StaticResource SubtleButtonStyle}"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    VerticalAlignment="Center"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    ToolTipService.ToolTip="返回群聊信息"
+                                    Click="OnGroupMemberListBackClick">
+                                <FontIcon FontSize="14"
+                                          Glyph="&#xE72B;" />
+                            </Button>
+                            <TextBlock Grid.Column="1"
+                                       x:Uid="Messages_GroupMembersTitle"
+                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2"
+                                       Text="{x:Bind Messages.ChatGroupMemberCountText, Mode=OneWay}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+    
+                    <Grid Grid.Row="1">
+                        <ListView x:Name="GroupMemberList"
+                                  ItemsSource="{x:Bind GroupMemberCVS.View, Mode=OneWay}"
+                                  ItemTemplate="{StaticResource GroupMemberListItemTemplate}"
+                                  SelectionMode="None"
+                                  IsItemClickEnabled="True"
+                                  ItemClick="OnGroupMemberItemClick"
+                                  ToolTipService.ToolTip="点击成员进个人主页"
+                                  Padding="0,4,0,12">
+                            <ListView.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <ItemsStackPanel AreStickyGroupHeadersEnabled="True" />
+                                </ItemsPanelTemplate>
+                            </ListView.ItemsPanel>
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="MinHeight" Value="0" />
+                                    <Setter Property="IsTabStop" Value="False" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.GroupStyle>
+                                <GroupStyle HeaderTemplate="{StaticResource GroupMemberGroupHeaderTemplate}">
+                                    <GroupStyle.HeaderContainerStyle>
+                                        <Style TargetType="ListViewHeaderItem">
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            <Setter Property="Padding" Value="0" />
+                                            <Setter Property="MinHeight" Value="0" />
+                                            <Setter Property="IsTabStop" Value="False" />
+                                        </Style>
+                                    </GroupStyle.HeaderContainerStyle>
+                                </GroupStyle>
+                            </ListView.GroupStyle>
+                        </ListView>
+                        <StackPanel HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Spacing="8"
+                                    Visibility="{x:Bind Messages.GroupMembersLoadingVisibility, Mode=OneWay}">
+                            <ProgressRing Width="20"
+                                          Height="20"
+                                          IsActive="{x:Bind Messages.GroupMembersLoadingActive, Mode=OneWay}" />
+                            <TextBlock Text="正在读取群成员…"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                        <TextBlock Text="{x:Bind Messages.GroupMembersStatus, Mode=OneWay}"
+                                   Visibility="{x:Bind Messages.GroupMembersStatusVisibility, Mode=OneWay}"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   MaxWidth="280"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                        <TextBlock x:Uid="Messages_GroupMemberListEmpty"
+                                   Visibility="{x:Bind Messages.GroupMemberListEmptyVisibility, Mode=OneWay}"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   MaxWidth="280"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </Grid>
+                </Grid>
+    
+                <!-- 群信息与群成员列表复用现成的两块 Grid，只在二者之间加系统 Slide 转场；
+                     历史记录仍走下面自己的 RightPaneFrame，两套返回栈互不串联。 -->
+                <Frame x:Name="GroupPaneFrame"
+                       Visibility="Collapsed"
+                       Background="Transparent"
+                       HorizontalContentAlignment="Stretch"
+                       VerticalContentAlignment="Stretch" />
+
+                <!-- 聊天列表右缘分隔线：两栏模式列表与聊天区之间那道 1px，不抢指针。 -->
+                <!-- 会话内历史搜索页：与群信息/群成员同在这一扇 Pane，用 Frame 切页；
+                     Page 声明 NavigationCacheMode=Required，实例常驻不重建。 -->
+                <Frame x:Name="RightPaneFrame"
+                       Visibility="Collapsed"
+                       Background="Transparent" />
+
+                <Border Grid.Column="1"
+                        Width="1"
+                        HorizontalAlignment="Left"
+                        Background="{ThemeResource CardStrokeColorDefaultBrush}"
+                        IsHitTestVisible="False"
+                        Visibility="{x:Bind IsDetached, Mode=OneWay, Converter={StaticResource InverseVisibility}}" />
+    
+              </Grid>
+            </SplitView.Pane>
+        </SplitView>
+    </Border>
+</UserControl>
