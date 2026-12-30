@@ -39,10 +39,10 @@ public sealed partial class PassportLoginViewModel : ObservableObject
     private static string Env(string name) => Environment.GetEnvironmentVariable(name) ?? "";
     private static bool Args(string arg) => Environment.GetCommandLineArgs().Any(a => a == arg);
 
-    internal void Attach(MintJar jar)
+    internal void Attach(MintJar jar, IVisibleLoginHost? visible = null)
     {
 #if !HAS_UNO
-        _services = new HostLoginServices(jar, _ui);
+        _services = new HostLoginServices(jar, _ui, visible);
 #endif
         HookFlow();
     }

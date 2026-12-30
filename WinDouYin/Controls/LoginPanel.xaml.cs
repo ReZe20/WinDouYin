@@ -20,7 +20,7 @@ namespace WinDouYin.Controls;
 /// 这里只做四件事：把隐藏 WebView2 的宿主交给 MintJar、把状态话铺上屏、按需挂/停官方登录框、
 /// 分得清"重新登录"和"再加一个号"；换阶段时再给面板做尺寸和进场的过渡动画。
 /// </summary>
-public sealed partial class LoginPanel : UserControl
+public sealed partial class LoginPanel : UserControl, IVisibleLoginHost
 {
     public SettingsViewModel ViewModel { get; } = ((App)Application.Current).ViewModel;
 
@@ -49,7 +49,7 @@ public sealed partial class LoginPanel : UserControl
     {
         InitializeComponent();
         _mintJar = new MintJar(MintHost);
-        Passport.Attach(_mintJar);
+        Passport.Attach(_mintJar, this);
         Passport.SessionReady += OnPassportSessionReady;
         Passport.WebFallbackRequested += OnWebFallbackRequested;
         Passport.PropertyChanged += OnPassportPropertyChanged;
@@ -103,6 +103,10 @@ public sealed partial class LoginPanel : UserControl
     /// </summary>
     public void Restart()
     {
+        // 同一时刻可能有多枚 LoginPanel（主窗浮层 / 向导内嵌）：谁被打开就把平台服务重新绑到它身上，
+        // 这样插件的可见登录框与隐藏铸罐页都落在当前这块面板里。
+        Passport.Attach(_mintJar, this);
+
         // UI 验收专用：--login-mock-face / WINDOUYIN_LOGIN_MOCK=face 停在手机刷脸二维码页；
         // --login-mock-verify / WINDOUYIN_LOGIN_MOCK=verify 停在三种验证方式选择页，
         // --login-mock-upsms / WINDOUYIN_LOGIN_MOCK=upsms 停在上行短信说明页，
@@ -191,19 +195,10 @@ public sealed partial class LoginPanel : UserControl
             view.FitTo(_fitW, _fitH);
         }
 
-        // 登录态不能被"面板又打开了"这件事重启掉（Loaded 会跟着面板开合反复响）；加号那一趟除外。
+#if HAS_UNO
+        // Skia 档不走插件的可见页原语（那边没有 WebView2 内核），登录仍由本档 LoginWebView 的本机采集链自己跑
         view.ShouldAutoStart = () => _addingAccount || !ViewModel.LoginVM.IsLoggedIn;
-        view.SessionLanded += OnSessionLanded;
-        view.Failed += msg => Passport.SetExternalNote("登录框起不来：" + msg);
-        view.StatusChanged += note => Passport.SetExternalNote(note switch
-        {
-            _ when note.StartsWith("isolated", StringComparison.Ordinal) => "已裁出登录框 " + note.Split(' ')[1],
-            _ when note.StartsWith("verify", StringComparison.Ordinal) => "需要二次验证：请按手机上的提示完成（这一步要再扫一次码）",
-            _ when note.StartsWith("pass", StringComparison.Ordinal) => "交给官方验证流程了：按它的提示继续完成即可",
-            _ when note.StartsWith("no-modal", StringComparison.Ordinal) => "页面里还没有登录框，正试着把它点开",
-            _ when note.Contains("err:", StringComparison.Ordinal) => "裁剪脚本出错：" + note,
-            _ => note,
-        });
+#endif
         WebHost.Children.Add(view);
         return view;
     }
@@ -215,8 +210,44 @@ public sealed partial class LoginPanel : UserControl
             $"网页登录请求 · panelLoaded={IsLoaded} · root={(XamlRoot is null ? "null" : "ok")}"
             + $" · block={WebFallbackBlock.ActualWidth:0}x{WebFallbackBlock.ActualHeight:0}");
         _web ??= CreateWeb();
+#if HAS_UNO
         _web.Restart();
+#endif
     }
+
+    // ── IVisibleLoginHost：宿主只把可见 WebView2 的原子动作转给登录框壳；编排在插件 ──
+
+    Task<HiddenPageResult> IVisibleLoginHost.ShowVisiblePageAsync(CancellationToken ct)
+    {
+        ShowWebFallbackHost(true);
+        _web ??= CreateWeb();
+        _web.ResetForRun();
+        return _web.EnsureStartedAsync(ct);
+    }
+
+    Task IVisibleLoginHost.CloseVisiblePageAsync()
+    {
+        ShowWebFallbackHost(false);
+        _web?.Stop();
+        return Task.CompletedTask;
+    }
+
+    Task IVisibleLoginHost.NavigateVisibleAsync(string url, CancellationToken ct) =>
+        _web is null ? Task.CompletedTask : _web.NavigateAsync(url, ct);
+
+    Task IVisibleLoginHost.AddVisibleInitScriptAsync(string script, CancellationToken ct) =>
+        _web is null ? Task.CompletedTask : _web.AddInitScriptAsync(script, ct);
+
+    Task<string> IVisibleLoginHost.ExecuteVisibleScriptAsync(string script, CancellationToken ct) =>
+        _web is null ? Task.FromResult("\"\"") : _web.ExecuteScriptAsync(script, ct);
+
+    Task<IReadOnlyList<SessionCookie>> IVisibleLoginHost.ReadVisibleCookiesAsync(string url, CancellationToken ct) =>
+        _web is null ? Task.FromResult<IReadOnlyList<SessionCookie>>([]) : _web.ReadCookiesAsync(url, ct);
+
+    Task IVisibleLoginHost.ClearVisibleCookiesAsync(CancellationToken ct) =>
+        _web is null ? Task.CompletedTask : _web.ClearCookiesAsync(ct);
+
+    void IVisibleLoginHost.SetVisibleOverlay(string hint, bool revealed) => _web?.SetOverlay(hint, revealed);
 
     private void ShowWebFallbackHost(bool show)
     {
@@ -545,24 +576,4 @@ public sealed partial class LoginPanel : UserControl
         Passport.ShowAdoptFailed(ViewModel.LoginVM.StatusText);
     }
 
-    /// <summary>官方登录框摸到 sessionid 之后走同一条落档路。</summary>
-    private async void OnSessionLanded(IReadOnlyList<SessionCookie> seeds)
-    {
-        bool ok;
-        try
-        {
-            ok = await ViewModel.LoginVM.AdoptSessionAsync(seeds);
-        }
-        catch (Exception ex)
-        {
-            Passport.SetExternalNote("登录落地失败：" + ex.Message);
-            return;
-        }
-
-        Passport.SetExternalNote(ViewModel.LoginVM.StatusText);
-        if (ok)
-        {
-            DismissRequested?.Invoke();
-        }
-    }
 }

@@ -12,16 +12,16 @@ internal sealed class HostLoginServices : ILoginHostServices
 {
     private readonly MintJar? _jar;
     private readonly DispatcherQueue? _ui;
-    private readonly Func<string, CancellationToken, Task<WebLoginResult>>? _webLogin;
+    private readonly IVisibleLoginHost? _visible;
 
     public HostLoginServices(
         MintJar? jar,
         DispatcherQueue? ui,
-        Func<string, CancellationToken, Task<WebLoginResult>>? webLogin = null)
+        IVisibleLoginHost? visible = null)
     {
         _jar = jar;
         _ui = ui;
-        _webLogin = webLogin;
+        _visible = visible;
     }
 
     public void Post(Action action)
@@ -66,14 +66,41 @@ internal sealed class HostLoginServices : ILoginHostServices
             ? Task.FromResult<HiddenBrowserRequest?>(null)
             : _jar.WaitForHiddenRequestAsync(urlContains, urlAlsoContains, timeout, ct);
 
-    public Task<WebLoginResult> RunWebLoginAsync(string url, CancellationToken ct = default)
+    public Task<HiddenPageResult> ShowVisiblePageAsync(CancellationToken ct = default) =>
+        _visible is null
+            ? Task.FromResult(new HiddenPageResult(false, "宿主没有提供可见登录框"))
+            : OnUiAsync(() => _visible.ShowVisiblePageAsync(ct));
+
+    public Task CloseVisiblePageAsync() =>
+        _visible is null ? Task.CompletedTask : OnUiAsync(() => _visible.CloseVisiblePageAsync());
+
+    public Task NavigateVisibleAsync(string url, CancellationToken ct = default) =>
+        _visible is null ? Task.CompletedTask : OnUiAsync(() => _visible.NavigateVisibleAsync(url, ct));
+
+    public Task AddVisibleInitScriptAsync(string script, CancellationToken ct = default) =>
+        _visible is null ? Task.CompletedTask : OnUiAsync(() => _visible.AddVisibleInitScriptAsync(script, ct));
+
+    public Task<string> ExecuteVisibleScriptAsync(string script, CancellationToken ct = default) =>
+        _visible is null
+            ? Task.FromResult("\"\"")
+            : OnUiAsync(() => _visible.ExecuteVisibleScriptAsync(script, ct));
+
+    public Task<IReadOnlyList<SessionCookie>> ReadVisibleCookiesAsync(string url, CancellationToken ct = default) =>
+        _visible is null
+            ? Task.FromResult<IReadOnlyList<SessionCookie>>([])
+            : OnUiAsync(() => _visible.ReadVisibleCookiesAsync(url, ct));
+
+    public Task ClearVisibleCookiesAsync(CancellationToken ct = default) =>
+        _visible is null ? Task.CompletedTask : OnUiAsync(() => _visible.ClearVisibleCookiesAsync(ct));
+
+    public Task SetVisibleOverlayAsync(string hint, bool revealed, CancellationToken ct = default)
     {
-        if (_webLogin is null)
+        if (_visible is not null)
         {
-            return Task.FromResult(new WebLoginResult(false, "宿主没有提供网页登录容器", []));
+            Post(() => _visible.SetVisibleOverlay(hint, revealed));
         }
 
-        return _webLogin(url, ct);
+        return Task.CompletedTask;
     }
 
     /// <summary>隐藏页/内核必须在 UI 线程上碰；插件可能从后台线程调过来，这里统一切过去。</summary>

@@ -290,7 +290,6 @@ internal sealed class LoginHelperServer : IAsyncDisposable
                 "page.clear" => await PageClearCookiesAsync().ConfigureAwait(false),
                 "page.setCookies" => await PageAddCookiesAsync(root).ConfigureAwait(false),
                 "page.request" => await PageWaitRequestAsync(root).ConfigureAwait(false),
-                "weblogin" => new WebLoginResult(false, "无界面登录助手暂不支持网页登录，请用扫码登录或打开桌面端", []),
                 _ => throw new InvalidOperationException("未知的登录助手操作：" + op),
             };
             string json = JsonSerializer.Serialize(result, result?.GetType() ?? typeof(object), JsonOptions);

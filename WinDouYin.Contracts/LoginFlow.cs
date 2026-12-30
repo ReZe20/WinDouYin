@@ -190,17 +190,11 @@ public sealed record HiddenBrowserRequest(
 /// <summary>开隐藏铸罐页的结果（起不来时 Note 带原因）。</summary>
 public sealed record HiddenPageResult(bool Ok, string Note);
 
-/// <summary>宿主可见 WebView2 兜底登录的结果。</summary>
-public sealed record WebLoginResult(
-    bool Ok,
-    string? Error,
-    IReadOnlyList<SessionCookie> Cookies,
-    string? UserAgent = null);
-
 /// <summary>
 /// 宿主平台服务：插件实现 <see cref="ILoginFlow"/> 时由宿主注入。
-/// 只暴露平台原子能力（调度、隐藏 WebView2 页的开/关/导航/脚本/cookie/等一发请求、可见 WebView2 兜底登录），
-/// 不含任何业务登录逻辑——铸罐怎么编排、什么算合格、要不要重铸、多久内可沿用、登录证书头与 guard 采集全归插件。
+/// 只暴露平台原子能力（调度、隐藏/可见 WebView2 页的开关/导航/脚本/cookie/等请求/等待层文案），
+/// 不含任何业务登录逻辑——铸罐与可见网页登录怎么编排、走哪页、注入什么脚本、什么算登录成功、
+/// 登录证书头与 guard 采集全归插件。
 /// </summary>
 public interface ILoginHostServices
 {
@@ -239,8 +233,32 @@ public interface ILoginHostServices
     Task<HiddenBrowserRequest?> WaitForHiddenRequestAsync(
         string urlContains, string urlAlsoContains, TimeSpan timeout, CancellationToken ct = default);
 
-    /// <summary>让宿主弹出可见 WebView2 走官方网页登录，返回抓到的会话 cookie。</summary>
-    Task<WebLoginResult> RunWebLoginAsync(string url, CancellationToken ct = default);
+    /// <summary>
+    /// 把可见 WebView2 登录框挂出来并确保内核就绪（每次调用重置等待层；不清 cookie、不导航——
+    /// 那些是登录策略，由插件接着调下面的原子动作自己编排）。起不来时回 <see cref="HiddenPageResult.Ok"/> = false。
+    /// </summary>
+    Task<HiddenPageResult> ShowVisiblePageAsync(CancellationToken ct = default);
+
+    /// <summary>收起可见登录框（停止它继续露在面板上；页面内核留待下次复用或由宿主回收）。</summary>
+    Task CloseVisiblePageAsync();
+
+    /// <summary>让可见页导航到指定地址（不等加载完成，等什么由插件自己轮询/执行脚本）。</summary>
+    Task NavigateVisibleAsync(string url, CancellationToken ct = default);
+
+    /// <summary>给可见页注册文档创建时注入的初始化脚本（同一内核重复注册同一段会被宿主去重）。</summary>
+    Task AddVisibleInitScriptAsync(string script, CancellationToken ct = default);
+
+    /// <summary>在可见页里执行脚本，返回 WebView2 ExecuteScriptAsync 的原始 JSON 字符串。</summary>
+    Task<string> ExecuteVisibleScriptAsync(string script, CancellationToken ct = default);
+
+    /// <summary>读可见页里给定 URL 范围内的 cookie。</summary>
+    Task<IReadOnlyList<SessionCookie>> ReadVisibleCookiesAsync(string url, CancellationToken ct = default);
+
+    /// <summary>清空可见页整罐 cookie（每次开登录框从匿名起步；失败不拦整趟）。</summary>
+    Task ClearVisibleCookiesAsync(CancellationToken ct = default);
+
+    /// <summary>设置可见页的等待层：<paramref name="hint"/> 非空时同时换文案；<paramref name="revealed"/> = true 掀起等待层露出页面。</summary>
+    Task SetVisibleOverlayAsync(string hint, bool revealed, CancellationToken ct = default);
 }
 
 /// <summary>插件登录流程需要宿主注入平台服务时的可选接口（不实现则宿主无法提供铸罐/网页兜底）。</summary>
