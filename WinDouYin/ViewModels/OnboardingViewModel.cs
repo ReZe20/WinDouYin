@@ -1,9 +1,12 @@
 ﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using WinDouYin.Contracts;
+using WinDouYin.Controls;
 using WinDouYin.Models;
 
 namespace WinDouYin.ViewModels;
@@ -60,6 +63,13 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
     private bool _loginBusy;
     private bool _suppressAvatarCache;
     private readonly Dictionary<string, ImageSource?> _avatarCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly DispatcherQueue? _ui = DispatcherQueue.GetForCurrentThread();
+
+    /// <summary>非当前生效插件的账号清单缓存（按插件 id；从各自 plugins-data 目录只读探回来）。</summary>
+    private readonly Dictionary<string, IReadOnlyList<LoginAccountInfo>> _inactiveAccounts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _inactiveAccountsStamp = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _inactiveAccountsProbing = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _inactiveAvatarUrl = new(StringComparer.OrdinalIgnoreCase);
 
     public OnboardingViewModel(SettingsViewModel owner, OnboardingStep startStep = OnboardingStep.Backend, bool backendOnly = false)
     {
@@ -582,6 +592,9 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
 
             await _login.SignOutAsync();
             _avatarCache.Remove(pluginId);
+            _inactiveAccounts.Remove(pluginId);
+            _inactiveAccountsStamp.Remove(pluginId);
+            _inactiveAvatarUrl.Remove(pluginId);
             _loginRequested = false;
             SetLoginExpanded(null);
             OnPropertyChanged(nameof(LoginFlowActive));
@@ -670,20 +683,211 @@ public sealed class OnboardingViewModel : ObservableObject, IDisposable
             item.Name = choice.Name;
             item.IconSource = choice.IconSource;
             item.HasIcon = choice.HasIcon;
-            item.IsActive = string.Equals(choice.Id, activeId, StringComparison.OrdinalIgnoreCase);
-            item.IsLoggedIn = item.IsActive ? _login.IsLoggedIn : _avatarCache.ContainsKey(choice.Id);
-            item.Avatar = _avatarCache.TryGetValue(choice.Id, out ImageSource? avatar) ? avatar : null;
-            item.Nickname = item.IsActive ? _login.Nickname : "";
-            item.Accounts.Clear();
-            if (item.IsActive)
+            bool isActive = string.Equals(choice.Id, activeId, StringComparison.OrdinalIgnoreCase);
+            item.IsActive = isActive;
+            if (isActive)
             {
+                _inactiveAccountsProbing.Remove(choice.Id);
+                _inactiveAccountsStamp.Remove(choice.Id);
+                _inactiveAvatarUrl.Remove(choice.Id);
+                item.IsLoggedIn = _login.IsLoggedIn;
+                item.Avatar = _avatarCache.TryGetValue(choice.Id, out ImageSource? avatar) ? avatar : null;
+                item.Nickname = _login.Nickname.Length > 0
+                    ? _login.Nickname
+                    : _login.Accounts.FirstOrDefault(static a => a.IsCurrent)?.Nickname ?? string.Empty;
+                item.Accounts.Clear();
                 foreach (AccountRowViewModel row in _login.Accounts)
                 {
                     item.Accounts.Add(row);
                 }
             }
+            else
+            {
+                // 非生效插件：从它自己的 plugin-data 目录只读探账号清单（独立上下文里问插件，不切当前插件、不联网）
+                EnsureInactiveAccountsProbed(choice.Id);
+                IReadOnlyList<LoginAccountInfo> accounts =
+                    _inactiveAccounts.TryGetValue(choice.Id, out IReadOnlyList<LoginAccountInfo>? known)
+                        ? known
+                        : [];
+                item.IsLoggedIn = accounts.Count > 0 || _avatarCache.ContainsKey(choice.Id);
+                item.Avatar = _avatarCache.TryGetValue(choice.Id, out ImageSource? cachedAvatar) ? cachedAvatar : null;
+                LoginAccountInfo? current = accounts.FirstOrDefault(static a => a.IsCurrent) ?? accounts.FirstOrDefault();
+                item.Nickname = current?.DisplayName ?? string.Empty;
+                item.Accounts.Clear();
+                foreach (LoginAccountInfo account in accounts)
+                {
+                    var row = new AccountRowViewModel(account.Id, account.DisplayName, account.AvatarUrl, account.IsCurrent);
+                    item.Accounts.Add(row);
+                    LoadAccountRowAvatar(row);
+                }
+
+                if (current is not null && current.AvatarUrl.Length > 0)
+                {
+                    LoadInactivePluginAvatar(item, current.AvatarUrl, current.Id);
+                }
+            }
 
             item.NotifyAccountsChanged();
+        }
+    }
+
+    private static string AccountsStampOf(string pluginId)
+    {
+        try
+        {
+            string path = Path.Combine(WinDouYin.PluginHost.PluginDataRoot(pluginId), "accounts.json");
+            return File.Exists(path) ? File.GetLastWriteTimeUtc(path).Ticks.ToString() : "0";
+        }
+        catch
+        {
+            return "0";
+        }
+    }
+
+    private void EnsureInactiveAccountsProbed(string pluginId)
+    {
+        if (_inactiveAccountsProbing.Contains(pluginId))
+        {
+            return;
+        }
+
+        string stamp = AccountsStampOf(pluginId);
+        if (_inactiveAccountsStamp.TryGetValue(pluginId, out string? known) && known == stamp)
+        {
+            return;
+        }
+
+        _inactiveAccountsProbing.Add(pluginId);
+        _ = ProbeInactiveAccountsAsync(pluginId, stamp);
+    }
+
+    private async Task ProbeInactiveAccountsAsync(string pluginId, string stamp)
+    {
+        IReadOnlyList<LoginAccountInfo> accounts;
+        try
+        {
+            accounts = await WinDouYin.PluginHost.ProbePluginAccountsAsync(pluginId).ConfigureAwait(false);
+        }
+        catch
+        {
+            accounts = [];
+        }
+
+        void Apply()
+        {
+            _inactiveAccountsProbing.Remove(pluginId);
+            if (_disposed)
+            {
+                return;
+            }
+
+            _inactiveAccounts[pluginId] = accounts;
+            _inactiveAccountsStamp[pluginId] = stamp;
+            RefreshLoginPlugins();
+        }
+
+        if (_ui is null || _ui.HasThreadAccess)
+        {
+            Apply();
+        }
+        else
+        {
+            _ui.TryEnqueue(Apply);
+        }
+    }
+
+    private void LoadAccountRowAvatar(AccountRowViewModel row)
+    {
+        if (row.AvatarUrl.Length == 0)
+        {
+            return;
+        }
+
+        _ = LoadAccountRowAvatarAsync(row);
+    }
+
+    private async Task LoadAccountRowAvatarAsync(AccountRowViewModel row)
+    {
+        try
+        {
+            ImageSource? source = await BlurCover.LoadAvatarAsync(row.AvatarUrl, row.Uid).ConfigureAwait(false);
+            if (source is null)
+            {
+                return;
+            }
+
+            void Apply()
+            {
+                if (row.Avatar is null)
+                {
+                    row.Avatar = source;
+                }
+            }
+
+            if (_ui is null || _ui.HasThreadAccess)
+            {
+                Apply();
+            }
+            else
+            {
+                _ui.TryEnqueue(Apply);
+            }
+        }
+        catch
+        {
+            // 头像取不到就画人形字形，不影响账号列表
+        }
+    }
+
+    private void LoadInactivePluginAvatar(LoginPluginItem item, string avatarUrl, string uid)
+    {
+        if (_inactiveAvatarUrl.TryGetValue(item.Id, out string? loaded) && loaded == avatarUrl)
+        {
+            return;
+        }
+
+        _inactiveAvatarUrl[item.Id] = avatarUrl;
+        _ = LoadInactivePluginAvatarAsync(item, avatarUrl, uid);
+    }
+
+    private async Task LoadInactivePluginAvatarAsync(LoginPluginItem item, string avatarUrl, string uid)
+    {
+        try
+        {
+            ImageSource? source = await BlurCover.LoadAvatarAsync(avatarUrl, uid).ConfigureAwait(false);
+            if (source is null)
+            {
+                return;
+            }
+
+            void Apply()
+            {
+                if (_disposed || !LoginPlugins.Contains(item))
+                {
+                    return;
+                }
+
+                if (!_inactiveAvatarUrl.TryGetValue(item.Id, out string? now) || now != avatarUrl)
+                {
+                    return;
+                }
+
+                _avatarCache[item.Id] = source;
+                item.Avatar = source;
+            }
+
+            if (_ui is null || _ui.HasThreadAccess)
+            {
+                Apply();
+            }
+            else
+            {
+                _ui.TryEnqueue(Apply);
+            }
+        }
+        catch
+        {
+            // 同上
         }
     }
 

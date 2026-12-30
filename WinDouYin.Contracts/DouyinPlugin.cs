@@ -54,3 +54,15 @@ public interface IBackendLifecycle
 {
     Task ShutdownAsync();
 }
+
+/// <summary>
+/// 可选能力：只读报出这份插件自己的数据目录里已经登过的账号摘要（简介/昵称/头像 URL/当前号）。
+/// 向导「登录账号」页要给<b>非当前生效插件</b>也列出账号（切走以后仍能看见它登过谁）。
+/// 宿主在独立可回收加载上下文里构造插件入口后直接调它：不 CreateFeed、不切当前生效插件、
+/// 不改宿主数据根、不发网络请求；插件内部自己把 Core 数据根摆到 <paramref name="dataRoot"/> 再读档案。
+/// 不实现就不列（只显示缓存头像/未登录），新增可选能力不动 <see cref="DouyinPluginContract.Version"/>。
+/// </summary>
+public interface IPluginAccountCatalog
+{
+    Task<IReadOnlyList<LoginAccountInfo>> ReadAccountsAsync(string dataRoot, CancellationToken ct = default);
+}

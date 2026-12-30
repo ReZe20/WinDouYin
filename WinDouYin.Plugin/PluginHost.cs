@@ -357,6 +357,93 @@ public static class PluginHost
     }
 
     /// <summary>
+    /// 只读探一枚插件的账号摘要（向导里列「非当前生效插件」的账号清单用）。
+    /// 在独立可回收加载上下文里加载该插件程序集（不共享 Core，不碰宿主数据根），只构造入口、读 Info 校验，
+    /// 再调可选能力 <see cref="IPluginAccountCatalog"/>；不 CreateFeed、不切换当前插件、不联网。
+    /// 插件没实现该能力 / 加载失败 / 目录不存在都回空表（向导仍可显示缓存头像/未登录）。
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "只在 JIT 构建里走到反射加载；Native AOT 下探不到账号就回空表")]
+    [UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "只在 JIT 构建里走到动态代码；Native AOT 下探不到账号就回空表")]
+    public static async Task<IReadOnlyList<LoginAccountInfo>> ProbePluginAccountsAsync(
+        string pluginId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(pluginId))
+        {
+            return [];
+        }
+
+        try
+        {
+            var (plugins, _) = ScanPlugins();
+            ScannedPlugin? hit = plugins.FirstOrDefault(
+                p => string.Equals(p.Manifest.Id, pluginId, StringComparison.OrdinalIgnoreCase));
+            if (hit is null)
+            {
+                return [];
+            }
+
+            string dataRoot = PluginDataRoot(hit.Manifest.Id);
+            if (!Directory.Exists(dataRoot))
+            {
+                return [];
+            }
+
+            string assemblyPath = Path.Combine(hit.Dir, hit.Manifest.Assembly);
+            if (!File.Exists(assemblyPath))
+            {
+                return [];
+            }
+
+            var loadContext = new PluginLoadContext(hit.Dir, shareCore: false);
+            try
+            {
+                Assembly assembly = loadContext.LoadFromAssemblyPath(assemblyPath);
+                Type? entryType = assembly.GetType(hit.Manifest.EntryType, throwOnError: false);
+                if (entryType is null
+                    || !entryType.IsPublic
+                    || entryType.IsAbstract
+                    || !typeof(IDouyinPlugin).IsAssignableFrom(entryType))
+                {
+                    return [];
+                }
+
+                if (Activator.CreateInstance(entryType) is not IDouyinPlugin plugin)
+                {
+                    return [];
+                }
+
+                DouyinPluginInfo info = plugin.Info;
+                if (info is null
+                    || info.ContractVersion != DouyinPluginContract.Version
+                    || !string.Equals(info.Id, hit.Manifest.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    return [];
+                }
+
+                if (plugin is not IPluginAccountCatalog catalog)
+                {
+                    return [];
+                }
+
+                IReadOnlyList<LoginAccountInfo> accounts =
+                    await catalog.ReadAccountsAsync(dataRoot, ct).ConfigureAwait(false);
+                return accounts ?? [];
+            }
+            finally
+            {
+                loadContext.Unload();
+            }
+        }
+        catch
+        {
+            // 探不到就按「没账号」处理，不能把向导页带塌
+            return [];
+        }
+    }
+
+    /// <summary>
     /// 启动时的首次挂载：按扫描顺序找第一个能加载的后端插件。返回 null 时 <see cref="Status"/> 里写着
     /// 为什么（未找到/加载失败/AOT 不支持）；由 <see cref="DouyinBoot.Attach"/> 回退 <see cref="StubFeed"/>。
     /// </summary>
