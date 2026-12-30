@@ -102,18 +102,33 @@ internal sealed class LoginHelperServer : IAsyncDisposable
             // 正常退出
         }
 
-        // 空闲退出：关掉隐藏窗口并结束消息循环，别把 --login-helper 进程留在后台
+        // 空闲退出：关掉隐藏窗口并结束消息循环，别把 --login-helper 进程留在后台。
+        // 上面那发 Delay 带 ConfigureAwait(false)，续体在线程池上，不是 UI 线程：
+        // window.Close()/Application.Exit() 必须在窗口自己的 DispatcherQueue 上跑，
+        // 否则 Exit 不会结束消息循环，进程（和它的 WebView2）会残留。
         await server.DisposeAsync().ConfigureAwait(false);
-        try
+        void Shutdown()
         {
-            window.Close();
-        }
-        catch
-        {
-            // 关窗失败就直接退
+            try
+            {
+                window.Close();
+            }
+            catch
+            {
+                // 关窗失败就直接退
+            }
+
+            Microsoft.UI.Xaml.Application.Current?.Exit();
         }
 
-        Microsoft.UI.Xaml.Application.Current?.Exit();
+        if (window.DispatcherQueue.HasThreadAccess)
+        {
+            Shutdown();
+        }
+        else
+        {
+            window.DispatcherQueue.TryEnqueue(Shutdown);
+        }
     }
 
     private async Task<bool> StartAsync()
