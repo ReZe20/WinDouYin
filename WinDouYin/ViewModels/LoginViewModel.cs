@@ -101,14 +101,7 @@ public sealed partial class LoginViewModel : ObservableObject
             if (Avatar is null && current.AvatarUrl.Length > 0)
             {
                 string url = current.AvatarUrl;
-                await RunOnUiAsync(async () =>
-                {
-                    ImageSource? source = await BlurCover.LoadAvatarAsync(url);
-                    if (source is not null)
-                    {
-                        Avatar = source;
-                    }
-                });
+                await RunOnUiAsync(() => LoadMainAvatarAsync(url));
             }
         }
 
@@ -319,21 +312,15 @@ public sealed partial class LoginViewModel : ObservableObject
             if (self.AvatarUrl.Length > 0)
             {
                 string url = self.AvatarUrl;
-                await RunOnUiAsync(async () =>
-                {
-                    ImageSource? source = await BlurCover.LoadAvatarAsync(url);
-                    if (source is not null)
-                    {
-                        Avatar = source;
-                    }
-                });
+                await RunOnUiAsync(() => LoadMainAvatarAsync(url));
             }
 
             RefreshAccounts();
         }
-        catch
+        catch (Exception ex)
         {
-            // 身份问不到就算了
+            // 身份问不到就算了，但留一行取证：头像/昵称全靠这一发
+            App.Log("资料刷新失败 · " + ex.GetType().Name + ": " + ex.Message);
         }
     }
 
@@ -352,17 +339,33 @@ public sealed partial class LoginViewModel : ObservableObject
         if (IsLoggedIn && current is not null && current.AvatarUrl.Length > 0)
         {
             string url = current.AvatarUrl;
-            await RunOnUiAsync(async () =>
-            {
-                ImageSource? source = await BlurCover.LoadAvatarAsync(url);
-                if (source is not null)
-                {
-                    Avatar = source;
-                }
-            });
+            await RunOnUiAsync(() => LoadMainAvatarAsync(url));
         }
 
         RefreshAccounts();
+    }
+
+    /// <summary>
+    /// 取主头像（标题栏账号圆格 / 账号菜单头部那格）。取不到隔一小会儿再试：
+    /// 冷启动网络偶发抖动时别让头像整趟会话停在占位字形上（BlurCover 内部也自带几次重试）；
+    /// 这里外层再兜一层，最终取不到时 BlurCover 会把失败类型写进 startup.log。
+    /// </summary>
+    private async Task LoadMainAvatarAsync(string url)
+    {
+        for (int attempt = 1; attempt <= 2; attempt++)
+        {
+            ImageSource? source = await BlurCover.LoadAvatarAsync(url);
+            if (source is not null)
+            {
+                Avatar = source;
+                return;
+            }
+
+            if (attempt < 2)
+            {
+                await Task.Delay(1200);
+            }
+        }
     }
 
     private async Task LoadAccountAvatarsAsync(IReadOnlyList<AccountRowViewModel> rows)

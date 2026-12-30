@@ -25,6 +25,9 @@ internal static class BlurCover
     private const int BlurRadius = 6;
     private const int MaxEntries = 48;
 
+    /// <summary>取图最多试几趟：冷启动网络偶发抖动（对端 reset/TLS 断）不该让头像整趟会话停在占位字形上。</summary>
+    private const int FetchAttempts = 3;
+
     /// <summary>字节上限。封面/头像都很小（128 宽约 110KB），条目数才是真正的约束，字节只防意外。</summary>
     private const long MaxBytes = 12L * 1024 * 1024;
 
@@ -101,32 +104,42 @@ internal static class BlurCover
         Remember(key, quick, 0);
         return quick;
 #else
-        try
+        Exception? last = null;
+        for (int attempt = 1; attempt <= FetchAttempts; attempt++)
         {
-            SoftwareBitmap? bitmap = await Task.Run(() => FetchAsync(url, width, blur));
-            if (bitmap is null)
+            try
             {
-                System.Diagnostics.Debug.WriteLine("[BlurCover] 解码返回 null：" + url);
-                return null;
+                SoftwareBitmap? bitmap = await Task.Run(() => FetchAsync(url, width, blur));
+                if (bitmap is not null)
+                {
+                    var source = new SoftwareBitmapSource();
+                    await source.SetBitmapAsync(bitmap);
+                    // 这里绝不能 Dispose 掉 bitmap：SetBitmapAsync 没有"拷贝/不拷贝"两种重载，无法假定它把像素抄走了，
+                    // SoftwareBitmapSource 是把这张位图当图源留着，Image 每次重新挂上这个 source 都要回去读它一次。
+                    // 读到已 Close 的位图就是从 Microsoft.UI.Xaml.dll 里返回 RO_E_CLOSED(0x80000013)，
+                    // 再被裹成 0xC000027B 存根异常带走进程——而"重新挂上"恰恰只发生在缓存命中那一侧（往回切），
+                    // 首次挂载（往前切）时位图还在 SetBitmapAsync 刚上传的当口，所以表现为往回切必崩、往前切不崩。
+                    // 128 宽的位图约 110KB，跟着下面的缓存活到被淘汰为止。
+                    Remember(key, source, bitmap.PixelWidth * bitmap.PixelHeight * 4);
+                    return source;
+                }
+
+                last = null;
+            }
+            catch (Exception ex)
+            {
+                last = ex;
             }
 
-            var source = new SoftwareBitmapSource();
-            await source.SetBitmapAsync(bitmap);
-            // 这里绝不能 Dispose 掉 bitmap：SetBitmapAsync 没有"拷贝/不拷贝"两种重载，无法假定它把像素抄走了，
-            // SoftwareBitmapSource 是把这张位图当图源留着，Image 每次重新挂上这个 source 都要回去读它一次。
-            // 读到已 Close 的位图就是从 Microsoft.UI.Xaml.dll 里返回 RO_E_CLOSED(0x80000013)，
-            // 再被裹成 0xC000027B 存根异常带走进程——而"重新挂上"恰恰只发生在缓存命中那一侧（往回切），
-            // 首次挂载（往前切）时位图还在 SetBitmapAsync 刚上传的当口，所以表现为往回切必崩、往前切不崩。
-            // 128 宽的位图约 110KB，跟着下面的缓存活到被淘汰为止。
-            Remember(key, source, bitmap.PixelWidth * bitmap.PixelHeight * 4);
-            return source;
+            if (attempt < FetchAttempts)
+            {
+                await Task.Delay(400 * attempt);
+            }
         }
-        catch (Exception ex)
-        {
-            /* 封面拿不到不影响播放 */
-            System.Diagnostics.Debug.WriteLine("[BlurCover] 加载失败：" + ex.Message + " | " + url);
-            return null;
-        }
+
+        // 封面拿不到不影响播放；头像拿不到界面会露占位字形，这里留一行原因（只记域名与失败类型，签名 URL 不整条落盘）
+        App.Log($"取图失败 · {width}px · {HostOf(url)} · {last?.GetType().Name ?? "解码返回 null"}{(last is null ? "" : ": " + last.Message)} · 已试 {FetchAttempts} 次");
+        return null;
 #endif
     }
 
@@ -137,10 +150,11 @@ internal static class BlurCover
         {
             return await DecodeAsync(url, width, blur);
         }
-        catch (Exception) when (url.Contains("webp", StringComparison.Ordinal))
+        catch (Exception) when (url.Contains("webp", StringComparison.Ordinal) && !url.Contains('?'))
         {
             // 抖音封面模板后缀多为 webp，而 Windows 的 WebP 解码支持是要另装的可选组件；
             // 换 jpeg 后缀让图床转码再解一次，WIC 对 JPEG 是必装能力。
+            // 带 ? 的签名图（头像/profile 链就是）签名绑了路径，换后缀只会拿回 403，别白试。
             int at = url.LastIndexOf("webp", StringComparison.Ordinal);
             return await DecodeAsync(url[..at] + "jpeg" + url[(at + 4)..], width, blur);
         }
@@ -287,6 +301,9 @@ internal static class BlurCover
         }
     }
 #endif
+
+    /// <summary>日志里只留域名：签名 URL 的 query 带有效期与签名，不整条落盘。</summary>
+    private static string HostOf(string url) => Uri.TryCreate(url, UriKind.Absolute, out Uri? u) ? u.Host : "?";
 
     private static string KeyOf(string url, int width, bool blur) =>
         url + "\u0001" + width + (blur ? "b" : "n");
