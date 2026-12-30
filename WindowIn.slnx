@@ -12,11 +12,6 @@
   </Project>
   <Project Path="WindowIn.Contracts/WindowIn.Contracts.csproj" />
   <Project Path="WindowIn.Core/WindowIn.Core.csproj" />
-  <Project Path="WinDouYin.Douyin/WinDouYin.Douyin.csproj" />
   <Project Path="WindowIn.Plugin/WindowIn.Plugin.csproj" />
-  <Project Path="WindowIn.Mcp/WindowIn.Mcp.csproj" />
-  <Project Path="WindowIn.Backend/WindowIn.Backend.csproj" />
   <Project Path="WindowIn.Backend.Server/WindowIn.Backend.Server.csproj" />
-  <Project Path="WindowIn.Backend.Client/WindowIn.Backend.Client.csproj" />
-  <Project Path="WindowIn.Vault/WindowIn.Vault.csproj" />
 </Solution>
